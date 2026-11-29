@@ -46,7 +46,7 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    write_output(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    write_output(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (
@@ -134,7 +134,7 @@ fn units_are_listed_and_checked() {
 fn proven_builds_refuse_unproven_checks() {
     let p = Program::new(
         "proven",
-        "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
+        "procedure main(void) {\n    variable n__count_i range 0 .. 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
     );
     let check = stderr_of(&["check", &p.file(), "--proven", "--main", "main"]);
     assert!(

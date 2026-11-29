@@ -234,14 +234,16 @@ pub enum ExprKind {
     Last {
         length: Box<Expr>,
     },
-    /// `line__text[6 for 7]` or `line__text[6 for all]` (`length` is
-    /// `None`): a read-only window into an array (R84). It is read where it
-    /// is written and never stored, and written to only as the place of
-    /// `:=`. `base` holds any indices before the first range (a row:
-    /// `grid[first + 1][first for 3]`); `start` and `length` are the first
-    /// range; `rest` the brackets after it, one per following dimension
-    /// (`grid[first + 2 for 3][first + 4 for 5]`, a block; `grid[first for
-    /// all][first + 2]`, a column). Dimensions not written are whole.
+    /// `line__text[first + 6 .. first + 12]` or `line__text[first + 6 ..
+    /// last]` (`length` is `None`): a read-only window into an array (R84).
+    /// The parser turns the end written into the length (`view_ends`,
+    /// LN-010). It is read where it is written and never stored, and
+    /// written to only as the place of `:=`. `base` holds any indices
+    /// before the first range (a row: `grid[first + 1][first .. first +
+    /// 2]`); `start` and `length` are the first range; `rest` the brackets
+    /// after it, one per following dimension (`grid[first + 2 .. first +
+    /// 4][first + 4 .. first + 8]`, a block; `grid[all][first + 2]`, a
+    /// column). Dimensions not written are whole.
     View {
         base: Box<Expr>,
         start: Box<Expr>,
@@ -521,7 +523,7 @@ pub struct FieldInit {
 
 /// A bracket of a view after its first range (R84): an index, which drops
 /// that dimension (`grid[all][first + 2]`, a column), or a range,
-/// which keeps it (`grid[first + 2 for 3][first + 4 for 5]`, a block).
+/// which keeps it (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`, a block).
 #[derive(Debug, Clone)]
 pub struct ViewPart {
     pub start: Expr,
@@ -775,7 +777,7 @@ impl Init {
 }
 
 /// The range a whole number declares (R22, R98), written after its name
-/// and any array sizes: `range LOW to HIGH` with constant bounds, or
+/// and any array sizes: `range LOW .. HIGH` with constant bounds, or
 /// `range ?`, which asks the compiler to calculate it (local variables
 /// only). For an array it is each element's range; for a collection, the
 /// range of every whole number it holds.
@@ -867,7 +869,7 @@ pub struct Decl {
     /// 140, y: 140]` names `x` and `y`. Empty for a single value and for a
     /// one-dimensional array, whose one dimension has no name.
     pub names: Vec<Name>,
-    /// `range LOW to HIGH` or `range ?` (R22, R98).
+    /// `range LOW .. HIGH` or `range ?` (R22, R98).
     pub range: Option<RangeSpec>,
     /// A fixed-point value's `delta 0.01` (LN-108).
     pub delta: Option<Delta>,
@@ -905,7 +907,7 @@ pub struct Param {
     /// The dimensions' names (R56): `grid__flag[x:, y:]`. Empty for one
     /// dimension or none. An argument names the same dimensions, in order.
     pub names: Vec<Name>,
-    /// A whole number's declared range (R22): `x__count_i range 0 to 100`.
+    /// A whole number's declared range (R22): `x__count_i range 0 .. 100`.
     pub range: Option<RangeSpec>,
     /// A fixed-point parameter's `delta 0.01` (LN-108).
     pub delta: Option<Delta>,
@@ -1115,7 +1117,7 @@ pub struct Function {
     pub name: Name,
     pub params: Vec<Param>,
     /// A whole-number result's range, after the parameter list (R22):
-    /// `function lights__count_i(grid__flag[][]) range 0 to 1_000_000`.
+    /// `function lights__count_i(grid__flag[][]) range 0 .. 1_000_000`.
     pub result_range: Option<RangeSpec>,
     /// A fixed-point result's `delta 0.01` (LN-108), after its range.
     pub result_delta: Option<Delta>,
@@ -1161,7 +1163,7 @@ pub struct FieldDecl {
     pub dims: Vec<Expr>,
     /// The dimensions' names (R56), as a declaration's.
     pub names: Vec<Name>,
-    /// A whole number's range (R22): `speed__count_i range 0 to 300;`.
+    /// A whole number's range (R22): `speed__count_i range 0 .. 300;`.
     pub range: Option<RangeSpec>,
     /// A fixed-point field's `delta 0.01` (LN-108).
     pub delta: Option<Delta>,
@@ -1203,8 +1205,8 @@ pub struct ChoiceDecl {
 /// `encoding Wheel_Speed chassis_can { byte[8],
 /// LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 /// ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
-/// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
-/// unused := bits[first + 15 for all], }`. `bitpack.rs` checks it and
+/// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 .. first + 14],
+/// unused := bits[first + 15 .. last], }`. `bitpack.rs` checks it and
 /// writes the functions that `encoded` and `decoded` call.
 #[derive(Debug, Clone)]
 pub struct EncodingDecl {
@@ -1261,8 +1263,8 @@ pub struct FrameWord {
     pub size: Option<(Option<i128>, Span)>,
 }
 
-/// `speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],` or
-/// `unused := bits[first + 15 for all],` in a record's bit encoding.
+/// `speed__sixteenth_kilometres_per_hour_i := bits[first + 3 .. first + 14],` or
+/// `unused := bits[first + 15 .. last],` in a record's bit encoding.
 #[derive(Debug, Clone)]
 pub struct PlacedField {
     /// The record's field, or `None` for reserved bits (LN-278).
@@ -1277,7 +1279,7 @@ pub struct PlacedField {
     pub span: Span,
 }
 
-/// `bits[first + 3 for 12]`, `bits[last]`, `bits[first + 15 for all]`: a
+/// `bits[first + 3 .. first + 14]`, `bits[last]`, `bits[first + 15 .. last]`: a
 /// run of positions in the frame, from an anchor (R99).
 #[derive(Debug, Clone)]
 pub struct BitPlace {
@@ -1286,9 +1288,10 @@ pub struct BitPlace {
     /// The count added to the anchor: 0 when none is written, negative
     /// after `-`. A number too long for 128 bits reads as the largest.
     pub plus: i128,
-    /// The run's length: `None` for one bit, `Some(None)` for `for all`
-    /// (to the end of the frame), `Some(Some(n))` for `for n`.
-    pub length: Option<Option<i128>>,
+    /// The run's last bit (LN-010), counted from `last` (`true`) or
+    /// `first`, plus a count: `None` for a run of one bit, `Some((true,
+    /// 0))` for `.. last`, `Some((false, 14))` for `.. first + 14`.
+    pub end: Option<(bool, i128)>,
     pub span: Span,
 }
 
@@ -1332,7 +1335,7 @@ pub struct UnitDecl {
 
 /// One member of an outcome: `WIRE__PARSED_LINE gives instruction__instruction,`
 /// carries one payload value; `DATA__READ_RESULT gives (data__byte[65_536],
-/// size__count_i range 1 to 65_536),` carries two; `MALFORMED__PARSED_LINE,`
+/// size__count_i range 1 .. 65_536),` carries two; `MALFORMED__PARSED_LINE,`
 /// carries none (R38).
 #[derive(Debug, Clone)]
 pub struct OutcomeMember {

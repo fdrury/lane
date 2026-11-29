@@ -61,7 +61,7 @@ pub enum Kw {
     // Outcomes (R38).
     Outcome,
     Gives,
-    // Ranges of whole numbers (R22, R98): `range 0 to 9`, `range ?`.
+    // Ranges of whole numbers (R22, R98): `range 0 .. 9`, `range ?`.
     Range,
     To,
     // A set's sort order (R103): `order (count__count_i descending,
@@ -73,7 +73,7 @@ pub enum Kw {
     // `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
     Encoding,
     // Bits a record's bit encoding leaves unused (LN-278): `unused :=
-    // bits[first + 15 for all],`, written 0 and ignored when read.
+    // bits[first + 15 .. last],`, written 0 and ignored when read.
     Unused,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
@@ -88,7 +88,7 @@ pub enum Kw {
     // Checked narrowing (LN-547, K9): `start context_x on narrow(raw to
     // dest) { FITS__NARROWED { ... } ... } end context_x`.
     Narrow,
-    // A fixed-point value's step (LN-108), after its range: `range 0.0 to
+    // A fixed-point value's step (LN-108), after its range: `range 0.0 ..
     // 120.0 delta 0.01`, or after a constant's name: `constant
     // GAIN__RATIO_Q delta 1/256 := 0.5;`.
     Delta,
@@ -216,7 +216,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // to write instead (L0825).
     current("on", KeywordKind::Control, Kw::On),
     // Checked narrowing (LN-547): `on narrow(raw to dest)`; `to` (K9) is
-    // the word ranges no longer need.
+    // its one word, since ranges are written `a .. b` (LN-010).
     current("narrow", KeywordKind::Control, Kw::Narrow),
     current("null", KeywordKind::Literal, Kw::Null),
     current("is", KeywordKind::Operator, Kw::Is),
@@ -250,11 +250,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
     current("gives", KeywordKind::Declaration, Kw::Gives),
     // A whole number's range (R22, R98), after its name and any sizes:
-    // `variable floor__count_i range -10_000 to 10_000 := 0;`, or
+    // `variable floor__count_i range -10_000 .. 10_000 := 0;`, or
     // `range ?` for a local whose range the compiler calculates.
     current("range", KeywordKind::Declaration, Kw::Range),
     current("to", KeywordKind::Declaration, Kw::To),
-    // A fixed-point value's step (LN-108): `range 0.0 to 120.0 delta 0.01`.
+    // A fixed-point value's step (LN-108): `range 0.0 .. 120.0 delta 0.01`.
     current("delta", KeywordKind::Declaration, Kw::Delta),
     // A set's sort order (R103), after its name and capacity:
     // `variable common__letter_count_set[26] order (count__count_i
@@ -268,7 +268,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`.
     current("encoding", KeywordKind::Declaration, Kw::Encoding),
     // Unused bits in a record's bit encoding (LN-278): `unused :=
-    // bits[first + 15 for all],`.
+    // bits[first + 15 .. last],`.
     current("unused", KeywordKind::Declaration, Kw::Unused),
     // `start context_x on compare(a, b) { above { ... } overlap { ... }
     // below { ... } } end context_x` (R20): only that head writes it.
@@ -345,6 +345,8 @@ pub enum Tok {
     PlusAssign,
     MinusAssign,
     Dot,
+    /// `..` between a range's or a view's two ends (LN-010).
+    DotDot,
     Star,
     Slash,
     LParen,
@@ -399,6 +401,7 @@ impl Tok {
             Tok::PlusAssign => "`+=`".into(),
             Tok::MinusAssign => "`-=`".into(),
             Tok::Dot => "`.`".into(),
+            Tok::DotDot => "`..`".into(),
             Tok::MinusMinus => "`--`".into(),
             Tok::Star => "`*`".into(),
             Tok::Slash => "`/`".into(),
@@ -751,7 +754,9 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             };
             digits(&mut c);
             let mut is_decimal = false;
-            if c.peek() == Some(b'.') {
+            // A `.` followed by `.` ends the number: `1..5` is `1`, `..`,
+            // `5` (LN-010, LN-1127).
+            if c.peek() == Some(b'.') && c.peek2() != Some(b'.') {
                 is_decimal = true;
                 c.bump();
                 if !c.peek().is_some_and(|b| b.is_ascii_digit()) {
@@ -1234,6 +1239,11 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             b'[' => Tok::LBracket,
             b']' => Tok::RBracket,
             b',' => Tok::Comma,
+            // `..` (LN-010), and `.` before a field or a method.
+            b'.' if c.peek() == Some(b'.') => {
+                c.bump();
+                Tok::DotDot
+            }
             b'.' => Tok::Dot,
             b';' => {
                 proof_open = false;

@@ -1591,7 +1591,7 @@ impl Checker {
     /// position, written from an anchor (R99).
     fn index_at(&mut self, of: &Expr, i: &Expr, choice: Option<String>) {
         let Some(c) = choice else {
-            self.position(of, i, "");
+            self.position(of, i, None);
             return;
         };
         self.value(i);
@@ -1620,7 +1620,7 @@ impl Checker {
 
     /// A position in `of`; `tail` is the rest of the brackets for messages
     /// (` for 7` after a view's start).
-    fn position(&mut self, of: &Expr, i: &Expr, tail: &str) {
+    fn position(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         self.value(i);
         let t = self.ty_of(i, true);
         if let Kind::Choice(c) = &t.kind {
@@ -1656,7 +1656,7 @@ impl Checker {
     /// `x.size()`, or `context_x.restarts()`, then optionally `+ term` or
     /// `- term`. L0827 otherwise, with the anchored form to write; L0907
     /// for `first + (x.length - k)`, which is `last - (k - 1)`.
-    fn anchored(&mut self, of: &Expr, i: &Expr, tail: &str) {
+    fn anchored(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         if self.is_anchored(i) {
             self.position_in_count(of, i, tail);
             if let ExprKind::Binary {
@@ -1677,6 +1677,7 @@ impl Checker {
             Some(b) => b,
             None => anchored_text(i),
         };
+        let (written_tail, better_tail) = (tail_text(&written, tail), tail_text(&better, tail));
         // `x[first + context_x.restarts()]`: a pass number is a count, not an
         // anchor (LN-316), so the reader needn't know it starts at 0.
         let restarts = match &i.kind {
@@ -1696,11 +1697,11 @@ impl Checker {
                 "L0827",
                 i.span,
                 format!(
-                    "`{shown}[{written}{tail}]`: `{}.restarts()` is a count of passes, not an anchor (R99)",
+                    "`{shown}[{written}{written_tail}]`: `{}.restarts()` is a count of passes, not an anchor (R99)",
                     c.text
                 ),
                 format!(
-                    "write `{shown}[{better}{tail}]`: positions count from `first`, so nobody needs to know where counting starts"
+                    "write `{shown}[{better}{better_tail}]`: positions count from `first`, so nobody needs to know where counting starts"
                 ),
             );
             return;
@@ -1709,10 +1710,10 @@ impl Checker {
             "L0827",
             i.span,
             format!(
-                "`{shown}[{written}{tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
+                "`{shown}[{written}{written_tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
             ),
             format!(
-                "write `{shown}[{better}{tail}]`; the anchors are `first`, `last`, and `x.size()`, plus or minus a count"
+                "write `{shown}[{better}{better_tail}]`; the anchors are `first`, `last`, and `x.size()`, plus or minus a count"
             ),
         );
     }
@@ -1720,7 +1721,7 @@ impl Checker {
     /// L0826: the count after an anchor holds a position, `first` or
     /// `last` (`x[first + (first + w)]`), so the anchor is counted twice.
     /// Positions inside another index or a call are their own.
-    fn position_in_count(&mut self, of: &Expr, i: &Expr, tail: &str) {
+    fn position_in_count(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         fn position(e: &Expr) -> Option<&Expr> {
             match &e.kind {
                 ExprKind::First | ExprKind::Last { .. } => Some(e),
@@ -1764,7 +1765,8 @@ impl Checker {
                     ExprKind::Binary { .. } => format!("({})", show(&rest)),
                     _ => show(&rest),
                 };
-                format!("write `{}[{} {sign} {rest}{tail}]`", show(of), show(anchor))
+                let fixed = format!("{} {sign} {rest}", show(anchor));
+                format!("write `{}[{fixed}{}]`", show(of), tail_text(&fixed, tail))
             }
             _ => "write the count alone after the anchor: `x[first + (w - 1)]`".to_string(),
         };
@@ -1772,9 +1774,10 @@ impl Checker {
             "L0826",
             inner.span,
             format!(
-                "`{}[{}{tail}]` counts from `{}` and then from `{word}` again: after the anchor comes a count, not a position (R99)",
+                "`{}[{}{}]` counts from `{}` and then from `{word}` again: after the anchor comes a count, not a position (R99)",
                 show(of),
                 show(i),
+                tail_text(&show(i), tail),
                 show(anchor)
             ),
             better,
@@ -3575,7 +3578,7 @@ impl Checker {
                         "{} has {g} dimension(s), and `{what}` has {w}",
                         self.show(e)
                     ),
-                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y for 3][first + x for 3]` a block",
+                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y .. first + y + 2][first + x .. first + x + 2]` a block",
                 );
             }
         }
@@ -5007,7 +5010,7 @@ impl Checker {
                     "L0823",
                     init.span(),
                     format!("a list fills `{what}` only when its lengths are known when compiling"),
-                    "give the view constant lengths, `x[first + i for 3][first + j for 2]`, or fill it with `{ all := v }`, or assign an array of its shape",
+                    "give the view constant lengths, `x[first + i .. first + i + 2][first + j .. first + j + 1]`, or fill it with `{ all := v }`, or assign an array of its shape",
                 ),
             }
             return;
@@ -5227,7 +5230,7 @@ impl Checker {
                         "L0823",
                         target.span,
                         "only a view of a variable's array can be assigned to",
-                        "assign to a view of a variable, such as `grid__count_i[first + 2 for 3][first + 4 for 5] := { all := 0 };`",
+                        "assign to a view of a variable, such as `grid__count_i[first + 2 .. first + 4][first + 4 .. first + 8] := { all := 0 };`",
                     ),
                 }
                 return;
@@ -5380,7 +5383,7 @@ impl Checker {
                 "L0810",
                 i.span,
                 format!("a view's length is a whole number, and this is a {desc}"),
-                "the length counts elements: `line__text[first + at__count_i for WIDTH__COUNT_I]`",
+                "the length counts elements: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
             );
         }
     }
@@ -5395,7 +5398,7 @@ impl Checker {
         }
     }
 
-    /// `array[start for length]` or `array[start for all]` (R84).
+    /// `array[start .. end]` or `array[start .. last]` (R84).
     fn view(&mut self, e: &Expr) {
         let ExprKind::View {
             base,
@@ -5407,7 +5410,7 @@ impl Checker {
             return;
         };
         match &base.kind {
-            // A row of a multi-dimensional array: `grid__count_i[first + 1][first for 3]`.
+            // A row of a multi-dimensional array: `grid__count_i[first + 1][first .. first + 2]`.
             ExprKind::Index {
                 base: array,
                 indices,
@@ -5431,7 +5434,7 @@ impl Checker {
                 }
             }
             // An array by name is never null, though its elements may be
-            // (`starts__count_i_n[first for n]`): it is viewed as it is read
+            // (`starts__count_i_n[first .. first + (n - 1)]`): it is viewed as it is read
             // whole, by `for` or as an argument.
             _ if self.nullable_elements(base) => self.read(base),
             _ => {
@@ -5450,14 +5453,10 @@ impl Checker {
                     "a view is a window into an array, and {} is a {desc}",
                     self.show(base)
                 ),
-                "view an array or text: `line__text[first + at__count_i for WIDTH__COUNT_I]`",
+                "view an array or text: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
             );
         }
         // A view's start is a position (R99); its length is a count.
-        let tail = match length {
-            Some(l) => format!(" for {}", crate::units::show(l)),
-            None => " for all".to_string(),
-        };
         if let Some(Some(c)) = self.expr_choices(base).first() {
             // A dimension indexed by a choice has no positions to view.
             let (text, _) = self.choice_words(c);
@@ -5472,7 +5471,7 @@ impl Checker {
             );
             self.value(start);
         } else {
-            self.position(base, start, &tail);
+            self.position(base, start, Some(length.as_deref()));
         }
         if let Some(l) = length {
             self.count(l);
@@ -5483,7 +5482,7 @@ impl Checker {
     /// The brackets of a view after its first range (R84), one per
     /// following dimension of what is viewed: an index drops the dimension
     /// (`grid[all][first + 2]`, a column), a range keeps it
-    /// (`grid[first + 2 for 3][first + 4 for 5]`, a block). Dimensions not
+    /// (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`, a block). Dimensions not
     /// written are whole, so a last bracket `[all]` adds nothing and is
     /// refused: one way to write each view.
     fn view_rest(&mut self, e: &Expr, base: &Expr, alone: bool, start: &Expr, rest: &[ViewPart]) {
@@ -5498,7 +5497,7 @@ impl Checker {
                         self.show(base),
                         rest.len() + 1
                     ),
-                    "write one bracket per dimension, from the first: an index drops a dimension, `[start for length]` keeps it, and dimensions left out are whole",
+                    "write one bracket per dimension, from the first: an index drops a dimension, `[start .. end]` keeps it, and dimensions left out are whole",
                 );
                 return;
             }
@@ -5522,11 +5521,7 @@ impl Checker {
                     self.value(&part.start);
                 }
                 (Some(l), None) => {
-                    let tail = match l {
-                        Some(l) => format!(" for {}", crate::units::show(l)),
-                        None => " for all".to_string(),
-                    };
-                    self.position(base, &part.start, &tail);
+                    self.position(base, &part.start, Some(l.as_ref()));
                     if let Some(l) = l {
                         self.count(l);
                     }
@@ -5646,7 +5641,7 @@ impl Checker {
                     "L0824",
                     method.span,
                     format!("`{}` works on text, and `{shown}` is a {desc}", m.name()),
-                    "call it on text, a named text type, or a view: `line__text[first + 6 for all].find(\" \")`",
+                    "call it on text, a named text type, or a view: `line__text[first + 6 .. last].find(\" \")`",
                 );
                 ok = false;
             }
@@ -6315,7 +6310,7 @@ impl Checker {
                     "L0823",
                     e.span,
                     "a view is read where it is written, so it can't be used here",
-                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[first for WIDTH__COUNT_I];`",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[first .. first + (WIDTH__COUNT_I - 1)];`",
                 );
             }
             ExprKind::Index { base, indices } => {
@@ -7893,4 +7888,26 @@ fn leaves(b: &Block, name: &str) -> bool {
 /// Every path through the block ends in `leave`, `restart`, or `return`.
 pub fn terminates(b: &Block) -> bool {
     b.stmts.last().is_some_and(is_terminator)
+}
+
+/// What follows a position in a message: nothing for an index (`None`),
+/// or a view's end (LN-010), `.. last` for one to the end or the start
+/// plus its length minus one.
+type Tail<'a> = Option<Option<&'a Expr>>;
+
+/// The text after `start` (as shown) in a message about the position
+/// `start` of an index or a view.
+fn tail_text(start: &str, tail: Tail) -> String {
+    match tail {
+        None => String::new(),
+        Some(None) => " .. last".to_string(),
+        Some(Some(n)) if matches!(&n.kind, ExprKind::Int(v) if v == "1") => format!(" .. {start}"),
+        Some(Some(n)) => {
+            let count = match &n.kind {
+                ExprKind::Binary { .. } => format!("({})", crate::units::show(n)),
+                _ => crate::units::show(n),
+            };
+            format!(" .. {start} + ({count} - 1)")
+        }
+    }
 }

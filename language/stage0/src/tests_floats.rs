@@ -104,7 +104,7 @@ fn overflow_and_division_by_zero_stop_the_program() {
         ("    variable x__count_f := BIG__COUNT_F / 0.0f;\n", "L1002"),
         ("    variable x__count_f := 0.0f / 0.0f;\n", "L1002"),
         ("    variable x__count_f := 1.0f / -0.0f;\n", "L1002"),
-        ("    variable n__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := BIG__COUNT_F.round_toward_zero();\n", "L1009"),
+        ("    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := BIG__COUNT_F.round_toward_zero();\n", "L1009"),
     ] {
         let src = program(big, body);
         assert_eq!(run(&src).unwrap_err(), vec![code], "{src}");
@@ -144,7 +144,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
         }
     }
     let mut src = format!(
-        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start context_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart context_each;\n    }} end context_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := 0;\n"
+        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start context_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart context_each;\n    }} end context_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;\n"
     );
     for m in crate::ast::Rounding::METHODS {
         src.push_str(&format!(
@@ -160,7 +160,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
 fn a_division_of_floats_then_rounds_to_a_whole_number() {
     let src = program(
         "constant SEVEN__COUNT_F := 7.0f;\nconstant TWO__COUNT_F := 2.0f;",
-        "    variable n__count_i range -10 to 10 := (SEVEN__COUNT_F / TWO__COUNT_F).round_nearest_even();
+        "    variable n__count_i range -10 .. 10 := (SEVEN__COUNT_F / TWO__COUNT_F).round_nearest_even();
     write_output(\"{n__count_i}\\n\");
     n__count_i := (SEVEN__COUNT_F / TWO__COUNT_F).round_toward_zero();
     write_output(\"{n__count_i}\\n\");
@@ -458,7 +458,7 @@ fn floats_take_units() {
     };
     let ok = program(
         "constant SPEED__METRES_PER_SECOND_F := 2.5f;\nconstant TIME__SECONDS_F := 4.0f;",
-        "    variable d__metres_f := SPEED__METRES_PER_SECOND_F * TIME__SECONDS_F;\n    variable n__metres_i range -100 to 100 := d__metres_f.round_toward_zero();\n    write_output(\"{d__metres_f:exact} {n__metres_i}\\n\");\n",
+        "    variable d__metres_f := SPEED__METRES_PER_SECOND_F * TIME__SECONDS_F;\n    variable n__metres_i range -100 .. 100 := d__metres_f.round_toward_zero();\n    write_output(\"{d__metres_f:exact} {n__metres_i}\\n\");\n",
     );
     assert_eq!(codes_in(&ok), Vec::<&str>::new());
     assert_eq!(
@@ -686,7 +686,7 @@ fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
 
 #[test]
 fn a_float_takes_no_range() {
-    let src = main_with("    variable x__count_f range 0 to 1 := 1.0f;\n");
+    let src = main_with("    variable x__count_f range 0 .. 1 := 1.0f;\n");
     assert_eq!(codes(&src), vec!["L0721"]);
     let src = "procedure main(void) {\n    show(1.0f);\n    return;\n}\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f:exact}\\n\");\n    return;\n}\n";
     assert_eq!(run(src).unwrap(), "1.0\n");
@@ -760,7 +760,7 @@ pub(crate) fn random_float_program() -> (String, String) {
 
 procedure show(a__count_f, b__count_f) {
     variable x__count_f := a__count_f + b__count_f;
-    variable n__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := 0;
+    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;
     write_output(\"{x__count_f:exact}\\n\");
     x__count_f := a__count_f - b__count_f;
     write_output(\"{x__count_f:exact}\\n\");
@@ -972,7 +972,7 @@ procedure show(a__volts_f, b__volts_f, r__ohms_f) {
     variable x__volts_f := a__volts_f + b__volts_f;
     variable p__square_volts_f := a__volts_f * b__volts_f;
     variable i__amps_f := 0.0f;
-    variable n__volts_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := 0;
+    variable n__volts_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;
     write_output(\"{x__volts_f:exact}\\n\");
     x__volts_f := a__volts_f - b__volts_f;
     write_output(\"{x__volts_f:exact}\\n{p__square_volts_f:exact}\\n\");

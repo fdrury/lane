@@ -711,7 +711,7 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
                         "L1001",
                         span,
                         format!(
-                            "the view [{start} for {length}] goes past the end of an array of {n}"
+                            "the view from position {start}, {length} long, goes past the end of an array of {n}"
                         ),
                     ));
                 }

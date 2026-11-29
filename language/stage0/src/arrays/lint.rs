@@ -6,7 +6,7 @@
 //!   c.restarts() < N { a[first + c.restarts()] := ...; restart c; }`, whose
 //!   one statement stores an element of an array from elements of arrays at
 //!   the same position, single values, and the operators that work on
-//!   arrays. It is `a[first for N] := ...;`, each array read as a view.
+//!   arrays. It is `a[first .. first + (N - 1)] := ...;`, each array read as a view.
 //! - **L0928**, a reduction: a for-each over an array (or nested ones over
 //!   its rows), or a counted loop, whose one statement adds each element to
 //!   a total, counts the elements equal to a value, keeps the largest or
@@ -169,7 +169,7 @@ impl Lint<'_> {
             return false;
         };
         let count = show(rhs);
-        let view = |a: &str| format!("{a}[first for {count}]");
+        let view = |a: &str| format!("{a}[first .. first + ({count} - 1)]");
         // A reduction of the elements at the counter.
         let table = self.table;
         let element = |e: &Expr| at_counter(e, &c.norm).filter(|_| elements(table.ty(e)).is_none());
@@ -235,7 +235,7 @@ impl Lint<'_> {
                 *ok = false;
                 return None;
             }
-            return Some(format!("{arr}[first for {count}]"));
+            return Some(format!("{arr}[first .. first + ({count} - 1)]"));
         }
         match &e.kind {
             ExprKind::Binary { op, lhs, rhs } => {

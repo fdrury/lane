@@ -16,7 +16,7 @@ pub(crate) fn holes_types() -> Vec<Recipe> {
 
 const HOLES_TYPES: &str = "type Car_Name is text[8];
 record Car {
-    speed__count_i range 0 to 300;
+    speed__count_i range 0 .. 300;
     name__car_name;
 }
 choice Heading {
@@ -43,7 +43,7 @@ constant FOUND__COUNT_I := 5;
 constant PAIR__COUNT_I := 2;
 constant GREETING__TEXT := "hi there";
 
-function shown__count_i(line__text[]) range 0 to 100 {
+function shown__count_i(line__text[]) range 0 .. 100 {
     return line__text.size();
 }
 
@@ -53,11 +53,11 @@ procedure tell(line__text[]) {
 }
 
 procedure main(void) {
-    variable distance__count_i range 0 to 40_000 := FAR__COUNT_I;
-    variable below__count_i range -50 to 50 := LOW__COUNT_I;
+    variable distance__count_i range 0 .. 40_000 := FAR__COUNT_I;
+    variable below__count_i range -50 .. 50 := LOW__COUNT_I;
     variable letter__character := "q";
     variable name__text[10] := "Lane";
-    variable maybe__count_i_n range 0 to 9 := null;
+    variable maybe__count_i_n range 0 .. 9 := null;
     variable car__car := Car {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
@@ -97,7 +97,7 @@ procedure main(void) {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found
-    start context_rows for row__text in grid__text[x: first + 1 for PAIR__COUNT_I, y: first for PAIR__COUNT_I] {
+    start context_rows for row__text in grid__text[x: first + 1 .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)] {
         write_output("({row__text})");
         restart context_rows;
     } end context_rows
@@ -210,7 +210,7 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         "{fraction:#?}"
     );
     // A fixed-point value shows its exact decimal (LN-108).
-    let fixed = diags("procedure show(speed__count_q range 0.0 to 9.0 delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
+    let fixed = diags("procedure show(speed__count_q range 0.0 .. 9.0 delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
     assert!(fixed.is_empty(), "{fixed:#?}");
 }
 
@@ -260,7 +260,7 @@ fn a_float_names_a_format() {
 #[test]
 fn a_nullable_hole_is_known_present() {
     let d = diags(&main_with(
-        "    variable n__count_i_n range 0 to 9 := null;\n    write_output(\"{n__count_i_n}\");\n",
+        "    variable n__count_i_n range 0 .. 9 := null;\n    write_output(\"{n__count_i_n}\");\n",
     ));
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0815"]);
 }
@@ -275,7 +275,7 @@ fn a_literal_with_holes_is_as_long_as_its_longest_text() {
     assert!(d[0].message.contains("22 characters"), "{d:#?}");
     // A declared range narrows it.
     assert!(diags(&main_with(
-        "    variable n__count_i range 0 to 99 := 1;\n    variable short__text[4] := \"n={n__count_i}\";\n    write_output(\"{short__text}\\n\");\n",
+        "    variable n__count_i range 0 .. 99 := 1;\n    variable short__text[4] := \"n={n__count_i}\";\n    write_output(\"{short__text}\\n\");\n",
     ))
     .is_empty());
     // A text of a length known only when the program runs has no

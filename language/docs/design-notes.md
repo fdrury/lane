@@ -124,8 +124,8 @@ a real name carries its unit (L0406).
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`, and `xor`. A flag is never compared with `==` or `!=`: it is tested as it is (`p__flag`, `not p__flag`, never `p__flag == true`), and two flags differ by `xor` (`a__flag xor b__flag`; the same is `not (a__flag xor b__flag)`) (LN-144, L0838). | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117); Text as its own type, compared by its used characters, is decided, not yet built (LN-230 to LN-233) |
-| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); Ranges written `a .. b` are decided, not yet built (LN-010); package-level variables are removed by decision, not yet built (LN-545) |
-| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); Ranges written `a .. b` are decided, not yet built (LN-010); the type comes first (K5) |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000 .. 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); `::` between package names is decided, not yet built (LN-006) |
@@ -140,7 +140,7 @@ a real name carries its unit (L0406).
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
@@ -186,7 +186,7 @@ a real name carries its unit (L0406).
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first for all` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270); Ranges written `a .. b` are decided, not yet built (LN-010) |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 .. first + 12]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6 .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6 for 7]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -201,7 +201,7 @@ a real name carries its unit (L0406).
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
-| R99 | Every index and view start is written relative to an anchor: `first`, `last`, or `x.size()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 for 7]`. A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); `.used()` replaces `.size()`, decided, not yet built (LN-006) |
+| R99 | Every index and view start is written relative to an anchor: `first`, `last`, or `x.size()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 .. first + 12]`. A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); `.used()` replaces `.size()`, decided, not yet built (LN-006) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
@@ -234,7 +234,6 @@ points at its entry in the register.
 
 | Decision | Entry |
 |---|---|
-| Ranges are written `a .. b`, in views and in declared ranges; `to` and `for` go (`narrow(raw to dest)` keeps `to`) | LN-010, K9 |
 | `.capacity()` and `.used()` replace `.length` and `.size()`; `::` joins package names | LN-006, LN-231 |
 | Text is its own type with a capacity and a stored length, compared by its used characters; character arrays are plain arrays | LN-195, LN-230 to LN-233 |
 | One return point, after the guards | LN-483 |
@@ -357,7 +356,7 @@ quantity duration measures time;
 quantity speed measures length per time;
 
 type airspeed is speed {
-    range 0 to 400 knots;
+    range 0 .. 400 knots;
     resolution 1/10 knots;
     accuracy 1/2 knots;
 }
@@ -659,7 +658,7 @@ SVG, showing the raw text on the cursor's line; plain Unicode
 
 ```
 constant VNE_AIRSPEED__KNOTS_Q delta 0.5 := 250.0;
-variable indicated_airspeed__knots_q range 0.0 to 400.0 delta 0.5 := 0.0;
+variable indicated_airspeed__knots_q range 0.0 .. 400.0 delta 0.5 := 0.0;
 variable main__engine_state := STOPPED__ENGINE_STATE;
 ```
 - `constant` or `variable`, then the name, then `:=` and a starting
@@ -844,9 +843,9 @@ Every number's name ends with a letter that says which one it uses
    step between neighbouring values:
    ```
    constant KP__NEWTONS_PER_METRES_PER_SECOND_Q delta 0.01 := 100.0;
-   variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 := 0;
-   function rate__metres_per_second_q(d__metres_q range 0.0 to 500.0 delta 1/256)
-           range 0.0 to 50.0 delta 0.001 {
+   variable speed__metres_per_second_q range 0.0 .. 60.0 delta 0.001 := 0;
+   function rate__metres_per_second_q(d__metres_q range 0.0 .. 500.0 delta 1/256)
+           range 0.0 .. 50.0 delta 0.001 {
    ```
    - **The delta** is part of the type, so every `_q` declaration states
      it: after the range, or after the name and sizes of a constant
@@ -1140,7 +1139,7 @@ and a reviewer can check. The edge cases, decided:
   `-- recursion <= N;` is a bound, as a range's is, and may be written.
 - **Views** follow the rule in their start and their length: a view's
   length is a count read when the program runs, not a size the compiler
-  allocates (`line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]`).
+  allocates (`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]`).
 - **Loop bounds** (`context_x.restarts() < ROUNDS__COUNT_I`) follow the
   rule: they are the classic unnamed number.
 - **Bit patterns** (`0xFF`) follow the rule, apart from the patterns 0
@@ -1164,14 +1163,14 @@ Every whole number (`_i`, nullable `_i_n`) declares the values it can
 hold, after its name and any array sizes:
 ```
 constant GRID_SIZE__COUNT_I := 512;
-variable floor__count_i range -10_000 to 10_000 := 0;
-variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };  // each element
-variable q__count_i_queue[64] range 0 to 99 := {};          // every whole number it holds
+variable floor__count_i range -10_000 .. 10_000 := 0;
+variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };  // each element
+variable q__count_i_queue[64] range 0 .. 99 := {};          // every whole number it holds
 variable total__count_i range ? := 0;                        // calculated
-function lights__count_i(grid__flag[x:, y:]) range 0 to 1_000_000 {
-procedure visit(x__count_i range 0 to GRID_SIZE__COUNT_I - 1) {
-record Reindeer { speed__kilometres_per_second_i range 0 to 999; }
-outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
+function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000 {
+procedure visit(x__count_i range 0 .. GRID_SIZE__COUNT_I - 1) {
+record Reindeer { speed__kilometres_per_second_i range 0 .. 999; }
+outcome Parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
 ```
 - **Where ranges are required (decided, implemented in stage 0).**
   Parameters, function results, record fields, outcome payloads, and
@@ -1796,7 +1795,7 @@ unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 record Wheel_Speed {
     braking__flag;
     direction__wheel_direction_n;
-    speed__sixteenth_kilometres_per_hour_i range 0 to 4095;
+    speed__sixteenth_kilometres_per_hour_i range 0 .. 4095;
 }
 
 encoding Wheel_Speed chassis_can {
@@ -1804,9 +1803,9 @@ encoding Wheel_Speed chassis_can {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     braking__flag := bits[first],
-    direction__wheel_direction_n := bits[first + 1 for 2],
-    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
-    unused := bits[first + 15 for all],
+    direction__wheel_direction_n := bits[first + 1 .. first + 2],
+    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 .. first + 14],
+    unused := bits[first + 15 .. last],
 }
 
 encoding Wheel_Direction chassis_can {
@@ -1835,8 +1834,8 @@ p is in byte p / 8, at bit p mod 8 counted from the byte's least
 significant bit (`ZERO_IS_LEAST_SIGNIFICANT`, as DBC files and most
 datasheets count) or from its most significant (`ZERO_IS_MOST_SIGNIFICANT`,
 as RFC diagrams count). A field is a run of positions, written as a view
-is (R84, R99): `bits[first + 3 for 12]`, `bits[first]`, `bits[last]`,
-`bits[first + 15 for all]`. The byte order says which end of the run is
+is (R84, R99): `bits[first + 3 .. first + 14]`, `bits[first]`, `bits[last]`,
+`bits[first + 15 .. last]`. The byte order says which end of the run is
 the field's most significant bit: the last position with
 `LEAST_SIGNIFICANT_FIRST`, the first with `MOST_SIGNIFICANT_FIRST`. All
 four pairs are allowed (LN-274), and the two mixed ones warn (L0321,
@@ -1851,7 +1850,7 @@ LN-910) once a field is wider than a bit:
 
 In the two mixed pairs a field's bits run against its bytes' own order:
 with `LEAST_SIGNIFICANT_FIRST` and `ZERO_IS_MOST_SIGNIFICANT`, a 3-bit
-field at `bits[first for 3]` has its least significant bit in byte 0's
+field at `bits[first .. first + 2]` has its least significant bit in byte 0's
 top bit, and its most significant in byte 0's bit 5 (LN-644). A frame
 meant as Intel or Motorola order that names the other numbering reads
 every byte reversed and decodes wrong values with no error, which a
@@ -1864,7 +1863,7 @@ fix both; C bit-fields leave both to the compiler.
 Positions are Lane's own (LN-275): an Intel DBC start bit is the
 position, and a Motorola one, which DBC gives as its most significant
 bit numbered from the byte's bottom, is position `((8 * (s / 8)) + 7) -
-(s mod 8)` (`4|12@0+` is `bits[first + 3 for 12]`). A DBC importer would
+(s mod 8)` (`4|12@0+` is `bits[first + 3 .. first + 14]`). A DBC importer would
 convert (LN-640); a frame mixing Intel and Motorola signals is refused
 until a real one needs it.
 
@@ -1889,7 +1888,7 @@ L0837, whose help gives the binary form as wide as the encoding's widest
 code, so the codes line up with the field's bits, and the hex form. An
 `exit_code` encoding is a process status number, not bits, so its codes
 are decimal, and binary or hex there is L0837 too. Bit positions and
-lengths (`bits[first + 16 for 8]`), a frame's size (`byte[8]`), and an
+lengths (`bits[first + 16 .. first + 23]`), a frame's size (`byte[8]`), and an
 `offset` are counts and values in the unit, and stay decimal. So the
 base of a number says what it is, as a byte's literal is always hex
 (LN-919). Compared: DBC value tables and C enums are written in any
@@ -1923,10 +1922,10 @@ reserved code where the frame is read and gives its own nullable its
 value. A nullable number field (`_i_n`) is L0892, whose help writes the
 pattern out for the field:
 ```
-// The record: oil__kilopascals_i range 0 to 4095;
+// The record: oil__kilopascals_i range 0 .. 4095;
 constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
 
-function oil__kilopascals_i_n(frame__engine_frame) range 0 to 4094 {
+function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
     return null if to_count(frame__engine_frame.oil__kilopascals_i)
             == to_count(OIL_NOT_AVAILABLE__BITS16);
     return frame__engine_frame.oil__kilopascals_i;
@@ -2091,7 +2090,7 @@ analyse statically. Users write ordinary functions.
   when every routine of the cycle states its depth and a measure after
   its signature:
   ```lane
-  procedure move_tower(disks__count_i range 1 to 4, from__character,
+  procedure move_tower(disks__count_i range 1 .. 4, from__character,
           to__character, via__character)
   -- recursion <= HANOI_DISKS__COUNT_I;
   -- decreases disks__count_i;
@@ -2207,7 +2206,7 @@ procedure report(void) {
     return;
 }
 
-procedure copied__cat_status(file__count_i range 0 to 9_223_372_036_854_775_807) {
+procedure copied__cat_status(file__count_i range 0 .. 9_223_372_036_854_775_807) {
     variable read__read_result := read_chunk(file__count_i);
     ...
     return FAILED__CAT_STATUS;
@@ -2396,7 +2395,7 @@ One family, each a generalization of the last:
    - Members are named like a choice's (`NAME__OUTCOME`, L0804), one per
      line with a trailing comma. Each gives no payload, one
      (`gives value__unit`), or several in parentheses
-     (`gives (data__byte[65_536], size__count_i range 1 to 65_536)`, as
+     (`gives (data__byte[65_536], size__count_i range 1 .. 65_536)`, as
      Rust's struct variants and Ada's variant records carry several
      components), each named like a record field, with constant array
      sizes and a whole number's range; a payload can't be a collection or
@@ -2540,9 +2539,9 @@ start context_found on best__position_i_n {
 ```
 // in a .recipe file
 record Wheel_State {
-    speed__metres_per_second_q range 0.0 to 100.0 delta 0.01;
-    brake_pressure__pascals_q range 0.0 to 10_000.0 delta 0.5;
-    history__count_i[8] range 0 to 9;
+    speed__metres_per_second_q range 0.0 .. 100.0 delta 0.01;
+    brake_pressure__pascals_q range 0.0 .. 10_000.0 delta 0.5;
+    history__count_i[8] range 0 .. 9;
 }
 
 // in code
@@ -2620,7 +2619,7 @@ constant SAMPLES__VOLTS_Q[3] delta 0.5 := {
     2.0,
     3.0,
 };
-variable history__volts_q[64] range 0.0 to 5.0 delta 0.5 := { all := 0.0 };
+variable history__volts_q[64] range 0.0 .. 5.0 delta 0.5 := { all := 0.0 };
 constant LABEL__TEXT := "volts";
 ```
 - Explicit size. A declaration with a value gives a complete initializer
@@ -2659,7 +2658,7 @@ constant LABEL__TEXT := "volts";
   size is written into the declaration before checking, so the checker,
   the engines, and native code see a sized constant. When the value's
   size is known only when the program runs (a parameter `x[]`,
-  `read_file`, a view `for all`, a function returning one of those, or
+  `read_file`, a view `.. last`, a function returning one of those, or
   `return`s of different sizes), L0852 says where the size is lost and
   asks for it to be written. Variables still write their sizes: a
   variable is a place, sized for what it will hold, not for its first
@@ -2697,7 +2696,7 @@ constant LABEL__TEXT := "volts";
   (`car.history__count_i[last]`), and a call's result
   (`digits__count_i()[last]`). On padded text `last` is the last slot, as
   `.length` is the capacity; `.size()` is the used part. A view's start
-  is a position, `line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]`,
+  is a position, `line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]`,
   and its length a count.
   An array's size (`variable x[10]`) is a capacity, and a map's key
   (`m["ab"]`) a key: neither has an anchor. `first` and `last` are
@@ -2705,7 +2704,7 @@ constant LABEL__TEXT := "volts";
   the anchor, so the count after it holds neither (`x[first + (first +
   w)]` counts from `first` twice and is L0826; L0827's help for `x[first
   + w - 1]` is `x[first + (w - 1)]`): not as a value
-  on their own, not as a view's length (`[first + i for all]` runs to the
+  on their own, not as a view's length (`[first + i .. last]` runs to the
   end), and not on a collection (a map is indexed by key; the first and
   last items are `first()` and `last()`, which stay methods). The unit
   checker treats the anchors and the arithmetic on them as `count`, so
@@ -2749,9 +2748,9 @@ constant LABEL__TEXT := "volts";
   grid__flag[x: first + 3, y: first + 5] := true;      // an element
   grid__flag[x: all, y: first + 2] := { all := false };   // a column
   grid__flag[x: first + 2, y: all]                      // a row
-  grid__flag[x: first + 2 for 3, y: all]                // three rows
+  grid__flag[x: first + 2 .. first + 4, y: all]                // three rows
   grid__flag.x.length                                   // a dimension's length
-  function lit__count_i(grid__flag[x:, y:]) range 0 to 19_600 {
+  function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600 {
   ```
   - **Declarations** name every dimension in one bracket, `name:
     size`; so do record fields (`cells__count_i[x: 10, y: 10];`),
@@ -2875,7 +2874,7 @@ constant LABEL__TEXT := "volts";
 - Every operation touches all N characters, so its time doesn't depend
   on content.
 - Text compares only at equal lengths, whole (`a__text == b__text`) or
-  through views (`line__text[first for 4] == "turn"`, 10.4).
+  through views (`line__text[first .. first + 3] == "turn"`, 10.4).
 - Text and character literals have ten escapes, each one character:
   `\\`, `\"`, `\n` (10), `\t` (9), `\r` (13, so a CRLF line break can
   be named: `symbol__character == "\r"`), and the control characters
@@ -3012,7 +3011,7 @@ constant LABEL__TEXT := "volts";
     hole's longest layout (its width, if wider: a float's 309 whole
     digits, a converted number's range converted, or 39 digits with no
     range, LN-964), padded with spaces. With `distance__kilometres_i
-    range 0 to 40_000`,
+    range 0 .. 40_000`,
     `constant LINE__TEXT := "Flew {distance__kilometres_i} km";` is text
     of 13 (R109). Stored where its longest text doesn't fit, or with a
     hole whose length is known only when the program runs (a `name[]`
@@ -3028,29 +3027,37 @@ constant LABEL__TEXT := "volts";
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
-`line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]` is a
+`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]` is a
 window of `DATE_LENGTH__COUNT_I` elements starting `DATE__COUNT_I`
-after the first position; `line__text[first + DATE__COUNT_I for all]`
-runs to the end (R108 names both numbers). The start is a position,
-written from an anchor (R99); the length is a count.
+after the first position; `line__text[first + DATE__COUNT_I .. last]`
+runs to the end (R108 names both numbers). Both ends are positions,
+written from an anchor (R99), and both are in the view, as in Ada's
+slices (`S (7 .. 13)`) and unlike Rust's `s[6..13]`, which leaves its
+end out (LN-010). A view of one element ends where it starts, and an
+empty view one before (`[first + i .. first + (i - 1)]`); an end
+further back, known when compiling, is L0232. The compiler works out
+the length, `end - start + 1`, term by term, so what both ends repeat
+cancels and `[first + i .. first + i + (n - 1)]` has the length `n`
+itself. The form before LN-010, `[first + 6 for 7]` and `[first + 6
+for all]`, is L0231, whose help gives the end to write.
 
 **Every array has views (LN-250).** Each dimension is named (R56,
 10.1), every one, in declaration order: a position drops the
-dimension, a range `start for length` (or `for all`, to the end) keeps
-it, and `all` keeps it whole (LN-254). For `grid__count_i[y: 4, x: 6]`
+dimension, a range `start .. end` (`.. last` to the end) keeps it, and
+`all` keeps it whole (LN-254). For `grid__count_i[y: 4, x: 6]`
 and `cube__count_i[z: 2, y: 3, x: 4]`:
 ```
 grid__count_i[y: first + i, x: all]                         a row
-grid__count_i[y: first + 1, x: first for 3]                 3 elements of a row
-grid__count_i[y: first + 2 for 3, x: all]                   3 whole rows
-grid__count_i[y: first + 2 for 3, x: first + 4 for 5]       a block of 3 rows of 5
+grid__count_i[y: first + 1, x: first .. first + 2]                 3 elements of a row
+grid__count_i[y: first + 2 .. first + 4, x: all]                   3 whole rows
+grid__count_i[y: first + 2 .. first + 4, x: first + 4 .. first + 8]       a block of 3 rows of 5
 grid__count_i[y: all, x: first + j]                         a column
 cube__count_i[z: first + 1, y: all, x: first + 2]           a column of one layer
 ```
 There is one way to write each: a whole dimension is `all` (`x: first
-for all` is refused with a message naming `x: all`, L0823), and every
+.. last` is refused with a message naming `x: all`, L0823), and every
 dimension `all` is the array itself (L0823). On a one-dimensional array
-the bracket holds the range alone, `line__text[first + 6 for 7]`, and
+the bracket holds the range alone, `line__text[first + 6 .. first + 12]`, and
 `[all]` is refused. A dimension the array lacks is L0634; a range of a
 dimension indexed by a choice is L0828 (an index by member is
 allowed). `last` in a part is that dimension's last position.
@@ -3098,8 +3105,8 @@ dimension, rather than NumPy's views that outlive the expression.
   needs the text checked first.
 - **Units and ranges:** a view holds its array's elements, with their
   unit (a column of `grid__metres_i` is metres, L0713 where seconds are
-  wanted) and their range (a block of a `range 0 to 100` array copied
-  whole into a `range 0 to 5` one is L0725). Its starts, lengths, and
+  wanted) and their range (a block of a `range 0 .. 100` array copied
+  whole into a `range 0 .. 5` one is L0725). Its starts, lengths, and
   indices are counts (L0714).
 - **Bounds are checked when the view is made,** bracket by bracket: a
   range's `0 <= start <= n` and `start + length <= n`, an index's `0 <=
@@ -3187,7 +3194,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   its name and capacity:
   ```
   variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
-  variable seen__count_i_set[100] range 0 to 999 order (descending) := {};
+  variable seen__count_i_set[100] range 0 .. 999 order (descending) := {};
   ```
   A set of records names every field exactly once, each with `ascending`
   or `descending` (neither is assumed); the first field decides, then
@@ -3269,7 +3276,7 @@ a function's result whose name says it is text (`__text`,
 - `t.find(other)` gives the first position of `other` in `t` (`_i_n`), or
   null;
 - `t.find_last(other)` gives the last position of `other` in `t`
-  (`_i_n`), or null: `line__text[first for BRACKET__COUNT_I].find_last("-")`;
+  (`_i_n`), or null: `line__text[first .. first + (BRACKET__COUNT_I - 1)].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
   whole number (null if there are no digits, or if they don't fit 64
@@ -3277,12 +3284,12 @@ a function's result whose name says it is text (`__text`,
   and natively; Rust's `parse` gives an overflow error and C's `strtoll`
   saturates, but a value that isn't one is absent here as no digits
   are). Combined with views it parses inside a line:
-  `line__text[first + COMMA__COUNT_I + 1 for all].parse_integer()`.
+  `line__text[first + COMMA__COUNT_I + 1 .. last].parse_integer()`.
 
 A position that `find`, `find_last`, or `index_of` (10.5) gives counts
 from `first` (R99): the match starts at `t[first + position]`, so the
 text after a comma found at `COMMA__COUNT_I` is
-`line__text[first + COMMA__COUNT_I + 1 for all]`. On a view, the
+`line__text[first + COMMA__COUNT_I + 1 .. last]`. On a view, the
 position counts from the view's own start.
 
 `other` is text or a single character (L0824). Trailing spaces are
@@ -3307,7 +3314,7 @@ and its comparisons are in
 ```
 c__count_i := a__count_i + b__count_i;
 hot__flag := temperature__count_i > LIMIT__COUNT_I;
-lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: all] := not lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: all];
+lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all];
 constant LIT__COUNT_I := lit__flag.count_of(true);
 limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
 ```
@@ -4094,11 +4101,11 @@ use local flight.control.pid { update };
   // dependencies/geodesy/distance.liner
   unit nautical_miles;
   record Fix {
-      north__nautical_miles_q range 0.0 to 10_800.0 delta 0.1;
-      east__nautical_miles_q range 0.0 to 21_600.0 delta 0.1;
+      north__nautical_miles_q range 0.0 .. 10_800.0 delta 0.1;
+      east__nautical_miles_q range 0.0 .. 21_600.0 delta 0.1;
   }
   function great_circle__nautical_miles_q(from__fix, to__fix)
-          range 0.0 to 10_800.0 delta 0.1;
+          range 0.0 .. 10_800.0 delta 0.1;
 
   // app/route.lane
   use lib geodesy.distance { great_circle__nautical_miles_q, Fix, nautical_miles };
@@ -4295,7 +4302,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   runs. Measured on the IR, not on the executable: object-code coverage
   later (certification.md 7.2).
 - **Ranges** (R22, R98, section 5.2): declared after a whole number's
-  name and sizes (`range 0 to 9`) or calculated (`range ?`), required at
+  name and sizes (`range 0 .. 9`) or calculated (`range ?`), required at
   boundaries (L0720-L0722), calculated by interval arithmetic with
   narrowing from conditions and pass bounds of loops (L0723), and checked
   where a store can't be proved in range (L1020) on every engine and
@@ -4533,9 +4540,9 @@ covers them).
 - **How a read reports what it filled (decided with LN-246):** a read is
   a procedure that gives an outcome (R37, R38), and its `DATA` member
   carries both the bytes and how many were filled:
-  `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 to
+  `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 ..
   65_536)`, so a read is used as
-  `read__read_result.data__byte[first for read__read_result.size__count_i]`.
+  `read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1)]`.
   POSIX's `read`, Rust's `Read::read`, and Go's `Read` fill a buffer the
   caller passes and return the count; Ada's `Read` gives the last index
   filled through an `out` parameter. Lane's parameters are read-only and
@@ -4548,7 +4555,7 @@ covers them).
   position with no argument stops with L1001, one longer than 65_536
   bytes with L1011). Like a view (R84), it is read where it is written:
   passed to a `name__byte[]` parameter, written, looped over, indexed,
-  viewed (`argument(k)[first + 1 for argument(k).length - 1]`), or
+  viewed (`argument(k)[first + 1 .. last]`), or
   `.length`. Built-ins, not a parameter of the main procedure, so a procedure
   anywhere can read them; they never change while the program runs.
   Only procedures read them (L0622, LN-015, LN-201): a function takes
@@ -4596,7 +4603,7 @@ covers them).
   Rust's `OpenOptions::append` opens it, so every write goes to the end.
 - **The current folder (provisional, LN-169, LN-178, LN-247):**
   `current_folder()` gives a `Folder_Result`: `FOUND` with the folder's
-  full path, `gives (folder__byte[4096], folder_size__count_i range 1 to
+  full path, `gives (folder__byte[4096], folder_size__count_i range 1 ..
   4096)` (Linux's `PATH_MAX`), or `FAILED` with a `File_Error` (the
   folder was removed, or its path is longer). On Linux it is `getcwd`'s
   bytes; on Windows it is `GetCurrentDirectoryW`'s UTF-16, converted to
@@ -4615,7 +4622,7 @@ covers them).
   world and change nothing, so only procedures call them too (L0622,
   LN-015, LN-201), and no proof line does (L0908); in a procedure they
   may stand anywhere in an expression, as a view does
-  (`argument(k)[first + 1 for n]`), since no read changes what another
+  (`argument(k)[first + 1 .. first + n]`), since no read changes what another
   sees. Nim's `func` and SPARK's functions draw the same line: a
   function reads only its parameters (SPARK's global inputs are named in
   its contract, which Lane has no need of, having no globals, R53).

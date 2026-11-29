@@ -47,8 +47,8 @@ unit square_metres is metres * metres;
 type Log_Line is text[12];
 
 record Point {
-    x__count_i range 0 to 99;
-    y__count_i range 0 to 99;
+    x__count_i range 0 .. 99;
+    y__count_i range 0 .. 99;
 }
 
 choice Flights_Status {
@@ -68,7 +68,7 @@ constant LONGEST__KILOMETRES_I := 20_000;
 
 // Public: an importer lists it as it lists a function.
 outcome Parsed_Leg {
-    FOUND__PARSED_LEG gives distance__kilometres_i range 0 to 20_000,
+    FOUND__PARSED_LEG gives distance__kilometres_i range 0 .. 20_000,
     MALFORMED__PARSED_LEG,
 }
 
@@ -129,7 +129,7 @@ function parsed__parsed_leg(line__log_line);
 use local legs { LONGEST__KILOMETRES_I };
 constant LETTERS__COUNT_I := 26;
 constant GREETING__TEXT := "hello";
-variable trips__kilometres_i range 0 to 20_000 := 0;
+variable trips__kilometres_i range 0 .. 20_000 := 0;
 variable mean__count_f := 0.0f;
 
 procedure declarations(void) {
@@ -142,9 +142,9 @@ procedure declarations(void) {
     variable space__count_i_n range ?;
     variable share__count_f;
     variable line__text[80] := GREETING__TEXT;
-    variable tally__count_i[LETTERS__COUNT_I] range 0 to 1000 := { all := 0 };
-    variable todo__count_i_queue[64] range 0 to 99 := {};
-    variable age__log_line_to_count_i_map[16] range 0 to 150 := {};
+    variable tally__count_i[LETTERS__COUNT_I] range 0 .. 1000 := { all := 0 };
+    variable todo__count_i_queue[64] range 0 .. 99 := {};
+    variable age__log_line_to_count_i_map[16] range 0 .. 150 := {};
     space__count_i_n := line__text.find(" ");
     total__count_i := tally__count_i[first] + tally__count_i[last];
     here__point.x__count_i := LAST__COUNT_I;
@@ -158,7 +158,7 @@ procedure declarations(void) {
 
 - Declarations come first in every block (L0627). A local `variable` may start with no
   value, a float too (`share__count_f`), if every path assigns it before a read (L0628).
-- Only whole numbers declare `range LOW to HIGH`; a local may write `range ?` (calculated,
+- Only whole numbers declare `range LOW .. HIGH`; a local may write `range ?` (calculated,
   or L0723). Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
@@ -179,8 +179,8 @@ constant HALF__COUNT_F := 0.5f;
 constant CENTIS__COUNT_F := 100.0f;
 constant DT__SECONDS_Q delta 0.01 := 0.25;
 
-function expressions__count_i(a__count_i range 0 to 99, b__count_i range 1 to 99,
-        p__flag, q__flag) range -1000 to 1000 {
+function expressions__count_i(a__count_i range 0 .. 99, b__count_i range 1 .. 99,
+        p__flag, q__flag) range -1000 .. 1000 {
     constant SUM__COUNT_I := a__count_i + b__count_i + 1;
     constant MIXED__COUNT_I := (a__count_i * b__count_i) - SUM__COUNT_I;
     constant SHARE__COUNT_I := (a__count_i / PARTS__COUNT_I).round_toward_zero();
@@ -202,15 +202,15 @@ function clamped__metres_f(x__metres_f, limit__metres_f) {
 }
 
 function hundredths__count_i(x__metres_f, area__square_metres_f)
-        range -1_000_000 to 1_000_000 {
+        range -1_000_000 .. 1_000_000 {
     constant SIDE__METRES_F := HALF__COUNT_F * square_root(area__square_metres_f);
     constant SUM__METRES_F := x__metres_f + SIDE__METRES_F;
     return to_count((SUM__METRES_F * CENTIS__COUNT_F).round_nearest_even());
 }
 
-function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
-        v__metres_per_second_q range -100.0 to 100.0 delta 0.001)
-        range -100.0 to 1100.0 delta 0.01 {
+function stepped__metres_q(at__metres_q range 0.0 .. 1000.0 delta 0.01,
+        v__metres_per_second_q range -100.0 .. 100.0 delta 0.001)
+        range -100.0 .. 1100.0 delta 0.01 {
     constant MOVED__METRES_Q delta 0.01 := (v__metres_per_second_q * DT__SECONDS_Q).round_nearest_even();
     return at__metres_q + MOVED__METRES_Q;
 }
@@ -264,8 +264,8 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
 constant NINE__COUNT_I := 9;
 
 procedure arrays(void) {
-    variable grid__count_i[x: 4, y: 3] range 0 to 99 := { all := 1 };
-    variable capped__count_i[4] range 0 to 99 := { all := 0 };
+    variable grid__count_i[x: 4, y: 3] range 0 .. 99 := { all := 1 };
+    variable capped__count_i[4] range 0 .. 99 := { all := 0 };
     constant COLUMNS__COUNT_I := grid__count_i.x.length;
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1;
@@ -273,7 +273,7 @@ procedure arrays(void) {
     capped__count_i := grid__count_i[x: all, y: last];
     nines__count_i := grid__count_i.count_of(NINE__COUNT_I);
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
-    write_output(capped__count_i[first + 1 for all].sum());
+    write_output(capped__count_i[first + 1 .. last].sum());
     return;
 }
 ```
@@ -282,10 +282,11 @@ procedure arrays(void) {
   `x[i]`, `x[0]`, `x[x.length - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
 - Every index of two or more dimensions names them in order: `grid[x: first, y: last]`;
-  `grid.x.length` is one dimension's length. A view is a window, read and written in place:
-  `t[first + i for LENGTH__COUNT_I]`, `t[first + i for all]` (to the end), or a row,
-  `grid[x: all, y: first + i]`. It passes to a `name[]` parameter (a whole-number one
-  declares a range: `row__count_i[] range 0 to 9`; never `frame__byte[8]`, L0413).
+  `grid.x.length` is one dimension's length. A view is a window, read and written in place,
+  from its first position to its last, both included (LN-010):
+  `t[first + i .. first + i + (LENGTH__COUNT_I - 1)]`, `t[first + i .. last]` (to the end), or
+  a row, `grid[x: all, y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
+  declares a range: `row__count_i[] range 0 .. 9`; never `frame__byte[8]`, L0413).
 - Operators work element by element on arrays of one shape, a single value spread:
   `grid := grid + 1;`. `==` compares whole arrays. Reductions: `.sum()`, `.count_of(v)`,
   `.all_of(v)`, `.any_of(v)`, `.minimum()`, `.maximum()` (nullable unless the length is
@@ -296,10 +297,10 @@ procedure arrays(void) {
 ```lane
 constant ROUNDS__COUNT_I := 10;
 
-procedure control(input__text[], raw__count_i range 0 to 1000) {
+procedure control(input__text[], raw__count_i range 0 .. 1000) {
     constant NUMBER__COUNT_I_N := input__text.parse_integer();
-    variable speed__count_i range 0 to 120;
-    variable i__count_i range 0 to 100 := 0;
+    variable speed__count_i range 0 .. 120;
+    variable i__count_i range 0 .. 100 := 0;
     -- invariant i__count_i <= ROUNDS__COUNT_I;
     start context_count if context_count.restarts() < ROUNDS__COUNT_I {
         -- decreases ROUNDS__COUNT_I - context_count.restarts();
@@ -367,7 +368,7 @@ procedure control(input__text[], raw__count_i range 0 to 1000) {
 ```lane
 constant MAX__METRES_I := 1000;
 
-function clamped__metres_i(d__metres_i range -5000 to 5000) range 0 to 1000
+function clamped__metres_i(d__metres_i range -5000 .. 5000) range 0 .. 1000
 -- requires d__metres_i > -MAX__METRES_I;
 -- ensures clamped__metres_i <= MAX__METRES_I;
 -- derives clamped__metres_i from (d__metres_i);
@@ -416,7 +417,7 @@ procedure io__flights_status(void) {
     // Copy standard input to standard output, a chunk at a time.
     start context_read on read__read_result {
         DATA__READ_RESULT {
-            write_output(read__read_result.data__byte[first for read__read_result.size__count_i]);
+            write_output(read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1)]);
             read__read_result := read_chunk(standard_input());
             restart context_read;
         }
@@ -470,10 +471,10 @@ choice Gear_State {
 }
 
 record Engine_Frame {
-    speed__quarter_revolutions_per_minute_i range 0 to 65_535;
-    coolant__celsius_difference_i range -88 to 167;
+    speed__quarter_revolutions_per_minute_i range 0 .. 65_535;
+    coolant__celsius_difference_i range -88 .. 167;
     gear__gear_state_n;
-    oil__kilopascals_i range 0 to 4095;
+    oil__kilopascals_i range 0 .. 4095;
 }
 
 encoding Gear_State engine_can {
@@ -487,17 +488,17 @@ encoding Engine_Frame engine_can {
     byte[6],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
-    speed__quarter_revolutions_per_minute_i := bits[first for 16],
-    coolant__celsius_difference_i := bits[first + 16 for 8] TWOS_COMPLEMENT__SIGNEDNESS offset 40,
-    gear__gear_state_n := bits[first + 24 for 2],
-    oil__kilopascals_i := bits[first + 26 for 12],
-    unused := bits[first + 38 for all],
+    speed__quarter_revolutions_per_minute_i := bits[first .. first + 15],
+    coolant__celsius_difference_i := bits[first + 16 .. first + 23] TWOS_COMPLEMENT__SIGNEDNESS offset 40,
+    gear__gear_state_n := bits[first + 24 .. first + 25],
+    oil__kilopascals_i := bits[first + 26 .. first + 37],
+    unused := bits[first + 38 .. last],
 }
 ```
 
 - An encoding starts with its frame `byte[N]`, its byte order, and its bit numbering. Pair
   them: Intel (DBC `@1`) is `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`
-  (`bits[first + k for n]` counts from each byte's low bit); Motorola (DBC `@0`) is
+  (`bits[first + k .. first + k + (n - 1)]` counts from each byte's low bit); Motorola (DBC `@0`) is
   `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (from byte 0's top bit; a DBC
   start bit `s` is position `((8 * (s / 8)) + 7) - (s mod 8)`). A mixed pair warns (L0321) and
   reads wrong values.
@@ -535,7 +536,7 @@ function reversing__flag(frame__engine_frame) {
 // The sender's code for "not available".
 constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
 
-function oil__kilopascals_i_n(frame__engine_frame) range 0 to 4094 {
+function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
     return null if to_count(frame__engine_frame.oil__kilopascals_i)
             == to_count(OIL_NOT_AVAILABLE__BITS16);
     return frame__engine_frame.oil__kilopascals_i;
@@ -550,7 +551,7 @@ function parsed__parsed_leg(line__log_line) {
     constant SPACE__COUNT_I_N := line__log_line.find(" ");
     variable distance__kilometres_i_n range ?;
     return MALFORMED__PARSED_LEG if SPACE__COUNT_I_N is null;
-    distance__kilometres_i_n := line__log_line[first + SPACE__COUNT_I_N + 1 for all].parse_integer();
+    distance__kilometres_i_n := line__log_line[first + SPACE__COUNT_I_N + 1 .. last].parse_integer();
     return MALFORMED__PARSED_LEG if distance__kilometres_i_n is null;
     return MALFORMED__PARSED_LEG if (distance__kilometres_i_n < 0)
             or (distance__kilometres_i_n > LONGEST__KILOMETRES_I);
@@ -610,7 +611,7 @@ exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 | L0502, L0508, L0201 | a context can reach its end; a `return` after one that can't; `on` outside `start` | end every path with `leave`, `restart`, or `return`; delete code after; wrap `on` |
 | L0409, L0506 | main procedure `cruise__report(void)` that gives nothing | `report(void)` and `main: report,`, or `cruise__cruise_status` |
 | L0848 | liner parameter names differ from the body | repeat the signature exactly in both |
-| L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 to 99` |
+| L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 .. 99` |
 | L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
 | L0815 | `a + found__count_i_n` | `return if found__count_i_n is null;`, or `on` |
 | L0413, L0504 | `frame__byte[8]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |

@@ -275,10 +275,10 @@ COMMANDS
 RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_i_n` if it may be missing)
   says which values it can hold, after its name and any sizes:
-      variable floor__count_i range -10_000 to 10_000 := 0;
-      variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };
-      function lights__count_i(grid__flag[x:, y:]) range 0 to 1_000_000 {
-      procedure visit(x__count_i range 0 to 511) {
+      variable floor__count_i range -10_000 .. 10_000 := 0;
+      variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };
+      function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000 {
+      procedure visit(x__count_i range 0 .. 511) {
   Parameters, results, record fields, and module-level variables declare
   their range: they are where values cross from one part of a program to
   another. A local variable may write `range ?` instead, and the compiler
@@ -315,7 +315,7 @@ RANGES OF WHOLE NUMBERS
 
   A fixed-point value (`_q`) is a whole number of steps of its delta,
   which every `_q` declaration states (L0303), decimal or binary:
-      variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 := 0;
+      variable speed__metres_per_second_q range 0.0 .. 60.0 delta 0.001 := 0;
       constant GAIN__COUNT_Q delta 1/256 := 1.5;
   It is exact: `+`, `-`, and comparisons (`==` too) need one delta on
   both sides (L0306), and a value converts to another delta, or unit,
@@ -352,7 +352,7 @@ TWO RULES THAT SHAPE EVERY BLOCK
   value and assign it after them:
       variable high__count_i_n range ?;
       return null if DASH__COUNT_I_N is null;
-      high__count_i_n := line__text[first + DASH__COUNT_I_N + 1 for all].parse_integer();
+      high__count_i_n := line__text[first + DASH__COUNT_I_N + 1 .. last].parse_integer();
   Lane proves, along every path, that it is assigned before anything
   reads it (L0628): every arm assigns it, or the ones that don't leave
   or return. A constant always has its value. A whole array is refilled
@@ -457,7 +457,7 @@ POSITIONS: ANCHORED INDICES
       x[last]             the last position; `x[last - 1]` before it
       line__text[line__text.size()]      just after the used text
       x[first + context_walk.restarts()] the pass number of a context
-      line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]
+      line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]
                                          a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
   has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
@@ -472,7 +472,7 @@ NAMED DIMENSIONS
       variable grid__flag[x: 140, y: 140] := { all := false };
       grid__flag[x: first + 3, y: first + 5] := true;
       grid__flag.x.length                  the length of dimension x
-      function lit__count_i(grid__flag[x:, y:]) range 0 to 19_600 {
+      function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600 {
   Every index names every dimension, in the order they are declared
   (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
   order); an argument names the same dimensions as its parameter
@@ -480,25 +480,29 @@ NAMED DIMENSIONS
   counts, not positions, and a map's key (`m["ab"]`) is a key. On text
   `last` is the last slot (as `.length` is the capacity). Positions
   that `find` and `index_of` give count from `first`:
-  `line__text[first + COMMA__COUNT_I + 1 for all]`. An index past either
+  `line__text[first + COMMA__COUNT_I + 1 .. last]`. An index past either
   end is an error, never a wrap-around.
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each
-  dimension is named: a position drops it, a range `start for length`
-  (or `for all`, to the end) keeps it, and `all` keeps it whole:
-      line__text[first + 6 for 7]          7 characters from the 7th
-      grid[y: first + i, x: all]           a row
-      grid[y: first + 2 for 3, x: all]     3 whole rows
-      grid[y: first + 2 for 3, x: first + 4 for 5]
-                                           a block of 3 rows of 5
-      grid[y: all, x: first + j]           a column
+  dimension is named: a position drops it, a range `start .. end` keeps
+  it (both ends included, `.. last` to the end), and `all` keeps it
+  whole:
+      line__text[first + 6 .. first + 12]     7 characters from the 7th
+      grid[y: first + i, x: all]              a row
+      grid[y: first + 2 .. first + 4, x: all]
+                                              3 whole rows
+      grid[y: first + 2 .. first + 4, x: first + 4 .. first + 8]
+                                              a block of 3 rows of 5
+      grid[y: all, x: first + j]              a column
+  A view of `n` from `first + i` ends at `first + i + (n - 1)`; an empty
+  view ends one before it starts.
   A view is passed to a parameter with the same dimensions (`b[y:, x:]`
   for a block), looped over with `for` (row by row: each item is a row
   of the view), compared with `==`, copied into an array of its shape
   (`variable b__count_i[y: 3, x: 5] := grid[y: ..., x: ...];`), and
-  assigned to, which writes the array: `grid[y: first + 2 for 3, x:
-  first + 4 for 5] := { all := 0 };`. It is never stored. Its bounds are checked when it is
+  assigned to, which writes the array: `grid[y: first + 2 .. first + 4,
+  x: first + 4 .. first + 8] := { all := 0 };`. It is never stored. Its bounds are checked when it is
   made (L1001), unless constants or ranges prove them (`lane ranges`).
 
 ARRAY OPERATIONS

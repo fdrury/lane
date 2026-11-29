@@ -50,8 +50,8 @@ constant LINES__COUNT_I := 3;
 constant LINE_LENGTH__COUNT_I := 4;
 constant DEPTH__COUNT_I := 2;
 
-function total__count_i(block__count_i[x:, y:] range -1000 to 1000) range -1_000_000 to 1_000_000 {
-    variable sum__count_i range -1_000_000 to 1_000_000 := 0;
+function total__count_i(block__count_i[x:, y:] range -1000 .. 1000) range -1_000_000 .. 1_000_000 {
+    variable sum__count_i range -1_000_000 .. 1_000_000 := 0;
     start context_rows for row__count_i in block__count_i {
         start context_cells for cell__count_i in row__count_i {
             sum__count_i := sum__count_i + cell__count_i;
@@ -63,12 +63,12 @@ function total__count_i(block__count_i[x:, y:] range -1000 to 1000) range -1_000
 }
 
 // A view of a parameter that may itself be a view, passed on.
-function inner_total__count_i(block__count_i[x:, y:] range -1000 to 1000) range -1_000_000 to 1_000_000 {
-    return total__count_i(block__count_i[x: first + 1 for 1, y: first + 1 for all]) + block__count_i[x: last, y: last];
+function inner_total__count_i(block__count_i[x:, y:] range -1000 .. 1000) range -1_000_000 .. 1_000_000 {
+    return total__count_i(block__count_i[x: first + 1 .. first + 1, y: first + 1 .. last]) + block__count_i[x: last, y: last];
 }
 
-function line_total__count_i(line__count_i[] range -1000 to 1000) range -1_000_000 to 1_000_000 {
-    variable sum__count_i range -1_000_000 to 1_000_000 := 0;
+function line_total__count_i(line__count_i[] range -1000 .. 1000) range -1_000_000 .. 1_000_000 {
+    variable sum__count_i range -1_000_000 .. 1_000_000 := 0;
     start context_cells for cell__count_i in line__count_i {
         sum__count_i := sum__count_i + cell__count_i;
         restart context_cells;
@@ -77,15 +77,15 @@ function line_total__count_i(line__count_i[] range -1000 to 1000) range -1_000_0
 }
 
 procedure main(void) {
-    variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 to 100 := { all := 0 };
-    variable block__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 to 100;
-    variable column__count_i[HEIGHT__COUNT_I] range 0 to 100;
+    variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100 := { all := 0 };
+    variable block__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 .. 100;
+    variable column__count_i[HEIGHT__COUNT_I] range 0 .. 100;
     variable lines__text[x: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] := {
         "abc",
         "def",
         "ghi",
     };
-    variable cube__count_i[x: DEPTH__COUNT_I, w: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] range 0 to 100 := { all := 1 };
+    variable cube__count_i[x: DEPTH__COUNT_I, w: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] range 0 .. 100 := { all := 1 };
     start context_y if context_y.restarts() < HEIGHT__COUNT_I {
         start context_x if context_x.restarts() < WIDTH__COUNT_I {
             grid__count_i[x: first + context_y.restarts(), y: first + context_x.restarts()] := (context_y.restarts() * TENS__COUNT_I) + context_x.restarts();
@@ -94,7 +94,7 @@ procedure main(void) {
         restart context_y;
     } end context_y
     write_output("{{");
-    start context_shown_83 for shown_83__count_i in grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I] {
+    start context_shown_83 for shown_83__count_i in grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)] {
         start context_shown_86 if context_shown_83.restarts() > 0 {
             write_output(", ");
             leave context_shown_86;
@@ -125,7 +125,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     write_output("{{");
-    start context_shown_91 for shown_91__count_i in grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: all] {
+    start context_shown_91 for shown_91__count_i in grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: all] {
         start context_shown_94 if context_shown_91.restarts() > 0 {
             write_output(", ");
             leave context_shown_94;
@@ -144,19 +144,19 @@ procedure main(void) {
     } end context_shown_91
     write_output("}}");
     write_output("\n");
-    write_output(total__count_i(grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
+    write_output(total__count_i(grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)]));
     write_output("\n");
     write_output(total__count_i(grid__count_i));
     write_output("\n");
-    write_output(inner_total__count_i(grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
+    write_output(inner_total__count_i(grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)]));
     write_output("\n");
     write_output(inner_total__count_i(grid__count_i));
     write_output("\n");
     write_output(line_total__count_i(grid__count_i[x: all, y: first + LEFT__COUNT_I]));
     write_output("\n");
-    write_output(line_total__count_i(grid__count_i[x: first + 1, y: first + 1 for ROWS__COUNT_I]));
+    write_output(line_total__count_i(grid__count_i[x: first + 1, y: first + 1 .. first + ROWS__COUNT_I]));
     write_output("\n");
-    block__count_i := grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I];
+    block__count_i := grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)];
     write_output("{{");
     start context_shown_102 for shown_102__count_i in block__count_i {
         start context_shown_106 if context_shown_102.restarts() > 0 {
@@ -177,21 +177,21 @@ procedure main(void) {
     } end context_shown_102
     write_output("}}");
     write_output("\n");
-    start context_shown_108 if block__count_i == grid__count_i[x: first + TOP__COUNT_I for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I] {
+    start context_shown_108 if block__count_i == grid__count_i[x: first + TOP__COUNT_I .. first + TOP__COUNT_I + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)] {
         write_output("true\n");
         leave context_shown_108;
     } else {
         write_output("false\n");
         leave context_shown_108;
     } end context_shown_108
-    start context_shown_109 if block__count_i == grid__count_i[x: first for ROWS__COUNT_I, y: first for COLUMNS__COUNT_I] {
+    start context_shown_109 if block__count_i == grid__count_i[x: first .. first + (ROWS__COUNT_I - 1), y: first .. first + (COLUMNS__COUNT_I - 1)] {
         write_output("true\n");
         leave context_shown_109;
     } else {
         write_output("false\n");
         leave context_shown_109;
     } end context_shown_109
-    grid__count_i[x: first for ROWS__COUNT_I, y: first + LEFT__COUNT_I for COLUMNS__COUNT_I] := { all := SEVEN__COUNT_I };
+    grid__count_i[x: first .. first + (ROWS__COUNT_I - 1), y: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (COLUMNS__COUNT_I - 1)] := { all := SEVEN__COUNT_I };
     write_output("{{");
     start context_shown_39 for shown_39__count_i in grid__count_i {
         start context_shown_43 if context_shown_39.restarts() > 0 {
@@ -212,7 +212,7 @@ procedure main(void) {
     } end context_shown_39
     write_output("}}");
     write_output("\n");
-    grid__count_i[x: first + ROWS__COUNT_I for ROWS__COUNT_I, y: first for COLUMNS__COUNT_I] := block__count_i;
+    grid__count_i[x: first + ROWS__COUNT_I .. first + ROWS__COUNT_I + (ROWS__COUNT_I - 1), y: first .. first + (COLUMNS__COUNT_I - 1)] := block__count_i;
     write_output("{{");
     start context_shown_39 for shown_39__count_i in grid__count_i {
         start context_shown_43 if context_shown_39.restarts() > 0 {
@@ -254,7 +254,7 @@ procedure main(void) {
     } end context_shown_39
     write_output("}}");
     write_output("\n");
-    grid__count_i[x: first + 1 for ROWS__COUNT_I, y: first + 1 for COLUMNS__COUNT_I] := grid__count_i[x: first for ROWS__COUNT_I, y: first for COLUMNS__COUNT_I];
+    grid__count_i[x: first + 1 .. first + ROWS__COUNT_I, y: first + 1 .. first + COLUMNS__COUNT_I] := grid__count_i[x: first .. first + (ROWS__COUNT_I - 1), y: first .. first + (COLUMNS__COUNT_I - 1)];
     write_output("{{");
     start context_shown_39 for shown_39__count_i in grid__count_i {
         start context_shown_43 if context_shown_39.restarts() > 0 {
@@ -275,7 +275,7 @@ procedure main(void) {
     } end context_shown_39
     write_output("}}");
     write_output("\n");
-    start context_rows for row__count_i in grid__count_i[x: first + 1 for ROWS__COUNT_I, y: first + LINES__COUNT_I for ROWS__COUNT_I] {
+    start context_rows for row__count_i in grid__count_i[x: first + 1 .. first + ROWS__COUNT_I, y: first + LINES__COUNT_I .. first + LINES__COUNT_I + (ROWS__COUNT_I - 1)] {
         write_output("{{");
         start context_shown_134 for shown_134__count_i in row__count_i {
             start context_shown_136 if context_shown_134.restarts() > 0 {
@@ -331,7 +331,7 @@ procedure main(void) {
         leave context_shown_146;
     } end context_shown_146
     write_output("{{");
-    start context_shown_147 for shown_147__text in lines__text[x: first + 1 for ROWS__COUNT_I, y: first + 1 for ROWS__COUNT_I] {
+    start context_shown_147 for shown_147__text in lines__text[x: first + 1 .. first + ROWS__COUNT_I, y: first + 1 .. first + ROWS__COUNT_I] {
         start context_shown_148 if context_shown_147.restarts() > 0 {
             write_output(", ");
             leave context_shown_148;
@@ -383,7 +383,7 @@ procedure main(void) {
     } end context_shown_152
     write_output("}}");
     write_output("\n");
-    write_output(total__count_i(cube__count_i[x: all, w: first + 1, y: first + 1 for LINES__COUNT_I]));
+    write_output(total__count_i(cube__count_i[x: all, w: first + 1, y: first + 1 .. first + LINES__COUNT_I]));
     write_output("\n");
     write_output("{{");
     start context_shown_161 for shown_161__count_i in cube__count_i[x: all, w: first + ROWS__COUNT_I, y: first + ROWS__COUNT_I] {
@@ -396,7 +396,7 @@ procedure main(void) {
     } end context_shown_161
     write_output("}}");
     write_output("\n");
-    start context_shown_164 if cube__count_i[x: first + 1, w: first for ROWS__COUNT_I, y: first + ROWS__COUNT_I for ROWS__COUNT_I] == cube__count_i[x: first, w: first for ROWS__COUNT_I, y: first + ROWS__COUNT_I for ROWS__COUNT_I] {
+    start context_shown_164 if cube__count_i[x: first + 1, w: first .. first + (ROWS__COUNT_I - 1), y: first + ROWS__COUNT_I .. first + ROWS__COUNT_I + (ROWS__COUNT_I - 1)] == cube__count_i[x: first, w: first .. first + (ROWS__COUNT_I - 1), y: first + ROWS__COUNT_I .. first + ROWS__COUNT_I + (ROWS__COUNT_I - 1)] {
         write_output("true\n");
         leave context_shown_164;
     } else {
@@ -445,12 +445,12 @@ false
 pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
     [
         (
-            "[x: first + LATE__COUNT_I for PAIR__COUNT_I, y: first for PAIR__COUNT_I]",
+            "[x: first + LATE__COUNT_I .. first + LATE__COUNT_I + (PAIR__COUNT_I - 1), y: first .. first + (PAIR__COUNT_I - 1)]",
             "constant LATE__COUNT_I := 3;\nconstant PAIR__COUNT_I := 2;\n",
-            "the view [3 for 2] goes past the end of an array of 4",
+            "the view from position 3, 2 long, goes past the end of an array of 4",
         ),
         (
-            "[x: first for PAIR__COUNT_I, y: first + LATE__COUNT_I for all]",
+            "[x: first .. first + (PAIR__COUNT_I - 1), y: first + LATE__COUNT_I .. last]",
             "constant LATE__COUNT_I := 7;\nconstant PAIR__COUNT_I := 2;\n",
             "a view starts at 7, outside 0..6",
         ),
@@ -460,9 +460,9 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
             "index 6 is outside 0..5",
         ),
         (
-            "[x: first + 1 for PAIR__COUNT_I, y: first + 1 for LATE__COUNT_I]",
+            "[x: first + 1 .. first + PAIR__COUNT_I, y: first + 1 .. first + LATE__COUNT_I]",
             "constant LATE__COUNT_I := 6;\nconstant PAIR__COUNT_I := 2;\n",
-            "the view [1 for 6] goes past the end of an array of 6",
+            "the view from position 1, 6 long, goes past the end of an array of 6",
         ),
     ]
     .iter()
@@ -471,7 +471,7 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
         // array is a check error (L0726).
         let view = view.replace("LATE__COUNT_I", "at__count_i");
         let body = format!(
-            "    variable grid__count_i[x: 4, y: 6] range ? := {{ all := 1 }};\n    variable at__count_i range 0 to 9 := LATE__COUNT_I;\n    start context_parts for part__count_i in grid__count_i{view} {{\n        restart context_parts;\n    }} end context_parts\n"
+            "    variable grid__count_i[x: 4, y: 6] range ? := {{ all := 1 }};\n    variable at__count_i range 0 .. 9 := LATE__COUNT_I;\n    start context_parts for part__count_i in grid__count_i{view} {{\n        restart context_parts;\n    }} end context_parts\n"
         );
         (format!("{}{names}", main_with(&body)), *message)
     })
@@ -487,11 +487,11 @@ pub(crate) const BLOCK_VIEW_WRONG_SHAPE: &str = "procedure main(void) {
 }
 ";
 
-/// A program storing into a view of a `range 0 to 100` grid with `body`
+/// A program storing into a view of a `range 0 .. 100` grid with `body`
 /// (on lines 8 and after), then printing the grid.
 pub(crate) fn view_store(body: &str) -> String {
     main_with(&format!(
-        "    constant PAIR__COUNT_I := 2;\n    constant HUGE__COUNT_I := 500;\n    constant SEVEN__COUNT_I := 7;\n    variable grid__count_i[x: 2, y: 3] range 0 to 100 := {{ all := 1 }};\n    variable wide__count_i[x: 2, y: 2] range 0 to 1000 := {{ all := 1 }};\n    variable n__count_i range 0 to 1000 := SEVEN__COUNT_I;\n{body}    write_output(\"{{{{\");\n    start context_rows for row__count_i in grid__count_i {{\n        start context_row_comma if context_rows.restarts() > 0 {{\n            write_output(\", \");\n            leave context_row_comma;\n        }} end context_row_comma\n        write_output(\"{{{{\");\n        start context_values for value__count_i in row__count_i {{\n            start context_value_comma if context_values.restarts() > 0 {{\n                write_output(\", \");\n                leave context_value_comma;\n            }} end context_value_comma\n            write_output(\"{{value__count_i}}\");\n            restart context_values;\n        }} end context_values\n        write_output(\"}}}}\");\n        restart context_rows;\n    }} end context_rows\n    write_output(\"}}}}\\n\");\n"
+        "    constant PAIR__COUNT_I := 2;\n    constant HUGE__COUNT_I := 500;\n    constant SEVEN__COUNT_I := 7;\n    variable grid__count_i[x: 2, y: 3] range 0 .. 100 := {{ all := 1 }};\n    variable wide__count_i[x: 2, y: 2] range 0 .. 1000 := {{ all := 1 }};\n    variable n__count_i range 0 .. 1000 := SEVEN__COUNT_I;\n{body}    write_output(\"{{{{\");\n    start context_rows for row__count_i in grid__count_i {{\n        start context_row_comma if context_rows.restarts() > 0 {{\n            write_output(\", \");\n            leave context_row_comma;\n        }} end context_row_comma\n        write_output(\"{{{{\");\n        start context_values for value__count_i in row__count_i {{\n            start context_value_comma if context_values.restarts() > 0 {{\n                write_output(\", \");\n                leave context_value_comma;\n            }} end context_value_comma\n            write_output(\"{{value__count_i}}\");\n            restart context_values;\n        }} end context_values\n        write_output(\"}}}}\");\n        restart context_rows;\n    }} end context_rows\n    write_output(\"}}}}\\n\");\n"
     ))
 }
 
@@ -531,7 +531,7 @@ fn block_views_are_checked() {
     };
     // One part per dimension, each a dimension the array has (R56).
     assert_eq!(
-        check("    write_output(grid__count_i[x: first for 1, y: first, z: first].sum());\n"),
+        check("    write_output(grid__count_i[x: first .. first, y: first, z: first].sum());\n"),
         vec!["L0634"]
     );
     // A row names its whole dimension `all`, as every dimension is named.
@@ -540,7 +540,7 @@ fn block_views_are_checked() {
         Vec::<&str>::new()
     );
     assert_eq!(
-        check("    write_output(cube__count_i[x: first for 1, w: all, y: all].sum());\n"),
+        check("    write_output(cube__count_i[x: first .. first, w: all, y: all].sum());\n"),
         Vec::<&str>::new()
     );
     // Every dimension whole is the array itself.
@@ -557,21 +557,21 @@ fn block_views_are_checked() {
         check("    write_output(cube__count_i[x: first + 1, w: all, y: first + 1].sum());\n"),
         Vec::<&str>::new()
     );
-    // `[first for all]` is written `[all]`, and the message says so;
-    // `[first + 1 for all]`, to the end, stays.
+    // `[first .. last]` is written `[all]`, and the message says so;
+    // `[first + 1 .. last]`, to the end, stays.
     assert_eq!(
-        check("    write_output(cube__count_i[x: first for all, w: first + 1, y: first].sum());\n"),
+        check("    write_output(cube__count_i[x: first .. last, w: first + 1, y: first].sum());\n"),
         vec!["L0823"]
     );
     let (_, diags) = crate::front_end(&main_with(
-        "    variable cube__count_i[x: 2, w: 2, y: 2] range ? := { all := 1 };\n    write_output(cube__count_i[x: first for all, w: first + 1, y: first].sum());\n",
+        "    variable cube__count_i[x: 2, w: 2, y: 2] range ? := { all := 1 };\n    write_output(cube__count_i[x: first .. last, w: first + 1, y: first].sum());\n",
     ));
     assert_eq!(
         diags[0].message,
-        "a whole dimension is written `x: all`, not `x: first for all`"
+        "a whole dimension is written `x: all`, not `x: first .. last`"
     );
     assert_eq!(
-        check("    write_output(cube__count_i[x: first + 1 for all, w: first + 1, y: first].sum());\n"),
+        check("    write_output(cube__count_i[x: first + 1 .. last, w: first + 1, y: first].sum());\n"),
         Vec::<&str>::new()
     );
     // `all` alone is a bracket of its own, not part of an index.
@@ -581,22 +581,22 @@ fn block_views_are_checked() {
     );
     // Each bracket is anchored (R99) and counts positions.
     assert_eq!(
-        check("    variable at__count_i range 0 to 3 := 1;\n    write_output(grid__count_i[x: first for 1, y: at__count_i].sum());\n"),
+        check("    variable at__count_i range 0 .. 3 := 1;\n    write_output(grid__count_i[x: first .. first, y: at__count_i].sum());\n"),
         vec!["L0827"]
     );
     // A block has as many dimensions as its ranges: a column is one.
     assert_eq!(
-        check("    constant PAIR__COUNT_I := 2;\n    variable block__count_i[x: 2, y: 2] range ? := grid__count_i[x: first for PAIR__COUNT_I, y: first + 1];\n"),
+        check("    constant PAIR__COUNT_I := 2;\n    variable block__count_i[x: 2, y: 2] range ? := grid__count_i[x: first .. first + (PAIR__COUNT_I - 1), y: first + 1];\n"),
         vec!["L0823"]
     );
     // An argument has its parameter's dimensions (L0411).
     assert_eq!(
-        codes("function f__count_i(x__count_i[] range 0 to 9) range 0 to 9 {\n    return 0;\n}\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 6] range ? := { all := 1 };\n    write_output(f__count_i(grid__count_i[x: first for 1, y: first for 1]));\n    write_output(\"\\n\");\n    return;\n}\n"),
+        codes("function f__count_i(x__count_i[] range 0 .. 9) range 0 .. 9 {\n    return 0;\n}\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 6] range ? := { all := 1 };\n    write_output(f__count_i(grid__count_i[x: first .. first, y: first .. first]));\n    write_output(\"\\n\");\n    return;\n}\n"),
         vec!["L0411"]
     );
     // Only a view of a variable's array is a place.
     assert_eq!(
-        codes("function g__count_i(void) range 0 to 9 {\n    variable cells__count_i[x: 2, y: 2] range ? := { all := 0 };\n    return cells__count_i;\n}\nprocedure main(void) {\n    g__count_i()[x: first for 1, y: first] := { all := 1 };\n    return;\n}\n"),
+        codes("function g__count_i(void) range 0 .. 9 {\n    variable cells__count_i[x: 2, y: 2] range ? := { all := 0 };\n    return cells__count_i;\n}\nprocedure main(void) {\n    g__count_i()[x: first .. first, y: first] := { all := 1 };\n    return;\n}\n"),
         vec!["L0823"]
     );
     // A constant's view is read-only.
@@ -614,7 +614,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     }];
     let src = |param: &str| {
         format!(
-            "function first_of__{param}(x__{param}[] range 0 to 100) range 0 to 100 {{\n    return x__{param}[first];\n}}\nprocedure main(void) {{\n    variable grid__metres_i[x: 2, y: 3] range 0 to 100 := {{ all := 1 }};\n    write_output(first_of__{param}(grid__metres_i[x: all, y: first + 1]));\n    return;\n}}\n"
+            "function first_of__{param}(x__{param}[] range 0 .. 100) range 0 .. 100 {{\n    return x__{param}[first];\n}}\nprocedure main(void) {{\n    variable grid__metres_i[x: 2, y: 3] range 0 .. 100 := {{ all := 1 }};\n    write_output(first_of__{param}(grid__metres_i[x: all, y: first + 1]));\n    return;\n}}\n"
         )
     };
     // A column of metres is metres.
@@ -623,7 +623,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     // A block holds its array's range: copied whole into a narrower one,
     // it is L0725.
     let narrow = main_with(
-        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[x: 2, y: 3] range 0 to 100 := { all := 1 };\n    variable small__count_i[x: 2, y: 2] range 0 to 5 := grid__count_i[x: all, y: first for PAIR__COUNT_I];\n    write_output(small__count_i.sum());\n",
+        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[x: 2, y: 3] range 0 .. 100 := { all := 1 };\n    variable small__count_i[x: 2, y: 2] range 0 .. 5 := grid__count_i[x: all, y: first .. first + (PAIR__COUNT_I - 1)];\n    write_output(small__count_i.sum());\n",
     );
     assert_eq!(codes(&narrow), vec!["L0725"]);
     // Stored into a view, a value meets the array's range: a fill value
@@ -632,13 +632,13 @@ fn views_carry_their_arrays_units_and_ranges() {
     let store = view_store;
     assert_eq!(
         codes(&store(
-            "    grid__count_i[x: all, y: first for PAIR__COUNT_I] := { all := HUGE__COUNT_I };\n"
+            "    grid__count_i[x: all, y: first .. first + (PAIR__COUNT_I - 1)] := { all := HUGE__COUNT_I };\n"
         )),
         vec!["L0724"]
     );
     assert_eq!(
         codes(&store(
-            "    grid__count_i[x: all, y: first for PAIR__COUNT_I] := wide__count_i;\n"
+            "    grid__count_i[x: all, y: first .. first + (PAIR__COUNT_I - 1)] := wide__count_i;\n"
         )),
         vec!["L0725"]
     );
@@ -666,27 +666,27 @@ fn views_carry_their_arrays_units_and_ranges() {
 /// its column count, and its columns are empty; a fill stored into an
 /// empty view stores nothing. The same on every engine.
 pub(crate) const EMPTY_VIEWS: &str = r#"constant THREE__COUNT_I := 3;
-function count__count_i(column__count_i[] range 0 to 9) range 0 to 9 {
+function count__count_i(column__count_i[] range 0 .. 9) range 0 .. 9 {
     return column__count_i.length;
 }
-function columns__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+function columns__count_i(grid__count_i[row:, col:] range 0 .. 9) range 0 .. 9 {
     return grid__count_i.col.length;
 }
-function first_column__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+function first_column__count_i(grid__count_i[row:, col:] range 0 .. 9) range 0 .. 9 {
     return count__count_i(grid__count_i[row: all, col: first]);
 }
-function last_column__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+function last_column__count_i(grid__count_i[row:, col:] range 0 .. 9) range 0 .. 9 {
     return count__count_i(grid__count_i[row: all, col: last]);
 }
 procedure main(void) {
-    variable g__count_i[row: 3, col: 2] range 0 to 9 := { all := 1 };
-    write_output(columns__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
-    write_output(first_column__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
-    write_output(last_column__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
-    write_output(count__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: last]));
+    variable g__count_i[row: 3, col: 2] range 0 .. 9 := { all := 1 };
+    write_output(columns__count_i(g__count_i[row: first + THREE__COUNT_I .. last, col: all]));
+    write_output(first_column__count_i(g__count_i[row: first + THREE__COUNT_I .. last, col: all]));
+    write_output(last_column__count_i(g__count_i[row: first + THREE__COUNT_I .. last, col: all]));
+    write_output(count__count_i(g__count_i[row: first + THREE__COUNT_I .. last, col: last]));
     write_output("\n");
-    g__count_i[row: first for THREE__COUNT_I, col: first for 0] := { all := 0 };
-    g__count_i[row: first + THREE__COUNT_I for all, col: all] := { all := 0 };
+    g__count_i[row: first .. first + (THREE__COUNT_I - 1), col: first .. first - 1] := { all := 0 };
+    g__count_i[row: first + THREE__COUNT_I .. last, col: all] := { all := 0 };
     write_output(g__count_i[row: first, col: first]);
     write_output(g__count_i[row: last, col: last]);
     write_output("\n");
@@ -702,7 +702,7 @@ pub(crate) const EMPTY_VIEWS_OUTPUT: &str = "2000\n11\n";
 /// `first`. `body` is the statement using the position.
 pub(crate) fn last_in_a_later_dimension(body: &str) -> String {
     format!(
-        "constant FIVE__COUNT_I := 5;\nprocedure main(void) {{\n    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all := 0 }};\n    variable at__count_i range 0 to 9 := FIVE__COUNT_I;\n    variable zero__count_i range 0 to 9 := 0;\n{body}    return;\n}}\n"
+        "constant FIVE__COUNT_I := 5;\nprocedure main(void) {{\n    variable g__count_i[row: 3, col: 2] range 0 .. 9 := {{ all := 0 }};\n    variable at__count_i range 0 .. 9 := FIVE__COUNT_I;\n    variable zero__count_i range 0 .. 9 := 0;\n{body}    return;\n}}\n"
     )
 }
 
@@ -740,19 +740,19 @@ fn last_in_a_later_dimension_reads_no_row() {
 /// as a store certain to be outside its range is L0724.
 #[test]
 fn a_view_always_past_its_array_is_a_check_error() {
-    let src = "constant LONG__COUNT_I := 2_147_483_647;\nprocedure main(void) {\n    variable xs__count_i[2] range 0 to 9 := { all := 1 };\n    start context_each for item__count_i in xs__count_i[first for LONG__COUNT_I] {\n        xs__count_i[first] := item__count_i;\n        restart context_each;\n    } end context_each\n    return;\n}\n";
+    let src = "constant LONG__COUNT_I := 2_147_483_647;\nprocedure main(void) {\n    variable xs__count_i[2] range 0 .. 9 := { all := 1 };\n    start context_each for item__count_i in xs__count_i[first .. first + (LONG__COUNT_I - 1)] {\n        xs__count_i[first] := item__count_i;\n        restart context_each;\n    } end context_each\n    return;\n}\n";
     let d = crate::front_end(src).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0726");
     assert_eq!(
         d[0].message,
-        "the view `xs__count_i[first for LONG__COUNT_I]` always goes past `xs__count_i`: it starts at 0 and its length is 2147483647, but that dimension of `xs__count_i` has 2 element(s)"
+        "the view `xs__count_i[first .. first + (LONG__COUNT_I - 1)]` always goes past `xs__count_i`: it starts at 0 and its length is 2147483647, but that dimension of `xs__count_i` has 2 element(s)"
     );
     let grid = |part: &str| {
         format!(
             "constant THREE__COUNT_I := 3;\n{}",
             main_with(&format!(
-                "    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all := 0 }};\n    write_output(g__count_i[{part}].sum());\n"
+                "    variable g__count_i[row: 3, col: 2] range 0 .. 9 := {{ all := 0 }};\n    write_output(g__count_i[{part}].sum());\n"
             ))
         )
     };
@@ -761,9 +761,115 @@ fn a_view_always_past_its_array_is_a_check_error() {
         vec!["L0726"]
     );
     assert_eq!(
-        codes(&grid("row: first + THREE__COUNT_I for 1, col: all")),
+        codes(&grid(
+            "row: first + THREE__COUNT_I .. first + THREE__COUNT_I, col: all"
+        )),
         vec!["L0726"]
     );
     // At the end, a view of no elements fits.
-    assert!(codes(&grid("row: first + THREE__COUNT_I for 0, col: all")).is_empty());
+    assert!(codes(&grid(
+        "row: first + THREE__COUNT_I .. first + (THREE__COUNT_I - 1), col: all"
+    ))
+    .is_empty());
+}
+
+/// Views written from end to end (LN-010): the end is in the view, `last`
+/// runs to the end, an end from the other anchor, an empty view, a view
+/// of one element, and a range of bits; the same on the VM and natively.
+pub(crate) const ENDS: &str = r#"constant AT__COUNT_I := 2;
+constant WIDTH__COUNT_I := 3;
+constant START__COUNT_I[8] := {
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+};
+procedure main(void) {
+    variable xs__count_i[8] range 0 .. 99 := START__COUNT_I;
+    variable none__count_i range 0 .. 9 := 0;
+    write_output(xs__count_i[first + AT__COUNT_I .. first + AT__COUNT_I + (WIDTH__COUNT_I - 1)].sum());
+    write_output("\n");
+    write_output(xs__count_i[first + AT__COUNT_I .. last].sum());
+    write_output("\n");
+    write_output(xs__count_i[first + 1 .. last - 1].sum());
+    write_output("\n");
+    write_output(xs__count_i[last - 1 .. last].sum());
+    write_output("\n");
+    write_output(xs__count_i[first + AT__COUNT_I .. first + AT__COUNT_I].sum());
+    write_output("\n");
+    write_output(xs__count_i[first + AT__COUNT_I .. first + (AT__COUNT_I - 1)].sum());
+    write_output("\n");
+    write_output(xs__count_i[first .. first + (none__count_i - 1)].sum());
+    write_output("\n");
+    xs__count_i[first .. first + 1] := { all := 0 };
+    write_output(xs__count_i[first .. first + (WIDTH__COUNT_I - 1)].sum());
+    write_output("\n");
+    return;
+}
+"#;
+
+pub(crate) const ENDS_OUTPUT: &str = "39\n87\n81\n33\n12\n0\n0\n12\n";
+
+#[test]
+fn a_view_is_written_from_its_first_position_to_its_last() {
+    assert_eq!(
+        run_in(&[], ENDS, "main", ".".into()),
+        Ok(ENDS_OUTPUT.to_string())
+    );
+    let found = |body: &str| -> Vec<(&'static str, String, Option<String>)> {
+        crate::front_end(&main_with(body))
+            .1
+            .into_iter()
+            .filter(|d| d.severity == crate::diag::Severity::Error)
+            .map(|d| (d.code, d.message, d.help))
+            .collect()
+    };
+    let xs = "    variable xs__count_i[8] range 0 .. 9 := { all := 1 };\n";
+    // The forms before LN-010 name the new one.
+    assert_eq!(
+        found("    variable n__count_i range 0 to 9 := 0;\n"),
+        vec![(
+            "L0230",
+            "a range is written `LOW .. HIGH`".to_string(),
+            Some(
+                "write `range 0 .. 9` (LN-010); `to` is the word of `narrow(raw to dest)` only"
+                    .to_string()
+            ),
+        )]
+    );
+    assert_eq!(
+        found(&format!("{xs}    write_output(xs__count_i[first + 1 for 2].sum());\n")),
+        vec![(
+            "L0231",
+            "a view is written `[start .. end]`".to_string(),
+            Some("write `[first + 1 .. first + 2]` (LN-010): both ends are positions, and the end is in the view".to_string()),
+        )]
+    );
+    assert_eq!(
+        found(&format!("{xs}    write_output(xs__count_i[first + 1 for all].sum());\n"))[0].2,
+        Some("write `[first + 1 .. last]` (LN-010): both ends are positions, and the end is in the view".to_string())
+    );
+    // An end before one before the start, an end with no anchor, and one
+    // with two.
+    let d = found(&format!(
+        "{xs}    write_output(xs__count_i[first + 1 .. first - 1].sum());\n"
+    ));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, "L0232");
+    let d = found(&format!(
+        "{xs}    write_output(xs__count_i[first .. 1].sum());\n"
+    ));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, "L0827");
+    let d = found(&format!(
+        "{xs}    write_output(xs__count_i[first .. first + last].sum());\n"
+    ));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, "L0826");
+    // `1..5` is three tokens (LN-1127): a range needs no spaces.
+    assert!(found("    variable n__count_i range 1..5 := 1;\n").is_empty());
 }

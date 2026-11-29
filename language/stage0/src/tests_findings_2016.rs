@@ -59,7 +59,7 @@ pub(crate) const NULLABLE_VIEWS: &str = "constant LEG_STARTS__COUNT_I_N := {
 constant LEGS__COUNT_I := 3;
 constant SPAN__COUNT_I := 2;
 
-procedure show(xs__count_i_n[] range 0 to 9) {
+procedure show(xs__count_i_n[] range 0 .. 9) {
     start context_each for x__count_i_n in xs__count_i_n {
         start context_x on x__count_i_n {
             null {
@@ -77,9 +77,9 @@ procedure show(xs__count_i_n[] range 0 to 9) {
 }
 
 procedure main(void) {
-    variable starts__count_i_n[4] range 0 to 9 := LEG_STARTS__COUNT_I_N;
-    variable n__count_i range 0 to 4 := LEGS__COUNT_I;
-    start context_legs for start__count_i_n in starts__count_i_n[first for n__count_i] {
+    variable starts__count_i_n[4] range 0 .. 9 := LEG_STARTS__COUNT_I_N;
+    variable n__count_i range 0 .. 4 := LEGS__COUNT_I;
+    start context_legs for start__count_i_n in starts__count_i_n[first .. first + (n__count_i - 1)] {
         start context_shown_12 if start__count_i_n is null {
             write_output(\"true\\n\");
             leave context_shown_12;
@@ -89,8 +89,8 @@ procedure main(void) {
         } end context_shown_12
         restart context_legs;
     } end context_legs
-    show(starts__count_i_n[first + 1 for SPAN__COUNT_I]);
-    show(starts__count_i_n[last for all]);
+    show(starts__count_i_n[first + 1 .. first + SPAN__COUNT_I]);
+    show(starts__count_i_n[last .. last]);
     return;
 }
 ";
@@ -99,7 +99,7 @@ pub(crate) const NULLABLE_VIEWS_OUT: &str = "false\ntrue\nfalse\nnull\n3\n4\n";
 
 /// An index into an empty array (here a view of none of an array's
 /// elements) says the array is empty, not that the index is outside 0..0.
-pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 to 9) {
+pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 .. 9) {
     write_output(xs__count_i.length);
     write_output(\"\\n\");
     write_output(xs__count_i[first]);
@@ -108,8 +108,8 @@ pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 to 9) {
 }
 
 procedure main(void) {
-    variable x__count_i[3] range 0 to 9 := { all := 1 };
-    at(x__count_i[first for 0]);
+    variable x__count_i[3] range 0 .. 9 := { all := 1 };
+    at(x__count_i[first .. first - 1]);
     return;
 }
 ";
@@ -130,10 +130,10 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
     // Its elements still may be null: a parameter that holds none takes
     // neither the array nor a view of it.
     let src = format!(
-        "{}\nprocedure total(xs__count_i[] range 0 to 9) {{\n    return;\n}}\n",
+        "{}\nprocedure total(xs__count_i[] range 0 .. 9) {{\n    return;\n}}\n",
         NULLABLE_VIEWS.replace(
-            "    show(starts__count_i_n[last for all]);\n",
-            "    total(starts__count_i_n[first for SPAN__COUNT_I]);\n    total(starts__count_i_n);\n"
+            "    show(starts__count_i_n[last .. last]);\n",
+            "    total(starts__count_i_n[first .. first + (SPAN__COUNT_I - 1)]);\n    total(starts__count_i_n);\n"
         )
     );
     let d = diags(&src);
@@ -143,7 +143,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
         vec![
             (
                 "L0815",
-                "`starts__count_i_n[first for SPAN__COUNT_I]` may hold null, but `xs__count_i` holds no null"
+                "`starts__count_i_n[first .. first + (SPAN__COUNT_I - 1)]` may hold null, but `xs__count_i` holds no null"
             ),
             (
                 "L0815",
@@ -153,7 +153,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
     );
     // A nullable text is one value: its view needs a check first.
     let text =
-        main_with("    constant SPAN__COUNT_I := 2;\n    variable t__text_n[5] := null;\n    write_output(t__text_n[first for SPAN__COUNT_I]);\n");
+        main_with("    constant SPAN__COUNT_I := 2;\n    variable t__text_n[5] := null;\n    write_output(t__text_n[first .. first + (SPAN__COUNT_I - 1)]);\n");
     let d = diags(&text);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -172,7 +172,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
     assert_eq!(run(EMPTY_INDEX), Err(vec!["L1001"]));
     // A store, and an array that isn't empty.
     let src = main_with(
-        "    constant PAST_END__COUNT_I := 3;\n    constant MARK__COUNT_I := 2;\n    variable x__count_i[3] range 0 to 9 := { all := 1 };\n    variable i__count_i range 0 to 9 := PAST_END__COUNT_I;\n    x__count_i[first + i__count_i] := MARK__COUNT_I;\n",
+        "    constant PAST_END__COUNT_I := 3;\n    constant MARK__COUNT_I := 2;\n    variable x__count_i[3] range 0 .. 9 := { all := 1 };\n    variable i__count_i range 0 .. 9 := PAST_END__COUNT_I;\n    x__count_i[first + i__count_i] := MARK__COUNT_I;\n",
     );
     let errors = crate::tests::run_shown(&[], &src, "main", ".".into())
         .1
@@ -184,7 +184,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
 fn anchors_are_written_once() {
     let src = |index: &str| {
         main_with(&format!(
-            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 to 9 := {{ all := 0 }};\n    variable w__count_i range 1 to 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
+            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 .. 9 := {{ all := 0 }};\n    variable w__count_i range 1 .. 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
         ))
     };
     // Finding 46: L0827's help keeps the one `first` and groups the count.
@@ -236,7 +236,7 @@ fn anchors_are_written_once() {
         .contains("counts from `last` and then from `last` again"));
     // A position inside another index is that index's own.
     let nested = main_with(
-        "    variable x__count_i[5] range 0 to 4 := { all := 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
+        "    variable x__count_i[5] range 0 .. 4 := { all := 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
     );
     assert!(diags(&nested).is_empty(), "{:#?}", diags(&nested));
     assert_eq!(run(&nested).unwrap(), "0\n");
@@ -249,7 +249,7 @@ fn a_nullable_value_is_compared_after_a_test() {
     // only when the value is present (R106).
     let body = |line: &str| {
         main_with(&format!(
-            "    constant TARGET__COUNT_I := 3;\n    variable x__count_i_n range 0 to 9 := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
+            "    constant TARGET__COUNT_I := 3;\n    variable x__count_i_n range 0 .. 9 := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
         ))
     };
     let d = diags(&body("x__count_i_n == TARGET__COUNT_I"));
@@ -268,13 +268,13 @@ fn a_nullable_value_is_compared_after_a_test() {
     ));
     // An array (or a view) that may hold null isn't compared whole either.
     let arrays = main_with(
-        "    variable a__count_i_n[2] range 0 to 9 := { all := null };\n    variable b__count_i_n[2] range 0 to 9 := { all := 1 };\n    write_output(a__count_i_n[first for 1] == b__count_i_n[first for 1]);\n",
+        "    variable a__count_i_n[2] range 0 .. 9 := { all := null };\n    variable b__count_i_n[2] range 0 .. 9 := { all := 1 };\n    write_output(a__count_i_n[first .. first] == b__count_i_n[first .. first]);\n",
     );
     let d = diags(&arrays);
     assert_eq!(d.len(), 2, "{d:#?}");
     assert_eq!(
         d[0].message,
-        "`a__count_i_n[first for 1]` may hold null, and null is no value, so `==` can't compare it"
+        "`a__count_i_n[first .. first]` may hold null, and null is no value, so `==` can't compare it"
     );
     // The forms the help gives check and run.
     for (line, out) in [

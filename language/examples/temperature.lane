@@ -14,7 +14,7 @@
 
 // How much warmer it got: the difference of two readings, between the
 // coldest and the hottest air temperatures measured on Earth.
-function warming__kelvin_i(morning__celsius_i range -90 to 60, noon__celsius_i range -90 to 60) range -150 to 150 {
+function warming__kelvin_i(morning__celsius_i range -90 .. 60, noon__celsius_i range -90 .. 60) range -150 .. 150 {
     return noon__celsius_i - morning__celsius_i;
 }
 

@@ -37,6 +37,7 @@ choice Token_Kind {
     PLUS_ASSIGN__TOKEN_KIND,
     MINUS_ASSIGN__TOKEN_KIND,
     DOT__TOKEN_KIND,
+    DOT_DOT__TOKEN_KIND,
     STAR__TOKEN_KIND,
     SLASH__TOKEN_KIND,
     LEFT_PARENTHESIS__TOKEN_KIND,
@@ -64,9 +65,9 @@ choice Token_Kind {
 // A place in the source: the offset of a byte from the start, and its
 // line and column, both from 1. A column counts bytes, as stage 0's do.
 record Cursor {
-    at__count_i range 0 to 1_048_576;
-    line__count_i range 1 to 1_048_577;
-    column__count_i range 1 to 1_048_577;
+    at__count_i range 0 .. 1_048_576;
+    line__count_i range 1 .. 1_048_577;
+    column__count_i range 1 .. 1_048_577;
 }
 
 // One token: its kind, where it starts, and where it ends (the place just
@@ -78,7 +79,7 @@ record Cursor {
 // for any other kind, and for a bit pattern stage 0 refuses, L0106).
 record Token {
     kind__token_kind;
-    keyword__count_i range 0 to 60;
+    keyword__count_i range 0 .. 60;
     value__bits64;
     start__cursor;
     end__cursor;
@@ -91,8 +92,8 @@ record Token {
 record Lexer_State {
     cursor__cursor;
     proof_open__flag;
-    proof_line__count_i range 0 to 1_048_577;
-    last_line__count_i range 0 to 1_048_577;
+    proof_line__count_i range 0 .. 1_048_577;
+    last_line__count_i range 0 .. 1_048_577;
 }
 
 // What one step of the lexer found: a token; a `//` comment, whose line
@@ -132,9 +133,9 @@ choice Text_Piece {
 
 record Text_Step {
     piece__text_piece;
-    code__count_i range 0 to 255;
+    code__count_i range 0 .. 255;
     inner__cursor;
-    inner_end__count_i range 0 to 1_048_576;
+    inner_end__count_i range 0 .. 1_048_576;
     after__cursor;
 }
 

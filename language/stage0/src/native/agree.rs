@@ -218,7 +218,7 @@ record Frame {
     /// compared, returned and used as an index.
     pub(crate) const NULLABLE_CHOICES: &str = r#"variable last__gear_state_n := null;
 
-function gear_code__count_i(g__gear_state) range 0 to 9 {
+function gear_code__count_i(g__gear_state) range 0 .. 9 {
     start context_c on g__gear_state {
         PARK__GEAR_STATE {
             return 0;
@@ -235,7 +235,7 @@ function present__gear_state(g__gear_state_n) {
 }
 
 procedure show(f__frame) {
-    variable tally__count_i[Gear_State] range 0 to 9 := { all := 0 };
+    variable tally__count_i[Gear_State] range 0 .. 9 := { all := 0 };
     start context_gear on f__frame.gear__gear_state_n {
         null {
             write_output("null");
@@ -404,7 +404,7 @@ last park
     fn nullable_values_known_present_are_values() {
         let recipe = vec![crate::Recipe {
             file: "page.recipe".into(),
-            source: "record Page {\n    length__count_i range 0 to 99;\n}\n".into(),
+            source: "record Page {\n    length__count_i range 0 .. 99;\n}\n".into(),
         }];
         let src = r#"procedure main(void) {
     constant LINE__TEXT := "ab 12";
@@ -413,18 +413,18 @@ last park
     variable page__page := Page {
         length__count_i := 0,
     };
-    variable spare__count_i[3] range 0 to 99 := { all := 0 };
+    variable spare__count_i[3] range 0 .. 99 := { all := 0 };
     variable word__text[4] := "";
     start context_at on AT__COUNT_I_N {
         null {
             leave context_at;
         }
         not null {
-            variable list__count_i[2] range 0 to 99 := {
+            variable list__count_i[2] range 0 .. 99 := {
                 AT__COUNT_I_N,
                 AT__COUNT_I_N,
             };
-            variable fill__count_i[2] range 0 to 99 := { all := AT__COUNT_I_N };
+            variable fill__count_i[2] range 0 .. 99 := { all := AT__COUNT_I_N };
             page__page.length__count_i := AT__COUNT_I_N;
             spare__count_i[first + 1] := AT__COUNT_I_N;
             spare__count_i := { all := AT__COUNT_I_N };
@@ -460,16 +460,16 @@ function low__bits8(b__bits8) {
 }
 
 procedure main(void) {
-    variable xs__count_i[5] range 0 to 99 := { all := 1 };
-    variable grid__count_i[row: 2, col: 3] range 0 to 99 := { all := 1 };
-    variable n__count_i range 0 to 5 := TWO__COUNT_I;
+    variable xs__count_i[5] range 0 .. 99 := { all := 1 };
+    variable grid__count_i[row: 2, col: 3] range 0 .. 99 := { all := 1 };
+    variable n__count_i range 0 .. 5 := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
-    start context_each for x__count_i in xs__count_i[first + 1 for n__count_i] {
+    start context_each for x__count_i in xs__count_i[first + 1 .. first + n__count_i] {
         xs__count_i[first + 1] := xs__count_i[first + 1] + x__count_i;
         write_output(x__count_i);
         restart context_each;
     } end context_each
-    start context_column for g__count_i in grid__count_i[row: first for n__count_i, col: last] {
+    start context_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1), col: last] {
         grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
         write_output(g__count_i);
         restart context_column;

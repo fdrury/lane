@@ -144,7 +144,7 @@ const WARN: &str = "constant LIMIT__COUNT_I := 160;
 constant FAST__COUNT_I := 170;
 constant SLOW__COUNT_I := 100;
 
-function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
+function warn__flag(speed__count_i range 0 .. 400, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
 }
 
@@ -260,7 +260,7 @@ constant CRAWL__COUNT_I := 50;
 constant CRUISE__COUNT_I := 120;
 constant RACE__COUNT_I := 170;
 
-function band__count_i(speed__count_i range 0 to 400) range 0 to 2 {
+function band__count_i(speed__count_i range 0 .. 400) range 0 .. 2 {
     start context_band if speed__count_i < SLOW_LIMIT__COUNT_I {
         return 0;
     } else if speed__count_i < FAST_LIMIT__COUNT_I {
@@ -319,8 +319,8 @@ fn else_if_chain() {
 
 const GUARD: &str = "constant SAMPLE__COUNT_I := 5;
 
-function scan__count_i(values__count_i[] range 0 to 100, done__flag) range 0 to 1000 {
-    variable total__count_i range 0 to 1000 := 0;
+function scan__count_i(values__count_i[] range 0 .. 100, done__flag) range 0 .. 1000 {
+    variable total__count_i range 0 .. 1000 := 0;
     start context_scan for value__count_i in values__count_i {
         leave context_scan if (value__count_i == 0) or done__flag;
         total__count_i := total__count_i + value__count_i;
@@ -330,7 +330,7 @@ function scan__count_i(values__count_i[] range 0 to 100, done__flag) range 0 to 
 }
 
 procedure zero(void) {
-    variable values__count_i[2] range 0 to 100 := {
+    variable values__count_i[2] range 0 .. 100 := {
         0,
         1,
     };
@@ -340,7 +340,7 @@ procedure zero(void) {
 }
 
 procedure stays(void) {
-    variable values__count_i[1] range 0 to 100 := {
+    variable values__count_i[1] range 0 .. 100 := {
         SAMPLE__COUNT_I,
     };
     write_output(scan__count_i(values__count_i, false));
@@ -349,7 +349,7 @@ procedure stays(void) {
 }
 
 procedure done(void) {
-    variable values__count_i[1] range 0 to 100 := {
+    variable values__count_i[1] range 0 .. 100 := {
         SAMPLE__COUNT_I,
     };
     write_output(scan__count_i(values__count_i, true));
@@ -469,7 +469,7 @@ constant LOW_NIBBLE__BITS8 := 0x0F;
 constant OTHER__COUNT_I := 2;
 constant SAME__COUNT_I := 3;
 
-function f__flag(a__count_i range 0 to 9, b__count_i range 0 to 9)
+function f__flag(a__count_i range 0 .. 9, b__count_i range 0 .. 9)
 -- requires (a__count_i > 0) and (b__count_i > 0);
 {
     return a__count_i == b__count_i;
@@ -518,8 +518,8 @@ procedure main(void) {
 #[test]
 fn inserted_checks_count_and_fail() {
     let src = "procedure main(void) {
-    variable a__count_i[2] range 0 to 9 := { all := 0 };
-    variable k__count_i range 0 to 9 := 1;
+    variable a__count_i[2] range 0 .. 9 := { all := 0 };
+    variable k__count_i range 0 .. 9 := 1;
     write_output(a__count_i[first + k__count_i]);
     k__count_i := k__count_i + 1;
     write_output(a__count_i[first + k__count_i]);

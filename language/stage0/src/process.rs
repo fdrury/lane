@@ -45,14 +45,14 @@ choice File_Error {
 }
 
 outcome Open_Result {
-    OPENED__OPEN_RESULT gives file__count_i range 0 to 9_223_372_036_854_775_807,
+    OPENED__OPEN_RESULT gives file__count_i range 0 .. 9_223_372_036_854_775_807,
     FAILED__OPEN_RESULT gives open_error__file_error,
 }
 
 // A read: DATA with the bytes, of which the first `size__count_i` were
 // filled, the end, or why it failed.
 outcome Read_Result {
-    DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 to 65_536),
+    DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 .. 65_536),
     ENDED__READ_RESULT,
     FAILED__READ_RESULT gives read_error__file_error,
 }
@@ -65,7 +65,7 @@ outcome Write_Result {
 // The current folder: FOUND with its path, the first
 // `folder_size__count_i` bytes of `folder__byte`, or why it can't be found.
 outcome Folder_Result {
-    FOUND__FOLDER_RESULT gives (folder__byte[4096], folder_size__count_i range 1 to 4096),
+    FOUND__FOLDER_RESULT gives (folder__byte[4096], folder_size__count_i range 1 .. 4096),
     FAILED__FOLDER_RESULT gives folder_error__file_error,
 }
 
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn only_procedures_open_and_read_files() {
-        let in_function = "function first__count_i(void) range 0 to 65_536 {
+        let in_function = "function first__count_i(void) range 0 .. 65_536 {
     variable got__read_result := read_chunk(standard_input());
     start context_got on got__read_result {
         DATA__READ_RESULT {
@@ -504,12 +504,12 @@ procedure main(void) {
         // it (LN-015): each is for procedures only.
         assert_eq!(codes(in_function), ["L0622", "L0622"]);
         // The language's types are there for every program to use.
-        let in_procedure = "procedure got__count_i(void) range 0 to 1 {
+        let in_procedure = "procedure got__count_i(void) range 0 .. 1 {
     variable got__read_result := read_chunk(standard_input());
     write_output(argument(0));
     start context_got on got__read_result {
         DATA__READ_RESULT {
-            write_output(got__read_result.data__byte[first for got__read_result.size__count_i]);
+            write_output(got__read_result.data__byte[first .. first + (got__read_result.size__count_i - 1)]);
             return 0;
         }
         ENDED__READ_RESULT, FAILED__READ_RESULT {
@@ -595,7 +595,7 @@ procedure guarded(k__count_i range 0 to 9)
         let src = "procedure main(void) {
     variable b__byte := to_byte(\"a\");
     variable c__bits8 := 0x1;
-    variable n__count_i range 0 to 255 := to_count(b__byte);
+    variable n__count_i range 0 .. 255 := to_count(b__byte);
     write_output(b__byte == to_byte(n__count_i));
     write_output(b__byte + b__byte);
     write_output(b__byte == c__bits8);

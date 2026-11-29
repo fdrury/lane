@@ -4,7 +4,7 @@
 //! checker can't prove in range.
 //!
 //! **Where ranges are written.** A whole number (`_i`, or nullable `_i_n`)
-//! declares its range after its name and any sizes: `range LOW to HIGH`,
+//! declares its range after its name and any sizes: `range LOW .. HIGH`,
 //! with bounds that are constant expressions, or `range ?`. Parameters,
 //! function results, record fields (and outcome payloads), and module-level
 //! variables declare an explicit range; local variables declare one or
@@ -4246,7 +4246,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         span.line
                     ),
                     format!(
-                        "declare a range, `variable {name} range LOW to HIGH := ...;` (checked where it is stored), or bound the loop: `start {c} if {c}.restarts() < N`, a for-each over an array, or a counter compared with a limit on the start line (`if i__count_i < LIMIT__COUNT_I`) and stepped on every pass",
+                        "declare a range, `variable {name} range LOW .. HIGH := ...;` (checked where it is stored), or bound the loop: `start {c} if {c}.restarts() < N`, a for-each over an array, or a counter compared with a limit on the start line (`if i__count_i < LIMIT__COUNT_I`) and stepped on every pass",
                         c = culprit.map_or("context_x".to_string(), |c| self.ctxs[c].name.text.clone())
                     ),
                 )
@@ -4257,7 +4257,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     span.line
                 ),
                 format!(
-                    "declare a range, `variable {name} range LOW to HIGH := ...;`, checked where it is stored; only `x + d` and `x - d` (or a clamp with `minimum`/`maximum`) in a bounded loop are calculated"
+                    "declare a range, `variable {name} range LOW .. HIGH := ...;`, checked where it is stored; only `x + d` and `x - d` (or a clamp with `minimum`/`maximum`) in a bounded loop are calculated"
                 ),
             ),
             (Why::Depends, Some((text, span))) => (
@@ -4265,7 +4265,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     "the range of `{name}` can't be calculated: `{text}` (line {}) uses a value whose range can't be calculated either",
                     span.line
                 ),
-                "declare that value's range first, or declare this one: `range LOW to HIGH`".to_string(),
+                "declare that value's range first, or declare this one: `range LOW .. HIGH`".to_string(),
             ),
             (Why::UnboundedInput, Some((text, span))) => (
                 format!(
@@ -4273,7 +4273,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     span.line
                 ),
                 format!(
-                    "declare a range, `variable {name} range LOW to HIGH := ...;`; the value is then checked where it is stored (the length of an array parameter isn't known when compiling, and a value from outside, such as `parse_integer()`, can be any 64-bit number)"
+                    "declare a range, `variable {name} range LOW .. HIGH := ...;`; the value is then checked where it is stored (the length of an array parameter isn't known when compiling, and a value from outside, such as `parse_integer()`, can be any 64-bit number)"
                 ),
             ),
             (Why::TooWide, _) => (
@@ -4281,11 +4281,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                     "the calculated range of `{name}`, {}, is wider than 64 bits",
                     self.r[v].map_or("?".into(), |x| x.show())
                 ),
-                format!("declare a narrower range: `variable {name} range LOW to HIGH := ...;`"),
+                format!("declare a narrower range: `variable {name} range LOW .. HIGH := ...;`"),
             ),
             (_, None) => (
                 format!("the range of `{name}` (line {decl_line}) can't be calculated"),
-                format!("declare a range: `variable {name} range LOW to HIGH := ...;`"),
+                format!("declare a range: `variable {name} range LOW .. HIGH := ...;`"),
             ),
         };
         if !self.quiet {
@@ -5718,7 +5718,7 @@ impl Validator<'_> {
                 self,
                 at,
                 format!("a range bound must be a constant: `{}` isn't", show(if l.is_none() { low } else { high })),
-                "write numbers, constants, and arithmetic on them: `range 0 to GRID_SIZE__COUNT_I - 1`",
+                "write numbers, constants, and arithmetic on them: `range 0 .. GRID_SIZE__COUNT_I - 1`",
             );
             return None;
         };
@@ -5727,7 +5727,7 @@ impl Validator<'_> {
                 self,
                 *span,
                 format!("this range is empty: {l} is above {h}"),
-                "write the lower bound first: `range LOW to HIGH`",
+                "write the lower bound first: `range LOW .. HIGH`",
             );
             return None;
         }
@@ -5838,7 +5838,7 @@ impl Validator<'_> {
                 &d.name,
                 &d.range,
                 "a module-level variable",
-                &format!("variable {} range LOW to HIGH := ...;", d.name.text),
+                &format!("variable {} range LOW .. HIGH := ...;", d.name.text),
                 none,
             ),
             (None, false) if whole => {
@@ -5851,7 +5851,7 @@ impl Validator<'_> {
                         number_kind(&d.name.norm)
                     ),
                     format!(
-                        "write `variable {}{} range ? := ...;`, or `range LOW to HIGH` (R22, R98)",
+                        "write `variable {}{} range ? := ...;`, or `range LOW .. HIGH` (R22, R98)",
                         d.name.text,
                         if d.dims.is_empty() { "" } else { "[...]" }
                     ),
@@ -6047,7 +6047,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         &f.name,
                         &f.range,
                         "a record field",
-                        &format!("{} range LOW to HIGH;", f.name.text),
+                        &format!("{} range LOW .. HIGH;", f.name.text),
                         &r.file,
                     );
                     let dims = f
@@ -6096,7 +6096,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         &p.range,
                         "a parameter",
                         &format!(
-                            "{}{} range LOW to HIGH",
+                            "{}{} range LOW .. HIGH",
                             p.name.text,
                             if p.names.is_empty() {
                                 "[]".repeat(p.dims.len())
@@ -6121,7 +6121,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         r,
                         &f.result_range,
                         "a function's result",
-                        &format!("function {}(...) range LOW to HIGH", f.name.text),
+                        &format!("function {}(...) range LOW .. HIGH", f.name.text),
                         &None,
                     ),
                     None => {

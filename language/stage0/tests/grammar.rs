@@ -662,6 +662,7 @@ fn terminal(tok: &Tok) -> Option<String> {
         Tok::PlusAssign => "+=",
         Tok::MinusAssign => "-=",
         Tok::Dot => ".",
+        Tok::DotDot => "..",
         Tok::Star => "*",
         Tok::Slash => "/",
         Tok::LParen => "(",
@@ -746,6 +747,7 @@ fn token_kinds() -> Vec<Tok> {
             Tok::Eof => 42,
             Tok::Float(_) => 43,
             Tok::ProofMark => 44,
+            Tok::DotDot => 45,
         }
     }
     let kinds = vec![
@@ -794,6 +796,7 @@ fn token_kinds() -> Vec<Tok> {
         Tok::Eof,
         Tok::Float(String::new()),
         Tok::ProofMark,
+        Tok::DotDot,
     ];
     for (k, t) in kinds.iter().enumerate() {
         assert_eq!(ordinal(t), k, "token_kinds is out of order at {t:?}");
@@ -1394,16 +1397,16 @@ fn grammar_accepts_and_rejects_samples() {
     let accepted: &[(&str, &str)] = &[
         ("Program", "use lib maths.trig { sine__turns_q };"),
         ("Program", "constant RIGHT_OF__HEADING[Heading] := {\n    NORTH__HEADING := EAST__HEADING,\n    EAST__HEADING := SOUTH__HEADING,\n};"),
-        ("Program", "variable grid__flag[x: 10, y: 10] := { all false };"),
+        ("Program", "variable grid__flag[x: 10, y: 10] := { all := false };"),
         ("Program", "procedure p(void) { null := f__count_i(g__count_i[y is row, x is column]); return; }"),
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
-        ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
-        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
-        ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag)\n-- requires x__flag;"),
+        ("Program", "procedure p(a__count_i range 0 .. 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 .. last, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
+        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 .. 4), B__R, }"),
+        ("Spec", "function f__count_i(void) range 0 .. 1;\nprocedure p(x__flag)\n-- requires x__flag;"),
         ("Recipe", "encoding G bus {\n    A__G := 0b0,\n    B__G := 0x1,\n}\nencoding G exit_code {\n    A__G := 0,\n    B__G := 1,\n}"),
-        ("Spec", "unit nautical_miles;\nrecord Fix { north__nautical_miles_i range 0 to 9; }\nfunction north__nautical_miles_i(at__fix) range 0 to 9;"),
-        ("Program", "function f__count_i(a__count_i range 0 to 9, b__flag) range 0 to 9\n-- requires a__count_i < 9;\n-- ensures f__count_i >= a__count_i;\n-- derives f__count_i from (a__count_i,\n--     b__flag);\n{\n    variable n__count_i range 0 to 9 := a__count_i;\n    -- invariant n__count_i >= 0;\n    start loop_n if n__count_i < 9 {\n        -- decreases 9 - n__count_i;\n        -- invariant n__count_i < 9;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return n__count_i;\n}"),
-        ("Program", "function g__count_i(d__count_i range 0 to 9) range 0 to 9\n-- recursion <= 9;\n-- decreases d__count_i;\n-- derives g__count_i from (void);\n{\n    return 0;\n}"),
+        ("Spec", "unit nautical_miles;\nrecord Fix { north__nautical_miles_i range 0 .. 9; }\nfunction north__nautical_miles_i(at__fix) range 0 .. 9;"),
+        ("Program", "function f__count_i(a__count_i range 0 .. 9, b__flag) range 0 .. 9\n-- requires a__count_i < 9;\n-- ensures f__count_i >= a__count_i;\n-- derives f__count_i from (a__count_i,\n--     b__flag);\n{\n    variable n__count_i range 0 .. 9 := a__count_i;\n    -- invariant n__count_i >= 0;\n    start loop_n if n__count_i < 9 {\n        -- decreases 9 - n__count_i;\n        -- invariant n__count_i < 9;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return n__count_i;\n}"),
+        ("Program", "function g__count_i(d__count_i range 0 .. 9) range 0 .. 9\n-- recursion <= 9;\n-- decreases d__count_i;\n-- derives g__count_i from (void);\n{\n    return 0;\n}"),
         ("Program", "constant A__FLAG := ((not B__FLAG) and C__FLAG) or (not (D__FLAG or E__FLAG));"),
         ("Program", "constant A__FLAG := (not B__FLAG) xor C__FLAG xor not D__FLAG;"),
         ("Program", "procedure p(void) { start context_a if (not b__flag) and c__flag { leave context_a; } end context_a }"),
@@ -1436,7 +1439,7 @@ limits {
         ("Program", "constant A__FLAG := B__FLAG or not C__FLAG;", "no binding order for `not` (LN-007)"),
         ("Program", "procedure p(void) { start context_a if not b__flag and c__flag { leave context_a; } end context_a }", "no binding order for `not` in a header (LN-007)"),
         ("Program", "constant A__COUNT_I;", "a constant has its value"),
-        ("Program", "variable a__count_i range 0 to 9;", "a module-level variable has its value (R112)"),
+        ("Program", "variable a__count_i range 0 .. 9;", "a module-level variable has its value (R112)"),
         ("Program", "constant A__COUNT_I := g__count_i[first, first];", "one index per bracket"),
         ("Program", "procedure p(void) { x__text.trim(); }", "no statement `x.f();` (R85)"),
         ("Program", "procedure p(void) { start context_a if Point { x__count_i := 0, } { leave context_a; } end context_a }", "no record literal in a start line"),

@@ -44,34 +44,34 @@ constant DELETE_CODE__COUNT_I := 127;
 constant NO_BITS__BITS64 := 0x0;
 
 // The byte at offset `at__count_i` as a number, or -1 past the end.
-function code_at__count_i(source__byte[], at__count_i range 0 to PEEK_LIMIT__COUNT_I) range -1 to 255 {
+function code_at__count_i(source__byte[], at__count_i range 0 .. PEEK_LIMIT__COUNT_I) range -1 .. 255 {
     return -1 if at__count_i >= source__byte.length;
     return to_count(source__byte[first + at__count_i]);
 }
 
-function letter__flag(code__count_i range -1 to 255) {
+function letter__flag(code__count_i range -1 .. 255) {
     return ((code__count_i >= character_code("a")) and (code__count_i <= character_code("z")))
             or ((code__count_i >= character_code("A")) and (code__count_i <= character_code("Z")));
 }
 
-function digit__flag(code__count_i range -1 to 255) {
+function digit__flag(code__count_i range -1 .. 255) {
     return (code__count_i >= character_code("0")) and (code__count_i <= character_code("9"));
 }
 
 // A byte of a name, or of what is glued to a number: a letter, a digit,
 // or `_`.
-function word_part__flag(code__count_i range -1 to 255) {
+function word_part__flag(code__count_i range -1 .. 255) {
     return letter__flag(code__count_i) or digit__flag(code__count_i) or (code__count_i == character_code("_"));
 }
 
 // White space between tokens: space, tab, carriage return, newline.
-function blank__flag(code__count_i range -1 to 255) {
+function blank__flag(code__count_i range -1 .. 255) {
     return (code__count_i == character_code(" ")) or (code__count_i == character_code("\t"))
             or (code__count_i == character_code("\r")) or (code__count_i == character_code("\n"));
 }
 
 // The cursor `count__count_i` bytes on, on the same line.
-function moved__cursor(cursor__cursor, count__count_i range 0 to PEEK_LIMIT__COUNT_I) {
+function moved__cursor(cursor__cursor, count__count_i range 0 .. PEEK_LIMIT__COUNT_I) {
     return Cursor {
         at__count_i := cursor__cursor.at__count_i + count__count_i,
         line__count_i := cursor__cursor.line__count_i,
@@ -94,8 +94,8 @@ function bumped__cursor(source__byte[], cursor__cursor) {
 
 // Whether only spaces, tabs, and carriage returns come before offset
 // `at__count_i` on its line (stage 0's `first_on_line`).
-function first_on_line__flag(source__byte[], at__count_i range 0 to SOURCE_LIMIT__COUNT_I) {
-    variable back__count_i range 0 to SOURCE_LIMIT__COUNT_I := at__count_i;
+function first_on_line__flag(source__byte[], at__count_i range 0 .. SOURCE_LIMIT__COUNT_I) {
+    variable back__count_i range 0 .. SOURCE_LIMIT__COUNT_I := at__count_i;
     start context_back if back__count_i > 0 {
         constant CODE__COUNT_I := code_at__count_i(source__byte, back__count_i - 1);
         return true if CODE__COUNT_I == character_code("\n");
@@ -110,7 +110,7 @@ function first_on_line__flag(source__byte[], at__count_i range 0 to SOURCE_LIMIT
 // The cursor after the name or number part that starts at
 // `cursor__cursor`: letters, digits, and `_`.
 function word_end__cursor(source__byte[], cursor__cursor) {
-    variable at__count_i range 0 to SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
+    variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
     start context_word if word_part__flag(code_at__count_i(source__byte, at__count_i)) {
         -- decreases source__byte.length - at__count_i;
         at__count_i := at__count_i + 1;
@@ -122,7 +122,7 @@ function word_end__cursor(source__byte[], cursor__cursor) {
 // The cursor after the digits that start at `cursor__cursor`, with `_`
 // between digits (R105): stage 0's `digits` closure.
 function digits_end__cursor(source__byte[], cursor__cursor) {
-    variable at__count_i range 0 to SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
+    variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
     start context_digits if digit__flag(code_at__count_i(source__byte, at__count_i))
             or ((code_at__count_i(source__byte, at__count_i) == character_code("_"))
                 and digit__flag(code_at__count_i(source__byte, at__count_i + 1))) {
@@ -136,7 +136,7 @@ function digits_end__cursor(source__byte[], cursor__cursor) {
 // The cursor at the end of the line, before its newline, or at the end
 // of the source.
 function line_end__cursor(source__byte[], cursor__cursor) {
-    variable at__count_i range 0 to SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
+    variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
     start context_line if (at__count_i < source__byte.length)
             and (source__byte[first + at__count_i] != to_byte("\n")) {
         at__count_i := at__count_i + 1;
@@ -146,7 +146,7 @@ function line_end__cursor(source__byte[], cursor__cursor) {
 }
 
 // A code as a small letter, if it is a capital.
-function lowered__count_i(code__count_i range -1 to 255) range -1 to 255 {
+function lowered__count_i(code__count_i range -1 .. 255) range -1 .. 255 {
     return code__count_i + CASE_SHIFT__COUNT_I
             if (code__count_i >= character_code("A")) and (code__count_i <= character_code("Z"));
     return code__count_i;
@@ -165,7 +165,7 @@ function spells__flag(name__byte[], word__keyword_word) {
 
 // The keyword a name spells: its position in KEYWORDS__KEYWORD_WORD, or
 // null for a name.
-function keyword__count_i_n(name__byte[]) range 0 to 60 {
+function keyword__count_i_n(name__byte[]) range 0 .. 60 {
     return null if name__byte.length > KEYWORD_LONGEST__COUNT_I;
     start context_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
         restart context_words if word__keyword_word.size() != name__byte.length;
@@ -177,7 +177,7 @@ function keyword__count_i_n(name__byte[]) range 0 to 60 {
 
 // The value of a digit of a bit pattern, or null if it is no digit of
 // its base.
-function bits_digit__count_i_n(code__count_i range -1 to 255, hex__flag) range 0 to 15 {
+function bits_digit__count_i_n(code__count_i range -1 .. 255, hex__flag) range 0 .. 15 {
     return null if (not hex__flag) and (code__count_i != character_code("0")) and (code__count_i != character_code("1"));
     return code__count_i - character_code("0") if digit__flag(code__count_i);
     return (code__count_i - character_code("a")) + HEX_A_VALUE__COUNT_I
@@ -192,10 +192,10 @@ function bits_digit__count_i_n(code__count_i range -1 to 255, hex__flag) range 0
 // byte that is no digit of the base, or more than 64 bits.
 function bits_value__bits64(written__byte[], hex__flag) {
     variable value__bits64 := NO_BITS__BITS64;
-    variable significant__count_i range 0 to SOURCE_LIMIT__COUNT_I := 0;
+    variable significant__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
     variable underscore__flag := false;
-    variable limit__count_i range 0 to BINARY_DIGIT_LIMIT__COUNT_I := BINARY_DIGIT_LIMIT__COUNT_I;
-    variable shift__count_i range 0 to HEX_DIGIT_BITS__COUNT_I := 1;
+    variable limit__count_i range 0 .. BINARY_DIGIT_LIMIT__COUNT_I := BINARY_DIGIT_LIMIT__COUNT_I;
+    variable shift__count_i range 0 .. HEX_DIGIT_BITS__COUNT_I := 1;
     return NO_BITS__BITS64 if written__byte.length == 0;
     return NO_BITS__BITS64 if (written__byte[first] == to_byte("_")) or (written__byte[last] == to_byte("_"));
     start context_base if hex__flag {
@@ -250,8 +250,8 @@ function hole_named__flag(inner__byte[]) {
     return not expect_letter__flag;
 }
 
-function step__text_step(piece__text_piece, code__count_i range 0 to 255, inner__cursor,
-        inner_end__count_i range 0 to SOURCE_LIMIT__COUNT_I, after__cursor) {
+function step__text_step(piece__text_piece, code__count_i range 0 .. 255, inner__cursor,
+        inner_end__count_i range 0 .. SOURCE_LIMIT__COUNT_I, after__cursor) {
     return Text_Step {
         piece__text_piece := piece__text_piece,
         code__count_i := code__count_i,
@@ -264,7 +264,7 @@ function step__text_step(piece__text_piece, code__count_i range 0 to 255, inner_
 // The cursor at a hole's `}`, or where it stops without one: at a quote,
 // a newline, or the end of the source.
 function hole_end__cursor(source__byte[], cursor__cursor) {
-    variable at__count_i range 0 to SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
+    variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
     start context_hole if (at__count_i < source__byte.length)
             and (source__byte[first + at__count_i] != to_byte("}}"))
             and (source__byte[first + at__count_i] != to_byte("\""))
@@ -282,14 +282,14 @@ function hole__text_step(source__byte[], inner__cursor) {
     return step__text_step(OPEN_HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, END__CURSOR)
             if code_at__count_i(source__byte, END__CURSOR.at__count_i) != character_code("}}");
     return step__text_step(HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, moved__cursor(END__CURSOR, 1))
-            if hole_named__flag(source__byte[first + inner__cursor.at__count_i for LENGTH__COUNT_I]);
+            if hole_named__flag(source__byte[first + inner__cursor.at__count_i .. first + inner__cursor.at__count_i + (LENGTH__COUNT_I - 1)]);
     return step__text_step(REFUSED_HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, moved__cursor(END__CURSOR, 1));
 }
 
 // An escape's letter, at `cursor__cursor`, before the end of the source.
 // It may be a newline, which ends the line inside the literal, and the
 // literal goes on (stage 0 bumps whatever byte follows the backslash).
-function escaped__text_step(source__byte[], cursor__cursor, code__count_i range 0 to 255) {
+function escaped__text_step(source__byte[], cursor__cursor, code__count_i range 0 .. 255) {
     constant AFTER__CURSOR := bumped__cursor(source__byte, cursor__cursor);
     return step__text_step(CHARACTER__TEXT_PIECE, character_code("\\"), cursor__cursor, 0, AFTER__CURSOR)
             if code__count_i == character_code("\\");
@@ -316,7 +316,7 @@ function escaped__text_step(source__byte[], cursor__cursor, code__count_i range 
 
 // A text literal's byte `code__count_i` at `cursor__cursor`: not a
 // newline, and before the end.
-function byte__text_step(source__byte[], cursor__cursor, code__count_i range 0 to 255) {
+function byte__text_step(source__byte[], cursor__cursor, code__count_i range 0 .. 255) {
     constant AFTER__CURSOR := moved__cursor(cursor__cursor, 1);
     constant NEXT__COUNT_I := code_at__count_i(source__byte, AFTER__CURSOR.at__count_i);
     return step__text_step(CLOSED__TEXT_PIECE, 0, cursor__cursor, 0, AFTER__CURSOR)
@@ -346,7 +346,7 @@ function text_step__text_step(source__byte[], cursor__cursor) {
 
 // A scan with a token from the state's cursor to `end__cursor`, which
 // is where the state goes on from.
-function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 to 60, value__bits64,
+function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 60, value__bits64,
         end__cursor) {
     return Scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
@@ -387,7 +387,7 @@ function name__scan(source__byte[], state__lexer_state) {
     constant START__CURSOR := state__lexer_state.cursor__cursor;
     constant END__CURSOR := word_end__cursor(source__byte, START__CURSOR);
     constant POSITION__COUNT_I_N := keyword__count_i_n(source__byte[first + START__CURSOR.at__count_i
-            for END__CURSOR.at__count_i - START__CURSOR.at__count_i]);
+            .. first + (END__CURSOR.at__count_i - 1)]);
     return plain__scan(state__lexer_state, NAME__TOKEN_KIND, END__CURSOR) if POSITION__COUNT_I_N is null;
     return made__scan(state__lexer_state, KEYWORD__TOKEN_KIND, POSITION__COUNT_I_N, NO_BITS__BITS64, END__CURSOR);
 }
@@ -399,14 +399,16 @@ function bits__scan(source__byte[], state__lexer_state) {
     constant DIGITS__CURSOR := moved__cursor(START__CURSOR, BITS_PREFIX__COUNT_I);
     constant END__CURSOR := word_end__cursor(source__byte, DIGITS__CURSOR);
     constant VALUE__BITS64 := bits_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i
-            for END__CURSOR.at__count_i - DIGITS__CURSOR.at__count_i], HEX__FLAG);
+            .. first + (END__CURSOR.at__count_i - 1)], HEX__FLAG);
     return made__scan(state__lexer_state, BITS__TOKEN_KIND, 0, VALUE__BITS64, END__CURSOR);
 }
 
 // The cursor after a number's fraction, `.` and digits, if one starts at
-// `cursor__cursor` (a `.` with no digits after it is L0106).
+// `cursor__cursor` (a `.` with no digits after it is L0106). A `.`
+// followed by `.` ends the number: `1..5` is `1`, `..`, `5` (LN-010).
 function fraction_end__cursor(source__byte[], cursor__cursor) {
     return cursor__cursor if code_at__count_i(source__byte, cursor__cursor.at__count_i) != character_code(".");
+    return cursor__cursor if code_at__count_i(source__byte, cursor__cursor.at__count_i + 1) == character_code(".");
     return digits_end__cursor(source__byte, moved__cursor(cursor__cursor, 1));
 }
 
@@ -501,7 +503,7 @@ function semicolon__scan(state__lexer_state) {
 
 // A byte that is no symbol of Lane: an error token (L0101), except the
 // second and later bytes of a UTF-8 character, which give none.
-function other__scan(state__lexer_state, code__count_i range 0 to 255) {
+function other__scan(state__lexer_state, code__count_i range 0 .. 255) {
     constant ONE__CURSOR := moved__cursor(state__lexer_state.cursor__cursor, 1);
     return skipped__scan(state__lexer_state, NOTHING__SCAN_KIND, ONE__CURSOR)
             if (code__count_i >= FIRST_HIGH_CODE__COUNT_I) and (code__count_i <= LAST_CONTINUATION_CODE__COUNT_I);
@@ -583,6 +585,8 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
     return plain__scan(state__lexer_state, LEFT_BRACKET__TOKEN_KIND, ONE__CURSOR) if CODE__COUNT_I == character_code("[");
     return plain__scan(state__lexer_state, RIGHT_BRACKET__TOKEN_KIND, ONE__CURSOR) if CODE__COUNT_I == character_code("]");
     return plain__scan(state__lexer_state, COMMA__TOKEN_KIND, ONE__CURSOR) if CODE__COUNT_I == character_code(",");
+    return plain__scan(state__lexer_state, DOT_DOT__TOKEN_KIND, TWO__CURSOR)
+            if (CODE__COUNT_I == character_code(".")) and (NEXT__COUNT_I == character_code("."));
     return plain__scan(state__lexer_state, DOT__TOKEN_KIND, ONE__CURSOR) if CODE__COUNT_I == character_code(".");
     return semicolon__scan(state__lexer_state) if CODE__COUNT_I == character_code(";");
     return plain__scan(state__lexer_state, QUESTION__TOKEN_KIND, ONE__CURSOR) if CODE__COUNT_I == character_code("?");
@@ -594,7 +598,7 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
 // scanned__scan gives one at a time).
 function skipped__lexer_state(source__byte[], state__lexer_state) {
     variable cursor__cursor := state__lexer_state.cursor__cursor;
-    variable proof_line__count_i range 0 to SOURCE_LIMIT__COUNT_I := state__lexer_state.proof_line__count_i;
+    variable proof_line__count_i range 0 .. SOURCE_LIMIT__COUNT_I := state__lexer_state.proof_line__count_i;
     start context_skip if cursor__cursor.at__count_i < source__byte.length {
         -- decreases source__byte.length - cursor__cursor.at__count_i;
         constant AT__COUNT_I := cursor__cursor.at__count_i;

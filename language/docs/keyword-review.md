@@ -44,7 +44,7 @@ or **MANY**.
 | `use` | Imports items from another package. |
 | `local` | Names a package of this project in `use`. |
 | `lib` | Names a pinned package in `use`. |
-| `range` | A whole number's range: `range 0 to 9`, `range ?`. |
+| `range` | A whole number's range: `range 0 .. 9`, `range ?` (LN-010). |
 | `delta` | A fixed-point value's step: `delta 0.01`. |
 | `order` | A set's sort order. |
 | `ascending`, `descending` | A sort direction inside `order`. |
@@ -55,13 +55,13 @@ or **MANY**.
 |---|---|
 | `start` | Opens a context: `start context_x ...`. It named the program's entry point too, until K10 renamed that the main procedure (bakery key `main:`, command line `--main`). |
 | `end` | Closes a context: `end context_x`. One meaning. |
-| `for` **TWO now, three today** | The for-each head `start c for x in a`. A view's length `[i for n]` (to go, LN-010). A proof quantifier `for all` (decided, LN-551). See K14. |
-| `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A view's length `[6 for all]` (to go, LN-010). A proof quantifier `for all`. See K13. |
+| `for` **TWO** | The for-each head `start c for x in a`. A proof quantifier `for all` (decided, LN-551). Views no longer use it (LN-010). See K14. |
+| `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A proof quantifier `for all`. See K13. |
 | `on` **TWO** | The branch head `start c on value { ... }`. Also a bakery key (`on: samples`). See K16. |
 | `narrow` | Checked narrowing, `start c on narrow(raw to dest) { ... }` (LN-547). |
 | `is` **MANY** | Null test `x is null`. Dimension mapping `x is row`. A unit's definition. A type's definition. See K15. (An encoding member and a bit field are written `:=` now, L0836.) |
 | `of` **TWO** | `reading of kelvin` and `encoding x of Type`. See K5. |
-| `to` | One meaning today: `range 0 to 9`. Goes when ranges are written `a .. b` (LN-010). See K9. |
+| `to` | One meaning: checked narrowing, `narrow(raw to dest)` (K9). Ranges are written `a .. b` (LN-010). |
 | `null` **MANY** | A value, a branch label (`on` arms), and the discard target `null := f();`. LN-005 keeps these as one idea: "no value". |
 | `not` **TWO** | The operator, and in the label `not null`. Needs brackets beside `and`/`or` (LN-007). |
 | `first`, `last` **TWO** | An index anchor: `x[first + i]`. A collection method: `q.first()`. |

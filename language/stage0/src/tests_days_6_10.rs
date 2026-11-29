@@ -7,7 +7,7 @@ use crate::tests::run_in;
 use crate::Recipe;
 
 pub(crate) const FIXES_TYPES: &str = "record Letter_Count {
-    count__count_i range 0 to 100;
+    count__count_i range 0 .. 100;
     letter__character;
 }
 type Tag is text[3];
@@ -16,7 +16,7 @@ choice Heading {
     SOUTH__HEADING,
 }
 outcome Measured_Length {
-    LENGTH__MEASURED_LENGTH gives length__count_i range 0 to 1000,
+    LENGTH__MEASURED_LENGTH gives length__count_i range 0 .. 1000,
     MALFORMED__MEASURED_LENGTH,
 }
 ";
@@ -59,9 +59,9 @@ constant PEARS__COUNT_I := 3;
 
 // The length of the line at the start of `text`, without its line break
 // or a carriage return before it.
-function line_length__count_i(text__text[]) range 0 to CAPACITY__COUNT_I {
+function line_length__count_i(text__text[]) range 0 .. CAPACITY__COUNT_I {
     constant NEWLINE__COUNT_I_N := text__text.find("\n");
-    variable length__count_i range 0 to CAPACITY__COUNT_I := text__text.size();
+    variable length__count_i range 0 .. CAPACITY__COUNT_I := text__text.size();
     start context_end on NEWLINE__COUNT_I_N {
         null {
             leave context_end;
@@ -78,8 +78,8 @@ function line_length__count_i(text__text[]) range 0 to CAPACITY__COUNT_I {
 
 // The sum of two numbers that may be absent, or -1: the context returns
 // on every path, so after it both are known present.
-function sum_or_none__count_i(a__count_i_n range 0 to 100, b__count_i_n range 0 to 100) range -1 to 200 {
-    variable missing__count_i range 0 to 2 := 0;
+function sum_or_none__count_i(a__count_i_n range 0 .. 100, b__count_i_n range 0 .. 100) range -1 .. 200 {
+    variable missing__count_i range 0 .. 2 := 0;
     start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         missing__count_i := 1;
         return -missing__count_i;
@@ -89,17 +89,17 @@ function sum_or_none__count_i(a__count_i_n range 0 to 100, b__count_i_n range 0 
 
 procedure main(void) {
     variable input__text[CAPACITY__COUNT_I] := { all := " " };
-    variable start__count_i range 0 to CAPACITY__COUNT_I + 1 := 0;
-    variable lines__count_i range 0 to CAPACITY__COUNT_I := 0;
-    variable letters__count_i range 0 to CAPACITY__COUNT_I := 0;
+    variable start__count_i range 0 .. CAPACITY__COUNT_I + 1 := 0;
+    variable lines__count_i range 0 .. CAPACITY__COUNT_I := 0;
+    variable letters__count_i range 0 .. CAPACITY__COUNT_I := 0;
     variable spaced__text[8] := "a b  ";
     input__text := "ab\r\ncde\n\tfgh\r\n";
     // A loop over the lines, each a view to the end of the text.
     start context_lines if start__count_i < input__text.size() {
-        constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i for all]);
+        constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         lines__count_i := lines__count_i + 1;
         letters__count_i := letters__count_i + LENGTH__COUNT_I;
-        write_output(input__text[first + start__count_i for LENGTH__COUNT_I]);
+        write_output(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1)]);
         write_output("\n");
         start__count_i := start__count_i + (LENGTH__COUNT_I + 1);
         start context_crlf if input__text[first + start__count_i] == "\n" {
@@ -124,63 +124,63 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_28;
     } end context_shown_28
-    start context_shown_29 if spaced__text[first + B_AT__COUNT_I for all].find(" ") is null {
+    start context_shown_29 if spaced__text[first + B_AT__COUNT_I .. last].find(" ") is null {
         write_output("true\n");
         leave context_shown_29;
     } else {
         write_output("false\n");
         leave context_shown_29;
     } end context_shown_29
-    start context_shown_30 if spaced__text[first + PADDING_AT__COUNT_I for all].find(" ") is null {
+    start context_shown_30 if spaced__text[first + PADDING_AT__COUNT_I .. last].find(" ") is null {
         write_output("true\n");
         leave context_shown_30;
     } else {
         write_output("false\n");
         leave context_shown_30;
     } end context_shown_30
-    start context_shown_32 if spaced__text[first + 1 for all].starts_with(" ") {
+    start context_shown_32 if spaced__text[first + 1 .. last].starts_with(" ") {
         write_output("true\n");
         leave context_shown_32;
     } else {
         write_output("false\n");
         leave context_shown_32;
     } end context_shown_32
-    start context_shown_34 if spaced__text[first + PADDING_AT__COUNT_I for all].starts_with(" ") {
+    start context_shown_34 if spaced__text[first + PADDING_AT__COUNT_I .. last].starts_with(" ") {
         write_output("true\n");
         leave context_shown_34;
     } else {
         write_output("false\n");
         leave context_shown_34;
     } end context_shown_34
-    start context_shown_35 if spaced__text[first + B_AT__COUNT_I for all].find_last("b") is null {
+    start context_shown_35 if spaced__text[first + B_AT__COUNT_I .. last].find_last("b") is null {
         write_output("true\n");
         leave context_shown_35;
     } else {
         write_output("false\n");
         leave context_shown_35;
     } end context_shown_35
-    start context_shown_36 if input__text[first + SECOND_LINE_AT__COUNT_I for all].find("fgh") is null {
+    start context_shown_36 if input__text[first + SECOND_LINE_AT__COUNT_I .. last].find("fgh") is null {
         write_output("true\n");
         leave context_shown_36;
     } else {
         write_output("false\n");
         leave context_shown_36;
     } end context_shown_36
-    start context_shown_37 if input__text[first + LAST_RETURN_AT__COUNT_I for all].find("\n") is null {
+    start context_shown_37 if input__text[first + LAST_RETURN_AT__COUNT_I .. last].find("\n") is null {
         write_output("true\n");
         leave context_shown_37;
     } else {
         write_output("false\n");
         leave context_shown_37;
     } end context_shown_37
-    start context_shown_38 if input__text[first + TEXT_END__COUNT_I for all].find("\n") is null {
+    start context_shown_38 if input__text[first + TEXT_END__COUNT_I .. last].find("\n") is null {
         write_output("true\n");
         leave context_shown_38;
     } else {
         write_output("false\n");
         leave context_shown_38;
     } end context_shown_38
-    start context_shown_39 if "12 apples"[first + 1 for all].parse_integer() is null {
+    start context_shown_39 if "12 apples"[first + 1 .. last].parse_integer() is null {
         write_output("true\n");
         leave context_shown_39;
     } else {
@@ -210,7 +210,7 @@ constant SEEN_LOW__COUNT_I := 5;
 constant SEEN_MIDDLE__COUNT_I := 7;
 constant SEEN_HIGH__COUNT_I := 50;
 
-function counted__letter_count(count__count_i range 0 to 100, letter__character) {
+function counted__letter_count(count__count_i range 0 .. 100, letter__character) {
     return Letter_Count {
         count__count_i := count__count_i,
         letter__character := letter__character,
@@ -243,12 +243,12 @@ procedure main(void) {
     variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
     variable copy__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
     variable plain__letter_count_set[26] := {};
-    variable seen__count_i_set[10] range 0 to 100 order (descending) := {
+    variable seen__count_i_set[10] range 0 .. 100 order (descending) := {
         SEEN_LOW__COUNT_I,
         SEEN_HIGH__COUNT_I,
     };
     variable tags__tag_set[4] order (descending) := {};
-    variable kept__count_i range 0 to 26 := 0;
+    variable kept__count_i range 0 .. 26 := 0;
     common__letter_count_set := common__letter_count_set.add(counted__letter_count(1, "z"));
     common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "b"));
     common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "a"));
@@ -484,8 +484,8 @@ fn escapes_in_text_and_characters() {
 fn a_context_that_always_returns_is_a_guard() {
     let function = |body: &str| {
         codes(&format!(
-            "function f__count_i(a__count_i_n range 0 to 9, b__count_i_n range 0 to 9) range 0 to 18 {{
-    variable seen__count_i range 0 to 1 := 0;
+            "function f__count_i(a__count_i_n range 0 .. 9, b__count_i_n range 0 .. 9) range 0 .. 18 {{
+    variable seen__count_i range 0 .. 1 := 0;
 {body}    return a__count_i_n + b__count_i_n;
 }}
 "
@@ -516,8 +516,8 @@ fn a_context_that_always_returns_is_a_guard() {
     return 0;
 ";
     let nested_codes = codes(&format!(
-        "function f__count_i(a__count_i_n range 0 to 9, b__count_i_n range 0 to 9) range 0 to 18 {{
-    variable seen__count_i range 0 to 1 := 0;
+        "function f__count_i(a__count_i_n range 0 .. 9, b__count_i_n range 0 .. 9) range 0 .. 18 {{
+    variable seen__count_i range 0 .. 1 := 0;
 {nested}}}
 "
     ));
@@ -649,22 +649,22 @@ fn set_orders_are_checked() {
     let other = |d: &str| codes(&main_with(&format!("{d}\n")));
     for d in [
         // Single values: one direction, not the default.
-        "    variable s__count_i_set[4] range 0 to 9 order (ascending) := {};",
-        "    variable s__count_i_set[4] range 0 to 9 order (x__count_i descending) := {};",
-        "    variable s__count_i_set[4] range 0 to 9 order (descending, ascending) := {};",
+        "    variable s__count_i_set[4] range 0 .. 9 order (ascending) := {};",
+        "    variable s__count_i_set[4] range 0 .. 9 order (x__count_i descending) := {};",
+        "    variable s__count_i_set[4] range 0 .. 9 order (descending, ascending) := {};",
         // Only a set takes an order.
-        "    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};",
-        "    variable q__count_i_queue[4] range 0 to 9 order (descending) := {};",
-        "    variable n__count_i range 0 to 9 order (descending) := 0;",
+        "    variable m__character_to_count_i_map[4] range 0 .. 9 order (descending) := {};",
+        "    variable q__count_i_queue[4] range 0 .. 9 order (descending) := {};",
+        "    variable n__count_i range 0 .. 9 order (descending) := 0;",
     ] {
         assert_eq!(other(d), vec!["L0833"], "{d}");
     }
     let map =
-        other("    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};");
+        other("    variable m__character_to_count_i_map[4] range 0 .. 9 order (descending) := {};");
     assert_eq!(map, vec!["L0833"]);
     let message = crate::front_end_with(
         &main_with(
-            "    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};\n",
+            "    variable m__character_to_count_i_map[4] range 0 .. 9 order (descending) := {};\n",
         ),
         &[],
     )

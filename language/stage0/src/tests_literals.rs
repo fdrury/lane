@@ -73,11 +73,11 @@ fn the_old_point_form_names_reading() {
 fn reading_of_and_offset_are_reserved_in_any_case() {
     for (source, word) in [
         (
-            "record Reading {\n    x__count_i range 0 to 9;\n}\n",
+            "record Reading {\n    x__count_i range 0 .. 9;\n}\n",
             "reading",
         ),
         (
-            "record OFFSET {\n    x__count_i range 0 to 9;\n}\n",
+            "record OFFSET {\n    x__count_i range 0 .. 9;\n}\n",
             "offset",
         ),
         ("choice Of {\n    A__OF,\n}\n", "of"),
@@ -91,7 +91,7 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
     }
     // `point` is an ordinary name now.
     let d = diags_with(
-        &recipe("record Point {\n    x__count_i range 0 to 9;\n}\n"),
+        &recipe("record Point {\n    x__count_i range 0 .. 9;\n}\n"),
         "procedure main(void) {\n    return;\n}\n",
     );
     assert!(d.is_empty(), "{d:#?}");
@@ -115,7 +115,7 @@ function last_letter__character(word__text[]) {
     return word__text[last];
 }
 
-function clamp__count_i(x__count_i range -100 to 100) range -1 to 99
+function clamp__count_i(x__count_i range -100 .. 100) range -1 .. 99
 -- requires x__count_i >= -1;
 {
     return -1 if x__count_i < 0;
@@ -124,7 +124,7 @@ function clamp__count_i(x__count_i range -100 to 100) range -1 to 99
 
 procedure main(void) {
     variable word__text[LETTERS__COUNT_I] := \"abc\";
-    variable total__count_i range 0 to 1000 := 0;
+    variable total__count_i range 0 .. 1000 := 0;
     variable mask__bits32 := to_bits32(PATTERN__COUNT_I);
     start context_letters if context_letters.restarts() < LETTERS__COUNT_I {
         total__count_i := total__count_i + 1;
@@ -139,9 +139,9 @@ procedure main(void) {
     write_output(\"\\n\");
     write_output(clamp__count_i(LETTERS__COUNT_I));
     write_output(\"\\n\");
-    write_output(last_letter__character(word__text[first for 1]));
+    write_output(last_letter__character(word__text[first .. first]));
     write_output(\"\\n\");
-    write_output(word__text[first + 1 for word__text.size() - 1]);
+    write_output(word__text[first + 1 .. first + (word__text.size() - 1)]);
     write_output(\"\\n\");
     return;
 }
@@ -159,12 +159,12 @@ fn numbers_are_written_where_they_are_named_or_sized() {
 
 #[test]
 fn a_number_anywhere_else_is_l0851() {
-    let decls = "    variable x__count_i range -100 to 100 := 0;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8] := \"abcdefgh\";\n";
+    let decls = "    variable x__count_i range -100 .. 100 := 0;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8] := \"abcdefgh\";\n";
     for (line, shown) in [
         ("    x__count_i := x__count_i + 26;\n", "26"),
         ("    x__count_i := -2;\n", "2"),
         ("    write_output(word__text[first + 2]);\n", "2"),
-        ("    write_output(word__text[first + 1 for 3]);\n", "3"),
+        ("    write_output(word__text[first + 1 .. first + 3]);\n", "3"),
         ("    start context_x if context_x.restarts() < 10 {\n        restart context_x;\n    } end context_x\n", "10"),
         ("    b__bits32 := b__bits32 and 0xFF;\n", "0xFF"),
         ("    b__bits32 := b__bits32 << 8;\n", "8"),
@@ -185,11 +185,11 @@ fn a_number_anywhere_else_is_l0851() {
     }
     // A variable's initializer, a fill, a contract, and a return are
     // expressions too.
-    let f = "function f__count_i(x__count_i range 0 to 100) range 0 to 100\n-- requires x__count_i < 50;\n{\n    variable y__count_i range ? := 7;\n    variable z__count_i[4] range ? := { all := 3 };\n    return 5 if y__count_i == z__count_i[first];\n    return x__count_i;\n}\n";
+    let f = "function f__count_i(x__count_i range 0 .. 100) range 0 .. 100\n-- requires x__count_i < 50;\n{\n    variable y__count_i range ? := 7;\n    variable z__count_i[4] range ? := { all := 3 };\n    return 5 if y__count_i == z__count_i[first];\n    return x__count_i;\n}\n";
     assert_eq!(codes(f), vec!["L0851"; 4]);
     // A constant may hold numbers, even beside variables, and so may a
     // module-level constant's record literal and list.
-    let ok = "procedure main(void) {\n    variable x__count_i range 0 to 9 := 0;\n    constant NEXT__COUNT_I := x__count_i + 2;\n    write_output(\"{NEXT__COUNT_I}\\n\");\n    return;\n}\n";
+    let ok = "procedure main(void) {\n    variable x__count_i range 0 .. 9 := 0;\n    constant NEXT__COUNT_I := x__count_i + 2;\n    write_output(\"{NEXT__COUNT_I}\\n\");\n    return;\n}\n";
     assert!(codes(ok).is_empty());
 }
 
@@ -197,7 +197,7 @@ fn a_number_anywhere_else_is_l0851() {
 fn the_fix_suggests_a_constant_in_the_neighbours_unit() {
     let units = recipe("unit metres;\n");
     let src = crate::tests::main_with(
-        "    variable d__metres_i range 0 to 100 := 0;\n    d__metres_i := d__metres_i + 26;\n",
+        "    variable d__metres_i range 0 .. 100 := 0;\n    d__metres_i := d__metres_i + 26;\n",
     );
     let d = diags_with(&units, &src);
     assert_eq!(d.len(), 1, "{d:#?}");
@@ -238,7 +238,7 @@ function shouted__text(word__text[]) {
 procedure main(void) {
     constant LOUD__TEXT := shouted__text(\"hi\");
     constant ALSO__TEXT := GREETING__TEXT;
-    constant PART__TEXT := GREETING__TEXT[first + 1 for PART__COUNT_I];
+    constant PART__TEXT := GREETING__TEXT[first + 1 .. first + PART__COUNT_I];
     constant ROW__TEXT := ROWS__TEXT[first + 1];
     write_output(LOUD__TEXT[first + 1]);
     write_output(\"\\n\");
@@ -275,7 +275,7 @@ fn a_size_known_only_when_running_is_l0852() {
             "`echoed__text` returns an array whose size isn't known when compiling (`word__text` is a parameter written `[]`, so its length comes from the caller)",
         ),
         (
-            "    constant TAIL__TEXT := GREETING__TEXT[first + 1 for all];\n",
+            "    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n",
             "a view `for all` runs to the end of its array",
         ),
         (

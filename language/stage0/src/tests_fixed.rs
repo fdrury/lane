@@ -19,8 +19,8 @@ unit celsius is reading of kelvin offset 27_315/100;
 unit absolute is reading of kelvin;
 
 record Probe {
-    level__metres_q range -10.0 to 10.0 delta 0.05;
-    at__seconds_q range 0.0 to 100.0 delta 0.001;
+    level__metres_q range -10.0 .. 10.0 delta 0.05;
+    at__seconds_q range 0.0 .. 100.0 delta 0.001;
 }
 "
         .into(),
@@ -99,7 +99,7 @@ constant B__METRES_Q delta 0.01 := -3.5;",
     } end context_order
 ",
     ) + "
-procedure leave_if_equal(p__metres_q range -9.0 to 9.0 delta 0.01, q__metres_q range -9.0 to 9.0 delta 0.01) {
+procedure leave_if_equal(p__metres_q range -9.0 .. 9.0 delta 0.01, q__metres_q range -9.0 .. 9.0 delta 0.01) {
     return if p__metres_q != q__metres_q;
     write_output(\"equal\\n\");
     return;
@@ -234,13 +234,13 @@ fn leaving_fixed_point_always_names_a_rounding() {
 fn checks_fail_with_decimals_on_every_engine() {
     let bump = "constant STEP__METRES_Q delta 0.01 := 0.75;
 
-function bumped__metres_q(v__metres_q range -2.0 to 2.0 delta 0.01) range -2.0 to 2.0 delta 0.01 {
+function bumped__metres_q(v__metres_q range -2.0 .. 2.0 delta 0.01) range -2.0 .. 2.0 delta 0.01 {
     return v__metres_q + STEP__METRES_Q;
 }
 ";
     let src = program(
         bump,
-        "    variable x__metres_q range -2.0 to 2.0 delta 0.01 := 0;
+        "    variable x__metres_q range -2.0 .. 2.0 delta 0.01 := 0;
     x__metres_q := bumped__metres_q(x__metres_q);
     x__metres_q := bumped__metres_q(x__metres_q);
     x__metres_q := bumped__metres_q(x__metres_q);
@@ -279,12 +279,12 @@ function bumped__metres_q(v__metres_q range -2.0 to 2.0 delta 0.01) range -2.0 t
 #[test]
 fn every_rule_has_its_error() {
     let cases: &[(&str, &str, &str)] = &[
-        ("", "    variable x__metres_q range 0.0 to 1.0 := 0;\n", "L0303"),
-        ("", "    variable n__count_i range 0 to 1 delta 0.01 := 0;\n", "L0303"),
-        ("", "    variable x__metres_q range 0.0 to 1.0 delta 0.3 := 0;\n", "L0304"),
-        ("", "    variable x__metres_q range 0.0 to 1.0 delta 1/3 := 0;\n", "L0304"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0 := 0;\n", "L0303"),
+        ("", "    variable n__count_i range 0 .. 1 delta 0.01 := 0;\n", "L0303"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0 delta 0.3 := 0;\n", "L0304"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0 delta 1/3 := 0;\n", "L0304"),
         ("constant A__METRES_Q delta 0.01 := 0.125;", "", "L0305"),
-        ("", "    variable x__metres_q range 0.0 to 0.125 delta 0.01 := 0;\n", "L0305"),
+        ("", "    variable x__metres_q range 0.0 .. 0.125 delta 0.01 := 0;\n", "L0305"),
         ("constant A__COUNT_I := 1.5;", "", "L0305"),
         (
             "constant A__METRES_Q delta 0.01 := 1.0;\nconstant B__METRES_Q delta 0.001 := 1.0;",
@@ -311,7 +311,7 @@ fn every_rule_has_its_error() {
             "    variable v__metres_per_second_q range ? delta 0.01 := (A__METRES_Q / T__SECONDS_Q).round_toward_zero() + C__METRES_PER_SECOND_Q;\n",
             "L0309",
         ),
-        ("", "    variable q__metres_q_queue[4] range 0 to 9 := {};\n", "L0310"),
+        ("", "    variable q__metres_q_queue[4] range 0 .. 9 := {};\n", "L0310"),
         (
             "constant A__METRES_Q delta 0.001 := 1.0;",
             "    variable x__metres_q range ? delta 0.01 := A__METRES_Q;\n",
@@ -382,11 +382,11 @@ pub(crate) fn random_fixed_program() -> (String, String) {
     return;
 }
 
-procedure show(a__count_q range -100.0 to 100.0 delta 0.01, b__count_q range -100.0 to 100.0 delta 0.01) {
+procedure show(a__count_q range -100.0 .. 100.0 delta 0.01, b__count_q range -100.0 .. 100.0 delta 0.01) {
     variable x__count_q range ? delta 0.01 := a__count_q + b__count_q;
-    variable q__count_q range -1_000_000.0 to 1_000_000.0 delta 0.001 := 0;
-    variable e__count_q range -1000.0 to 1000.0 delta 1/8 := 0;
-    variable n__count_i range -1000 to 1000 := 0;
+    variable q__count_q range -1_000_000.0 .. 1_000_000.0 delta 0.001 := 0;
+    variable e__count_q range -1000.0 .. 1000.0 delta 1/8 := 0;
+    variable n__count_i range -1000 .. 1000 := 0;
     write_output(\"{x__count_q}\\n\");
     x__count_q := a__count_q - b__count_q;
     write_output(\"{x__count_q}\\n\");

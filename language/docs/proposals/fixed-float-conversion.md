@@ -136,7 +136,7 @@ All three examples use these declarations:
 
 ```
 constant GAIN__COUNT_Q delta 1/256 := 1.5;
-variable v__volts_q range -50.0 to 50.0 delta 0.01 := 0;
+variable v__volts_q range -50.0 .. 50.0 delta 0.01 := 0;
 variable model__volts_f := 0.0f;
 ```
 

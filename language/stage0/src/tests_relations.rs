@@ -31,7 +31,7 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 const RELATIONS: &str = "constant CAP__COUNT_I := 64;
 constant TEXT_LIMIT__COUNT_I := 400;
 
-function line_length__count_i(text__text[]) range 0 to TEXT_LIMIT__COUNT_I
+function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
 -- ensures line_length__count_i <= text__text.length;
 {
     constant NEWLINE__COUNT_I_N := text__text.find(\"\\n\");
@@ -45,8 +45,8 @@ function line_length__count_i(text__text[]) range 0 to TEXT_LIMIT__COUNT_I
     } end context_end
 }
 
-function xs__count_i(line__text[], length__count_i range 0 to CAP__COUNT_I) range 0 to CAP__COUNT_I {
-    variable found__count_i range 0 to CAP__COUNT_I := 0;
+function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) range 0 .. CAP__COUNT_I {
+    variable found__count_i range 0 .. CAP__COUNT_I := 0;
     variable index__count_i range ? := 0;
     start context_scan if index__count_i < length__count_i {
         start context_x if line__text[first + index__count_i] == \"x\" {
@@ -61,13 +61,13 @@ function xs__count_i(line__text[], length__count_i range 0 to CAP__COUNT_I) rang
 
 procedure main(void) {
     variable input__text[8] := \"axbx\\nxx\\n\";
-    variable start__count_i range 0 to 9 := 0;
+    variable start__count_i range 0 .. 9 := 0;
     start context_lines if start__count_i < input__text.length {
-        constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i for all]);
+        constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         start context_long if LENGTH__COUNT_I > CAP__COUNT_I {
             return;
         } end context_long
-        write_output(xs__count_i(input__text[first + start__count_i for LENGTH__COUNT_I],
+        write_output(xs__count_i(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1)],
                 LENGTH__COUNT_I));
         write_output(\"\\n\");
         start__count_i := start__count_i + LENGTH__COUNT_I + 1;
@@ -107,8 +107,8 @@ fn relations_prove_indices_views_and_stores() {
 fn a_relation_proves_a_store_in_range() {
     let src = "constant MAX__COUNT_I := 100;
 
-function rest__count_i(n__count_i range 0 to MAX__COUNT_I, used__count_i range 0 to MAX__COUNT_I) range 0 to MAX__COUNT_I {
-    variable remaining__count_i range 0 to MAX__COUNT_I := 0;
+function rest__count_i(n__count_i range 0 .. MAX__COUNT_I, used__count_i range 0 .. MAX__COUNT_I) range 0 .. MAX__COUNT_I {
+    variable remaining__count_i range 0 .. MAX__COUNT_I := 0;
     start context_fits if used__count_i <= n__count_i {
         remaining__count_i := n__count_i - used__count_i;
         leave context_fits;
@@ -134,9 +134,9 @@ procedure main(void) {
 const MEASURES: &str = "constant LIMIT__COUNT_I := 10;
 constant THREE__COUNT_I := 3;
 
-function down__count_i(n__count_i range 0 to LIMIT__COUNT_I) range 0 to LIMIT__COUNT_I {
-    variable left__count_i range 0 to LIMIT__COUNT_I := n__count_i;
-    variable steps__count_i range 0 to LIMIT__COUNT_I := 0;
+function down__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
+    variable left__count_i range 0 .. LIMIT__COUNT_I := n__count_i;
+    variable steps__count_i range 0 .. LIMIT__COUNT_I := 0;
     start context_down if left__count_i > 0 {
         -- decreases left__count_i;
         left__count_i := left__count_i - 1;
@@ -146,9 +146,9 @@ function down__count_i(n__count_i range 0 to LIMIT__COUNT_I) range 0 to LIMIT__C
     return steps__count_i;
 }
 
-function bits__count_i(n__count_i range 0 to LIMIT__COUNT_I) range 0 to LIMIT__COUNT_I {
-    variable left__count_i range 0 to LIMIT__COUNT_I := n__count_i;
-    variable digits__count_i range 0 to LIMIT__COUNT_I := 0;
+function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
+    variable left__count_i range 0 .. LIMIT__COUNT_I := n__count_i;
+    variable digits__count_i range 0 .. LIMIT__COUNT_I := 0;
     start context_bits if left__count_i > 0 {
         left__count_i := (left__count_i / THREE__COUNT_I).round_toward_zero();
         digits__count_i := minimum(digits__count_i + 1, LIMIT__COUNT_I);
@@ -189,8 +189,8 @@ constant BELOW__COUNT_I := -5;
 constant ABOVE__COUNT_I := 500;
 constant SMALL__COUNT_I := 3;
 
-function travel__count_i(raw__count_i range -32_768 to 32_767) range 0 to 120 {
-    variable kept__count_i range 0 to LIMIT__COUNT_I;
+function travel__count_i(raw__count_i range -32_768 .. 32_767) range 0 .. 120 {
+    variable kept__count_i range 0 .. LIMIT__COUNT_I;
     start context_raw on narrow(raw__count_i to kept__count_i) {
         FITS__NARROWED {
             leave context_raw;
@@ -203,8 +203,8 @@ function travel__count_i(raw__count_i range -32_768 to 32_767) range 0 to 120 {
     return kept__count_i;
 }
 
-function side__count_i(raw__count_i range -32_768 to 32_767) range -1 to 1 {
-    variable kept__count_i range 0 to 10;
+function side__count_i(raw__count_i range -32_768 .. 32_767) range -1 .. 1 {
+    variable kept__count_i range 0 .. 10;
     start context_side on narrow(raw__count_i to kept__count_i) {
         TOO_LOW__NARROWED {
             return -1;
@@ -246,9 +246,9 @@ fn narrowing_is_refused_where_it_cant_work() {
             "procedure main(void) {{
     constant RAW__COUNT_I := 7;
     variable raw__count_i_n range ? := null;
-    variable kept__count_i range 0 to 10;
+    variable kept__count_i range 0 .. 10;
     variable calc__count_i range ? := 0;
-    variable other__metres_i range 0 to 10 := 0;
+    variable other__metres_i range 0 .. 10 := 0;
 {body}
     return;
 }}

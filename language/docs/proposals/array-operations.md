@@ -166,7 +166,7 @@ it (LN-595):
 
 ```
 // refused: the target and the source overlap, one element apart
-cells__count_i[x: first + 1 for 9] := cells__count_i[x: first for 9] + 1__count_i;
+cells__count_i[x: first + 1 .. first + 9] := cells__count_i[x: first .. first + 8] + 1__count_i;
 ```
 
 The loop form that does the same is a dependence between elements, and a
@@ -337,7 +337,7 @@ variable.
 
 ```
 // the block of lights switched on, as a view
-lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := true;
+lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := true;
 ```
 
 Two views are the same shape when their kept dimensions match by name,
@@ -628,20 +628,20 @@ than a silent no-op.
         constant HEIGHT__COUNT_I := (STEP__COMMAND_N.last__point.y__count_i - TOP__COUNT_I) + 1__count_i;
         start context_apply on STEP__COMMAND_N.action__action {
             TURN_ON__ACTION {
-                lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := true;
-                brightness__count_i[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := brightness__count_i[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] + 1__count_i;
+                lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := true;
+                brightness__count_i[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := brightness__count_i[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] + 1__count_i;
                 leave context_apply;
             }
             TURN_OFF__ACTION {
-                lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := false;
+                lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := false;
                 // The dimming is a condition on each light, so it stays the loop of
                 // 10.1 (context_columns, context_rows, context_dim), unchanged. The
                 // lint does not flag it (8.4).
                 leave context_apply;
             }
             TOGGLE__ACTION {
-                lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := not lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I];
-                brightness__count_i[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] := brightness__count_i[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: first + TOP__COUNT_I for HEIGHT__COUNT_I] + TOGGLE_BRIGHTNESS__COUNT_I;
+                lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)];
+                brightness__count_i[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := brightness__count_i[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] + TOGGLE_BRIGHTNESS__COUNT_I;
                 leave context_apply;
             }
         } end context_apply
@@ -673,7 +673,7 @@ for-each loops and an `if`, to count the flags in a block. With
 `.count_of(true)` the body is one statement, and the function can go:
 
 ```
-constant LIT__COUNT_I := lights__flag[y: first + context_rows.restarts() for NEAR_SIZE__COUNT_I, x: first + context_columns.restarts() for NEAR_SIZE__COUNT_I].count_of(true);
+constant LIT__COUNT_I := lights__flag[y: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR_SIZE__COUNT_I - 1), x: first + context_columns.restarts() .. first + context_columns.restarts() + (NEAR_SIZE__COUNT_I - 1)].count_of(true);
 ```
 
 The main step of day 18 (a light's next state from its neighbours) reads

@@ -1,6 +1,6 @@
 //! Views of every array (R84): a window of any dimensions, read and
 //! written in place as a pointer, a length per dimension and a step per
-//! dimension, so a block (`grid[first + 2 for 3][first + 4 for 5]`) or a
+//! dimension, so a block (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`) or a
 //! column (`grid[all][first + 2]`) is never copied to be read.
 //!
 //! A view whose only range is its first bracket, of an array laid out row
@@ -226,7 +226,7 @@ impl<'p> Cg<'p> {
                                     if (0..=n).contains(&s0) && (0..=n - s0).contains(&c) =>
                                 {
                                     Some(format!(
-                                        "a constant view [{s0} for {c}] inside a declared array of {n}"
+                                        "a constant view from position {s0}, {c} long, inside a declared array of {n}"
                                     ))
                                 }
                                 _ => length_proof,
@@ -235,7 +235,7 @@ impl<'p> Cg<'p> {
                                 Some(reason) => self.omit("L1001 view length", span, reason),
                                 None => {
                                     let past = format!(
-                                        "the view [{} for {}] goes past the end of an array of {}",
+                                        "the view from position {}, {} long, goes past the end of an array of {}",
                                         ph('d', 0),
                                         ph('d', 1),
                                         ph('d', 2)

@@ -3429,7 +3429,7 @@ impl UnitChecker {
                     "fixed-point `{}` needs its delta, the step between its values",
                     name.text
                 ),
-                "write it after the range (a constant's after its name): `range 0.0 to 120.0 delta 0.01`, or `delta 1/256` for binary steps (LN-108)".into(),
+                "write it after the range (a constant's after its name): `range 0.0 .. 120.0 delta 0.01`, or `delta 1/256` for binary steps (LN-108)".into(),
             );
             return None;
         };
@@ -5063,9 +5063,9 @@ pub fn show(e: &Expr) -> String {
             }
             let range = |start: &Expr, length: Option<&Expr>| {
                 format!(
-                    "[{} for {}]",
+                    "[{} .. {}]",
                     show(start),
-                    length.map_or("all".into(), show)
+                    crate::view_ends::end_text(start, length)
                 )
             };
             let mut out = format!("{}{}", show(base), range(start, length.as_deref()));

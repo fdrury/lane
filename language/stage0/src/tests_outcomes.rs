@@ -9,19 +9,19 @@ pub(crate) const OUTCOME_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
 type Tag is text[3];
 record Point {
-    x__count_i range -1_000_000_000 to 1_000_000_000;
-    y__count_i range -1_000_000_000 to 1_000_000_000;
+    x__count_i range -1_000_000_000 .. 1_000_000_000;
+    y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
 outcome Parsed {
-    NUMBER__PARSED gives value__count_i range -1_000_000_000 to 1_000_000_000,
+    NUMBER__PARSED gives value__count_i range -1_000_000_000 .. 1_000_000_000,
     WORD__PARSED gives word__tag,
     SPOT__PARSED gives spot__point,
-    LENGTH__PARSED gives length__centimetres_i range -1_000_000_000 to 1_000_000_000,
-    MAYBE__PARSED gives best__count_i_n range -1_000_000_000 to 1_000_000_000,
+    LENGTH__PARSED gives length__centimetres_i range -1_000_000_000 .. 1_000_000_000,
+    MAYBE__PARSED gives best__count_i_n range -1_000_000_000 .. 1_000_000_000,
     NOTHING__PARSED,
 }
 record Line {
-    number__count_i range -1_000_000_000 to 1_000_000_000;
+    number__count_i range -1_000_000_000 .. 1_000_000_000;
     result__parsed;
 }
 ";
@@ -49,7 +49,7 @@ constant CORNER__POINT := Point {
 constant TOP_SCORE__COUNT_I := 9;
 constant LINE_NUMBER__COUNT_I := 7;
 
-function parsed_of__parsed(code__count_i range -1_000_000_000 to 1_000_000_000) {
+function parsed_of__parsed(code__count_i range -1_000_000_000 .. 1_000_000_000) {
     constant SIX__METRES_I := 6;
     return NUMBER__PARSED(code__count_i * NUMBER_SCALE__COUNT_I) if code__count_i == 1;
     return WORD__PARSED(\"ab\") if code__count_i == WORD_CODE__COUNT_I;
@@ -190,11 +190,11 @@ fn outcome_declarations_are_checked() {
     };
     assert!(recipe("outcome Read {\n    GOOD__READING,\n}\n").contains(&"L0804"));
     assert!(recipe(
-        "outcome Read {\n    A__READ gives x__count_i range -1_000_000_000 to 1_000_000_000,\n    B__READ gives x__count_i range -1_000_000_000 to 1_000_000_000,\n}\n"
+        "outcome Read {\n    A__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n    B__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n}\n"
     )
     .contains(&"L0829"));
     assert!(recipe(
-        "outcome Read {\n    A__READ gives x__count_i_queue range -1_000_000_000 to 1_000_000_000,\n}\n"
+        "outcome Read {\n    A__READ gives x__count_i_queue range -1_000_000_000 .. 1_000_000_000,\n}\n"
     )
     .contains(&"L0829"));
     assert!(recipe("outcome Read {\n    A__READ gives x__text,\n}\n").contains(&"L0829"));

@@ -94,7 +94,7 @@ impl Kernel32 {
     /// executable's directory unless absolute.
     ///
     /// Seven saved registers, then a 0x40 frame: shadow space, three stack
-    /// arguments for CreateFileA at [rsp+0x20..0x38), and the bytes-read
+    /// arguments for CreateFileA at [rsp+0x20..0x38], and the bytes-read
     /// count at [rsp+0x38].
     pub fn emit_read_file(&self, a: &mut Asm, path_buf: Symbol, scratch: Symbol) {
         let l = |a: &mut Asm| a.new_label();

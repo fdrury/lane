@@ -347,7 +347,7 @@ procedure tell(line__text[]) {
 }
 
 procedure main(void) {
-    variable amount__cents_i range -100_000 to 100_000 := SMALL__CENTS_I;
+    variable amount__cents_i range -100_000 .. 100_000 := SMALL__CENTS_I;
     variable letter__character := "q";
     constant LINE__TEXT := "<{TOTAL__CENTS_I:money}|{NEAR__COUNT_F:even}|{NAME__TEXT:column}|{letter__character:left}>";
     variable short__text[12] := "{amount__cents_i:money}";
@@ -372,7 +372,7 @@ fn formatted_holes_used_as_values() {
 #[test]
 fn a_formatted_literal_is_as_long_as_its_longest_text() {
     // A converted number counts its range converted: 1_000_000.00 is 12.
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 to 100_000_000 := 1;\n    variable t__text[11] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000 := 1;\n    variable t__text[11] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert_eq!(codes(src), vec!["L0861"]);
     let fits = src.replace("t__text[11]", "t__text[13]");
     assert!(codes(&fits).is_empty(), "{:#?}", diags(&fits));
@@ -399,19 +399,19 @@ fn one(decl: &str, hole: &str) -> Diagnostic {
 #[test]
 fn a_hole_names_a_format_the_bakery_declares() {
     let d = one(
-        "    variable n__count_i range 0 to 9 := 1;\n",
+        "    variable n__count_i range 0 .. 9 := 1;\n",
         "{n__count_i:monye}",
     );
     assert_eq!(d.code, "L0340");
     assert!(d.message.contains("no format `monye`"), "{}", d.message);
     assert_eq!(d.help.as_deref(), Some("did you mean `money`?"));
     let d = one(
-        "    variable n__count_i range 0 to 9 := 1;\n",
+        "    variable n__count_i range 0 .. 9 := 1;\n",
         "{n__count_i:zzz}",
     );
     assert!(d.help.unwrap().contains("declares `money`"));
     // No bakery at all.
-    let src = "procedure main(void) {\n    variable n__count_i range 0 to 9 := 1;\n    write_output(\"{n__count_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 1;\n    write_output(\"{n__count_i:money}\");\n    return;\n}\n";
     let d = crate::front_end_with(src, &[]).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(d[0].help.as_deref().unwrap().contains("lane.bakery"));
@@ -422,14 +422,14 @@ fn a_hole_names_a_format_the_bakery_declares() {
         "{n__count_i: money}",
         "{:money}",
     ] {
-        let d = one("    variable n__count_i range 0 to 9 := 1;\n", bad);
+        let d = one("    variable n__count_i range 0 .. 9 := 1;\n", bad);
         assert_eq!(d.code, "L0115", "{bad}");
     }
 }
 
 #[test]
 fn a_format_suits_the_kind_of_its_value() {
-    let int = "    variable n__count_i range 0 to 9 := 1;\n";
+    let int = "    variable n__count_i range 0 .. 9 := 1;\n";
     let float = "    variable x__count_f := 1.0f;\n";
     let text = "    variable t__text[4] := \"ab\";\n";
     for (decl, hole, code, why) in [
@@ -452,19 +452,19 @@ fn a_format_suits_the_kind_of_its_value() {
         ),
         (float, "{x__count_f:money}", "L0343", "float"),
         (
-            "    variable m__kilograms_i range 0 to 9 := 1;\n",
+            "    variable m__kilograms_i range 0 .. 9 := 1;\n",
             "{m__kilograms_i:feet}",
             "L0343",
             "of another dimension",
         ),
         (
-            "    variable t__kelvin_i range 0 to 9 := 1;\n",
+            "    variable t__kelvin_i range 0 .. 9 := 1;\n",
             "{t__kelvin_i:fahrenheit}",
             "L0343",
             "readings",
         ),
         (
-            "    variable c__metres_i range 0 to 9 := 1;\n",
+            "    variable c__metres_i range 0 .. 9 := 1;\n",
             "{c__metres_i:money}",
             "L0343",
             "",
@@ -496,9 +496,9 @@ fn digits_are_never_cut_without_a_rounding() {
         check("    variable x__count_f := 1.0f;\n", "{x__count_f:two}"),
         vec!["L0342"]
     );
-    let metres = "    variable d__metres_i range 0 to 9 := 1;\n";
+    let metres = "    variable d__metres_i range 0 .. 9 := 1;\n";
     assert_eq!(check(metres, "{d__metres_i:feet}"), vec!["L0342"]);
-    let cents = "    variable c__cents_i range 0 to 9 := 1;\n";
+    let cents = "    variable c__cents_i range 0 .. 9 := 1;\n";
     assert_eq!(check(cents, "{c__cents_i:dimes}"), vec!["L0342"]);
     // Exact at its places: no rounding needed.
     assert!(check(cents, "{c__cents_i:cents}").is_empty());
@@ -506,7 +506,7 @@ fn digits_are_never_cut_without_a_rounding() {
 
 #[test]
 fn lane_ir_names_the_format() {
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 to 9 := 1;\n    write_output(\"{n__cents_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 9 := 1;\n    write_output(\"{n__cents_i:money}\");\n    return;\n}\n";
     let (program, d) = crate::front_end_formats(src, &recipes(), &formats());
     assert!(d.is_empty(), "{d:#?}");
     let ir = crate::ir::lower(&program);

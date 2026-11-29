@@ -2,7 +2,7 @@
 //! sized. They are allowed in
 //! - a constant's initializer (`constant LETTERS__COUNT_I := 26;`, list
 //!   items and record fields included);
-//! - a range's bounds (`range 0 to 255`);
+//! - a range's bounds (`range 0 .. 255`);
 //! - array, text, and collection sizes and capacities (`[1000]`), in
 //!   declarations, parameters, and record fields;
 //! - recipes (unit factors and offsets, sizes, ranges).
@@ -14,7 +14,7 @@
 //! - `requires` and `ensures` are expressions like any other: a bound in a
 //!   contract restates a size or limit, so it names it;
 //! - a view's start and length are expressions read when the program runs
-//!   (`line__text[first + 6 for 7]` names both), not declared sizes;
+//!   (`line__text[first + 6 .. first + 12]` names both), not declared sizes;
 //! - `context_x.restarts() < 10` names its bound;
 //! - bit-pattern literals are numbers written in hex or binary: a mask's
 //!   meaning is what its name says (`LOW_BYTE__BITS32 := 0xFF`), so only
@@ -37,6 +37,14 @@ pub fn check(items: &[Item]) -> Vec<Diagnostic> {
             _ => {}
         }
     }
+    c.diags
+}
+
+/// R108 in one expression: a view's end (LN-010), which the parser reads
+/// and turns into the view's length, so the walk below never sees it.
+pub fn in_expr(e: &Expr) -> Vec<Diagnostic> {
+    let mut c = Checker { diags: Vec::new() };
+    c.expr(e, None);
     c.diags
 }
 
@@ -282,16 +290,13 @@ impl Checker {
                 length,
                 rest,
             } => {
+                // A length is worked out from the view's start and end
+                // (LN-010), whose numbers the parser checked (`in_expr`).
+                let _ = length;
                 self.expr(base, None);
                 self.expr(start, None);
-                if let Some(l) = length {
-                    self.expr(l, None);
-                }
                 for part in rest {
                     self.expr(&part.start, None);
-                    if let Some(l) = part.count() {
-                        self.expr(l, None);
-                    }
                 }
             }
             ExprKind::Named { base, parts } => {

@@ -215,7 +215,7 @@ encoding Main_Status exit_code {
 
     #[test]
     fn the_start_gives_a_declared_status() {
-        let src = "procedure checked__main_status(n__count_i range 0 to 9) {
+        let src = "procedure checked__main_status(n__count_i range 0 .. 9) {
     write_output(n__count_i);
     return MISSING__MAIN_STATUS if n__count_i > 1;
     return SUCCESS__MAIN_STATUS;
@@ -252,13 +252,13 @@ procedure quiet(void) {
         let cases = [
             // A function: pure, so it can't be where effects begin.
             (
-                "function answer__count_i(void) range 0 to 1 {\n    return 1;\n}\n",
+                "function answer__count_i(void) range 0 .. 1 {\n    return 1;\n}\n",
                 "answer__count_i",
                 "L0623",
             ),
             // A whole number: there is no built-in exit-status unit (R122).
             (
-                "procedure main__count_i(void) range 0 to 1 {\n    return 1;\n}\n",
+                "procedure main__count_i(void) range 0 .. 1 {\n    return 1;\n}\n",
                 "main__count_i",
                 "L0631",
             ),
@@ -270,7 +270,7 @@ procedure quiet(void) {
             ),
             // Parameters.
             (
-                "procedure main(n__count_i range 0 to 1) {\n    write_output(n__count_i);\n    return;\n}\n",
+                "procedure main(n__count_i range 0 .. 1) {\n    write_output(n__count_i);\n    return;\n}\n",
                 "main",
                 "L0623",
             ),
@@ -311,7 +311,7 @@ procedure quiet(void) {
         );
         // The old built-in unit is gone, and its message says what replaced it.
         let (_, diags) = crate::front_end(
-            "procedure main__exit_status_i(void) range 0 to 1 {\n    return 1;\n}\n",
+            "procedure main__exit_status_i(void) range 0 .. 1 {\n    return 1;\n}\n",
         );
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, "L0710");

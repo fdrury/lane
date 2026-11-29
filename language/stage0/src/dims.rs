@@ -11,7 +11,7 @@
 //! - **Indices and views** name every dimension, in declaration order:
 //!   `grid__flag[x: first + 3, y: first + 5]` (an element),
 //!   `grid__flag[x: all, y: first + 2]` (a column),
-//!   `grid__flag[x: first + 2 for 3, y: all]` (three whole rows). Only
+//!   `grid__flag[x: first + 2 .. first + 4, y: all]` (three whole rows). Only
 //!   one order is accepted, so each element is written one way and the
 //!   brackets read as the declaration does; a different order is L0636,
 //!   whose fix-it gives the declared one.
@@ -121,8 +121,12 @@ pub fn show_part(p: &NamedPart) -> String {
     let show = crate::units::show;
     match &p.kind {
         NamedKind::Index(e) => format!("{}: {}", p.name.text, show(e)),
-        NamedKind::Range(s, None) => format!("{}: {} for all", p.name.text, show(s)),
-        NamedKind::Range(s, Some(l)) => format!("{}: {} for {}", p.name.text, show(s), show(l)),
+        NamedKind::Range(s, l) => format!(
+            "{}: {} .. {}",
+            p.name.text,
+            show(s),
+            crate::view_ends::end_text(s, l.as_ref())
+        ),
         NamedKind::All(_) => format!("{}: all", p.name.text),
         NamedKind::Rename(to) => format!("{} is {}", p.name.text, to.text),
     }
@@ -145,8 +149,7 @@ pub fn show_named(brackets: Vec<(&Expr, Option<Option<&Expr>>)>) -> Option<Strin
             None => "all".to_string(),
             Some((e, None)) => show(e),
             Some((e, Some(None))) if matches!(e.kind, ExprKind::First) => "all".to_string(),
-            Some((e, Some(None))) => format!("{} for all", show(e)),
-            Some((e, Some(Some(l)))) => format!("{} for {}", show(e), show(l)),
+            Some((e, Some(l))) => format!("{} .. {}", show(e), crate::view_ends::end_text(e, *l)),
         };
         parts.push(format!("{name}: {part}"));
     }
@@ -774,7 +777,7 @@ impl Resolver {
                         self.expr(l);
                     }
                 }
-                // A view of rows `grid[i][first for 3]` was reported at
+                // A view of rows `grid[i][first .. first + 2]` was reported at
                 // its rows.
                 if !matches!(base.kind, ExprKind::Index { .. } | ExprKind::Element { .. }) {
                     let array = self.shape_of(base);
@@ -947,8 +950,9 @@ impl Resolver {
                     None => "all".to_string(),
                     Some((e, None)) => show(e),
                     Some((e, Some(None))) if matches!(e.kind, ExprKind::First) => "all".into(),
-                    Some((e, Some(None))) => format!("{} for all", show(e)),
-                    Some((e, Some(Some(l)))) => format!("{} for {}", show(e), show(l)),
+                    Some((e, Some(l))) => {
+                        format!("{} .. {}", show(e), crate::view_ends::end_text(e, *l))
+                    }
                 };
                 format!("{}: {part}", n.text)
             })
@@ -1089,7 +1093,7 @@ impl Resolver {
         };
     }
 
-    /// `other__count_i[row is x, col is y]`, or `[row: first + 1 for 2,
+    /// `other__count_i[row is x, col is y]`, or `[row: first + 1 .. first + 2,
     /// col is y]` (LN-596): a view whose kept dimensions are called by new
     /// names, in the array's own order. Renaming moves no data: it is the
     /// view, as a `Transposed` that keeps the order, so its shape has the

@@ -189,7 +189,7 @@ The owner's dispatch-header form is still listed as an alternative to
 arms on the `start` line. Decide it, or retire it.
 
 #### LN-010: Views: second meanings, aliasing, timing
-- Status: decided (owner, 2026-11-26): ranges are written `a .. b` everywhere, in views and in declared ranges (`range 0 .. 120`)
+- Status: fixed: ranges are written `a .. b` everywhere, both ends included: declared ranges (`range 0 .. 120`, `range 0.0 .. 60.0 delta 0.001`), views (`line__text[first + 6 .. first + 12]`, `[first + 6 .. last]` to the end, an empty view ending one before its start) and runs of bits (`bits[first + 3 .. first + 14]`); the parser works out a view's length, `end - start + 1`, term by term (`view_ends.rs`), so the engines and native code are unchanged; `range 0 to 120` is L0230 and `[s for n]` L0231, each with the new form in its help; an end before one before the start is L0232, an end with no anchor L0827, one with two L0826; both lexers read `1..5` as three tokens (LN-1127); every program, test, message, `lane help`, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
 - Source: learnability (simplification 7); safety risk 10
 - Rules: R21, R84
 
@@ -4131,7 +4131,7 @@ the old text of R-rule bodies, 10.3, the card at :161, grammar.md
 `ModulePath`, and `lane help`.
 
 #### LN-1002: Ranges and views are written with `to` and `for` after LN-010 chose `a .. b`
-- Status: open
+- Status: fixed with LN-010: R22, R23, R84, the grammar, the card's code, `lane help` and the lexer's comment on `to` give `a .. b`
 - Source: consistency audit, 2026-11-29
 - Rules: R22, R23, R84; LN-010, K9
 
@@ -8029,7 +8029,7 @@ caller names, with `TOO_LARGE`, `FAILED`, and the count, as Ada's `Read`
 gives the last index filled.
 
 #### LN-1127: `..` ranges change both lexers: `1..5` lexes as `1.` and `.5` today
-- Status: open
+- Status: fixed with LN-010: in both lexers a `.` followed by `.` ends the number, and `..` is one token; `language/stage1/tests/edges.lane` holds the cases, and the difftest matches on every file
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R22, R105
 

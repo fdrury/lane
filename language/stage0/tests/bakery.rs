@@ -112,8 +112,8 @@ fn a_program_block_gives_the_main_procedure() {
 }
 
 const GEODESY_SPEC: &str =
-    "function doubled__count_i(x__count_i range 0 to 1000) range 0 to 2000;\n";
-const GEODESY_BODY: &str = "function doubled__count_i(x__count_i range 0 to 1000) range 0 to 2000 {
+    "function doubled__count_i(x__count_i range 0 .. 1000) range 0 .. 2000;\n";
+const GEODESY_BODY: &str = "function doubled__count_i(x__count_i range 0 .. 1000) range 0 .. 2000 {
     return x__count_i + x__count_i;
 }
 ";
@@ -209,21 +209,21 @@ fn dependencies_are_fetched_hashed_and_imported() {
 const NAUTICAL_SPEC: &str = "unit nautical_miles;
 
 record Fix {
-    north__nautical_miles_q range 0.0 to 1000.0 delta 0.1;
-    east__nautical_miles_q range 0.0 to 1000.0 delta 0.1;
+    north__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
+    east__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
 }
 
-function north_of__nautical_miles_q(at__fix) range 0.0 to 1000.0 delta 0.1;
-function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 to 1000.0 delta 0.1)
-        range 0.0 to 2000.0 delta 0.1;
+function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0 delta 0.1;
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta 0.1)
+        range 0.0 .. 2000.0 delta 0.1;
 ";
 const NAUTICAL_BODY: &str =
-    "function north_of__nautical_miles_q(at__fix) range 0.0 to 1000.0 delta 0.1 {
+    "function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0 delta 0.1 {
     return at__fix.north__nautical_miles_q;
 }
 
-function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 to 1000.0 delta 0.1)
-        range 0.0 to 2000.0 delta 0.1 {
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta 0.1)
+        range 0.0 .. 2000.0 delta 0.1 {
     return d__nautical_miles_q + d__nautical_miles_q;
 }
 ";
@@ -314,8 +314,8 @@ fn a_packages_liner_declares_the_types_it_exports() {
 }
 
 /// A dependency that shows a number with its own bakery's `wide` format.
-const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 to 1000);\n";
-const SHOWN_BODY: &str = "procedure show(x__count_i range 0 to 1000) {
+const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 .. 1000);\n";
+const SHOWN_BODY: &str = "procedure show(x__count_i range 0 .. 1000) {
     write_output(\"[{x__count_i:wide}]\\n\");
     return;
 }
@@ -434,7 +434,7 @@ fn one_version_of_each_package() {
     // A copy may be edited: its hash is its own.
     f.write(
         "vendor/geodesy_1_9/distance.liner",
-        "function doubled_old__count_i(x__count_i range 0 to 1000) range 0 to 2000;\n",
+        "function doubled_old__count_i(x__count_i range 0 .. 1000) range 0 .. 2000;\n",
     );
     f.write(
         "vendor/geodesy_1_9/distance.lane",

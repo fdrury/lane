@@ -180,7 +180,7 @@ fn arrays_have_at_most_8_dimensions() {
     let recipe = crate::Recipe {
         file: "deep.recipe".into(),
         source: format!(
-            "record Deep {{\n    cells__count_i{} range 0 to 9;\n}}\n",
+            "record Deep {{\n    cells__count_i{} range 0 .. 9;\n}}\n",
             named(9)
         ),
     };
@@ -211,13 +211,13 @@ fn arrays_have_at_most_2_to_the_27_elements() {
     // The largest allowed is accepted.
     let fits = big.replace("65_536;", "11_585;");
     assert!(codes(&fits).is_empty(), "{:?}", codes(&fits));
-    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 to 9 := {};\n    write_output(q__count_i_queue.size());\n    return;\n}\n";
+    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9 := {};\n    write_output(q__count_i_queue.size());\n    return;\n}\n";
     assert_eq!(codes(queue), vec!["L0871"]);
 }
 
 #[test]
 fn a_single_value_is_not_an_array() {
-    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2, y: 2, z: 2] range 0 to 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(g__count_i[x: first, y: first, z: first]);\n    return;\n}\n";
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2, y: 2, z: 2] range 0 .. 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(g__count_i[x: first, y: first, z: first]);\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0834");

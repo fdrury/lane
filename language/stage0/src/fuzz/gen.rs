@@ -192,7 +192,7 @@ pub struct Block {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Routine {
     pub name: String,
-    /// `function f__count_i(a__count_i range 0 to 9) range 0 to 99`.
+    /// `function f__count_i(a__count_i range 0 .. 9) range 0 .. 99`.
     pub header: String,
     /// Proof lines after the header: a recursive routine's depth and
     /// measure (R5, LN-065).
@@ -290,11 +290,27 @@ impl E {
                             Pos::Last(None) => "last".to_string(),
                             Pos::Last(Some(e)) => format!("last - {}", e.operand()),
                         };
+                        // A view's end (LN-010): its start plus its
+                        // length minus one, or `last`.
                         let len = match &p.len {
                             None => String::new(),
                             Some(l) => match l.as_ref() {
-                                E::Raw(s) if s == "all" => " for all".to_string(),
-                                l => format!(" for {}", l.operand()),
+                                E::Raw(s) if s == "all" => " .. last".to_string(),
+                                l => {
+                                    let n = l.operand();
+                                    match &p.pos {
+                                        Pos::All | Pos::First(None) => {
+                                            format!(" .. first + ({n} - 1)")
+                                        }
+                                        Pos::First(Some(e)) => {
+                                            format!(" .. first + {} + ({n} - 1)", e.operand())
+                                        }
+                                        Pos::Last(None) => format!(" .. last + ({n} - 1)"),
+                                        Pos::Last(Some(e)) => {
+                                            format!(" .. last - ({} - ({n} - 1))", e.operand())
+                                        }
+                                    }
+                                }
                             },
                         };
                         match &p.dim {
@@ -785,7 +801,7 @@ fn overlaps(a: Iv, b: Iv) -> bool {
 }
 
 fn int_range_text(r: Iv) -> String {
-    format!(" range {} to {}", lit(r.0), lit(r.1))
+    format!(" range {} .. {}", lit(r.0), lit(r.1))
 }
 
 impl Gen {
@@ -1465,7 +1481,7 @@ impl Gen {
         })
     }
 
-    /// A view of an array that keeps its dimensions: `xs[first + a for b]`.
+    /// A view of an array that keeps its dimensions: `xs[first + a .. first + a + (b - 1)]`.
     fn view(&mut self, base: &E, dims: &[Option<u64>], nonempty: bool) -> E {
         let names = ["row", "col"];
         let mut parts = Vec::new();
@@ -1501,6 +1517,11 @@ impl Gen {
                     // A length that may be 0 (LN-410) only when asked.
                     let (b, bi) = if nonempty && bi.0 <= 0 {
                         (E::raw("1"), (1, 1))
+                    } else if bi.1 < 0 {
+                        // A length certain to be negative: written as a
+                        // number, its end is before its start, a check
+                        // error (L0232, LN-010).
+                        (E::raw("0"), (0, 0))
                     } else {
                         (b, bi)
                     };
@@ -3113,7 +3134,7 @@ impl Gen {
         let (delta2, den2) = *self.rng.pick(DELTAS);
         let full = |den: u64| {
             format!(
-                " range {} to {} delta",
+                " range {} .. {} delta",
                 Self::fixed_literal(i64::MIN, den),
                 Self::fixed_literal(i64::MAX, den)
             )
@@ -3761,7 +3782,11 @@ impl Gen {
         for k in 0..1 + rng.below(4) {
             if rng.chance(30) {
                 let gap = 1 + rng.below(5);
-                lines.push(format!("    unused := bits[{} for {gap}],", at(pos)));
+                lines.push(format!(
+                    "    unused := bits[{} .. {}],",
+                    at(pos),
+                    at(pos + gap - 1)
+                ));
                 pos += gap;
             }
             if rng.chance(25) {
@@ -3784,7 +3809,11 @@ impl Gen {
                 (0, (1i128 << w) - 1)
             };
             let name = format!("wf{k}__count_i");
-            let mut line = format!("    {name} := bits[{} for {w}]", at(pos));
+            let mut line = format!(
+                "    {name} := bits[{} .. {}]",
+                at(pos),
+                at(pos + u64::from(w) - 1)
+            );
             if signed {
                 line.push_str(" TWOS_COMPLEMENT__SIGNEDNESS");
             }
@@ -3798,7 +3827,7 @@ impl Gen {
         }
         let bytes = pos.div_ceil(8) + rng.below(2);
         if bytes * 8 > pos {
-            lines.push(format!("    unused := bits[{} for all],", at(pos)));
+            lines.push(format!("    unused := bits[{} .. last],", at(pos)));
         }
         let mut out = String::from("record Frame_Data {\n");
         for (f, t) in &fields {

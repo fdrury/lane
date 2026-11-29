@@ -251,7 +251,7 @@ fn listings_are_deterministic() {
 /// index and on constant positions, an `on` whose last branch is tested
 /// and followed by a stop, a restart counter nobody reads, and `last` of
 /// a call's result calling the function again.
-const DEAD_CODE: &str = "function squares__count_i(n__count_i range 0 to 10) range 0 to 1000 {
+const DEAD_CODE: &str = "function squares__count_i(n__count_i range 0 .. 10) range 0 .. 1000 {
     variable out__count_i[4] range ? := { all := 0 };
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
@@ -279,7 +279,7 @@ procedure main(void) {
     constant SMALLER_SIDE__COUNT_I := 2;
     variable steps__count_i[Heading] range ? := { all := 0 };
     variable facing__heading := NORTH__HEADING;
-    variable total__count_i range 0 to 10 := 0;
+    variable total__count_i range 0 .. 10 := 0;
     start context_walk if total__count_i < WALK_STEPS__COUNT_I {
         facing__heading := turned__heading(facing__heading);
         steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1;
@@ -443,8 +443,8 @@ const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10;
 constant NEAR__COUNT_I := 3;
 constant STARTS__COUNT_I := 8;
 constant COLUMN__COUNT_I := 2;
-function lit_in__count_i(block__flag[x:, y:]) range 0 to 100 {
-    variable lit__count_i range 0 to 100 := 0;
+function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100 {
+    variable lit__count_i range 0 .. 100 := 0;
     start context_rows for row__flag in block__flag {
         start context_lights for light__flag in row__flag {
             start context_lit if light__flag {
@@ -457,13 +457,13 @@ function lit_in__count_i(block__flag[x:, y:]) range 0 to 100 {
     } end context_rows
     return lit__count_i;
 }
-function corner__count_i(block__flag[x:, y:]) range 0 to 100 {
-    return lit_in__count_i(block__flag[x: first + 1 for NEAR__COUNT_I, y: first for NEAR__COUNT_I]);
+function corner__count_i(block__flag[x:, y:]) range 0 .. 100 {
+    return lit_in__count_i(block__flag[x: first + 1 .. first + NEAR__COUNT_I, y: first .. first + (NEAR__COUNT_I - 1)]);
 }
 procedure main(void) {
     variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
     start context_rows if context_rows.restarts() < STARTS__COUNT_I {
-        write_output(lit_in__count_i(grid__flag[x: first + context_rows.restarts() for NEAR__COUNT_I, y: first + 1 for NEAR__COUNT_I]));
+        write_output(lit_in__count_i(grid__flag[x: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I]));
         write_output(\"\\n\");
         restart context_rows;
     } end context_rows
@@ -472,8 +472,8 @@ procedure main(void) {
     write_output(\"\\n\");
     return;
 }
-function lit_on__count_i(line__flag[]) range 0 to 100 {
-    variable lit__count_i range 0 to 100 := 0;
+function lit_on__count_i(line__flag[]) range 0 .. 100 {
+    variable lit__count_i range 0 .. 100 := 0;
     start context_lights for light__flag in line__flag {
         start context_lit if light__flag {
             lit__count_i := lit__count_i + 1;
@@ -511,7 +511,7 @@ fn listing_catalogues_view_checks() {
             "{text}"
         );
         assert!(
-            text.contains("a constant view [1 for 3] inside a declared array of 10"),
+            text.contains("a constant view from position 1, 3 long, inside a declared array of 10"),
             "{text}"
         );
         // A view of a parameter: its one call passes the 10 by 10 grid

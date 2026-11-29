@@ -116,6 +116,7 @@ fn symbol(tok: &Tok) -> Option<&'static str> {
         Tok::PlusAssign => "+=",
         Tok::MinusAssign => "-=",
         Tok::Dot => ".",
+        Tok::DotDot => "..",
         Tok::Star => "*",
         Tok::Slash => "/",
         Tok::LParen => "(",

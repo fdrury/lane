@@ -175,7 +175,9 @@ grouped_digits = digit digit [ digit ] "_" three_digits { "_" three_digits }
 three_digits = digit digit digit .
 
 (* A decimal number: digits on both sides of the point (`1.` is L0106).
-   The fraction groups by threes from the point (R105): `0.000_25`. *)
+   The fraction groups by threes from the point (R105): `0.000_25`. A
+   point followed by a second point ends the number: `1..5` is `1`, `..`,
+   `5` (LN-010, LN-1127). *)
 decimal_number = whole_number "." fraction .
 
 (* A float (R59, R60): a decimal number and `f`, so its fractional part is
@@ -252,7 +254,7 @@ hole = "{" word { "." word } [ ":" word ] "}" .
 (* The symbols of the syntax. *)
 operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
          | "*" | "/" | "+%" | "-%" | "*%" | "<<" | ">>" | "<<%" | ">>%"
-         | "." | "," | ";" | "?" | "(" | ")" | "[" | "]" | "{" | "}" .
+         | "." | ".." | "," | ";" | "?" | "(" | ")" | "[" | "]" | "{" | "}" .
 
 (* Symbols the lexer reads only so that the error can name the fix: `++`
    and `--` (L0111) and `+=` and `-=` (L0110) were removed (LN-316), and
@@ -375,12 +377,14 @@ DeclaredName = name [ Sizes ] [ Range ] [ Delta ] [ Order ] .
    be named (L0633); a collection has one capacity (L0820). *)
 Sizes = "[" Expression [ ":" Expression { "," name ":" Expression } ] "]" .
 
-(* A whole number's range (R22): `range -10 to 10`, or `range ?` for a
-   range the compiler calculates (R98). The bounds are header
-   expressions (section 6), so a function's result range may be
-   followed by its body's `{`. Checked: the bounds are constant and in
-   order (L0722); `?` only on locals (L0721), and calculable (L0723). *)
-Range = "range" ( "?" | HeaderExpression "to" HeaderExpression ) .
+(* A whole number's range (R22): `range -10 .. 10`, both bounds
+   included, or `range ?` for a range the compiler calculates (R98); a
+   fixed-point value's too, `range 0.0 .. 60.0 delta 0.001`. The bounds
+   are header expressions (section 6), so a function's result range may
+   be followed by its body's `{`. Checked: the bounds are constant and in
+   order (L0722); `?` only on locals (L0721), and calculable (L0723);
+   `range 0 to 120`, the form before LN-010, is L0230. *)
+Range = "range" ( "?" | HeaderExpression ".." HeaderExpression ) .
 
 (* A fixed-point value's delta, the step between its values (LN-108):
    `delta 0.01`, `delta 1/256`. A header expression, as a range's bounds
@@ -747,7 +751,8 @@ Suffix = Bracket | "." Member .
    (L0926). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .
 
-(* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84),
+(* `[all]`, an index `[first + i]`, a view `[first + 6 .. first + 12]`
+   (R84, LN-010), from its first position to its last, both included,
    every dimension named, `[x: first + 3, y: all]` (R56), every
    dimension mapped to a parameter's names, `[x is row, y is column]`
    (LN-475), or a view that renames the dimensions it keeps whole,
@@ -758,10 +763,12 @@ Member = ( name | "first" | "last" ) [ Arguments ] .
    names are the array's, all of them, in order (L0633-L0637); a choice
    index is a choice value (R102); a mapping in any other order (a
    transpose) stands only as a call's argument with every dimension
-   mapped (L0639). *)
+   mapped (L0639); a view's end is anchored too (L0827, L0826), and not
+   before one before its start (L0232); `for` and a length, the form
+   before LN-010, is L0231. *)
 Bracket = "[" ( "all"
               | Expression ( ":" DimensionPart { "," NamedItem }
-                           | "for" Length
+                           | ".." ViewEnd
                            | { "," NamedItem } ) )
           "]" .
 
@@ -769,13 +776,14 @@ Bracket = "[" ( "all"
    or its new name, `y is col`, which keeps it whole (LN-475, LN-596). *)
 NamedItem = name ( ":" DimensionPart | "is" name ) .
 
-(* One named dimension's position, range, or `all`. Checked: `first for
-   all` is written `all` (L0823). *)
-DimensionPart = "all" | Expression [ "for" Length ] .
+(* One named dimension's position, range, or `all`. Checked: `first ..
+   last` is written `all` (L0823). *)
+DimensionPart = "all" | Expression [ ".." ViewEnd ] .
 
-(* A view's length: a count, or `all` to the end (R84). Checked: not
-   `first` or `last` (L0826). *)
-Length = "all" | Expression .
+(* A view's end: its last position, included, from an anchor (R99):
+   `first + i + (n - 1)`, or `last` to the end. The compiler works out
+   the length, `end - start + 1` (LN-010). *)
+ViewEnd = Expression .
 ```
 
 ---
@@ -835,8 +843,8 @@ EncodingDeclaration = "encoding" name name "{" { EncodingLine } "}" .
    `exit_code`; a code that means `null`, `null := 0b11,`, in a choice's
    encoding only (a number field has no `null` code, LN-647); a word about the whole
    frame, `byte[8],` or `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`; a field's
-   place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
-   uses, `unused := bits[first + 15 for all],` (LN-278). Checked: a
+   place, `speed__count_i := bits[first + 3 .. first + 14],`; or bits no field
+   uses, `unused := bits[first + 15 .. last],` (LN-278). Checked: a
    record's encoding starts with its shape, byte order, and bit numbering
    (L0890); `is` for `:=` is L0836. *)
 EncodingLine = ( name [ FrameSize | ":=" EncodedValue ]
@@ -858,13 +866,16 @@ EncodedValue = EncodedCode | BitPlace [ name ] [ "offset" [ "-" ] whole_number ]
    sizes, and offsets are always `whole_number`. *)
 EncodedCode = bit_pattern | whole_number .
 
-(* A run of the frame's bits: `bits[first + 3 for 12]`, `bits[last]`,
-   `bits[first + 15 for all]`, from an anchor (R99), in the encoding's
-   bit numbering. Checked: the word is `bits`; the run lies inside the
-   frame, and no two lines share a bit, and every bit is a field's or
-   reserved (L0891). *)
-BitPlace = name "[" ( "first" | "last" ) [ ( "+" | "-" ) whole_number ]
-           [ "for" ( whole_number | "all" ) ] "]" .
+(* A run of the frame's bits: `bits[first + 3 .. first + 14]`,
+   `bits[last]`, `bits[first + 15 .. last]`, from its first bit to its
+   last, both included and from an anchor (R99), in the encoding's bit
+   numbering. Checked: the word is `bits`; the run lies inside the frame,
+   and no two lines share a bit, and every bit is a field's or reserved
+   (L0891); `for`, the form before LN-010, is L0231. *)
+BitPlace = name "[" BitPosition [ ".." BitPosition ] "]" .
+
+(* One end of a run of bits: an anchor, and a number after `+` or `-`. *)
+BitPosition = ( "first" | "last" ) [ ( "+" | "-" ) whole_number ] .
 
 (* A named text type (R95): `type Wire_Name is text[2];`. Checked: the
    base is `text`. *)

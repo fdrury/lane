@@ -1,7 +1,7 @@
 //! Bit encodings of records (LN-207, LN-273 to LN-279): `encoding
-//! chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+//! Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 //! ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first +
-//! 3 for 12], unused := bits[first + 15 for all], }` in a recipe, and the
+//! 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, and the
 //! built-ins `encoded(value, boundary)` and `decoded(frame, boundary)`.
 //!
 //! **Checks** (`check`), all when compiling, each with its code: the frame
@@ -308,17 +308,20 @@ fn literal_value(e: &Expr) -> Option<i128> {
     }
 }
 
-/// `bits[first + a for n]` for positions `a .. a + n`, as Lane writes it.
+/// `bits[first + a .. first + b]` for the positions `a` to `b` (LN-010),
+/// as Lane writes it.
 fn place_text(start: u32, width: u32) -> String {
-    let at = if start == 0 {
-        "first".to_string()
-    } else {
-        format!("first + {start}")
+    let at = |k: u32| {
+        if k == 0 {
+            "first".to_string()
+        } else {
+            format!("first + {k}")
+        }
     };
     if width == 1 {
-        format!("bits[{at}]")
+        format!("bits[{}]", at(start))
     } else {
-        format!("bits[{at} for {width}]")
+        format!("bits[{} .. {}]", at(start), at(start + width - 1))
     }
 }
 
@@ -338,7 +341,7 @@ impl Context<'_> {
                     "`{} := ...` gives a choice's member its value, and `{}` is a record",
                     m.name.text, record.name.text
                 ),
-                "a record's encoding places each field: `speed__count_i := bits[first + 3 for 12],`"
+                "a record's encoding places each field: `speed__count_i := bits[first + 3 .. first + 14],`"
                     .into(),
             ));
         }
@@ -472,7 +475,7 @@ impl Context<'_> {
                     record.name.text,
                     missing.join(", ")
                 ),
-                "give each field its line, `speed__count_i := bits[first + 3 for 12],`: an encoding can't drop a field".into(),
+                "give each field its line, `speed__count_i := bits[first + 3 .. first + 14],`: an encoding can't drop a field".into(),
             ));
         }
         let mut fields = Vec::new();
@@ -610,7 +613,7 @@ impl Context<'_> {
             } else if n == TWOS_COMPLEMENT || n == UNSIGNED {
                 (
                     format!("`{}` belongs on a field's line, after its place", w.name.text),
-                    "write it after the field's bits: `temperature__count_i := bits[first + 8 for 8] TWOS_COMPLEMENT__SIGNEDNESS,`".to_string(),
+                    "write it after the field's bits: `temperature__count_i := bits[first + 8 .. first + 15] TWOS_COMPLEMENT__SIGNEDNESS,`".to_string(),
                 )
             } else {
                 (
@@ -697,17 +700,23 @@ impl Context<'_> {
         } else {
             place.plus
         };
-        let width = match place.length {
+        let width = match place.end {
             None => 1,
-            Some(None) => total_i - start,
-            Some(Some(n)) => n,
+            Some((from_last, plus)) => {
+                let end = if from_last {
+                    (total_i - 1).saturating_add(plus)
+                } else {
+                    plus
+                };
+                end.saturating_sub(start).saturating_add(1)
+            }
         };
         if width < 1 && start >= 0 && start < total_i {
             diags.push(err(
                 "L0891",
                 place.span,
                 "a field's run holds at least one bit".into(),
-                "write its length after `for`: `bits[first + 3 for 12]`".into(),
+                "write its last bit after `..`, at or after its first: `bits[first + 3 .. first + 14]`".into(),
             ));
             return None;
         }
@@ -930,7 +939,7 @@ impl Context<'_> {
             let help = if low < 0 && !signed && offset == 0 {
                 "a range with negative values says how they are stored: write `TWOS_COMPLEMENT__SIGNEDNESS` after the place, or an `offset` (LN-277)".to_string()
             } else {
-                format!("widen its run, or declare the range {fl} to {fh} in the record")
+                format!("widen its run, or declare `range {fl} .. {fh}` in the record")
             };
             return fail(
                 diags,
@@ -949,7 +958,7 @@ impl Context<'_> {
                     name.text
                 ),
                 format!(
-                    "every raw value must decode (LN-276): declare the range {fl} to {fh} in the record (a number's \"not available\" code is LN-647)"
+                    "every raw value must decode (LN-276): declare `range {fl} .. {fh}` in the record (a number's \"not available\" code is LN-647)"
                 ),
             );
         }
@@ -1580,7 +1589,7 @@ fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
         .unwrap_or(64);
     let reserved = format!("{description}_NOT_AVAILABLE__BITS{bits}");
     format!(
-        "declare `{plain} range 0 to {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` and `return null if to_count(frame__{record}.{plain}) == to_count({reserved});`",
+        "declare `{plain} range 0 .. {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` and `return null if to_count(frame__{record}.{plain}) == to_count({reserved});`",
         literal(pow2(width) - 1)
     )
 }
@@ -1732,7 +1741,7 @@ fn decode_text(l: &Layout, name: &str, length: &str) -> String {
             } => {
                 let var = format!("encoding_field_{k}__count_i");
                 vars.push_str(&format!(
-                    "    variable {var} range {} to {};\n",
+                    "    variable {var} range {} .. {};\n",
                     literal(*low),
                     literal(*high)
                 ));
@@ -1800,7 +1809,7 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
         let raw = match &f.kind {
             Kind::Flag => {
                 let raw = format!("encoding_raw_{k}__count_i");
-                vars.push_str(&format!("    variable {raw} range 0 to 1 := 0;\n"));
+                vars.push_str(&format!("    variable {raw} range 0 .. 1 := 0;\n"));
                 stmts.push_str(&format!(
                     "    start {context} if {field} {{\n        {raw} := 1;\n        leave {context};\n    }} end {context}\n"
                 ));
@@ -1857,9 +1866,9 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
                 }
                 if cases.len() == 1 {
                     let code = n.num(cases[0].1);
-                    vars.push_str(&format!("    variable {raw} range 0 to {max} := {code};\n"));
+                    vars.push_str(&format!("    variable {raw} range 0 .. {max} := {code};\n"));
                 } else {
-                    vars.push_str(&format!("    variable {raw} range 0 to {max};\n"));
+                    vars.push_str(&format!("    variable {raw} range 0 .. {max};\n"));
                     let mut arms = Vec::new();
                     for (i, (cond, code)) in cases.iter().enumerate() {
                         let body = format!(

@@ -49,7 +49,7 @@ A compiler is a pipeline. For one line, `total__count_i := a__count_i + 1;`:
    scope, and don't clash (names ignore case, R28).
 4. **Check types and units**: both sides are whole numbers in `count`;
    `+` needs one unit on both sides.
-5. **Check ranges and nullables**: if `total__count_i` is `range 0 to
+5. **Check ranges and nullables**: if `total__count_i` is `range 0 ..
    99`, can `a__count_i + 1` be 100? If the ranges prove it can't, no
    run-time check is needed; otherwise one is kept. A nullable value is
    used only where it is known present (L0815).
@@ -146,7 +146,7 @@ A token holds no text. It is a kind and two places in the source:
 ```
 record Token {
     kind__token_kind;
-    keyword__count_i range 0 to 61;    // which keyword, for a keyword
+    keyword__count_i range 0 .. 61;    // which keyword, for a keyword
     value__bits64;                     // a bit pattern's value
     start__cursor;                     // offset, line, column
     end__cursor;
@@ -166,9 +166,9 @@ sibling, so any number of children fit in a fixed record:
 ```
 record Node {
     kind__node_kind;
-    token__count_i range 0 to 262_144;     // where it starts
-    child__count_i range 0 to 524_288;     // first child, 0 for none
-    sibling__count_i range 0 to 524_288;   // next sibling, 0 for none
+    token__count_i range 0 .. 262_144;     // where it starts
+    child__count_i range 0 .. 524_288;     // first child, 0 for none
+    sibling__count_i range 0 .. 524_288;   // next sibling, 0 for none
 }
 ```
 
@@ -218,7 +218,7 @@ an array with a fixed depth:
 
 ```
 open__count_i[256]               nodes still being built or walked
-depth__count_i range 0 to 256
+depth__count_i range 0 .. 256
 ```
 
 Lane's grammar helps: there is no operator precedence, a chain repeats
@@ -452,7 +452,7 @@ today, on milestone 1's 1,300 lines:
 | Change | What it touches in stage 1 today | Kind of rewrite |
 |--------|----------------------------------|-----------------|
 | Nullable `_i_n` instead of `_ni` | done (LN-005): the names are migrated; the checker's reading of names (milestone 5) follows the new rule | mechanical |
-| `..` ranges | 45 `range a to b`; both lexers' number rule (LN-1127) | mechanical, plus a lexer change in stage 0 and stage 1 together |
+| `..` ranges | 45 `range a .. b`; both lexers' number rule (LN-1127) | mechanical, plus a lexer change in stage 0 and stage 1 together |
 | `main` instead of `start` | done (K10): the bakery's key is `main:`; `start` stays the context keyword | mechanical |
 | `.capacity()` and `.used()` | 16 uses of `.length` and `.size()` | mechanical |
 | Literals carrying names | about 120 uses of `0`, `1`, `-1` | mechanical; may remove LN-1131's constants |

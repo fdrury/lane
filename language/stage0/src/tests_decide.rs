@@ -58,18 +58,18 @@ constant TEN__COUNT_I := 10;
 constant TWO__COUNT_I := 2;
 constant PROBE__COUNT_I := 12;
 
-function digits__count_i(n__count_i range 0 to 999) range 1 to 2 {
+function digits__count_i(n__count_i range 0 .. 999) range 1 .. 2 {
     return 1 if n__count_i < TEN__COUNT_I;
     return TWO__COUNT_I;
 }
 
-function fits__count_i(key__text[], n__count_i range 0 to 999) range 0 to 99
+function fits__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
 -- requires (key__text.size() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return key__text.size() + digits__count_i(n__count_i);
 }
 
-function outer__count_i(key__text[], n__count_i range 0 to 999) range 0 to 99
+function outer__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
 -- requires (key__text.size() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return fits__count_i(key__text, n__count_i);
@@ -104,13 +104,13 @@ function digit__flag(symbol__character)
     return (symbol__character >= \"0\") and (symbol__character <= \"9\");
 }
 
-function value__count_i(symbol__character) range 0 to 9
+function value__count_i(symbol__character) range 0 .. 9
 -- requires (symbol__character >= \"0\") and (symbol__character <= \"9\");
 {
     return character_code(symbol__character) - character_code(\"0\");
 }
 
-function width__count_i(kind__shape) range 1 to 2
+function width__count_i(kind__shape) range 1 .. 2
 -- ensures (kind__shape != WIDE__SHAPE) or (width__count_i == WIDE__COUNT_I);
 {
     start context_kind on kind__shape {
@@ -123,7 +123,7 @@ function width__count_i(kind__shape) range 1 to 2
     } end context_kind
 }
 
-function wide_only__count_i(columns__count_i range 1 to 2) range 2 to 2
+function wide_only__count_i(columns__count_i range 1 .. 2) range 2 .. 2
 -- requires columns__count_i == WIDE__COUNT_I;
 {
     return columns__count_i;
@@ -172,8 +172,8 @@ const LINES: &str = "constant LIMIT__COUNT_I := 10;
 constant HALF__COUNT_I := 5;
 
 procedure main(void) {
-    variable n__count_i range 0 to 20 := 0;
-    variable m__count_i range 0 to 20 := 0;
+    variable n__count_i range 0 .. 20 := 0;
+    variable m__count_i range 0 .. 20 := 0;
     -- invariant m__count_i <= LIMIT__COUNT_I;
     start context_count if n__count_i < LIMIT__COUNT_I {
         -- invariant n__count_i < LIMIT__COUNT_I;
@@ -233,7 +233,7 @@ fn decided_proofs_replay_in_the_certificate_and_a_wrong_one_is_refused() {
 fn a_field_guard_shows_a_requires_by_the_declared_range() {
     let bag = vec![Recipe {
         file: "bag.recipe".into(),
-        source: "record Bag {\n    count__count_i range 0 to 10;\n}\n".into(),
+        source: "record Bag {\n    count__count_i range 0 .. 10;\n}\n".into(),
     }];
     let src = |guard: &str| {
         format!(

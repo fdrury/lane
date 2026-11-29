@@ -867,7 +867,7 @@ mod tests {
         let src = "constant SEVEN__COUNT_I := 7;
 constant A__BITS8 := 0x41;
 procedure main(void) {
-    variable n__count_i[3] range 0 to 9 := { all := SEVEN__COUNT_I };
+    variable n__count_i[3] range 0 .. 9 := { all := SEVEN__COUNT_I };
     variable f__flag[2] := { all := true };
     variable w__bits16[2] := { all := 0x0 };
     variable b__bits8[2] := { all := A__BITS8 };

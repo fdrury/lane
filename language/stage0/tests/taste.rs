@@ -115,7 +115,7 @@ const PROGRAM: &str = "constant LIMIT__COUNT_I := 160;
 constant FAST__COUNT_I := 170;
 constant SLOW__COUNT_I := 100;
 
-function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
+function warn__flag(speed__count_i range 0 .. 400, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
 }
 
@@ -250,8 +250,8 @@ fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
         "constant PAST_END__COUNT_I := 2;
 
 procedure main(void) {
-    variable a__count_i[2] range 0 to 9 := { all := 0 };
-    variable k__count_i range 0 to 9 := PAST_END__COUNT_I;
+    variable a__count_i[2] range 0 .. 9 := { all := 0 };
+    variable k__count_i range 0 .. 9 := PAST_END__COUNT_I;
     write_output(a__count_i[first + k__count_i]);
     write_output(\"\\n\");
     return;

@@ -16,7 +16,7 @@ The owner's direction so far:
   where the bits go is **optional** on an ordinary field or value.
 - The syntax should feel like `this.bits[0 to 11] := message`, but in
   Lane's own view and index syntax: anchored positions
-  (`[first + 3 for 12]`), named dimensions (R56), and `[all]` (R84).
+  (`[first + 3 .. first + 14]`), named dimensions (R56), and `[all]` (R84).
 - **Byte order and bit numbering are always explicit.** Lane never
   assumes either.
 
@@ -279,7 +279,7 @@ and the field's range then checks the value fits (R22).
 
 No declarations. A byte array or a bit pattern has a built-in view,
 `.bits(order, numbering)`, over its bits. The view's brackets are an
-ordinary view: an index for one bit, `[start for length]` for a run,
+ordinary view: an index for one bit, `[start .. start + (length - 1)]` for a run,
 `[all]` for the whole. `to_count` reads a run as an unsigned number,
 `to_signed_count` as two's complement, and `to_bits(n)` writes a whole
 number into a run whose width holds its range.
@@ -308,9 +308,9 @@ function wheel_speed__wheel_speed(frame__byte[])
 requires frame__byte.length == FRAME_LENGTH__COUNT_I;
 {
     constant DIRECTION__COUNT_I := to_count(frame__byte.bits(CHASSIS__BYTE_ORDER,
-            CHASSIS__BIT_NUMBERING)[first + 1 for DIRECTION_WIDTH__COUNT_I]);
+            CHASSIS__BIT_NUMBERING)[first + 1 .. first + DIRECTION_WIDTH__COUNT_I]);
     constant SPEED__COUNT_I := to_count(frame__byte.bits(CHASSIS__BYTE_ORDER,
-            CHASSIS__BIT_NUMBERING)[first + SPEED_AT__COUNT_I for SPEED_WIDTH__COUNT_I]);
+            CHASSIS__BIT_NUMBERING)[first + SPEED_AT__COUNT_I .. first + SPEED_AT__COUNT_I + (SPEED_WIDTH__COUNT_I - 1)]);
     variable direction__wheel_direction_n;
     start context_direction if DIRECTION__COUNT_I == 0 {
         direction__wheel_direction_n := STANDSTILL__WHEEL_DIRECTION;
@@ -401,9 +401,9 @@ record Wheel_Speed_Frame {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER;
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING;
     braking__flag is bits[first];
-    direction__wheel_direction_n is bits[first + 1 for 2];
-    speed__sixteenth_kilometres_per_hour_i range 0 to 4_095 is bits[first + 3 for 12];
-    0 is bits[first + 15 for all];
+    direction__wheel_direction_n is bits[first + 1 .. first + 2];
+    speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095 is bits[first + 3 .. first + 14];
+    0 is bits[first + 15 .. last];
 }
 ```
 The direction's raw values come from an encoding of the choice, as
@@ -440,10 +440,10 @@ record Timer_Control {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER;
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING;
     enabled__flag is bits[first];
-    mode__timer_mode_n is bits[first + 1 for 2];
-    0 is bits[first + 3 for 5];
-    divider__count_i range 1 to 256 is bits[first + 8 for 8] offset 1;
-    0 is bits[first + 16 for 15];
+    mode__timer_mode_n is bits[first + 1 .. first + 2];
+    0 is bits[first + 3 .. first + 7];
+    divider__count_i range 1 .. 256 is bits[first + 8 .. first + 15] offset 1;
+    0 is bits[first + 16 .. first + 30];
     pending__flag is bits[last];
 }
 ```
@@ -463,7 +463,7 @@ unit half_kelvin equals 1/2 * kelvin;
 // 0 on this scale is -40 °C, 233.15 K, in half kelvin.
 unit coolant_half_celsius is reading of half_kelvin offset 46_630/100;
 ```
-A field `coolant__coolant_half_celsius_i range 0 to 255 is bits[...]`
+A field `coolant__coolant_half_celsius_i range 0 .. 255 is bits[...]`
 (-40 to 87.5 °C) then converts to `celsius` where it is stored: exactly
 into a fixed-point value of half degrees or finer, and with a rounding
 method into whole degrees (R25). `offset` on a
@@ -496,8 +496,8 @@ prescaler's "+ 1" or a torque sent with a bias.
   patterns with the top bit set then decode to negative values, which
   the cover check sends to `null`.
 - **Stores into a field** are checked against its range as any store is
-  (R22). Storing `speed__kilometres_per_hour_i range 0 to 255` into the
-  field (`× 16`, 0 to 4_080) is proved to fit; `range 0 to 300` is not,
+  (R22). Storing `speed__kilometres_per_hour_i range 0 .. 255` into the
+  field (`× 16`, 0 to 4_080) is proved to fit; `range 0 .. 300` is not,
   and the message says the frame holds at most 255.9375 km/h.
 
 **What it generates.** `decoded` loads the frame once (one 64-bit load;
@@ -528,7 +528,7 @@ have one encoding per boundary, as a choice may (L0836).
 record Wheel_Speed {
     braking__flag;
     direction__wheel_direction_n;
-    speed__sixteenth_kilometres_per_hour_i range 0 to 4_095;
+    speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095;
 }
 ```
 
@@ -539,9 +539,9 @@ encoding Wheel_Speed chassis_can {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     braking__flag is bits[first],
-    direction__wheel_direction_n is bits[first + 1 for 2],
-    speed__sixteenth_kilometres_per_hour_i is bits[first + 3 for 12],
-    0 is bits[first + 15 for all],
+    direction__wheel_direction_n is bits[first + 1 .. first + 2],
+    speed__sixteenth_kilometres_per_hour_i is bits[first + 3 .. first + 14],
+    0 is bits[first + 15 .. last],
 }
 
 encoding Wheel_Direction chassis_can {
@@ -565,9 +565,9 @@ encoding Wheel_Speed body_can {
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
     braking__flag is bits[first],
-    direction__wheel_direction_n is bits[first + 1 for 2],
-    speed__sixteenth_kilometres_per_hour_i is bits[first + 3 for 12],
-    0 is bits[first + 15 for all],
+    direction__wheel_direction_n is bits[first + 1 .. first + 2],
+    speed__sixteenth_kilometres_per_hour_i is bits[first + 3 .. first + 14],
+    0 is bits[first + 15 .. last],
 }
 ```
 (plus `encoding Wheel_Direction body_can`, the same codes.)
@@ -589,7 +589,7 @@ requires message__byte.length == FRAME_LENGTH__COUNT_I;
 Reading a value from it is ordinary Lane:
 ```
 // 4_095 / 16 is 255.94, which rounds to 256.
-variable speed__kilometres_per_hour_i range 0 to 256 :=
+variable speed__kilometres_per_hour_i range 0 .. 256 :=
         wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
 start context_direction on wheel__wheel_speed.direction__wheel_direction_n {
     null {
@@ -608,7 +608,7 @@ start context_direction on wheel__wheel_speed.direction__wheel_direction_n {
 record Timer_Control {
     enabled__flag;
     mode__timer_mode_n;
-    divider__count_i range 1 to 256;
+    divider__count_i range 1 .. 256;
     pending__flag;
 }
 
@@ -617,10 +617,10 @@ encoding Timer_Control timer_register {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     enabled__flag is bits[first],
-    mode__timer_mode_n is bits[first + 1 for 2],
-    0 is bits[first + 3 for 5],
-    divider__count_i is bits[first + 8 for 8] offset 1,
-    0 is bits[first + 16 for 15],
+    mode__timer_mode_n is bits[first + 1 .. first + 2],
+    0 is bits[first + 3 .. first + 7],
+    divider__count_i is bits[first + 8 .. first + 15] offset 1,
+    0 is bits[first + 16 .. first + 30],
     pending__flag is bits[last],
 }
 
@@ -640,8 +640,8 @@ encoding for a test bench or a log, without a second record.
 evenly by the compiler, in the order of its dimensions, which are named
 when there are several (R56):
 ```
-// in the record: speeds__sixteenth_kilometres_per_hour_i[wheel: 4] range 0 to 4_095;
-speeds__sixteenth_kilometres_per_hour_i is bits[first + 16 for 48],
+// in the record: speeds__sixteenth_kilometres_per_hour_i[wheel: 4] range 0 .. 4_095;
+speeds__sixteenth_kilometres_per_hour_i is bits[first + 16 .. first + 63],
 ```
 Each wheel takes 12 bits, `wheel: first` lowest. Whether arrays should
 be allowed in the first version is part of LN-279.
@@ -694,7 +694,7 @@ adds a signal. A bit that must be checked when read (a protocol's
 must-be-zero bit, a fixed marker) is a field of the record, a bit
 pattern such as `unused__bits8` placed on those bits, which the
 program compares where it validates the frame (R100). Some OEMs fill
-unused CAN bits with 1: `0b111 is bits[first + 13 for 3]` would say so.
+unused CAN bits with 1: `0b111 is bits[first + 13 .. first + 15]` would say so.
 LN-278 asks whether this is enough.
 
 ### 3.7 Comparison
@@ -769,21 +769,21 @@ mixes Intel and Motorola signals is LN-275.
 
 With these rules, Lane's positions are the numbers in the source
 documents:
-- an Intel DBC signal's start bit (`3|12@1+` is `bits[first + 3 for 12]`);
+- an Intel DBC signal's start bit (`3|12@1+` is `bits[first + 3 .. first + 14]`);
 - a datasheet's bit numbers, in either numbering;
 - an RFC diagram's bit numbers. The first word of an IPv4 header, as
   RFC 791 draws it (the record `Ipv4_Start` gives each field a range
-  that its bits cover, such as `version__count_i range 0 to 15`):
+  that its bits cover, such as `version__count_i range 0 .. 15`):
   ```
   encoding Ipv4_Start ipv4 {
       bits32,
       MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
       ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
-      version__count_i is bits[first for 4],
-      header_words__count_i is bits[first + 4 for 4],
-      service__count_i is bits[first + 8 for 6],
-      congestion__count_i is bits[first + 14 for 2],
-      total_length__count_i is bits[first + 16 for 16],
+      version__count_i is bits[first .. first + 3],
+      header_words__count_i is bits[first + 4 .. first + 7],
+      service__count_i is bits[first + 8 .. first + 13],
+      congestion__count_i is bits[first + 14 .. first + 15],
+      total_length__count_i is bits[first + 16 .. first + 31],
   }
   ```
 
@@ -796,7 +796,7 @@ whatever the signal's order. For a Motorola signal it gives the
 position of the signal's most significant bit in that numbering. So
 example (b)'s speed is `4|12@0+` in DBC: its top bit is bit 4 of byte
 0. In Lane's `ZERO_IS_MOST_SIGNIFICANT` numbering the same bit is
-position 3, and the run is `bits[first + 3 for 12]`.
+position 3, and the run is `bits[first + 3 .. first + 14]`.
 
 The conversion is exact: DBC Motorola start bit s is Lane position
 `8 × (s / 8) + (7 - s mod 8)`. A DBC importer would write it, and
@@ -827,7 +827,7 @@ lines above every position. Tools add:
 - the editor shows a field's bits, raw range, and physical range on
   hover;
 - every message about a layout names its numbering
-  (`bits[first + 3 for 12]` in `ZERO_IS_MOST_SIGNIFICANT` numbering is
+  (`bits[first + 3 .. first + 14]` in `ZERO_IS_MOST_SIGNIFICANT` numbering is
   bits 4 to 0 of byte 0 and bits 7 to 1 of byte 1).
 
 ---
@@ -841,7 +841,7 @@ inside it.
 
 - It meets the owner's three directions. The record is ordinary and its
   layout optional. No keyword is added. Positions are views
-  (`bits[first + 3 for 12]`, `bits[last]`, `bits[first + 15 for all]`)
+  (`bits[first + 3 .. first + 14]`, `bits[last]`, `bits[first + 15 .. last]`)
   with anchors and counts. Byte order and numbering are written on every
   layout.
 - It is the encoding Lane already has for choices (R80, R122), widened

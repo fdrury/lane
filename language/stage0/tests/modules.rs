@@ -52,13 +52,13 @@ const BAKERY: (&str, &str) = ("lane.bakery", "// The project root.\n");
 const TYPES: (&str, &str) = (
     "types.recipe",
     "record Point {
-    x__count_i range -1_000_000_000 to 1_000_000_000;
-    y__count_i range -1_000_000_000 to 1_000_000_000;
+    x__count_i range -1_000_000_000 .. 1_000_000_000;
+    y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
 outcome Parsed_Point {
     POINT__PARSED_POINT gives point__point,
     EMPTY__PARSED_POINT,
-    BAD__PARSED_POINT gives column__count_i range -1_000_000_000 to 1_000_000_000,
+    BAD__PARSED_POINT gives column__count_i range -1_000_000_000 .. 1_000_000_000,
 }
 ",
 );
@@ -67,7 +67,7 @@ const SPEC: (&str, &str) = (
     "common/parsing.liner",
     "constant DIGIT_LIMIT__COUNT_I := 10;
 constant ZERO_CODE__COUNT_I := 48;
-function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
+function digit_value__count_i(symbol__character) range -1_000_000_000 .. 1_000_000_000
 -- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 procedure greet(void);
 function point_of__parsed_point(line__text[]);
@@ -77,11 +77,11 @@ function point_of__parsed_point(line__text[]);
 const BODY: (&str, &str) = (
     "common/parsing.lane",
     "// Private: the program has its own `helper__count_i`.
-function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
+function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
     return x__count_i - ZERO_CODE__COUNT_I;
 }
 
-function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
+function digit_value__count_i(symbol__character) range -1_000_000_000 .. 1_000_000_000
 -- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 {
     return helper__count_i(character_code(symbol__character));
@@ -111,7 +111,7 @@ const MAIN: &str = "use local common.parsing { digit_value__count_i, greet, DIGI
 
 constant PROGRAM_OFFSET__COUNT_I := 1000;
 
-function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
+function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
     return x__count_i + PROGRAM_OFFSET__COUNT_I;
 }
 
@@ -289,8 +289,8 @@ fn unused_imports_and_clashes_are_errors() {
         "{err}"
     );
     let clash = MAIN.replace(
-        "function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {",
-        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {",
+        "function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {",
+        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {",
     );
     assert!(project("clash", &clash).check("app").contains("[L0846]"));
 }
@@ -299,19 +299,19 @@ fn unused_imports_and_clashes_are_errors() {
 fn import_cycles_are_named() {
     let a = (
         "a/one.lane",
-        "use local a.two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 to 1_000_000_000 {\n    return two__count_i();\n}\n",
+        "use local a.two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return two__count_i();\n}\n",
     );
     let a_spec = (
         "a/one.liner",
-        "function one__count_i(void) range -1_000_000_000 to 1_000_000_000;\n",
+        "function one__count_i(void) range -1_000_000_000 .. 1_000_000_000;\n",
     );
     let b = (
         "a/two.lane",
-        "use local a.one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 to 1_000_000_000 {\n    return one__count_i();\n}\n",
+        "use local a.one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return one__count_i();\n}\n",
     );
     let b_spec = (
         "a/two.liner",
-        "function two__count_i(void) range -1_000_000_000 to 1_000_000_000;\n",
+        "function two__count_i(void) range -1_000_000_000 .. 1_000_000_000;\n",
     );
     let main = (
         "main.lane",
@@ -342,16 +342,16 @@ constant SQUARE__COUNT_I[x: 2, y: 2] := {
         4,
     },
 };
-function corner__count_i(grid__count_i[x:, y:] range 0 to 9) range 0 to 9;
+function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9;
 ";
-    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 to 9) range 0 to 9 {
+    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9 {
     return grid__count_i[x: last, y: first];
 }
 ";
     let main = "use local common.grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
 
 procedure main(void) {
-    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 to 9 := SQUARE__COUNT_I;
+    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9 := SQUARE__COUNT_I;
     write_output(\"{SIDE__COUNT_I} \");
     write_output(corner__count_i(grid__count_i));
     write_output(\" \");
@@ -426,7 +426,7 @@ fn the_body_matches_its_spec() {
     let err = p.check("app");
     assert!(err.contains("[L0848]") && err.contains("requires"), "{err}");
     // The spec repeats each range exactly (R22).
-    let ranged = SPEC.1.replace("range -1_000_000_000 to", "range 0 to");
+    let ranged = SPEC.1.replace("range -1_000_000_000 ..", "range 0 ..");
     let p2 = Project::new(
         "spec_ranges_differ",
         &[
@@ -492,8 +492,8 @@ procedure main(void) {
 /// `.liner` repeats it, and an importer passes a set with the same order.
 #[test]
 fn set_orders_cross_a_module_boundary() {
-    let spec = "procedure show_largest(values__count_i_set range 0 to 9 order (descending));\n";
-    let body = "procedure show_largest(values__count_i_set range 0 to 9 order (descending)) {
+    let spec = "procedure show_largest(values__count_i_set range 0 .. 9 order (descending));\n";
+    let body = "procedure show_largest(values__count_i_set range 0 .. 9 order (descending)) {
     constant LARGEST__COUNT_I_N := values__count_i_set.first();
     return if LARGEST__COUNT_I_N is null;
     write_output(\"{LARGEST__COUNT_I_N}\\n\");
@@ -506,7 +506,7 @@ constant SMALL__COUNT_I := 3;
 constant LARGE__COUNT_I := 7;
 
 procedure main(void) {
-    variable values__count_i_set[4] range 0 to 9 order (descending) := {
+    variable values__count_i_set[4] range 0 .. 9 order (descending) := {
         SMALL__COUNT_I,
         LARGE__COUNT_I,
     };
@@ -545,7 +545,7 @@ procedure main(void) {
             BAKERY,
             (
                 "common/sets.liner",
-                "procedure show_largest(values__count_i_set range 0 to 9);\n",
+                "procedure show_largest(values__count_i_set range 0 .. 9);\n",
             ),
             ("common/sets.lane", body),
             ("app/main.lane", main),

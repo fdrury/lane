@@ -3,7 +3,7 @@
 //!
 //! A fixed-point value is a stored whole number times its delta, the step
 //! between neighbouring values, which its declaration states:
-//! `variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 :=
+//! `variable speed__metres_per_second_q range 0.0 .. 60.0 delta 0.001 :=
 //! 0;`. The delta is 1/N, where N is from 2 to 10^18 and has no prime
 //! factor but 2 and 5, so every value has an exact, finite decimal:
 //! `delta 0.01` (decimal), `delta 1/256` (binary), `delta 0.05`.

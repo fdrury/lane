@@ -8,7 +8,7 @@ use crate::tests::run_in;
 use crate::Recipe;
 
 pub(crate) const ASSIGNMENT_TYPES: &str = "record Plot {
-    cells__count_i[3] range 0 to 9;
+    cells__count_i[3] range 0 .. 9;
     label__text[4];
 }
 choice Shade {
@@ -56,8 +56,8 @@ constant ALL_ONES__BITS8 := 0xFF;
 constant CONTROLS__TEXT := "\a\b\e\f\v";
 
 // -1, 0 or 1: every arm assigns the result.
-function sign__count_i(x__count_i range -9 to 9) range -1 to 1 {
-    variable result__count_i range -1 to 1;
+function sign__count_i(x__count_i range -9 .. 9) range -1 .. 1 {
+    variable result__count_i range -1 .. 1;
     start context_sign if x__count_i < 0 {
         result__count_i := -1;
         leave context_sign;
@@ -74,8 +74,8 @@ function sign__count_i(x__count_i range -9 to 9) range -1 to 1 {
 }
 
 // The last even item of `xs`, or null: guards before the assignment.
-function last_even__count_i_n(xs__count_i[] range 0 to 9) range 0 to 9 {
-    variable found__count_i_n range 0 to 9;
+function last_even__count_i_n(xs__count_i[] range 0 .. 9) range 0 .. 9 {
+    variable found__count_i_n range 0 .. 9;
     return null if xs__count_i.length == 0;
     found__count_i_n := null;
     start context_each for x__count_i in xs__count_i {
@@ -110,15 +110,15 @@ procedure main(void) {
         7,
         8,
     };
-    variable total__count_i range 0 to 100;
-    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 to 9;
+    variable total__count_i range 0 .. 100;
+    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9;
     variable plot__plot;
     variable shade__shade;
     variable word__code;
-    variable maybe__count_i_n range 0 to 9;
+    variable maybe__count_i_n range 0 .. 9;
     variable line__text[8];
     variable masks__bits8[SIZE__COUNT_I];
-    variable by_shade__count_i[Shade] range 0 to 9;
+    variable by_shade__count_i[Shade] range 0 .. 9;
     total__count_i := FIVE__COUNT_I;
     grid__count_i := { all := 0 };
     grid__count_i[x: last, y: all] := {
@@ -272,8 +272,8 @@ procedure main(void) {
 fn with_x(body: &str) -> String {
     format!(
         "constant LIMIT__COUNT_I := 5;
-function f__count_i(a__count_i range 0 to 9, items__count_i[] range 0 to 9) range 0 to 9 {{
-    variable x__count_i range 0 to 9;
+function f__count_i(a__count_i range 0 .. 9, items__count_i[] range 0 .. 9) range 0 .. 9 {{
+    variable x__count_i range 0 .. 9;
 {body}}}
 procedure main(void) {{
     return;
@@ -365,7 +365,7 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
     // says how (R113).
     let src = "constant SIZE__COUNT_I := 3;
 procedure main(void) {
-    variable xs__count_i[SIZE__COUNT_I] range 0 to 9;
+    variable xs__count_i[SIZE__COUNT_I] range 0 .. 9;
     xs__count_i[first] := 1;
     xs__count_i := { all := 0 };
     return;
@@ -388,7 +388,7 @@ procedure main(void) {
 
 #[test]
 fn constants_and_module_level_variables_need_their_value() {
-    let src = "variable shared__count_i range 0 to 9;
+    let src = "variable shared__count_i range 0 .. 9;
 procedure main(void) {
     constant LIMIT__COUNT_I;
     return;
@@ -415,7 +415,7 @@ fn refills_are_checked_as_declarations_are() {
             "constant SIZE__COUNT_I := 3;\nprocedure main(void) {{\n{decls}{body}    return;\n}}\n"
         )
     };
-    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 to 9 := { all := 0 };\n";
+    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 .. 9 := { all := 0 };\n";
     // Too few items (L0601), one per line (L0603), a single value (L0616).
     assert_eq!(
         codes(&main(
@@ -430,7 +430,7 @@ fn refills_are_checked_as_declarations_are() {
     );
     assert_eq!(
         codes(&main(
-            "    variable n__count_i range 0 to 9 := 0;\n",
+            "    variable n__count_i range 0 .. 9 := 0;\n",
             "    n__count_i := { all := 0 };\n"
         )),
         vec!["L0616"]
@@ -458,7 +458,7 @@ fn refills_are_checked_as_declarations_are() {
     // after its declaration; a fill or a list is refused.
     let queue = |body: &str| {
         main(
-            "    variable q__count_i_queue[SIZE__COUNT_I] range 0 to 9 := {};\n",
+            "    variable q__count_i_queue[SIZE__COUNT_I] range 0 .. 9 := {};\n",
             body,
         )
     };
@@ -481,7 +481,7 @@ fn refills_are_checked_as_declarations_are() {
     );
     // A set and a map too, and nowhere but a whole collection.
     let set = main(
-        "    variable s__count_i_set[SIZE__COUNT_I] range 0 to 9 := {};\n    variable m__count_i_to_count_i_map[SIZE__COUNT_I] range 0 to 9 := {};\n",
+        "    variable s__count_i_set[SIZE__COUNT_I] range 0 .. 9 := {};\n    variable m__count_i_to_count_i_map[SIZE__COUNT_I] range 0 .. 9 := {};\n",
         "    s__count_i_set := {};\n    m__count_i_to_count_i_map := {};\n",
     );
     assert_eq!(codes(&set), Vec::<&str>::new());

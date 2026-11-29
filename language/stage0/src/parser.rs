@@ -785,7 +785,7 @@ impl<'a> Parser<'a> {
         let start = self.bump().span; // `encoding`
         let first = self.name("the choice or record it encodes, such as `Head_Status`")?;
         let (target, of) = if self.at_kw(Kw::Of) {
-            // The order before K5: `encoding Head_Status exit_code`.
+            // The order before K5: `encoding exit_code of Head_Status`.
             self.bump();
             let of = self.name("the choice or record it encodes, such as `Head_Status`")?;
             self.diags.push(
@@ -916,7 +916,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if self.eat_kw(Kw::Unused) {
-            self.encoding_assign("unused := bits[first + 15 for all],")?;
+            self.encoding_assign("unused := bits[first + 15 .. last],")?;
             let place = self.bit_place()?;
             enc.fields.push(PlacedField {
                 name: None,
@@ -978,14 +978,15 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `bits[first + 3 for 12]`, `bits[last]`, `bits[first + 15 for all]`:
-    /// an anchor (R99), an optional count after `+` or `-`, and an
-    /// optional length after `for`, all written as numbers (recipes have
-    /// no constants).
+    /// `bits[first + 3 .. first + 14]`, `bits[last]`, `bits[first + 15 ..
+    /// last]` (LN-010): an anchor (R99) and an optional count after `+` or
+    /// `-`, then optionally `..` and the run's last bit, written the same
+    /// way, all as numbers (recipes have no constants). The form before
+    /// LN-010, `for 12` or `for all`, is L0231.
     fn bit_place(&mut self) -> PResult<BitPlace> {
         let start = self.span();
         let word =
-            self.name("`bits[...]`, where the field's bits are: `bits[first + 3 for 12]`")?;
+            self.name("`bits[...]`, where the field's bits are: `bits[first + 3 .. first + 14]`")?;
         if word.norm != "bits" {
             self.diags.push(
                 Diagnostic::error(
@@ -993,11 +994,58 @@ impl<'a> Parser<'a> {
                     word.span,
                     format!("expected `bits[...]`, found `{}`", word.text),
                 )
-                .with_help("a field's line says where its bits are: `speed__count_i := bits[first + 3 for 12],`"),
+                .with_help("a field's line says where its bits are: `speed__count_i := bits[first + 3 .. first + 14],`"),
             );
             return Err(());
         }
         self.expect(Tok::LBracket, "`[` after `bits`")?;
+        let (from_last, plus) = self.bit_position()?;
+        let end = if self.at_kw(Kw::For) {
+            let for_span = self.bump().span;
+            let end = if self.eat_kw(Kw::All) {
+                (true, 0)
+            } else {
+                let (value, _) = self.encoding_number("the run's length in bits, or `all`")?;
+                (
+                    from_last,
+                    plus.saturating_add(value.unwrap_or(i128::MAX)) - 1,
+                )
+            };
+            let show = |(last, k): (bool, i128)| {
+                let anchor = if last { "last" } else { "first" };
+                match k {
+                    0 => anchor.to_string(),
+                    k if k > 0 => format!("{anchor} + {k}"),
+                    k => format!("{anchor} - {}", -k),
+                }
+            };
+            self.diags.push(
+                Diagnostic::error("L0231", for_span, "a run of bits is written `bits[first .. last]`")
+                    .with_help(format!(
+                        "write `bits[{} .. {}]` (LN-010): both ends are positions, and the last bit is in the run",
+                        show((from_last, plus)),
+                        show(end)
+                    )),
+            );
+            Some(end)
+        } else if self.eat(&Tok::DotDot) {
+            Some(self.bit_position()?)
+        } else {
+            None
+        };
+        let close = self.expect(Tok::RBracket, "`]`")?;
+        Ok(BitPlace {
+            from_last,
+            plus,
+            end,
+            span: start.to(close),
+        })
+    }
+
+    /// One end of a run of bits: `first` or `last`, then optionally `+` or
+    /// `-` and a number. A number too long for 128 bits reads as the
+    /// largest.
+    fn bit_position(&mut self) -> PResult<(bool, i128)> {
         let from_last = if self.eat_kw(Kw::Last) {
             true
         } else {
@@ -1007,7 +1055,6 @@ impl<'a> Parser<'a> {
             )?;
             false
         };
-        let mut plus = 0;
         let sign = if self.eat(&Tok::Plus) {
             Some(1)
         } else if self.eat(&Tok::Minus) {
@@ -1015,27 +1062,12 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let mut plus = 0;
         if let Some(sign) = sign {
             let (value, _) = self.encoding_number("a whole number, the count from the anchor")?;
             plus = sign * value.unwrap_or(i128::MAX);
         }
-        let length = if self.eat_kw(Kw::For) {
-            if self.eat_kw(Kw::All) {
-                Some(None)
-            } else {
-                let (value, _) = self.encoding_number("the run's length in bits, or `all`")?;
-                Some(Some(value.unwrap_or(i128::MAX)))
-            }
-        } else {
-            None
-        };
-        let close = self.expect(Tok::RBracket, "`]`")?;
-        Ok(BitPlace {
-            from_last,
-            plus,
-            length,
-            span: start.to(close),
-        })
+        Ok((from_last, plus))
     }
 
     /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
@@ -1340,7 +1372,7 @@ impl<'a> Parser<'a> {
             let span = self.span();
             self.diags.push(
                 Diagnostic::error("L0722", span, "array sizes come before the range").with_help(
-                    "write `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };`",
+                    "write `variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };`",
                 ),
             );
             return Err(());
@@ -1440,7 +1472,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `range LOW to HIGH` or `range ?` (R22, R98), if the next word is
+    /// `range LOW .. HIGH` (LN-010) or `range ?` (R22, R98), if the next word is
     /// `range`. The bounds are constant expressions, which the range
     /// checker folds; a record literal is not recognized in them, so a
     /// result's range may be followed directly by the body's `{`.
@@ -1456,9 +1488,27 @@ impl<'a> Parser<'a> {
             }));
         }
         let low = self.header_expr()?;
-        self.expect_kw(
-            Kw::To,
-            "`to` (a range is written `range LOW to HIGH`, or `range ?` for a calculated one)",
+        if self.at_kw(Kw::To) {
+            // `range LOW to HIGH`, the form before LN-010.
+            let to = self.bump().span;
+            let high = self.header_expr()?;
+            self.diags.push(
+                Diagnostic::error("L0230", to, "a range is written `LOW .. HIGH`")
+                    .with_help(format!(
+                        "write `range {} .. {}` (LN-010); `to` is the word of `narrow(raw to dest)` only",
+                        crate::units::show(&low),
+                        crate::units::show(&high)
+                    )),
+            );
+            return Ok(Some(RangeSpec::Bounds {
+                span: start.to(high.span),
+                low,
+                high,
+            }));
+        }
+        self.expect(
+            Tok::DotDot,
+            "`..` (a range is written `range LOW .. HIGH`, or `range ?` for a calculated one)",
         )?;
         let high = self.header_expr()?;
         Ok(Some(RangeSpec::Bounds {
@@ -3412,54 +3462,30 @@ impl<'a> Parser<'a> {
                 break;
             }
             self.expect(Tok::Colon, "`:` after the dimension's name")?;
-            let kind = if self.at_kw(Kw::All)
-                && matches!(self.peek_at(1), Tok::Comma | Tok::RBracket)
-            {
-                NamedKind::All(self.bump().span)
-            } else {
-                let placeholder = Expr {
-                    id: crate::ast::NodeId::NONE,
-                    span: name.span,
-                    kind: ExprKind::Name(Name {
-                        id: crate::ast::NodeId::NONE,
-                        text: DIMENSION_PLACEHOLDER.to_string(),
-                        norm: DIMENSION_PLACEHOLDER.to_string(),
-                        span: name.span,
-                    }),
-                };
-                self.last_of.push(Some(placeholder));
-                let index = self.inner_expr();
-                self.last_of.pop();
-                let index = index?;
-                if self.eat_kw(Kw::For) {
-                    if self.at_kw(Kw::All) {
-                        let all = self.bump().span;
-                        if matches!(index.kind, ExprKind::First) {
-                            self.diags.push(
-                                Diagnostic::error(
-                                    "L0823",
-                                    index.span.to(all),
-                                    format!(
-                                        "a whole dimension is written `{}: all`, not `{}: first for all`",
-                                        name.text, name.text
-                                    ),
-                                )
-                                .with_help(
-                                    "`first + i for all` runs from `first + i` to the end; `all` is the whole dimension",
-                                ),
-                            );
-                        }
-                        NamedKind::Range(index, None)
-                    } else {
-                        self.last_of.push(None);
-                        let count = self.inner_expr();
-                        self.last_of.pop();
-                        NamedKind::Range(index, Some(count?))
-                    }
+            let kind =
+                if self.at_kw(Kw::All) && matches!(self.peek_at(1), Tok::Comma | Tok::RBracket) {
+                    NamedKind::All(self.bump().span)
                 } else {
-                    NamedKind::Index(index)
-                }
-            };
+                    let placeholder = Expr {
+                        id: crate::ast::NodeId::NONE,
+                        span: name.span,
+                        kind: ExprKind::Name(Name {
+                            id: crate::ast::NodeId::NONE,
+                            text: DIMENSION_PLACEHOLDER.to_string(),
+                            norm: DIMENSION_PLACEHOLDER.to_string(),
+                            span: name.span,
+                        }),
+                    };
+                    self.last_of.push(Some(placeholder.clone()));
+                    let index = self.inner_expr();
+                    self.last_of.pop();
+                    let index = index?;
+                    let whole = format!("{}: all", name.text);
+                    match self.range_tail(&index, placeholder, &whole)? {
+                        Some(length) => NamedKind::Range(index, length),
+                        None => NamedKind::Index(index),
+                    }
+                };
             let span = name.span.to(self.prev_span());
             parts.push(NamedPart { name, kind, span });
             if self.eat(&Tok::Comma) {
@@ -3495,10 +3521,11 @@ impl<'a> Parser<'a> {
     }
 
     /// One `[...]` of `of`: an index, or a view's start and length (R84):
-    /// `[6 for 7]` gives `Some(Some(7))`, `[6 for all]` gives `Some(None)`,
-    /// and `[all]`, the whole dimension (LN-254), is `[first for all]`,
-    /// which is never written itself. Inside the index or the start,
-    /// `last` is `of`'s last position (R99).
+    /// `[first + 6 .. first + 12]` gives `Some(Some(7))`, `[first + 6 ..
+    /// last]` gives `Some(None)`, and `[all]`, the whole dimension
+    /// (LN-254), is `[first .. last]`, which is never written itself.
+    /// Inside the index and both ends, `last` is `of`'s last position
+    /// (R99).
     #[allow(clippy::type_complexity)]
     fn bracket(&mut self, of: Expr) -> PResult<(Expr, Option<Option<Expr>>)> {
         self.expect(Tok::LBracket, "`[`")?;
@@ -3520,41 +3547,108 @@ impl<'a> Parser<'a> {
                 used: false,
             },
         };
-        self.last_of.push(Some(length));
+        self.last_of.push(Some(length.clone()));
         let index = self.inner_expr();
         self.last_of.pop();
         let index = index?;
-        let tail = if self.eat_kw(Kw::For) {
-            if self.at_kw(Kw::All) {
-                let all = self.bump().span;
-                if matches!(index.kind, ExprKind::First) {
-                    // One way to write each view: the whole dimension is `[all]`.
-                    self.diags.push(
-                        Diagnostic::error(
-                            "L0823",
-                            index.span.to(all),
-                            "a whole dimension of a view is written `[all]`, not `[first for all]`",
-                        )
-                        .with_help(
-                            "`grid[all][first + x]` is a column; `[first + i for all]` runs from `first + i` to the end; and a whole dimension at the end of a view is left out",
-                        ),
-                    );
-                }
-                Some(None)
+        let tail = self.range_tail(&index, length, "[all]")?;
+        self.expect(Tok::RBracket, "`]` (a view is written `[start .. end]`)")?;
+        Ok((index, tail))
+    }
+
+    /// After a view's start, `index`: `.. end` (LN-010), which gives the
+    /// view's length (`None` for one to the end, `view_ends`), or nothing,
+    /// for an index. `last_of` is what `last` is the last position of, and
+    /// `whole` how the whole dimension is written, for L0823. The form
+    /// before LN-010, `for length` or `for all`, is L0231, whose help gives
+    /// the end; it is still read, so nothing else is reported.
+    #[allow(clippy::option_option)]
+    fn range_tail(
+        &mut self,
+        index: &Expr,
+        last_of: Expr,
+        whole: &str,
+    ) -> PResult<Option<Option<Expr>>> {
+        if self.at_kw(Kw::For) {
+            let word = self.bump().span;
+            let count = if self.at_kw(Kw::All) {
+                self.bump();
+                None
             } else {
                 self.last_of.push(None);
                 let count = self.inner_expr();
                 self.last_of.pop();
-                Some(Some(count?))
+                Some(count?)
+            };
+            let end = crate::view_ends::end_text(index, count.as_ref());
+            self.diags.push(
+                Diagnostic::error("L0231", word, "a view is written `[start .. end]`").with_help(
+                    format!(
+                        "write `[{} .. {end}]` (LN-010): both ends are positions, and the end is in the view",
+                        crate::units::show(index)
+                    ),
+                ),
+            );
+            return Ok(Some(count));
+        }
+        if *self.peek() != Tok::DotDot {
+            return Ok(None);
+        }
+        let dots = self.bump().span;
+        self.last_of.push(Some(last_of));
+        let end = self.inner_expr();
+        self.last_of.pop();
+        let end = end?;
+        self.diags.extend(crate::literals::in_expr(&end));
+        if matches!(index.kind, ExprKind::First) && matches!(end.kind, ExprKind::Last { .. }) {
+            // One way to write each view: the whole dimension is `all`.
+            self.diags.push(
+                Diagnostic::error(
+                    "L0823",
+                    index.span.to(end.span),
+                    format!("a whole dimension is written `{whole}`, not `{}`", whole.replace("all", "first .. last")),
+                )
+                .with_help(
+                    "`first + i .. last` runs from `first + i` to the end; `all` is the whole dimension, and a whole dimension at the end of a view is left out",
+                ),
+            );
+        }
+        match crate::view_ends::length(index, &end) {
+            Ok(length) => Ok(Some(length)),
+            Err(e) => {
+                let shown = crate::units::show(&end);
+                let (code, message, help) = match e {
+                    crate::view_ends::EndError::Unanchored => (
+                        "L0827",
+                        format!("`{shown}` is a view's end, so it is written from an anchor (R99)"),
+                        "the anchors are `first`, `last`, and `x.size()`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
+                    ),
+                    crate::view_ends::EndError::Twice => (
+                        "L0826",
+                        format!("the view's end `{shown}` counts from an anchor twice, or subtracts one"),
+                        "write one anchor, then the counts after it: `[first + i .. first + (w - 1)]`".to_string(),
+                    ),
+                    crate::view_ends::EndError::BeforeStart(by) => (
+                        "L0232",
+                        format!(
+                            "the view's end is {by} position(s) before its start; an empty view ends one before it starts"
+                        ),
+                        format!(
+                            "the end is in the view: `[{0} .. {0}]` is one element, and `{0} - 1` the least end, for an empty view",
+                            crate::units::show(index)
+                        ),
+                    ),
+                };
+                self.diags
+                    .push(Diagnostic::error(code, dots.to(end.span), message).with_help(help));
+                // A length of one, so nothing else follows from the error.
+                Ok(Some(Some(Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::Int("1".into()),
+                    span: end.span,
+                })))
             }
-        } else {
-            None
-        };
-        self.expect(
-            Tok::RBracket,
-            "`]` (a view is written `[start for length]`)",
-        )?;
-        Ok((index, tail))
+        }
     }
 
     fn make_view(
@@ -3773,7 +3867,7 @@ impl<'a> Parser<'a> {
                         "`first` is a position, so it can't be a view's length",
                     )
                     .with_help(
-                        "use it in the view's start; the length is a count: `x[first + at__count_i for WIDTH__COUNT_I]`",
+                        "use it in the view's start; the length is a count: `x[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
                     ),
                 );
                 Err(())
@@ -3815,7 +3909,7 @@ impl<'a> Parser<'a> {
                         "`last` is a position, so it can't be a view's length",
                     )
                     .with_help(
-                        "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[first + i for all]`",
+                        "use it in the view's start, `x[last - 3 .. last]`, or run to the end with `x[first + i .. last]`",
                     ),
                 );
                 Err(())

@@ -149,7 +149,7 @@ function wire__wire_name_n(line__text[]) {
     constant SPACE__COUNT_I_N := line__text.find(" ");
     return null if SPACE__COUNT_I_N is null;
     return null if SPACE__COUNT_I_N > wire__wire_name.length;
-    wire__wire_name := line__text[first for SPACE__COUNT_I_N];
+    wire__wire_name := line__text[first .. first + (SPACE__COUNT_I_N - 1)];
     return wire__wire_name;
 }
 ```
@@ -177,7 +177,7 @@ Elsewhere:
 Lane takes Ada's "never truncate silently" and Rust's "the caller
 handles it", but checks the handling when compiling, as it does for
 ranges. Truncating is written as a view: `short__text :=
-long__text[first for short__text.length];`, after a guard that the long
+long__text[first .. first + (short__text.length - 1)];`, after a guard that the long
 text has that many characters.
 
 ### 1.5 Comparing
@@ -197,7 +197,7 @@ text has that many characters.
 // Whether the row starts with the code.
 function row_starts_with__flag(row__character[], code__text[]) {
     return false if code__text.size() > row__character.length;
-    return row__character[first for code__text.size()] == code__text;
+    return row__character[first .. first + (code__text.size() - 1)] == code__text;
 }
 ```
 
@@ -237,7 +237,7 @@ These keep their meaning (10.6), on text and views of text:
   `t.parse_integer()` search only the used part.
 - A pattern's trailing spaces are part of it: `find(" a ")` no longer
   matches `" and"` (LN-128 fixed).
-- `t[first + i for n]` is a view of `n` characters in use; `t[first + i
+- `t[first + i .. first + i + (n - 1)]` is a view of `n` characters in use; `t[first + i
   for all]` runs to the end of the used part, not to the capacity, so a
   loop over the lines of an input is not slowed by an empty tail.
 - A view of text is text (its size is the view's length). A view of a
@@ -255,17 +255,17 @@ The 2016 day 4 parser works unchanged under the proposal:
 ```
 function room_of__room_n(line__text[]) {
     constant BRACKET__COUNT_I_N := line__text.find("[");
-    variable dash__count_i_n range 0 to INPUT_CAPACITY__COUNT_I := null;
-    variable sector__id_i_n range 0 to SECTOR_LIMIT__ID_I := null;
+    variable dash__count_i_n range 0 .. INPUT_CAPACITY__COUNT_I := null;
+    variable sector__id_i_n range 0 .. SECTOR_LIMIT__ID_I := null;
     return null if BRACKET__COUNT_I_N is null;
-    dash__count_i_n := line__text[first for BRACKET__COUNT_I_N].find_last("-");
+    dash__count_i_n := line__text[first .. first + (BRACKET__COUNT_I_N - 1)].find_last("-");
     return null if dash__count_i_n is null;
-    sector__id_i_n := line__text[first + dash__count_i_n + 1 for all].parse_integer();
+    sector__id_i_n := line__text[first + dash__count_i_n + 1 .. last].parse_integer();
     return null if sector__id_i_n is null;
     return Room {
-        name__room_name := line__text[first for dash__count_i_n],
+        name__room_name := line__text[first .. first + (dash__count_i_n - 1)],
         sector__id_i := sector__id_i_n,
-        checksum__checksum := line__text[first + BRACKET__COUNT_I_N + 1 for CHECKSUM_LENGTH__COUNT_I],
+        checksum__checksum := line__text[first + BRACKET__COUNT_I_N + 1 .. first + BRACKET__COUNT_I_N + CHECKSUM_LENGTH__COUNT_I],
     };
 }
 ```
@@ -284,7 +284,7 @@ t := t.add(other__text);
 proof as 1.4: a condition on `.size()` proves it, otherwise a
 development build stops with L1018 (as for a full collection) and a
 certified build refuses. Removing from the end is a view:
-`t := t[first for t.size() - 1];` after a guard that `t` isn't empty.
+`t := t[first .. first + ((t.size() - 1) - 1)];` after a guard that `t` isn't empty.
 Interpolation (section 2) builds text from values.
 
 Elsewhere: C's `strcat` appends with no check of room; Ada's `Append`
@@ -302,7 +302,7 @@ room:
 ```
 // The five most common letters of a name, ties in alphabetical order.
 function checksum_of__checksum(name__room_name) {
-    variable counts__count_i[ALPHABET_LENGTH__COUNT_I] range 0 to NAME_CAPACITY__COUNT_I := { all := 0 };
+    variable counts__count_i[ALPHABET_LENGTH__COUNT_I] range 0 .. NAME_CAPACITY__COUNT_I := { all := 0 };
     variable tallies__letter_tally_set[ALPHABET_LENGTH__COUNT_I] order (count__count_i descending, letter__character ascending) := {};
     variable common__checksum := "";
     start context_count for symbol__character in name__room_name {
@@ -693,7 +693,7 @@ Every hole is checked when compiling:
 - a unit conversion is allowed (R25), and its rounding is written when
   it can round;
 - **the longest result is known.** A whole number's longest form comes
-  from its range (R22, R98): `range 0 to 40_000` is at most 5 characters.
+  from its range (R22, R98): `range 0 .. 40_000` is at most 5 characters.
   A text's comes from its capacity, a flag is 5 (`false`), a choice is
   its longest member name, a width from its value or its range. So a
   literal with holes has a capacity the compiler computes.
@@ -702,7 +702,7 @@ Every hole is checked when compiling:
 constant LINE__TEXT := "Flew {distance__kilometres_i} km";
 ```
 
-With `distance__kilometres_i range 0 to 40_000`, `LINE__TEXT` has
+With `distance__kilometres_i range 0 .. 40_000`, `LINE__TEXT` has
 capacity 13 (`Flew ` is 5, the number at most 5, ` km` is 3). Its size
 is known only when the program runs.
 
@@ -724,7 +724,7 @@ with a known capacity:
 ```
 // The status line: the distance flown, or a short note if the full line
 // doesn't fit.
-function status_line__text(distance__kilometres_i range 0 to 40_000) {
+function status_line__text(distance__kilometres_i range 0 .. 40_000) {
     variable status__text[12] := "";
     constant LINE__TEXT := "Flew {distance__kilometres_i} km";
     start context_fits if LINE__TEXT.size() <= status__text.length {
@@ -814,9 +814,9 @@ Today `wc` counts digits and writes spaces in two loops:
 
 ```
 // The number of decimal digits of a count.
-function digits__count_i(value__count_i range 0 to COUNT_LIMIT__COUNT_I) range 1 to 19 {
-    variable written__count_i range 1 to 19 := 1;
-    variable rest__count_i range 0 to COUNT_LIMIT__COUNT_I := value__count_i;
+function digits__count_i(value__count_i range 0 .. COUNT_LIMIT__COUNT_I) range 1 .. 19 {
+    variable written__count_i range 1 .. 19 := 1;
+    variable rest__count_i range 0 .. COUNT_LIMIT__COUNT_I := value__count_i;
     start context_digits if rest__count_i >= DECIMAL_BASE__COUNT_I {
         rest__count_i := (rest__count_i / DECIMAL_BASE__COUNT_I).round_toward_zero();
         written__count_i++;
@@ -827,7 +827,7 @@ function digits__count_i(value__count_i range 0 to COUNT_LIMIT__COUNT_I) range 1
 
 // Writes a count right-aligned in `width__count_i` columns, after a space
 // unless it is the first on its line.
-procedure write_count(value__count_i range 0 to COUNT_LIMIT__COUNT_I, width__count_i range 1 to 19, first__flag) {
+procedure write_count(value__count_i range 0 .. COUNT_LIMIT__COUNT_I, width__count_i range 1 .. 19, first__flag) {
     variable pad__count_i range ? := width__count_i - digits__count_i(value__count_i);
     start context_space if not first__flag {
         write_output(" ");
@@ -848,7 +848,7 @@ With holes:
 ```
 // Writes a count right-aligned in `width__count_i` columns, after a space
 // unless it is the first on its line.
-procedure write_count(value__count_i range 0 to COUNT_LIMIT__COUNT_I, width__count_i range 1 to 19, first__flag) {
+procedure write_count(value__count_i range 0 .. COUNT_LIMIT__COUNT_I, width__count_i range 1 .. 19, first__flag) {
     start context_space if not first__flag {
         write_output(" ");
         leave context_space;
@@ -926,7 +926,7 @@ it. Everything else stays as R37 says.
   statement has at most one effect and its order is plain;
 - a procedure that gives a result names its unit as a function does
   (R66), and declares a range when the result is a whole number:
-  `procedure copied_status__count_i(...) range 0 to 1`.
+  `procedure copied_status__count_i(...) range 0 .. 1`.
 
 Under (B) the start is not special. It is a function or a procedure,
 and if it gives a whole number, that number is the exit status. The
@@ -953,7 +953,7 @@ so `head`'s `copied_status__count_i` (4.4) couldn't exist, and
   number whose declared range is inside 0 to 255 (checked when
   compiling, since POSIX keeps only 8 bits).
 
-A start that always gives 0 (`range 0 to 0`) is an error, as writing a
+A start that always gives 0 (`range 0 .. 0`) is an error, as writing a
 default is (R103): give nothing instead. So `true` has one spelling.
 
 **A function start** computes an answer but can't print or read files.
@@ -976,7 +976,7 @@ procedure main(void) {
 
 ```
 // false: do nothing, unsuccessfully.
-function false_status__count_i(void) range 1 to 1 {
+function false_status__count_i(void) range 1 .. 1 {
     return 1;
 }
 ```
@@ -995,7 +995,7 @@ A test program (a function start):
 ```
 // Checks that a number with a sign parses; the exit status is 1 if a
 // check fails.
-function parsing_checks_status__count_i(void) range 0 to 1 {
+function parsing_checks_status__count_i(void) range 0 .. 1 {
     constant TWELVE__COUNT_I := 12;
     constant PARSED__COUNT_I_N := "-12".parse_integer();
     return 1 if PARSED__COUNT_I_N is null;
@@ -1008,7 +1008,7 @@ function parsing_checks_status__count_i(void) range 0 to 1 {
 4.4):
 
 ```
-procedure head_status__count_i(arguments__head_command) range 0 to 1 {
+procedure head_status__count_i(arguments__head_command) range 0 .. 1 {
     ...
     return status__count_i;
 }
@@ -1112,7 +1112,7 @@ command Head_Command {
     summary "Print the first 10 lines of each FILE to standard output.";
     summary "With more than one FILE, precede each with a header giving the file name.";
     usage_status 1;
-    option lines__count_i range 0 to 999_999_999_999_999_999 {
+    option lines__count_i range 0 .. 999_999_999_999_999_999 {
         short "-n";
         long "--lines";
         obsolete "-NUM";
@@ -1199,7 +1199,7 @@ the program declares.
 The start could instead take each argument as its own parameter:
 
 ```
-procedure head_status__count_i(lines__count_i range 0 to NUMBER_LIMIT__COUNT_I, headers__header_mode, files__file_name_queue) range 0 to 1 {
+procedure head_status__count_i(lines__count_i range 0 .. NUMBER_LIMIT__COUNT_I, headers__header_mode, files__file_name_queue) range 0 .. 1 {
 ```
 
 Compared:
@@ -1240,8 +1240,8 @@ constant NEWLINE__BITS8 := byte_of__bits8("\n");
 // Writes up to `lines__count_i` lines of the open file, a chunk at a
 // time, and stops reading after the last of them. Gives 1 if the file
 // can't be read (after reporting it), else 0.
-procedure copied_status__count_i(input__file, lines__count_i range 0 to NUMBER_LIMIT__COUNT_I, name__file_name) range 0 to 1 {
-    variable left__count_i range 0 to NUMBER_LIMIT__COUNT_I := lines__count_i;
+procedure copied_status__count_i(input__file, lines__count_i range 0 .. NUMBER_LIMIT__COUNT_I, name__file_name) range 0 .. 1 {
+    variable left__count_i range 0 .. NUMBER_LIMIT__COUNT_I := lines__count_i;
     variable read__read_result;
     return 0 if lines__count_i == 0;
     read__read_result := read_chunk(input__file);
@@ -1260,7 +1260,7 @@ procedure copied_status__count_i(input__file, lines__count_i range 0 to NUMBER_L
                 } end context_last
                 restart context_scan;
             } end context_scan
-            write_output(read__read_result.data__chunk[first for end__count_i]);
+            write_output(read__read_result.data__chunk[first .. first + (end__count_i - 1)]);
             return 0 if left__count_i == 0;
             read__read_result := read_chunk(input__file);
             restart context_read;
@@ -1294,10 +1294,10 @@ procedure write_header(name__file_name, first__flag) {
 
 // Writes the first lines of each file named. Gives 1 if a file couldn't
 // be opened or read, else 0.
-procedure head_status__count_i(arguments__head_command) range 0 to 1 {
+procedure head_status__count_i(arguments__head_command) range 0 .. 1 {
     constant FILES__COUNT_I := arguments__head_command.files__file_name_queue.size();
     variable headers__flag := FILES__COUNT_I > 1;
-    variable status__count_i range 0 to 1 := 0;
+    variable status__count_i range 0 .. 1 := 0;
     // How many headers were written: the first has no blank line before it.
     variable shown__count_i range ? := 0;
     start context_mode on arguments__head_command.headers__header_mode {
@@ -1325,7 +1325,7 @@ procedure head_status__count_i(arguments__head_command) range 0 to 1 {
         end context_input
         start context_open on open__open_result {
             OPENED__OPEN_RESULT {
-                variable copied__count_i range 0 to 1;
+                variable copied__count_i range 0 .. 1;
                 start context_header if headers__flag {
                     write_header(name__file_name, shown__count_i == 0);
                     shown__count_i++;
@@ -1367,7 +1367,7 @@ with text and a hole holding bytes (section 5), declare-now-assign-later
 | `-q`, `-v`, `--lines=`, `--quiet`, `--silent`, `--verbose` | Not supported | Declared (8 lines) |
 | `--help`, `--version` (LN-185) | Not supported | Generated |
 | No file means standard input | A separate branch | `default "-"` |
-| `[first for NAME__BYTE_CHUNK.size__count_i]` after each argument | 14 times | Gone: a `bytes` value has its size |
+| `[first .. first + (NAME__BYTE_CHUNK.size__count_i - 1)]` after each argument | 14 times | Gone: a `bytes` value has its size |
 | Exit status | `set_exit_status(1)` in three places | Given back by `copied_status__count_i` and the start |
 
 An excerpt of what goes away (today's `head.lane`):
@@ -1376,13 +1376,13 @@ An excerpt of what goes away (today's `head.lane`):
 // What argument `position__count_i` is: 0 a file, 1 `-N` (the older
 // form), 2 `-n` with its number in the next argument, 3 `--`, which makes
 // every argument after it a file, 4 `-nN`.
-function argument_kind__count_i(position__count_i range 0 to 2_147_483_647) range 0 to 4 {
+function argument_kind__count_i(position__count_i range 0 .. 2_147_483_647) range 0 .. 4 {
     constant WORD__BYTE_CHUNK := argument(position__count_i);
     constant SIZE__COUNT_I := WORD__BYTE_CHUNK.size__count_i;
-    return END_OF_OPTIONS__COUNT_I if same_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first for SIZE__COUNT_I], "--");
-    return SEPARATE_NUMBER__COUNT_I if same_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first for SIZE__COUNT_I], "-n");
-    return ATTACHED_NUMBER__COUNT_I if starts_with_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first for SIZE__COUNT_I], "-n");
-    return 1 if (SIZE__COUNT_I > 1) and starts_with_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first for SIZE__COUNT_I], "-");
+    return END_OF_OPTIONS__COUNT_I if same_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first .. first + (SIZE__COUNT_I - 1)], "--");
+    return SEPARATE_NUMBER__COUNT_I if same_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first .. first + (SIZE__COUNT_I - 1)], "-n");
+    return ATTACHED_NUMBER__COUNT_I if starts_with_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first .. first + (SIZE__COUNT_I - 1)], "-n");
+    return 1 if (SIZE__COUNT_I > 1) and starts_with_text__flag(WORD__BYTE_CHUNK.bytes__bits8[first .. first + (SIZE__COUNT_I - 1)], "-");
     return 0;
 }
 ```
@@ -1477,7 +1477,7 @@ declared form, using the types it already has:
 - **An optional value**: a `default`, or a nullable field (absent is
   `null`):
   ```
-  option width__columns_i_n range 1 to 4096 {
+  option width__columns_i_n range 1 .. 4096 {
       short "-w";
       long "--width";
       placeholder "COLS";
@@ -1513,17 +1513,17 @@ declared form, using the types it already has:
   command Seq_Command {
       summary "Print numbers from FIRST to LAST, in steps of INCREMENT.";
       usage_status 1;
-      operand first__count_i range -999_999_999_999_999_999 to 999_999_999_999_999_999 {
+      operand first__count_i range -999_999_999_999_999_999 .. 999_999_999_999_999_999 {
           placeholder "FIRST";
           default 1;
           invalid "invalid floating point argument";
       }
-      operand increment__count_i range -999_999_999_999_999_999 to 999_999_999_999_999_999 {
+      operand increment__count_i range -999_999_999_999_999_999 .. 999_999_999_999_999_999 {
           placeholder "INCREMENT";
           default 1;
           invalid "invalid floating point argument";
       }
-      operand last__count_i range -999_999_999_999_999_999 to 999_999_999_999_999_999 {
+      operand last__count_i range -999_999_999_999_999_999 .. 999_999_999_999_999_999 {
           placeholder "LAST";
           invalid "invalid floating point argument";
       }
@@ -1633,7 +1633,7 @@ The start:
 ```
 // Cuts each file named as its arguments say. Gives 1 for a usage error
 // found here, a bad list, or a file that couldn't be read, else 0.
-procedure cut_status__count_i(arguments__cut_command) range 0 to 1 {
+procedure cut_status__count_i(arguments__cut_command) range 0 .. 1 {
     constant DELIMITER__ONE_BYTE_N := arguments__cut_command.delimiter__one_byte_n;
     constant OUTPUT__OPTION_VALUE_N := arguments__cut_command.output_delimiter__option_value_n;
     variable list__option_value;
@@ -1738,7 +1738,7 @@ used by `cut` and `tail`) goes once `tail` moves to a command too. An
 excerpt of what goes away:
 
 ```
-start context_letters for letter__bits8 in WORD__BYTE_CHUNK.bytes__bits8[first + 1 for SIZE__COUNT_I - 1] {
+start context_letters for letter__bits8 in WORD__BYTE_CHUNK.bytes__bits8[first + 1 .. first + (SIZE__COUNT_I - 1)] {
     constant AT__COUNT_I := context_letters.restarts() + 1;
     start context_letter if (letter__bits8 == byte_of__bits8("b")) or (letter__bits8 == byte_of__bits8("c")) or (letter__bits8 == byte_of__bits8("f")) or (letter__bits8 == byte_of__bits8("d")) {
         takes__count_i := 1;
@@ -1805,7 +1805,7 @@ Section 13.10 lists the provisional built-ins. Each, with the proposal:
 | `print(x)` | **Retire**, in favour of `write_output("{x}\n")` | Two ways to write to standard output |
 | `standard_input()` | **Keep**; gives a `File` | |
 | `open_file`, `create_file`, `append_file` | **Keep**, as procedures that give `Open_Result`; the payload is an opaque `File` | A file number can be forged (LN-167) |
-| `read_chunk(file)` | **Keep**; `DATA` gives a `chunk` (`bytes[65_536]`) | `.size()` and views replace `[first for X.size__count_i]` |
+| `read_chunk(file)` | **Keep**; `DATA` gives a `chunk` (`bytes[65_536]`) | `.size()` and views replace `[first .. first + (X.size__count_i - 1)]` |
 | `close_file(file)` | **Keep** | |
 | `write_file(file, x)` | **Keep**, as a procedure that gives `Write_Result` | |
 | `Byte_Chunk` record | **Replace** by a built-in `bytes` type | Same layout, general capacity |
