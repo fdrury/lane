@@ -243,7 +243,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
     // Imports (R26): `use local common.parsing { line_length__count_i };`.
-    // `lib` names a library pinned by the bakery (not supported yet).
+    // `lib` names a library pinned by the bakery (R26).
     current("use", KeywordKind::Declaration, Kw::Use),
     current("local", KeywordKind::Declaration, Kw::Local),
     current("lib", KeywordKind::Declaration, Kw::Lib),
@@ -272,7 +272,8 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // Unused bits in a record's bit encoding (LN-278): `unused :=
     // bits[first + 15 for all],`.
     current("unused", KeywordKind::Declaration, Kw::Unused),
-    // Reserved, but the construct is not implemented in stage 0 yet.
+    // `start context_x on compare(a, b) { above { ... } overlap { ... }
+    // below { ... } } end context_x` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
 ];
 

@@ -4418,7 +4418,7 @@ Two readings:
 Section 15 item 13b (:4678-4682) still lists LN-070 as open.
 
 #### LN-1015: R-table statuses cite settled entries as still open
-- Status: open
+- Status: fixed (a3c597e, TEXTS-COMMIT)
 - Source: consistency audit, 2026-11-29
 - Rules: R1, R20, R41, R47, R70, R77; LN-002, LN-008, LN-009, LN-012, LN-066, LN-075
 
@@ -4448,6 +4448,10 @@ Documentation pass (a3c597e). Done: R1, R41, R47, R70 and R77, 4.1's "Open:"
 paragraph, and 6.1 now say what is built, decided or retired. R70 says
 `_r` is decided and not built. Remains (stage 0 source): the module doc in
 names.rs:3-6, and the lexer's comment on `compare` (lexer.rs:275).
+
+Stage 0 pass (TEXTS-COMMIT). Done: names.rs's module doc follows 4.1
+(plural units, the letter, `_n` last, a collection's kind), and the
+lexer's comment on `compare` gives the `on compare(a, b)` head.
 
 #### LN-1016: Section 15 and 6.1 of the design notes list settled questions as open
 - Status: fixed (a3c597e, e3ae886, f9a9625)
@@ -4595,7 +4599,7 @@ Remains: the collections of plain `text` in decision-sheet.md:518-519 and
 keyword-review.md:260, 263 and 341-343, which are quoted in options.
 
 #### LN-1021: Diagnostic codes the docs and `lane explain` describe that no check emits, and one emitted with no explanation
-- Status: open
+- Status: fixed (d837166, TEXTS-COMMIT)
 - Source: consistency audit, 2026-11-29
 - Rules: R47, R67; L0503, L0955, L1005, L1007
 
@@ -4615,8 +4619,15 @@ Documentation pass (d837166). Done: the card no longer cites L0503 and the
 notes say L0502 only. Remains (stage 0 source): an `EXPLANATIONS` entry for
 L0955, and L1005 and L1007, which no check emits.
 
+Stage 0 pass (TEXTS-COMMIT). Done: `lane explain L0955` explains a loop
+with no bound and no measure. L1005 is kept and documented: it names the
+stop after an `on`, which the back end leaves out and a native listing
+lists among the omitted checks; its text now says an `if` context with no
+true arm is skipped (R47). L1007 is removed: a file too long for its
+array stops with L0620.
+
 #### LN-1022: Stale or wrong compiler texts: `lane help`, `lane explain`, messages and comments
-- Status: open
+- Status: open: only L0409's list of names with no letter remains (naming code, left to the rename)
 - Source: consistency audit, 2026-11-29
 - Rules: R26, R74, R75, R86, R13; L0101, L0413, L0720, L1012
 
@@ -4642,6 +4653,14 @@ L0955, and L1005 and L1007, which no check emits.
 - **A comment on `lib`.** lexer.rs:246 says `lib` is "not supported
   yet", and R26 says `lib` imports are built. The comment on `compare`
   is in LN-1015.
+
+Stage 0 pass (TEXTS-COMMIT). Done: `lane help` says whole numbers are 64
+bits on the VM too (L1009); L0413 writes `-- requires`; L1012 says a
+decimal is fixed point or a float and the checker refuses it elsewhere
+(L0305); L0101 writes `__microseconds`; L0413, L0905, L1005 and L1090
+have no runs of spaces; L0720 calls a `_q` name a fixed-point number;
+the lexer's comment on `lib` says it is built. Remains: L0409's list,
+which lives in the naming code.
 
 #### LN-1023: Superseded text in the Advent of Code README and the proposals' status lines
 - Status: open
@@ -4795,6 +4814,10 @@ bare-name sketches are placeholders; the DBC formula is parenthesized in the
 notes and the card. Remains: `lane explain L0321`'s formula (stage 0
 source), the shortened member names in prose, and the unit spellings in the
 recipes.
+
+Stage 0 pass (TEXTS-COMMIT). Done: `lane explain L0321` writes the card's
+`((8 * (s / 8)) + 7) - (s mod 8)`. Remains: the shortened member names in
+prose, and the unit spellings in the recipes.
 
 #### LN-987: A binary32 program has no dimensionless binary32 float
 - Status: decision needed

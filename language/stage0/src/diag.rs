@@ -220,7 +220,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Invalid character",
         "Lane source files are 7-bit ASCII. Characters outside ASCII (and most control \
       characters) are not allowed anywhere, including comments and strings.\n\
-      Units such as degree or micro are spelled out in names (e.g. `__microsecond`) and \
+      Units such as degree or micro are spelled out in names (e.g. `__microseconds`) and \
       rendered as symbols by the editor.",
     ),
     (
@@ -524,7 +524,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0413",
         "Parameters take any length",
-        "An array parameter is written `name[]`, never `name[32]` (R75): one way to declare       it. When a function needs a particular size, add a precondition such as       `requires name.length == 16;`.",
+        "An array parameter is written `name[]`, never `name[32]` (R75): one way to declare \
+      it. When a function needs a particular size, add a precondition such as \
+      `-- requires name.length == 16;`.",
     ),
     (
         "L0412",
@@ -539,7 +541,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0905",
         "`restarts() <=` (warning)",
-        "`.restarts()` starts at 0, so `context_x.restarts() < N` runs exactly N times and       `<= N` runs N + 1 times, a classic off-by-one. If N + 1 passes are intended, say so       with `< N + 1`.",
+        "`.restarts()` starts at 0, so `context_x.restarts() < N` runs exactly N times and \
+      `<= N` runs N + 1 times, a classic off-by-one. If N + 1 passes are intended, say so \
+      with `< N + 1`.",
     ),
     (
         "L0907",
@@ -1304,13 +1308,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L1005",
-        "No guard true (run time)",
-        "No branch condition was true and there is no `else` branch, or no branch of an       `on` matched its value (the checker makes every `on` exhaustive, so this means a       corrupted value).",
-    ),
-    (
-        "L1007",
-        "Input too large (run time)",
-        "The file has more characters than the array can hold. Declare a larger array.",
+        "No branch of an `on` matched (run time)",
+        "The stop after an `on` whose value no branch matched. The checker makes every `on` \
+      exhaustive (L0811), so no checked program reaches it: the back end leaves it out, and \
+      the listing of a native build names it among the checks it omitted, with the compare \
+      on the last branch, which is taken without one. An `if` context whose arms are all \
+      false is not an error: it is skipped, and the code after it runs (R47).",
     ),
     (
         "L1008",
@@ -1391,13 +1394,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1090",
         "Soundness failure: a check proved never to fail fails (audit)",
-        "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates       every run-time check the range analysis left out because it proved the check can never       fail: range checks, the overflow, division, and bounds checks native code leaves out       (R100). One that fails here is a bug in the compiler's analysis, not in the program:       the message names the check, what failed, and the proof the analysis gave. Please       report it; until it is fixed, build without the omission by running on the VM.",
+        "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \
+      every run-time check the range analysis left out because it proved the check can never \
+      fail: range checks, the overflow, division, and bounds checks native code leaves out \
+      (R100). One that fails here is a bug in the compiler's analysis, not in the program: \
+      the message names the check, what failed, and the proof the analysis gave. Please \
+      report it; until it is fixed, build without the omission by running on the VM.",
     ),
     (
         "L1012",
-        "Decimal numbers not supported yet",
-        "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \
-      recipe files.",
+        "A decimal literal no type holds (run time)",
+        "A decimal literal (`2.5`) is a fixed-point value (`_q`, held as a whole number of its \
+      delta, LN-108) or a float (`_f`). The checker refuses one anywhere else (L0305), so no \
+      checked program reaches this stop: it would be a decimal the unit checker left \
+      unconverted, a bug in the compiler to report.",
     ),
     (
         "L1013",
@@ -1644,6 +1654,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `TOO_HIGH__NARROWED`. Every member is handled once (R81), and `FITS__NARROWED` has a \
       branch of its own, since only there does the destination hold the value; the other \
       two may share one.",
+    ),
+    (
+        "L0955",
+        "A loop not bounded by construction, with no measure",
+        "A restarting context that isn't bounded by construction needs a measure for a proven \
+      build to show that it ends (R77, LN-548): `-- decreases e;` first in its block, a \
+      whole number that is at least 0 on each pass and smaller at each `restart`, as \
+      SPARK's `Loop_Variant` and Dafny's `decreases` are. Bounded by construction are a \
+      for-each, a guard `context_x.restarts() < N`, and a counter compared with a limit, \
+      whose passes the compiler counts itself. A development build warns, since the \
+      program may still end; `lane check --proven` and `lane build --proven` refuse it. \
+      Fix: write the measure (`-- decreases last_index__count_i - at__count_i;`), or bound \
+      the loop one of those ways.",
     ),
     (
         "L0801",
@@ -2842,7 +2865,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       file's `@0`): `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT`; positions \
       count from bit 7 of byte 0 down and on into byte 1, and a field's first position is \
       its most significant bit. A DBC Motorola start bit `s` is that bit numbered from \
-      each byte's least significant, so its position here is `8 * (s / 8) + 7 - s mod 8`: \
+      each byte's least significant, so its position here is \
+      `((8 * (s / 8)) + 7) - (s mod 8)`: \
       `speed__count_i := bits[first + 0 for 16],` is the first two bytes, byte 0 the high \
       one.\n\n\
       The other two pairings put a field's bits in the opposite order to its bytes' own, \

@@ -356,6 +356,15 @@ fn whole_unit(unit: &str) -> bool {
 
 /// Does a value with this name hold whole numbers: a whole number, an
 /// array of them, or a collection of them (as items, keys, or values)?
+/// What a name that [`holds_whole`] holds, for a message: fixed point
+/// (`_q`, a whole number of its delta) or a whole number.
+fn number_kind(norm: &str) -> &'static str {
+    match names::unit(norm) {
+        Some(u) if u.ends_with("_q") => "a fixed-point number",
+        _ => "a whole number",
+    }
+}
+
 pub fn holds_whole(norm: &str) -> bool {
     let Some(unit) = names::unit(norm) else {
         return false;
@@ -5765,8 +5774,9 @@ impl Validator<'_> {
                     "L0720",
                     name.span,
                     format!(
-                        "`{}` is a whole number, so {what} declares its range",
-                        name.text
+                        "`{}` is {}, so {what} declares its range",
+                        name.text,
+                        number_kind(&name.norm)
                     ),
                     format!("write `{example}` with the values it can hold (R22)"),
                     file,
@@ -5836,8 +5846,9 @@ impl Validator<'_> {
                     "L0720",
                     d.name.span,
                     format!(
-                        "`{}` is a whole number, so it declares a range, or `range ?` for one the compiler calculates",
-                        d.name.text
+                        "`{}` is {}, so it declares a range, or `range ?` for one the compiler calculates",
+                        d.name.text,
+                        number_kind(&d.name.norm)
                     ),
                     format!(
                         "write `variable {}{} range ? := ...;`, or `range LOW to HIGH` (R22, R98)",

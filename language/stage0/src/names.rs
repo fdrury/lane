@@ -1,9 +1,14 @@
 //! Name structure rules (R1, R3, R29, R31, R39).
 //!
-//! A value name is `description_words_type__unit`:
-//! - everything after the single `__` is the unit (e.g. `metre_per_second`);
-//! - the last word before `__` is the recipe type (e.g. `airspeed`);
-//! - earlier words are free description.
+//! A value name is `description__unit`, plus endings (design notes 4.1):
+//! - the words before the single `__` are free description (`indicated`);
+//! - everything after it is the unit, in its plural form (R74), e.g.
+//!   `metres_per_second`; some units name the type too (`count`, R44), and
+//!   a choice or record value carries its type as the unit (`kind__gate`);
+//! - a number's name ends with its representation letter (`_i`, `_q`,
+//!   `_r`, `_f`, R70), a nullable value with `_n`, always last
+//!   (`best__position_i_n`, R82), and a collection with its kind
+//!   (`_queue`, `_set`, `_map`).
 //!
 //! Every value's name has `__` and a unit (L0406, LN-380); only
 //! contexts, dimensions, types, and procedures that give nothing are
