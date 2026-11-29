@@ -320,3 +320,16 @@ fn a_false_predicate_stops_the_program_after_the_store() {
     let src = "constant FOUR__COUNT_I := 4;\n\nprocedure main(void) {\n    variable n__count_i range 0 to 9 := 0;\n    -- invariant n__count_i < FOUR__COUNT_I;\n    n__count_i := n__count_i + 1;\n    write_output(\"{n__count_i}\\n\");\n    n__count_i := FOUR__COUNT_I;\n    write_output(\"not reached\\n\");\n    return;\n}\n";
     assert_eq!(run(src), Err(vec!["L1025"]));
 }
+
+#[test]
+fn a_proof_line_may_read_restarts() {
+    // LN-1102: a measure or invariant reading `.restarts()`, with no
+    // statement of the loop reading it, gave the counter no slot, and
+    // the VM and native code read slot `u32::MAX`.
+    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 to LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start context_loop {\n        -- decreases LIMIT__COUNT_I - context_loop.restarts();\n        -- invariant (context_loop.restarts() + left__count_i) == LIMIT__COUNT_I;\n        leave context_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart context_loop;\n    } end context_loop\n    write_output(\"{left__count_i}\\n\");\n    return;\n}\n";
+    assert_eq!(codes(src), Vec::<&str>::new());
+    assert_eq!(run(src).unwrap(), "0\n");
+    // A measure that doesn't shrink still stops the program.
+    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 to LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start context_loop {\n        -- decreases LIMIT__COUNT_I + context_loop.restarts();\n        leave context_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart context_loop;\n    } end context_loop\n    return;\n}\n";
+    assert_eq!(run(src), Err(vec!["L1024"]));
+}

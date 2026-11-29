@@ -163,8 +163,15 @@ pub(super) fn init_uses_restarts(i: &Init, ctx: &str) -> bool {
     }
 }
 
+/// Does the block read `ctx.restarts()`, in a statement or a proof line
+/// (a loop's `-- decreases` or `-- invariant`, or a predicate), at any
+/// depth (LN-1102)?
+pub(super) fn block_uses_restarts(b: &Block, ctx: &str) -> bool {
+    b.proofs.iter().any(|p| expr_uses_restarts(&p.expr, ctx)) || stmts_use_restarts(&b.stmts, ctx)
+}
+
 /// Does any statement (at any depth) read `ctx.restarts()`?
-pub(super) fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
+fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
     let e = |e: &Expr| expr_uses_restarts(e, ctx);
     let opt = |c: &Option<Expr>| c.as_ref().is_some_and(|c| expr_uses_restarts(c, ctx));
     stmts.iter().any(|s| match &s.kind {
@@ -185,10 +192,10 @@ pub(super) fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
             each.as_ref().is_some_and(|fe| e(&fe.array))
                 || arms
                     .iter()
-                    .any(|a| e(&a.cond) || stmts_use_restarts(&a.body.stmts, ctx))
+                    .any(|a| e(&a.cond) || block_uses_restarts(&a.body, ctx))
                 || default
                     .as_ref()
-                    .is_some_and(|d| stmts_use_restarts(&d.stmts, ctx))
+                    .is_some_and(|d| block_uses_restarts(d, ctx))
         }
         StmtKind::On {
             value, branches, ..
@@ -196,7 +203,7 @@ pub(super) fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
             e(value)
                 || branches
                     .iter()
-                    .any(|b| stmts_use_restarts(&b.body.stmts, ctx))
+                    .any(|b| block_uses_restarts(&b.body, ctx))
         }
     })
 }

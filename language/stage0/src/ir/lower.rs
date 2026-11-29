@@ -972,17 +972,22 @@ impl Compiler<'_> {
     }
 
     /// At a `restart` of a loop with a measure: the measure is smaller
-    /// than when the pass started (LN-012, L1024).
-    fn measure_check(&mut self, target: &Name, span: Span) {
-        let Some((e, slot)) = self
+    /// than when the pass started (LN-012, L1024). A measure that reads
+    /// `.restarts()` of the loop is the next pass's, so the counter steps
+    /// first (LN-1102); then `restart` jumps past its own step, to the
+    /// instruction this gives.
+    fn measure_check(&mut self, target: &Name, span: Span) -> Option<u32> {
+        let (e, slot, restart, counter) = self
             .contexts
             .iter()
             .rev()
             .find(|l| l.name == target.norm)
-            .and_then(|l| l.measure.clone())
-        else {
-            return;
-        };
+            .and_then(|l| l.measure.clone().map(|(e, s)| (e, s, l.restart, l.counter)))?;
+        let mut top = None;
+        if counter != u32::MAX && analysis::expr_uses_restarts(&e, &target.norm) {
+            self.emit_plain(Op::CounterStep(counter), span);
+            top = Some(restart + 1);
+        }
         self.cov_quiet(true);
         self.expr(&e);
         self.emit(Op::Load(Slot::Local(slot)), span);
@@ -997,6 +1002,7 @@ impl Compiler<'_> {
         );
         self.emit(Op::Check(id), e.span);
         self.cov_quiet(false);
+        top
     }
 
     /// After a store into a variable with a predicate (LN-546): each holds
@@ -1524,7 +1530,7 @@ impl Compiler<'_> {
                 // follows the branches (R100).
                 let used = branches
                     .iter()
-                    .any(|b| analysis::stmts_use_restarts(&b.body.stmts, &name.norm));
+                    .any(|b| analysis::block_uses_restarts(&b.body, &name.norm));
                 let restart = self.counter(name, used, s.span);
                 self.contexts.push(ContextLabel {
                     name: name.norm.clone(),
@@ -1636,21 +1642,21 @@ impl Compiler<'_> {
                         .rev()
                         .find(|l| l.name == target.norm)
                         .is_some_and(|l| l.measure.is_some());
-                let at = match (cond, measured) {
-                    (Some(_), false) => self.emit(Op::JumpIfTrue(0), s.span),
-                    (None, false) => self.emit(Op::Jump(0), s.span),
+                let (at, stepped) = match (cond, measured) {
+                    (Some(_), false) => (self.emit(Op::JumpIfTrue(0), s.span), None),
+                    (None, false) => (self.emit(Op::Jump(0), s.span), None),
                     // A loop with a measure checks it before restarting.
                     (Some(_), true) => {
                         let skip = self.emit(Op::JumpIfFalse(0), s.span);
-                        self.measure_check(target, s.span);
+                        let stepped = self.measure_check(target, s.span);
                         let at = self.emit(Op::Jump(0), s.span);
                         let next = self.here();
                         self.patch(skip, next);
-                        at
+                        (at, stepped)
                     }
                     (None, true) => {
-                        self.measure_check(target, s.span);
-                        self.emit(Op::Jump(0), s.span)
+                        let stepped = self.measure_check(target, s.span);
+                        (self.emit(Op::Jump(0), s.span), stepped)
                     }
                 };
                 let label = self
@@ -1662,7 +1668,7 @@ impl Compiler<'_> {
                 if is_leave {
                     label.leaves.push(at);
                 } else {
-                    let restart = label.restart;
+                    let restart = stepped.unwrap_or(label.restart);
                     self.patch(at, restart);
                 }
             }
@@ -1695,11 +1701,11 @@ impl Compiler<'_> {
                 let used = each.is_some()
                     || arms.iter().any(|a| {
                         analysis::expr_uses_restarts(&a.cond, &name.norm)
-                            || analysis::stmts_use_restarts(&a.body.stmts, &name.norm)
+                            || analysis::block_uses_restarts(&a.body, &name.norm)
                     })
                     || default
                         .as_ref()
-                        .is_some_and(|d| analysis::stmts_use_restarts(&d.stmts, &name.norm));
+                        .is_some_and(|d| analysis::block_uses_restarts(d, &name.norm));
                 let (restart, counter) = self.counter(name, used, s.span);
                 // A loop's measure (LN-012): its value at the start of each
                 // pass, kept for the `restart`s.
