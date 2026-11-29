@@ -225,3 +225,57 @@ fn decided_proofs_replay_in_the_certificate_and_a_wrong_one_is_refused() {
         crate::proofcheck::read(&wrong).and_then(|c| crate::proofcheck::check(&ir, &text, &c));
     assert!(refused.is_err(), "{wrong}");
 }
+
+/// A guard on a record field with `==` shows a `-- requires` with `<`,
+/// by the field's declared range (LN-1106); a guard at the wrong value
+/// doesn't.
+#[test]
+fn a_field_guard_shows_a_requires_by_the_declared_range() {
+    let bag = vec![Recipe {
+        file: "bag.recipe".into(),
+        source: "record Bag {\n    count__count_i range 0 to 10;\n}\n".into(),
+    }];
+    let src = |guard: &str| {
+        format!(
+            "constant CAP__COUNT_I := 10;
+
+function grown__bag(Bag__Bag)
+-- requires Bag__Bag.count__count_i < CAP__COUNT_I;
+{{
+    return Bag {{
+        count__count_i := Bag__Bag.count__count_i + 1,
+    }};
+}}
+
+function topped__bag(Held__Bag) {{
+    return Held__Bag if Held__Bag.count__count_i == {guard};
+    return Held__Bag.grown__bag();
+}}
+
+procedure main(void) {{
+    variable b__bag := Bag {{
+        count__count_i := 0,
+    }};
+    b__bag := b__bag.topped__bag();
+    write_output(\"{{b__bag.count__count_i}}\\n\");
+    return;
+}}
+"
+        )
+    };
+    let errors = |src: &str| -> Vec<&'static str> {
+        let (_, diags) = crate::front_end_with(src, &bag);
+        diags
+            .iter()
+            .filter(|d| d.severity == crate::diag::Severity::Error)
+            .map(|d| d.code)
+            .collect()
+    };
+    let shown = src("CAP__COUNT_I");
+    assert_eq!(errors(&shown), Vec::<&str>::new());
+    assert_eq!(
+        crate::tests::run_in(&bag, &shown, "main", std::env::temp_dir()).unwrap(),
+        "1\n"
+    );
+    assert_eq!(errors(&src("(CAP__COUNT_I - 1)")), vec!["L0909"]);
+}

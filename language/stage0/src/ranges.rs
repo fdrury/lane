@@ -4996,6 +4996,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                     _ => Some(arg(0)?.abs()),
                 }
             }
+            // A whole-number field holds its declared range whatever
+            // record it is read from, which the base's name says (LN-1106).
+            ExprKind::Field { .. } => self.eval(e, facts),
             _ if self.mentions_any(e, sub) => None,
             _ => self.eval(e, facts),
         }
