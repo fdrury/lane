@@ -371,6 +371,17 @@ fn random_programs_agree_on_every_engine() {
     assert!(!sum.stops.is_empty(), "{}", sum.show());
 }
 
+/// Some programs pass, store or return a bit-pattern literal where a bit
+/// pattern of some width is held (LN-1180).
+#[test]
+fn the_generator_writes_bit_literals() {
+    let with = (0..200)
+        .map(|s| Gen::program(s).render())
+        .filter(|t| t.contains("(0x1") || t.contains(", 0x1") || t.contains(":= 0x1;"))
+        .count();
+    assert!(with >= 5, "{with}");
+}
+
 #[test]
 fn the_generator_is_deterministic() {
     for seed in [0, 1, 77, 12_345] {

@@ -1393,6 +1393,9 @@ impl Gen {
                 }
             }
             Ty::Flag => self.flag_expr(depth),
+            // A bit-pattern literal takes the width of where it goes, on
+            // every engine (LN-1180).
+            Ty::Bits(_) if self.rng.chance(12) => E::raw(*self.rng.pick(&["0x0", "0x1"])),
             Ty::Bits(w) => self.bits_expr(*w, depth),
             Ty::Text(cap) => self.text_value(*cap),
             Ty::Choice(c) => self.choice_value(*c),
