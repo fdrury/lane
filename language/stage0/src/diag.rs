@@ -620,9 +620,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Mixed operators require parentheses",
         "Lane has no operator precedence (R14). An expression may chain only the same \
       associative operator (`a + b + c`, `a * b * c`, `p and q and r`). Anything else \
-      must be parenthesized.\n\
-      Fix: write `(a * b) / c` instead of `a * b / c`, and `(x > 0) and (y > 0)` instead \
-      of `x > 0 and y > 0`.",
+      must be parenthesized. `not` has no binding order either (LN-007): an operand that \
+      starts with `not` takes parentheses in a chain of `and` or `or`, since `not p and q` \
+      could mean `(not p) and q` or `not (p and q)`. Beside `xor` it needs none: both \
+      readings are the same.\n\
+      Fix: write `(a * b) / c` instead of `a * b / c`, `(x > 0) and (y > 0)` instead \
+      of `x > 0 and y > 0`, and `(not p) and q` instead of `not p and q`.",
     ),
     (
         "L0302",

@@ -217,8 +217,8 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
 
 - No precedence. A chain may repeat one of `+ * and or xor +% *%`; anything else takes
   parentheses: `(a * b) - c`, `(x > 0) and p` (L0301). `-`, `/`, and comparisons never
-  chain: `(a - b) - c` (L0302). `not x` and `-x` apply to the one operand after them; the
-  decision is parentheses whenever `not` meets `and` or `or`, not yet built (LN-007).
+  chain: `(a - b) - c` (L0302). `not x` and `-x` apply to the one operand after them, and
+  `not` beside `and` or `or` takes parentheses: `(not p) and q`, `not (p and q)` (L0301).
 - Whole-number `/` names its rounding (L0717): `.round_toward_zero()`,
   `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or
   `.round_nearest_even()`. `rem` and `mod` need none. Overflow stops the program.

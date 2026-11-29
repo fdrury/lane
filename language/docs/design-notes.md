@@ -116,7 +116,7 @@ a real name carries its unit (L0406).
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
 | R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open (LN-001) |
 | R13 | Every statement ends with `;`. One statement per line. A proof line (`-- requires ...;`, LN-206) ends with `;` too and is not a statement: it starts with `-- ` first on its line, and each line it goes on to starts with `-- ` (L0112). | Decided; implemented (proof lines: 12.1) |
-| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented; No binding order for `not` is decided, not yet built: parentheses whenever `not` meets `and` or `or` (LN-007) |
+| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`, `xor`) may go without parentheses. `not` has no binding order either: an operand that starts with `not` takes parentheses in a chain of `and` or `or`, `(not p__flag) and q__flag` or `not (p__flag and q__flag)` (LN-007, L0301). The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided; floats are compared only with `compare` (L0881) |
@@ -238,7 +238,6 @@ points at its entry in the register.
 | A fill is `{ all := v }`, with `all` first for the rest | LN-482 |
 | `.capacity()` and `.used()` replace `.length` and `.size()`; `::` joins package names | LN-006, LN-231 |
 | Text is its own type with a capacity and a stored length, compared by its used characters; character arrays are plain arrays | LN-195, LN-230 to LN-233 |
-| No binding order for `not`: parentheses whenever it meets `and` or `or` | LN-007 |
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |

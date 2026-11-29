@@ -611,19 +611,28 @@ top level, because there `name {` begins the block. Inside parentheses,
 brackets, and arguments it may (section 6, LN-391).
 
 ```ebnf
-(* An expression: an operand, or a chain. *)
-Expression = Operand [ Chain ] .
+(* An expression: an operand, or a chain. `not` has no binding order
+   (R14, LN-007): an operand that starts with `not` never stands in a
+   chain of `and` or `or`, first or later, so `(not p) and q` or
+   `not (p and q)` says which is meant (L0301). *)
+Expression = NotOperand [ OtherChain ] | PlainOperand [ Chain ] .
 
 (* A chain of one associative operator, or a single other operator and
-   its right operand (R14). *)
-Chain = "+" Operand { "+" Operand }
-      | "*" Operand { "*" Operand }
-      | "+%" Operand { "+%" Operand }
-      | "*%" Operand { "*%" Operand }
-      | "and" Operand { "and" Operand }
-      | "or" Operand { "or" Operand }
-      | "xor" Operand { "xor" Operand }
-      | SingleOperator Operand .
+   its right operand (R14). No operand of `and` or `or` starts with
+   `not`. *)
+Chain = "and" PlainOperand { "and" PlainOperand }
+      | "or" PlainOperand { "or" PlainOperand }
+      | OtherChain .
+
+(* The chains other than `and` and `or`, which may follow an operand
+   that starts with `not`: `(not p) xor q` needs no parentheses, since
+   `not (p xor q)` is the same. *)
+OtherChain = "+" Operand { "+" Operand }
+           | "*" Operand { "*" Operand }
+           | "+%" Operand { "+%" Operand }
+           | "*%" Operand { "*%" Operand }
+           | "xor" Operand { "xor" Operand }
+           | SingleOperator Operand .
 
 (* Operators that can't be chained: subtraction, division (which says how
    it rounds, R104), remainder and modulo (R64), wrapping subtraction,
@@ -632,18 +641,24 @@ Chain = "+" Operand { "+" Operand }
 SingleOperator = "-" | "/" | "rem" | "mod" | "-%" | "==" | "!=" | "<" | "<="
                | ">" | ">=" | "<<" | ">>" | "<<%" | ">>%" .
 
-(* An operand, optionally tested for null (R94): `x is null`, `x is not
-   null`. Checked: `== null` is an error (R94). *)
-Operand = Unary [ NullTest ] .
+(* An operand: one that starts with `not`, or another. *)
+Operand = NotOperand | PlainOperand .
+
+(* `not` and the one primary it applies to, optionally tested for null.
+   `not not p` takes parentheses. *)
+NotOperand = "not" Primary [ NullTest ] .
+
+(* An operand with no `not`, optionally tested for null (R94): `x is
+   null`, `x is not null`. Checked: `== null` is an error (R94). *)
+PlainOperand = PlainUnary [ NullTest ] .
 
 (* The null test's words; or, read the same way, a dimension mapped to a
    parameter's name in a bracket, `x is row` (LN-475). Checked: `is`
    and a name only as a bracket's mapping (L0639). *)
 NullTest = "is" ( [ "not" ] "null" | name ) .
 
-(* An optional `-` or `not` applies to one primary: `- -x` takes
-   parentheses. *)
-Unary = [ "-" | "not" ] Primary .
+(* An optional `-` applies to one primary: `- -x` takes parentheses. *)
+PlainUnary = [ "-" ] Primary .
 
 (* An atom followed by indexes, views, fields, and method calls. *)
 Primary = Atom { Suffix } .
@@ -654,23 +669,34 @@ Atom = name [ Arguments | RecordBody ] | CommonAtom .
 
 (* A header expression: an expression with no record literal at its top
    level. *)
-HeaderExpression = HeaderOperand [ HeaderChain ] .
+HeaderExpression = HeaderNotOperand [ HeaderOtherChain ]
+                 | HeaderPlainOperand [ HeaderChain ] .
 
-(* A chain in a header expression. *)
-HeaderChain = "+" HeaderOperand { "+" HeaderOperand }
-            | "*" HeaderOperand { "*" HeaderOperand }
-            | "+%" HeaderOperand { "+%" HeaderOperand }
-            | "*%" HeaderOperand { "*%" HeaderOperand }
-            | "and" HeaderOperand { "and" HeaderOperand }
-            | "or" HeaderOperand { "or" HeaderOperand }
-            | "xor" HeaderOperand { "xor" HeaderOperand }
-            | SingleOperator HeaderOperand .
+(* A chain in a header expression: no operand of `and` or `or` starts
+   with `not` (LN-007). *)
+HeaderChain = "and" HeaderPlainOperand { "and" HeaderPlainOperand }
+            | "or" HeaderPlainOperand { "or" HeaderPlainOperand }
+            | HeaderOtherChain .
+
+(* The chains other than `and` and `or` in a header expression. *)
+HeaderOtherChain = "+" HeaderOperand { "+" HeaderOperand }
+                 | "*" HeaderOperand { "*" HeaderOperand }
+                 | "+%" HeaderOperand { "+%" HeaderOperand }
+                 | "*%" HeaderOperand { "*%" HeaderOperand }
+                 | "xor" HeaderOperand { "xor" HeaderOperand }
+                 | SingleOperator HeaderOperand .
 
 (* An operand in a header expression. *)
-HeaderOperand = HeaderUnary [ NullTest ] .
+HeaderOperand = HeaderNotOperand | HeaderPlainOperand .
 
-(* A unary in a header expression. *)
-HeaderUnary = [ "-" | "not" ] HeaderPrimary .
+(* `not` and one primary, in a header expression. *)
+HeaderNotOperand = "not" HeaderPrimary [ NullTest ] .
+
+(* An operand with no `not`, in a header expression. *)
+HeaderPlainOperand = HeaderPlainUnary [ NullTest ] .
+
+(* An optional `-` in a header expression. *)
+HeaderPlainUnary = [ "-" ] HeaderPrimary .
 
 (* A primary in a header expression. *)
 HeaderPrimary = HeaderAtom { Suffix } .

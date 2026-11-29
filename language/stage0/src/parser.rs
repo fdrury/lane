@@ -2464,6 +2464,13 @@ impl<'a> Parser<'a> {
     /// levels down and the k-th (k >= 2) n - k + 1, which counts toward
     /// L0121 (`MAX_CHAIN`), since every pass reads it (in a loop, LN-758).
     fn chain(&mut self) -> PResult<Expr> {
+        // An operand that starts with `not`, by where its `not` is: `not`
+        // has no binding order, so it never stands bare in a chain of
+        // `and` or `or` (LN-007).
+        let mut nots: Vec<Span> = Vec::new();
+        if matches!(self.peek(), Tok::Keyword(Kw::Not)) {
+            nots.push(self.span());
+        }
         let (first, height) = self.measured(Self::operand)?;
         let mut heights = vec![height];
         self.no_null_default(&first)?;
@@ -2491,6 +2498,9 @@ impl<'a> Parser<'a> {
                         tree: ops.len(),
                     },
             )?;
+            if matches!(self.peek(), Tok::Keyword(Kw::Not)) {
+                nots.push(self.span());
+            }
             let (operand, height) = self.measured(Self::operand)?;
             heights.push(height);
             operands.push(operand);
@@ -2508,6 +2518,22 @@ impl<'a> Parser<'a> {
         self.reach(self.depth + height)?;
         if let Some(last) = operands.last() {
             self.no_null_default(last)?;
+        }
+        let mixed = ops.len() > 1 && ops.iter().any(|(o, _)| *o != ops[0].0);
+        if let (Some((op @ (BinOp::And | BinOp::Or), _)), Some(at), false) =
+            (ops.first(), nots.first(), mixed)
+        {
+            let word = op.symbol();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0301",
+                    *at,
+                    format!("`not` and `{word}` are mixed without parentheses"),
+                )
+                .with_help(format!(
+                    "`not` has no binding order: write `(not p) {word} q`, or `not (p {word} q)`"
+                )),
+            );
         }
         if ops.len() > 1 {
             let first_op = ops[0].0;

@@ -162,7 +162,7 @@ parentheses. Proposed: `.capacity()` and `.used()`, and `::` for
 modules.
 
 #### LN-007: Keywords with more than one meaning
-- Status: decided (owner, 2026-11-25): no binding order for `not` either: parentheses whenever `not` is combined with `and` or `or`. The rest goes to the keyword review
+- Status: fixed (LN007-COMMIT): no binding order for `not`: an operand that starts with `not` in a chain of `and` or `or` is L0301, whose help writes `(not p) and q` or `not (p and q)`; the grammar says so (`NotOperand`, `OtherChain`). The other words went to the keyword review (K1 to K17)
 - Source: review 11-18 other; learnability (words with several roles, stale notes)
 - Rules: R27, R93
 
@@ -4173,7 +4173,7 @@ Documentation pass (e3ae886). Done: 3.1 and the statuses of R42, R56 and R113 sa
 `lane help`, and LN-204's pointer to LN-482.
 
 #### LN-1004: The grammar and the card give `not` a binding order that LN-007 removed
-- Status: open
+- Status: fixed (e3ae886, d837166, LN007-COMMIT)
 - Source: consistency audit, 2026-11-29
 - Rules: R14; LN-007
 
@@ -4187,6 +4187,11 @@ Documentation pass (e3ae886, d837166). Done: 3.1, R14's status and the card say
 the decision is parentheses whenever `not` meets `and` or `or`, not yet
 built. Remains: grammar.md `Unary`, and the compiler still accepts `not p
 and q`.
+
+Stage 0 pass (LN007-COMMIT). Done: `not p and q` is L0301; grammar.md's
+`Expression`, `Chain`, `OtherChain`, `NotOperand` and `PlainOperand` (and
+their header forms) say an operand of `and` or `or` doesn't start with
+`not`; R14 and the card say it is built.
 
 #### LN-1005: Returns inside nested contexts are shown as normal after LN-483
 - Status: open

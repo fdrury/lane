@@ -1455,6 +1455,41 @@ procedure scan(void) {
     }
 
     #[test]
+    fn not_takes_parentheses_beside_and_or() {
+        // LN-007: `not` has no binding order, so it never stands bare in a
+        // chain of `and` or `or`, first or later, nor in a header.
+        let src = "function f__flag(p__flag, q__flag) {
+    constant A__FLAG := not p__flag and q__flag;
+    constant B__FLAG := p__flag or not q__flag;
+    constant C__FLAG := (not p__flag) and q__flag;
+    constant D__FLAG := not (p__flag or q__flag);
+    constant E__FLAG := (not p__flag) xor q__flag;
+    constant F__FLAG := p__flag xor not q__flag;
+    return true if not A__FLAG and B__FLAG;
+    return C__FLAG or D__FLAG or E__FLAG or F__FLAG;
+}
+";
+        let found: Vec<(&str, u32, u32)> = crate::check_source(src)
+            .iter()
+            .filter(|d| d.code == "L0301")
+            .map(|d| (d.code, d.span.line, d.span.col))
+            .collect();
+        assert_eq!(
+            found,
+            [("L0301", 2, 25), ("L0301", 3, 36), ("L0301", 8, 20)]
+        );
+        let d = crate::check_source(src)
+            .into_iter()
+            .find(|d| d.code == "L0301")
+            .unwrap();
+        assert_eq!(d.message, "`not` and `and` are mixed without parentheses");
+        assert_eq!(
+            d.help.as_deref(),
+            Some("`not` has no binding order: write `(not p) and q`, or `not (p and q)`")
+        );
+    }
+
+    #[test]
     fn subtraction_cannot_chain() {
         assert!(codes("constant A__COUNT_I := 5 - 2 - 1;\n").contains(&"L0302"));
     }
@@ -5475,7 +5510,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_72;
     } end context_shown_72
-    start context_found if seen__count_i_set.contains(FIRST_SEEN__COUNT_I) and not seen__count_i_set.contains(UNSEEN__COUNT_I) {
+    start context_found if seen__count_i_set.contains(FIRST_SEEN__COUNT_I) and (not seen__count_i_set.contains(UNSEEN__COUNT_I)) {
         write_output("found\n");
         leave context_found;
     } end context_found
