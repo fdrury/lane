@@ -7607,7 +7607,7 @@ rebuild `lane.exe`, then move these types into `common/parsing.liner`,
 day's `use` line.
 
 #### LN-1101: A choice-indexed constant array in a `.liner` loses its choice index
-- Status: open
+- Status: fixed (55a0a0e): a public constant keeps the choice its spec writes as a dimension, so an importer indexes it by the choice; the importer must import the choice (L0849); `common.grid` gives `STEP_X__COUNT_I` and `STEP_Y__COUNT_I` tables in place of its two step functions (d0cde41)
 - Source: AoC starter kit, 2026-11-29
 - Rules: R102
 
