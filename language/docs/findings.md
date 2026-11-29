@@ -142,7 +142,7 @@ To decide: let parameters and locals shadow module constants, or keep
 the error.
 
 #### LN-005: Nullable markers and null mechanisms
-- Status: decided (owner, 2026-11-25): one nullable marker, always last after the representation letter; on an array or collection it marks the items
+- Status: fixed (43cc2ec), as decided (owner, 2026-11-25): one nullable marker, always last after the representation letter (`best__position_i_n`, `found__flag_n`); on an array it marks the elements (`signals__count_i_n[729]`), and a collection takes none (its items can't be nullable). The old `_ni` is L0409, whose help gives the new name; every program and doc is migrated. The one meaning for `null` is not part of this fix
 - Source: learnability (`_ni` and `_n`, three null mechanisms, simplification 3); safety risk 1
 - Rules: R82, R91, R94
 
@@ -4088,7 +4088,7 @@ meant to fail, fails). The problems are in the docs and in the
 compiler's own texts. Line numbers are as of commit 9586b6b.
 
 #### LN-1000: The docs give `_ni` as the nullable marker after LN-005 chose one marker last
-- Status: open
+- Status: fixed (43cc2ec): LN-005 is built; R82, 4.1, the grammar, the card, `lane help` and the editor grammars give `_i_n`, and L0409's help gives the new name instead of garbling it
 - Source: consistency audit, 2026-11-29
 - Rules: R82, R70; LN-005, LN-193
 
