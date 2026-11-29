@@ -114,6 +114,11 @@ procedure write_digits(source__byte[], token__token) {
     } end context_float
     start context_digits for byte__byte in source__byte[first + START__COUNT_I for length__count_i] {
         restart context_digits if byte__byte == to_byte("_");
+        // Stage 0 drops a glued suffix from its first `e`, where an
+        // exponent would start (`1.0e` is 1.0); only a float keeps one
+        // (LN-621, LN-1163).
+        leave context_digits if (byte__byte == to_byte("e"))
+                and (token__token.kind__token_kind != FLOAT__TOKEN_KIND);
         write_output(byte__byte);
         restart context_digits;
     } end context_digits
