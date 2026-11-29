@@ -1195,7 +1195,7 @@ its configuration; (c) Lane's own kernel first, and AUTOSAR Classic as a
 later target (a step is a runnable). Recommended: (c).
 
 #### LN-512: New reserved words for concurrency
-- Status: decision needed
+- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency
 - Source: [proposal](proposals/concurrency-and-timing.md) 9; related LN-314, LN-249
 - Rules: R27, R89, R93
 
@@ -1337,7 +1337,7 @@ used characters. Comparing text with a character array needs a window of
 the same length.
 
 #### LN-196: Formatting text (like `sprintf`), checked when compiling
-- Status: decision needed
+- Status: fixed: closed 2026-11-28; named format holes (LN-660, 932681d) are the checked formatting
 - Source: owner, 2026-11-20
 - Rules: R21, R38, R85
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 2; decisions LN-235 to LN-237
@@ -2470,7 +2470,7 @@ and left out; contracts aren't proved yet (LN-150), so `lane build
 --proven` refuses every `decoded`.
 
 #### LN-644: What the two mixed byte-order and numbering pairs mean
-- Status: decision needed
+- Status: fixed: decided 2026-11-28, option (a), as built
 - Source: track C build; LN-274 allowed all four pairs
 - Rules: R23
 
@@ -3644,7 +3644,7 @@ probabilities are out of its scope. Gates run backwards would want an
 inverse form (Q#'s `Adjoint`).
 
 #### LN-620: binary32 has no spelling
-- Status: decision needed
+- Status: decided 2026-11-28, option (a): the float width is declared once per unit in a recipe (`unit volts float 32;`); names stay `_f`; to build
 - Source: float profile build (track B), 2026-11-27; related LN-025
 - Rules: R59, R70
 
@@ -3661,7 +3661,7 @@ which breaks the one-letter rule. Recommended: (a): one place to change
 when moving to another core, and the name stays readable.
 
 #### LN-621: Float literals have no exponent
-- Status: decision needed
+- Status: decided 2026-11-28, option (a): an exponent after the fraction, its sign always written (`1.0e+300f`); to build
 - Source: float profile build (track B), 2026-11-27; related R60, R105
 - Rules: R60, R105
 
@@ -3702,7 +3702,7 @@ arithmetic with outward rounding in the ranges (as SPARK's float proofs
 and Frama-C's do), and the prover's float phase (LN-553 phase 4).
 
 #### LN-624: A float literal that isn't exact in binary
-- Status: decision needed
+- Status: decided 2026-11-28, option (c): inexact literals are accepted and listed for review, as `lane units` lists conversions; to build
 - Source: float profile build (track B), 2026-11-27; related R25, R60
 - Rules: R25, R60
 
@@ -4795,7 +4795,7 @@ this build: a `task`, `interrupt`, `channel`, `partition`, or `schedule`
 block is L0883, whose help names this ID.
 
 #### LN-664: A dependency's types and units can't reach an importer
-- Status: decision needed
+- Status: decided 2026-11-28, option (b): a package's `.liner` declares the types and units its signatures use; to build
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R43, R96; related L0849, LN-526
 
@@ -4882,7 +4882,7 @@ keys of each block too. Stage 0 has no formatter and checks no order,
 only that each kind and key is written once.
 
 #### LN-671: Which target a build uses without `--target`
-- Status: decision needed (low impact)
+- Status: fixed: decided 2026-11-28, option (a), as built
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R34; related LN-524
 
@@ -4895,7 +4895,7 @@ name; (c) a block marked as the default. Cargo and Zig default to the
 host; Alire has no targets. Recommended: (a).
 
 #### LN-672: A build is flat
-- Status: decision needed (low impact)
+- Status: fixed: decided 2026-11-28, option (a), as built
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R119; related LN-470, LN-521
 
@@ -6202,7 +6202,7 @@ declared"), so the card lists the other three and writes
 notes.
 
 #### LN-735: The reference card needs about 480 lines, not 400
-- Status: decision needed
+- Status: decided 2026-11-28, option (a): the card keeps its checked code; it is about 550 lines now
 - Source: reference card (LN-480)
 
 The brief for the card (a project's four kinds of files, names,
