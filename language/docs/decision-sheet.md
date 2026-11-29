@@ -671,6 +671,29 @@ language gap for real ECU code. It adds keywords, so settle the reserved
 words (LN-248) with it in mind.
 Answer: Get started on this.
 
+**LN-1260 to LN-1271. Choices made while building tasks.** Tasks are
+built on the VM (LN-500 to LN-512). Where the decisions left a detail
+open, the build chose the form closest to today's bakery. Each is
+working now; say "keep" or name another.
+- LN-1260: a time names its unit in its key, as `memory__mebibytes`
+  does: `every__milliseconds: 5,`. Other: `every: 5__milliseconds_i,`
+  once named literals exist.
+- LN-1261: a program with tasks writes `clock: release_microseconds,`
+  instead of `main:`, and a bakery has one such program. The keys:
+  `step`, `initial`, `every__`, `offset__`, `on`, `separation__`,
+  `deadline__`, `budget__`, `vector`, `capacity`.
+- LN-1262: `outside: true,` on a shared value or channel says hardware
+  (or, on the VM, the test script) writes it, so no step may.
+- LN-1263: a connection's range is written on each step's parameter,
+  `speed__rpm_i_shared range 0 .. 8000`, and must be the same on every
+  step.
+- LN-1265: the test script is written like the bakery:
+  `publish raw_speed__rpm_i_shared {` then `at__milliseconds: 40,`,
+  `value: 950,`; also `run`, `send`, `interrupt`, `watch` blocks.
+- LN-1270: the bakery's words are refused only as a block's name
+  (`format step` is an error), with no keyword token.
+- LN-1271: the clock counts from 0 at start-up.
+
 ### Group 10. Certification process
 
 All six follow the certification notes. `CERT` approves them.

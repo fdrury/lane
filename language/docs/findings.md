@@ -54,12 +54,12 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-994 | 97 | 15 | 90 | 156 | 7 | 1 | 1 | 367 |
+| Language design | 001-994 | 96 | 15 | 78 | 169 | 7 | 1 | 1 | 367 |
 | Consistency audit, 2026-11-29 | 987-1144 | 10 | 6 | 0 | 19 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-1182 | 19 | 0 | 1 | 11 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
-| Tooling | 140-672 | 7 | 1 | 2 | 6 | 0 | 0 | 0 | 16 |
+| Tooling | 140-672 | 6 | 1 | 2 | 7 | 0 | 0 | 0 | 16 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 29 | 0 | 7 | 10 | 0 | 0 | 0 | 46 |
 | Random programs | 430-653 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 6 |
@@ -74,7 +74,8 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1164 | 10 | 3 | 0 | 4 | 0 | 0 | 0 | 17 |
-| **Total** | | **251** | **31** | **112** | **271** | **8** | **1** | **1** | **675** |
+| Concurrency build | 1260-1273 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 14 |
+| **Total** | | **256** | **38** | **100** | **285** | **8** | **1** | **1** | **689** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -994,7 +995,7 @@ another meaning; (b) a Lane description and an outside converter; and
 stays strict.
 
 #### LN-072: Concurrency and timing architecture
-- Status: open (owner, 2026-11-26: "get started on this"): the proposal is written; its decisions are LN-500 to LN-512
+- Status: fixed in part (7ad1d00, bfaa10a, 1b05cab): the proposal is written and decided (LN-500 to LN-512); phases 1 and 2 of its section 10 and its section 7.2 are built on the VM; WCET, `lane timing`, the coupling report, the health step and the kernel remain
 - Source: notes OQ 23, R53 status, 11.1; decision sheet group 9
 - Rules: R53
 - Proposal: [concurrency-and-timing.md](proposals/concurrency-and-timing.md); decisions LN-500 to LN-512
@@ -1006,7 +1007,7 @@ execution time) and channels, with computed priorities, no blocking, and
 WCET and response times reported by `lane timing`.
 
 #### LN-500: How a task is written
-- Status: decided (owner, 2026-11-26): (a) a task is a step: one procedure taking the old state and returning the new, called once per release
+- Status: fixed in part (7ad1d00, bfaa10a, 1b05cab): decided (owner, 2026-11-26), option (a). Built: a task is a step, its signature checked against its bakery block (L0859), run once per release on the VM in logical time (`lane run --script`); still to build: running steps on a target, under the kernel (LN-511)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.2; related LN-072, LN-012
 - Rules: R37, R45, R53
 
@@ -1018,7 +1019,7 @@ never-ending loop to bound (LN-012), nothing in user code waits, WCET is
 one call, and tests call it directly. It changes R53's wording.
 
 #### LN-501: Where tasks are declared
-- Status: decided (owner, 2026-11-26): (a) tasks are declared in the bakery, in key:value blocks
+- Status: fixed in part (7ad1d00, bfaa10a): decided (owner, 2026-11-26), (a), key:value blocks. Built: `task`, `interrupt`, `shared` and `channel` blocks, a program with tasks naming its `clock` (L0883, L0884; LN-1260, LN-1261, LN-1262); still to build: several programs with tasks in one bakery, and `core` (LN-505)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.3; related LN-249
 - Rules: R34, R45, R48
 
@@ -1029,7 +1030,7 @@ wiring are integration choices, as in AUTOSAR and ARINC 653, and it adds
 no keyword to code. To fold into the bakery redesign (LN-249).
 
 #### LN-502: How tasks share data
-- Status: decided (owner, 2026-11-26): (a) shared values and channels; no protected objects
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (a), no protected objects. Built: shared values and channels as step parameters, never values (L0854, L0855), one writer and one receiver (L0856), every connection written and read (L0857), on the VM; still to build: the kernel's buffers and ceiling locks (proposal 7.1)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.4; related LN-072
 - Rules: R37, R53
 
@@ -1041,7 +1042,7 @@ copy, so blocking is tiny and deadlock impossible; several writers send
 to the owner instead. (b) can be added later.
 
 #### LN-503: When a shared value is seen
-- Status: decided (owner, 2026-11-26): (b) logical execution time for shared values; channels deliver at once
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (b). Built: logical execution time for shared values and channels at once, on the VM (LN-1266 for channels' timing); still to build: the kernel's buffers and index switch (proposal 3.5)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.5
 - Rules: R53, R110
 
@@ -1053,7 +1054,7 @@ agree, and a job's inputs never change under it. The cost is up to one
 deadline of latency.
 
 #### LN-504: A full channel
-- Status: decided (owner, 2026-11-26): (b) a full channel drops its oldest item, keeping the newest, for now; drops counted, readable by sender and receiver (`.dropped()`), health step told on the first drop (note: a fault log then loses its first fault)
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (b), the oldest item dropped, keeping the newest, for now; drops counted, readable by sender and receiver (`.dropped()`), health step told on the first drop (note: a fault log then loses its first fault). Built: the drop and `.dropped()`, on the VM; still to build: telling the health step (LN-1264, LN-508)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.4, 4.4
 - Rules: R38, R100, R115
 
@@ -1065,7 +1066,7 @@ branch is live validation at a boundary (R100); `lane timing` still
 reports when the rates show room.
 
 #### LN-505: Scheduling
-- Status: decided (owner, 2026-11-26): the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM, in logical time; still to build: the kernel, time tables of partitions, and multicore
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
 - Rules: R5, R53
 
@@ -1075,7 +1076,7 @@ with the same step code under both. One core first; then multicore with
 each task on a fixed core and no locks between cores. Recommended: (c).
 
 #### LN-506: Priorities
-- Status: decided (owner, 2026-11-26): (a) priorities computed from deadlines, printed by `lane timing`
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, ties in bakery order, interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM; still to build: `lane timing`, which prints them
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R34
 
@@ -1087,7 +1088,7 @@ periods, one less number to get wrong, and still printed for review.
 Ceilings are computed from the wiring in every option.
 
 #### LN-507: Interrupts
-- Status: decided (owner, 2026-11-26): (a) every interrupt handler is a step declared in the bakery
+- Status: fixed in part (7ad1d00, bfaa10a): decided (owner, 2026-11-26), (a). Built: `interrupt` blocks with a `vector` and a `separation`, raised by a script on the VM, an early raise held until the separation passes; still to build: vectors on a target, and two raises within one separation reported (LN-1267)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.7; related LN-035, LN-071
 - Rules: R53, R62
 
@@ -1098,7 +1099,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told
+- Status: decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Not built: on the VM a job takes no logical time, so none overruns; budgets are in the bakery, for the kernel and `lane timing`
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1109,7 +1110,7 @@ other tasks keep their deadlines, every invariant still holds, and the
 health step can still choose (c).
 
 #### LN-509: What time a step reads
-- Status: decided (owner, 2026-11-26): (b) `release_time()` and `clock_time()`; clock readers listed in the coupling report
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (b). Built: `release_time()` and `clock_time()`, whole numbers of the bakery's `clock` unit from start-up (LN-1271), on the VM, where `clock_time()` is the release time (LN-1266); still to build: the coupling report listing the steps that read the clock
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R96, R101
 
@@ -1120,7 +1121,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: decided (owner, 2026-11-26): no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds
+- Status: fixed in part (7ad1d00): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; still to build: enforcing them (the kernel), per-function budgets in a target block, and `lane timing`
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -1130,7 +1131,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: decided (owner, 2026-11-26): (c) Lane's own kernel first, AUTOSAR Classic as a later target
+- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (c). Built: native code refuses a program with tasks and a job's built-ins (L0701), and the VM runs them; still to build: Lane's own kernel, then AUTOSAR Classic
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -1140,7 +1141,7 @@ its configuration; (c) Lane's own kernel first, and AUTOSAR Classic as a
 later target (a step is a runnable). Recommended: (c).
 
 #### LN-512: New reserved words for concurrency
-- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency. The words are in `KEYWORDS` as planned, with their scopes (`name-end`, `bakery`), since K11 is built (LN-1143, a67cccc)
+- Status: fixed (7ad1d00, bfaa10a): decided 2026-11-28, option (a). `channel` and `shared` end a connection's name, and the scheduling words are reserved in the bakery, where they name no block; both are current in `KEYWORDS` with their scopes (`name-end`, `bakery`), with no lexer token of their own (LN-1270)
 - Source: [proposal](proposals/concurrency-and-timing.md) 9; related LN-314, LN-249
 - Rules: R27, R89, R93
 
@@ -5696,7 +5697,7 @@ its warnings on the Advent of Code and coreutils programs will need a
 pass of their own.
 
 #### LN-663: Tasks and interrupts in the bakery are not built
-- Status: open (deferred)
+- Status: fixed (7ad1d00, bfaa10a): tasks, interrupts, shared values and channels are bakery blocks, checked against the program (LN-500 to LN-512)
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R34; related LN-520, the concurrency and timing proposal
 
@@ -8269,3 +8270,210 @@ the forms.
 `vm native`, looked for `vm native.txt`, and printed `diff: No such
 file` instead of the first lines that differ. It now takes the first
 engine named.
+
+## Concurrency build
+
+Found while building tasks, shared values, and channels in stage 0
+(phases 1 and 2 of the concurrency proposal's section 10, and its
+section 7.2), 2026-11-29. The choices the proposal and the decisions
+left open are recorded here, so the owner can revisit each.
+
+#### LN-1260: A bakery time names its unit in its key
+- Status: decision needed (built as (a), 7ad1d00)
+- Source: concurrency build, 2026-11-29; proposal 3.3
+- Rules: R25, R34, R96; LN-501, LN-317, LN-520
+
+The proposal writes a time as a named literal, `every
+1__milliseconds_i;`, which needs LN-317 (not built) and an expression
+in the bakery, which holds only data. Options: (a) the key names the
+unit after `__`, as the target's `memory__mebibytes` does, and the value
+is a whole number: `every__milliseconds: 5,`, `deadline__microseconds:
+250,`; the unit is one the recipes declare, converted exactly to the
+clock's (L0863); (b) the value is a named literal once LN-317 is built,
+`every: 5__milliseconds_i,`; (c) every time in the clock's unit, with
+no unit written. Built: (a), the form most like the existing bakery;
+(b) can replace it with no change to the steps.
+
+#### LN-1261: The keys of task, interrupt, shared, and channel blocks
+- Status: decision needed (built as described, 7ad1d00)
+- Source: concurrency build, 2026-11-29; proposal 3.3, 3.7
+- Rules: R34, R45; LN-501, LN-507, LN-509
+
+The proposal's sketch nests the tasks inside a `program` block; the
+bakery as built (LN-520) has no nesting. Built: a program with tasks
+names its `clock` in its own block instead of a `main` (both is L0883,
+since its entry points are its steps, R45), and a bakery has at most
+one such program, whose tasks the `task`, `interrupt`, `shared`, and
+`channel` blocks are (L0884 for a second). A `task` has `step`,
+`initial` (absent for a step with no state), `every__<unit>` with an
+optional `offset__<unit>`, or `on` a channel with `separation__<unit>`,
+then `deadline__<unit>` and `budget__<unit>`, all required but
+`initial` and `offset`. An `interrupt` has `step`, `initial`, `vector`
+(a name), `separation__<unit>`, `deadline__<unit>`, and
+`budget__<unit>`. A `shared` block is named by the connection's whole
+name (`speed__rpm_i_shared`) and has `initial`; a `channel` has
+`capacity`, 1 to 65,536. An `initial` is a whole number, `true` or
+`false`, or a constant of the program; a fixed-point or record value is
+always a constant. `priority` and `core` are refused with help (LN-506,
+LN-505). Open: several programs with tasks in one bakery would need
+each block to name its program.
+
+#### LN-1262: `outside: true` marks a connection the world outside writes
+- Status: decision needed (built, 7ad1d00)
+- Source: concurrency build, 2026-11-29; proposal section 6 ("no task reads a connection nobody writes"), 7.2
+- Rules: R100; LN-502, LN-035
+
+A sensor's raw value is written by hardware, which registers will
+describe (LN-035, not designed), and on the VM by a test script. Without
+a mark, the wiring check refuses a connection that steps read and no
+step writes. Built: `outside: true,` in a `shared` or `channel` block
+says the world outside the program is its one writer; a step may not
+write it too (L0856), and only such a connection may be fed by a script
+(L0865). When registers are designed, an interrupt step that reads one
+may replace most uses; the key may then become a register's name.
+
+#### LN-1263: A connection's range is written on each step's parameter
+- Status: decision needed (built, bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 3.3, 5.1, section 6 ("types and units agree")
+- Rules: R22, R89, R96; LN-502
+
+The proposal declares a shared value's range in the bakery (`shared
+raw_travel__millimetres_i_shared range 0 .. 120 := 0;`), but bakery
+values hold no ranges. Built: every step parameter that names a
+connection carrying whole numbers declares its range, as any whole
+parameter does (L0720), and every step that takes the connection
+declares the same range (L0858); the writer proves each value it
+publishes or sends is in it (L0724, or a run-time check), and readers
+rely on it for what `latest` and `received` give. The type and unit
+need no check of their own: wiring is by name, and the name says both.
+An event task's item parameter takes the channel's range too.
+
+#### LN-1264: `send` gives nothing, and a channel's first drop tells no one yet
+- Status: open (bfaa10a)
+- Source: concurrency build, 2026-11-29; LN-504's status
+- Rules: R38, R100; LN-504, LN-508
+
+LN-504 chose (b): a full channel drops its oldest item and counts it,
+readable by sender and receiver. So `send(c_channel, item);` gives no
+outcome, and the proposal's `Send_Result` (`SENT__SEND_RESULT`,
+`FULL__SEND_RESULT`) isn't built; `c_channel.dropped()` gives the count
+since start-up, a whole number from 0. The decision also tells the
+health step on the first drop; the health step (LN-508) isn't built, so
+nothing is told yet.
+
+#### LN-1265: The test script's form
+- Status: decision needed (built, bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 7.2 ("tests feed channels and shared values from a script, and read the others")
+- Rules: R34, R43; LN-503, LN-520
+
+Built: `lane run prog.lane --script prog.script`, the script in the
+bakery's form and read by its reader: `run { until__milliseconds: 100,
+}` (required, once: jobs released before it run), `publish x_shared {
+at__milliseconds: 40, value: 950, }` and `send c_channel { ... }` (only
+an `outside` connection, at once, before the releases at that time),
+`interrupt name { at__microseconds: 55_250, }`, and `watch x { }`, which
+writes each value a shared value takes when it becomes visible and each
+item sent on a channel. A value is a whole number in range, a flag, or a
+constant of the program of the carried type (L0865). A program with
+tasks has no main, so `lane run` needs `--script`. Other forms
+considered: a script written as Lane steps in a test bakery (proposal
+7.2's test variant, which waits for variants, R43); a line format of
+its own (a second grammar).
+
+#### LN-1266: On the VM every job takes no logical time
+- Status: open (bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 3.5, 7.2
+- Rules: R110; LN-503, LN-509
+
+The simulation releases each job at its time and runs it to its end at
+that instant, in priority order. For shared values this is exact under
+logical execution time: a job's reads and the visibility of its
+publications depend only on release times and deadlines. For channels,
+which deliver at once, it is one possible timing: on a target, a lower
+priority job released earlier may still be running when a higher one
+sends it an item and see it, and on the VM it never does. And
+`clock_time()`, the physical clock (LN-509), gives the release time on
+the VM, since the host's clock would differ run to run. Expected: a
+note in each run's output when a channel couples tasks of different
+priorities, or a VM mode that gives each job its budget as its time.
+
+#### LN-1267: An interrupt raised twice within its separation is counted once
+- Status: open (bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 3.7
+- Rules: LN-507, LN-508
+
+The proposal holds an early edge in the pending flag (built: it is
+handled when the separation has passed) and counts two edges inside one
+separation as a fault reported to the health step. The second raise is
+merged into the first, and no fault is reported, since the health step
+isn't built.
+
+#### LN-1268: "Not both read and write one connection" is checked per procedure
+- Status: open (bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 3.4
+- Rules: LN-502
+
+A step may not both publish and read one shared value, nor send on and
+receive from one channel (L0855). The check looks inside one procedure;
+a step that publishes a value and passes it to a procedure that reads
+it is not caught. The one-writer check (L0856) does follow connections
+through the procedures a step passes them to; this one should too.
+
+#### LN-1269: A type named like a connection's ending is not refused
+- Status: open
+- Source: concurrency build, 2026-11-29; LN-512
+- Rules: R89, R93; LN-512
+
+A name whose unit ends in `_channel` or `_shared` names a connection
+(`faults__fault_event_channel` carries `Fault_Event`). A record named
+`Radio_Channel` would make a value `tuned__radio_channel` read as a
+channel of `Radio`, and `channel` alone (a record `Channel`) is still a
+type. Expected: a recipe type whose name ends in `_Channel` or
+`_Shared` is an error, as the collection kinds' endings should be.
+
+#### LN-1270: The bakery's words are built without a token of their own
+- Status: decision needed (built, 7ad1d00)
+- Source: concurrency build, 2026-11-29; LN-512, K11
+- Rules: R93; LN-512, LN-1143
+
+LN-512 reserves the scheduling words only in the bakery, and `channel`
+and `shared` only as the last word of a connection's name. Built: both
+are marked current in `KEYWORDS` (`lane keywords` lists them so), with
+no lexer token: the bakery reader refuses a scheduling word as a
+block's name (L0883), and a name ending in `_channel` or `_shared` is a
+connection; `channel` and `shared` alone still lex as names. The kalman
+filter example's `format step` was renamed `format number`. Lexing
+them as keywords in the bakery would need a bakery mode in the lexer,
+and keys such as `every__milliseconds` are whole names anyway.
+
+#### LN-1271: The clock counts from 0 at start-up
+- Status: decision needed (built, bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 3.8
+- Rules: R22, R101; LN-509
+
+`release_time()` and `clock_time()` give a whole number of the clock's
+unit, a reading, in the range 0 to 2^63 - 1: start-up is time 0, as the
+VM's run starts at 0. The proposal doesn't say where the clock starts
+or how a target's wrapping timer becomes a 64-bit count (LN-028, the
+wrapping range type, decided for timers, would describe a narrower
+clock).
+
+#### LN-1272: A watched fixed-point value shows its stored steps
+- Status: open
+- Source: concurrency build, 2026-11-29
+- Rules: LN-108, LN-1265
+
+A script's `watch` writes a value as the VM shows it (`value::display`):
+a fixed-point value shows its stored whole number of steps, not its
+decimal, and a record its fields with the same rule. Expected: a
+watched value shown as a hole shows it, with its delta.
+
+#### LN-1273: Module-level variables are refused only in a program with tasks
+- Status: open (bfaa10a)
+- Source: concurrency build, 2026-11-29; proposal 8 (R53)
+- Rules: R53; LN-545
+
+The proposal makes a package-level variable an error in a program with
+tasks (L0864, built). LN-545 removes package-level variables from the
+language, which isn't built; when it is, L0864 becomes part of that
+rule.
