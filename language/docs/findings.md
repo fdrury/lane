@@ -120,7 +120,7 @@ it; unit-first naming with an optional type word; or the collection kind
 in the declaration word.
 
 #### LN-003: One case rule
-- Status: decided (owner, 2026-11-25): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case; types keep a capital first letter
+- Status: fixed (e8dd73b), as decided (owner, 2026-11-25; K2, 2026-11-27): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case (a capitalized record value is L0902); types keep a capital first letter, named text types included (L0906)
 - Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
 - Rules: R28, R31, R79, R93
 
@@ -4244,7 +4244,7 @@ not yet built. Remains: the card's :109, `lane help` ("NUMBERS HAVE
 NAMES"), and the programs' bare `1`.
 
 #### LN-1008: The case rules contradict each other across R31, R79, R93, LN-003, the card and the compiler
-- Status: open
+- Status: fixed (e8dd73b): R31, R79, R93, R95, 4.2, section 8, the grammar, the card and the compiler give LN-003's rule; record values are lower everywhere, and named text types are Capitalized_Words (L0906 warns, L0819 no longer refuses capitals); R31 and the grammar cite L0906; the decision sheet notes that K2 superseded its answer
 - Source: consistency audit, 2026-11-29
 - Rules: R31, R79, R80, R93; LN-003, K2; L0819, L0901, L0902, L0906
 
