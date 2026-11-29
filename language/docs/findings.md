@@ -3662,7 +3662,7 @@ which breaks the one-letter rule. Recommended: (a): one place to change
 when moving to another core, and the name stays readable.
 
 #### LN-621: Float literals have no exponent
-- Status: decided 2026-11-28, option (a): an exponent after the fraction, its sign always written (`1.0e+300f`); to build
+- Status: fixed (939d0e7), decided 2026-11-28, option (a): `6.022e+23f` and `1.0e-300f` name the binary64 value nearest their exact decimal, one rounding; a missing sign (`1.0e300f`) is L0106, whose help shows both signs; an exponent on anything but a float is L0106; the decimal part groups as R105 says
 - Source: float profile build (track B), 2026-11-27; related R60, R105
 - Rules: R60, R105
 
