@@ -4303,7 +4303,7 @@ to LN-511 and no longer mention protected objects or `within`; the
 proposal's status line says decided, not built.
 
 #### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
-- Status: open
+- Status: open: K10 is registered and built (LN-1140, bb3074e); K5, K6 and K11 remain
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R45, R80, R93, R122; K5, K6, K10, K11; LN-301, LN-527
 
@@ -4316,7 +4316,7 @@ None has a findings entry or a build, and the docs give the old forms:
   on `encoding`. LN-301 is "fixed" with the old order.
 - **K6**: retire `out`. It is still in `KEYWORDS` (lexer.rs:181) and in
   grammar.md:154-157 (`reserved_word`).
-- **K10**: the entry point is `main`, with the bakery key `main:`. R45
+- **K10** (fixed, LN-1140): the entry point is `main`, with the bakery key `main:`. R45
   (:148), reference-card.md:23, 88 and 592, the bakery (`start:`,
   LN-527, built a few hours before K10) and `lane help` say `start`.
 - **K11**: words are reserved only in their own kind of file. R93 (:196)
@@ -4808,6 +4808,25 @@ does, which a stored value can't, since its width must be known where
 it is stored. Ada gives each type its own precision, so a dimensionless
 `type Gain is digits 6` is ordinary; C and Rust have no units.
 Recommended: (a): one place, as LN-620 intends.
+
+#### LN-1140: The entry point is the main procedure, `main:` in the bakery (K10)
+- Status: fixed (bb3074e): a program block's key is `main:` (`start:` is L0883 with the new key in its help); the command line's flag is `--main` (`--start` exits 64 and names it); messages, `lane help`, `lane explain`, R45 and the docs say "main procedure"; every bakery, script and program comment is migrated
+- Source: keyword review K10 (owner, 2026-11-27); consistency audit (LN-1010)
+- Rules: R45, R27; LN-527, LN-007
+
+`start` had two meanings: it opens a context, and it named a program's
+entry point (the "start procedure", the bakery key `start:`). K10 keeps
+`start` and `end` for contexts and calls the entry point the main
+procedure, with the bakery key `main:` (`main: run__flight_log`), as C,
+Rust and Ada call theirs `main`. Unlike C, no procedure is the main one
+by its name: the bakery or the command line names it, so a project of
+many programs (coreutils) keeps one main procedure per file, each named
+after its program.
+
+K10 doesn't say what the command line's `--start` becomes. It is built
+as `--main`, so that the flag and the bakery key are one word, and the
+old flag is refused rather than kept as a second spelling (R27). The
+owner may prefer another flag.
 
 ## Compiler and checker
 
