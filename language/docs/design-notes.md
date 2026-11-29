@@ -238,7 +238,7 @@ points at its entry in the register.
 | Text is its own type with a capacity and a stored length, compared by its used characters; character arrays are plain arrays | LN-195, LN-230 to LN-233 |
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
-| Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |
+| Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` (written today, it is one L0106 that says so and what to write instead; whether it lets other numbers into an expression is LN-1144) | LN-317, LN-731 |
 | Tasks are steps, with shared values, channels, and a health step (built on the VM, 11.1), timed by `lane timing` (12.3); still to build: budgets enforced by the kernel, coupling coverage, the kernel and native code, time tables, and multicore | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
 

@@ -926,8 +926,45 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             if suffix_f {
                 c.bump();
             }
+            // A named literal, `1__count_i` (LN-317): decided, not built
+            // (LN-1144). One L0106 that says so, and the number alone as
+            // the token, so nothing else is reported (LN-731).
+            let number_end = c.pos;
+            let named = !is_float
+                && c.peek() == Some(b'_')
+                && c.peek2() == Some(b'_')
+                && byte_at(c.pos + 2).is_some_and(|b| b.is_ascii_alphabetic());
+            if named {
+                while c
+                    .peek()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    c.bump();
+                }
+                let t = make(&c, Tok::Int("0".into()));
+                let number = &source[start..number_end];
+                let name = &source[number_end..c.pos];
+                diags.push(
+                    Diagnostic::error(
+                        "L0106",
+                        t.span,
+                        format!(
+                            "`{number}{name}` is a named literal, decided but not built yet (LN-317, LN-1144)"
+                        ),
+                    )
+                    .with_help(if matches!(number, "0" | "1") {
+                        format!("write the number alone today: `x{name} + {number}` (R108)")
+                    } else {
+                        let upper = name.trim_start_matches('_').to_ascii_uppercase();
+                        format!(
+                            "name the number today, as every number but `0` and `1` in an expression is (R108): `constant STEP__{upper} := {number};`, then `x{name} + STEP__{upper}`"
+                        )
+                    }),
+                );
+            }
             // Letters or underscores glued to a number are an error (no suffixes).
             if !is_float
+                && !named
                 && c.peek()
                     .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
             {
@@ -944,7 +981,11 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     "numbers cannot have suffixes; names must start with a letter",
                 ));
             }
-            let written = &source[start..c.pos - usize::from(suffix_f)];
+            let written = if named {
+                &source[start..number_end]
+            } else {
+                &source[start..c.pos - usize::from(suffix_f)]
+            };
             // R105: five or more digits are grouped by threes from the
             // right (and a fraction's from the point); four or fewer have
             // no `_`.

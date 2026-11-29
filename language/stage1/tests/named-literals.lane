@@ -1,0 +1,6 @@
+// Named literals for the stage 1 differential test (difftest.sh,
+// LN-731): `1__count_i` is decided but not built (LN-317, LN-1144), so
+// stage 0 lists its number alone, after one L0106. This file is not a
+// valid program.
+x__count_i := y__count_i + 1__count_i;
+1.5__volts_q 1__0 10_000__metres_i 12_34__count_i 1__ 1___x 1__x1 0x1__count_i 1.0e+5__x 1__count_if

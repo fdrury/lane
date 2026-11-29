@@ -295,3 +295,41 @@ fn a_size_known_only_when_running_is_l0852() {
         );
     }
 }
+
+/// LN-731: a named literal (LN-317), decided and not built (LN-1144), is
+/// one L0106 that says so and what to write today: not also a suffix, a
+/// grouping, or a number that needs a name.
+#[test]
+fn a_named_literal_is_one_l0106() {
+    let decls = "    variable x__count_i range -100 .. 100 := 0;\n";
+    for (line, help) in [
+        (
+            "    x__count_i := x__count_i + 1__count_i;\n",
+            "write the number alone today: `x__count_i + 1` (R108)",
+        ),
+        (
+            "    x__count_i := x__count_i + 5__count_i;\n",
+            "`constant STEP__COUNT_I := 5;`, then `x__count_i + STEP__COUNT_I`",
+        ),
+    ] {
+        let src = crate::tests::main_with(&format!("{decls}{line}"));
+        let d = diags(&src);
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0106"],
+            "{line}: {d:#?}"
+        );
+        assert!(
+            d[0].message
+                .contains("decided but not built yet (LN-317, LN-1144)"),
+            "{d:#?}"
+        );
+        assert!(
+            d[0].help.as_deref().is_some_and(|h| h.contains(help)),
+            "{d:#?}"
+        );
+    }
+    // `1__0` is the number 10 grouped wrongly, not a named literal.
+    let src = crate::tests::main_with(&format!("{decls}    x__count_i := 1__0;\n"));
+    assert_eq!(codes(&src), vec!["L0106", "L0107", "L0851"]);
+}

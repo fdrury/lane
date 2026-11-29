@@ -270,7 +270,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       after its fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; \
       `1.0e300f` is this error, so a lost `-` shows, and only a float has one (`1.0e+3` \
       is this error). C, Rust and Fortran write `6.022e23` with the sign optional; Ada \
-      writes `6.022E+23` and allows `E23` too.",
+      writes `6.022E+23` and allows `E23` too. A named literal, `1__count_i` (LN-317), \
+      is decided but not built (LN-1144), so it is this error too: write `1` alone \
+      where `0` or `1` may stand, and name any other number with a constant (R108).",
     ),
     (
         "L0107",

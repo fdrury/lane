@@ -105,6 +105,31 @@ procedure write_value_byte(code__count_i range 0 .. 255) {
     return;
 }
 
+// Whether a byte is a letter.
+function letter__flag(byte__byte) {
+    constant CODE__COUNT_I := to_count(byte__byte);
+    return ((CODE__COUNT_I >= character_code("a")) and (CODE__COUNT_I <= character_code("z")))
+            or ((CODE__COUNT_I >= character_code("A")) and (CODE__COUNT_I <= character_code("Z")));
+}
+
+// How much of a number token is its number: up to a named literal's
+// name, `__` and a letter (`1__count_i` is 1, after L0106, LN-731), as
+// stage 0 lists it; otherwise all `length__count_i` bytes. The first `__`
+// decides, since a number's own `_` is always between digits.
+function number_length__count_i(source__byte[], start__count_i range 0 .. SOURCE_LIMIT__COUNT_I,
+        length__count_i range 1 .. SOURCE_LIMIT__COUNT_I) range 1 .. SOURCE_LIMIT__COUNT_I {
+    start context_bytes for byte__byte in source__byte[first + start__count_i .. first + start__count_i + (length__count_i - 1)] {
+        constant AT__COUNT_I := context_bytes.restarts();
+        constant NEXT__COUNT_I := AT__COUNT_I + 1;
+        restart context_bytes if (byte__byte != to_byte("_")) or (NEXT__COUNT_I >= length__count_i);
+        restart context_bytes if source__byte[first + start__count_i + NEXT__COUNT_I] != to_byte("_");
+        return length__count_i if (NEXT__COUNT_I + 1) >= length__count_i;
+        return AT__COUNT_I if letter__flag(source__byte[first + start__count_i + NEXT__COUNT_I + 1]);
+        return length__count_i;
+    } end context_bytes
+    return length__count_i;
+}
+
 // A number's digits, without `_`, and without a float's `f`. A float's
 // exponent shows its sign, `+` where none is written (`1.0e300f` is
 // 1.0e+300, after L0106), as stage 0 lists it (LN-621, LN-1163).
@@ -114,6 +139,9 @@ procedure write_digits(source__byte[], token__token) {
     variable after_e__flag := false;
     start context_float if token__token.kind__token_kind == FLOAT__TOKEN_KIND {
         length__count_i := length__count_i - 1;
+        leave context_float;
+    } else {
+        length__count_i := number_length__count_i(source__byte, START__COUNT_I, length__count_i);
         leave context_float;
     } end context_float
     start context_digits for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (length__count_i - 1)] {

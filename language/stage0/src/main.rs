@@ -442,6 +442,15 @@ pub fn check_parsed_in(
         .map(|d| d.span)
         .collect();
     diags.retain(|d| d.code != "L0834" || !narrowed.iter().any(|n| inside(*n, &d.span)));
+    // LN-731: a named literal (`5__count_i`) is reported once, by the
+    // lexer's L0106, which says what to write today; its number isn't
+    // reported again as one that needs a name.
+    let named: Vec<span::Span> = diags
+        .iter()
+        .filter(|d| d.code == "L0106" && d.message.contains("is a named literal"))
+        .map(|d| d.span)
+        .collect();
+    diags.retain(|d| d.code != "L0851" || !named.contains(&d.span));
     diags.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
     // A place read and written by one statement (`x[i] += 2;`) is checked
     // twice; report each problem once.
