@@ -7459,6 +7459,13 @@ pub fn lower_choice_arrays(program: &mut Program) {
         return;
     }
     let lower = Lower { members };
+    // An imported constant indexed by a choice (LN-1101): the importer's
+    // checker read its choice, and everything after reads its size.
+    for imp in &mut program.imported {
+        if let Item::Decl(d) = &mut imp.item {
+            d.dims.iter_mut().for_each(|e| lower.dim(e));
+        }
+    }
     for item in &mut program.items {
         match item {
             Item::Decl(d) => lower.decl(d),

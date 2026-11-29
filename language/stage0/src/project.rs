@@ -1275,7 +1275,11 @@ impl Loader {
             .collect();
         // Importers read the signatures' ranges as numbers, so they need
         // none of the module's constants to know them (R22).
-        let public = crate::ranges::fold_signatures(&program, public);
+        let mut public = crate::ranges::fold_signatures(&program, public);
+        // A constant indexed by a choice keeps the choice as its dimension,
+        // as the spec writes it, so an importer indexes it by the choice
+        // too; checking replaced it with the number of members (LN-1101).
+        restore_choice_dims(&mut public, &spec, &program.items);
         let mut declared = HashMap::new();
         for item in &program.items {
             let Some((name, file)) = declaration_of(item) else {
@@ -1665,7 +1669,15 @@ fn depends_on(item: &Item) -> Vec<String> {
                 words.extend(type_words(&p.name.norm));
             }
         }
-        Item::Decl(d) => words.extend(type_words(&d.name.norm)),
+        Item::Decl(d) => {
+            words.extend(type_words(&d.name.norm));
+            // `[Heading]`: the choice that indexes it (R102, LN-1101).
+            for dim in &d.dims {
+                if let ExprKind::Name(n) = &dim.kind {
+                    words.push(n.norm.clone());
+                }
+            }
+        }
         Item::Record(r) => {
             for f in &r.fields {
                 words.extend(type_words(&f.name.norm));
@@ -1691,6 +1703,31 @@ fn depends_on(item: &Item) -> Vec<String> {
         _ => {}
     }
     words
+}
+
+/// Each public constant's dimensions that `spec` writes as a choice
+/// (`[Heading]`, R102) and checking replaced with its member count, as
+/// the spec writes them (LN-1101).
+fn restore_choice_dims(public: &mut [Item], spec: &[Item], items: &[Item]) {
+    let is_choice = |norm: &str| {
+        items
+            .iter()
+            .any(|i| matches!(i, Item::Choice(c) if c.name.norm == norm))
+    };
+    for item in public {
+        let Item::Decl(d) = item else { continue };
+        let Some(written) = spec.iter().find_map(|i| match i {
+            Item::Decl(s) if s.name.norm == d.name.norm && s.dims.len() == d.dims.len() => Some(s),
+            _ => None,
+        }) else {
+            continue;
+        };
+        for (dim, w) in d.dims.iter_mut().zip(&written.dims) {
+            if matches!(&w.kind, ExprKind::Name(n) if is_choice(&n.norm)) {
+                *dim = w.clone();
+            }
+        }
+    }
 }
 
 /// How a file of `package` (the root project's for `None`) imports from

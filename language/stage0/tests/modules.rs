@@ -557,3 +557,86 @@ procedure main(void) {
         "{err}"
     );
 }
+
+/// A constant indexed by a choice keeps its choice index across the
+/// boundary (LN-1101): the importer indexes it by a member or a value of
+/// the choice, on the VM and natively, and must import the choice.
+#[test]
+fn a_choice_indexed_constant_crosses_a_boundary() {
+    let spec = "choice Heading {
+    NORTH__HEADING,
+    EAST__HEADING,
+    SOUTH__HEADING,
+    WEST__HEADING,
+}
+
+constant STEP_X__COUNT_I[Heading] := {
+    NORTH__HEADING := 0,
+    EAST__HEADING := 1,
+    SOUTH__HEADING := 0,
+    WEST__HEADING := -1,
+};
+
+function turned_right__heading(facing__heading);
+";
+    let body = "constant RIGHT_OF__HEADING[Heading] := {
+    NORTH__HEADING := EAST__HEADING,
+    EAST__HEADING := SOUTH__HEADING,
+    SOUTH__HEADING := WEST__HEADING,
+    WEST__HEADING := NORTH__HEADING,
+};
+
+function turned_right__heading(facing__heading) {
+    return RIGHT_OF__HEADING[facing__heading];
+}
+";
+    let main = "use local common.turns { Heading, STEP_X__COUNT_I, turned_right__heading };
+
+procedure main(void) {
+    write_output(STEP_X__COUNT_I[WEST__HEADING]);
+    write_output(\" \");
+    write_output(STEP_X__COUNT_I[turned_right__heading(NORTH__HEADING)]);
+    write_output(\"\\n\");
+    return;
+}
+";
+    let files = |name, main: &str| {
+        Project::new(
+            name,
+            &[
+                BAKERY,
+                ("common/turns.liner", spec),
+                ("common/turns.lane", body),
+                ("app/main.lane", main),
+            ],
+        )
+    };
+    let p = files("choice_table", main);
+    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    assert_eq!(vm.0, "-1 1\n", "{}", vm.1);
+    let built = p.lane(
+        "app",
+        &["build", "main.lane", "--start", "main", "-o", "main.exe"],
+    );
+    assert_eq!(built.2, 0, "{}", built.1);
+    let native = Command::new(p.0.join("app").join("main.exe"))
+        .output()
+        .expect("run the build");
+    assert_eq!(String::from_utf8(native.stdout).unwrap(), "-1 1\n");
+    // A position is no index for it, in the importer as in the module.
+    let p = files(
+        "choice_table_position",
+        &main.replace("[WEST__HEADING]", "[first]"),
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0828]"), "{err}");
+    // The importer must see the choice.
+    let p = files(
+        "choice_table_unseen",
+        &main
+            .replace("{ Heading, ", "{ ")
+            .replace("STEP_X__COUNT_I[WEST__HEADING]", "STEP_X__COUNT_I.length"),
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0849]") && err.contains("heading"), "{err}");
+}
