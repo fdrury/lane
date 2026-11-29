@@ -253,8 +253,8 @@ enum Implied {
 }
 
 /// What a plain unit (not a record, choice, or nullable) says.
-fn plain_unit(unit: &str, name: &Name, widths: &crate::floats::Widths) -> CR<Option<Implied>> {
-    Ok(Some(match unit {
+fn plain_unit(unit: &str, widths: &crate::floats::Widths) -> Option<Implied> {
+    Some(match unit {
         "flag" => Implied::Sc(Sc::Bool),
         "character" => Implied::Sc(Sc::Char),
         "text" => Implied::Text,
@@ -270,17 +270,11 @@ fn plain_unit(unit: &str, name: &Name, widths: &crate::floats::Widths) -> CR<Opt
             Some(crate::floats::Width::B32) => Implied::Sc(Sc::Float32),
             _ => Implied::Sc(Sc::Float),
         },
-        u if u.ends_with("_r") => {
-            return Err(unsupported(
-                name.span,
-                format!(
-                    "`{}`: fractions (`_r`) are not supported by the native back end yet",
-                    name.text
-                ),
-            ))
-        }
-        _ => return Ok(None),
-    }))
+        // Bounded fractions are not built yet (LN-066): every engine holds
+        // an `_r` value as a whole number, as the VM does (LN-382).
+        u if u.ends_with("_r") => Implied::Sc(Sc::Int),
+        _ => return None,
+    })
 }
 
 /// A field of a record, laid out.
@@ -1213,7 +1207,7 @@ impl<'p> Cg<'p> {
                     let n = self.text_types[&base];
                     self.text_agg(n)
                 }
-                None => match plain_unit(&base, name, &self.widths)? {
+                None => match plain_unit(&base, &self.widths) {
                     Some(Implied::Sc(
                         s @ (Sc::Int | Sc::Float | Sc::Float32 | Sc::Char | Sc::Bool | Sc::Bits(_)),
                     )) => s,
@@ -1231,7 +1225,7 @@ impl<'p> Cg<'p> {
             };
             return Ok(Some(Implied::Sc(self.nullable(b))));
         }
-        plain_unit(unit, name, &self.widths)
+        Ok(plain_unit(unit, &self.widths))
     }
 
     /// The machine type of a single value of static type `t`: `None` for

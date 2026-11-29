@@ -166,9 +166,13 @@ names size their literals as the VM does. A name whose unit is a record,
 a choice, or nullable has that type, whatever its initializer.
 Parameters have no initializer, so their type comes from the name alone
 (no type means whole number). A function's result type is that of its
-`return` values, which must all agree, or the record or nullable type
-its name gives. `_q` and `_r` names are rejected (L0701), and so
-is nullable plain text (`__text_n`); a nullable bit pattern
+`return` values, which must all agree (one-dimensional arrays may
+differ in length: the caller keeps room for the longest, and the
+function gives the length, LN-452), or the record or nullable type
+its name gives. A fixed-point (`_q`) value is its stored whole number
+(LN-108), and a fraction (`_r`) is held as a whole number, as the VM
+holds it until bounded fractions are built (LN-066). Nullable plain
+text (`__text_n`) is rejected (L0701); a nullable bit pattern
 (`__bits8_n`) is a bit pattern and a presence byte, and a nullable
 named text type (`__wire_name_n`) has a size, so both are compiled. Every value is in
 a numbered slot of the IR, which carries the slot's declared name (for

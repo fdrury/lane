@@ -1046,9 +1046,37 @@ procedure main(void) {
     assert_eq!(error_at(&o), ("L1011".to_string(), 11), "{}", o.stderr);
 }
 
+/// Fractions (`_r`) are held as whole numbers on every engine until
+/// bounded fractions are built (LN-066, LN-382).
+#[test]
+fn fractions_match_the_vm() {
+    let src = "constant TWO__COUNT_I := 2;
+constant THREE__COUNT_R := 3;
+
+function half__count_r(x__count_r) {
+    return (x__count_r / TWO__COUNT_I).round_toward_zero();
+}
+
+procedure main(void) {
+    variable speed__count_r := THREE__COUNT_R;
+    variable xs__count_r[2] := { all THREE__COUNT_R };
+    speed__count_r := (speed__count_r / TWO__COUNT_I).round_toward_zero();
+    write_output(speed__count_r);
+    write_output(\" \");
+    speed__count_r := (speed__count_r * THREE__COUNT_R) + xs__count_r[last];
+    write_output(speed__count_r);
+    write_output(\" \");
+    write_output(half__count_r(THREE__COUNT_R));
+    write_output(\"\\n\");
+    return;
+}
+";
+    ok("fractions", src, "main", &[], "1 6 1\n");
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
-    let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable t__text_n[5] := null;\n    t__text_n := \"ab\";\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     let e = build("procedure main(void) {\n    return;\n}\n", "solve").unwrap_err();

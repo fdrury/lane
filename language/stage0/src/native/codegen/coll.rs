@@ -535,7 +535,7 @@ impl<'p> Cg<'p> {
         if let Some(sc) = self.named_type(unit, name.span)? {
             return Ok(sc);
         }
-        match plain_unit(unit, name, &self.widths)? {
+        match plain_unit(unit, &self.widths) {
             Some(Implied::Sc(s)) => Ok(s),
             _ => Err(unsupported(
                 name.span,
