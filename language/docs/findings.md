@@ -8,8 +8,7 @@ numbering, and shows the register ID beside each finding.
 - **The owner's decision sheet** is [decision-sheet.md](decision-sheet.md):
   every `decision needed` item grouped, with a recommendation each, the
   build list for what is decided, and the decisions to make first. Its
-  Part 1 replaces the "Decisions needed, by impact" list below, which is
-  out of date.
+  Part 1 is the list of what must be decided.
 - **IDs** are `LN-001`, `LN-002`, and so on, in one series. An ID is never
   reused or renumbered. Entries are grouped by area, but a new finding
   takes the next free number, whatever its area.
@@ -50,97 +49,40 @@ numbering, and shows the register ID beside each finding.
 
 ## Summary
 
-Counts by area and status (the per-area rows are as of the register's creation; the total row is current, with the two reopened entries counted as open):
+Counts by area and status, as of this edit (an area is a section of this file, so an entry
+sits in the section where it was registered, whatever its ID):
 
-| Area | IDs | open | decision needed | decided | fixed | wontfix | Total |
-|------|-----|-----:|----------------:|--------:|------:|--------:|------:|
-| Language design | 001-078 | 16 | 39 | 4 | 16 | 3 | 78 |
-| Compiler and checker | 079-105 | 18 | 0 | 0 | 9 | 0 | 27 |
-| Engines and native | 106-124 | 13 | 0 | 1 | 5 | 0 | 19 |
-| Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 15 |
-| Tooling | 140-142 | 1 | 0 | 2 | 0 | 0 | 3 |
-| Certification | 143-162 | 9 | 8 | 2 | 1 | 0 | 20 |
-| coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
-| Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
-| Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
-| Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
-| Bounded recursion | 770-777 | 5 | 2 | 0 | 1 | 0 | 8 |
-| Prover phase 2 | 800-809 | 10 | 0 | 0 | 0 | 0 | 10 |
-| Prover phase 3 | 860-867 | 8 | 0 | 0 | 0 | 0 | 8 |
-| Native optimisation | 830-834 | 2 | 1 | 0 | 2 | 0 | 5 |
-| AoC starter kit | 1100-1108 | 5 | 4 | 0 | 0 | 0 | 9 |
-| **Total** | | **220** | **65** | **88** | **166** | **7** | **546** |
+| Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
+|------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
+| Language design | 001-994 | 97 | 15 | 97 | 149 | 7 | 1 | 1 | 367 |
+| Consistency audit, 2026-11-29 | 987-1028 | 19 | 5 | 0 | 6 | 0 | 0 | 0 | 30 |
+| Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
+| Engines and native | 106-988 | 18 | 0 | 1 | 9 | 0 | 0 | 0 | 28 |
+| Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
+| Tooling | 140-672 | 7 | 1 | 2 | 6 | 0 | 0 | 0 | 16 |
+| Certification | 143-162 | 7 | 0 | 8 | 5 | 0 | 0 | 0 | 20 |
+| coreutils | 163-460 | 32 | 0 | 7 | 6 | 0 | 0 | 0 | 45 |
+| Random programs | 430-653 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 6 |
+| Showcase pack 1 | 700-709 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| Showcase comparison | 750-752 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| Native optimisation | 830-835 | 3 | 0 | 0 | 2 | 1 | 0 | 0 | 6 |
+| Reference card | 730-895 | 4 | 0 | 1 | 6 | 0 | 0 | 0 | 11 |
+| Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 0 | 0 | 12 |
+| Publication | 753-757 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 5 |
+| Bounded recursion | 770-990 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 10 |
+| Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
+| Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
+| Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
+| Stage 1 | 1120-1164 | 11 | 3 | 0 | 3 | 0 | 0 | 0 | 17 |
+| **Total** | | **264** | **30** | **120** | **242** | **8** | **1** | **1** | **666** |
 
-No entry is a duplicate yet: every repeated point was merged when the
-register was made.
+Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
+re-run whenever entries change status in bulk; if the table and the entries
+disagree, the entries are right.
 
-### Decisions needed, by impact
-
-Highest impact first: what blocks certified builds or the core of the
-language, then what blocks programs being written today, then syntax
-and naming.
-
-1. LN-145: may a certified build keep run-time checks, or must every check be proved away (D3)?
-2. LN-002: is a value's type its name, or declared and checked against the name?
-3. LN-019: make "the prover never changes the generated code" a rule.
-4. LN-015: an effect class for reads of the outside world, and effect functions for procedures.
-5. LN-001: how error tracking proves feedback loops (integrators, filters).
-6. LN-025: the floating-point rules (NaN, infinity, rounding, contraction).
-7. LN-013: let guards stand among the declarations (R97), the top AoC pain point.
-8. LN-017: escape hatches for proof: checked narrowing, predicates, justified assumptions.
-9. LN-018: how outside values are validated where they enter, and count as proved.
-10. LN-032: `add` on a full collection: an outcome, or a capacity proof.
-11. LN-012: a variant on restarting contexts, and a bound on `.restarts()` in never-ending ones.
-12. LN-026: frozen widths and atomic access for shared and persisted data.
-13. LN-072: the concurrency and timing architecture (tasks, channels, protected objects).
-14. LN-170: UTF-8 and multibyte text.
-15. LN-167: reading files and standard input, and file numbers (provisional).
-16. LN-168: writing, creating and appending to files (provisional).
-17. LN-163: program arguments as built-ins (provisional).
-18. LN-166: writing to standard output and standard error (provisional).
-19. LN-169: reading the current folder (provisional).
-20. LN-144: `xor`, `==` and `!=` on flags (D2).
-21. LN-150: contracts in certified builds: proof only, or also checked (D8).
-22. LN-151: the qualified tools as a separate executable (D9).
-23. LN-147: Level A coverage of shared `on` branches, `compare` and choice tables (D5).
-24. LN-146: the source for traceability once modules are merged (D4).
-25. LN-148: how a flag computed with operators is counted (D6).
-26. LN-149: restart counters only where `.restarts()` is read (D7).
-27. LN-024: a `calibration` storage class.
-28. LN-016: frame contracts (`global`, `depends`).
-29. LN-070: domain types, quantity kinds and declared operations in recipes.
-30. LN-058: locals shaped like an argument, and the size of an array result.
-31. LN-004: case-insensitive clashes: may a parameter shadow a module constant?
-32. LN-005: one placement for the nullable marker, and one meaning for `null`.
-33. LN-014: definite assignment instead of placeholder values.
-34. LN-033: sorted collections: exact keys only, a heap, stated timing.
-35. LN-034: a required maximum for array parameters of any length.
-36. LN-008: `compare`'s syntax, and whether it folds into `on`.
-37. LN-028: wrapping arithmetic for angles and timers.
-38. LN-071: hardware addresses without pointers (DMA).
-39. LN-184: larger or growable buffers under static memory.
-40. LN-181: sorting input larger than static memory.
-41. LN-003: one case rule.
-42. LN-006: `.` with fewer roles; `.length` and `.size()` with names.
-43. LN-007: keywords with more than one meaning.
-44. LN-010: views: `for all`, aliasing, timing, strides.
-45. LN-011: an `index` unit, and no `-1` sentinels.
-46. LN-066: bounded fractions (`_r`).
-47. LN-065: the syntax for bounded recursion.
-48. LN-069: the units of intermediate results.
-49. LN-073: conflicts between libraries' recipes.
-50. LN-068: syntax for array operations, variants and test doubles.
-51. LN-074: named dimensions (R56).
-52. LN-009: the dispatch-header form, or retire it.
-53. LN-039: no parentheses around comparisons inside `and` and `or`.
-54. LN-067: renderings for units with SI prefixes.
-55. LN-075: complexity limits (R41).
-56. LN-301: the encoding syntax for a choice's outside values (provisional).
-57. LN-300: an order on choices for `minimum` and `maximum`.
-58. LN-207: bit packing for interface records (proposal; LN-273 to LN-279).
-59. LN-390: a unit conversion as one expression (`381/1250 * metres`), or a literal factor.
-60. LN-394: one rule for a trailing comma in parameters and arguments.
+The owner's list of what must be decided, grouped, with a recommendation
+each, is [decision-sheet.md](decision-sheet.md); it replaces the earlier
+"Decisions needed, by impact" list.
 
 ### Not in the register
 
@@ -4182,6 +4124,12 @@ spec states the old design as the rule:
   `::` replaces `.` in `use local common.parsing`, which the bakery
   already writes as `tools::compare_routes` (L0889).
 
+Documentation pass (e3ae886, d837166, f9a9625). Done: design-notes.md 3.1 lists
+the decision, and the statuses of R21, R58, R75, R99, R26 and R43 say it is
+decided and not yet built; section 15 no longer lists it as open. Remains:
+the old text of R-rule bodies, 10.3, the card at :161, grammar.md
+`ModulePath`, and `lane help`.
+
 #### LN-1002: Ranges and views are written with `to` and `for` after LN-010 chose `a .. b`
 - Status: open
 - Source: consistency audit, 2026-11-29
@@ -4197,6 +4145,11 @@ L0201. The docs give `to` and `for` as the rule:
 - `lane help` "RANGES OF WHOLE NUMBERS" (help.rs).
 - The lexer's comment on `to` (lexer.rs:220-221) calls it "the word
   ranges no longer need".
+
+Documentation pass (e3ae886). Done: 3.1 and the statuses of R22, R23 and R84
+say ranges written `a .. b` are decided and not yet built. Remains: the
+range forms in grammar.md, the card's code, `lane help`, and the lexer's
+comment on `to` (stage 0 source, left for the compiler work).
 
 #### LN-1003: Fills are written `{ all v }` after LN-482 chose `{ all := v }`
 - Status: open
@@ -4214,6 +4167,11 @@ rejects that form (L0201), and the docs give the old one:
 
 LN-204 is still "fixed" with `{ all 0 }` and doesn't point at LN-482.
 
+Documentation pass (e3ae886). Done: 3.1 and the statuses of R42, R56 and R113 say
+`{ all := v }` is decided and not yet built. Remains: grammar.md
+`ListBody`, the card, design-notes.md's examples of `{ all v }`,
+`lane help`, and LN-204's pointer to LN-482.
+
 #### LN-1004: The grammar and the card give `not` a binding order that LN-007 removed
 - Status: open
 - Source: consistency audit, 2026-11-29
@@ -4224,6 +4182,11 @@ whenever `not` is combined with `and` or `or`". The compiler still
 accepts `not p and q`. The docs describe a tight-binding `not`:
 grammar.md:625-627 (`Unary`) and reference-card.md:214 ("`not x` and
 `-x` apply to the one operand after them").
+
+Documentation pass (e3ae886, d837166). Done: 3.1, R14's status and the card say
+the decision is parentheses whenever `not` meets `and` or `or`, not yet
+built. Remains: grammar.md `Unary`, and the compiler still accepts `not p
+and q`.
 
 #### LN-1005: Returns inside nested contexts are shown as normal after LN-483
 - Status: open
@@ -4237,6 +4200,10 @@ built, and nothing in the spec mentions it:
 - reference-card.md:186-195: `clamped__metres_f` returns from inside
   the arms of an `on compare`.
 - reference-card.md:332: "or `return`".
+
+Documentation pass (e3ae886). Done: 3.1 and the statuses of R7, R9 and R47 say
+one return point is decided and not yet built. Remains: the card's
+example at :186-195 and its "or `return`" at :332.
 
 #### LN-1006: Package-level variables are presented as part of the language after LN-545 removed them
 - Status: open
@@ -4254,6 +4221,12 @@ they are "being removed" (diag.rs:1486, flow.rs:849). The docs teach them as cur
   any procedure may assign it".
 - `lane explain L0607`: "including global names".
 
+Documentation pass (a3c597e, e3ae886). Done: 3.1, R22's status and 7.3 say
+package-level variables are removed by decision and not yet built, and
+R53 no longer points at them. Remains: 4.7 (:636-637), grammar.md
+`ModuleVariable`, the card's :126-127 and :156-158, and `lane explain
+L0607` (stage 0 source).
+
 #### LN-1007: The rule for literals in expressions is stated as it was before LN-317
 - Status: open
 - Source: consistency audit, 2026-11-29
@@ -4264,6 +4237,11 @@ expression carries its name, e.g. `1__count_i`". R108
 (design-notes.md:211), reference-card.md:109 and `lane help` ("NUMBERS
 HAVE NAMES") still allow bare `1`, `-1` and `1.0f`. design-notes.md:2042-2044
 calls LN-317 open. `proposals/array-operations.md`:38-39 follows LN-317.
+
+Documentation pass (e3ae886, f9a9625). Done: 3.1, R108's status and 5.x's
+sentence on `1` say every literal but `0` carrying its name is decided and
+not yet built. Remains: the card's :109, `lane help` ("NUMBERS HAVE
+NAMES"), and the programs' bare `1`.
 
 #### LN-1008: The case rules contradict each other across R31, R79, R93, LN-003, the card and the compiler
 - Status: open
@@ -4304,7 +4282,7 @@ only for compile-time constants. LN-003's status and K2 say every
 constant is UPPER. K2 (2026-11-27) is the latest.
 
 #### LN-1009: The concurrency text predates the decisions LN-500 to LN-511
-- Status: open
+- Status: fixed (f9a9625, a3c597e, e3ae886)
 - Source: consistency audit, 2026-11-29
 - Rules: R53; LN-500 to LN-511, LN-072
 
@@ -4318,6 +4296,11 @@ constant is UPPER. K2 (2026-11-27) is the latest.
 - 11.4 (:3336) and 12.3 (:3475) use `within`, which LN-510 refused.
 - `proposals/concurrency-and-timing.md`:3 says "Nothing here is decided
   or built".
+
+Fixed (a3c597e, e3ae886, f9a9625): R53, 7.3, 11.1 (now "Tasks, channels, and shared
+values (decided, not yet built)"), 11.4 and 12.3 give the decisions of LN-500
+to LN-511 and no longer mention protected objects or `within`; the
+proposal's status line says decided, not built.
 
 #### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
 - Status: open
@@ -4347,6 +4330,13 @@ and is out of date:
 - it says `compare` is "Not built", and `lib` "not implemented yet";
 - it shows an encoding member as `NAME is 0` and a bit field as `0 is
   bits[...]`, where both are written `:=` now (L0836).
+
+Documentation pass (e3ae886, f9a9625). Done: 3.1 lists K5, K6 and K11 as decided
+and not yet built, R93's status says so, and keyword-review.md section 1
+counts 62 words, lists `delta`, and no longer says `compare` or `lib` is
+unbuilt. Remains: the encoding word order in R23, R80, R122, grammar.md,
+the card, `lane help` and the lexer's comment; `out` in `KEYWORDS`; K10
+(`main`), which belongs to the naming work; LN-301's status.
 
 #### LN-1011: Whether `as` exists: R119 renames imports with it, LN-248 refused the word
 - Status: decision needed
@@ -4449,8 +4439,13 @@ Section 15 item 13b (:4678-4682) still lists LN-070 as open.
   (lexer.rs:275) says "the construct is not implemented in stage 0
   yet".
 
+Documentation pass (a3c597e). Done: R1, R41, R47, R70 and R77, 4.1's "Open:"
+paragraph, and 6.1 now say what is built, decided or retired. R70 says
+`_r` is decided and not built. Remains (stage 0 source): the module doc in
+names.rs:3-6, and the lexer's comment on `compare` (lexer.rs:275).
+
 #### LN-1016: Section 15 and 6.1 of the design notes list settled questions as open
-- Status: open
+- Status: fixed (a3c597e, e3ae886, f9a9625)
 - Source: consistency audit, 2026-11-29
 - Rules: R12, R59; related LN-186
 
@@ -4486,8 +4481,12 @@ has settled:
 
 LN-186 ("stale text in the design notes", open) names some of these.
 
+Fixed (a3c597e, e3ae886, f9a9625): section 15 now holds only questions whose entry is
+open or needs a decision (it keeps its item numbers, so references hold);
+6.1, 12.1 and the other places named above say what is decided.
+
 #### LN-1017: Certification section 6 lists decided questions as open decisions
-- Status: open
+- Status: fixed (8e35926, d837166)
 - Source: consistency audit, 2026-11-29
 - Rules: R106; LN-143, LN-144, LN-146 to LN-151, LN-012
 
@@ -4503,6 +4502,11 @@ certification.md:452 also describes R51 as "changes only as
 statements". R51 is retired: the shortcuts are gone, not confined to
 statements. :453 and :546 cite L0114, which is retired, as a live
 control.
+
+Fixed (8e35926, d837166): certification.md section 6 is now "Decisions the owner
+has made", D1 to D9 each with what was chosen; the references to open
+questions 15, 18 and 20 are gone; R51 is described as retired and L0114 is
+no longer cited; section 7 says which of D2 it follows.
 
 #### LN-1018: The card and the design notes say what the compiler doesn't do, on effects and on flags
 - Status: open
@@ -4529,8 +4533,15 @@ can't be `_q` (L0821). The compiler and L0821's own message refuse only
 `_r` and `_f`, as LN-033 ("exact keys only") implies: `_q` is exact,
 and a `_q` collection gets L0310, "not yet".
 
+Documentation pass (e3ae886, d837166). Done: the card and notes say reads are
+procedure-only by decision and stage 0 still accepts them in functions; `xor` on
+flags and `==` are described as decided and not yet built; set keys say `_q`
+is exact (L0310 for a `_q` collection). Remains: the compiler accepts
+`read_file`, `file_length` and `argument_count` in a function, `p__flag ==
+true`, and refuses `xor` on flags (stage 0 source).
+
 #### LN-1019: R42 says every array declaration has an initializer; R112, 4.7 and the compiler allow none
-- Status: open
+- Status: fixed (e3ae886, f9a9625)
 - Source: consistency audit, 2026-11-29
 - Rules: R42, R112
 
@@ -4538,6 +4549,9 @@ R42 (design-notes.md:145) says an array declaration gives "an explicit
 size and a complete initializer", and 10.1 (:2476) says the same. R112
 (:215) and 4.7 (:638-641) allow a local "with sizes" and no value, and
 `variable a__count_i[3] range 0 to 9;` checks clean.
+
+Fixed (e3ae886, f9a9625): R42 and 10.1 say a declaration with a value gives a
+complete initializer, and a local may have no value (R112).
 
 #### LN-1020: Design-note examples the compiler rejects: `_q` values with no delta, and others
 - Status: open
@@ -4563,6 +4577,12 @@ size and a complete initializer", and 10.1 (:2476) says the same. R112
 - editors/README.md:33: `INPUT_CAPACITY` has no unit (L0406). Line 21
   of the same file has `INPUT_CAPACITY__COUNT_I`.
 
+Documentation pass (e3ae886, f9a9625). Done: the `_q` examples in 4.7 and 10.1, the
+record in section 8 (deltas, ranges, no method statement, no bare `3`),
+keyword-review.md:35 (`type name is text[40];`) and editors/README.md:33.
+Remains: the collections of plain `text` in decision-sheet.md:518-519 and
+keyword-review.md:260, 263 and 341-343, which are quoted in options.
+
 #### LN-1021: Diagnostic codes the docs and `lane explain` describe that no check emits, and one emitted with no explanation
 - Status: open
 - Source: consistency audit, 2026-11-29
@@ -4579,6 +4599,10 @@ size and a complete initializer", and 10.1 (:2476) says the same. R112
   explanation calls a context where no arm is true an error, but R47
   says such a context is skipped.
 - **L1007** ("Input too large (run time)") is never emitted.
+
+Documentation pass (d837166). Done: the card no longer cites L0503 and the
+notes say L0502 only. Remains (stage 0 source): an `EXPLANATIONS` entry for
+L0955, and L1005 and L1007, which no check emits.
 
 #### LN-1022: Stale or wrong compiler texts: `lane help`, `lane explain`, messages and comments
 - Status: open
@@ -4637,8 +4661,14 @@ and `is point of` is L0850.
   1023-1039, 1199 and 1368 give start procedures a `__count_i` status
   (`head_status__count_i`). R122 makes a status a choice.
 
+Documentation pass (f9a9625). Done: the 2016 README says `is reading of`;
+the status lines of the text-formatting and concurrency proposals say what
+is decided; the hardware proposal says `_device` (LN-573). Remains: the
+text-formatting proposal's examples still give start procedures a
+`__count_i` status (a note at its top says R122 replaces it).
+
 #### LN-1024: The findings register's summary is out of date
-- Status: open
+- Status: fixed (see the commit that adds this line)
 - Source: consistency audit, 2026-11-29
 - Rules: none
 
@@ -4667,7 +4697,7 @@ wontfix, and 4 open.
 - LN-195 and LN-230 have the same decision text.
 
 #### LN-1025: The hardware proposal's bit encoding still writes raw codes in decimal after LN-985
-- Status: open
+- Status: fixed (f9a9625)
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R61, R80; LN-985
 
@@ -4676,6 +4706,8 @@ hex, and the design notes, the card and the grammar now follow it.
 `proposals/hardware-and-calibration.md`:436-441, `encoding
 timer_control of Timer_Mode`, still writes `ONE_SHOT__TIMER_MODE := 0,`
 to `null := 3,`, which the compiler now rejects.
+
+Fixed (f9a9625): the hardware proposal writes the raw codes in binary.
 
 #### LN-1026: "module" and "library" wording remains after LN-473 chose "package"
 - Status: open
@@ -4688,6 +4720,14 @@ and "module". The old words remain:
 - the 13.3 heading, "Modules and imports" (:3843);
 - about 56 more uses in the design notes and 7 in grammar.md;
 - `lane help`'s "MODULES" section.
+
+Documentation pass (8e35926). Done: "module" and "library" are now "package" in
+the design notes (including the 13 heading), grammar.md prose, the card,
+certification.md, self-hosting.md, keyword-review.md and the proposals
+except bakery.md. Remains: `proposals/bakery.md` section 5 (it argues for
+"module"), decision-sheet.md, the reviews and findings text, the READMEs
+under projects/ and language/stage0/src/native/, the grammar's
+`ModulePath` and `ModuleVariable` names, and `lane help`'s "MODULES".
 
 #### LN-1027: The bakery's built-in keys are names that break R70 and R96
 - Status: open
@@ -4736,6 +4776,12 @@ parentheses.
   (2015/aoc2015.recipe:29);
 - the PID recipes spell "per metre(s)" two ways, `newtons_per_metre`
   and `newtons_per_metres_per_second` (pid_controller.recipe:9-11).
+
+Documentation pass (e3ae886, f9a9625). Done: the R-table and the card say their
+bare-name sketches are placeholders; the DBC formula is parenthesized in the
+notes and the card. Remains: `lane explain L0321`'s formula (stage 0
+source), the shortened member names in prose, and the unit spellings in the
+recipes.
 
 #### LN-987: A binary32 program has no dimensionless binary32 float
 - Status: decision needed
@@ -7342,6 +7388,9 @@ stale: R65's status and OQ 11 call division rounding open (R104 decided
 it); 4.5 and 13.7 use the old rounding names (LN-095); the open
 questions from the AoC 2015 samples still list `return … if` (LN-042)
 and say the VM copies each argument (it shares them, 13.7).
+
+Documentation pass (a3c597e): the section 15 items named in LN-1016 are
+gone.
 
 #### LN-187: No normative specification or formal grammar
 - Status: open in part: the formal grammar is written and normative (`grammar.md`, LN-326); a normative specification of the meaning is not
