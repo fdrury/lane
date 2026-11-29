@@ -3928,7 +3928,7 @@ examples of the card. The showcase programs now use formats, so their
 output stays.
 
 #### LN-961: The separator a grouped number uses
-- Status: decided 2026-11-28, option (b): a `separator` key, with no locale; `_` stays the default; to build
+- Status: fixed (3fa59ed), option (b), decided 2026-11-28: `separator` is `"_"` (the default), `","`, `"'"`, or `" "`, with `grouped: true`; `"."` (the decimal point), any other character, a separator without `grouped`, and one other than `_` outside base 10 are L0884; other than `_`, the places aren't grouped, as Python, Java and C write them; no locale is read (design notes 13.2)
 - Source: named formats build (LN-660), 2026-11-28
 - Rules: R105; related LN-236
 
