@@ -1700,6 +1700,14 @@ impl<'p> Typer<'p> {
             "argument" => Type::Byte.array(vec![Dim::Dynamic]),
             "file_length" | "argument_count" | "standard_input" => Type::Whole,
             "write_output" | "write_error" | "close_file" => Type::Void,
+            // LN-502, LN-509: what a connection carries; nothing; a time.
+            "latest" | "received" => match arg_types.first() {
+                Some(Type::Connection(_, item)) if norm == "latest" => (**item).clone(),
+                Some(Type::Connection(_, item)) => Type::Nullable(item.clone()),
+                _ => Type::Unknown,
+            },
+            "publish" | "send" => Type::Void,
+            "release_time" | "clock_time" => Type::Whole,
             "to_byte" => Type::Byte,
             "compare" => match self.table.type_names.get("compare_outcome") {
                 Some(&r) => self.table.symbols[r as usize].ty.clone(),
