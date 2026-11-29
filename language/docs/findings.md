@@ -399,7 +399,7 @@ storage class, never folded, proved over its whole declared range, with
 A2L generated from recipes.
 
 #### LN-025: Floating-point rules
-- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1). Open parts: LN-620 to LN-627
+- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1); binary32 fixed by LN-620 (7f12041), exponents by LN-621 (939d0e7), inexact literals listed by LN-624 (dc3807e). Open parts: LN-622 to LN-623, LN-625 to LN-627, LN-987, LN-988
 - Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
 - Rules: R59, R60
 
@@ -3645,7 +3645,7 @@ probabilities are out of its scope. Gates run backwards would want an
 inverse form (Q#'s `Adjoint`).
 
 #### LN-620: binary32 has no spelling
-- Status: decided 2026-11-28, option (a): the float width is declared once per unit in a recipe (`unit volts float 32;`); names stay `_f`; to build
+- Status: fixed (7f12041), decided 2026-11-28, option (a): `unit volts float 32;` makes every float in volts binary32 and names stay `_f`; each operation rounds once at binary32 (Rust's `f32` on the VM, SSE single-precision instructions natively); a literal and `to_float(n)` round once, straight to the width they meet or are stored at; the widths never meet in one operation (L0899); stored as binary64 a binary32 value widens exactly, but not straight from arithmetic (L0899); stored as binary32 a binary64 value names `.round_nearest_even()` (L0898); a conversion changes width first and applies the factor at the new width; overflow at binary32's limits is L1009 and `square_root` works at 32 bits. Open: no dimensionless binary32 float (LN-987), binary32 held in 8 bytes natively (LN-988)
 - Source: float profile build (track B), 2026-11-27; related LN-025
 - Rules: R59, R70
 
