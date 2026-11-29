@@ -4843,7 +4843,7 @@ own that every side imports. Recommended: (b), which keeps a package's
 public face in its `.liner`.
 
 #### LN-665: Two programs from one file
-- Status: decided 2026-11-28, option (a): one program per file; `[` moves to `bracket.lane`, importing the shared code; to build
+- Status: fixed (584d8c4), option (a): one program per file; `[` is `bracket.lane` (`program bracket`), importing `evaluated__test_status` from `test` (`test.liner`); `compare.sh` builds every tool from its bakery block, with no `--start`, and still names the executable `[`
 - Source: bakery build (d0992d0), 2026-11-27
 - Rules: R45; related LN-527
 
