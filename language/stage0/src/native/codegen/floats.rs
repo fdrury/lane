@@ -10,6 +10,15 @@
 //! (LN-623). A divisor of zero (either sign) is L1002, and a result whose
 //! exponent is all ones (an infinity; a NaN can't arise from finite
 //! operands without a zero divisor) is L1009.
+//!
+//! A binary32 float (LN-620) travels as the binary64 value equal to it.
+//! Each operation narrows its operands to single precision (`cvtsd2ss`,
+//! exact, since each is a binary32 value), computes with the
+//! single-precision instruction (`addss`, `subss`, `mulss`, `divss`,
+//! `sqrtss`, `cvtsi2ss`), which rounds once to nearest even at binary32,
+//! and widens the result (`cvtss2sd`, exact): the VM's `f32` bits. A
+//! binary32 result too large is a single-precision infinity, which widens
+//! to a binary64 one, so the same check finds it.
 
 use super::super::x86::{Sse, Xmm};
 use super::*;
@@ -29,8 +38,9 @@ const HALF: i64 = 0x3FE0_0000_0000_0000;
 const MINUS_HALF: i64 = 0xBFE0_0000_0000_0000_u64 as i64;
 
 impl<'p> Cg<'p> {
-    /// `rax op rcx` on two floats, into rax (`floats::binary`).
-    pub(super) fn float_op(&mut self, op: BinOp, x: X) -> CR<()> {
+    /// `rax op rcx` on two floats, into rax (`floats::binary`), or on two
+    /// binary32 floats (`floats::binary32`, LN-620) when `single`.
+    pub(super) fn float_op(&mut self, op: BinOp, x: X, single: bool) -> CR<()> {
         let span = self.sp(x);
         let sse = match op {
             BinOp::Add => Sse::Add,
@@ -38,7 +48,12 @@ impl<'p> Cg<'p> {
             BinOp::Mul => Sse::Mul,
             BinOp::Div(_) => Sse::Div,
             other => {
-                let f = types::binary(other, Operand::Float, Operand::Float)
+                let o = if single {
+                    Operand::Float32
+                } else {
+                    Operand::Float
+                };
+                let f = types::binary(other, o, o)
                     .err()
                     .unwrap_or_else(types::float_order);
                 return Err(type_error(f.at(span)));
@@ -53,31 +68,67 @@ impl<'p> Cg<'p> {
         }
         self.a.movq_to_xmm(X0, Rax);
         self.a.movq_to_xmm(X1, Rcx);
-        self.a.sse(sse, X0, X1);
+        if single {
+            self.a.cvtsd2ss(X0, X0);
+            self.a.cvtsd2ss(X1, X1);
+            self.a.sse_single(sse, X0, X1);
+            self.a.cvtss2sd(X0, X0);
+        } else {
+            self.a.sse(sse, X0, X1);
+        }
         self.a.movq_from_xmm(Rax, X0);
         self.finite_check(span);
         Ok(())
     }
 
+    /// The binary64 float in rax rounded to the nearest binary32
+    /// (`floats::narrow`, LN-620), `cvtsd2ss`, and held widened again; one
+    /// too large is L1009.
+    pub(super) fn float_narrow(&mut self, message: &str, span: Span) {
+        let message = format!("{} {message}", Fault::Overflow.message());
+        self.a.movq_to_xmm(X0, Rax);
+        self.a.cvtsd2ss(X0, X0);
+        self.a.cvtss2sd(X0, X0);
+        self.a.movq_from_xmm(Rax, X0);
+        self.finite_check_saying(span, &message);
+    }
+
     /// A float stored at another scale of its unit (`floats::convert`,
     /// LN-900): the float in rax times the factor's nearest binary64,
     /// `mulsd`, then plus a reading's change of zero, `addsd`, each a
-    /// constant worked out once here; an infinity is L1009.
+    /// constant worked out once here; an infinity is L1009. At binary32
+    /// (`floats::convert32`, LN-620) the constants are the binary32 nearest
+    /// each, and the instructions `mulss` and `addss`. A change of width
+    /// alone multiplies by nothing.
     pub(super) fn float_convert(
         &mut self,
         (num, add, den): (i64, i64, i64),
+        single: bool,
         message: &str,
         span: Span,
     ) {
+        if num == den && add == 0 {
+            return;
+        }
         let message = format!("{} {message}", Fault::Overflow.message());
         self.a.movq_to_xmm(X0, Rax);
         for (k, sse) in [(num, Sse::Mul), (add, Sse::Add)] {
             if sse == Sse::Add && k == 0 {
                 break;
             }
-            self.imm(Rcx, crate::floats::ratio(k, den).to_bits() as i64);
-            self.a.movq_to_xmm(X1, Rcx);
-            self.a.sse(sse, X0, X1);
+            if single {
+                let c = f64::from(crate::floats::ratio32(k, den));
+                self.imm(Rcx, c.to_bits() as i64);
+                self.a.movq_to_xmm(X1, Rcx);
+                self.a.cvtsd2ss(X0, X0);
+                self.a.cvtsd2ss(X1, X1);
+                self.a.sse_single(sse, X0, X1);
+                self.a.cvtss2sd(X0, X0);
+            } else {
+                self.imm(Rcx, crate::floats::ratio(k, den).to_bits() as i64);
+                self.a.movq_to_xmm(X1, Rcx);
+                self.a.sse(sse, X0, X1);
+            }
             self.a.movq_from_xmm(Rax, X0);
             self.finite_check_saying(span, &message);
         }
@@ -109,7 +160,7 @@ impl<'p> Cg<'p> {
     /// A value below zero stops with L1110 unless its form proves it
     /// never is (`ranges::never_negative`); `-0.0` compares equal to zero
     /// and is its own root.
-    pub(super) fn square_root(&mut self, x: X, span: Span) {
+    pub(super) fn square_root(&mut self, x: X, span: Span, single: bool) {
         self.a.movq_to_xmm(X0, Rax);
         if !self.proved_at(x, CheckKind::SquareRoot, "L1110 square root") {
             let below = self.fail_stub("L1110", span, Fault::NegativeRoot.message(), vec![]);
@@ -118,13 +169,27 @@ impl<'p> Cg<'p> {
             self.a.ucomisd(X0, X1);
             self.a.jcc(Cond::B, below);
         }
-        self.a.sse(Sse::Sqrt, X0, X0);
+        if single {
+            // `sqrtss` (`floats::square_root32`, LN-620).
+            self.a.cvtsd2ss(X0, X0);
+            self.a.sse_single(Sse::Sqrt, X0, X0);
+            self.a.cvtss2sd(X0, X0);
+        } else {
+            self.a.sse(Sse::Sqrt, X0, X0);
+        }
         self.a.movq_from_xmm(Rax, X0);
     }
 
-    /// `to_float(n)`: the whole number in rax as the nearest float.
-    pub(super) fn to_float(&mut self) {
-        self.a.cvtsi2sd(X0, Rax);
+    /// `to_float(n)`: the whole number in rax as the nearest float; when
+    /// `single`, the nearest binary32 (`cvtsi2ss`, one rounding, LN-620),
+    /// held widened.
+    pub(super) fn to_float(&mut self, single: bool) {
+        if single {
+            self.a.cvtsi2ss(X0, Rax);
+            self.a.cvtss2sd(X0, X0);
+        } else {
+            self.a.cvtsi2sd(X0, Rax);
+        }
         self.a.movq_from_xmm(Rax, X0);
     }
 

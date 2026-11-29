@@ -1117,7 +1117,7 @@ fn walk_children(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Restarts(_)

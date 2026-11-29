@@ -203,6 +203,9 @@ fn holes_value(out: &mut Vec<u8>, value: Option<Value>) {
         Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
         // Its exact value (`floats::show`).
         Some(Value::Float(x)) => out.extend_from_slice(crate::floats::show(x).as_bytes()),
+        Some(Value::Float32(x)) => {
+            out.extend_from_slice(crate::floats::show(f64::from(x)).as_bytes())
+        }
         Some(Value::Char(c)) => out.push(c),
         Some(Value::Array(items)) => {
             let start = out.len();

@@ -469,6 +469,7 @@ impl<'p> Cg<'p> {
                     f.locals[k].ty,
                     Type::Whole
                         | Type::Float
+                        | Type::Float32
                         | Type::Character
                         | Type::Flag
                         | Type::Byte

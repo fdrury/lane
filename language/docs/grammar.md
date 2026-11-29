@@ -183,10 +183,12 @@ decimal_number = whole_number "." fraction .
    may follow the fraction, its sign always written (LN-621): `6.022e+23f`,
    `1.0e-300f`; `1.0e300f` is L0106, and so is an exponent on anything but
    a float. The decimal part groups as any decimal number does (R105).
-   Checked: it names the binary64 value nearest its exact value, ties to
-   even (one rounding), and must have one, neither too large nor so near
-   zero that it would be 0 (L0106); outside a constant's value, a range,
-   and a size, only `0.0f` and `1.0f` may be written (R108, L0851). *)
+   Checked: it names the float nearest its exact value, ties to even (one
+   rounding): binary64, or binary32 where its unit's recipe says `float
+   32` or what it meets is binary32 (LN-620); it must have one, neither
+   too large nor so near zero that it would be 0 (L0106); outside a
+   constant's value, a range, and a size, only `0.0f` and `1.0f` may be
+   written (R108, L0851). *)
 float_number = decimal_number [ exponent ] "f" .
 
 (* A float's exponent: `e`, a sign, and its digits (four or fewer, so no
@@ -833,8 +835,11 @@ TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
    conversion `unit feet equals 381/1250 * metres;` (R25, LN-390).
    Checked: a definition holds only units; a factor is an exact positive
    number and the units after `*` hold only units (L0711); `is point of`
-   is L0850. *)
-UnitDeclaration = "unit" name [ UnitDefinition ] ";" .
+   is L0850. `float 32` before the `;` makes the unit's floats binary32
+   (LN-620): `unit volts float 32;`; the width is 32 or 64 (L0711), and
+   binary64 if not written. The name before the width is `float`, a word
+   only here, not a keyword. *)
+UnitDeclaration = "unit" name [ UnitDefinition ] [ name whole_number ] ";" .
 
 (* What a unit is defined as. *)
 UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression )

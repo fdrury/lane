@@ -1867,11 +1867,18 @@ impl Compiler<'_> {
                 rounding,
                 from,
                 to,
+                width,
             } => {
                 self.expr(value);
-                self.ir
-                    .conversions
-                    .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
+                self.ir.conversions.push((
+                    *num,
+                    *add,
+                    *den,
+                    *rounding,
+                    from.clone(),
+                    to.clone(),
+                    *width,
+                ));
                 let id = (self.ir.conversions.len() - 1) as u32;
                 self.emit(Op::Convert(id), e.span);
             }
@@ -1905,8 +1912,20 @@ impl Compiler<'_> {
                 e.span,
             ),
             ExprKind::Bool(b) => self.constant(Value::Bool(*b), e.span),
-            ExprKind::Float(s) => {
-                let v = crate::floats::literal(s).expect("checked by the lexer");
+            ExprKind::Float {
+                digits,
+                single: true,
+            } => match crate::floats::literal32(digits) {
+                Some(v) => self.constant(Value::Float32(v), e.span),
+                // Too large for binary32, or too near zero (L0106 when
+                // checking).
+                None => {
+                    let id = self.failure("L1009", "number too large".into(), false);
+                    self.emit(Op::Fail(id), e.span);
+                }
+            },
+            ExprKind::Float { digits, .. } => {
+                let v = crate::floats::literal(digits).expect("checked by the lexer");
                 self.constant(Value::Float(v), e.span)
             }
             ExprKind::Decimal(_) => {
@@ -1951,7 +1970,10 @@ impl Compiler<'_> {
                 method,
                 args,
             } if args.is_empty()
-                && *self.table.ty(receiver).present() == Type::Float
+                && matches!(
+                    self.table.ty(receiver).present(),
+                    Type::Float | Type::Float32
+                )
                 && Rounding::from_method(&method.norm).is_some() =>
             {
                 let r = Rounding::from_method(&method.norm).expect("checked");

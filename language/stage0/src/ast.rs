@@ -119,10 +119,15 @@ pub enum ExprKind {
     Bits(u64),
     Bool(bool),
     Decimal(String),
-    /// A float literal (R59, R60): `0.5f`, its digits without `_` or the
-    /// `f`. It names the binary64 value nearest it, ties to even
-    /// (`floats::literal`).
-    Float(String),
+    /// A float literal (R59, R60): `0.5f`, `6.022e+23f` (LN-621), its
+    /// digits without `_` or the `f`. It names the float nearest it, ties
+    /// to even: the binary64 value (`floats::literal`), or, `single`, the
+    /// binary32 value (`floats::literal32`) where the unit checker finds
+    /// it in a binary32 place (LN-620), rounded once from its decimal.
+    Float {
+        digits: String,
+        single: bool,
+    },
     Str(String),
     /// A text literal with holes (LN-253): `"Flew {distance__kilometres_i}
     /// km"`. Each hole holds one name or field path, never an expression.
@@ -269,6 +274,11 @@ pub enum ExprKind {
         /// The units converted from and to, for messages.
         from: String,
         to: String,
+        /// A float's change of width (LN-620), done first: to binary32
+        /// (rounded to nearest even, the method written, L0898) or to
+        /// binary64 (exact). The factor then applies at the new width.
+        /// `None`: no change; a float converts at its own width.
+        width: Option<crate::floats::Width>,
     },
     /// A run-time range check (R22, R98), never written: `ranges::apply`
     /// wraps a value stored into a ranged whole number when the checker
@@ -1309,6 +1319,10 @@ pub struct UnitDecl {
     /// A reading scale's offset (`offset 27_315/100`): where the reading's
     /// zero is, in its difference unit. Absent is 0.
     pub offset: Option<Expr>,
+    /// `float 32` or `float 64` before the `;` (LN-620): the width of
+    /// every float in this unit, binary64 if not written. The checker
+    /// allows only 32 and 64 (L0711).
+    pub float_bits: Option<(u64, Span)>,
     pub file: Option<String>,
     pub span: Span,
 }

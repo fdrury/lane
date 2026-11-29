@@ -522,7 +522,7 @@ impl Analysis {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float { .. }
             | ExprKind::Str(_)
             | ExprKind::Restarts(_)
             | ExprKind::Stop { .. }
@@ -553,6 +553,8 @@ struct Types {
     choices: HashMap<String, Name>,
     /// Named text types (R95).
     texts: Vec<String>,
+    /// The binary32 units (LN-620): a float's zero has its name's width.
+    widths: crate::floats::Widths,
 }
 
 /// Give every variable declared with no value a starting value of its
@@ -565,6 +567,7 @@ pub fn lower(program: &mut Program) {
         records: HashMap::new(),
         choices: HashMap::new(),
         texts: Vec::new(),
+        widths: crate::floats::Widths::of(&program.items),
     };
     for item in &program.items {
         match item {
@@ -660,7 +663,10 @@ fn zero(norm: &str, span: Span, types: &Types) -> Expr {
                     // number `0`: the engines keep the two apart, and a
                     // float stored over a whole number stops (L1010,
                     // LN-902).
-                    _ if crate::floats::is_float_name(norm) => ExprKind::Float("0.0".into()),
+                    _ if crate::floats::is_float_name(norm) => ExprKind::Float {
+                        digits: "0.0".into(),
+                        single: types.widths.of_name(norm) == Some(crate::floats::Width::B32),
+                    },
                     _ => ExprKind::Int("0".into()),
                 }
             }

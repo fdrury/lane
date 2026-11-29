@@ -328,7 +328,7 @@ impl Iv {
 pub fn never_negative(e: &Expr, nonneg: &HashSet<String>) -> Option<&'static str> {
     let ok = |e: &Expr| never_negative(e, nonneg).is_some();
     match &e.kind {
-        ExprKind::Float(_) => Some("a literal at least zero"),
+        ExprKind::Float { .. } => Some("a literal at least zero"),
         ExprKind::Name(n) if nonneg.contains(&n.norm) => Some("a constant at least zero"),
         ExprKind::Binary {
             op: BinOp::Mul,
@@ -1583,7 +1583,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float { .. }
             | ExprKind::Str(_)
             | ExprKind::Stop { .. }
             | ExprKind::Null

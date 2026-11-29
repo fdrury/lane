@@ -123,7 +123,7 @@ fn folded(d: &Decl, members: &std::collections::HashMap<String, Value>) -> bool 
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float { .. }
             | ExprKind::Str(_)
             | ExprKind::Null => true,
             ExprKind::Name(n) => members.contains_key(&n.norm),

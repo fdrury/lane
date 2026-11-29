@@ -4735,6 +4735,30 @@ parentheses.
 - the PID recipes spell "per metre(s)" two ways, `newtons_per_metre`
   and `newtons_per_metres_per_second` (pid_controller.recipe:9-11).
 
+#### LN-987: A binary32 program has no dimensionless binary32 float
+- Status: decision needed
+- Source: building LN-620, 2026-11-28
+- Rules: R59, R74, R96; related LN-620, LN-901
+
+A float's width is its unit's (`unit volts float 32;`, LN-620), but
+`count` is built in and no recipe declares it, so a `count` float is
+always binary64. A dimensionless unit of its own (`unit gain is count
+float 32;`) is a second spelling of `count` (L0711, R74). So a binary32
+program can't name a plain binary32 number: `v__volts_f * GAIN__COUNT_F`
+mixes binary32 and binary64 (L0899), and a quotient of two binary32
+values in one unit, which is `count` (LN-901), can't be stored without
+the binary32-into-binary64 rule refusing it. A literal still works
+(`v__volts_f * 0.5f` takes binary32), and so does a scaled unit
+(`unit percent equals 1/100 * count float 32;`). Options: (a) a recipe
+may give `count` alone a width, `unit count float 32;`, for every file
+that reads it; (b) allow a dimensionless unit that differs from `count`
+only in width (`unit gain is count float 32;`), an exception to R74;
+(c) a `count` float takes the width of what it meets, as a literal
+does, which a stored value can't, since its width must be known where
+it is stored. Ada gives each type its own precision, so a dimensionless
+`type Gain is digits 6` is ordinary; C and Rust have no units.
+Recommended: (a): one place, as LN-620 intends.
+
 ## Compiler and checker
 
 
@@ -5272,6 +5296,21 @@ the first time a call needs it (sometimes inside another function, with
 a jump over it). A listing checker (LN-323) must match functions by
 name, not by position. Fix: print the IR in the order native code
 compiles it, or record that order in the listing.
+
+#### LN-988: A binary32 float takes 8 bytes natively
+- Status: open
+- Source: building LN-620, 2026-11-28
+- Rules: R59, R86; related LN-620, LN-106
+
+Native code holds a binary32 float as the binary64 value equal to it,
+in 8 bytes, so it is stored, shown, compared and rounded to a whole
+number by binary64's code, and only its arithmetic narrows to single
+precision and back (exactly). The bits match the VM's, but an array of
+binary32 values takes twice the memory a C `float[]` does, and a
+target with a single-precision unit only (a Cortex-M4) would need the
+4-byte form. Fix: hold a binary32 float in 4 bytes (`movss`, `movd`),
+widening it where it is shown, compared or rounded, as the stored width
+of a whole number will follow its range (R86, LN-106).
 
 ---
 

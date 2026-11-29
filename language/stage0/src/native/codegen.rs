@@ -101,6 +101,12 @@ pub(crate) enum Sc {
     /// general registers like a whole number and computed in `xmm0` and
     /// `xmm1` with SSE2 scalar instructions.
     Float,
+    /// A binary32 float (LN-620): held as the binary64 value equal to it
+    /// (every binary32 value is one), so it is stored, shown, compared and
+    /// rounded to a whole number as `Float` is; computed with the SSE
+    /// single-precision instructions, its operands narrowed exactly
+    /// (`cvtsd2ss`) and its result widened exactly (`cvtss2sd`).
+    Float32,
     /// One byte.
     Char,
     /// One byte, 0 or 1.
@@ -120,7 +126,7 @@ impl Sc {
     /// Bytes per array element.
     fn size(self) -> u32 {
         match self {
-            Sc::Int | Sc::Float | Sc::Bits(0) => 8,
+            Sc::Int | Sc::Float | Sc::Float32 | Sc::Bits(0) => 8,
             Sc::Char | Sc::Bool => 1,
             Sc::Bits(w) => w as u32 / 8,
             Sc::Choice(_) => 4,
@@ -140,6 +146,7 @@ impl Sc {
         match self {
             Sc::Int => Operand::Whole,
             Sc::Float => Operand::Float,
+            Sc::Float32 => Operand::Float32,
             Sc::Char => Operand::Character,
             Sc::Bool => Operand::Flag,
             Sc::Bits(width) => Operand::Bits {
@@ -156,6 +163,7 @@ impl Sc {
         match o {
             Operand::Whole => Some(Sc::Int),
             Operand::Float => Some(Sc::Float),
+            Operand::Float32 => Some(Sc::Float32),
             Operand::Character => Some(Sc::Char),
             Operand::Flag => Some(Sc::Bool),
             Operand::Bits { width, .. } => Some(Sc::Bits(width)),
@@ -241,7 +249,7 @@ enum Implied {
 }
 
 /// What a plain unit (not a record, choice, or nullable) says.
-fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
+fn plain_unit(unit: &str, name: &Name, widths: &crate::floats::Widths) -> CR<Option<Implied>> {
     Ok(Some(match unit {
         "flag" => Implied::Sc(Sc::Bool),
         "character" => Implied::Sc(Sc::Char),
@@ -253,7 +261,11 @@ fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
         "bits64" => Implied::Sc(Sc::Bits(64)),
         // A fixed-point value is its stored whole number (LN-108).
         u if u.ends_with("_i") || u.ends_with("_q") => Implied::Sc(Sc::Int),
-        u if u.ends_with("_f") => Implied::Sc(Sc::Float),
+        // LN-620: binary32 where the unit's recipe says `float 32`.
+        u if u.ends_with("_f") => match widths.of_unit(u) {
+            Some(crate::floats::Width::B32) => Implied::Sc(Sc::Float32),
+            _ => Implied::Sc(Sc::Float),
+        },
         u if u.ends_with("_r") => {
             return Err(unsupported(
                 name.span,
@@ -681,6 +693,8 @@ struct Cg<'p> {
     /// Each cycle's state in static memory, once a routine of it enters
     /// (`RecursionEnter`): calls running, then the innermost measure.
     cycle_state: HashMap<u32, Symbol>,
+    /// The binary32 units (LN-620).
+    widths: crate::floats::Widths,
     a: Asm,
     img: Image,
     rt: Runtime,
@@ -801,6 +815,7 @@ pub fn build_files_for(
     let listed_files = files.clone();
     let mut cg = Cg {
         cycle_state: HashMap::new(),
+        widths: crate::floats::Widths::of(&program.items),
         a,
         img,
         rt,
@@ -1162,8 +1177,10 @@ impl<'p> Cg<'p> {
                     let n = self.text_types[&base];
                     self.text_agg(n)
                 }
-                None => match plain_unit(&base, name)? {
-                    Some(Implied::Sc(s @ (Sc::Int | Sc::Float | Sc::Char | Sc::Bool))) => s,
+                None => match plain_unit(&base, name, &self.widths)? {
+                    Some(Implied::Sc(
+                        s @ (Sc::Int | Sc::Float | Sc::Float32 | Sc::Char | Sc::Bool),
+                    )) => s,
                     _ => {
                         return Err(unsupported(
                             name.span,
@@ -1178,7 +1195,7 @@ impl<'p> Cg<'p> {
             };
             return Ok(Some(Implied::Sc(self.nullable(b))));
         }
-        plain_unit(unit, name)
+        plain_unit(unit, name, &self.widths)
     }
 
     /// The machine type of a single value of static type `t`: `None` for
@@ -1187,6 +1204,7 @@ impl<'p> Cg<'p> {
         Ok(Some(match t {
             Type::Whole => Sc::Int,
             Type::Float => Sc::Float,
+            Type::Float32 => Sc::Float32,
             Type::Character => Sc::Char,
             Type::Flag => Sc::Bool,
             Type::Bits(w) => Sc::Bits(*w),
@@ -1350,6 +1368,11 @@ impl<'p> Cg<'p> {
             Op::Const(k) => match &self.ir.consts[k as usize] {
                 Value::Int(v) => Some((Leaf::Imm(*v), Val::of(Sc::Int))),
                 Value::Float(v) => Some((Leaf::Imm(v.to_bits() as i64), Val::of(Sc::Float))),
+                // Held as the binary64 equal to it (LN-620).
+                Value::Float32(v) => Some((
+                    Leaf::Imm(f64::from(*v).to_bits() as i64),
+                    Val::of(Sc::Float32),
+                )),
                 Value::Bits { value, .. } => Some((
                     Leaf::Imm(*value as i64),
                     Val {
@@ -2091,6 +2114,7 @@ impl<'p> Cg<'p> {
         let read = match &ty {
             Type::Whole
             | Type::Float
+            | Type::Float32
             | Type::Character
             | Type::Flag
             | Type::Bits(_)
@@ -3320,11 +3344,20 @@ impl<'p> Cg<'p> {
         match *self.op(e) {
             Op::Convert(id) => {
                 let v = self.expr(self.arg(e, 0))?;
-                if v.sc == Sc::Float {
-                    let (num, add, den, _, from, to) = &self.ir.conversions[id as usize];
+                if matches!(v.sc, Sc::Float | Sc::Float32) {
+                    let (num, add, den, _, from, to, width) = &self.ir.conversions[id as usize];
                     let message = format!("converting {from} to {to}");
-                    self.float_convert((*num, *add, *den), &message, span);
-                    return Ok(Val::of(Sc::Float));
+                    // LN-620: the width changes first, then the factor
+                    // applies at the new width.
+                    let single = match width {
+                        Some(w) => *w == crate::floats::Width::B32,
+                        None => v.sc == Sc::Float32,
+                    };
+                    if single && v.sc == Sc::Float {
+                        self.float_narrow(&message, span);
+                    }
+                    self.float_convert((*num, *add, *den), single, &message, span);
+                    return Ok(Val::of(if single { Sc::Float32 } else { Sc::Float }));
                 }
                 if v.sc != Sc::Int {
                     return Err(trap(
@@ -3333,7 +3366,7 @@ impl<'p> Cg<'p> {
                         format!("only numbers convert, found a {}", v.sc.kind()),
                     ));
                 }
-                let (num, add, den, rounding, from, to) = &self.ir.conversions[id as usize];
+                let (num, add, den, rounding, from, to, _) = &self.ir.conversions[id as usize];
                 self.convert((*num, *add, *den, *rounding), from, to, e);
                 Ok(Val::of(Sc::Int))
             }
@@ -3366,6 +3399,11 @@ impl<'p> Cg<'p> {
                 Value::Float(x) => {
                     self.imm(Rax, x.to_bits() as i64);
                     Ok(Val::of(Sc::Float))
+                }
+                // A binary32 float, as the binary64 equal to it (LN-620).
+                Value::Float32(x) => {
+                    self.imm(Rax, f64::from(*x).to_bits() as i64);
+                    Ok(Val::of(Sc::Float32))
                 }
                 Value::Bits { value, .. } => {
                     self.imm(Rax, *value as i64);
@@ -3661,9 +3699,10 @@ impl<'p> Cg<'p> {
                 }
                 Ok(Val::of(Sc::Int))
             }
-            (UnOp::Neg, Sc::Float) => {
+            // Only the sign changes, at either width (LN-620).
+            (UnOp::Neg, sc @ (Sc::Float | Sc::Float32)) => {
                 self.float_negate();
-                Ok(Val::of(Sc::Float))
+                Ok(Val::of(sc))
             }
             (UnOp::Not, Sc::Bool) => {
                 self.a.alu_ri(Alu::Xor, W32, Rax, 1);
@@ -3902,7 +3941,8 @@ impl<'p> Cg<'p> {
         let span = self.sp(e);
         match (l.sc, r.sc) {
             (Sc::Int, Sc::Int) => self.int_op(op, e),
-            (Sc::Float, Sc::Float) => self.float_op(op, e)?,
+            (Sc::Float, Sc::Float) => self.float_op(op, e, false)?,
+            (Sc::Float32, Sc::Float32) => self.float_op(op, e, true)?,
             (Sc::Char, Sc::Char) | (Sc::Bool, Sc::Bool) => self.compare(op, false),
             // Members of the same choice: by position.
             (Sc::Choice(a), Sc::Choice(b)) if a == b => self.compare(op, false),
@@ -4496,16 +4536,26 @@ impl<'p> Cg<'p> {
             "to_float" => match &vals[0] {
                 Arg::S(v, t) if v.sc == Sc::Int => {
                     self.a.load(W64, Rax, t.mem(0));
-                    self.to_float();
+                    self.to_float(false);
                     Ok(Val::of(Sc::Float))
                 }
                 a => Err(expected("a number", a)),
             },
-            "square_root" => match &vals[0] {
-                Arg::S(v, t) if v.sc == Sc::Float => {
+            // `to_float(n)` where binary32 is wanted (LN-620).
+            "to_float (binary32)" => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Int => {
                     self.a.load(W64, Rax, t.mem(0));
-                    self.square_root(x, span);
-                    Ok(Val::of(Sc::Float))
+                    self.to_float(true);
+                    Ok(Val::of(Sc::Float32))
+                }
+                a => Err(expected("a number", a)),
+            },
+            "square_root" => match &vals[0] {
+                Arg::S(v, t) if matches!(v.sc, Sc::Float | Sc::Float32) => {
+                    let sc = v.sc;
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.square_root(x, span, sc == Sc::Float32);
+                    Ok(Val::of(sc))
                 }
                 a => Err(expected("a float", a)),
             },
@@ -4523,7 +4573,7 @@ impl<'p> Cg<'p> {
                 let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {
                     unreachable!("compare takes numbers only")
                 };
-                let float = a.sc == Sc::Float;
+                let float = matches!(a.sc, Sc::Float | Sc::Float32);
                 self.a.load(W64, Rax, ta.mem(0));
                 self.a.load(W64, Rcx, tb.mem(0));
                 self.compare_values(float);
@@ -4532,7 +4582,7 @@ impl<'p> Cg<'p> {
             }
             // A float rounded by one of the five methods (LN-202).
             n if Rounding::from_method(n).is_some() => match &vals[0] {
-                Arg::S(v, t) if v.sc == Sc::Float => {
+                Arg::S(v, t) if matches!(v.sc, Sc::Float | Sc::Float32) => {
                     let r = Rounding::from_method(n).expect("checked");
                     self.a.load(W64, Rax, t.mem(0));
                     self.float_to_whole(r, span);
@@ -4669,6 +4719,7 @@ fn literal_globals(ir: &Ir) -> HashMap<u32, i64> {
                 Some(Op::Const(k)) if plain => match &ir.consts[*k as usize] {
                     Value::Int(v) => Some(*v),
                     Value::Float(v) => Some(v.to_bits() as i64),
+                    Value::Float32(v) => Some(f64::from(*v).to_bits() as i64),
                     Value::Bits { value, .. } => Some(*value as i64),
                     Value::Bool(b) => Some(*b as i64),
                     Value::Char(c) => Some(*c as i64),

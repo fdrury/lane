@@ -96,7 +96,7 @@ function parsed__parsed_leg(line__log_line);
   Built-in units: `count`, `flag`, `character`, `text`, `byte`, `bits8` to `bits64`.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
-  binary64); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after
+  binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after
   any other unit (`found__flag_n`). A choice, record, outcome, or text type value has its
   type as its unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
@@ -233,6 +233,11 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
   `to_float(n)` and any of the five rounding methods, which keep the unit: to scale,
   multiply by a `count` constant, round, then `to_count` (`hundredths__count_i`; else
   L0713). Stored into another scale of its unit, a float converts. Overflow and `/ 0` stop.
+- A unit's floats are binary64 unless its recipe says `unit volts float 32;` (binary32; names
+  stay `_f`). The widths never meet in one operation (L0899); a literal or `to_float(n)`
+  takes the width it meets. Stored, binary32 widens to binary64 exactly (not straight from
+  arithmetic, L0899), and binary64 narrows only as `x__metres_f.round_nearest_even()`
+  (L0898). `count` floats are binary64.
 - Fixed point (`_q`): a whole number of steps of its `delta` (`0.01`, `1/256`), stated
   after every `_q` range, and after a constant's name (L0303). `+ -`, comparisons,
   `minimum`, `maximum` need one delta (L0306). A product is exact and rounds where it is

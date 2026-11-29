@@ -103,7 +103,7 @@ impl<'p> Cg<'p> {
                 self.a.call(routine);
             }
             // Its exact decimal (`floats::show`), as in a hole.
-            Sc::Float if error => {
+            Sc::Float | Sc::Float32 if error => {
                 let text = self.rt.float_text;
                 self.a.mov_rr(W64, Rcx, Rax);
                 self.a.lea(Rdx, Mem::Symbol(text, 0));
@@ -114,7 +114,7 @@ impl<'p> Cg<'p> {
                 let err_out = self.io_routine(|io| io.err_out);
                 self.a.call(err_out);
             }
-            Sc::Float => {
+            Sc::Float | Sc::Float32 => {
                 self.a.mov_rr(W64, Rcx, Rax);
                 self.a.call(self.rt.out_f64);
             }

@@ -599,7 +599,7 @@ impl Pass<'_> {
             ExprKind::Stop { .. } => T::Unknown,
             ExprKind::Transposed { base, .. } => self.ty(base),
             ExprKind::Int(_) => T::Number,
-            ExprKind::Float(_) => T::Float,
+            ExprKind::Float { .. } => T::Float,
             ExprKind::Bool(_) => T::Flag,
             ExprKind::Bits(_) => T::Bits(0),
             ExprKind::Str(s) if s.len() == 1 => T::Char,

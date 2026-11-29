@@ -436,9 +436,17 @@ pub struct StmtMark {
     pub what: &'static str,
 }
 
-/// Each unit conversion: `num`, `add`, `den`, the rounding, and the units
-/// (for messages).
-pub type Conversion = (i64, i64, i64, Rounding, String, String);
+/// Each unit conversion: `num`, `add`, `den`, the rounding, the units
+/// (for messages), and a float's change of width (LN-620).
+pub type Conversion = (
+    i64,
+    i64,
+    i64,
+    Rounding,
+    String,
+    String,
+    Option<crate::floats::Width>,
+);
 /// Each range check: low, high, the destination (for messages), for an
 /// audited one its proof, and the N of a fixed-point destination's delta
 /// 1/N (0: a whole number, LN-108).
@@ -915,6 +923,9 @@ pub fn machine_type(t: &Type) -> String {
     match t {
         Type::Whole => "i64".into(),
         Type::Float => "f64".into(),
+        // Held as the binary64 value equal to it, computed at binary32
+        // (LN-620).
+        Type::Float32 => "f32".into(),
         Type::Character => "char".into(),
         Type::Flag => "flag".into(),
         Type::Bits(0) => "bits".into(),

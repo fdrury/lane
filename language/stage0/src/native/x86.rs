@@ -907,6 +907,29 @@ impl Asm {
         self.sse_rr(0xF2, false, op as u8, dst.0, src.0);
     }
 
+    /// `addss`, `subss`, `mulss`, `divss`, `sqrtss` (`F3 0F op`): the
+    /// single-precision forms (binary32, LN-620), rounded to nearest even
+    /// at 24 bits.
+    pub fn sse_single(&mut self, op: Sse, dst: Xmm, src: Xmm) {
+        self.sse_rr(0xF3, false, op as u8, dst.0, src.0);
+    }
+
+    /// `cvtsd2ss dst, src`: a binary64 value rounded to the nearest
+    /// binary32 (exact for a binary32 value).
+    pub fn cvtsd2ss(&mut self, dst: Xmm, src: Xmm) {
+        self.sse_rr(0xF2, false, 0x5A, dst.0, src.0);
+    }
+
+    /// `cvtss2sd dst, src`: a binary32 value widened to binary64, exactly.
+    pub fn cvtss2sd(&mut self, dst: Xmm, src: Xmm) {
+        self.sse_rr(0xF3, false, 0x5A, dst.0, src.0);
+    }
+
+    /// `cvtsi2ss dst, src`: a 64-bit whole number as the nearest binary32.
+    pub fn cvtsi2ss(&mut self, dst: Xmm, src: Reg) {
+        self.sse_rr(0xF3, true, 0x2A, dst.0, src.num());
+    }
+
     /// `ucomisd a, b`: ZF for equal, CF for below, neither for above (PF
     /// only for a NaN, which is never a value).
     pub fn ucomisd(&mut self, a: Xmm, b: Xmm) {
@@ -979,6 +1002,14 @@ mod tests {
         check!("F2 0F 5C C1", |a| a.sse(Sse::Sub, Xmm(0), Xmm(1)));
         check!("F2 0F 59 C1", |a| a.sse(Sse::Mul, Xmm(0), Xmm(1)));
         check!("F2 0F 5E C1", |a| a.sse(Sse::Div, Xmm(0), Xmm(1)));
+        check!("F3 0F 58 C1", |a| a.sse_single(Sse::Add, Xmm(0), Xmm(1)));
+        check!("F3 0F 5C C1", |a| a.sse_single(Sse::Sub, Xmm(0), Xmm(1)));
+        check!("F3 0F 59 C1", |a| a.sse_single(Sse::Mul, Xmm(0), Xmm(1)));
+        check!("F3 0F 5E C1", |a| a.sse_single(Sse::Div, Xmm(0), Xmm(1)));
+        check!("F3 0F 51 C0", |a| a.sse_single(Sse::Sqrt, Xmm(0), Xmm(0)));
+        check!("F2 0F 5A C0", |a| a.cvtsd2ss(Xmm(0), Xmm(0)));
+        check!("F3 0F 5A C1", |a| a.cvtss2sd(Xmm(0), Xmm(1)));
+        check!("F3 48 0F 2A C0", |a| a.cvtsi2ss(Xmm(0), Rax));
         check!("66 0F 2E C1", |a| a.ucomisd(Xmm(0), Xmm(1)));
         check!("F2 48 0F 2A C8", |a| a.cvtsi2sd(Xmm(1), Rax));
         check!("F2 48 0F 2C C0", |a| a.cvttsd2si(Rax, Xmm(0)));

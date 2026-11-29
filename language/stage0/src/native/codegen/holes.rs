@@ -109,8 +109,9 @@ impl<'p> Cg<'p> {
                     }
                     Shown::Whole
                 }
-                // Its exact decimal (`floats::show`), every digit.
-                Sc::Float => {
+                // Its exact decimal (`floats::show`), every digit; a binary32
+                // float is held as the binary64 equal to it (LN-620).
+                Sc::Float | Sc::Float32 => {
                     let text = self.rt.float_text;
                     self.a.mov_rr(W64, Rcx, Rax);
                     self.a.lea(Rdx, Mem::Symbol(text, 0));
@@ -206,7 +207,7 @@ impl<'p> Cg<'p> {
                             self.holes_out(error);
                         }
                         // Its exact decimal (`floats::show`).
-                        Sc::Float if error => {
+                        Sc::Float | Sc::Float32 if error => {
                             let text = self.rt.float_text;
                             self.a.mov_rr(W64, Rcx, Rax);
                             self.a.lea(Rdx, Mem::Symbol(text, 0));
@@ -216,7 +217,7 @@ impl<'p> Cg<'p> {
                             self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
                             self.holes_out(true);
                         }
-                        Sc::Float => {
+                        Sc::Float | Sc::Float32 => {
                             self.a.mov_rr(W64, Rcx, Rax);
                             self.a.call(self.rt.out_f64);
                         }
@@ -381,7 +382,7 @@ impl<'p> Cg<'p> {
                             continue;
                         }
                         // Its exact decimal, written in place.
-                        Sc::Float => {
+                        Sc::Float | Sc::Float32 => {
                             self.a.mov_rr(W64, Rcx, Rax);
                             self.a.load(W64, Rdx, cursor.mem(0));
                             self.a.call(self.rt.fmt_f64);

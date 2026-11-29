@@ -879,3 +879,347 @@ procedure main(void) {
 "#;
     assert_eq!(run(src).unwrap(), "0.5\n1.0\n0.5\nm 1.0\nq 0.5\n0.5");
 }
+
+// ----- binary32 (LN-620) ---------------------------------------------------
+
+/// A recipe with binary32 units, and binary64 ones of the same dimensions.
+pub(crate) const SINGLE_UNITS: &str = "unit volts float 32;
+unit millivolts equals 1/1000 * volts float 32;
+unit square_volts is volts * volts float 32;
+unit ohms float 32;
+unit amps is volts / ohms float 32;
+unit metres;
+unit feet equals 381/1250 * metres float 32;
+unit wide_volts equals 1000 * millivolts;
+";
+
+fn single_recipes() -> Vec<crate::Recipe> {
+    vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: SINGLE_UNITS.into(),
+    }]
+}
+
+fn single_codes(src: &str) -> Vec<&'static str> {
+    crate::front_end_formats(src, &single_recipes(), &exact_format())
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+fn single_run(src: &str) -> Result<String, Vec<&'static str>> {
+    run_in_formats(&single_recipes(), &exact_format(), src)
+}
+
+/// A binary32 value as a Lane literal that names it exactly.
+fn literal32_of(x: f32) -> String {
+    literal_of(f64::from(x))
+}
+
+/// Random binary32 floats through every operation, each result worked out
+/// by Rust's own `f32` arithmetic (IEEE 754 binary32, one rounding to
+/// nearest even): sums, differences, products and quotients, square
+/// roots, `compare`, the five roundings, and the exact decimal of binary32
+/// values of every size, subnormals among them. Gives the recipes, the
+/// program, and its output.
+pub(crate) fn random_float32_program() -> (Vec<crate::Recipe>, String, String) {
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    // Exponents within 2^-30..2^30, so no result overflows.
+    let mut tame: Vec<f32> = Vec::new();
+    while tame.len() < 40 {
+        let bits = next() as u32;
+        let exp = 127 - 30 + (bits >> 23) % 60;
+        tame.push(f32::from_bits((bits & 0x807F_FFFF) | (exp << 23)));
+    }
+    tame.extend([0.5, -2.5, 3.0, -0.0]);
+    let mut wild: Vec<f32> = (0..30)
+        .map(|_| f32::from_bits(next() as u32))
+        .filter(|x| x.is_finite())
+        .collect();
+    wild.extend([f32::from_bits(1), -f32::from_bits(0x007F_FFFF), f32::MAX]);
+    let list = |xs: &[f32]| {
+        xs.iter()
+            .map(|x| format!("    {},\n", literal32_of(*x)))
+            .collect::<String>()
+    };
+    let mut src = format!(
+        "constant TAME__VOLTS_F := {{\n{}}};\nconstant WILD__VOLTS_F := {{\n{}}};\nconstant LOAD__OHMS_F := {{\n{}}};\n\n",
+        list(&tame),
+        list(&wild),
+        list(&tame.iter().rev().copied().collect::<Vec<_>>()),
+    );
+    src.push_str(
+        "procedure main(void) {
+    start context_wild for w__volts_f in WILD__VOLTS_F {
+        write_output(\"{w__volts_f:exact}\\n\");
+        restart context_wild;
+    } end context_wild
+    start context_each for a__volts_f in TAME__VOLTS_F {
+        show(a__volts_f, TAME__VOLTS_F[last - context_each.restarts()], LOAD__OHMS_F[first + context_each.restarts()]);
+        restart context_each;
+    } end context_each
+    return;
+}
+
+procedure show(a__volts_f, b__volts_f, r__ohms_f) {
+    variable x__volts_f := a__volts_f + b__volts_f;
+    variable p__square_volts_f := a__volts_f * b__volts_f;
+    variable i__amps_f := 0.0f;
+    variable n__volts_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := 0;
+    write_output(\"{x__volts_f:exact}\\n\");
+    x__volts_f := a__volts_f - b__volts_f;
+    write_output(\"{x__volts_f:exact}\\n{p__square_volts_f:exact}\\n\");
+    start context_divide on compare(r__ohms_f, 0.0f) {
+        above, below {
+            i__amps_f := a__volts_f / r__ohms_f;
+            write_output(\"{i__amps_f:exact}\\n\");
+            leave context_divide;
+        }
+        overlap {
+            leave context_divide;
+        }
+    } end context_divide
+    p__square_volts_f := a__volts_f * a__volts_f;
+    x__volts_f := square_root(p__square_volts_f);
+    write_output(\"{x__volts_f:exact}\\n\");
+    start context_order on compare(a__volts_f, b__volts_f) {
+        above {
+            write_output(\"above\\n\");
+            leave context_order;
+        }
+        overlap {
+            write_output(\"overlap\\n\");
+            leave context_order;
+        }
+        below {
+            write_output(\"below\\n\");
+            leave context_order;
+        }
+    } end context_order
+",
+    );
+    for m in crate::ast::Rounding::METHODS {
+        src.push_str(&format!(
+            "    n__volts_i := a__volts_f.{}();\n    write_output(\"{{n__volts_i}}\\n\");\n",
+            m.method()
+        ));
+    }
+    src.push_str("    return;\n}\n");
+    let show = |x: f32| crate::floats::show(f64::from(x));
+    let mut want = String::new();
+    for w in &wild {
+        want.push_str(&show(*w));
+        want.push('\n');
+    }
+    for (k, &a) in tame.iter().enumerate() {
+        let b = tame[tame.len() - 1 - k];
+        let r = b;
+        let mut results = vec![a + b, a - b, a * b];
+        if r != 0.0 {
+            results.push(a / r);
+        }
+        results.push((a * a).sqrt());
+        for x in results {
+            want.push_str(&show(x));
+            want.push('\n');
+        }
+        want.push_str(if a > b {
+            "above\n"
+        } else if a < b {
+            "below\n"
+        } else {
+            "overlap\n"
+        });
+        let away = if a < 0.0 { a.floor() } else { a.ceil() };
+        for x in [a.floor(), a.ceil(), a.trunc(), away, a.round_ties_even()] {
+            want.push_str(&format!("{}\n", x as i64));
+        }
+    }
+    (single_recipes(), src, want)
+}
+
+#[test]
+fn binary32_arithmetic_rounds_at_24_bits() {
+    let (recipes, src, want) = random_float32_program();
+    assert_eq!(
+        run_in_formats(&recipes, &exact_format(), &src).unwrap(),
+        want
+    );
+}
+
+/// Literals and `to_float(n)` round once, straight to binary32: through
+/// binary64 first, each of these would round twice and land elsewhere.
+#[test]
+fn binary32_literals_and_conversions_round_once() {
+    // 1 + 2^-24 + a little: binary64 rounds it to 1 + 2^-24, a binary32
+    // halfway point, which would then round to 1; read at binary32 it is
+    // above halfway, so 1 + 2^-23.
+    let src = program(
+        "constant JUST_ABOVE__VOLTS_F := 1.000_000_059_604_644_775_4f;
+constant JUST_ABOVE__METRES_F := 1.000_000_059_604_644_775_4f;
+constant ODD__VOLTS_I := 9_007_199_791_611_905;
+constant LARGE__VOLTS_F := 3.0e+38f;",
+        "    variable v__volts_f := JUST_ABOVE__VOLTS_F;
+    variable d__metres_f := JUST_ABOVE__METRES_F;
+    write_output(\"{v__volts_f:exact}\\n{d__metres_f:exact}\\n\");
+    v__volts_f := to_float(ODD__VOLTS_I);
+    write_output(\"{v__volts_f:exact}\\n{LARGE__VOLTS_F:exact}\\n\");
+    v__volts_f := v__volts_f * 1.0f;
+    write_output(\"{v__volts_f:exact}\\n\");
+",
+    );
+    let want = [
+        "1.00000011920928955078125",
+        "1.000000059604644775390625",
+        // 2^53 + 2^29 + 1: through binary64 (2^53 + 2^29) it would be a
+        // binary32 halfway point, then 2^53.
+        "9007200328482816.0",
+        &crate::floats::show(f64::from(3.0e38_f32)),
+        "9007200328482816.0",
+    ];
+    assert_eq!(single_run(&src).unwrap(), want.join("\n") + "\n", "{src}");
+}
+
+/// A store changes width only visibly: binary32 to binary64 exactly (and a
+/// conversion of units then runs at binary64), binary64 to binary32 by
+/// `.round_nearest_even()` (then the factor is binary32's).
+#[test]
+fn binary32_and_binary64_meet_only_where_stored() {
+    let src = program(
+        "constant THIRD__METRES_F := 0.333_333_333_333_333_3f;
+constant TENTH__VOLTS_F := 0.1f;",
+        "    variable f__feet_f := THIRD__METRES_F.round_nearest_even();
+    variable back__metres_f := f__feet_f;
+    variable m__millivolts_f := TENTH__VOLTS_F;
+    variable w__wide_volts_f := m__millivolts_f;
+    variable v__volts_f := w__wide_volts_f.round_nearest_even();
+    write_output(\"{f__feet_f:exact}\\n{back__metres_f:exact}\\n{m__millivolts_f:exact}\\n{w__wide_volts_f:exact}\\n{v__volts_f:exact}\\n\");
+",
+    );
+    let third = 0.333_333_333_333_333_3_f64;
+    let feet = (third as f32) * crate::floats::ratio32(1250, 381);
+    let back = f64::from(feet) * crate::floats::ratio(381, 1250);
+    let milli = 0.1_f32 * 1000.0_f32;
+    let wide = f64::from(milli) * crate::floats::ratio(1, 1000);
+    let want = [
+        crate::floats::show(f64::from(feet)),
+        crate::floats::show(back),
+        crate::floats::show(f64::from(milli)),
+        crate::floats::show(wide),
+        crate::floats::show(f64::from(wide as f32)),
+    ];
+    assert_eq!(single_codes(&src), Vec::<&str>::new(), "{src}");
+    assert_eq!(single_run(&src).unwrap(), want.join("\n") + "\n", "{src}");
+    // `lane units` lists each change of width.
+    let (program, _) = crate::front_end_formats(&src, &single_recipes(), &exact_format());
+    let listed = crate::units::listing(&program, "main.lane");
+    assert!(
+        listed.contains("volts         a base unit; its floats are binary32"),
+        "{listed}"
+    );
+    assert!(listed.contains("metres (binary64) -> feet (binary32), × 1250/381 (a float: narrowed to binary32 first, rounded to nearest even as written, then times the factor's nearest binary32"), "{listed}");
+    assert!(
+        listed.contains(
+            "feet (binary32) -> metres (binary64), × 381/1250 (a float: widened to binary64 first (exact)"
+        ),
+        "{listed}"
+    );
+}
+
+#[test]
+fn binary32_checks_stop_at_its_own_limits() {
+    let consts = "constant LARGE__VOLTS_F := 3.0e+38f;
+constant LARGE__METRES_F := 1.0e+39f;
+constant TWO__VOLTS_F := 2.0f;
+constant NEGATIVE__SQUARE_VOLTS_F := -2.0f;";
+    for (body, code) in [
+        // Finite at binary64, beyond binary32's largest.
+        (
+            "    variable p__square_volts_f := LARGE__VOLTS_F * TWO__VOLTS_F;\n",
+            "L1009",
+        ),
+        (
+            "    variable v__volts_f := LARGE__VOLTS_F + LARGE__VOLTS_F;\n",
+            "L1009",
+        ),
+        ("    variable v__volts_f := TWO__VOLTS_F / 0.0f;\n", "L1002"),
+        (
+            "    variable f__feet_f := LARGE__METRES_F.round_nearest_even();\n",
+            "L1009",
+        ),
+        ("    variable m__millivolts_f := LARGE__VOLTS_F;\n", "L1009"),
+        (
+            "    variable v__volts_f := square_root(NEGATIVE__SQUARE_VOLTS_F);\n",
+            "L1110",
+        ),
+    ] {
+        let src = program(consts, body);
+        assert_eq!(single_run(&src).unwrap_err(), vec![code], "{src}");
+    }
+}
+
+#[test]
+fn binary32_and_binary64_never_mix_in_an_operation() {
+    let consts = "constant ONE__VOLTS_F := 1.0f;
+constant ONE__METRES_F := 1.0f;
+constant ONE__FEET_F := 1.0f;
+constant HALF__COUNT_F := 0.5f;";
+    for (body, want) in [
+        // One operation, two widths.
+        ("    variable x__feet_f := ONE__FEET_F * HALF__COUNT_F;\n", vec!["L0899"]),
+        ("    variable x__volts_f := ONE__VOLTS_F * HALF__COUNT_F;\n", vec!["L0899"]),
+        // Units that don't match say so first.
+        ("    start context_c on compare(ONE__FEET_F, ONE__METRES_F) {\n        above, overlap, below {\n            leave context_c;\n        }\n    } end context_c\n", vec!["L0712"]),
+        // Computed at binary32, then widened.
+        ("    variable d__metres_f := ONE__FEET_F + ONE__FEET_F;\n", vec!["L0899"]),
+        // binary64 into binary32 names its rounding, and only nearest even.
+        ("    variable f__feet_f := ONE__METRES_F;\n", vec!["L0898"]),
+        ("    variable f__feet_f := ONE__METRES_F.round_toward_zero();\n", vec!["L0898"]),
+        // A literal or `to_float` takes the width it meets.
+        ("    variable v__volts_f := (ONE__VOLTS_F + 1.0f) * 1.0f;\n", vec![]),
+        // A stored binary32 value widens exactly.
+        ("    variable f__feet_f := ONE__FEET_F;\n    variable d__metres_f := f__feet_f;\n", vec![]),
+    ] {
+        let src = program(consts, body);
+        assert_eq!(single_codes(&src), want, "{src}");
+    }
+    let m = crate::front_end_formats(
+        &program(consts, "    variable f__feet_f := ONE__METRES_F;\n"),
+        &single_recipes(),
+        &exact_format(),
+    )
+    .1;
+    assert!(
+        m[0].help
+            .as_deref()
+            .is_some_and(|h| h.contains("`ONE__METRES_F.round_nearest_even()`")),
+        "{m:?}"
+    );
+    // A literal binary32 can't hold.
+    assert_eq!(
+        single_codes("constant BIG__VOLTS_F := 1.0e+39f;\n"),
+        vec!["L0106"]
+    );
+    assert_eq!(
+        single_codes("constant TINY__VOLTS_F := 1.0e-50f;\n"),
+        vec!["L0106"]
+    );
+    assert_eq!(
+        single_codes("constant TINY__METRES_F := 1.0e-50f;\n"),
+        Vec::<&str>::new()
+    );
+    // Only 32 and 64 bits.
+    let bad = vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit volts float 16;\n".into(),
+    }];
+    let d = crate::front_end_formats("constant A__VOLTS_F := 1.0f;\n", &bad, &exact_format()).1;
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0711"]);
+}

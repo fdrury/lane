@@ -340,6 +340,7 @@ impl<'a> Vm<'a> {
                     Value::Int(i) => self.stack.push(crate::operators::negate(i, span)?),
                     // Exact: only the sign changes.
                     Value::Float(x) => self.stack.push(Value::Float(-x)),
+                    Value::Float32(x) => self.stack.push(Value::Float32(-x)),
                     v => {
                         return Err(rt(
                             "L1010",
@@ -699,9 +700,11 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::Convert(id) => {
-                    let (num, add, den, rounding, from, to) = &self.ir.conversions[*id as usize];
+                    let (num, add, den, rounding, from, to, width) =
+                        &self.ir.conversions[*id as usize];
                     let v = self.pop();
-                    let v = operators::convert(v, *num, *add, *den, *rounding, from, to, span)?;
+                    let v =
+                        operators::convert(v, *num, *add, *den, *rounding, *width, from, to, span)?;
                     self.stack.push(v);
                 }
                 Op::RangeCheck(id) => {

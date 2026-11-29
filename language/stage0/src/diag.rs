@@ -262,7 +262,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       float's `f` (R59, R60), after a fractional part that is always shown: `0.5f`, \
       `1.0f`, never `1f` or `1.f`. A float literal names the binary64 value nearest it \
       (ties to even), so it must have one: not too large (about 1.8 * 10^308 at most), and \
-      not so near zero that it would become 0. A float may have an exponent after its       fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; `1.0e300f` is       this error, so a lost `-` shows, and only a float has one (`1.0e+3` is this error).       C, Rust and Fortran write `6.022e23` with the sign optional; Ada writes `6.022E+23`       and allows `E23` too.",
+      not so near zero that it would become 0; in a unit whose floats are binary32 \
+      (LN-620) it names the binary32 value nearest it, rounded once from its decimal, and \
+      must have one of those (about 3.4 * 10^38 at most). A float may have an exponent \
+      after its fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; \
+      `1.0e300f` is this error, so a lost `-` shows, and only a float has one (`1.0e+3` \
+      is this error). C, Rust and Fortran write `6.022e23` with the sign optional; Ada \
+      writes `6.022E+23` and allows `E23` too.",
     ),
     (
         "L0107",
@@ -1041,7 +1047,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       difference unit, which is declared and is not a reading or `count`; its offset, \
       where its 0 is in the difference unit, is an exact number of either sign, and \
       absent is 0 (`unit timestamp_seconds is reading of seconds;`). A reading can't be \
-      part of another unit: build units from its difference unit.",
+      part of another unit: build units from its difference unit. Before the `;`, \
+      `float 32` makes the unit's floats IEEE 754 binary32 (LN-620), `unit volts float \
+      32;`; no width, or `float 64`, is binary64, and any other width is this error.",
     ),
     (
         "L0712",
@@ -2720,6 +2728,40 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       change of zero, rounded again. `lane units` lists each conversion. Ada converts \
       only through functions the program writes; MATLAB's `unitConversionFactor` gives a \
       double that the program multiplies by, as Lane does implicitly.",
+    ),
+    (
+        "L0898",
+        "A binary64 float stored as binary32 names its rounding",
+        "A unit's recipe gives its floats a width (LN-620): `unit volts float 32;` makes \
+      every `_f` value in volts an IEEE 754 binary32 number; a unit with no width is \
+      binary64. Storing a binary64 value where binary32 is wanted rounds it, and every \
+      rounding in Lane is written where it happens (R25), so the store says so: \
+      `v__volts_f := reading__metres_per_volt_f.round_nearest_even();` rounds to the \
+      nearest binary32 value with ties to even, binary32's one rounding (the other four \
+      methods are this error). Where the units' scales differ too, the value narrows \
+      first, then is multiplied by the binary32 nearest the factor. One beyond \
+      binary32's largest stops (L1009). `lane units` lists every such store. Compared: \
+      C narrows `double` to `float` silently on assignment (MISRA C:2012 rule 10.3 \
+      forbids it without a cast), Rust needs `x as f32`, and Ada a conversion \
+      `Float (X)`; SPARK then proves it can't overflow. Lane writes the rounding itself.",
+    ),
+    (
+        "L0899",
+        "binary32 and binary64 floats meet",
+        "A unit's recipe gives its floats a width (LN-620), and the two widths never meet \
+      unseen. In one operation (`+ - * /`, `compare`) both floats have one width: \
+      `v__volts_f * gain__count_f` with volts binary32 and count binary64 is this error. A \
+      literal and `to_float(n)` take the width they meet, or the width of where they are \
+      stored, and round once to it. Where a binary32 value is stored as binary64 it \
+      widens exactly, but not straight from arithmetic: `p__watts_f := v__volts_f * \
+      i__amps_f;` with volts and amps binary32 and watts binary64 rounds the product to \
+      binary32 first, which the binary64 name would hide. Store the product in a binary32 \
+      name, then store that name (exact); or store the operands in binary64 names first, \
+      to compute in binary64. A binary64 value stored as binary32 is L0898. Compared: C \
+      widens `float` to `double` silently, and computes `double d = f * g;` in `float` \
+      (MISRA C:2012 rule 10.6 forbids a composite expression widened on assignment, as \
+      here); Rust refuses `f32` with `f64` and needs `as`; Ada's distinct types need a \
+      written conversion; SPARK proves each.",
     ),
     (
         "L0320",

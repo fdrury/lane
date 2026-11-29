@@ -159,7 +159,7 @@ meaning.
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
-| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; binary64 implemented in stage 0 on every engine and natively (5.1); binary32 has no spelling yet (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
+| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; implemented in stage 0 on every engine and natively (5.1): binary64, and binary32 where a unit's recipe says `float 32` (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided; implemented (L0106), with an exponent whose sign is always written, `6.022e+23f` (LN-621) |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
@@ -216,7 +216,7 @@ meaning.
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
-| R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
+| R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
@@ -294,7 +294,9 @@ A recipe declares:
   an exact rational conversion factor (`unit feet equals 381/1250 *
   metres;`, R25), and a reading scale is declared with `reading` on a
   difference unit, with an exact offset (`unit celsius is reading of
-  kelvin offset 27_315/100;`, R101). Later: a complete LaTeX rendering for display.
+  kelvin offset 27_315/100;`, R101). Each may end with `float 32`
+  before its `;` (LN-620): its floats are then IEEE 754 binary32, and
+  binary64 otherwise (5.1). Later: a complete LaTeX rendering for display.
   Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
@@ -699,7 +701,9 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   converts where a value is stored (R25); the stored whole number is
   what the ranges see.
 - **Float** (`_f`, R59, R116): an IEEE 754 binary64 number, never NaN
-  or infinite, on every engine. Its unit is checked as a whole number's
+  or infinite, on every engine; **binary32** (a separate static type)
+  where its unit's recipe says `float 32` (LN-620), and the two never
+  meet in one operation (L0899). Its unit is checked as a whole number's
   is; it takes no range (L0721, LN-623). It never meets a whole number in
   one operation: `to_float(n)` and a rounding method convert (L0834).
 - **Character** (`__character`): one character, 0 to 127.
@@ -901,13 +905,51 @@ Every number's name ends with a letter that says which one it uses
    warns wherever fixed point or fractions would meet the declared range
    and accuracy (not built). The rules (R116, LN-025, LN-202),
    implemented in stage 0 on the VM and natively:
-   - **Format.** IEEE 754 binary64. binary32 is decided too, but R70
-     gives it no spelling yet (LN-620), so stage 0 has binary64 only.
+   - **Format.** IEEE 754 binary64, or binary32 where the unit's recipe
+     says so (LN-620): `unit volts float 32;` makes every float in volts
+     binary32; a unit with no width (or `float 64`) is binary64, and any
+     other width is L0711. Names stay `_f` (R70): the width is the
+     unit's, written once, so moving a program to a core with only a
+     single-precision unit (a Cortex-M4) changes its recipe, not its
+     names. `count` is built in and its floats are binary64, so a
+     binary32 program has no dimensionless binary32 float yet (LN-987).
+     Every rule below holds at each width, with binary32's 24 bits of
+     precision and its limits (about 3.4 * 10^38 at most). Compared: Ada
+     declares a type's precision once (`type Volts is digits 6`) and
+     the compiler picks the format; MISRA C names the width in a typedef
+     (`float32_t`); Rust writes it in the type (`f32`), and C in each
+     declaration (`float`). Lane's is the unit's, which every name of it
+     already carries.
+   - **binary32 and binary64 meet only where a value is stored, and
+     visibly.** One operation (`+ - * /`, `compare`) has one width:
+     `v__volts_f * gain__count_f` with volts binary32 is L0899. A literal
+     or `to_float(n)` takes the width it meets, or the width of where it
+     is stored, and rounds once, straight to it, never through binary64
+     (whose rounding could land on a binary32 halfway point and round
+     again). Stored where binary64 is wanted, a binary32 value widens
+     exactly, but not straight from arithmetic: `p__watts_f := v__volts_f
+     * i__amps_f;` with watts binary64 would round the product at
+     binary32 unseen, so it is L0899 (store it in a binary32 name first,
+     or the operands in binary64 names). Stored where binary32 is wanted,
+     a binary64 value rounds, so the store names it,
+     `v__volts_f := x__volts64_f.round_nearest_even();`, binary32's one
+     rounding (L0898 without it, or with another method). Where the
+     units' scales differ too, the width changes first and the factor
+     applies at the new width: narrowing then a binary32 factor, or
+     widening (exact) then a binary64 one. `lane units` lists each such
+     store, with both widths. Compared: C widens `float` to `double`
+     silently and computes `double d = f * g;` in `float` (MISRA C:2012
+     rules 10.3 and 10.6 forbid the narrowing and the widened composite
+     expression); Rust refuses to mix `f32` and `f64` and writes `as` both
+     ways; Ada's distinct types need a written conversion, which SPARK
+     proves can't overflow. Lane allows the one exact case implicitly, as
+     R25 does for an exact conversion, and writes the rounding of the
+     other.
    - **Literals** (R60): a decimal number and `f`, `0.5f`, `10_000.25f`,
-     grouped as R105 says, naming the binary64 value nearest its exact
-     decimal value (ties to even, one rounding however many digits are
-     written). One too large, or so near zero that it would be 0, is
-     L0106. An exponent may follow the fraction (LN-621), its sign always
+     grouped as R105 says, naming the float nearest its exact decimal
+     value (ties to even, one rounding however many digits are written),
+     at the width of where it is (binary32 in a binary32 place, LN-620).
+     One too large, or so near zero that it would be 0, is L0106. An exponent may follow the fraction (LN-621), its sign always
      written: `6.022e+23f`, `1.0e-300f`; `1.0e300f` is L0106, whose help
      shows both signs, so a dropped `-` can't turn a tiny number into a
      huge one, and only a float takes one (`1.0e+3`, a fixed-point value,
@@ -922,7 +964,8 @@ Every number's name ends with a letter that says which one it uses
      tiny result becomes subnormal, then 0). `/` needs no rounding
      method. `rem` and `mod` are whole-number only.
    - **No NaN, no infinity.** A divisor of zero, `0.0f` or `-0.0f`, is
-     L1002, and a result too large for binary64 is L1009, the check
+     L1002, and a result too large for its width (binary64, or binary32,
+     whose largest is about 3.4 * 10^38) is L1009, the check
      failures of whole numbers; with no NaN or infinity among the
      operands, no other operation can make one. Stage 0 checks every one
      at run time; proving them absent is the prover's (LN-623).
@@ -937,25 +980,26 @@ Every number's name ends with a letter that says which one it uses
      `(d__metres_f / s__metres_f).round_nearest_even()`. One 2^63 or more
      in size is L1009. A float and a whole number never meet in one
      operation (L0834). A float stored at another scale of its unit
-     converts (R25, LN-900): it is multiplied by the binary64 value
-     nearest the exact factor, worked out once when compiling (one
-     rounding of the fraction, `381/1250` becomes 0.3048), and the
-     product is rounded to nearest even; a reading (R101) then adds the
-     binary64 nearest its change of zero, a second rounding. That is the
-     one way a float rounds, so the conversion is implicit and names no
-     method, and `lane units` lists it. Natively it is one `mulsd` (and
-     an `addsd`) by a constant. Compared: Ada converts between types
+     converts (R25, LN-900): it is multiplied by the float nearest the
+     exact factor at its width (binary64, or binary32, LN-620), worked
+     out once when compiling (one rounding of the fraction, `381/1250`
+     becomes 0.3048), and the product is rounded to nearest even; a
+     reading (R101) then adds the float nearest its change of zero, a
+     second rounding. That is the one way a float rounds, so the
+     conversion is implicit and names no method, and `lane units` lists
+     it. Natively it is one `mulsd` (and an `addsd`) by a constant, or
+     `mulss` (and `addss`) at binary32. Compared: Ada converts between types
      only through conversion functions the program writes, so each
      factor is the program's own constant; MATLAB's Symbolic Math
      Toolbox gives the exact factor (`unitConversionFactor`) and the
      program multiplies by its double, as Lane does for it. A whole
      array, a set item or map key, and a value that may be null still
      never convert (L0713).
-   - **Square root** (LN-906). `square_root(x)` is the binary64 value
-     nearest the exact root, as IEEE 754 requires: natively one
-     `sqrtsd`, and on the VM worked out in whole numbers
-     (`floats::square_root`), so the bits match and depend on no host
-     library. Its unit is the square root of the operand's: each base
+   - **Square root** (LN-906). `square_root(x)` is the float nearest
+     the exact root at `x`'s width, as IEEE 754 requires: natively one
+     `sqrtsd` (`sqrtss` at binary32), and on the VM worked out in whole
+     numbers (`floats::square_root`, `square_root32`), so the bits match
+     and depend on no host library. Its unit is the square root of the operand's: each base
      unit's power is halved and the scale's exact root taken
      (`square_metres` gives `metres`, `hectares` gives 100 metres,
      `count` gives `count`). A unit with an odd power, or a scale with no
@@ -984,9 +1028,17 @@ Every number's name ends with a letter that says which one it uses
      `cvttsd2si`), with the control word every process starts with
      (nearest even, no flush to zero); no x87 instruction and no FMA is
      ever emitted, so the bits match the VM's, which uses Rust's `f64` on
-     the same instructions. The tests run every float program on both
-     and compare the exact decimals (`native/agree.rs`), and the random
-     programs compute with floats too.
+     the same instructions. A binary32 float (LN-620) is held as the
+     binary64 value equal to it (every binary32 value is one), so it is
+     stored, shown, compared and rounded to a whole number as binary64
+     is; each operation narrows its operands to single precision
+     (`cvtsd2ss`, exact), computes with the single-precision instruction
+     (`addss`, `subss`, `mulss`, `divss`, `sqrtss`, `cvtsi2ss`), and
+     widens the result (`cvtss2sd`, exact), the VM's `f32` bits. A
+     binary32 array element takes 8 bytes, not 4 (LN-988). The tests run
+     every float program on both and compare the exact decimals
+     (`native/agree.rs`, `native/differential.rs` on Windows and Linux),
+     and the random programs compute at both widths.
    - **Compared.** C (Annex F) and Rust follow IEEE 754 and let NaN and
      infinity flow on, so a division by zero shows only where the value
      is used; MISRA C:2012 keeps floats but asks for no equality tests
@@ -4670,7 +4722,7 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
+9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 and binary32 (5.1, LN-620). Still open: a dimensionless binary32 float (LN-987), binary32's 4-byte storage natively (LN-988), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
 11. **A division that converts rounds twice:** a division says how it
     rounds (R104), and a conversion after it says how the conversion

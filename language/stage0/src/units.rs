@@ -204,7 +204,33 @@ enum U {
         /// of `scale / den`, so a change of delta converts at a
         /// destination as a change of scale does (R25).
         den: u64,
+        /// A float's width (LN-620); `Fw::No` for anything else.
+        fw: Fw,
     },
+}
+
+/// A float's width, as the unit checker follows it (LN-620): from its
+/// name's unit (`unit volts float 32;`), or, for `to_float(n)`, from what
+/// it meets or where it is stored, as a literal's unit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fw {
+    /// Not a float: a whole number or fixed point.
+    No,
+    B64,
+    B32,
+    /// `to_float(n)`: binary32 where it meets or is stored as binary32,
+    /// else binary64.
+    Any,
+}
+
+impl Fw {
+    fn width(self) -> Option<crate::floats::Width> {
+        match self {
+            Fw::B32 => Some(crate::floats::Width::B32),
+            Fw::B64 => Some(crate::floats::Width::B64),
+            Fw::No | Fw::Any => None,
+        }
+    }
 }
 
 fn count_u() -> U {
@@ -215,6 +241,7 @@ fn count_u() -> U {
         how: "count".into(),
         null: false,
         den: 0,
+        fw: Fw::No,
     }
 }
 
@@ -241,6 +268,7 @@ impl U {
                 zero,
                 how,
                 null,
+                fw,
                 ..
             } => U::Dim {
                 dim,
@@ -249,9 +277,27 @@ impl U {
                 how,
                 null,
                 den,
+                fw,
             },
             u => u,
         }
+    }
+
+    /// A float's width (LN-620); a literal's is `Any`, as its unit is.
+    fn fw(&self) -> Fw {
+        match self {
+            U::Dim { fw, .. } => *fw,
+            U::Flex => Fw::Any,
+            U::Skip => Fw::No,
+        }
+    }
+
+    /// The same unit with another float width.
+    fn with_fw(mut self, w: Fw) -> U {
+        if let U::Dim { fw, .. } = &mut self {
+            *fw = w;
+        }
+        self
     }
 }
 
@@ -282,6 +328,8 @@ struct Declared {
     /// unit's).
     point: Option<Point>,
     file: Option<String>,
+    /// Its floats are binary32 (`float 32`, LN-620).
+    single: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -321,6 +369,12 @@ pub struct Implicit {
     /// (then plus the one nearest the offset), each rounded to nearest
     /// even.
     pub float: bool,
+    /// A float's change of width (LN-620), done first: to binary32, rounded
+    /// to nearest even as the program wrote, or to binary64, exactly.
+    pub width: Option<crate::floats::Width>,
+    /// A float converted at binary32: the factor is the binary32 nearest
+    /// it, and each step rounds at binary32.
+    pub single: bool,
     /// What the engines compute: `(value * num + add) / den`.
     num: i64,
     add: i64,
@@ -372,6 +426,8 @@ pub struct Report {
     /// Each declared unit: name, dimension in base units (with its scale),
     /// definition, file.
     pub units: Vec<(String, String, Option<String>, Option<String>)>,
+    /// The units whose floats are binary32 (LN-620).
+    pub single: HashSet<String>,
     pub conversions: Vec<Conversion>,
     pub implicit: Vec<Implicit>,
     /// Each hole whose format converts to a unit (LN-484): the address of
@@ -391,6 +447,9 @@ pub struct Report {
     /// the N of the destination's delta 1/N: its range check, if any,
     /// shows decimals.
     stores: Vec<(usize, u64)>,
+    /// Float literals and `to_float` calls in binary32 places (LN-620), by
+    /// address: each is read at binary32.
+    single_at: Vec<usize>,
 }
 
 impl Report {
@@ -455,6 +514,7 @@ struct UnitChecker {
     written: Vec<(usize, u64)>,
     erased: Vec<usize>,
     stores: Vec<(usize, u64)>,
+    single: Vec<usize>,
 }
 
 //// The recipes' units, for working out a format's conversion before the
@@ -550,6 +610,7 @@ impl UnitChecker {
             written: Vec::new(),
             erased: Vec::new(),
             stores: Vec::new(),
+            single: Vec::new(),
         }
     }
 }
@@ -685,6 +746,12 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                 ),
             })
             .collect(),
+        single: c
+            .declared
+            .iter()
+            .filter(|d| d.single)
+            .map(|d| d.name.clone())
+            .collect(),
         conversions: c.conversions,
         implicit: c.implicit,
         holes: c.holes,
@@ -694,6 +761,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         written: c.written,
         erased: c.erased,
         stores: c.stores,
+        single_at: c.single,
     };
     (c.diags, report)
 }
@@ -723,6 +791,7 @@ pub fn apply(program: &mut Program, report: &Report) {
         shown: report.shown.iter().copied().collect(),
         written: report.written.iter().copied().collect(),
         erased: report.erased.iter().copied().collect(),
+        single: report.single_at.iter().copied().collect(),
     };
     for item in &mut program.items {
         // LN-108: a fixed-point range's bounds are its stored whole numbers
@@ -771,6 +840,7 @@ struct Rewrites<'r> {
     shown: HashMap<usize, u64>,
     written: HashMap<usize, u64>,
     erased: HashSet<usize>,
+    single: HashSet<usize>,
 }
 
 /// A fixed-point declaration's literal range bounds as its stored whole
@@ -906,7 +976,7 @@ fn apply_expr(e: &mut Expr, at: &Rewrites) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Stop { .. }
@@ -992,6 +1062,17 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
     if let Some(&k) = at.literals.get(&addr) {
         *e = whole_literal(k, span);
     }
+    // LN-620: a literal or `to_float(n)` in a binary32 place rounds once,
+    // straight to binary32.
+    if at.single.contains(&addr) {
+        match &mut e.kind {
+            ExprKind::Float { single, .. } => *single = true,
+            ExprKind::Call { callee, .. } if callee.norm == "to_float" => {
+                callee.norm = crate::floats::TO_FLOAT32.into();
+            }
+            _ => {}
+        }
+    }
     // `to_fixed(n)` is `n`: the stored whole number at delta 1.
     if at.erased.contains(&addr) {
         if let ExprKind::Call { args, .. } = &mut e.kind {
@@ -1060,6 +1141,7 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
                 rounding: c.rounding,
                 from: c.from.clone(),
                 to: c.to.clone(),
+                width: c.width,
             },
             span,
         };
@@ -1085,7 +1167,13 @@ pub fn listing(program: &Program, file: &str) -> String {
             let from = from
                 .as_deref()
                 .map_or(String::new(), |f| format!("  ({f})"));
-            out.push_str(&format!("  {name:<width$}  {what}{from}\n"));
+            // LN-620: a unit's floats are binary64 unless it says otherwise.
+            let single = if report.single.contains(name) {
+                "; its floats are binary32"
+            } else {
+                ""
+            };
+            out.push_str(&format!("  {name:<width$}  {what}{single}{from}\n"));
         }
     }
     if report.implicit.is_empty() {
@@ -1095,8 +1183,24 @@ pub fn listing(program: &Program, file: &str) -> String {
         let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
         implicit.sort_by_key(|c| (c.span.line, c.span.col));
         for c in implicit {
-            let rounding: String = if c.float {
-                "a float: times the factor's nearest binary64, rounded to nearest even".into()
+            let at = if c.single { "binary32" } else { "binary64" };
+            let rounding: String = if c.float && c.num == c.den && c.add == 0 {
+                // A change of width alone (LN-620).
+                match c.width {
+                    Some(crate::floats::Width::B32) => {
+                        "a float narrowed to binary32: rounded to nearest even, as `.round_nearest_even()` says".into()
+                    }
+                    _ => "a float widened to binary64: exact".into(),
+                }
+            } else if c.float {
+                let first = match c.width {
+                    Some(crate::floats::Width::B32) => {
+                        "narrowed to binary32 first, rounded to nearest even as written, then "
+                    }
+                    Some(crate::floats::Width::B64) => "widened to binary64 first (exact), then ",
+                    None => "",
+                };
+                format!("a float: {first}times the factor's nearest {at}, rounded to nearest even")
             } else if c.den == 1 && c.rounding != Rounding::Exact {
                 // LN-929: leaving fixed point names a method, exact or not.
                 format!(
@@ -1177,6 +1281,20 @@ impl UnitChecker {
                         (Some(f), None) => Some(show_factor(f)),
                         (None, d) => d.as_ref().map(show),
                     };
+                    // LN-620: a float is binary32 or binary64.
+                    if let Some((bits, span)) = u.float_bits {
+                        if bits != 32 && bits != 64 {
+                            self.err(
+                                "L0711",
+                                span,
+                                format!(
+                                    "a float is 32 or 64 bits wide, not {bits}: unit `{}`",
+                                    u.name.text
+                                ),
+                                "write `float 32` for IEEE 754 binary32 (single precision), or nothing for binary64, the default (LN-620)".into(),
+                            );
+                        }
+                    }
                     self.declared.push(Declared {
                         name: u.name.norm.clone(),
                         dim: Dim::new(),
@@ -1184,6 +1302,7 @@ impl UnitChecker {
                         definition,
                         point: None,
                         file: u.file.clone(),
+                        single: matches!(u.float_bits, Some((32, _))),
                     });
                     valid.push(u);
                 }
@@ -1679,6 +1798,8 @@ impl UnitChecker {
             return U::Skip;
         };
         let null = names::nullable_base(unit).is_some();
+        // A float's width is its unit's (LN-620).
+        let float = unit.ends_with("_f") || unit.ends_with("_nf");
         if word == "count" {
             return U::Dim {
                 dim: Dim::new(),
@@ -1687,6 +1808,7 @@ impl UnitChecker {
                 how: "count".into(),
                 null,
                 den: 0,
+                fw: if float { Fw::B64 } else { Fw::No },
             };
         }
         match self.by_name.get(word) {
@@ -1697,6 +1819,11 @@ impl UnitChecker {
                 how: word.to_string(),
                 null,
                 den: 0,
+                fw: match (float, self.declared[k].single) {
+                    (false, _) => Fw::No,
+                    (true, false) => Fw::B64,
+                    (true, true) => Fw::B32,
+                },
             },
             _ => U::Skip,
         }
@@ -2067,6 +2194,10 @@ impl UnitChecker {
         if let ExprKind::RangeCheck { value: inner, .. } = &value.kind {
             return self.store(want, got, inner, dest, target, kind);
         }
+        // LN-620: a float's width where it is stored.
+        let Some(width) = self.store_width(want, got, value, dest, target, kind) else {
+            return;
+        };
         // `x.round_toward_negative()` (or, once applied, its conversion): `x`, and how
         // to round it.
         let (shown, rounding) = match &value.kind {
@@ -2097,7 +2228,15 @@ impl UnitChecker {
         if self.fixed_store(want, got, (value, shown), rounding, dest, kind) {
             return;
         }
-        let outcome = self.convert_into(want, got, (shown, at), dest, target, kind, rounding);
+        let outcome = self.convert_into(
+            want,
+            got,
+            (shown, at),
+            dest,
+            target,
+            kind,
+            (rounding, width),
+        );
         let Some(r) = rounding else { return };
         let why = match outcome {
             Stored::Reported | Stored::Rounds => return,
@@ -2116,6 +2255,204 @@ impl UnitChecker {
                 r.method()
             ),
         );
+    }
+
+    /// A float stored where a float is wanted (LN-620): `Some` with the
+    /// change of width the store makes (`None` inside: none), or `None`
+    /// when the store is done or reported. binary32 and binary64 meet only
+    /// here, and only visibly: a binary32 value stored as binary64 widens
+    /// exactly, unless it was computed right there (L0899: the arithmetic
+    /// was rounded at binary32, which the binary64 name would hide); a
+    /// binary64 value stored as binary32 rounds, so the program writes
+    /// `.round_nearest_even()` (L0898), binary32's one rounding; a literal
+    /// or `to_float(n)` stored as binary32 is read at binary32, rounded
+    /// once from its exact value.
+    #[allow(clippy::type_complexity)]
+    fn store_width(
+        &mut self,
+        want: &U,
+        got: &U,
+        value: &Expr,
+        dest: &str,
+        target: Option<&Expr>,
+        kind: Dest,
+    ) -> Option<Option<crate::floats::Width>> {
+        use crate::floats::Width;
+        let Some(ww) = want.fw().width() else {
+            return Some(None);
+        };
+        let gw = got.fw();
+        // `x.round_nearest_even()` with `x` a float (or, once applied, its
+        // conversion to binary32).
+        let narrowing = match &value.kind {
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if crate::floats::written_float(receiver) => {
+                Rounding::from_method(&method.norm).map(|r| (&**receiver, r, method.span))
+            }
+            ExprKind::Convert {
+                value: inner,
+                width: Some(Width::B32),
+                rounding,
+                ..
+            } => Some((&**inner, *rounding, value.span)),
+            _ => None,
+        };
+        match (narrowing, ww, gw) {
+            (Some((inner, r, at)), Width::B32, Fw::B64) => {
+                if r != Rounding::NearestEven {
+                    self.err(
+                        "L0898",
+                        at,
+                        format!(
+                            "`{}` is binary64 and {dest} binary32, which a float reaches only by rounding to nearest even",
+                            show(inner)
+                        ),
+                        format!(
+                            "write `{}`: binary32 has one rounding, to the nearest binary32 value with ties to even (LN-620)",
+                            rounded_text(inner, Rounding::NearestEven.method())
+                        ),
+                    );
+                    return None;
+                }
+                let at = value as *const Expr as usize;
+                self.convert_into(
+                    want,
+                    got,
+                    (inner, at),
+                    dest,
+                    target,
+                    kind,
+                    (Some(r), Some(Width::B32)),
+                );
+                None
+            }
+            (None, Width::B32, Fw::B64) => {
+                self.err(
+                    "L0898",
+                    value.span,
+                    format!(
+                        "`{}` is binary64, and {dest} is binary32: storing it there rounds",
+                        show(value)
+                    ),
+                    format!(
+                        "say so where it is stored: `{}`, rounded to the nearest binary32 value with ties to even, binary32's one rounding (LN-620); `lane units` lists it",
+                        rounded_text(value, Rounding::NearestEven.method())
+                    ),
+                );
+                None
+            }
+            (None, Width::B64, Fw::B32) if computed(value) => {
+                self.err(
+                    "L0899",
+                    value.span,
+                    format!(
+                        "`{}` is computed in binary32, then stored in {dest}, which is binary64: its rounding at binary32 would not show",
+                        show(value)
+                    ),
+                    "store the result in a binary32 name first, so its rounding is where binary32 is written, then store that name here (widening a stored value is exact); or store the operands in binary64 names first, to compute in binary64 (LN-620)".into(),
+                );
+                None
+            }
+            (None, Width::B64, Fw::B32) => Some(Some(Width::B64)),
+            (None, Width::B32, Fw::Any) => {
+                self.single(value);
+                Some(None)
+            }
+            _ => Some(None),
+        }
+    }
+
+    /// Float literals and `to_float(n)` calls in `e`, which takes binary32
+    /// from what it meets or where it is stored (LN-620): each is read at
+    /// binary32 (`Report::single`). One with no binary32 value (beyond
+    /// about 3.4 * 10^38, or nearer zero than any binary32) is L0106.
+    fn single(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Float { digits, .. } => {
+                if crate::floats::literal32(digits).is_none() {
+                    self.err(
+                        "L0106",
+                        e.span,
+                        format!(
+                            "`{}` has no binary32 value: it is too large, or so near zero that it would become 0",
+                            show(e)
+                        ),
+                        "a binary32 float is at most about 3.4 * 10^38 in size, and the smallest that isn't zero is about 1.4 * 10^-45; name it in a binary64 unit, or write a smaller number (LN-620)".into(),
+                    );
+                }
+                self.single.push(e as *const Expr as usize);
+            }
+            ExprKind::Call { callee, .. } if callee.norm == "to_float" => {
+                self.single.push(e as *const Expr as usize);
+            }
+            ExprKind::Call { callee, args } if callee.norm == "square_root" => {
+                args.iter().for_each(|a| self.single(a));
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => self.single(operand),
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_),
+                ..
+            } => {
+                for o in e.operands() {
+                    self.single(o);
+                }
+            }
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.single(value)
+            }
+            _ => {}
+        }
+    }
+
+    /// Two floats in one operation (LN-620): one width, never binary32
+    /// and binary64 together (L0899). A literal or `to_float(n)` takes the
+    /// other side's. The width of the result.
+    fn meet(
+        &mut self,
+        what: &str,
+        whole: &Expr,
+        l: (&Expr, Fw),
+        r: (&Expr, Fw),
+        report: bool,
+    ) -> Fw {
+        match (l.1, r.1) {
+            // Reported once: the result takes either width.
+            (Fw::B32, Fw::B64) | (Fw::B64, Fw::B32) if !report => Fw::Any,
+            (Fw::B32, Fw::B64) | (Fw::B64, Fw::B32) => {
+                let side = |(e, w): (&Expr, Fw)| {
+                    format!(
+                        "`{}` is {}",
+                        show(e),
+                        w.width().map_or("a float", |w| w.text())
+                    )
+                };
+                self.err(
+                    "L0899",
+                    whole.span,
+                    format!(
+                        "{what} mixes binary32 and binary64 floats: {}, but {}",
+                        side(l),
+                        side(r)
+                    ),
+                    "store one side first in a name of the other's width: a binary32 value widens to binary64 exactly; a binary64 value narrows to binary32 with `.round_nearest_even()` (LN-620)".into(),
+                );
+                Fw::Any
+            }
+            (Fw::B32, Fw::Any) => {
+                self.single(r.0);
+                Fw::B32
+            }
+            (Fw::Any, Fw::B32) => {
+                self.single(l.0);
+                Fw::B32
+            }
+            (Fw::Any, x) => x,
+            (x, _) => x,
+        }
     }
 
     /// What a destination does with fixed point (LN-108), before any
@@ -2380,7 +2717,7 @@ impl UnitChecker {
         dest: &str,
         target: Option<&Expr>,
         kind: Dest,
-        rounding: Option<Rounding>,
+        (rounding, width): (Option<Rounding>, Option<crate::floats::Width>),
     ) -> Stored {
         let (
             U::Dim {
@@ -2398,15 +2735,24 @@ impl UnitChecker {
                 how,
                 null: gnull,
                 den: gden,
+                ..
             },
         ) = (want, got)
         else {
             return Stored::Same;
         };
-        if w == g && ws == gs && wz == gz && wden == gden {
+        if w == g && ws == gs && wz == gz && wden == gden && width.is_none() {
             return Stored::Same;
         }
         let (from, to) = (self.name_of(g, *gs, *gz), self.name_of(w, *ws, *wz));
+        // LN-620: a float names its width beside its unit where it changes.
+        let (from, to) = match width {
+            Some(_) => (
+                format!("{from} ({})", got.fw().width().map_or("", |w| w.text())),
+                format!("{to} ({})", want.fw().width().map_or("", |w| w.text())),
+            ),
+            None => (from, to),
+        };
         // With a fixed-point delta (LN-108), for the conversion's report.
         let (from_at, to_at) = (at_delta(from.clone(), *gden), at_delta(to.clone(), *wden));
         if w != g {
@@ -2508,6 +2854,9 @@ impl UnitChecker {
         // sees where a fraction could have been.
         let leaves_fixed = *gden > 0 && *wden == 0 && !float;
         let rounding = match rounding {
+            // binary32 is reached by rounding to nearest even, as written
+            // (LN-620).
+            _ if float && width == Some(crate::floats::Width::B32) => Rounding::NearestEven,
             _ if float => Rounding::Exact,
             Some(r) if den == 1 && leaves_fixed => r,
             None if den == 1 && leaves_fixed => {
@@ -2563,6 +2912,8 @@ impl UnitChecker {
             offset,
             rounding,
             float,
+            width,
+            single: want.fw() == Fw::B32,
             num,
             add,
             den,
@@ -2607,6 +2958,7 @@ impl UnitChecker {
                     how: hb,
                     null,
                     den: db,
+                    fw,
                 },
             ) => {
                 if a == b && sa == sb && za == zb && da == db {
@@ -2617,6 +2969,7 @@ impl UnitChecker {
                         how: ha,
                         null,
                         den: da,
+                        fw,
                     };
                 }
                 if a == b && sa == sb && za == zb {
@@ -2698,6 +3051,7 @@ impl UnitChecker {
                         scale,
                         null,
                         den,
+                        fw,
                         ..
                     } => U::Dim {
                         dim,
@@ -2706,6 +3060,7 @@ impl UnitChecker {
                         how,
                         null,
                         den,
+                        fw,
                     },
                     u => u,
                 }
@@ -2731,6 +3086,7 @@ impl UnitChecker {
                         how: format!("{how} - {how}"),
                         null,
                         den,
+                        fw: Fw::No,
                     },
                     u => u,
                 }
@@ -2763,6 +3119,7 @@ impl UnitChecker {
                 how,
                 null,
                 den,
+                ..
             },
             by_u,
         ) = (reading.1, by.1)
@@ -2788,6 +3145,7 @@ impl UnitChecker {
                         how: how.clone(),
                         null: false,
                         den,
+                        fw: Fw::No,
                     };
                     self.flex_meets(by.0, &at, whole);
                 }
@@ -2798,6 +3156,7 @@ impl UnitChecker {
                     how,
                     null: false,
                     den,
+                    fw: Fw::No,
                 };
             }
         };
@@ -2809,6 +3168,7 @@ impl UnitChecker {
                 how,
                 null: null || bnull,
                 den,
+                fw: Fw::No,
             };
         }
         if bd == dim && bs == scale {
@@ -3444,7 +3804,7 @@ impl UnitChecker {
                 self.decimals.insert(e as *const Expr as usize, e.span);
                 U::Flex
             }
-            ExprKind::Int(_) | ExprKind::Float(_) => U::Flex,
+            ExprKind::Int(_) | ExprKind::Float { .. } => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
             // A hole shows its value as it is (LN-253), or converted to
             // the unit its format names (LN-484). A fixed-point value
@@ -3759,8 +4119,33 @@ impl UnitChecker {
     }
 
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, whole: &Expr, l: U) -> U {
-        let span = whole.span;
         let r = self.expr(rhs);
+        let what = format!("`{}`", op.symbol());
+        // LN-620: two floats of one width, and the result has it.
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_))
+            && (l.fw() != Fw::No || r.fw() != Fw::No)
+        {
+            let (lw, rw) = (l.fw(), r.fw());
+            let before = self.diags.len();
+            let u = self.binary_unit(op, lhs, rhs, whole, (l, r));
+            // Two units that don't match say so first; storing one converts
+            // its width too.
+            let report = self.diags.len() == before;
+            let fw = self.meet(&what, whole, (lhs, lw), (rhs, rw), report);
+            return u.with_fw(fw);
+        }
+        self.binary_unit(op, lhs, rhs, whole, (l, r))
+    }
+
+    fn binary_unit(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        whole: &Expr,
+        (l, r): (U, U),
+    ) -> U {
+        let span = whole.span;
         let what = format!("`{}`", op.symbol());
         // A reading only moves by differences and compares (R101).
         if matches!(op, BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod)
@@ -3828,6 +4213,7 @@ impl UnitChecker {
                         how: format!("count / {}", group(&how)),
                         null: false,
                         den: quotient(self, 0, den),
+                        fw: Fw::No,
                     },
                     (
                         U::Dim {
@@ -3866,6 +4252,7 @@ impl UnitChecker {
                                 group(&hb)
                             ),
                             null: false,
+                            fw: Fw::No,
                         }
                     }
                 }
@@ -3911,6 +4298,7 @@ impl UnitChecker {
                             how: ha,
                             null: false,
                             den: da,
+                            fw: Fw::No,
                         };
                     }
                     if a == b {
@@ -3984,6 +4372,7 @@ impl UnitChecker {
             "to_byte",
             "to_count",
             "to_float",
+            crate::floats::TO_FLOAT32,
             "to_fixed",
         ];
         if takes_whole.contains(&name) && arg(0).den() > 0 {
@@ -4068,16 +4457,34 @@ impl UnitChecker {
                 );
                 U::Skip
             }
-            "absolute_value" | "to_float" => arg(0),
+            "absolute_value" => arg(0),
+            // LN-620: binary32 where it meets or is stored as binary32.
+            "to_float" => arg(0).with_fw(Fw::Any),
+            crate::floats::TO_FLOAT32 => arg(0).with_fw(Fw::B32),
             "square_root" if arg(0).reading() => {
                 self.reading_operand(call, ("takes the square root of", "square-rooted"), &arg(0));
                 U::Skip
             }
-            "square_root" => self.square_root(call, args.first().copied(), arg(0)),
+            "square_root" => {
+                let fw = arg(0).fw();
+                self.square_root(call, args.first().copied(), arg(0))
+                    .with_fw(fw)
+            }
             // `on compare(a, b)` (R20): one unit on both sides, as a
             // comparison.
             "compare" if args.len() == 2 => {
+                let before = self.diags.len();
                 self.same("`compare`", call, (args[0], arg(0)), (args[1], arg(1)));
+                if arg(0).fw() != Fw::No || arg(1).fw() != Fw::No {
+                    let report = self.diags.len() == before;
+                    self.meet(
+                        "`compare`",
+                        call,
+                        (args[0], arg(0).fw()),
+                        (args[1], arg(1).fw()),
+                        report,
+                    );
+                }
                 U::Skip
             }
             "to_count" => {
@@ -4172,6 +4579,7 @@ impl UnitChecker {
             how: format!("square root of {how}"),
             null,
             den: 0,
+            fw: Fw::No,
         }
     }
 
@@ -4259,6 +4667,7 @@ fn with_null(u: U, null: bool) -> U {
             zero,
             how,
             den,
+            fw,
             ..
         } => U::Dim {
             dim,
@@ -4267,6 +4676,7 @@ fn with_null(u: U, null: bool) -> U {
             how,
             null,
             den,
+            fw,
         },
         u => u,
     }
@@ -4310,6 +4720,24 @@ fn at_delta(name: String, den: u64) -> String {
 }
 
 /// A number literal, as written: digits or a decimal, maybe negated.
+/// A float computed where it is written (LN-620): arithmetic or a square
+/// root, rounded there at its width.
+fn computed(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Binary {
+            op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_),
+            ..
+        } => true,
+        ExprKind::Call { callee, .. } => callee.norm == "square_root",
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => computed(operand),
+        ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => computed(value),
+        _ => false,
+    }
+}
+
 fn literal_number(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Decimal(_) => true,
@@ -4520,7 +4948,7 @@ pub fn show(e: &Expr) -> String {
     }
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
-        ExprKind::Float(s) => format!("{}f", crate::lexer::show_int(s)),
+        ExprKind::Float { digits, .. } => format!("{}f", crate::lexer::show_int(digits)),
         ExprKind::Stop { .. } => "stop".into(),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
         ExprKind::Bits(v) => crate::lexer::show_hex(*v),

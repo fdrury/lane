@@ -289,7 +289,8 @@ RANGES OF WHOLE NUMBERS
   (L0107). Division says how it rounds unless it is exact (L0717):
       variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
 
-  A float (`_f`) is an IEEE 754 binary64 number, never NaN or infinite:
+  A float (`_f`) is an IEEE 754 binary64 number (binary32 where its
+  unit's recipe says `unit volts float 32;`), never NaN or infinite:
   a divisor of zero stops the program (L1002), and so does a result too
   large (L1009). Its literals show their fraction and end in `f` (`0.5f`);
   an exponent always shows its sign (`6.022e+23f`, `1.0e-300f`).

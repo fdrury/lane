@@ -276,11 +276,40 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
         c.rex_present = true;
         b = c.byte()?;
     }
+    // `F3 0F`: the scalar single-precision forms (binary32, LN-620), which
+    // share `rep`'s prefix; `F3 0F 5A` widens one.
+    let ss = rep
+        && b == 0x0F
+        && matches!(
+            c.code.get(c.p),
+            Some(0x58 | 0x59 | 0x5C | 0x5E | 0x51 | 0x5A | 0x2A)
+        );
+    if ss {
+        rep = false;
+    }
     // Text, a pending RIP displacement, and a branch displacement.
     let mut rip: Option<i32> = None;
     let mut branch: Option<i32> = None;
     let mut conditional = false;
     let text = match b {
+        0x0F if ss => {
+            let op = c.byte()?;
+            let m = c.modrm()?;
+            let Rm::Reg(rm) = m.rm else {
+                return None;
+            };
+            let xmm = |n: u8| format!("xmm{n}");
+            match (op, c.w()) {
+                (0x58, false) => format!("addss {}, {}", xmm(m.reg), xmm(rm)),
+                (0x59, false) => format!("mulss {}, {}", xmm(m.reg), xmm(rm)),
+                (0x5C, false) => format!("subss {}, {}", xmm(m.reg), xmm(rm)),
+                (0x5E, false) => format!("divss {}, {}", xmm(m.reg), xmm(rm)),
+                (0x51, false) => format!("sqrtss {}, {}", xmm(m.reg), xmm(rm)),
+                (0x5A, false) => format!("cvtss2sd {}, {}", xmm(m.reg), xmm(rm)),
+                (0x2A, true) => format!("cvtsi2ss {}, {}", xmm(m.reg), R64[rm as usize]),
+                _ => return None,
+            }
+        }
         // SSE2 scalar doubles (floats, R116): only register forms.
         0x0F if sd || (c.opsize16 && matches!(c.code.get(c.p), Some(0x6E | 0x7E | 0x2E))) => {
             let op = c.byte()?;
@@ -295,6 +324,7 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
                 (true, false, 0x5C, false) => format!("subsd {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x5E, false) => format!("divsd {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x51, false) => format!("sqrtsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x5A, false) => format!("cvtsd2ss {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x2A, true) => {
                     format!("cvtsi2sd {}, {}", xmm(m.reg), R64[rm as usize])
                 }
@@ -625,6 +655,14 @@ mod tests {
         check("F2 0F 59 C1", "mulsd xmm0, xmm1");
         check("F2 0F 51 C0", "sqrtsd xmm0, xmm0");
         check("F2 0F 5E C1", "divsd xmm0, xmm1");
+        check("F3 0F 58 C1", "addss xmm0, xmm1");
+        check("F3 0F 5C C1", "subss xmm0, xmm1");
+        check("F3 0F 59 C1", "mulss xmm0, xmm1");
+        check("F3 0F 5E C1", "divss xmm0, xmm1");
+        check("F3 0F 51 C0", "sqrtss xmm0, xmm0");
+        check("F2 0F 5A C0", "cvtsd2ss xmm0, xmm0");
+        check("F3 0F 5A C1", "cvtss2sd xmm0, xmm1");
+        check("F3 48 0F 2A C0", "cvtsi2ss xmm0, rax");
         check("66 0F 2E C1", "ucomisd xmm0, xmm1");
         check("F2 48 0F 2A C8", "cvtsi2sd xmm1, rax");
         check("F2 48 0F 2C C0", "cvttsd2si rax, xmm0");

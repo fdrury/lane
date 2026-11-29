@@ -113,7 +113,7 @@ pub(super) fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Stop { .. }

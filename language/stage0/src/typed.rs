@@ -163,8 +163,8 @@ impl Table {
         let mut found = false;
         let mut v = |e: &Expr| {
             let t = self.ty(e);
-            found |= matches!(t.present(), Type::Float)
-                || matches!(t, Type::Array(elem, _) if matches!(elem.present(), Type::Float));
+            found |= matches!(t.present(), Type::Float | Type::Float32)
+                || matches!(t, Type::Array(elem, _) if matches!(elem.present(), Type::Float | Type::Float32));
         };
         each_expr(program, &mut v);
         found
@@ -205,6 +205,7 @@ pub fn analyse(program: &mut Program) -> Table {
     let mut next = 1u32;
     number_program(program, &mut next);
     let mut t = Typer::new(next as usize);
+    t.widths = crate::floats::Widths::of(&program.items);
     t.program(program);
     t.table
 }
@@ -394,7 +395,7 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Str(_)
         | ExprKind::Stop { .. }
         | ExprKind::Null
@@ -679,6 +680,8 @@ struct Typer<'p> {
     /// type is known).
     records: Vec<(SymbolId, &'p RecordDecl)>,
     frame: Frame,
+    /// The binary32 units (LN-620).
+    widths: crate::floats::Widths,
 }
 
 impl<'p> Typer<'p> {
@@ -695,6 +698,7 @@ impl<'p> Typer<'p> {
             functions: HashMap::new(),
             records: Vec::new(),
             frame: Frame::default(),
+            widths: crate::floats::Widths::default(),
         }
     }
 
@@ -1094,7 +1098,11 @@ impl<'p> Typer<'p> {
             "byte" => Type::Byte,
             // A fixed-point value is its stored whole number (LN-108).
             u if u.ends_with("_i") || u.ends_with("_q") => Type::Whole,
-            u if u.ends_with("_f") => Type::Float,
+            // LN-620: binary32 where the unit's recipe says `float 32`.
+            u if u.ends_with("_f") => match self.widths.of_unit(u) {
+                Some(crate::floats::Width::B32) => Type::Float32,
+                _ => Type::Float,
+            },
             _ => Type::Unknown,
         }
     }
@@ -1407,7 +1415,8 @@ impl<'p> Typer<'p> {
             ExprKind::Bool(_) => Type::Flag,
             // No engine holds a decimal yet (L1012 when it runs).
             ExprKind::Decimal(_) => Type::Unknown,
-            ExprKind::Float(_) => Type::Float,
+            ExprKind::Float { single: true, .. } => Type::Float32,
+            ExprKind::Float { .. } => Type::Float,
             ExprKind::Str(s) if s.len() == 1 => Type::Character,
             ExprKind::Str(s) => Type::Character.array(vec![Dim::Fixed(s.len() as u64)]),
             ExprKind::Holes { parts, cap } => {
@@ -1525,7 +1534,7 @@ impl<'p> Typer<'p> {
                 if Rounding::from_method(&method.norm).is_some() {
                     // A float rounded is a whole number (LN-202).
                     return match r.present() {
-                        Type::Float => Type::Whole,
+                        Type::Float | Type::Float32 => Type::Whole,
                         _ => r,
                     };
                 }
@@ -1575,6 +1584,19 @@ impl<'p> Typer<'p> {
                 self.view_type(b.present(), start, length.as_deref(), rest)
             }
             ExprKind::Named { .. } => Type::Unknown,
+            // A float's change of width (LN-620).
+            ExprKind::Convert {
+                value,
+                width: Some(w),
+                ..
+            } => {
+                let t = self.expr(value);
+                match (t.present(), w) {
+                    (Type::Float | Type::Float32, crate::floats::Width::B32) => Type::Float32,
+                    (Type::Float | Type::Float32, crate::floats::Width::B64) => Type::Float,
+                    _ => t,
+                }
+            }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)
             }

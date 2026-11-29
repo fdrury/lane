@@ -676,7 +676,7 @@ fn each_child(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Stop { .. }
         | ExprKind::Str(_)
         | ExprKind::Name(_)

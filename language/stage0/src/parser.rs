@@ -695,9 +695,26 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        // `float 32` (LN-620): the width of every float in this unit. `float`
+        // is a word here only, so it needs no keyword.
+        let float_bits = if matches!(self.peek(), Tok::Ident(s) if s.eq_ignore_ascii_case("float"))
+        {
+            self.bump();
+            let span = self.span();
+            let Tok::Int(digits) = self.peek().clone() else {
+                self.error_expected(
+                    "`32` or `64`, the width of the unit's floats in bits (`unit volts float 32;`)",
+                );
+                return Err(());
+            };
+            self.bump();
+            Some((digits.replace('_', "").parse().unwrap_or(0), span))
+        } else {
+            None
+        };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 * metres;`, or `unit celsius is reading of kelvin offset 27_315/100;`)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 * metres;`, or `unit celsius is reading of kelvin offset 27_315/100;`, each with `float 32` before the `;` if its floats are binary32)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
@@ -705,6 +722,7 @@ impl<'a> Parser<'a> {
             factor,
             reading_of,
             offset,
+            float_bits,
             file: None,
             span: start.to(end),
         }))
@@ -3713,7 +3731,10 @@ impl<'a> Parser<'a> {
         }
         Ok(Expr {
             id: crate::ast::NodeId::NONE,
-            kind: ExprKind::Float(s),
+            kind: ExprKind::Float {
+                digits: s,
+                single: false,
+            },
             span: start,
         })
     }

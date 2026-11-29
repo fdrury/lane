@@ -116,6 +116,13 @@ pub const ALL: &[Builtin] = &[
         is_procedure: false,
         arity: 1,
     },
+    // `to_float(n)` where binary32 is wanted (LN-620): the unit checker
+    // renames the call; no program can write the name.
+    Builtin {
+        name: crate::floats::TO_FLOAT32,
+        is_procedure: false,
+        arity: 1,
+    },
     // The correctly rounded square root of a float (LN-906), in the
     // square root of its unit.
     Builtin {
@@ -363,6 +370,9 @@ pub enum Id {
     AbsoluteValue,
     /// `to_float(n)`.
     ToFloat,
+    /// `to_float(n)` in a binary32 place (LN-620), never written: the unit
+    /// checker renames the call (`floats::TO_FLOAT32`).
+    ToFloat32,
     /// `square_root(x)`, of a float.
     SquareRoot,
     /// `compare(a, b)`, giving a `Compare_Outcome`.
@@ -391,6 +401,7 @@ impl Id {
             "to_byte" => Id::ToByte,
             "absolute_value" => Id::AbsoluteValue,
             "to_float" => Id::ToFloat,
+            crate::floats::TO_FLOAT32 => Id::ToFloat32,
             "square_root" => Id::SquareRoot,
             "compare" => Id::Compare,
             _ => Id::Process(crate::process::NAMES.iter().position(|n| *n == name)? as u8),
@@ -507,9 +518,16 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             let n = int(next())?;
             Ok(Some(Value::Float(crate::floats::from_whole(n))))
         }
+        Id::ToFloat32 => {
+            let n = int(next())?;
+            Ok(Some(Value::Float32(crate::floats::from_whole32(n))))
+        }
         Id::SquareRoot => match next() {
             Value::Float(x) => crate::floats::square_root(x)
                 .map(|v| Some(Value::Float(v)))
+                .map_err(|f| rt(f.code(), span, f.message())),
+            Value::Float32(x) => crate::floats::square_root32(x)
+                .map(|v| Some(Value::Float32(v)))
                 .map_err(|f| rt(f.code(), span, f.message())),
             v => Err(rt(
                 "L1010",
@@ -527,6 +545,10 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             }))
         }
         Id::ToWhole(rounding) => match next() {
+            // Every binary32 value is a binary64 value (LN-620).
+            Value::Float32(x) => crate::floats::to_whole(f64::from(x), rounding)
+                .map(|v| Some(Value::Int(v)))
+                .map_err(|f| rt(f.code(), span, f.message())),
             Value::Float(x) => crate::floats::to_whole(x, rounding)
                 .map(|v| Some(Value::Int(v)))
                 .map_err(|f| rt(f.code(), span, f.message())),

@@ -802,6 +802,73 @@ fn floats_match_the_vm() {
     }
 }
 
+/// binary32 floats (LN-620): random values through every operation with
+/// the SSE single-precision instructions, conversions between binary32
+/// and binary64 units, and the checks at binary32's own limits, as the VM
+/// computes them with Rust's `f32`, on Windows and on Linux, to the bit.
+#[test]
+fn binary32_floats_match_the_vm() {
+    let (recipes, src, out) = crate::tests_floats::random_float32_program();
+    recipes_ok("floats32", &src, &recipes, &out);
+    let large = "constant LARGE__VOLTS_F := 3.0e+38f;
+constant TWO__VOLTS_F := 2.0f;
+constant HUGE__METRES_F := 1.0e+39f;
+constant MINUS__SQUARE_VOLTS_F := -2.0f;
+
+";
+    for (k, (body, code)) in [
+        (
+            "    variable p__square_volts_f := LARGE__VOLTS_F * TWO__VOLTS_F;
+",
+            "L1009",
+        ),
+        (
+            "    variable v__volts_f := TWO__VOLTS_F / -0.0f;
+",
+            "L1002",
+        ),
+        (
+            "    variable f__feet_f := HUGE__METRES_F.round_nearest_even();
+",
+            "L1009",
+        ),
+        (
+            "    variable m__millivolts_f := LARGE__VOLTS_F;
+",
+            "L1009",
+        ),
+        (
+            "    variable v__volts_f := square_root(MINUS__SQUARE_VOLTS_F);
+",
+            "L1110",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = format!(
+            "{large}procedure main(void) {{
+{body}    return;
+}}
+"
+        );
+        let recipes = vec![Recipe {
+            file: "units.recipe".into(),
+            source: crate::tests_floats::SINGLE_UNITS.into(),
+        }];
+        let name = format!("float32_fail_{k}");
+        let o = same_with(&name, &src, &recipes, "main", &[]);
+        assert_eq!(o.exit, 70, "{name}");
+        assert_eq!(
+            error_at(&o),
+            (code.to_string(), 7),
+            "{name}:
+{}",
+            o.stderr
+        );
+    }
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
     let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";

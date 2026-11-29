@@ -855,7 +855,7 @@ impl Checker {
             ExprKind::Bits(_) => Ty::scalar(Type::Bits(0), 0),
             ExprKind::Bool(_) => Ty::scalar(Type::Flag, 0),
             ExprKind::Decimal(_) => Ty::scalar(Type::Unknown, 0),
-            ExprKind::Float(_) => Ty::scalar(Type::Float, 0),
+            ExprKind::Float { .. } => Ty::scalar(Type::Float, 0),
             ExprKind::Str(s) => Ty::scalar(Type::Character, if s.len() == 1 { 0 } else { 1 }),
             // Never a character, even with one hole (LN-253).
             ExprKind::Holes { .. } => Ty::scalar(Type::Character, 1),
@@ -5554,7 +5554,7 @@ impl Checker {
                 | ExprKind::Bits(_)
                 | ExprKind::Bool(_)
                 | ExprKind::Decimal(_)
-                | ExprKind::Float(_)
+                | ExprKind::Float { .. }
         ) {
             return false;
         }
@@ -6173,7 +6173,7 @@ impl Checker {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float { .. }
             | ExprKind::Str(_)
             | ExprKind::Null => {}
             ExprKind::Holes { .. } => self.holes(e, false),
@@ -7020,7 +7020,7 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float { .. }
         | ExprKind::Str(_)
         | ExprKind::Stop { .. }
         | ExprKind::Null
@@ -7564,7 +7564,7 @@ impl Lower {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float { .. }
             | ExprKind::Str(_)
             | ExprKind::Holes { .. }
             | ExprKind::Name(_)

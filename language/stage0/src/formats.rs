@@ -377,6 +377,11 @@ pub fn show(v: &Value, plan: &Plan) -> Vec<u8> {
     match v {
         Value::Int(n) => apply(&raw_whole(*n, plan), &plan.spec(Shown::Whole)),
         Value::Float(x) => apply(crate::floats::show(*x).as_bytes(), &plan.spec(Shown::Float)),
+        // Every binary32 value is a binary64 value (LN-620).
+        Value::Float32(x) => apply(
+            crate::floats::show(f64::from(*x)).as_bytes(),
+            &plan.spec(Shown::Float),
+        ),
         Value::Char(c) => apply(&[*c], &plan.spec(Shown::Text)),
         Value::Array(items) => {
             let mut text: Vec<u8> = items

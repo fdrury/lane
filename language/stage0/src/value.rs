@@ -23,6 +23,9 @@ pub enum Value {
     Int(i64),
     /// A float (`_f`, R59): binary64, never NaN or infinite (`floats.rs`).
     Float(f64),
+    /// A float of a unit whose recipe says `float 32` (LN-620): binary32,
+    /// never NaN or infinite.
+    Float32(f32),
     Char(u8),
     Bool(bool),
     /// A bit pattern of `width` bits (8/16/32/64). Width 0 marks a literal
@@ -355,6 +358,7 @@ impl Value {
         match self {
             Value::Int(_) => "number",
             Value::Float(_) => "float",
+            Value::Float32(_) => "binary32 float",
             Value::Char(_) => "character",
             Value::Bool(_) => "condition",
             Value::Bits { .. } => "bit pattern",
@@ -370,6 +374,7 @@ impl Value {
         match self {
             Value::Int(i) => i.to_string(),
             Value::Float(x) => crate::floats::show(*x),
+            Value::Float32(x) => crate::floats::show(f64::from(*x)),
             Value::Char(c) => (*c as char).to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Bits { value, width } => {

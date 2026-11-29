@@ -418,6 +418,15 @@ pub fn check_parsed_in(
             && !(d.file.is_none() && expanded.untouched.iter().any(|o| inside(d.span, o)))
     }));
     diags.extend(expanded.diags);
+    // LN-620: a float rounded by another method where binary32 is wanted
+    // is L0898, which says what to write; the whole number the method
+    // gives isn't reported again as a store of the wrong type.
+    let narrowed: Vec<span::Span> = diags
+        .iter()
+        .filter(|d| d.code == "L0898")
+        .map(|d| d.span)
+        .collect();
+    diags.retain(|d| d.code != "L0834" || !narrowed.iter().any(|n| inside(*n, &d.span)));
     diags.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
     // A place read and written by one statement (`x[i] += 2;`) is checked
     // twice; report each problem once.

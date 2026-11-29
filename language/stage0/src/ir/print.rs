@@ -287,9 +287,10 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
             with(format!("{parts:?}"))
         }
         Op::Convert(id) => {
-            let (num, add, den, rounding, from, to) = &ir.conversions[*id as usize];
+            let (num, add, den, rounding, from, to, width) = &ir.conversions[*id as usize];
+            let width = width.map_or(String::new(), |w| format!(" to {}", w.text()));
             with(format!(
-                "{from}->{to} *{num}+{add}/{den} {}",
+                "{from}->{to} *{num}+{add}/{den} {}{width}",
                 rounding_name(*rounding)
             ))
         }
@@ -328,6 +329,7 @@ pub fn builtin_name(b: super::Builtin) -> String {
         B::ToByte => "to_byte".into(),
         B::AbsoluteValue => "absolute_value".into(),
         B::ToFloat => "to_float".into(),
+        B::ToFloat32 => "to_float (binary32)".into(),
         B::SquareRoot => "square_root".into(),
         B::Compare => "compare".into(),
         B::ToWhole(r) => r.method().into(),
@@ -352,6 +354,7 @@ pub fn show_type(t: &Type) -> String {
     match t {
         Type::Whole => "whole".into(),
         Type::Float => "float".into(),
+        Type::Float32 => "binary32 float".into(),
         Type::Character => "character".into(),
         Type::Flag => "flag".into(),
         Type::Bits(0) => "bits literal".into(),

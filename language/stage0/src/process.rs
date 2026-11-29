@@ -376,6 +376,9 @@ fn bytes_of(v: &Value, name: &str, span: Span) -> R<Vec<u8>> {
         Value::Float(x) if matches!(name, "write_output" | "write_error") => {
             Some(crate::floats::show(*x).into_bytes())
         }
+        Value::Float32(x) if matches!(name, "write_output" | "write_error") => {
+            Some(crate::floats::show(f64::from(*x)).into_bytes())
+        }
         v => byte(v).map(|b| vec![b]),
     };
     bytes.ok_or_else(|| {

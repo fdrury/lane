@@ -13,7 +13,7 @@ pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Ok(x < y),
         (Value::Char(x), Value::Char(y)) => Ok(x < y),
-        (Value::Float(_), _) | (_, Value::Float(_)) => {
+        (Value::Float(_) | Value::Float32(_), _) | (_, Value::Float(_) | Value::Float32(_)) => {
             Err(fault(crate::types::float_order(), span))
         }
         _ => Err(rt(
@@ -31,7 +31,7 @@ pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
         // Inside records, a nullable field may be null on one side.
         (Value::Null, Value::Null) => Ok(true),
         (Value::Null, _) | (_, Value::Null) => Ok(false),
-        (Value::Float(_), _) | (_, Value::Float(_)) => {
+        (Value::Float(_) | Value::Float32(_), _) | (_, Value::Float(_) | Value::Float32(_)) => {
             Err(fault(crate::types::float_order(), span))
         }
         (Value::Record(x), Value::Record(y)) => {
@@ -121,14 +121,17 @@ pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {
             std::cmp::Ordering::Less => 2,
         }),
         (Value::Float(x), Value::Float(y)) => Ok(crate::floats::compare(*x, *y)),
-        (Value::Int(_), Value::Float(_)) => Err(fault(
-            crate::types::mixed(crate::types::Operand::Whole, crate::types::Operand::Float),
-            span,
-        )),
-        (Value::Float(_), Value::Int(_)) => Err(fault(
-            crate::types::mixed(crate::types::Operand::Float, crate::types::Operand::Whole),
-            span,
-        )),
+        // Every binary32 value is a binary64 value (LN-620).
+        (Value::Float32(x), Value::Float32(y)) => {
+            Ok(crate::floats::compare(f64::from(*x), f64::from(*y)))
+        }
+        (Value::Float(_) | Value::Float32(_), Value::Float(_) | Value::Float32(_)) => {
+            Err(fault(crate::types::widths(operand(a), operand(b)), span))
+        }
+        (Value::Int(_), Value::Float(_) | Value::Float32(_))
+        | (Value::Float(_) | Value::Float32(_), Value::Int(_)) => {
+            Err(fault(crate::types::mixed(operand(a), operand(b)), span))
+        }
         _ => Err(rt(
             "L1010",
             span,
@@ -299,10 +302,21 @@ pub(crate) fn range_check(
     Ok(v)
 }
 
+/// The operand a number is, for a typing rule's message.
+fn operand(v: &Value) -> crate::types::Operand {
+    match v {
+        Value::Int(_) => crate::types::Operand::Whole,
+        Value::Float32(_) => crate::types::Operand::Float32,
+        _ => crate::types::Operand::Float,
+    }
+}
+
 /// A unit conversion (R25, R101):
 /// `(v * num + add) / den`, computed exactly and rounded once in the
 /// direction the program wrote (down, up, or nearest with ties to even).
-/// `null` stays `null`.
+/// `null` stays `null`. A float changes `width` first (LN-620): to
+/// binary64 exactly, to binary32 rounded to nearest even (L1009 beyond its
+/// largest); then it converts at its width.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn convert(
     v: Value,
@@ -310,10 +324,12 @@ pub(crate) fn convert(
     add: i64,
     den: i64,
     rounding: Rounding,
+    width: Option<crate::floats::Width>,
     from: &str,
     to: &str,
     span: Span,
 ) -> R<Value> {
+    use crate::floats::Width;
     let fail = |f: crate::semantics::Fault| {
         rt(
             f.code(),
@@ -324,7 +340,24 @@ pub(crate) fn convert(
     let x = match v {
         Value::Int(x) => x,
         Value::Null => return Ok(Value::Null),
-        // A float: times the factor's nearest binary64 (LN-900).
+        // A float: times the factor's nearest binary64 (LN-900), or
+        // binary32's (LN-620).
+        Value::Float(x) if width == Some(Width::B32) => {
+            return crate::floats::narrow(x)
+                .and_then(|x| crate::floats::convert32(x, num, add, den))
+                .map(Value::Float32)
+                .map_err(fail)
+        }
+        Value::Float32(x) if width != Some(Width::B64) => {
+            return crate::floats::convert32(x, num, add, den)
+                .map(Value::Float32)
+                .map_err(fail)
+        }
+        Value::Float32(x) => {
+            return crate::floats::convert(f64::from(x), num, add, den)
+                .map(Value::Float)
+                .map_err(fail)
+        }
         Value::Float(x) => {
             return crate::floats::convert(x, num, add, den)
                 .map(Value::Float)
@@ -363,14 +396,20 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
             if let (Value::Float(a), Value::Float(b)) = (&l, &r) {
                 return float_arithmetic(*op, *a, *b, span);
             }
+            if let (Value::Float32(a), Value::Float32(b)) = (&l, &r) {
+                return float32_arithmetic(*op, *a, *b, span);
+            }
             if matches!(
                 (&l, &r),
-                (Value::Int(_), Value::Float(_)) | (Value::Float(_), Value::Int(_))
+                (Value::Float(_), Value::Float32(_)) | (Value::Float32(_), Value::Float(_))
             ) {
-                let operand = |v: &Value| match v {
-                    Value::Int(_) => crate::types::Operand::Whole,
-                    _ => crate::types::Operand::Float,
-                };
+                return Err(fault(crate::types::widths(operand(&l), operand(&r)), span));
+            }
+            if matches!(
+                (&l, &r),
+                (Value::Int(_), Value::Float(_) | Value::Float32(_))
+                    | (Value::Float(_) | Value::Float32(_), Value::Int(_))
+            ) {
                 return Err(fault(crate::types::mixed(operand(&l), operand(&r)), span));
             }
             let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
@@ -425,6 +464,19 @@ pub(crate) fn arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> R<Value> {
             "L1010",
             span,
             format!("`{}` is not whole-number arithmetic", op.symbol()),
+        )),
+    }
+}
+
+/// A float operator on two binary32 floats (`floats::binary32`, LN-620).
+pub(crate) fn float32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> R<Value> {
+    match crate::floats::binary32(op, a, b) {
+        Some(Ok(v)) => Ok(Value::Float32(v)),
+        Some(Err(f)) => Err(rt(f.code(), span, f.message())),
+        None => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` is not float arithmetic", op.symbol()),
         )),
     }
 }

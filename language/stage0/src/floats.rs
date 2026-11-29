@@ -28,11 +28,85 @@
 //! number only by one of the five rounding methods (R25, LN-202). A float
 //! stored at another scale of its unit is multiplied by the binary64
 //! nearest the exact factor (`ratio`, `convert`, LN-900).
+//!
+//! binary32 (LN-620): a unit's recipe may say `unit volts float 32;`, and
+//! every float in that unit is then an IEEE 754 binary32 number, with the
+//! same rules at 24 bits of precision: each operation rounds once to the
+//! nearest binary32 value (`binary32`, `square_root32`), a result beyond
+//! binary32's largest is L1009, a literal and `to_float(n)` round once,
+//! straight to binary32 (`literal32`, `from_whole32`), never through
+//! binary64, and a conversion's factor is the binary32 nearest it
+//! (`ratio32`). The VM computes with Rust's `f32`, natively the SSE
+//! single-precision instructions (`addss`, `sqrtss`, `cvtsi2ss`). The two
+//! widths never meet in one operation (L0899); a store changes width only
+//! as `Convert` says: to binary64 exactly, to binary32 by the rounding the
+//! program writes (`.round_nearest_even()`, L0898). Every binary32 value
+//! is a binary64 value too, so showing, comparing and rounding one to a
+//! whole number widen it first, exactly.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use crate::ast::{BinOp, Rounding};
+use crate::ast::{BinOp, Item, Rounding};
 use crate::semantics::Fault;
+
+/// A float's width (LN-620): IEEE 754 binary32 or binary64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Width {
+    B32,
+    B64,
+}
+
+impl Width {
+    /// `binary32`, `binary64`.
+    pub fn text(self) -> &'static str {
+        match self {
+            Width::B32 => "binary32",
+            Width::B64 => "binary64",
+        }
+    }
+}
+
+/// The units whose floats are binary32 (`unit volts float 32;`, LN-620),
+/// as a program's recipes declare them. Every other unit's floats are
+/// binary64.
+#[derive(Debug, Clone, Default)]
+pub struct Widths {
+    single: HashSet<String>,
+}
+
+impl Widths {
+    /// The widths a program's units declare.
+    pub fn of(items: &[Item]) -> Widths {
+        let single = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Unit(u) if matches!(u.float_bits, Some((32, _))) => Some(u.name.norm.clone()),
+                _ => None,
+            })
+            .collect();
+        Widths { single }
+    }
+
+    /// The width of a float unit with its letter (`volts_f`, `volts_nf`);
+    /// `None` for a unit that isn't a float's.
+    pub fn of_unit(&self, unit: &str) -> Option<Width> {
+        let base = crate::names::number_unit(unit)?;
+        if !(unit.ends_with("_f") || unit.ends_with("_nf")) {
+            return None;
+        }
+        Some(if self.single.contains(base) {
+            Width::B32
+        } else {
+            Width::B64
+        })
+    }
+
+    /// The width of a float name (`v__volts_f`); `None` for any other.
+    pub fn of_name(&self, norm: &str) -> Option<Width> {
+        self.of_unit(crate::names::unit(norm)?)
+    }
+}
 
 /// A float literal's digits (`_` and the `f` already removed), with an
 /// exponent if it has one (`6.022e+23`, LN-621): the binary64 value
@@ -42,6 +116,15 @@ use crate::semantics::Fault;
 /// would vanish).
 pub fn literal(digits: &str) -> Option<f64> {
     let v: f64 = digits.replace('_', "").parse().ok()?;
+    (v.is_finite() && (v != 0.0 || !nonzero_digits(digits))).then_some(v)
+}
+
+/// A float literal read at binary32 (LN-620): the binary32 value nearest
+/// its exact decimal value, ties to even, rounded once (never through
+/// binary64, whose rounding could land on a binary32 halfway point and
+/// round again). `None` as for `literal`, at binary32's limits.
+pub fn literal32(digits: &str) -> Option<f32> {
+    let v: f32 = digits.replace('_', "").parse().ok()?;
     (v.is_finite() && (v != 0.0 || !nonzero_digits(digits))).then_some(v)
 }
 
@@ -69,11 +152,13 @@ pub fn is_float_name(norm: &str) -> bool {
 pub fn written_float(e: &crate::ast::Expr) -> bool {
     use crate::ast::{ExprKind, UnOp};
     match &e.kind {
-        ExprKind::Float(_) => true,
+        ExprKind::Float { .. } => true,
         ExprKind::Name(n) | ExprKind::Index { base: n, .. } => is_float_name(&n.norm),
         ExprKind::Field { field, .. } => is_float_name(&field.norm),
         ExprKind::Element { base, .. } | ExprKind::View { base, .. } => written_float(base),
-        ExprKind::Call { callee, .. } => callee.norm == "to_float" || is_float_name(&callee.norm),
+        ExprKind::Call { callee, .. } => {
+            matches!(callee.norm.as_str(), "to_float" | TO_FLOAT32) || is_float_name(&callee.norm)
+        }
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
@@ -111,23 +196,24 @@ pub fn binary(op: BinOp, a: f64, b: f64) -> Option<Result<f64, Fault>> {
     })
 }
 
-/// The binary64 value nearest `num / den`, ties to even: one rounding of
-/// the exact quotient, so a unit conversion's factor (`1/100`, `381/1250`)
-/// is the same constant on every engine and every host. `den` is not 0.
-pub fn ratio(num: i64, den: i64) -> f64 {
+/// The name a call of `to_float(n)` takes where the unit checker finds it
+/// in a binary32 place (LN-620): `n` rounded once, straight to binary32.
+/// A program can't write it (no name starts with `#`).
+pub const TO_FLOAT32: &str = "#to_float32";
+
+/// `|num / den|` rounded to `p` bits, ties to even, as `(negative, m,
+/// e)`: the value is `m * 2^e` with `m` below `2^p`. `num` is not 0.
+fn nearest_ratio(num: i64, den: i64, p: i32) -> (bool, u128, i32) {
     let negative = (num < 0) != (den < 0);
     let (n, d) = (
         u128::from(num.unsigned_abs()),
         u128::from(den.unsigned_abs()),
     );
-    if n == 0 {
-        return 0.0;
-    }
     let bits = |m: u128| 128 - m.leading_zeros() as i32;
-    // The quotient as `m * 2^e`, with at least 55 bits in `m` (53, a
-    // guard bit and one more) and `rest` not 0 if anything is left over.
+    // The quotient as `m * 2^e`, with at least p + 2 bits in `m` (a guard
+    // bit and one more) and `rest` not 0 if anything is left over.
     let (mut m, mut rest, mut e) = (n / d, n % d, 0_i32);
-    while bits(m) < 55 {
+    while bits(m) < p + 2 {
         rest *= 2;
         m = m * 2 + u128::from(rest >= d);
         if rest >= d {
@@ -135,21 +221,49 @@ pub fn ratio(num: i64, den: i64) -> f64 {
         }
         e -= 1;
     }
-    let shift = bits(m) - 53;
+    let shift = bits(m) - p;
     let dropped = m & ((1 << shift) - 1);
     let half = 1 << (shift - 1);
     m >>= shift;
     e += shift;
     if dropped > half || (dropped == half && (rest != 0 || m & 1 == 1)) {
         m += 1;
-        if bits(m) > 53 {
+        if bits(m) > p {
             m >>= 1;
             e += 1;
         }
     }
+    (negative, m, e)
+}
+
+/// The binary64 value nearest `num / den`, ties to even: one rounding of
+/// the exact quotient, so a unit conversion's factor (`1/100`, `381/1250`)
+/// is the same constant on every engine and every host. `den` is not 0.
+pub fn ratio(num: i64, den: i64) -> f64 {
+    if num == 0 {
+        return 0.0;
+    }
+    let (negative, m, e) = nearest_ratio(num, den, 53);
     // `m < 2^53` is exact, and so is the power of two (a factor of i64s
     // lies between 2^-126 and 2^127, far inside binary64's normal range).
     let x = m as f64 * f64::from_bits(((e + 1023) as u64) << 52);
+    if negative {
+        -x
+    } else {
+        x
+    }
+}
+
+/// `ratio` at binary32 (LN-620): the binary32 value nearest `num / den`,
+/// rounded once from the exact quotient (not through binary64).
+pub fn ratio32(num: i64, den: i64) -> f32 {
+    if num == 0 {
+        return 0.0;
+    }
+    let (negative, m, e) = nearest_ratio(num, den, 24);
+    // `m < 2^24` is exact; a quotient of i64s lies between 2^-63 and
+    // 2^63, so `2^e` (e from -87 up) is a normal binary32.
+    let x = m as f32 * f32::from_bits(((e + 127) as u32) << 23);
     if negative {
         -x
     } else {
@@ -162,12 +276,101 @@ pub fn ratio(num: i64, den: i64) -> f64 {
 /// plus a reading's change of zero `add / den` (another), each operation
 /// rounded to nearest even. An infinite result is L1009.
 pub fn convert(x: f64, num: i64, add: i64, den: i64) -> Result<f64, Fault> {
+    // A change of width alone (LN-620) multiplies by nothing.
+    if num == den && add == 0 {
+        return Ok(x);
+    }
     let v = finite(x * ratio(num, den))?;
     if add == 0 {
         Ok(v)
     } else {
         finite(v + ratio(add, den))
     }
+}
+
+/// `a op b` on two binary32 floats (LN-620), rounded once to the nearest
+/// binary32, ties to even, as `binary` is at binary64; a result beyond
+/// binary32's largest is L1009.
+pub fn binary32(op: BinOp, a: f32, b: f32) -> Option<Result<f32, Fault>> {
+    Some(match op {
+        BinOp::Add => finite32(a + b),
+        BinOp::Sub => finite32(a - b),
+        BinOp::Mul => finite32(a * b),
+        BinOp::Div(_) if b == 0.0 => Err(Fault::DivideByZero),
+        BinOp::Div(_) => finite32(a / b),
+        _ => return None,
+    })
+}
+
+/// A finite binary32 result, or an overflow.
+fn finite32(v: f32) -> Result<f32, Fault> {
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(Fault::Overflow)
+    }
+}
+
+/// A binary64 value stored where binary32 is wanted (LN-620): the nearest
+/// binary32, ties to even, the rounding the program wrote
+/// (`.round_nearest_even()`, L0898); one beyond binary32's largest is
+/// L1009. (Natively `cvtsd2ss`.)
+pub fn narrow(x: f64) -> Result<f32, Fault> {
+    finite32(x as f32)
+}
+
+/// `convert` at binary32 (LN-620): times the binary32 nearest the factor,
+/// then plus the one nearest a reading's change of zero, each rounded to
+/// nearest even at binary32.
+pub fn convert32(x: f32, num: i64, add: i64, den: i64) -> Result<f32, Fault> {
+    if num == den && add == 0 {
+        return Ok(x);
+    }
+    let v = finite32(x * ratio32(num, den))?;
+    if add == 0 {
+        Ok(v)
+    } else {
+        finite32(v + ratio32(add, den))
+    }
+}
+
+/// `to_float(n)` in a binary32 place (LN-620): the binary32 value nearest
+/// `n`, ties to even, rounded once (exact up to 2^24 in size).
+pub fn from_whole32(n: i64) -> f32 {
+    n as f32
+}
+
+/// `square_root(x)` of a binary32 float (LN-620): the binary32 nearest the
+/// exact root, worked out in whole numbers as `square_root` is, with a
+/// root of 24 bits (natively `sqrtss`).
+pub fn square_root32(x: f32) -> Result<f32, Fault> {
+    if x == 0.0 {
+        return Ok(x);
+    }
+    if x < 0.0 {
+        return Err(Fault::NegativeRoot);
+    }
+    let bits = x.to_bits();
+    let (field, fraction) = ((bits >> 23) as i32, bits & ((1 << 23) - 1));
+    let (mut m, mut e) = if field == 0 {
+        (u128::from(fraction), -149)
+    } else {
+        (u128::from(fraction | 1 << 23), field - 150)
+    };
+    if e % 2 != 0 {
+        m <<= 1;
+        e -= 1;
+    }
+    let length = 128 - m.leading_zeros() as i32;
+    let s = (48 - length) & !1;
+    let n = m << s;
+    let mut q = integer_root(n);
+    if n - q * q > q {
+        q += 1;
+    }
+    // `q` is at most 2^24, exact, and the power of two is a normal
+    // binary32 (a root lies between 2^-75 and 2^64).
+    Ok(q as f32 * f32::from_bits((((e - s) / 2 + 127) as u32) << 23))
 }
 
 /// `square_root(x)` (LN-906): the binary64 value nearest the exact square
@@ -559,5 +762,71 @@ mod tests {
         assert_eq!(convert(2.0, 1, 0, 100), Ok(0.02));
         assert_eq!(convert(1.0, 9, 160, 5), Ok(1.8 + 32.0));
         assert_eq!(convert(f64::MAX, 2, 0, 1), Err(Fault::Overflow));
+    }
+
+    /// binary32 (LN-620): the root against the hardware's `sqrtss` (Rust's
+    /// `f32::sqrt`), the factor against the correctly rounded parse of its
+    /// exact decimal, and the operations, literals and narrowing at
+    /// binary32's limits.
+    #[test]
+    fn binary32_is_rounded_once_at_24_bits() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..200_000 {
+            let x = f32::from_bits((next() >> 33) as u32);
+            if x.is_finite() {
+                assert_eq!(
+                    square_root32(x).map(f32::to_bits),
+                    Ok(x.sqrt().to_bits()),
+                    "{x:e}"
+                );
+            }
+        }
+        for b in [1_u32, 2, 3, (1 << 23) - 1, 1 << 23, 0x7F7F_FFFF] {
+            let x = f32::from_bits(b);
+            assert_eq!(square_root32(x).map(f32::to_bits), Ok(x.sqrt().to_bits()));
+        }
+        assert_eq!(square_root32(-1.0e-30), Err(Fault::NegativeRoot));
+        for _ in 0..20_000 {
+            let n = (next() >> 1) as i64;
+            let k = (next() % 19) as usize;
+            let digits = format!("{n:0>20}");
+            let decimal = format!("{}.{}", &digits[..20 - k], &digits[20 - k..]);
+            let want: f32 = decimal.parse().unwrap();
+            assert_eq!(ratio32(n, 10_i64.pow(k as u32)), want, "{decimal}");
+        }
+        assert_eq!(ratio32(381, 1250), 0.3048_f32);
+        assert_eq!(ratio32(-1, 3), -1.0_f32 / 3.0);
+        // Through binary64, 1 + 2^-24 + 2^-60 would round to a binary32
+        // halfway point and then to 1.
+        let third = (1_i64 << 60) + (1 << 36) + 1;
+        assert_eq!(ratio32(third, 1 << 60), 1.0 + f32::EPSILON);
+        assert_eq!(literal32("1.0000000596046447754"), Some(1.0 + f32::EPSILON));
+        assert_eq!(literal32("0.1"), Some(0.1_f32));
+        assert_eq!(literal32("3.5e+38"), None);
+        assert_eq!(literal32("1.0e-46"), None);
+        assert_eq!(literal32("0.0e+5"), Some(0.0));
+        assert_eq!(
+            from_whole32((1 << 53) + (1 << 29) + 1),
+            9_007_200_328_482_816.0
+        );
+        assert_eq!(
+            binary32(BinOp::Mul, f32::MAX, 2.0),
+            Some(Err(Fault::Overflow))
+        );
+        assert_eq!(
+            binary32(BinOp::Div(Rounding::Exact), 1.0, -0.0),
+            Some(Err(Fault::DivideByZero))
+        );
+        assert_eq!(binary32(BinOp::Add, 0.1, 0.2), Some(Ok(0.1_f32 + 0.2_f32)));
+        assert_eq!(narrow(1.0e39), Err(Fault::Overflow));
+        assert_eq!(narrow(0.1), Ok(0.1_f32));
+        assert_eq!(convert32(2.0, 1, 0, 100), Ok(0.02_f32));
+        assert_eq!(convert32(f32::MAX, 2, 0, 1), Err(Fault::Overflow));
     }
 }
