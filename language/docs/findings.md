@@ -2513,7 +2513,7 @@ order of its named dimensions (four wheel speeds of 12 bits in 48).
 Not built: an array field is L0892.
 
 #### LN-647: A number's "not available" code, fixed-point numbers, and readings in bits
-- Status: decision needed
+- Status: decided 2026-11-28: no `null` on a number field. A field is a plain whole number whose range is exactly what its bits hold (0 to 4_095 for 12 bits, as built); the program checks the reserved code itself and sets its own nullable explicitly. Fixed-point and offset readings stay refused until their raw form is designed. Raw codes are binary or hex (LN-985). Whether a choice keeps `null := …` is LN-986
 - Source: track C build; LN-276 left the spelling open
 - Rules: R23, R82, R101
 
@@ -4083,6 +4083,37 @@ The card does not state: the no-result start procedure name; L0508 (code after a
 `write_output` of an array of whole numbers passed `lane check`, then
 stopped on both engines. It is a check error now (L0834).
 
+#### LN-985: Raw codes in an encoding are written in binary or hex
+- Status: decided 2026-11-28 (owner): to build
+- Source: owner, discussing LN-647, 2026-11-28
+- Rules: R61, R23; related LN-919, LN-647
+
+A bit-pattern literal is already hex or binary (R61), and a byte's
+literal too (LN-919), but an encoding's raw codes are decimal:
+`PARK__GEAR_STATE := 0,` and `null := 3,`. The owner bans base 10 for
+raw bit values: a choice member's code is written `0b00` or `0x0`, and
+hints and the formatter suggest binary first (the owner's preference).
+Bit positions and lengths (`bits[first + 16 for 8]`) and an `offset`
+are counts and values in the unit, not raw bits, and stay decimal. An
+`exit_code` encoding is a process status number, not bits, and stays
+decimal.
+
+#### LN-986: Whether a choice field keeps `null :=` for a code with no member
+- Status: decision needed
+- Source: owner, discussing LN-647, 2026-11-28
+- Rules: R23, R82
+
+LN-647 decided that a number field has no `null` code: the program
+checks a reserved code itself. A choice field still has one:
+`null := 0b11,` in the gear's encoding decodes raw 3 to `null`. For the
+owner's reading of LN-647 to hold everywhere, a choice could drop it
+too, but a choice has no plain number for the program to check by
+hand: a raw code with no member would have to be a decode failure, or
+the field read as a raw whole number and turned into the choice by the
+program. Options: (a) keep `null :=` on choices; (b) drop it: a code
+with no member makes decoding the frame fail, as an outcome; (c) drop
+it: read such a field as a whole number and convert it by hand.
+
 ## Compiler and checker
 
 
@@ -4812,7 +4843,7 @@ own that every side imports. Recommended: (b), which keeps a package's
 public face in its `.liner`.
 
 #### LN-665: Two programs from one file
-- Status: decision needed
+- Status: decided 2026-11-28, option (a): one program per file; `[` moves to `bracket.lane`, importing the shared code; to build
 - Source: bakery build (d0992d0), 2026-11-27
 - Rules: R45; related LN-527
 
@@ -6526,7 +6557,7 @@ code now keeps the slot in the frame, and the measure tests agree on
 both engines.
 
 #### LN-773: A measure is one whole number; Ackermann needs a pair
-- Status: decision needed
+- Status: decided 2026-11-28, option (b) spelled as a list, `-- decreases m__count_i, n__count_i;`: each call must make the first smaller, or keep it and make the next smaller (lexicographic, as SPARK and Dafny); to build, with Ackermann (`rosetta-code`) as the first user
 - Source: bounded recursion, 2026-11-27; showcase pack 1 (`rosetta-code`)
 - Rules: R5; related LN-065, LN-550
 
