@@ -10,8 +10,11 @@ keyword stays `use lib`; a program's path is written with `::`
 target is chosen with `--target` (LN-524). The bakery as built is
 described in the [design notes](../design-notes.md) 13.2 and its grammar
 in [grammar.md](../grammar.md) 5; holes that name a format are built too
-(LN-660). What is left: fetching over the network (LN-661), the complexity lint
-(LN-662), and tasks and interrupts (LN-663). It answered LN-249 (one
+(LN-660). Tasks, interrupts, shared values, and channels are built too, in the
+same form (LN-663, LN-500 to LN-512, design notes 13.2 and 11.1): `task`,
+`interrupt`, `shared`, and `channel` blocks, with each time naming its
+unit in its key (`every__milliseconds: 5,`, LN-1260). What is left:
+fetching over the network (LN-661) and the complexity lint (LN-662). It answered LN-249 (one
 bakery redesign session) and LN-473 (one word for module and library);
 each decision has an entry in the [findings register](../findings.md),
 LN-520 to LN-528.

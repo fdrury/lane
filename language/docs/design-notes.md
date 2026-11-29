@@ -155,7 +155,7 @@ a real name carries its unit (L0406).
 | R50 | License: Apache-2.0. | Decided |
 | R51 | Retired (LN-316): there is no `++`, `--`, `+=`, `-=`, `*=`, or `/=`. A change is an assignment, `x := x + 1;` (6.2). Each shortcut is a targeted error whose fix-it is the assignment (L0111, L0110). | Retired; the errors are implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
-| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; concurrency decided (LN-500 to LN-512), not yet built (LN-072) |
+| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, and channels built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864); the kernel, timing analysis, and the health step not yet (LN-500 to LN-512) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all := false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
@@ -195,7 +195,7 @@ a real name carries its unit (L0406).
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
-| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; the bakery's scheduling words and `channel` and `shared` are listed as planned, names until concurrency is built (LN-072); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
+| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type Wire_Name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
@@ -239,7 +239,7 @@ points at its entry in the register.
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |
-| Tasks are steps, with shared values and channels, no protected objects, and no `within` in source | LN-500 to LN-512 |
+| Tasks are steps, with shared values and channels (built on the VM, 11.1); still to build: the health step, budgets, `lane timing` with WCET and response times, the coupling report, the kernel and native code, time tables, and multicore | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
 
 
@@ -3398,34 +3398,92 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
 
 ## 11. Concurrency, hardware, and time
 
-### 11.1 Tasks, channels, and shared values (decided, not yet built)
+### 11.1 Tasks, shared values, and channels (built in stage 0 on the VM)
 
 The owner decided these on 2026-11-26 (LN-500 to LN-512); the design is
-in [proposals/concurrency-and-timing.md](proposals/concurrency-and-timing.md),
-and none of it is built (LN-072).
-- **Static tasking**, like Ada's Ravenscar profile: tasks and interrupt
-  handlers are declared in the bakery, in key:value blocks, and created
-  only at build time (LN-501, LN-507).
-- **A task is a step:** one procedure that takes the old state and
-  returns the new, called once per release (LN-500). Each task owns its
-  data.
+in [proposals/concurrency-and-timing.md](proposals/concurrency-and-timing.md).
+Stage 0 builds the bakery's tasks and connections, the checks of
+section 6 of the proposal, the built-ins, and runs on the VM in logical
+time (`tasks.rs`, `tasks/wiring.rs`, `tasks/run.rs`). What is left is
+listed at the end.
+
+- **Static tasking**, like Ada's Ravenscar profile: tasks, interrupt
+  handlers, shared values, and channels are declared in the bakery, in
+  key:value blocks (LN-501, LN-507, 13.2), and exist from start-up. The
+  `.lane` code has no task syntax.
+- **A task is a step** (LN-500): one procedure that takes the old state
+  and gives the new, called once per release. Its other parameters are
+  its connections, named as the bakery names them. A task with no state
+  has a step with no state parameter and no result.
+
+  ```
+  procedure moved__throttle_servo(old__throttle_servo,
+          demand__percent_i_shared range 0 .. 100,
+          faults__fault_event_channel) {
+      constant DEMAND__PERCENT_I := latest(demand__percent_i_shared);
+      ...
+      send(faults__fault_event_channel, LIMITED__FAULT_EVENT);
+      return new__throttle_servo;
+  }
+  ```
 - **Shared values and channels, no protected objects** (LN-502). A
-  shared value is seen at a logical time (logical execution time,
-  LN-503). A channel is fixed-capacity and one-directional; when full it
-  drops its oldest item, and the drops are counted (LN-504).
-- **Scheduling** is fixed priorities first, then a time table of
-  partitions as in ARINC 653, with priorities computed from deadlines
-  and printed by `lane timing` (LN-505, LN-506).
-- A job that overruns its budget is stopped, its old state kept, and a
-  health step told (LN-508). A step reads `release_time()` and
-  `clock_time()` (LN-509).
-- The compiler combines task timing with WCET to prove every deadline
-  (schedulability analysis), or fails the build.
-- **Multicore:** data placed per core, cross-core communication only
-  through deterministic channels, and interference analysis inputs for
-  AMC 20-193 / AC 20-193.
-- Lane's own small kernel comes first, with AUTOSAR Classic as a later
-  target (LN-511).
+  connection's name ends with `_shared` or `_channel`, after what it
+  carries (LN-512, as `_queue` ends a collection's). A shared value has
+  one writer (`publish(x_shared, v);`) and is read with `latest(x_shared)`;
+  a channel has one receiver and any senders (`send(c_channel, item);`,
+  `received(c_channel)` gives the oldest item or `null`, or the item is
+  the step's parameter when the channel releases the task). A connection
+  is not a value: it is a procedure's parameter, used by these built-ins
+  and passed on to a procedure whose parameter is the same connection,
+  never stored, returned, compared, or given to a function (L0854,
+  L0855). A whole number it carries has the range every step declares on
+  its parameter; the writer proves each value is in it, readers rely on
+  it (LN-1263).
+- **Logical execution time** (LN-503): a job reads a shared value as it
+  was at its release, and what it publishes is seen at its deadline; at
+  one instant, publications come before releases. Channels deliver at
+  once. A full channel drops its oldest item, and `c_channel.dropped()`
+  counts the drops for its senders and receiver (LN-504); `send` gives
+  nothing.
+- **Time** (LN-509): the bakery's program with tasks names its `clock`,
+  a unit the recipes declare (a reading, R101), and `release_time()` and
+  `clock_time()` give whole numbers in it, counted from start-up. Every
+  time in the bakery names its unit in its key and converts exactly to
+  the clock (LN-1260).
+- **Priorities** are computed from deadlines, the shorter first, ties in
+  bakery order, every interrupt above every task (LN-506); a deadline is
+  at most its period or separation (L0863).
+- **The wiring is checked when compiling** (section 6 of the proposal):
+  each step's signature against its block (L0859); each shared value
+  with exactly one writer and each channel with exactly one receiver,
+  followed through the procedures a step passes a connection to (L0856);
+  no connection read and never written, or written and never read
+  (L0857); what a connection carries, and every starting value, the same
+  everywhere (L0858); and no module-level variable in a program with
+  tasks (R53, L0864). A connection the world outside writes (a register,
+  or on the VM a test script) is marked `outside: true` (LN-1262).
+- **On the VM**, `lane run prog.lane --script prog.script` releases each
+  job at its time and runs it to its end, in priority order at one
+  instant, each in no logical time, with logical execution time for
+  shared values. The script feeds the `outside` connections, raises
+  interrupts, and watches connections (L0865, LN-1265). An event task
+  takes one item per release, at least its separation apart; an
+  interrupt raised early waits for its separation. Results don't depend
+  on how long a job took, so a host run is evidence about the target's
+  results whenever every deadline is met (LN-1266 for channels).
+- **Native code** refuses a program with tasks (L0701): Lane's own kernel
+  comes first, with AUTOSAR Classic as a later target (LN-511), and the
+  kernel is not built.
+
+Not built yet: the health step, told of an overrun and of a channel's
+first drop (LN-504, LN-508); budgets, enforced only by the kernel;
+WCET, response times, and `lane timing` (section 4 of the proposal); the
+coupling report and Taster's coupling coverage (5.3); the kernel itself
+(7.1); a time table of partitions (LN-505); and multicore (3.9), with
+data placed per core, cross-core communication only through
+deterministic channels, and interference analysis inputs for AMC 20-193
+/ AC 20-193. The compiler will combine task timing with WCET to prove
+every deadline (schedulability analysis), or fail a proven build.
 
 ### 11.2 Calibration (open)
 
@@ -3962,7 +4020,8 @@ for the owner (LN-833).
   change compiler switches; Lane has none to change.
 - **`program`** is named by its file's path from the root, with `::`
   between folders (`program tools::compare_routes` is
-  `tools/compare_routes.lane`, LN-527), and names its `start` (R45).
+  `tools/compare_routes.lane`, LN-527), and names its `main` procedure
+  (R45, K10), or, for a program with tasks, its `clock` (below).
   `lane run`, `check --proven`, and `build` start there unless `--main`
   says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
@@ -3977,6 +4036,68 @@ for the owner (LN-833).
   program's name always says where it is, as Cargo's `[[bin]]`
   defaults to `src/bin/<name>.rs` and Go's one `main` package per
   folder.)
+- **Tasks (LN-500 to LN-512, 11.1).** A program with tasks names its
+  `clock` in its block instead of a `main` (its entry points are its
+  steps), and a bakery has one such program (LN-1261). `task`,
+  `interrupt`, `shared`, and `channel` blocks are that program's. A time
+  names its unit in its key, as `memory__mebibytes` does, a unit the
+  recipes declare that converts exactly to the clock's (LN-1260, L0863).
+  The scheduling words (`task`, `interrupt`, `step`, `initial`,
+  `every`, `separation`, `deadline`, `budget`, `vector`, `clock`,
+  `core`) are reserved in the bakery and name no block (LN-512); there
+  is no priority to write (LN-506), and `core` waits for multicore.
+
+  ```
+  program idle_speed {
+      clock: release_microseconds,
+  }
+
+  // Written by the sensor's hardware: on the VM, by the script.
+  shared raw_speed__rpm_i_shared {
+      initial: 0,
+      outside: true,
+  }
+
+  channel faults__fault_event_channel {
+      capacity: 4,
+  }
+
+  task throttle_actuator {
+      step: moved__throttle_servo,
+      initial: SERVO_START__THROTTLE_SERVO,
+      every__milliseconds: 10,
+      offset__milliseconds: 5,
+      deadline__milliseconds: 10,
+      budget__microseconds: 100,
+  }
+
+  task fault_logger {
+      step: logged__fault_log,
+      initial: EMPTY__FAULT_LOG,
+      on: faults__fault_event_channel,
+      separation__milliseconds: 1,
+      deadline__milliseconds: 1,
+      budget__microseconds: 50,
+  }
+
+  interrupt overspeed_switch {
+      step: tripped,
+      vector: exti3,
+      separation__microseconds: 500,
+      deadline__microseconds: 200,
+      budget__microseconds: 5,
+  }
+  ```
+
+  A task is periodic (`every__<unit>`, first released at
+  `offset__<unit>`) or released `on` a channel, at least
+  `separation__<unit>` apart; an interrupt has a `vector` and a
+  `separation__<unit>`. Each has a `step`, its `initial` state if the
+  step has one (a constant of the program, or a whole number or flag),
+  a `deadline__<unit>`, and a `budget__<unit>`. A `shared` value has its
+  `initial`, a `channel` its `capacity` (1 to 65,536); either may be
+  `outside: true` (LN-1262). The form is L0883, the values L0884, and
+  the wiring against the program L0856 to L0859 and L0863.
 - **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
   the `operators` in one expression (10,000, up to 100,000), and an
   array's `dimensions` (8, at most 8), for every file of the build
@@ -4844,8 +4965,9 @@ design"):
     file from the command line.
 22. **Calibration** storage class (LN-024): decided, as the hardware and
     calibration proposal; its decisions are LN-560 to LN-573.
-23. **Concurrency and timing architecture** (11.1) (LN-072): the
-    proposal is written; its decisions are LN-500 to LN-512.
+23. **Concurrency and timing architecture** (11.1) (LN-072): decided
+    (LN-500 to LN-512) and built on the VM; timing analysis and the
+    kernel remain.
 25. Sorting arrays and a `remove(key)` for sets and maps (the containers
     themselves are R92) (LN-134, LN-057).
 27. A compact language reference (LN-187). The formal grammar is

@@ -34,6 +34,35 @@ format column {
     rounding: nearest_even,
     width: 8,
 }
+
+// A program with tasks names its clock, not a main (section 11).
+program sensor {
+    clock: release_microseconds,
+}
+
+shared raw__rpm_i_shared {
+    initial: 0,
+    outside: true,
+}
+
+shared speed__rpm_i_shared {
+    initial: 0,
+}
+
+task filter {
+    step: filtered__rpm_i,
+    initial: 0,
+    every__milliseconds: 5,
+    deadline__milliseconds: 5,
+    budget__microseconds: 50,
+}
+
+task display {
+    step: shown,
+    every__milliseconds: 10,
+    deadline__milliseconds: 10,
+    budget__microseconds: 50,
+}
 ```
 
 ```recipe
@@ -598,7 +627,56 @@ procedure flights__flights_status(void) {
 It prints `9561 km = 9561000 m`, writes `line SFO x is malformed` to standard error, and
 exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 
-## 11. Common mistakes
+## 11. Tasks
+
+A task is a step: one procedure that takes the task's old state and gives the new one,
+called once per release (LN-500). The bakery declares the tasks, their times (a time
+names its unit in its key, converted exactly to the `clock`), and their connections:
+`shared` values (one writer, the latest value) and `channel`s (a queue, one receiver).
+A step's connections are its parameters, named as the bakery names them.
+
+```recipe
+// sensor.recipe
+unit microseconds;
+unit milliseconds equals 1000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+```
+
+```lane
+// sensor.lane: lane run sensor.lane --script sensor.script
+constant HALVES__COUNT_I := 2;
+
+procedure filtered__rpm_i(old__rpm_i range 0 .. 9000,
+        raw__rpm_i_shared range 0 .. 9000,
+        speed__rpm_i_shared range 0 .. 9000) range 0 .. 9000 {
+    constant MEAN__RPM_I := ((old__rpm_i + latest(raw__rpm_i_shared)) / HALVES__COUNT_I).round_toward_zero();
+    publish(speed__rpm_i_shared, MEAN__RPM_I);
+    return MEAN__RPM_I;
+}
+
+procedure shown(speed__rpm_i_shared range 0 .. 9000) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    write_output("{NOW__RELEASE_MICROSECONDS_I} us: {SPEED__RPM_I} rpm\n");
+    return;
+}
+```
+
+- `latest(x_shared)` reads a shared value as it was at the job's release; `publish(x_shared,
+  v);` is seen at the job's deadline (LN-503). `send(c_channel, item);` delivers at once; a
+  full channel drops its oldest item, and `c_channel.dropped()` counts them (LN-504);
+  `received(c_channel)` takes the oldest item or gives `null`. `release_time()` and
+  `clock_time()` give the time in the clock's unit (LN-509).
+- A connection is not a value: never stored, returned, compared, or given to a function
+  (L0854). One writer per shared value, one receiver per channel (L0856); nothing read and
+  never written, unless `outside: true` (L0857); ranges agree on every step (L0858).
+- Priorities come from deadlines, the shorter first, interrupts above tasks (LN-506).
+  `lane run` runs the tasks in logical time, fed by a script (`run { until__milliseconds:
+  20, }`, `publish raw__rpm_i_shared { at__milliseconds: 0, value: 700, }`); `lane build`
+  refuses a program with tasks until the kernel is built (LN-511).
+
+## 12. Common mistakes
 
 | Code | Wrong | Right |
 |------|-------|-------|

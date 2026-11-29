@@ -145,10 +145,13 @@ name = word - keyword .
    proof keywords only inside a proof line, after its `-- ` (LN-206),
    as SPARK's aspect names and Frama-C's ACSL words are only words in
    their annotations. They are the lexer's `KEYWORDS` table, which
-   `lane keywords` prints with each word's scope; its planned words (the
-   bakery's scheduling words, reserved only in the bakery, and `channel`
-   and `shared`, only as the last word of a connection's name, LN-512)
-   are names until concurrency is built. *)
+   `lane keywords` prints with each word's scope. Two more scopes have
+   words with no token of their own (LN-512): the bakery's scheduling
+   words (`task`, `interrupt`, `step`, `initial`, `every`, `separation`,
+   `deadline`, `budget`, `vector`, `clock`, `core`) are reserved only in
+   the bakery, where they name no block (`BakeryWord`); and `channel`
+   and `shared` are only the last word of a connection's name, as
+   `queue` is of a collection's, so they lex as part of a name. *)
 keyword = source_keyword | proof_keyword .
 
 (* The keywords of source text, reserved everywhere. *)
@@ -947,7 +950,9 @@ Signature = RoutineHeader ( ";" | RoutineProof { RoutineProof } ) .
 Bakery = { BakeryBlock } .
 
 (* A block: its kind (`project`, `dependency`, `format`, `target`,
-   `program`, `limits`, or `lints`), its name, and its pairs. Checked:
+   `program`, `limits`, `lints`, and for a program with tasks `task`,
+   `interrupt`, `shared`, and `channel`, LN-501), its name, and its
+   pairs. Checked:
    `limits` and `lints` have no name and every other kind has one (L0883);
    one pair per line, and the closing `}` on its own line (L0603). *)
 BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
@@ -960,18 +965,25 @@ BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
 BakeryName = BakeryWord { ":" ":" BakeryWord } .
 
 (* A part of a block's name: a name, or `true` or `false`, so that
-   `true.lane` and `false.lane` can be programs. *)
+   `true.lane` and `false.lane` can be programs. Checked: not one of the
+   bakery's scheduling words (L0883, LN-512). A shared value's or
+   channel's name is its connection's, as a step's parameter names it,
+   ending in `_shared` or `_channel` (L0884). *)
 BakeryWord = name | "true" | "false" .
 
 (* One setting, with its comma, the last one too (L0602). *)
 BakeryPair = BakeryKey ":" BakeryValue "," .
 
 (* A key: a name, such as `main` (a program's main procedure, R45,
-   K10), or the keyword `unit` (a format's unit). A `format` block's keys are a closed
+   K10) or `clock` (a program with tasks' unit of time, LN-509), the
+   keyword `unit` (a format's unit), or the keyword `on` (the channel
+   that releases an event task). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
-   `unit`. *)
-BakeryKey = name | "unit" .
+   `unit`. A time names its unit after `__`, as `memory__mebibytes`
+   does: `every__milliseconds`, `offset__`, `separation__`,
+   `deadline__`, and `budget__` (LN-1260). *)
+BakeryKey = name | "unit" | "on" .
 
 (* A value: text, a whole number, a flag, or a name. Nothing is computed:
    no expressions and no constants, so the bakery can't become a build
@@ -1018,6 +1030,45 @@ limits {
 
 lints {
     cyclomatic: 10,
+}
+
+program brake_unit {
+    clock: release_microseconds,
+}
+
+shared pedal__pedal_reading_shared {
+    initial: PEDAL_UNKNOWN__PEDAL_READING,
+}
+
+channel faults__fault_event_channel {
+    capacity: 8,
+}
+
+task brake_control {
+    step: controlled__brake_state,
+    initial: BRAKE_START__BRAKE_STATE,
+    every__milliseconds: 5,
+    offset__milliseconds: 1,
+    deadline__milliseconds: 5,
+    budget__microseconds: 400,
+}
+
+task fault_logger {
+    step: logged__fault_log,
+    initial: EMPTY__FAULT_LOG,
+    on: faults__fault_event_channel,
+    separation__milliseconds: 2,
+    deadline__milliseconds: 2,
+    budget__microseconds: 100,
+}
+
+interrupt wheel_edge {
+    step: counted__count_i,
+    initial: 0,
+    vector: exti3,
+    separation__microseconds: 200,
+    deadline__microseconds: 200,
+    budget__microseconds: 2,
 }
 ```
 

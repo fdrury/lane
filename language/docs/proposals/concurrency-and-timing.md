@@ -1,7 +1,17 @@
 # Proposal: concurrency and timing
 
-Status: **decided, not built.** The owner decided LN-500 to LN-512 on
-2026-11-26 and 2026-11-28; design notes 11.1 gives the result. It answers LN-072, where the owner said "get
+Status: **decided; phases 1 and 2 of section 10 built, and the VM's
+simulation in logical time (section 7.2).** The owner decided LN-500 to
+LN-512 on 2026-11-26 and 2026-11-28; design notes 11.1 gives the result
+and what is built. Where the decisions differ from this text, they win:
+a full channel drops its oldest item, so `send` gives no outcome
+(LN-504); budgets are never written in source (LN-510). The bakery is
+built in the form of LN-520, so its blocks are `key: value` pairs and a
+time names its unit in its key (`every__milliseconds: 5,`, LN-1260)
+rather than the sketches below. Still to build: WCET, response times,
+and `lane timing` (section 4), the health step (4.4), the coupling report
+and coverage (5.3), the kernel (7.1), time tables (LN-505), and multicore
+(3.9). It answers LN-072, where the owner said "get
 started on this". The decisions it asks for are at the end, and each one
 has an entry in the [findings register](../findings.md) (LN-500 to
 LN-512).
