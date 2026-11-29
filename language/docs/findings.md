@@ -7217,7 +7217,7 @@ code now keeps the slot in the frame, and the measure tests agree on
 both engines.
 
 #### LN-773: A measure is one whole number; Ackermann needs a pair
-- Status: decided 2026-11-28, option (b) spelled as a list, `-- decreases m__count_i, n__count_i;`: each call must make the first smaller, or keep it and make the next smaller (lexicographic, as SPARK and Dafny); to build, with Ackermann (`rosetta-code`) as the first user
+- Status: fixed (da4991e), decided 2026-11-28, option (b) spelled as a list, `-- decreases m__count_i, n__count_i;`: a development build checks the list in order as each call enters, on the VM and natively (L1040); the ranges prove each item at least 0 and the list smaller in order at each call; every routine of a cycle states as many measures (L0999); Ackermann (`rosetta-code`) states its pair, with its output unchanged. Open: what depth a list proves (LN-989; a proven build refuses such a cycle's depth until then), a loop's list (LN-990)
 - Source: bounded recursion, 2026-11-27; showcase pack 1 (`rosetta-code`)
 - Rules: R5; related LN-065, LN-550
 
