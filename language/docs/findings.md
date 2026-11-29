@@ -6736,7 +6736,7 @@ its physical value directly, the offset as a reading's (R101). Today an
 encoding's fields are whole numbers, so a program scales them by hand.
 
 #### LN-923: No conversion between fixed point and floats
-- Status: decided 2026-11-28: a conversion both ways, but only by a deliberate, named call, never implicitly; the exact spelling is to be designed and shown to the owner before it is built
+- Status: decided 2026-11-28: a conversion both ways, but only by a deliberate, named call, never implicitly; the spelling is proposed in [proposals/fixed-float-conversion.md](proposals/fixed-float-conversion.md) (three options; recommended: `to_float(x__volts_q)` and `to_fixed(y__volts_f).round_nearest_even()`), for the owner to choose before it is built
 - Source: building LN-108
 - Rules: R59, R116; related LN-622
 
@@ -6798,7 +6798,7 @@ LN-317 decided that every literal but `0` will carry its name
 built the rule is the whole numbers'.
 
 #### LN-929: A fixed-point value converts to a whole number without a method when exact
-- Status: decided 2026-11-28: yes, leaving fixed point always names a rounding method, even when nothing rounds; to build
+- Status: fixed (f8e021c), decided 2026-11-28: a fixed-point value stored into a whole number names a rounding method even when the conversion is exact, or it is L0715, whose help names all five (each gives the same value there); `lane units` lists it as exact with its method named. An exact change of delta within fixed point stays implicit. The fixed-point PID showcase never leaves fixed point for a whole number, so it is unchanged
 - Source: building LN-108
 - Rules: R25
 
