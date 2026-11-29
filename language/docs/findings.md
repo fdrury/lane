@@ -4154,7 +4154,7 @@ the decision is pending: R82 (design-notes.md:185), 4.1
 (design-notes.md:236-238), grammar.md:292 (`unit_part`), and
 reference-card.md:99-100, with `_ni` in the card's code at 136, 436-437,
 531-538 and 596. `lane help` ("VALUES THAT MAY BE MISSING",
-help.rs:384-386) teaches `_ni` too. L0409 rejects the new form, and its
+help.rs:388-390) teaches `_ni` too. L0409 rejects the new form, and its
 fix-it garbles it: for `n__count_i_n` it suggests `__count_i_ni`. Two
 older texts already use the new form, which the compiler rejects:
 decision-sheet.md:120 (`speed__metres_i_n`) and
@@ -4591,7 +4591,7 @@ size and a complete initializer", and 10.1 (:2476) says the same. R112
   - L1012 (diag.rs:1376-1378) says "the stage 0 interpreter handles
     whole numbers only. Fixed-point support comes with recipe files",
     but fixed point is built.
-  - L0101 (diag.rs:222) writes the unit `__microsecond` in the
+  - L0101 (diag.rs:223) writes the unit `__microsecond` in the
     singular, against R74.
   - L0413, L0905, L1005 and L1090 have runs of spaces in mid-sentence,
     where a line was continued without a trailing `\`.
@@ -4663,17 +4663,16 @@ wontfix, and 4 open.
 - LN-015 and LN-201 have the same title, point and decision.
 - LN-195 and LN-230 have the same decision text.
 
-#### LN-1025: Two bit encodings in the docs still write raw codes in decimal after LN-985
+#### LN-1025: The hardware proposal's bit encoding still writes raw codes in decimal after LN-985
 - Status: open
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R61, R80; LN-985
 
 LN-985 (fixed, fc3f0e6) writes a bit encoding's raw codes in binary or
-hex, and the design notes, the card and the grammar follow it. Two
-choice encodings at a bit boundary still write decimal codes, which the
-compiler now rejects: certification.md:345-347 (`UP__GEAR_STATE := 0,`)
-and `proposals/hardware-and-calibration.md`:437-440 (`ONE_SHOT__TIMER_MODE
-:= 0,` and `null := 3,`).
+hex, and the design notes, the card and the grammar now follow it.
+`proposals/hardware-and-calibration.md`:436-441, `encoding
+timer_control of Timer_Mode`, still writes `ONE_SHOT__TIMER_MODE := 0,`
+to `null := 3,`, which the compiler now rejects.
 
 #### LN-1026: "module" and "library" wording remains after LN-473 chose "package"
 - Status: open
