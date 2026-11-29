@@ -30,6 +30,8 @@ pub const EFFECT_FUNCTIONS: &[&str] = &[
     "append_file",
     "write_file",
     "current_folder",
+    // A channel's oldest item, taken from it (LN-502).
+    "received",
 ];
 
 /// The built-ins that read the world outside the program and change
@@ -45,6 +47,27 @@ pub const READ_FUNCTIONS: &[&str] = &[
     "argument_count",
     "argument",
     "standard_input",
+    // Concurrency (LN-502, LN-509): a shared value as it was at the job's
+    // release, and the time.
+    "latest",
+    "release_time",
+    "clock_time",
+];
+
+/// The built-ins that use a connection between tasks (LN-502, LN-504):
+/// each takes the connection first. `publish` and `send` write one,
+/// `latest` and `received` read one.
+pub const CONNECTION_BUILTINS: &[&str] = &["latest", "publish", "send", "received"];
+
+/// The concurrency built-ins (LN-502, LN-509), which only a job of a
+/// program with tasks runs.
+pub const TASK_BUILTINS: &[&str] = &[
+    "latest",
+    "publish",
+    "send",
+    "received",
+    "release_time",
+    "clock_time",
 ];
 
 /// The built-ins whose result is a type the language provides in its own
@@ -222,6 +245,38 @@ pub const ALL: &[Builtin] = &[
         is_procedure: true,
         arity: 0,
     },
+    // Concurrency (LN-502 to LN-504, LN-509): procedures only, since they
+    // act on the world (LN-015).
+    Builtin {
+        name: "latest",
+        is_procedure: false,
+        arity: 1,
+    },
+    Builtin {
+        name: "publish",
+        is_procedure: true,
+        arity: 2,
+    },
+    Builtin {
+        name: "send",
+        is_procedure: true,
+        arity: 2,
+    },
+    Builtin {
+        name: "received",
+        is_procedure: true,
+        arity: 1,
+    },
+    Builtin {
+        name: "release_time",
+        is_procedure: false,
+        arity: 0,
+    },
+    Builtin {
+        name: "clock_time",
+        is_procedure: false,
+        arity: 0,
+    },
 ];
 
 pub fn find(norm: &str) -> Option<&'static Builtin> {
@@ -268,6 +323,9 @@ pub enum Method {
     /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
     /// start.
     ParseInteger,
+    /// `c.dropped()`: how many items a full channel has dropped so far
+    /// (LN-504), read by its senders and its receiver.
+    Dropped,
 }
 
 pub const METHODS: &[(&str, Method, usize)] = &[
@@ -282,6 +340,7 @@ pub const METHODS: &[(&str, Method, usize)] = &[
     ("find", Method::Find, 1),
     ("find_last", Method::FindLast, 1),
     ("parse_integer", Method::ParseInteger, 0),
+    ("dropped", Method::Dropped, 0),
 ];
 
 /// The collection methods replaced when methods stopped changing their
@@ -397,6 +456,10 @@ pub enum Id {
     ToWhole(crate::ast::Rounding),
     /// A process built-in: its position in `process::NAMES`.
     Process(u8),
+    /// A concurrency built-in (LN-502, LN-509): its position in
+    /// [`TASK_BUILTINS`]. Only a job of a running system runs one
+    /// (`tasks::run`).
+    Task(u8),
 }
 
 impl Id {
@@ -419,6 +482,9 @@ impl Id {
             crate::floats::TO_FLOAT32 => Id::ToFloat32,
             "square_root" => Id::SquareRoot,
             "compare" => Id::Compare,
+            _ if TASK_BUILTINS.contains(&name) => {
+                Id::Task(TASK_BUILTINS.iter().position(|n| *n == name)? as u8)
+            }
             _ => Id::Process(crate::process::NAMES.iter().position(|n| *n == name)? as u8),
         })
     }
@@ -442,6 +508,17 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
         return world
             .process
             .call(name, args, world.out, world.records, span);
+    }
+    if let Id::Task(k) = id {
+        let name = TASK_BUILTINS[k as usize];
+        return match world.process.tasks.as_mut() {
+            Some(live) => live.call(name, args, span),
+            None => Err(rt(
+                "L1050",
+                span,
+                format!("`{name}` runs only in a job of a program with tasks"),
+            )),
+        };
     }
     let mut args = args.into_iter();
     let mut next = || args.next().expect("checked argument count");
@@ -573,7 +650,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 format!("expected a float, found a {}", v.kind()),
             )),
         },
-        Id::Process(_) => unreachable!("run above"),
+        Id::Process(_) | Id::Task(_) => unreachable!("run above"),
     }
 }
 

@@ -326,7 +326,7 @@ impl<'p> Cg<'p> {
     /// What a language method gives: a flag, or a nullable value.
     pub(super) fn lang_shape(&mut self, m: Method, receiver: Recv) -> CR<Shape> {
         Ok(match m {
-            Method::StartsWith | Method::Contains => Shape::Scalar,
+            Method::StartsWith | Method::Contains | Method::Dropped => Shape::Scalar,
             Method::Find | Method::FindLast | Method::ParseInteger | Method::IndexOf => {
                 Shape::Obj(self.nullable(Sc::Int))
             }
@@ -377,7 +377,8 @@ impl<'p> Cg<'p> {
             | Method::Contains
             | Method::Add
             | Method::WithoutFirst
-            | Method::WithoutLast => {
+            | Method::WithoutLast
+            | Method::Dropped => {
                 unreachable!("no nullable value")
             }
         }

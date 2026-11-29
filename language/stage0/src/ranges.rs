@@ -378,7 +378,12 @@ pub fn holds_whole(norm: &str) -> bool {
             None => false,
         },
         Some((_, inner)) => exact(inner) && whole_unit(inner),
-        None => whole_unit(unit),
+        // A connection carrying whole numbers declares their range on the
+        // step's parameter, as a collection's items do (LN-502).
+        None => match names::connection(unit) {
+            Some((_, inner)) => whole_unit(inner),
+            None => whole_unit(unit),
+        },
     }
 }
 
@@ -1614,6 +1619,19 @@ impl<'p, 'g> Fa<'p, 'g> {
         {
             self.contract_calls
                 .push((callee.norm.clone(), args.to_vec(), facts.to_vec(), span));
+        }
+        // `publish(x_shared, v)` and `send(c_channel, v)` store `v` in the
+        // connection: it is in the range the parameter declares.
+        if matches!(callee.norm.as_str(), "publish" | "send") {
+            if let (Some(ExprKind::Name(n)), Some(v)) = (args.first().map(|a| &a.kind), args.get(1))
+            {
+                if let Some(var) = self.var_of(n) {
+                    if let VarKind::Declared(iv) = self.vars[var].kind {
+                        let what = format!("the connection `{}`", n.text);
+                        self.site(v, facts, Dest::Fixed(iv), false, what);
+                    }
+                }
+            }
         }
         let Some(sig) = self.g.fns.get(&callee.norm).cloned() else {
             return;
@@ -3846,6 +3864,12 @@ impl<'p, 'g> Fa<'p, 'g> {
             "argument_count" => Some(Iv::new(0, i32::MAX as i128 - 1)),
             // A file number on Linux, a handle on Windows.
             "standard_input" => Some(Iv::new(0, i128::from(semantics::MAX))),
+            // A connection's value has the range the step's parameter
+            // declares for it, which the writer proved (section 5.1 of the
+            // concurrency proposal): rely and guarantee, by the types.
+            "latest" | "received" => args.first().and_then(|a| self.eval(a, facts)),
+            // Times from the program's start, which is 0 (LN-509).
+            "release_time" | "clock_time" => Some(Iv::new(0, i128::from(semantics::MAX))),
             "to_count" => {
                 if let Some(v) = arg(0) {
                     return Some(v);
@@ -3882,6 +3906,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             Method::ParseInteger => Some(Iv::i64_full()),
             Method::Contains | Method::StartsWith => None,
+            // LN-504: a count that only grows, held in 64 bits.
+            Method::Dropped => Some(Iv::new(0, i128::from(semantics::MAX))),
         }
     }
 

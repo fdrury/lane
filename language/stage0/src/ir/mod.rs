@@ -813,6 +813,10 @@ pub fn builtin_gives(b: Builtin) -> bool {
             crate::process::NAMES[k as usize],
             "write_output" | "write_error" | "close_file"
         ),
+        Builtin::Task(k) => !matches!(
+            crate::builtins::TASK_BUILTINS[k as usize],
+            "publish" | "send"
+        ),
         _ => true,
     }
 }
@@ -940,6 +944,9 @@ pub fn machine_type(t: &Type) -> String {
         Type::Nullable(t) => format!("nullable.{}", machine_type(t)),
         Type::Array(e, _) => format!("array.{}", machine_type(e)),
         Type::Collection(c) => c.kind.word().to_string(),
+        // A connection is held as its number in the running system's
+        // table of connections (`tasks.rs`).
+        Type::Connection(k, _) => k.word().to_string(),
         Type::Null => "null".into(),
         Type::Void => "void".into(),
         Type::Unknown => "?".into(),

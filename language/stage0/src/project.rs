@@ -124,6 +124,12 @@ pub struct Loaded {
     /// The program's main procedure, from its bakery `program` block
     /// (R45, K10), if it has one.
     pub main: Option<String>,
+    /// The program's tasks, checked against its bakery (LN-500 to LN-512),
+    /// if it is the bakery's program with tasks and they check.
+    pub system: Option<crate::tasks::System>,
+    /// Whether the program is the bakery's program with tasks (checked or
+    /// not).
+    pub has_tasks: bool,
 }
 
 /// How a program is loaded: the target chosen with `--target`, and
@@ -306,7 +312,9 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     let target = ld.select_target(options)?;
     ld.limits.memory_mebibytes = target.memory_mebibytes;
     let mut main = None;
+    let mut has_tasks = false;
     if let Some((b, file)) = ld.bakery.clone() {
+        has_tasks = ld.is_clock_program(&b, path);
         ld.limits.nesting = b.limits.nesting;
         ld.limits.operators = b.limits.operators;
         ld.limits.dimensions = b.limits.dimensions;
@@ -345,6 +353,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     items.append(&mut parsed.program.items);
     parsed.program.items = items;
     let formats = ld.formats(None);
+    parsed.program.clock = ld.clock();
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
     let root_imports: HashSet<(String, String)> = resolved
@@ -352,6 +361,18 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         .map(|r| (r.module.clone(), r.name.norm.clone()))
         .collect();
     let program = ld.merge(program, &root_imports);
+    // LN-500 to LN-512: the bakery's tasks against the program's code,
+    // once the program checks.
+    let mut system = None;
+    let clean = !diags
+        .iter()
+        .chain(&ld.diags)
+        .any(|d| d.severity == crate::diag::Severity::Error);
+    if let (true, true, Some((b, file))) = (has_tasks, clean, ld.bakery.clone()) {
+        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program);
+        system = s;
+        diags.extend(wiring);
+    }
     let mut all = std::mem::take(&mut ld.diags);
     all.append(&mut diags);
     all.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
@@ -364,6 +385,8 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         sources: ld.sources,
         target,
         main,
+        system,
+        has_tasks,
     })
 }
 
@@ -484,6 +507,13 @@ impl Loader {
         }
     }
 
+    /// The root bakery's clock unit (LN-509), which every module of the
+    /// build reads `release_time()` in.
+    fn clock(&self) -> Option<String> {
+        let (b, _) = self.bakery.as_ref()?;
+        b.clock().map(|c| c.value.clone())
+    }
+
     /// Read and check a bakery (`bakery.rs`), reporting in its file.
     fn read_bakery(&mut self, file: &str, text: &str) -> Bakery {
         let (b, diags) = bakery::parse(text);
@@ -597,6 +627,16 @@ impl Loader {
                 self.diags.push(d);
             }
         }
+    }
+
+    /// Whether `path` is the bakery's program with tasks (the one with a
+    /// `clock`).
+    fn is_clock_program(&self, b: &Bakery, path: &Path) -> bool {
+        let (Some((_, root)), Some(p)) = (self.root.as_ref(), b.clock_program()) else {
+            return false;
+        };
+        let me = std::fs::canonicalize(path).ok();
+        me.is_some() && std::fs::canonicalize(root.join(p.file())).ok() == me
     }
 
     /// The main procedure of the program in `path`, from its bakery block.
@@ -1262,6 +1302,7 @@ impl Loader {
         parsed.program.items = items;
         parsed.program.public = Some(public_names.clone());
         let formats = self.formats(package);
+        parsed.program.clock = self.clock();
         let (program, diags) = check_parsed_in(parsed, &recipes, imported, &self.limits, &formats);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));
@@ -1913,7 +1954,7 @@ fn same_exprs(a: &[Expr], b: &[Expr]) -> bool {
 }
 
 /// Two declared ranges are written the same (R22).
-fn same_range(a: &Option<RangeSpec>, b: &Option<RangeSpec>) -> bool {
+pub(crate) fn same_range(a: &Option<RangeSpec>, b: &Option<RangeSpec>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(RangeSpec::Calculated { .. }), Some(RangeSpec::Calculated { .. })) => true,

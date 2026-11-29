@@ -1065,6 +1065,9 @@ impl<'p> Typer<'p> {
     /// text type, a record, a choice, a nullable one of those (R82), or a
     /// plain unit.
     fn unit_type(&self, unit: &str) -> Type {
+        if let Some((kind, inner)) = names::connection(unit) {
+            return Type::Connection(kind, Box::new(self.unit_type(inner)));
+        }
         if let Some((kind, inner)) = names::collection(unit) {
             let (item, value) = match kind {
                 CollKind::Map => match names::map_parts(inner) {
@@ -1765,6 +1768,7 @@ fn method_type(m: Method, receiver: &Type) -> Type {
             nullable(Type::Whole)
         }
         Method::StartsWith | Method::Contains => Type::Flag,
+        Method::Dropped => Type::Whole,
     }
 }
 
@@ -1790,6 +1794,7 @@ mod tests {
             "examples/project-euler",
             "examples/rosetta-code",
             "examples/benchmarks-game",
+            "examples/idle-speed",
         ] {
             // A project published apart (absent here) is skipped.
             let top = dir.split('/').next().unwrap_or(dir);

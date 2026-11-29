@@ -1065,6 +1065,13 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
             in_place(m, &mut copy, args.to_vec(), span)?;
             Ok(copy)
         }
+        // A channel's count lives with the running tasks (`tasks.rs`),
+        // which the VM asks before it gets here.
+        Method::Dropped => Err(rt(
+            "L1010",
+            span,
+            "`dropped` needs a channel of a running task",
+        )),
     }
 }
 

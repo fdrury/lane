@@ -1,0 +1,420 @@
+//! Tasks (LN-500 to LN-512): connections in source (L0854, L0855), the
+//! wiring against the bakery (L0856 to L0859, L0863, L0864), scripts
+//! (L0865), and runs in logical time on the VM.
+
+use std::path::PathBuf;
+
+use crate::diag::{Diagnostic, Severity};
+use crate::project::Loaded;
+
+const RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+unit seconds;
+
+choice Fault_Kind {
+    SLOW__FAULT_KIND,
+    FAST__FAULT_KIND,
+}
+";
+
+const PROGRAM: &str = "program sys {\n    clock: release_microseconds,\n}\n";
+
+/// A project in a folder of its own: the bakery (after the program
+/// block), the recipe, and `sys.lane`.
+fn project(name: &str, bakery: &str, source: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lane-tasks-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lane.bakery"), format!("{PROGRAM}\n{bakery}")).unwrap();
+    std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
+    std::fs::write(dir.join("sys.lane"), source).unwrap();
+    dir
+}
+
+fn load(name: &str, bakery: &str, source: &str) -> Loaded {
+    let dir = project(name, bakery, source);
+    let path = dir.join("sys.lane");
+    crate::project::load(&path, source).unwrap()
+}
+
+fn errors(l: &Loaded) -> Vec<&Diagnostic> {
+    l.diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect()
+}
+
+fn codes(l: &Loaded) -> Vec<&'static str> {
+    errors(l).iter().map(|d| d.code).collect()
+}
+
+/// Run a checked system with `script`: what it wrote, or the error.
+fn run(l: &Loaded, script: &str) -> Result<String, String> {
+    let system = l
+        .system
+        .as_ref()
+        .unwrap_or_else(|| panic!("{:#?}", l.diags));
+    let (plan, d) = crate::tasks::run::read_script(script, system, &l.program);
+    let Some(plan) = plan else {
+        return Err(format!("{d:#?}"));
+    };
+    let mut out = Vec::new();
+    let process = crate::process::Process::new(
+        Vec::new(),
+        Box::new(std::io::empty()),
+        Box::new(std::io::sink()),
+    );
+    crate::tasks::run::run(
+        &l.program,
+        system,
+        &plan,
+        std::env::temp_dir(),
+        &mut out,
+        process,
+    )
+    .map_err(|e| format!("{e:#?}"))?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+const PIPE_BAKERY: &str = "shared raw__rpm_i_shared {
+    initial: 0,
+    outside: true,
+}
+
+shared speed__rpm_i_shared {
+    initial: 0,
+}
+
+task sensor {
+    step: sensed,
+    every__milliseconds: 1,
+    deadline__milliseconds: 1,
+    budget__microseconds: 10,
+}
+
+task control {
+    step: controlled__count_i,
+    initial: 0,
+    every__milliseconds: 2,
+    deadline__milliseconds: 2,
+    budget__microseconds: 10,
+}
+";
+
+const PIPE: &str = "constant MOST__COUNT_I := 1000;
+
+procedure sensed(raw__rpm_i_shared range 0 .. 9000,
+        speed__rpm_i_shared range 0 .. 9000) {
+    publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));
+    return;
+}
+
+procedure controlled__count_i(old__count_i range 0 .. 1000,
+        speed__rpm_i_shared range 0 .. 9000) range 0 .. 1000 {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {SPEED__RPM_I}\\n\");
+    return minimum(old__count_i + 1, MOST__COUNT_I);
+}
+";
+
+#[test]
+fn shared_values_follow_logical_execution_time() {
+    let l = load("let", PIPE_BAKERY, PIPE);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let system = l.system.as_ref().unwrap();
+    // LN-506: the shorter deadline is the higher priority.
+    assert_eq!(system.tasks[0].priority, 0);
+    assert_eq!(system.tasks[1].priority, 1);
+    assert_eq!(system.tasks[1].every, Some((2000, 0)));
+    let script = "run {
+    until__milliseconds: 7,
+}
+
+publish raw__rpm_i_shared {
+    at__milliseconds: 0,
+    value: 700,
+}
+
+publish raw__rpm_i_shared {
+    at__microseconds: 2500,
+    value: 900,
+}
+
+watch speed__rpm_i_shared {
+}
+";
+    // The sensor's job at 0 reads 700 at once (the script writes from
+    // outside); what it publishes is seen at its deadline, 1 ms. The
+    // control job at 2 ms sees what the sensor's job at 1 ms published,
+    // seen at 2 ms: publications come before releases at one instant.
+    let out = run(&l, script).unwrap();
+    assert_eq!(
+        out,
+        "0: job 0 sees 0
+1000 microseconds: speed__rpm_i_shared := 700
+2000 microseconds: speed__rpm_i_shared := 700
+2000: job 1 sees 700
+3000 microseconds: speed__rpm_i_shared := 700
+4000 microseconds: speed__rpm_i_shared := 900
+4000: job 2 sees 900
+5000 microseconds: speed__rpm_i_shared := 900
+6000 microseconds: speed__rpm_i_shared := 900
+6000: job 3 sees 900
+"
+    );
+    // The same every time: nothing depends on how long a job took.
+    assert_eq!(run(&l, script).unwrap(), out);
+}
+
+#[test]
+fn a_full_channel_drops_its_oldest_item_and_counts_it() {
+    let bakery = "channel faults__fault_kind_channel {
+    capacity: 2,
+}
+
+task noisy {
+    step: noise,
+    every__milliseconds: 10,
+    deadline__milliseconds: 10,
+    budget__microseconds: 10,
+}
+
+task logger {
+    step: logged,
+    on: faults__fault_kind_channel,
+    separation__milliseconds: 1,
+    deadline__milliseconds: 1,
+    budget__microseconds: 10,
+}
+";
+    let source = "procedure noise(faults__fault_kind_channel) {
+    send(faults__fault_kind_channel, SLOW__FAULT_KIND);
+    send(faults__fault_kind_channel, FAST__FAULT_KIND);
+    send(faults__fault_kind_channel, SLOW__FAULT_KIND);
+    return;
+}
+
+procedure logged(fault__fault_kind, faults__fault_kind_channel) {
+    constant LOST__COUNT_I := faults__fault_kind_channel.dropped();
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    start context_kind on fault__fault_kind {
+        SLOW__FAULT_KIND {
+            write_output(\"{NOW__RELEASE_MICROSECONDS_I}: slow, {LOST__COUNT_I} dropped\\n\");
+            leave context_kind;
+        }
+        FAST__FAULT_KIND {
+            write_output(\"{NOW__RELEASE_MICROSECONDS_I}: fast, {LOST__COUNT_I} dropped\\n\");
+            leave context_kind;
+        }
+    } end context_kind
+    return;
+}
+";
+    let l = load("drop", bakery, source);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    // Three items in a channel of two: the first is dropped (LN-504).
+    // The logger takes one item a release, at least 1 ms apart (3.6).
+    let out = run(&l, "run {\n    until__milliseconds: 12,\n}\n").unwrap();
+    assert_eq!(
+        out,
+        "0: fast, 1 dropped\n1000: slow, 1 dropped\n10000: fast, 2 dropped\n11000: slow, 2 dropped\n"
+    );
+}
+
+#[test]
+fn interrupts_come_first_and_keep_their_separation() {
+    let bakery = "channel edges__count_i_channel {
+    capacity: 8,
+}
+
+interrupt edge {
+    step: counted,
+    vector: exti3,
+    separation__microseconds: 500,
+    deadline__microseconds: 100,
+    budget__microseconds: 2,
+}
+
+task logger {
+    step: logged__count_i,
+    initial: 0,
+    on: edges__count_i_channel,
+    separation__microseconds: 100,
+    deadline__microseconds: 100,
+    budget__microseconds: 10,
+}
+";
+    let source = "constant MOST__COUNT_I := 1000;
+
+procedure counted(edges__count_i_channel range 0 .. 1000) {
+    send(edges__count_i_channel, 1);
+    return;
+}
+
+procedure logged__count_i(old__count_i range 0 .. 1000, edge__count_i range 0 .. 1000) range 0 .. 1000 {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: edge {old__count_i}\\n\");
+    return minimum(old__count_i + edge__count_i, MOST__COUNT_I);
+}
+";
+    let l = load("irq", bakery, source);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let s = l.system.as_ref().unwrap();
+    assert!(s.tasks[0].interrupt && s.tasks[0].priority == 0);
+    // An edge inside the separation waits for it, as the pending flag
+    // holds it (3.7).
+    let script = "run {\n    until__milliseconds: 2,\n}\n\ninterrupt edge {\n    at__microseconds: 10,\n}\n\ninterrupt edge {\n    at__microseconds: 200,\n}\n";
+    assert_eq!(run(&l, script).unwrap(), "10: edge 0\n510: edge 1\n");
+}
+
+#[test]
+fn connections_are_not_values() {
+    let bakery = "shared s__rpm_i_shared {\n    initial: 0,\n}\n";
+    let one = |name: &str, body: &str| {
+        let l = load(name, bakery, body);
+        let e = errors(&l);
+        assert!(!e.is_empty(), "{body}");
+        (e[0].code, e[0].message.clone())
+    };
+    let (c, m) = one("stored", "procedure p(s__rpm_i_shared range 0 .. 9) {\n    variable copy__rpm_i_shared := s__rpm_i_shared;\n    return;\n}\n");
+    assert_eq!(c, "L0854", "{m}");
+    let (c, m) = one(
+        "func",
+        "function f__count_i(s__rpm_i_shared range 0 .. 9) range 0 .. 9 {\n    return 0;\n}\n",
+    );
+    assert_eq!(c, "L0854");
+    assert!(m.contains("can't take the connection"), "{m}");
+    let (c, m) = one("compared", "procedure p(s__rpm_i_shared range 0 .. 9, t__rpm_i_shared range 0 .. 9) {\n    write_output(\"{s__rpm_i_shared}\");\n    return;\n}\n");
+    assert_eq!(c, "L0854", "{m}");
+    let (c, m) = one("latest_channel", "procedure p(c__rpm_i_channel range 0 .. 9) {\n    constant X__RPM_I := latest(c__rpm_i_channel);\n    write_output(X__RPM_I);\n    return;\n}\n");
+    assert_eq!(c, "L0855");
+    assert!(m.contains("takes a shared value"), "{m}");
+    let (c, m) = one("both", "procedure p(s__rpm_i_shared range 0 .. 9) {\n    publish(s__rpm_i_shared, latest(s__rpm_i_shared));\n    return;\n}\n");
+    assert_eq!(c, "L0855");
+    assert!(m.contains("publishes and reads"), "{m}");
+    let (c, _) = one("dropped", "procedure p(s__rpm_i_shared range 0 .. 9) {\n    write_output(s__rpm_i_shared.dropped());\n    return;\n}\n");
+    assert_eq!(c, "L0855");
+    // Units and ranges cross with the value (R96, R22).
+    let (c, m) = one("unit", "procedure p(s__rpm_i_shared range 0 .. 9) {\n    constant X__SECONDS_I := latest(s__rpm_i_shared);\n    write_output(X__SECONDS_I);\n    return;\n}\n");
+    assert_eq!(c, "L0713", "{m}");
+    let (c, _) = one("range", "constant BIG__RPM_I := 20;\nprocedure p(s__rpm_i_shared range 0 .. 9) {\n    publish(s__rpm_i_shared, BIG__RPM_I);\n    return;\n}\n");
+    assert_eq!(c, "L0724");
+}
+
+#[test]
+fn the_wiring_is_checked_against_the_bakery() {
+    let l = load("wiring_ok", PIPE_BAKERY, PIPE);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    // Two writers of one shared value (L0856).
+    let two = PIPE.replace(
+        "    constant NOW__RELEASE_MICROSECONDS_I := release_time();",
+        "    constant NOW__RELEASE_MICROSECONDS_I := release_time();\n    publish(speed__rpm_i_shared, 1);",
+    );
+    let l = load("two_writers", PIPE_BAKERY, &two);
+    assert!(
+        codes(&l).contains(&"L0856") || codes(&l).contains(&"L0855"),
+        "{:#?}",
+        l.diags
+    );
+    // A reader with no writer, a connection nobody reads (L0857).
+    let bakery = PIPE_BAKERY.replace("    outside: true,\n", "");
+    let l = load("no_writer", &bakery, PIPE);
+    assert_eq!(codes(&l), ["L0857"], "{:#?}", l.diags);
+    // Ranges differ across the connection (L0858).
+    let other = PIPE.replace(
+        "old__count_i range 0 .. 1000,\n        speed__rpm_i_shared range 0 .. 9000",
+        "old__count_i range 0 .. 1000,\n        speed__rpm_i_shared range 0 .. 100",
+    );
+    let l = load("ranges", PIPE_BAKERY, &other);
+    assert_eq!(codes(&l), ["L0858"], "{:#?}", l.diags);
+    // A starting state of another type (L0858).
+    let bakery = PIPE_BAKERY.replace(
+        "    initial: 0,\n    every",
+        "    initial: true,\n    every",
+    );
+    let l = load("initial", &bakery, PIPE);
+    assert_eq!(codes(&l), ["L0858"], "{:#?}", l.diags);
+    // A step with state but no `initial`, and an unknown step (L0859).
+    let bakery = PIPE_BAKERY.replace("    initial: 0,\n    every", "    every");
+    let l = load("no_initial", &bakery, PIPE);
+    assert_eq!(codes(&l), ["L0859"], "{:#?}", l.diags);
+    let bakery = PIPE_BAKERY.replace("step: sensed,", "step: sensor_step,");
+    let l = load("no_step", &bakery, PIPE);
+    assert!(codes(&l).contains(&"L0859"), "{:#?}", l.diags);
+    // A parameter naming no connection of the bakery (L0859).
+    let other = PIPE.replace(
+        "speed__rpm_i_shared range 0 .. 9000) {",
+        "speed__rpm_i_shared range 0 .. 9000,\n        extra__rpm_i_shared range 0 .. 9000) {",
+    );
+    let l = load("unknown_conn", PIPE_BAKERY, &other);
+    assert!(codes(&l).contains(&"L0859"), "{:#?}", l.diags);
+    // A deadline past the period, a time the clock can't count (L0863).
+    let bakery = PIPE_BAKERY.replace(
+        "    deadline__milliseconds: 2,",
+        "    deadline__milliseconds: 3,",
+    );
+    let l = load("deadline", &bakery, PIPE);
+    assert_eq!(codes(&l), ["L0863"], "{:#?}", l.diags);
+    let bakery = PIPE_BAKERY.replace("every__milliseconds: 1,", "every__seconds: 1,");
+    let l = load("unit_time", &bakery, PIPE);
+    assert!(codes(&l).contains(&"L0863"), "{:#?}", l.diags);
+    // No module-level variables in a program with tasks (R53, L0864).
+    let globals = format!("variable shared_count__count_i range 0 .. 9 := 0;\n{PIPE}");
+    let l = load("global", PIPE_BAKERY, &globals);
+    assert!(codes(&l).contains(&"L0864"), "{:#?}", l.diags);
+}
+
+#[test]
+fn scripts_feed_only_what_the_world_outside_writes() {
+    let l = load("script", PIPE_BAKERY, PIPE);
+    let system = l.system.as_ref().unwrap();
+    let bad = |script: &str| {
+        let (plan, d) = crate::tasks::run::read_script(script, system, &l.program);
+        assert!(plan.is_none(), "{script}");
+        assert_eq!(d[0].code, "L0865", "{d:#?}");
+        d[0].message.clone()
+    };
+    assert!(bad("watch speed__rpm_i_shared {\n}\n").contains("no `run` block"));
+    let m = bad("run {\n    until__milliseconds: 5,\n}\npublish speed__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 5,\n}\n");
+    assert!(m.contains("written by a step"), "{m}");
+    let m = bad("run {\n    until__milliseconds: 5,\n}\npublish raw__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 99_999,\n}\n");
+    assert!(m.contains("outside the range"), "{m}");
+    let m = bad("run {\n    until__seconds: 5,\n}\n");
+    assert!(m.contains("convert") || m.contains("seconds"), "{m}");
+}
+
+#[test]
+fn native_code_refuses_a_job_s_built_ins() {
+    let l = load("native", PIPE_BAKERY, PIPE);
+    let out = crate::native::codegen::build_files_for(
+        &l.program,
+        "sensed",
+        l.sources.file_table(),
+        crate::native::target::Target::host(),
+    );
+    let Err(d) = out else {
+        panic!("built");
+    };
+    assert_eq!(d.code, "L0701");
+    assert!(d.message.contains("LN-511"), "{}", d.message);
+}
+
+#[test]
+fn the_idle_speed_example_runs_as_expected() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/examples/idle-speed");
+    if !dir.is_dir() {
+        return;
+    }
+    let path = dir.join("idle_speed.lane");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let l = crate::project::load(&path, &source).unwrap();
+    assert!(l.diags.is_empty(), "{:#?}", l.diags);
+    let script = std::fs::read_to_string(dir.join("idle_speed.script")).unwrap();
+    let expected = std::fs::read_to_string(dir.join("idle_speed.expected"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert_eq!(run(&l, &script).unwrap(), expected);
+}

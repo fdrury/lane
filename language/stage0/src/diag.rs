@@ -1532,6 +1532,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       that (L0917).",
     ),
     (
+        "L1050",
+        "A job's built-in outside a job (run time)",
+        "`latest`, `publish`, `send`, `received`, `release_time()`, `clock_time()`, and a \
+      channel's `.dropped()` act on a running system of tasks (LN-502, LN-509). A program \
+      with tasks runs its steps in logical time (`lane run prog.lane --script prog.script`); \
+      a main procedure given with `--main` runs alone, with no tasks around it, so it stops \
+      here.\n\
+      Fix: run the program with its script, or call the step from a test with no task \
+      built-ins in its path.",
+    ),
+    (
         "L1025",
         "Variable predicate failed (run time)",
         "A variable's `-- invariant` (its predicate, LN-546) was false after a store into it: \
@@ -2537,8 +2548,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `digits`, `unit`; \
       L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
       (named by its file's path with `::`, `program tools::compare_routes`, and its `main`), \
-      `limits` (`nesting`, `operators`, `dimensions`), and `lints` (`cyclomatic`, \
-      `statements`, `parameters`, `context_depth`). `limits` and `lints` have no name. A \
+      `limits` (`nesting`, `operators`, `dimensions`), `lints` (`cyclomatic`, \
+      `statements`, `parameters`, `context_depth`), and for a program with tasks (whose \
+      `program` block names its `clock` instead of a `main`) `task` (`step`, `initial`, \
+      `every__<unit>` and `offset__<unit>`, or `on` and `separation__<unit>`, then \
+      `deadline__<unit>` and `budget__<unit>`), `interrupt` (`step`, `initial`, `vector`, \
+      `separation__<unit>`, `deadline__<unit>`, `budget__<unit>`), `shared` (`initial`, \
+      `outside`), and `channel` (`capacity`, `outside`); a time names its unit in its key \
+      (LN-500 to LN-512). The scheduling words name no block (LN-512), and there is no \
+      priority to write (LN-506). `limits` and `lints` have no name. A \
       value is text in quotes, a whole number, `true` or `false`, or a name. There are no \
       expressions and no constants: the bakery holds data, never a build script (R34). \
       Every key has a default, so an empty bakery is valid. Each kind and key is written \
@@ -2620,6 +2638,113 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       goes in its own file and imports what it shares, as coreutils' `bracket.lane` (the \
       program `bracket`, built as `[`) imports `evaluated__test_status` from `test`.\n\
       Fix: name the program by its file, or create the file.",
+    ),
+    (
+        "L0854",
+        "A connection is not a value",
+        "A step's connections are its parameters, named as the bakery names them, with what \
+      they carry before `_shared` or `_channel`, last (LN-512): `pedal__pedal_reading_shared`, \
+      `faults__fault_event_channel`. A connection is used by `latest`, `publish`, `send`, and \
+      `received`, by a channel's `.dropped()`, and passed on to a procedure whose parameter \
+      is the same kind of connection carrying the same thing. It is never stored in a \
+      variable, constant, or field, returned, compared, written, or given to a function \
+      (a function is pure, and the built-ins act on the world, LN-015). So the compiler \
+      always knows which step uses which connection, and every value crosses between \
+      tasks by copy: what Rust's `Send` and `Sync` give, with no traits. Ada passes a \
+      protected object by reference, and SPARK checks its uses; Lane has nothing to pass.\n\
+      Fix: read the value with `latest(x_shared)` and pass the value; take the connection \
+      as a procedure's parameter.",
+    ),
+    (
+        "L0855",
+        "A connection used by the wrong built-in",
+        "A shared value holds the latest value: its one writer publishes it, `publish(x_shared, \
+      v);`, and readers read it as it was at their job's release, `latest(x_shared)` (LN-503). \
+      A channel is a queue: `send(c_channel, item);` adds an item at once (a full channel drops \
+      its oldest and counts it, LN-504), `received(c_channel)` takes the oldest or gives \
+      `null`, and `c_channel.dropped()` counts the drops. A step doesn't both publish and \
+      read one shared value, nor send on and receive from one channel: it keeps its own \
+      value in its state. `release_time()` and `clock_time()` need the clock the bakery's \
+      program names (`clock: release_microseconds,`, LN-509).\n\
+      Fix: use the built-in of the connection's kind, or keep the value in the step's state.",
+    ),
+    (
+        "L0856",
+        "A connection with two writers or two receivers",
+        "A shared value has exactly one writer, and a channel exactly one receiver (LN-502), \
+      found through every procedure a step passes the connection to. Several writers of one \
+      value would need a lock held for a whole update, the source of most protected-object \
+      code in Ada; in Lane the others send the writer what they want changed on a channel, \
+      and every lock lasts one copy. A connection the bakery marks `outside: true` is written \
+      by the world outside the program, so no step writes it.\n\
+      Fix: give the value one writer, and the others a channel to it; give each receiver a \
+      channel of its own.",
+    ),
+    (
+        "L0857",
+        "A connection nobody writes or nobody reads",
+        "Every shared value and channel in the bakery is written (by a step, or from outside \
+      the program, `outside: true,`) and read by a step: a task released `on` a channel reads \
+      it, as does a step that calls `latest` or `received` (section 6 of the concurrency \
+      proposal, R100). A task's `on` names a channel of the bakery.\n\
+      Fix: wire the missing writer or reader, mark the connection `outside: true`, or remove \
+      it.",
+    ),
+    (
+        "L0858",
+        "A connection or state that doesn't agree",
+        "What a connection carries is the same everywhere: its type and unit are in its name, \
+      and every step that takes it declares a whole number's range the same, since the writer \
+      proves each value is in it and readers rely on it (section 5.1). A shared value's \
+      `initial` and a task's `initial` state are a constant of the program with the same \
+      type and unit, or a whole number or flag that fits. An event task's step takes the \
+      channel's item, of the type the channel carries, after its state.\n\
+      Fix: declare the same range on every step's parameter; name a constant of the right \
+      type as the starting value.",
+    ),
+    (
+        "L0859",
+        "A step that doesn't match its task",
+        "A task's step is one procedure of the program (LN-500): it takes the task's old state \
+      first and gives the new one, when the task has an `initial`; then, for a task released \
+      `on` a channel, the channel's item; then its connections, each named as the bakery names \
+      a shared value or channel. A step with no state takes none and gives nothing. Nothing \
+      else can be a step's parameter: the runtime has nothing else to give it.\n\
+      Fix: write the step's signature in that order, or correct the bakery's `step` or \
+      `initial`.",
+    ),
+    (
+        "L0863",
+        "A task's times",
+        "The bakery's program with tasks names its clock, a unit the recipes declare, usually \
+      a reading of a unit of time (`unit release_microseconds is reading of microseconds;`, \
+      R101, LN-509). Each time in a task names its unit in its key (`every__milliseconds: 5,`) \
+      and converts exactly to the clock's. A deadline is at most the period or separation, \
+      and a budget at most the deadline. Priorities are computed from deadlines, the shorter \
+      first, ties in bakery order, every interrupt above every task (LN-506): there is no \
+      priority to write.\n\
+      Fix: write each time in a unit that converts exactly, and keep deadlines within periods.",
+    ),
+    (
+        "L0864",
+        "A module-level variable in a program with tasks",
+        "Tasks share data only through shared values and channels (R53), so no two jobs touch \
+      one variable and no data race can happen: a program with tasks has no module-level \
+      variables. State that persists is a task's state, passed to its step and given back.\n\
+      Fix: move the variable into a task's state, or make it a constant.",
+    ),
+    (
+        "L0865",
+        "A test script",
+        "`lane run prog.lane --script prog.script` runs a program with tasks on the VM in \
+      logical time (section 7.2 of the concurrency proposal). The script is written as the \
+      bakery is: `run { until__milliseconds: 100, }` says how long the run lasts; `publish \
+      raw__rpm_i_shared { at__milliseconds: 40, value: 950, }` and `send c_channel { ... }` \
+      feed a connection the bakery marks `outside: true` (a script never writes what a step \
+      writes); `interrupt overspeed_switch { at__microseconds: 55_250, }` raises an \
+      interrupt; `watch demand__percent_i_shared { }` writes each value a connection takes. \
+      A value is a whole number in range, a flag, or a constant of the program of the type \
+      the connection carries, and each time converts exactly to the clock.",
     ),
     (
         "L0848",

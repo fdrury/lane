@@ -119,6 +119,10 @@ enum Kind {
     /// set's order if it declares one (R103, `OrderSpec::canonical`): the
     /// order is part of the type, so sets with different orders differ.
     Collection(String, Option<String>),
+    /// A connection between tasks (LN-502), by its full unit
+    /// (`fault_event_channel`): never a value, only a step's parameter
+    /// (`tasks.rs` checks where one may stand).
+    Connection(String),
     /// The `null` literal.
     Null,
 }
@@ -275,6 +279,8 @@ struct OutcomeTy {
 pub struct Checker {
     /// The build's limits: the bakery's, or the defaults (LN-525).
     pub limits: crate::limits::Limits,
+    /// The bakery's clock unit (LN-509), the unit of `release_time()`.
+    pub clock: Option<String>,
     globals: HashMap<String, Sym>,
     scopes: Vec<HashMap<String, Sym>>,
     contexts: Vec<String>,
@@ -342,6 +348,7 @@ impl Checker {
         }
         Checker {
             limits: crate::limits::Limits::default(),
+            clock: None,
             globals,
             scopes: Vec::new(),
             contexts: Vec::new(),
@@ -571,6 +578,13 @@ impl Checker {
         if names::collection(unit).is_some() {
             return (
                 Kind::Collection(unit.to_string(), None),
+                false,
+                Some(unit.to_string()),
+            );
+        }
+        if names::connection(unit).is_some() {
+            return (
+                Kind::Connection(unit.to_string()),
                 false,
                 Some(unit.to_string()),
             );
@@ -818,6 +832,10 @@ impl Checker {
                 },
                 _ => "collection".into(),
             },
+            Kind::Connection(unit) => match names::connection(unit) {
+                Some((kind, inner)) => format!("{} of `{inner}`", kind.noun()),
+                None => "connection".into(),
+            },
             Kind::Scalar(_) => match &ty.unit {
                 Some(u) => format!("`__{u}` value"),
                 None => "plain value".into(),
@@ -1018,6 +1036,36 @@ impl Checker {
                     unit: Some(t.to_string()),
                 }
             }
+            // LN-502: what a connection carries; a channel's oldest item,
+            // or null when it is empty.
+            ExprKind::Call { callee, args }
+                if matches!(callee.norm.as_str(), "latest" | "received") =>
+            {
+                let carried = match args.first().map(|a| self.ty_of(a, proofs).kind) {
+                    Some(Kind::Connection(unit)) => {
+                        names::connection(&unit).map(|(_, inner)| inner.to_string())
+                    }
+                    _ => None,
+                };
+                match carried {
+                    Some(inner) => Ty {
+                        nullable: callee.norm == "received",
+                        ..self.unit_ty(&inner)
+                    },
+                    None => Ty::unknown(),
+                }
+            }
+            // LN-509: a time, in the clock's unit.
+            ExprKind::Call { callee, .. }
+                if matches!(callee.norm.as_str(), "release_time" | "clock_time") =>
+            {
+                Ty {
+                    kind: Kind::Scalar(Type::Whole),
+                    nullable: false,
+                    dims: Some(0),
+                    unit: self.clock.as_ref().map(|c| format!("{c}_i")),
+                }
+            }
             // An argument's bytes, exactly as long as it is: an array of
             // `byte` whose length is known only when the program runs.
             ExprKind::Call { callee, .. } if callee.norm == "argument" => Ty {
@@ -1100,6 +1148,8 @@ impl Checker {
             Method::IndexOf | Method::Find | Method::FindLast => plain(Some("count_i"), true),
             Method::StartsWith | Method::Contains => plain(Some("flag"), false),
             Method::ParseInteger => plain(None, true),
+            // LN-504: a count of items dropped.
+            Method::Dropped => plain(Some("count_i"), false),
         }
     }
 
@@ -5634,7 +5684,27 @@ impl Checker {
         let unknown = rty.kind == Kind::Unknown;
         let mut ok = !unknown;
         // The method belongs to this kind of value.
-        if m.is_text() {
+        if m == Method::Dropped || matches!(rty.kind, Kind::Connection(_)) {
+            // LN-504: only a channel counts what it dropped; a connection
+            // has no other method.
+            let channel = matches!(&rty.kind, Kind::Connection(u)
+                if names::connection(u).is_some_and(|(k, _)| k == names::ConnKind::Channel));
+            if !(m == Method::Dropped && channel) && !unknown {
+                let desc = self.describe(&rty);
+                let help = if m == Method::Dropped {
+                    "a full channel drops its oldest item and counts it (LN-504): call it on a channel, `faults__fault_event_channel.dropped()`"
+                } else {
+                    "a connection is used by `latest`, `publish`, `send`, and `received`, and a channel's count by `.dropped()` (LN-502)"
+                };
+                self.err_help(
+                    "L0855",
+                    method.span,
+                    format!("`{}` is not a method of a {desc}", m.name()),
+                    help,
+                );
+                ok = false;
+            }
+        } else if m.is_text() {
             if !self.is_text(&rty) && !unknown {
                 let desc = self.describe(&rty);
                 self.err_help(
@@ -5918,6 +5988,23 @@ impl Checker {
             }
             // Arguments are read where they are written, so views go here.
             self.read(a);
+            // LN-502: a connection first (`tasks.rs` checks which kind),
+            // then for `publish` and `send` a value stored in what it
+            // carries.
+            if builtin.is_some_and(|b| builtins::CONNECTION_BUILTINS.contains(&b.name)) {
+                if i == 1 {
+                    let carried = match self.ty_of(&args[0], true).kind {
+                        Kind::Connection(unit) => names::connection(&unit)
+                            .map(|(_, inner)| (self.unit_ty(inner), inner.to_string())),
+                        _ => None,
+                    };
+                    if let Some((item, inner)) = carried {
+                        self.need_value(a);
+                        self.check_store(&item, a, &format!("a `__{inner}` item"), true);
+                    }
+                }
+                continue;
+            }
             if let Some(b) = builtin {
                 self.need_value(a);
                 let t = self.ty_of(a, true);

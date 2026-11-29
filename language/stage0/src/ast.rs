@@ -1444,6 +1444,9 @@ pub struct Program {
     /// no code, since each is proved instead (LN-150, LN-542); a
     /// development build checks each one when it runs.
     pub proven: bool,
+    /// The project's clock unit, from the bakery's program with tasks
+    /// (LN-509): what `release_time()` and `clock_time()` give.
+    pub clock: Option<String>,
 }
 
 /// An item imported from a module, with the module's path for messages.

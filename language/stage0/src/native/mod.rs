@@ -307,6 +307,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
         }
     };
     let target = loaded.target.system;
+    // LN-511: there is no kernel to run tasks on yet.
+    if loaded.has_tasks && entry.is_none() {
+        report(&loaded.sources, &loaded.diags, json);
+        eprintln!("error[L0701]: `lane build` doesn't build a program with tasks yet: Lane's own kernel, which runs them on a target, isn't built (LN-511)
+  = help: run it on the VM in logical time: `lane run {file} --script <file.script>`");
+        return ExitCode::from(crate::diag::exit::COMPILE);
+    }
     // R45: the main procedure is the bakery's for this program, unless
     // `--main` names another.
     let Some(entry) = entry.or(loaded.main.clone()) else {

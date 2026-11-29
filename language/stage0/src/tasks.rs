@@ -1,0 +1,478 @@
+//! Tasks (LN-500 to LN-512): the rules of connections in source, the
+//! wiring of a program's tasks against its bakery, and running the tasks
+//! on the VM in logical time (`tasks/run.rs`).
+//!
+//! **A task is a step** (LN-500): one procedure, given the task's state
+//! and giving the new state, called once per release. Tasks, interrupt
+//! handlers, shared values, and channels are declared in the bakery
+//! (LN-501, `bakery.rs`); the `.lane` code has no task syntax. A step's
+//! connections are its parameters, named as the bakery names them, with
+//! `_shared` or `_channel` last (LN-512):
+//!
+//! ```text
+//! procedure controlled__brake_state(old__brake_state,
+//!         pedal__pedal_reading_shared,
+//!         faults__fault_event_channel) {
+//!     constant PEDAL__PEDAL_READING := latest(pedal__pedal_reading_shared);
+//!     ...
+//!     send(faults__fault_event_channel, EVENT__FAULT_EVENT);
+//!     return new__brake_state;
+//! }
+//! ```
+//!
+//! **Connections are not values** (section 3.4 of the proposal): a
+//! connection is a procedure's parameter, used by the four built-ins
+//! (`latest`, `publish`, `send`, `received`), by a channel's `.dropped()`
+//! (LN-504), and passed on to a procedure whose parameter is the same
+//! kind of connection carrying the same thing. It is never stored,
+//! returned, compared, written, or given to a function (L0854). So the
+//! compiler always knows which step uses which connection, which is all
+//! of Rust's `Send` and `Sync` that Lane needs: every value crosses
+//! between tasks by copy.
+//!
+//! **The wiring** (section 6) is checked when the program with tasks is
+//! loaded with its bakery (`check_wiring`): each step's signature against
+//! its block (L0859), each connection with exactly one writer and at least
+//! one reader (L0856, L0857), what it carries the same everywhere (L0858),
+//! and the times: every one converts exactly to the clock, and each
+//! deadline is within its period or separation, from which priorities are
+//! computed (L0863, LN-506).
+//!
+//! How others do it: Ada's Ravenscar profile declares tasks in code and
+//! shares data through protected objects; AUTOSAR OS and ARINC 653 declare
+//! the task set in configuration tables, as Lane's bakery does, and
+//! communicate by sampling (latest value) and queuing ports, which are
+//! Lane's shared values and channels. RTIC computes ceilings from the
+//! wiring when compiling, as Lane does.
+
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::builtins;
+use crate::diag::Diagnostic;
+use crate::names::{self, ConnKind};
+use crate::span::Span;
+
+pub mod run;
+pub mod wiring;
+
+pub use wiring::{check_wiring, System};
+
+/// The help every L0854 ends with.
+const NOT_A_VALUE: &str = "a connection is a step's parameter, used by `latest`, `publish`, `send`, and `received`, by a channel's `.dropped()`, and passed on to a procedure whose parameter is the same connection; it is never stored, returned, compared, or written (section 3.4 of the concurrency proposal)";
+
+/// Check where connections stand in a program's source (L0854) and how
+/// the concurrency built-ins use them (L0855). `clock` is the bakery's
+/// clock unit, which `release_time()` and `clock_time()` need.
+pub fn check_source(program: &Program, clock: Option<&str>) -> Vec<Diagnostic> {
+    let mut c = Source {
+        diags: Vec::new(),
+        signatures: HashMap::new(),
+        clock: clock.is_some(),
+        uses: Vec::new(),
+    };
+    let imported = program.imported.iter().map(|i| &i.item);
+    for item in program.items.iter().chain(imported) {
+        if let Item::Function(f) = item {
+            let params = f.params.iter().map(|p| p.name.norm.clone()).collect();
+            c.signatures
+                .insert(f.name.norm.clone(), (f.is_procedure, params));
+        }
+    }
+    for item in &program.items {
+        match item {
+            Item::Decl(d) => {
+                c.declared(&d.name, "a module-level value");
+                if let Some(init) = &d.init {
+                    c.init(init);
+                }
+            }
+            Item::Record(r) => {
+                for f in &r.fields {
+                    c.declared(&f.name, "a record's field");
+                }
+            }
+            Item::Function(f) => c.function(f),
+            _ => {}
+        }
+    }
+    c.diags
+}
+
+struct Source {
+    diags: Vec<Diagnostic>,
+    /// Every function and procedure: whether it is a procedure, and its
+    /// parameters' names.
+    signatures: HashMap<String, (bool, Vec<String>)>,
+    clock: bool,
+    /// The current routine's uses of its connections: (connection, a
+    /// write?, where).
+    uses: Vec<(String, bool, Span)>,
+}
+
+impl Source {
+    fn not_a_value(&mut self, span: Span, message: String) {
+        self.diags
+            .push(Diagnostic::error("L0854", span, message).with_help(NOT_A_VALUE));
+    }
+
+    fn misuse(&mut self, span: Span, message: String, help: impl Into<String>) {
+        self.diags
+            .push(Diagnostic::error("L0855", span, message).with_help(help));
+    }
+
+    /// A declared name that would hold a connection.
+    fn declared(&mut self, name: &Name, what: &str) {
+        if let Some((kind, _)) = names::connection_of(&name.norm) {
+            self.not_a_value(
+                name.span,
+                format!(
+                    "`{}` would hold a {}, and {what} can't: a connection is not a value",
+                    name.text,
+                    kind.noun()
+                ),
+            );
+        }
+    }
+
+    fn function(&mut self, f: &Function) {
+        self.uses.clear();
+        if let Some(r) = &f.result {
+            if names::connection_of(&r.norm).is_some() {
+                self.not_a_value(
+                    r.span,
+                    format!(
+                        "`{}` would give a connection, and nothing gives one",
+                        r.text
+                    ),
+                );
+            }
+        }
+        for p in &f.params {
+            if !f.is_procedure && names::connection_of(&p.name.norm).is_some() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0854",
+                        p.name.span,
+                        format!(
+                            "function `{}` can't take the connection `{}`",
+                            f.name.text, p.name.text
+                        ),
+                    )
+                    .with_help("a connection acts on the world, so only a procedure takes one (LN-015, R37): make it a procedure, or pass it the value `latest` gives"),
+                );
+            }
+            if names::connection_of(&p.name.norm).is_some() && !p.dims.is_empty() {
+                self.not_a_value(
+                    p.name.span,
+                    format!("`{}` is a connection, and has no sizes", p.name.text),
+                );
+            }
+        }
+        for e in f.requires.iter().chain(&f.ensures).chain(&f.decreases) {
+            self.expr(e);
+        }
+        self.block(&f.body);
+        // A step may not both read and write one connection: it has its
+        // state for that (section 3.4).
+        let uses = std::mem::take(&mut self.uses);
+        for (k, (conn, write, span)) in uses.iter().enumerate() {
+            if uses[..k].iter().any(|(c, w, _)| c == conn && w != write) {
+                let (what, other) = match names::connection_of(conn) {
+                    Some((ConnKind::Channel, _)) => ("sends on and receives from", "a step sends to another task's channel; what it keeps for itself goes in its state"),
+                    _ => ("publishes and reads", "keep the value in the step's state instead: one writer publishes it, other steps read it"),
+                };
+                self.misuse(*span, format!("`{}` {what} `{conn}`", f.name.text), other);
+                break;
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        for p in &b.proofs {
+            self.expr(&p.expr);
+        }
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                self.declared(&d.name, "a variable or constant");
+                if let Some(i) = &d.init {
+                    self.init(i);
+                }
+            }
+            StmtKind::Assign { target, value } => {
+                self.expr(target);
+                self.expr(value);
+            }
+            StmtKind::AssignList { target, init } => {
+                self.expr(target);
+                self.init(init);
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) => self.expr(e),
+            StmtKind::Return { value, cond } => {
+                for e in value.iter().chain(cond) {
+                    self.expr(e);
+                }
+            }
+            StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+            }
+            StmtKind::Context {
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                if let Some(e) = each {
+                    self.expr(&e.array);
+                }
+                for a in arms {
+                    self.expr(&a.cond);
+                    self.block(&a.body);
+                }
+                if let Some(d) = default {
+                    self.block(d);
+                }
+            }
+            StmtKind::On {
+                value, branches, ..
+            } => {
+                self.expr(value);
+                for b in branches {
+                    self.block(&b.body);
+                }
+            }
+        }
+    }
+
+    fn init(&mut self, i: &Init) {
+        match i {
+            Init::Expr(e) | Init::Fill { value: e, .. } => self.expr(e),
+            Init::List { items, .. } => {
+                for it in items {
+                    self.init(it);
+                }
+            }
+        }
+    }
+
+    /// A connection where only a connection may stand: the first argument
+    /// of a built-in, a method's receiver, or a procedure's argument.
+    fn connection_at(&self, e: &Expr) -> Option<(ConnKind, String, Name)> {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                names::connection_of(&n.norm).map(|(k, inner)| (k, inner.to_string(), n.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                if let Some((kind, _)) = names::connection_of(&n.norm) {
+                    self.not_a_value(
+                        n.span,
+                        format!(
+                            "`{}` is a {}, not a value: it can't be used here",
+                            n.text,
+                            kind.noun()
+                        ),
+                    );
+                }
+            }
+            ExprKind::Call { callee, args } => self.call(callee, args, e.span),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let dropped = method.norm == "dropped";
+                if dropped && self.connection_at(receiver).is_some() {
+                    // L0855 if it isn't a channel (`check.rs`).
+                } else if !dropped && builtins::Method::find(&method.norm).is_none() {
+                    // `x.f(args)` is `f(x, args)` (R85).
+                    let mut all = vec![(**receiver).clone()];
+                    all.extend(args.iter().cloned());
+                    self.call(method, &all, e.span);
+                    return;
+                } else {
+                    self.expr(receiver);
+                }
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            ExprKind::Index { indices, .. } => {
+                for i in indices {
+                    self.expr(i);
+                }
+            }
+            ExprKind::Holes { parts, .. } => {
+                for p in parts {
+                    match p {
+                        HolePart::Value(v) | HolePart::Formatted(v, _) => self.expr(v),
+                        _ => {}
+                    }
+                }
+            }
+            ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
+            | ExprKind::Transposed { base, .. }
+            | ExprKind::Field { base, .. }
+            | ExprKind::Last { length: base } => self.expr(base),
+            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::IsNull { value, .. }
+            | ExprKind::Convert { value, .. }
+            | ExprKind::RangeCheck { value, .. } => self.expr(value),
+            ExprKind::Binary { .. } => {
+                for o in e.operands() {
+                    self.expr(o);
+                }
+            }
+            ExprKind::Element { base, indices } => {
+                self.expr(base);
+                for i in indices {
+                    self.expr(i);
+                }
+            }
+            ExprKind::RecordLit { fields, .. } => {
+                for f in fields {
+                    self.init(&f.init);
+                }
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+                rest,
+            } => {
+                self.expr(base);
+                self.expr(start);
+                if let Some(l) = length {
+                    self.expr(l);
+                }
+                for p in rest {
+                    self.expr(&p.start);
+                    if let Some(Some(l)) = &p.length {
+                        self.expr(l);
+                    }
+                }
+            }
+            ExprKind::Named { base, parts } => {
+                self.expr(base);
+                let _ = parts;
+            }
+            ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Float { .. }
+            | ExprKind::Str(_)
+            | ExprKind::Restarts(_)
+            | ExprKind::Null
+            | ExprKind::First
+            | ExprKind::Stop { .. } => {}
+        }
+    }
+
+    fn call(&mut self, callee: &Name, args: &[Expr], span: Span) {
+        let norm = callee.norm.as_str();
+        if matches!(norm, "release_time" | "clock_time") && !self.clock {
+            self.misuse(
+                span,
+                format!("`{}()` reads the clock, and the bakery names none", callee.text),
+                "a program with tasks names its clock in its bakery block, `clock: release_microseconds,`: the unit, a reading from the recipes, that times are in (LN-509)",
+            );
+        }
+        if builtins::CONNECTION_BUILTINS.contains(&norm) {
+            let (want, write) = match norm {
+                "latest" => (ConnKind::Shared, false),
+                "publish" => (ConnKind::Shared, true),
+                "send" => (ConnKind::Channel, true),
+                _ => (ConnKind::Channel, false),
+            };
+            match args.first().map(|a| (a, self.connection_at(a))) {
+                Some((_, Some((kind, _, n)))) if kind == want => {
+                    self.uses.push((n.norm.clone(), write, n.span));
+                }
+                Some((_, Some((kind, _, n)))) => {
+                    let fix = match norm {
+                        "latest" => "a channel's items are taken with `received`, oldest first",
+                        "publish" => "an item goes on a channel with `send`",
+                        "send" => "a shared value is written with `publish`",
+                        _ => "a shared value is read with `latest`",
+                    };
+                    self.misuse(
+                        n.span,
+                        format!(
+                            "`{norm}` takes a {}, and `{}` is a {}",
+                            want.noun(),
+                            n.text,
+                            kind.noun()
+                        ),
+                        fix,
+                    );
+                }
+                Some((a, None)) => {
+                    self.misuse(
+                        a.span,
+                        format!("`{norm}` takes a {} first: a step's parameter that names one", want.noun()),
+                        format!("name the connection as the bakery does, with `_{}` last: `{norm}(speed__metres_per_second_i_{}, ...)`", want.word(), want.word()),
+                    );
+                    self.expr(a);
+                }
+                None => {}
+            }
+            for a in args.iter().skip(1) {
+                self.expr(a);
+            }
+            return;
+        }
+        let params = self.signatures.get(norm).cloned();
+        for (k, a) in args.iter().enumerate() {
+            let Some((kind, inner, n)) = self.connection_at(a) else {
+                self.expr(a);
+                continue;
+            };
+            let target = params.as_ref().and_then(|(procedure, ps)| {
+                ps.get(k).map(|p| {
+                    (
+                        *procedure,
+                        p.clone(),
+                        names::connection_of(p).map(|(k, i)| (k, i.to_string())),
+                    )
+                })
+            });
+            match target {
+                Some((true, _, Some((pk, pi)))) if pk == kind && pi == inner => {}
+                Some((true, p, _)) => self.not_a_value(
+                    n.span,
+                    format!(
+                        "`{}` is a {} of `{inner}`, and the parameter `{p}` of `{}` is not",
+                        n.text,
+                        kind.noun(),
+                        callee.text
+                    ),
+                ),
+                Some((false, _, _)) => {} // L0854 at the function's parameter.
+                None => self.not_a_value(
+                    n.span,
+                    format!(
+                        "`{}` is a {}, and `{}` takes no connection",
+                        n.text,
+                        kind.noun(),
+                        callee.text
+                    ),
+                ),
+            }
+        }
+    }
+}

@@ -2,7 +2,7 @@
 //!
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
-//!   lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
+//!   lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
 //!   lane fetch [<folder>]
 //!   lane ir <file.lane> --main <procedure>
@@ -52,6 +52,7 @@ mod sha256;
 mod sizes;
 mod span;
 mod start;
+mod tasks;
 mod taster;
 #[cfg(test)]
 mod test_projects;
@@ -95,6 +96,8 @@ mod tests_ranges;
 mod tests_recursion;
 #[cfg(test)]
 mod tests_relations;
+#[cfg(test)]
+mod tests_tasks;
 #[cfg(test)]
 mod tests_views;
 mod typed;
@@ -330,11 +333,15 @@ pub fn check_parsed_in(
     diags.extend(sizes::infer(&mut program));
     // R108: numbers in expressions are named constants.
     diags.extend(literals::check(&program.items));
+    // LN-502: where connections stand, and how the concurrency built-ins
+    // use them.
+    diags.extend(tasks::check_source(&program, program.clock.as_deref()));
     // LN-547: each checked narrowing becomes the compares and the store it
     // stands for, which everything below checks and runs.
     diags.extend(narrow::lower(&mut program));
     let mut c = check::Checker::new(comment_lines);
     c.limits = *limits;
+    c.clock.clone_from(&program.clock);
     c.check_program(&program);
     // R112: a variable declared with no value is assigned before any read.
     c.diags.extend(definite::check(&program));
@@ -564,6 +571,67 @@ fn ir_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `lane run` on a program with tasks: check its script against its
+/// system, then run it on the VM in logical time (`tasks::run`).
+fn run_tasks(
+    mut loaded: project::Loaded,
+    script: Option<&str>,
+    base: std::path::PathBuf,
+    arguments: &[String],
+) -> ExitCode {
+    let report = |loaded: &project::Loaded, diags: &[Diagnostic]| {
+        for d in diags {
+            eprint!("{}", loaded.sources.render(d));
+        }
+    };
+    let failed = loaded.diags.iter().any(|d| d.severity == Severity::Error);
+    report(&loaded, &loaded.diags);
+    let system = match (&loaded.system, failed) {
+        (Some(s), false) => s.clone(),
+        _ => return ExitCode::from(diag::exit::COMPILE),
+    };
+    let Some(script) = script else {
+        eprintln!("lane run: a program with tasks runs in logical time for as long as a script says: `lane run <file.lane> --script <file.script>`, with `run {{ until__milliseconds: 50, }}` in the script (section 7.2 of the concurrency proposal)");
+        return ExitCode::from(diag::exit::USAGE);
+    };
+    let text = match std::fs::read_to_string(script) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("cannot read `{script}`: {e}");
+            return ExitCode::from(diag::exit::NO_INPUT);
+        }
+    };
+    let (plan, mut diags) = tasks::run::read_script(&text, &system, &loaded.program);
+    loaded.sources.recipes.push(Recipe {
+        file: script.to_string(),
+        source: text,
+    });
+    for d in &mut diags {
+        d.file = Some(script.to_string());
+    }
+    report(&loaded, &diags);
+    let Some(plan) = plan else {
+        return ExitCode::from(diag::exit::COMPILE);
+    };
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    let process = process::Process::real(arguments_bytes(arguments));
+    let result = tasks::run::run(&loaded.program, &system, &plan, base, &mut out, process);
+    let flushed = std::io::Write::flush(&mut out);
+    drop(out);
+    if flushed.is_err() {
+        return ExitCode::from(diag::exit::WRITE_FAILED);
+    }
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let e = ranges::audit_remap(&loaded.program.ranges, e).at_run_time();
+            report(&loaded, std::slice::from_ref(&e));
+            ExitCode::from(diag::exit::of_failure(&[e]))
+        }
+    }
+}
+
 /// The program's arguments as the bytes the system gave.
 fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
     arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
@@ -577,7 +645,7 @@ pub fn no_main(command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -672,10 +740,12 @@ fn command() -> ExitCode {
                 None => (&args[..], &[][..]),
             };
             let mut target = None;
+            let mut script = None;
             let mut k = 2;
             while k < args.len() {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
                     ("--main", Some(e)) => entry = Some(e.to_string()),
+                    ("--script", Some(s)) => script = Some(s.to_string()),
                     ("--target", Some(t)) => target = Some(t.to_string()),
                     ("--audit-checks", _) => {
                         // Every check the ranges left out is evaluated
@@ -710,6 +780,11 @@ fn command() -> ExitCode {
                     return ExitCode::from(e.exit_code());
                 }
             };
+            // LN-500 to LN-512: a program with tasks runs in logical time,
+            // fed by its script (section 7.2 of the concurrency proposal).
+            if loaded.has_tasks && entry.is_none() {
+                return run_tasks(loaded, script.as_deref(), base, arguments);
+            }
             // R45: the main procedure is the bakery's for this program,
             // unless `--main` names another.
             let Some(entry) = entry.or(loaded.main.clone()) else {

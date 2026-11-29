@@ -334,6 +334,7 @@ pub fn builtin_name(b: super::Builtin) -> String {
         B::Compare => "compare".into(),
         B::ToWhole(r) => r.method().into(),
         B::Process(k) => crate::process::NAMES[k as usize].into(),
+        B::Task(k) => crate::builtins::TASK_BUILTINS[k as usize].into(),
     }
 }
 
@@ -384,6 +385,7 @@ pub fn show_type(t: &Type) -> String {
                 None => format!("{}[{cap}] of {}", c.kind.word(), show_type(&c.item)),
             }
         }
+        Type::Connection(k, item) => format!("{} of {}", k.word(), show_type(item)),
         Type::Null => "null".into(),
         Type::Void => "nothing".into(),
         Type::Unknown => "?".into(),

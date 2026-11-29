@@ -133,6 +133,9 @@ pub struct Process<'a> {
     /// The folder relative paths start from, if not the current one (for
     /// tests, which share one current folder).
     pub directory: Option<std::path::PathBuf>,
+    /// The running system of a program with tasks (`tasks::run`): its
+    /// connections and the job that runs now.
+    pub tasks: Option<Box<crate::tasks::run::Live>>,
 }
 
 impl<'a> Process<'a> {
@@ -151,6 +154,7 @@ impl<'a> Process<'a> {
             // 0, 1, and 2 are the standard streams, as on Linux.
             next_file: 3,
             directory: None,
+            tasks: None,
         }
     }
 

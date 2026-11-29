@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::builtins::Method;
 use crate::collections::{self, Collection};
 use crate::diag::Diagnostic;
 use crate::ir::{Builtin, CutKind, DeclInfo, Op, PStep, Program as Ir, Slot, MAX_INDICES};
@@ -111,6 +112,60 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    /// Run the code that gives the module-level values theirs (once,
+    /// before the first job of a program with tasks).
+    pub fn init_globals(&mut self) -> R<()> {
+        self.run(self.ir.init_entry, None)
+    }
+
+    /// The value of the module-level value `norm` (lowercased), once
+    /// `init_globals` has run.
+    pub fn global(&self, norm: &str) -> Option<Value> {
+        let at = self
+            .ir
+            .global_names
+            .iter()
+            .position(|g| g.name.norm == norm)?;
+        self.globals.get(at).cloned()
+    }
+
+    /// The value of the one module-level value whose name ends with
+    /// `suffix` (a module's private constant, `module:name`).
+    pub fn global_ending(&self, suffix: &str) -> Option<Value> {
+        let mut found = self
+            .ir
+            .global_names
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.name.norm.ends_with(suffix));
+        match (found.next(), found.next()) {
+            (Some((at, _)), None) => self.globals.get(at).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Write a line of the runtime's own on standard output (a watched
+    /// connection, `tasks::run`).
+    pub fn write_line(&mut self, line: &str) -> R<()> {
+        writeln!(self.out, "{line}").map_err(|e| {
+            rt(
+                "L1022",
+                Span::default(),
+                format!("cannot write standard output: {e}"),
+            )
+        })
+    }
+
+    /// Call the procedure `index` with `args`, as the runtime calls a step
+    /// (LN-500): its result, if it gives one.
+    pub fn call_step(&mut self, index: u32, args: Vec<Value>) -> R<Option<Value>> {
+        let f = &self.ir.funcs[index as usize];
+        let (entry, gives, argc) = (f.entry, f.gives, args.len());
+        self.stack.extend(args);
+        self.run_with(entry, Some(index), argc)?;
+        Ok(if gives { Some(self.pop()) } else { None })
+    }
+
     fn slot_mut(&mut self, slot: Slot) -> &mut Value {
         match slot {
             Slot::Local(i) => {
@@ -180,9 +235,14 @@ impl<'a> Vm<'a> {
 
     /// Run from `pc` until the frame that starts here returns.
     fn run(&mut self, start: u32, func: Option<u32>) -> R<()> {
+        self.run_with(start, func, 0)
+    }
+
+    /// `run`, with `argc` arguments for `func` on the stack.
+    fn run_with(&mut self, start: u32, func: Option<u32>, argc: usize) -> R<()> {
         let depth = self.frames.len();
         if let Some(f) = func {
-            self.push_frame(f, u32::MAX, 0, Span::default());
+            self.push_frame(f, u32::MAX, argc, Span::default());
         }
         let mut pc = start as usize;
         loop {
@@ -593,6 +653,25 @@ impl<'a> Vm<'a> {
                             ))
                         }
                     }
+                }
+                Op::MethodAt(Slot::Local(_) | Slot::Global(_), Method::Dropped, _)
+                | Op::MethodTop(Method::Dropped, _) => {
+                    // LN-504: a channel's count of dropped items.
+                    let receiver = match op {
+                        Op::MethodAt(slot, ..) => self.slot_ref(*slot).clone(),
+                        _ => self.pop(),
+                    };
+                    let v = match self.process.tasks.as_ref() {
+                        Some(live) => live.dropped(&receiver, span)?,
+                        None => {
+                            return Err(rt(
+                                "L1050",
+                                span,
+                                "`dropped` runs only in a job of a program with tasks",
+                            ))
+                        }
+                    };
+                    self.stack.push(v);
                 }
                 Op::MethodAt(slot, m, argc) => {
                     let start = self.stack.len() - *argc as usize;

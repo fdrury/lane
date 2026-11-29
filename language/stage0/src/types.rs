@@ -61,6 +61,10 @@ pub enum Type {
     Array(Box<Type>, Vec<Dim>),
     /// A queue, set, or map (R92).
     Collection(Rc<Coll>),
+    /// A connection between tasks (LN-502): a shared value or a channel,
+    /// and what it carries. Never a value: only a step's parameter, used
+    /// by the connection built-ins (`tasks.rs`).
+    Connection(crate::names::ConnKind, Box<Type>),
     /// The literal `null`.
     Null,
     /// What a procedure with no result gives: nothing.
@@ -171,7 +175,9 @@ impl Type {
             Type::Array(..) => Operand::Array,
             Type::Collection(c) => Operand::Collection(c.kind),
             Type::Null => Operand::Null,
-            Type::Nullable(_) | Type::Void | Type::Unknown => Operand::Unknown,
+            Type::Nullable(_) | Type::Connection(..) | Type::Void | Type::Unknown => {
+                Operand::Unknown
+            }
         }
     }
 }

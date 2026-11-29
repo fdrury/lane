@@ -701,13 +701,13 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
             "`decoded` takes its record's type from where its value goes",
         ),
         (
-            "procedure send(mixed__mixed_n) {
+            "procedure transmit(mixed__mixed_n) {
     show(encoded(mixed__mixed_n, lsb_stream));
     return;
 }
 
 procedure main(void) {
-    send(null);
+    transmit(null);
     return;
 }
 ",

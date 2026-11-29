@@ -33,7 +33,7 @@ COMMANDS
                      precondition not shown at its call is an error in
                      every build (L0909).
 
-  run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks]
+  run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
       (`lane build` makes an executable instead, with identical results).
@@ -59,6 +59,10 @@ COMMANDS
       -- arguments   everything after `--` goes to the program, which
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
+      --script <file.script>
+                     a program with tasks (TASKS below) has no main
+                     procedure: it runs in logical time for as long as
+                     its script says, fed by it.
 
   build <file.lane> [--main <procedure>] [--target <target>] [-o out]
       Checks the program, then compiles it to a program for this
@@ -171,6 +175,27 @@ COMMANDS
       format, which a hole names as `{x:money}` (`lane explain L0340`).
       `lane explain L0883` lists every key.
 
+  TASKS: a program with tasks names its `clock` in its bakery block
+      (`clock: release_microseconds,`, a reading from the recipes)
+      instead of a `main`. Each task is a step: one procedure that takes
+      the task's old state and gives the new one, called once per
+      release. The bakery declares each `task` (`step`, `initial`,
+      `every__milliseconds` or `on` a channel with a
+      `separation__milliseconds`, `deadline__...`, `budget__...`; a time
+      names its unit in its key), each `interrupt` (with a `vector`),
+      and how they connect: `shared` values (one writer, the latest
+      value) and `channel`s (a queue, one receiver). A step's
+      connections are its parameters, named as the bakery names them:
+      `latest(x_shared)` reads a value as it was at the job's release,
+      `publish(x_shared, v);` is seen at the job's deadline,
+      `send(c_channel, item);` delivers at once (a full channel drops its
+      oldest, counted by `c_channel.dropped()`), `received(c_channel)`
+      takes the oldest or gives null, and `release_time()` gives the
+      time. Priorities come from deadlines. `lane run prog.lane --script
+      prog.script` runs them in logical time; `lane build` refuses them
+      until the kernel is built. See `lane explain L0854` to `L0859`,
+      `L0863` to `L0865`.
+
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)
       into the project, and writes each dependency's SHA-256 hash into
@@ -264,8 +289,10 @@ COMMANDS
       where it is reserved (R93, K11): `source` words in all source, in
       any case, so `reading` or `Of` can't be a name; `proof` words
       (`requires`, `invariant`, `from`, ...) only inside a proof line,
-      and names elsewhere; `bakery` words only in the bakery. Planned
-      ones are not reserved yet. Editor syntax colouring in editors/ is
+      and names elsewhere; `bakery` words only in the bakery, where they
+      name no block; `name-end` words (`channel`, `shared`) only as the
+      last word of a connection's name. Planned ones are not reserved
+      yet. Editor syntax colouring in editors/ is
       checked against this list.
 
   preheat

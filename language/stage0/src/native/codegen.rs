@@ -828,6 +828,25 @@ pub fn build_files_for(
     // native code leaves out what the ranges proved, audited or not.
     let lowered = ir::lower(program);
     let ir = &lowered;
+    // LN-511: a job's built-ins need the kernel, which isn't built.
+    for (at, op) in ir.code.iter().enumerate() {
+        let task = match op {
+            Op::CallBuiltin(ir::Builtin::Task(k), _) => {
+                Some(crate::builtins::TASK_BUILTINS[*k as usize])
+            }
+            Op::MethodAt(_, crate::builtins::Method::Dropped, _)
+            | Op::MethodTop(crate::builtins::Method::Dropped, _) => Some("dropped"),
+            _ => None,
+        };
+        if let Some(name) = task {
+            return Err(Diagnostic::error(
+                "L0701",
+                ir.spans[at],
+                format!("native code doesn't run `{name}`: it belongs to a job of a program with tasks, and Lane's kernel isn't built yet (LN-511)"),
+            )
+            .with_help("run the program on the VM in logical time: `lane run <file.lane> --script <file.script>`"));
+        }
+    }
     let mut a = Asm::new();
     let mut img = Image::new();
     let mut tracer = Tracer::new();
@@ -2206,7 +2225,11 @@ impl<'p> Cg<'p> {
                 Shape::Obj(s) if self.text_len(s).is_some() => held,
                 _ => Shape::Array,
             },
-            Type::Nullable(_) | Type::Collection(_) | Type::Void | Type::Unknown => held,
+            Type::Nullable(_)
+            | Type::Collection(_)
+            | Type::Connection(..)
+            | Type::Void
+            | Type::Unknown => held,
         };
         if cfg!(test) {
             assert!(

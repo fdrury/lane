@@ -515,6 +515,8 @@ struct UnitChecker {
     erased: Vec<usize>,
     stores: Vec<(usize, u64)>,
     single: Vec<usize>,
+    /// The bakery's clock unit (LN-509), if it names one.
+    clock: Option<String>,
 }
 
 //// The recipes' units, for working out a format's conversion before the
@@ -611,6 +613,7 @@ impl UnitChecker {
             erased: Vec::new(),
             stores: Vec::new(),
             single: Vec::new(),
+            clock: None,
         }
     }
 }
@@ -618,6 +621,7 @@ impl UnitChecker {
 /// Check the units of a whole program (recipe items included).
 pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
     let mut c = UnitChecker::new();
+    c.clock.clone_from(&program.clock);
     c.find_arrays(program);
     // Imported functions and constants (R26) are checked in their module;
     // here only their signatures count.
@@ -1998,7 +2002,10 @@ impl UnitChecker {
                 None => vec![],
             },
             Some((_, inner)) => vec![inner],
-            None => vec![unit],
+            None => match names::connection(unit) {
+                Some((_, inner)) => vec![inner],
+                None => vec![unit],
+            },
         };
         for part in parts {
             let Some(word) = names::number_unit(part) else {
@@ -4361,6 +4368,42 @@ impl UnitChecker {
     fn builtin(&mut self, name: &str, args: &[&Expr], call: &Expr) -> U {
         let units: Vec<U> = args.iter().map(|a| self.expr(a)).collect();
         let arg = |k: usize| units.get(k).cloned().unwrap_or(U::Skip);
+        // LN-502: a connection's value has the unit of what it carries;
+        // what is published or sent is stored in it.
+        if builtins::CONNECTION_BUILTINS.contains(&name) {
+            let carried = match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Name(n)) => names::connection_of(&n.norm)
+                    .map(|(_, inner)| (self.number_u(inner), n.text.clone())),
+                _ => None,
+            };
+            let Some((item, conn)) = carried else {
+                return U::Skip;
+            };
+            return match name {
+                "latest" => item,
+                "received" => may_be_null(item),
+                _ => {
+                    if let Some(a) = args.get(1) {
+                        self.store(
+                            &item,
+                            &arg(1),
+                            a,
+                            &format!("an item of `{conn}`"),
+                            None,
+                            Dest::Converts,
+                        );
+                    }
+                    U::Skip
+                }
+            };
+        }
+        // LN-509: the time, in the bakery's clock unit.
+        if matches!(name, "release_time" | "clock_time") {
+            return match &self.clock {
+                Some(clock) => self.number_u(&format!("{clock}_i")),
+                None => U::Skip,
+            };
+        }
         // LN-108: these take whole numbers, so a fixed-point value would be
         // read as its stored steps.
         let takes_whole = [
@@ -4632,6 +4675,8 @@ impl UnitChecker {
             }
             // A number read from text takes its unit from where it goes.
             Method::ParseInteger => U::Flex,
+            // LN-504: how many items a channel dropped.
+            Method::Dropped => count_u(),
         }
     }
 }
