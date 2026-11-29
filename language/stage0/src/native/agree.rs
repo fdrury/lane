@@ -511,7 +511,7 @@ procedure show_wide(b__bits16) {
 
 procedure main(void) {
     variable b__bits8 := 0x0;
-    variable many__bits16[2] := { all 0x0 };
+    variable many__bits16[2] := { all := 0x0 };
     show(0x1);
     show(one__bits8());
     b__bits8 := 0x1;
@@ -562,7 +562,7 @@ procedure show_bits(b__bits8_n) {
 procedure main(void) {
     variable mask__bits8_n := null;
     constant LOWER__BITS8_N := low__bits8_n(NONE__BITS8);
-    variable many__bits8_n[3] := { all null };
+    variable many__bits8_n[3] := { all := null };
     show_bits(mask__bits8_n);
     mask__bits8_n := FULL__BITS8;
     show_bits(mask__bits8_n);
@@ -623,12 +623,12 @@ function names__text(sized__flag) {
     return A__TEXT;
 }
 
-function either__text(k__count_i range 0 to 2) {
+function either__text(k__count_i range 0 .. 2) {
     return C__TEXT if k__count_i == 0;
     return names__text(k__count_i == 1);
 }
 
-function pick__byte(k__count_i range 0 to 9) {
+function pick__byte(k__count_i range 0 .. 9) {
     return 0x00 if k__count_i == 0;
     return to_byte(k__count_i);
 }

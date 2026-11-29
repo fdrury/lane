@@ -883,7 +883,7 @@ fn binary32_floats_in_memory_match_the_vm() {
         },
         Recipe {
             file: "sample.recipe".into(),
-            source: "record Sample {\n    level__volts_f;\n    spare__volts_f_n;\n    tick__count_i range 0 to 9;\n}\n"
+            source: "record Sample {\n    level__volts_f;\n    spare__volts_f_n;\n    tick__count_i range 0 .. 9;\n}\n"
                 .into(),
         },
     ];
@@ -892,13 +892,13 @@ constant THIRD__VOLTS_F := 0.333_333_34f;
 constant TENTH__VOLTS_F := 0.1f;
 
 procedure main(void) {
-    variable xs__volts_f[4] := { all HALF__VOLTS_F };
+    variable xs__volts_f[4] := { all := HALF__VOLTS_F };
     variable ys__volts_f[3] := {
         HALF__VOLTS_F,
         THIRD__VOLTS_F,
         TENTH__VOLTS_F,
     };
-    variable zs__volts_f[3] := { all TENTH__VOLTS_F };
+    variable zs__volts_f[3] := { all := TENTH__VOLTS_F };
     variable total__volts_f := 0.0f;
     variable r__sample := Sample {
         level__volts_f := THIRD__VOLTS_F,
@@ -913,7 +913,7 @@ procedure main(void) {
     } end context_each
     write_output("{total__volts_f:exact}\n");
     zs__volts_f := ys__volts_f;
-    zs__volts_f := { all THIRD__VOLTS_F };
+    zs__volts_f := { all := THIRD__VOLTS_F };
     total__volts_f := zs__volts_f[last] + ys__volts_f[first + 1];
     write_output("{total__volts_f:exact}\n");
     r__sample.spare__volts_f_n := r__sample.level__volts_f + THIRD__VOLTS_F;
@@ -946,8 +946,8 @@ procedure main(void) {
     let compared = r#"constant HALF__VOLTS_F := 0.5f;
 
 procedure main(void) {
-    variable xs__volts_f[2] := { all HALF__VOLTS_F };
-    variable ys__volts_f[2] := { all HALF__VOLTS_F };
+    variable xs__volts_f[2] := { all := HALF__VOLTS_F };
+    variable ys__volts_f[2] := { all := HALF__VOLTS_F };
     start context_same if xs__volts_f == ys__volts_f {
         write_output("same\n");
         leave context_same;
@@ -971,7 +971,7 @@ procedure main(void) {
 fn ensures_on_arrays_records_and_collections_match_the_vm() {
     let recipes = vec![Recipe {
         file: "spot.recipe".into(),
-        source: "record Spot {\n    x__count_i range 0 to 9;\n}\n".into(),
+        source: "record Spot {\n    x__count_i range 0 .. 9;\n}\n".into(),
     }];
     let src = r#"constant A__TEXT := "ab";
 constant B__TEXT := "abcd";
@@ -985,7 +985,7 @@ function word__text(long__flag)
     return A__TEXT;
 }
 
-function spot__spot(x__count_i range 0 to 9)
+function spot__spot(x__count_i range 0 .. 9)
 -- ensures spot__spot.x__count_i < NINE__COUNT_I;
 {
     return Spot {
@@ -993,10 +993,10 @@ function spot__spot(x__count_i range 0 to 9)
     };
 }
 
-function kept__count_i_queue(n__count_i range 0 to 3) range 0 to 9
+function kept__count_i_queue(n__count_i range 0 .. 3) range 0 .. 9
 -- ensures kept__count_i_queue.size() == n__count_i;
 {
-    variable q__count_i_queue[4] range 0 to 9 := {};
+    variable q__count_i_queue[4] range 0 .. 9 := {};
     start context_add if q__count_i_queue.size() < n__count_i {
         q__count_i_queue := q__count_i_queue.add(1);
         restart context_add;
@@ -1031,12 +1031,12 @@ constant FIVE__COUNT_I := 5;
 
 procedure main(void) {
     variable buf__text[10] := \"xxxxxxxxxx\";
-    variable n__count_i range 0 to 8 := FIVE__COUNT_I;
-    buf__text[first + TWO__COUNT_I for n__count_i] := read_file(\"short.txt\");
+    variable n__count_i range 0 .. 8 := FIVE__COUNT_I;
+    buf__text[first + TWO__COUNT_I .. first + (n__count_i + 1)] := read_file(\"short.txt\");
     write_output(\"{buf__text}|\\n\");
-    buf__text[first for TWO__COUNT_I] := read_file(\"short.txt\");
+    buf__text[first .. first + 1] := read_file(\"short.txt\");
     write_output(\"{buf__text}|\\n\");
-    buf__text[first for n__count_i] := read_file(\"long.txt\");
+    buf__text[first .. first + (n__count_i - 1)] := read_file(\"long.txt\");
     return;
 }
 ";
@@ -1059,7 +1059,7 @@ function half__count_r(x__count_r) {
 
 procedure main(void) {
     variable speed__count_r := THREE__COUNT_R;
-    variable xs__count_r[2] := { all THREE__COUNT_R };
+    variable xs__count_r[2] := { all := THREE__COUNT_R };
     speed__count_r := (speed__count_r / TWO__COUNT_I).round_toward_zero();
     write_output(speed__count_r);
     write_output(\" \");
