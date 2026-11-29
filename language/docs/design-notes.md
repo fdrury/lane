@@ -242,7 +242,6 @@ points at its entry in the register.
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |
 | An encoding is written `encoding Head_Status exit_code { ... }`, the type first and no `of` | K5 |
-| `out` is retired | K6 |
 | A word is reserved only in its own kind of file | K11, LN-512 |
 | Tasks are steps, with shared values and channels, no protected objects, and no `within` in source | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |

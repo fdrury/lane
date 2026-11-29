@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-62 words. All are reserved everywhere, in any case (R93), until K11 is built (a word reserved only in its own kind of file). The lexer
+61 words (`out` was retired by K6). All are reserved everywhere, in any case (R93), until K11 is built (a word reserved only in its own kind of file). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -88,7 +88,6 @@ or **MANY**.
 | `and`, `or`, `xor`, `not` | Logic. |
 | `rem`, `mod` | Remainder and modulus. |
 | `true`, `false` | Booleans. |
-| `out` | Reserved only so a parameter mode gets a clear error (L0624). No other meaning. See K6. |
 
 ### Collection kinds
 
@@ -536,7 +535,7 @@ multi-role keyword, which is stale.
 ## 4. Words to retire
 
 - `to`: goes with `range 0 .. 9` (LN-010). Or reused: K9.
-- `out`: K6.
+- `out`: retired (K6); the parser still explains `in`/`out` before a parameter (L0624).
 - `lib`: replaced by the K12 word, after LN-473.
 - `for` as a view length (`[i for n]`) and `[6 for all]`: go with
   LN-010.

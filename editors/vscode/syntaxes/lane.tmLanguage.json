@@ -91,7 +91,7 @@
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
         { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
-        { "name": "keyword.other.lane", "match": "\\b(out|all|first|last)\\b" },
+        { "name": "keyword.other.lane", "match": "\\b(all|first|last)\\b" },
         { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" }
       ]
     },

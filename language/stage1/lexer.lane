@@ -31,7 +31,7 @@ constant CASE_SHIFT__COUNT_I := 32;
 
 // The position of `not` in KEYWORDS__KEYWORD_WORD: a lone `!` is lexed
 // as `not`, after L0105.
-constant NOT_KEYWORD__COUNT_I := 16;
+constant NOT_KEYWORD__COUNT_I := 15;
 
 // The first byte that is no longer ASCII, and the bytes that go on a
 // UTF-8 character (0x80 to 0xBF), which stage 0 skips without a token.
@@ -165,7 +165,7 @@ function spells__flag(name__byte[], word__keyword_word) {
 
 // The keyword a name spells: its position in KEYWORDS__KEYWORD_WORD, or
 // null for a name.
-function keyword__count_i_n(name__byte[]) range 0 to 61 {
+function keyword__count_i_n(name__byte[]) range 0 to 60 {
     return null if name__byte.length > KEYWORD_LONGEST__COUNT_I;
     start context_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
         restart context_words if word__keyword_word.size() != name__byte.length;
@@ -346,7 +346,7 @@ function text_step__text_step(source__byte[], cursor__cursor) {
 
 // A scan with a token from the state's cursor to `end__cursor`, which
 // is where the state goes on from.
-function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 to 61, value__bits64,
+function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 to 60, value__bits64,
         end__cursor) {
     return Scan {
         kind__scan_kind := TOKEN__SCAN_KIND,

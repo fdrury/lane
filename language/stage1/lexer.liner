@@ -24,14 +24,13 @@ constant START__LEXER_STATE := Lexer_State {
 // Lane's keywords, in the order of stage 0's KEYWORDS (lexer.rs), which
 // is what a token's `keyword__count_i` counts from. Every keyword is
 // reserved everywhere, in any case (`If` is `if`, R93).
-constant KEYWORDS__KEYWORD_WORD[62] := {
+constant KEYWORDS__KEYWORD_WORD[61] := {
     "constant",
     "variable",
     "function",
     "procedure",
     "void",
     "in",
-    "out",
     "return",
     "start",
     "end",

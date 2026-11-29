@@ -30,7 +30,7 @@ syn keyword laneOperator    and or not xor rem mod is
 " Proof lines (LN-206): `-- requires ...;` and the rest.
 syn keyword laneContract    requires ensures decreases invariant recursion derives from
 syn keyword laneLiteral     true false null
-syn keyword laneOther       out all first last
+syn keyword laneOther       all first last
 syn keyword laneCollection  queue set map
 
 " --- Names -----------------------------------------------------------------

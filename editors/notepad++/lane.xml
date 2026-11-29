@@ -40,7 +40,7 @@
             <Keywords name="Keywords3">and or not xor rem mod is</Keywords>
             <Keywords name="Keywords4">requires ensures decreases invariant recursion derives from</Keywords>
             <Keywords name="Keywords5">true false null</Keywords>
-            <Keywords name="Keywords6">out all first last</Keywords>
+            <Keywords name="Keywords6">all first last</Keywords>
             <Keywords name="Keywords7">queue set map</Keywords>
             <Keywords name="Keywords8">context_</Keywords>
             <Keywords name="Delimiters">00&quot; 01\ 02&quot; ((EOL)) 03-- 04 05; 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23</Keywords>

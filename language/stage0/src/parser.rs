@@ -1598,14 +1598,20 @@ impl<'a> Parser<'a> {
             self.bump();
         } else {
             loop {
-                if self.at_kw(Kw::In) || self.at_kw(Kw::Out) {
+                // `in` and `out` before a parameter (K6): `out` is no
+                // keyword, so it is the word `out` before a name.
+                let is_out = |t: &Tok| matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case("out"));
+                let out_first = is_out(self.peek()) && matches!(self.peek_at(1), Tok::Ident(_));
+                if self.at_kw(Kw::In) || out_first {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error("L0624", span, "parameters are always passed by value")
                             .with_help("remove `in`/`out`; return a value (or a record) instead"),
                     );
                     self.bump();
-                    self.eat_kw(Kw::Out);
+                    if is_out(self.peek()) && matches!(self.peek_at(1), Tok::Ident(_)) {
+                        self.bump();
+                    }
                 }
                 let pname = self.name("a parameter name")?;
                 let mut dims = Vec::new();

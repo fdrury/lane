@@ -4862,6 +4862,17 @@ as `--main`, so that the flag and the bakery key are one word, and the
 old flag is refused rather than kept as a second spelling (R27). The
 owner may prefer another flag.
 
+#### LN-1142: `out` is retired (K6)
+- Status: fixed: `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow
+- Source: keyword review K6 (owner, 2026-11-27); consistency audit (LN-1010)
+- Rules: R27, R37, R93; LN-007
+
+`out` had no meaning: it was reserved only so that `procedure f(out x)`
+got a clear error. A word with no meaning breaks R27's "one meaning per
+word", so K6 retires it. Ada keeps `in`, `out` and `in out` as modes; C#
+has `out`; C and Rust have neither, and Lane's parameters are always
+read-only copies (R37).
+
 ## Compiler and checker
 
 

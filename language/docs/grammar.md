@@ -152,9 +152,9 @@ keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
         | "xor" | reserved_word .
 
 (* Keywords no syntax uses: `queue`, `set`, and `map` are only ever the last
-   word of a collection's name (R89); `out` is reserved so that `in`/`out`
-   parameter modes get a clear error (L0624). *)
-reserved_word = "map" | "out" | "queue" | "set" .
+   word of a collection's name (R89). `out` is no keyword (K6); the parser
+   still explains `in` or `out` before a parameter (L0624). *)
+reserved_word = "map" | "queue" | "set" .
 
 (* A whole number. Up to four digits have no `_`; five or more are
    grouped by threes from the right (R105): `9999`, `10_000`,
