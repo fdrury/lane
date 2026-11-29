@@ -231,8 +231,9 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
   stored (`MOVED__METRES_Q`); a quotient by a `_q` value is stored whole at its
   destination's delta (L0309). Another delta or unit converts where stored, naming its
   rounding if it can round. `to_fixed(n)` makes one from a whole number; a rounding
-  method stored into `_i` makes a whole number (L0308). Holes show it exactly (`12.50`);
-  no format, collection, or encoding takes one yet (L0310).
+  method stored into `_i` makes a whole number (L0308), always named, even when exact
+  (L0715). Holes show it exactly (`12.50`); no format, collection, or encoding takes one
+  yet (L0310).
 
 ## 5. Arrays, views, and array operations
 

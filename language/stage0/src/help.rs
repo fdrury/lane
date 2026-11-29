@@ -309,7 +309,7 @@ RANGES OF WHOLE NUMBERS
   fixed-point value is computed at its destination's delta, rounded once:
       rate__metres_per_second_q := (d__metres_q / t__seconds_q).round_nearest_even();
   A whole number becomes fixed point by `to_fixed(n)`, and back by a
-  rounding method (L0308). A hole shows the exact decimal: `12.50`.
+  rounding method, always written, even when nothing rounds (L0308). A hole shows the exact decimal: `12.50`.
 
 NUMBERS HAVE NAMES
   A number is written only where it gets a name or a size: a constant's

@@ -673,7 +673,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A whole number and fixed point mixed",
         "A whole number becomes fixed point only by `to_fixed(n)` (exact), and fixed point \
       becomes a whole number only by a rounding method stored into a `_i` name \
-      (`x__volts_q.round_toward_zero()`), as floats need `to_float` (LN-108). So a whole \
+      (`x__volts_q.round_toward_zero()`), even when nothing rounds (LN-929, L0715), as \
+      floats need `to_float` (LN-108). So a whole \
       number, or a number parsed from text, stored into a `_q` name is an error, and so \
       is a fixed-point value given to what takes a whole number: an index, `to_count`, \
       `to_float`, `to_bits8` to `to_bits64`, `to_byte`, or `character_from_code`.\n\
@@ -1100,7 +1101,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       The method applies to the conversion where the value is stored, so it goes right \
       after the whole value (`(a__feet_i + b__feet_i).round_toward_positive()`); written \
       where nothing converts, or where the conversion is exact, it has nothing to round \
-      and is an error too. `lane units` lists every conversion as exact or with its \
+      and is an error too, with one exception: a fixed-point value stored into a whole \
+      number (`_i`) always names its method, even when the conversion is exact (LN-929), \
+      as a float does. With `x__kilovolts_q` at delta 0.001, \
+      `variable n__volts_i range ? := x__kilovolts_q.round_toward_zero();` (each method \
+      gives the same value there), so a reader sees where fixed point is left. `lane units` lists every conversion as exact or with its \
       rounding. Whole-number division `/` says how it rounds with the same methods \
       (L0717).",
     ),

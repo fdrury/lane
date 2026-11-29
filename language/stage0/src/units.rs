@@ -1095,10 +1095,16 @@ pub fn listing(program: &Program, file: &str) -> String {
         let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
         implicit.sort_by_key(|c| (c.span.line, c.span.col));
         for c in implicit {
-            let rounding = if c.float {
+            let rounding: String = if c.float {
                 "a float: times the factor's nearest binary64, rounded to nearest even".into()
+            } else if c.den == 1 && c.rounding != Rounding::Exact {
+                // LN-929: leaving fixed point names a method, exact or not.
+                format!(
+                    "exact; `.{}()` named, as leaving fixed point requires",
+                    c.rounding.method()
+                )
             } else {
-                c.rounding.describe()
+                c.rounding.describe().into()
             };
             out.push_str(&format!(
                 "  {file}:{}:{}  {} into {}: {} -> {}, {} ({rounding})\n",
@@ -2497,8 +2503,32 @@ impl UnitChecker {
         );
         let (num, add, den) = run.expect("checked above");
         let arithmetic = arithmetic(factor, offset);
+        // LN-929: leaving fixed point for a whole number always names its
+        // rounding, as a float does, even when nothing rounds, so a reader
+        // sees where a fraction could have been.
+        let leaves_fixed = *gden > 0 && *wden == 0 && !float;
         let rounding = match rounding {
             _ if float => Rounding::Exact,
+            Some(r) if den == 1 && leaves_fixed => r,
+            None if den == 1 && leaves_fixed => {
+                let x = show(value);
+                self.err(
+                    "L0715",
+                    value.span,
+                    format!(
+                        "`{x}` leaves fixed point for {to_at}; say how it rounds, though nothing does here ({arithmetic})"
+                    ),
+                    format!(
+                        "a fixed-point value becomes a whole number only by a rounding method, even when the conversion is exact (LN-929): `{}`, or `{}`, `{}`, `{}`, `{}`; each gives the same value here",
+                        rounded_text(value, Rounding::TowardZero.method()),
+                        Rounding::TowardNegative.method(),
+                        Rounding::TowardPositive.method(),
+                        Rounding::AwayFromZero.method(),
+                        Rounding::NearestEven.method(),
+                    ),
+                );
+                return Stored::Reported;
+            }
             _ if den == 1 => {
                 if rounding.is_some() {
                     return Stored::Exact(format!(

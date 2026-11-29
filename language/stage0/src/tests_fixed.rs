@@ -168,6 +168,68 @@ constant N__METRES_I := 7;",
     );
 }
 
+/// LN-929: leaving fixed point for a whole number names a rounding method
+/// even when the conversion is exact (kilovolts at delta 0.001 are whole
+/// volts), and every method gives the same value there, on every engine.
+#[test]
+fn leaving_fixed_point_always_names_a_rounding() {
+    let recipes = vec![crate::Recipe {
+        file: "volts.recipe".into(),
+        source: "unit volts;\nunit kilovolts equals 1000 * volts;\n".into(),
+    }];
+    let consts = "constant X__KILOVOLTS_Q delta 0.001 := -1.234;";
+    let implicit = program(
+        consts,
+        "    variable n__volts_i range ? := X__KILOVOLTS_Q;\n",
+    );
+    let d = crate::front_end_with(&implicit, &recipes).1;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0715");
+    assert!(
+        d[0].message.contains("leaves fixed point"),
+        "{}",
+        d[0].message
+    );
+    assert!(
+        d[0].help
+            .as_deref()
+            .is_some_and(|h| h.contains("`X__KILOVOLTS_Q.round_toward_zero()`")),
+        "{:?}",
+        d[0].help
+    );
+    let named = program(
+        consts,
+        "    variable a__volts_i range ? := X__KILOVOLTS_Q.round_toward_negative();
+    variable b__volts_i range ? := X__KILOVOLTS_Q.round_toward_positive();
+    variable c__volts_i range ? := X__KILOVOLTS_Q.round_toward_zero();
+    variable d__volts_i range ? := X__KILOVOLTS_Q.round_away_from_zero();
+    variable e__volts_i range ? := X__KILOVOLTS_Q.round_nearest_even();
+    write_output(\"{a__volts_i} {b__volts_i} {c__volts_i} {d__volts_i} {e__volts_i}\\n\");
+",
+    );
+    assert_eq!(
+        run_in(&recipes, &named, "main", ".".into()).unwrap(),
+        "-1234 -1234 -1234 -1234 -1234\n"
+    );
+    // Within fixed point an exact change of delta stays implicit, and a
+    // method there still has nothing to round.
+    let within = program(
+        consts,
+        "    variable v__volts_q range ? delta 0.1 := X__KILOVOLTS_Q;\n",
+    );
+    assert!(crate::front_end_with(&within, &recipes).1.is_empty());
+    let needless = program(
+        consts,
+        "    variable v__volts_q range ? delta 0.1 := X__KILOVOLTS_Q.round_toward_zero();\n",
+    );
+    let d = crate::front_end_with(&needless, &recipes).1;
+    assert!(
+        d.iter()
+            .any(|d| d.code == "L0715" && d.message.contains("nothing to round")),
+        "{d:#?}"
+    );
+}
+
 #[test]
 fn checks_fail_with_decimals_on_every_engine() {
     let bump = "constant STEP__METRES_Q delta 0.01 := 0.75;

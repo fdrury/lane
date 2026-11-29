@@ -876,7 +876,11 @@ Every number's name ends with a letter that says which one it uses
      A whole number becomes fixed point only by `to_fixed(n)` (exact, at
      delta 1 until stored; L0308 without it), and fixed point becomes a
      whole number only by a rounding method stored into `_i`
-     (`x__volts_q.round_toward_zero()`). Nothing converts to or from a
+     (`x__volts_q.round_toward_zero()`), even when the conversion is
+     exact (LN-929, L0715): `x__kilovolts_q` at delta 0.001 is a whole
+     number of volts, and still names its method, as a float does, so
+     a reader sees on the line where fixed point is left. Within fixed
+     point an exact change of delta stays implicit. Nothing converts to or from a
      float, and `to_count` and `to_float` take whole numbers (L0308).
    - **Shown** in a hole or by `write_output` as its exact decimal, with
      as many places as the delta needs (the larger power of 2 or 5 in
