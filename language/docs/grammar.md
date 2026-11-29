@@ -467,8 +467,15 @@ ParameterShape = "[" ( "]" | name ":" { "," name ":" } "]" ) .
    cover what the flow derives (L0914). A contract without `-- ` is
    L0217. *)
 RoutineProof = proof_mark ( "requires" Expression | "ensures" Expression
-                          | "decreases" Expression | "recursion" "<=" Expression
+                          | "decreases" Measures | "recursion" "<=" Expression
                           | "derives" ProofPath "from" "(" ProofInputs ")" ) ";" .
+
+(* A recursion's measure: one whole number, or a list compared in order
+   (LN-773), `-- decreases m__count_i, n__count_i;`: each recursive call
+   makes the first smaller, or keeps it and makes the next smaller, and
+   so on. Checked: every routine of a cycle states as many (L0999). A
+   loop's `decreases` is one expression (LoopProof). *)
+Measures = Expression { "," Expression } .
 
 (* What a result is derived from: `void` for nothing, or a list. *)
 ProofInputs = "void" | ProofPath { "," ProofPath } .

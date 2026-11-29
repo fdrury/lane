@@ -417,8 +417,15 @@ impl<'p> Cg<'p> {
             self.a.load(W64, Rcx, Mem::Symbol(state, 0));
             self.a.alu_ri(Alu::Sub, W64, Rcx, 1);
             self.a.store(W64, Mem::Symbol(state, 0), Rcx);
-            self.a.load(W64, Rcx, saved.mem(0));
-            self.a.store(W64, Mem::Symbol(state, 8), Rcx);
+            // Each of its caller's measures back (LN-773).
+            let count = self
+                .f
+                .cycle
+                .map_or(1, |c| self.ir.cycles[c as usize].measures);
+            for k in 0..count as i32 {
+                self.a.load(W64, Rcx, saved.mem(8 * k));
+                self.a.store(W64, Mem::Symbol(state, 8 + 8 * k), Rcx);
+            }
             self.untag(old);
         }
         let old = self.tag_item(Ins::FrameExit);
@@ -798,21 +805,32 @@ impl<'p> Cg<'p> {
     }
 
     /// A recursive routine's entry (`Op::RecursionEnter`, R5, LN-065):
-    /// the measure checked against 0, against the caller's when a routine
-    /// of the cycle called it, and the cycle's depth, as the VM checks
-    /// them; then this call's measure is the cycle's, and one more of its
-    /// calls runs.
+    /// each measure checked against 0, the measures against the caller's
+    /// in order when a routine of the cycle called it (LN-773: the first
+    /// smaller passes, larger fails, equal goes on to the next; all equal
+    /// fails), and the cycle's depth, as the VM checks them; then this
+    /// call's measures are the cycle's, and one more of its calls runs.
+    /// The cycle's state is the calls running, then its measures, one
+    /// word each.
     pub(super) fn recursion_enter(&mut self, at: X, cycle: u32, first: u32) -> CR<()> {
         let span = self.sp(at);
-        let m = self.arg(at, 0);
-        let v = self.expr(m)?;
-        if v.sc != Sc::Int {
-            return Err(unsupported(span, "a measure is a whole number"));
+        let count = self.ir.cycles[cycle as usize].measures;
+        // Each measure into a slot of its own, in order.
+        let mut measures = Vec::new();
+        for k in 0..count {
+            let m = self.arg(at, k as usize);
+            let v = self.expr(m)?;
+            if v.sc != Sc::Int {
+                return Err(unsupported(span, "a measure is a whole number"));
+            }
+            let slot = self.temp();
+            self.a.store(W64, slot.mem(0), Rax);
+            measures.push(slot);
         }
         let state = match self.cycle_state.get(&cycle) {
             Some(&s) => s,
             None => {
-                let s = self.img.bss(16, 8);
+                let s = self.img.bss(8 + 8 * count, 8);
                 self.cycle_state.insert(cycle, s);
                 s
             }
@@ -832,27 +850,43 @@ impl<'p> Cg<'p> {
                 self.stub(&d, fail, pre)
             })
             .collect();
-        // At least 0.
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::L, stubs[0]);
-        // Smaller than the caller's, when a call of the cycle is running.
+        // Each at least 0.
+        for slot in &measures {
+            self.a.load(W64, Rax, slot.mem(0));
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::L, stubs[0]);
+        }
+        // Smaller than the caller's, in order, when a call of the cycle is
+        // running: the first that differs decides.
         let first_call = self.a.new_label();
+        let smaller = self.a.new_label();
         self.a.load(W64, Rcx, Mem::Symbol(state, 0));
         self.a.test_rr(W64, Rcx, Rcx);
         self.a.jcc(Cond::E, first_call);
-        self.a.load(W64, Rdx, Mem::Symbol(state, 8));
-        self.a.cmp_rr(W64, Rax, Rdx);
-        self.a.jcc(Cond::Ge, stubs[1]);
+        for (k, slot) in measures.iter().enumerate() {
+            self.a.load(W64, Rax, slot.mem(0));
+            self.a.load(W64, Rdx, Mem::Symbol(state, 8 + 8 * k as i32));
+            self.a.cmp_rr(W64, Rax, Rdx);
+            self.a.jcc(Cond::L, smaller);
+            self.a.jcc(Cond::G, stubs[1]);
+        }
+        self.a.jmp(stubs[1]);
+        self.a.bind(smaller);
         // No more calls running than the depth allows.
         self.imm(Rdx, i64::try_from(depth).unwrap_or(i64::MAX));
         self.a.cmp_rr(W64, Rcx, Rdx);
         self.a.jcc(Cond::G, stubs[2]);
         self.a.bind(first_call);
-        // This call's measure is the cycle's until it returns.
-        let saved = self.temp();
-        self.a.load(W64, Rdx, Mem::Symbol(state, 8));
-        self.a.store(W64, saved.mem(0), Rdx);
-        self.a.store(W64, Mem::Symbol(state, 8), Rax);
+        // This call's measures are the cycle's until it returns; the ones
+        // they replace wait in the frame.
+        let saved = self.temp_words(count);
+        for (k, slot) in measures.iter().enumerate() {
+            let at = Mem::Symbol(state, 8 + 8 * k as i32);
+            self.a.load(W64, Rdx, at);
+            self.a.store(W64, saved.mem(8 * k as i32), Rdx);
+            self.a.load(W64, Rax, slot.mem(0));
+            self.a.store(W64, at, Rax);
+        }
         self.a.alu_ri(Alu::Add, W64, Rcx, 1);
         self.a.store(W64, Mem::Symbol(state, 0), Rcx);
         self.f.recursion = Some((saved, state));

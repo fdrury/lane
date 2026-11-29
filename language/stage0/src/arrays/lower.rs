@@ -1032,7 +1032,7 @@ impl Lowerer<'_> {
             result_order: None,
             requires: Vec::new(),
             ensures: Vec::new(),
-            decreases: None,
+            decreases: Vec::new(),
             recursion: None,
             derives: Vec::new(),
             body: block(body, span),

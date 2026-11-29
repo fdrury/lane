@@ -166,10 +166,12 @@ pub enum Op {
     /// Pop a condition; if false, raise the numbered contract failure.
     Check(u32),
     /// A recursive routine's entry in a development build (R5, LN-065):
-    /// pop its measure; raise failure `n` if it is below 0, `n + 1` if a
-    /// routine of the same cycle called it and it isn't smaller than that
-    /// caller's, `n + 2` if more calls of the cycle are already running
-    /// than its depth allows (`Program::cycles`). Then this call's measure is
+    /// pop its measures (the cycle's `measures` of them, LN-773); raise
+    /// failure `n` if one is below 0, `n + 1` if a routine of the same
+    /// cycle called it and they aren't smaller than that caller's, in
+    /// order (the first smaller, or equal and the next smaller, and so
+    /// on), `n + 2` if more calls of the cycle are already running than
+    /// its depth allows (`Program::cycles`). Then this call's measures are
     /// the cycle's, and one more call of it runs, until this routine
     /// returns. (cycle, n)
     RecursionEnter(u32, u32),
@@ -352,6 +354,8 @@ pub struct Cycle {
     pub members: Vec<u32>,
     /// The stated depth, `-- recursion <= N;`.
     pub depth: u64,
+    /// How many measures each routine states, compared in order (LN-773).
+    pub measures: u32,
 }
 
 /// A named value's slot: its name (whose unit gives its type, R1), its
@@ -586,7 +590,7 @@ impl Program {
             Op::Return => (0, false),
             Op::ReturnValue => (1, false),
             Op::Check(_) => (1, false),
-            Op::RecursionEnter(..) => (1, false),
+            Op::RecursionEnter(c, _) => (self.cycles[*c as usize].measures as usize, false),
             Op::CheckParamLen(..) => (1, false),
             // A failure stands for the value it never gives.
             Op::Fail(_) => (0, true),

@@ -355,6 +355,158 @@ fn a_proven_build_proves_the_measure_and_the_depth() {
     assert_eq!(proven_codes(&src), Vec::<&str>::new());
 }
 
+/// Ackermann's function, whose calls make `(m, n)` smaller in order
+/// (LN-773): `m` falls, or `m` stays and `n` falls.
+fn ackermann(depth: &str, measure: &str) -> String {
+    format!(
+        "constant M_LIMIT__COUNT_I := 3;
+constant VALUE_LIMIT__COUNT_I := 1000;
+constant MAX_DEPTH__COUNT_I := {depth};
+
+function ackermann__count_i(m__count_i range 0 to M_LIMIT__COUNT_I,
+        n__count_i range 0 to VALUE_LIMIT__COUNT_I) range 0 to VALUE_LIMIT__COUNT_I
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases {measure};
+{{
+    return n__count_i + 1 if m__count_i < 1;
+    return ackermann__count_i(m__count_i - 1, 1) if n__count_i < 1;
+    return ackermann__count_i(m__count_i - 1, ackermann__count_i(m__count_i, n__count_i - 1));
+}}
+
+procedure main(void) {{
+    constant A__COUNT_I := ackermann__count_i(2, 3);
+    constant B__COUNT_I := ackermann__count_i(3, 3);
+    write_output(\"{{A__COUNT_I}} {{B__COUNT_I}}\\n\");
+    return;
+}}
+"
+    )
+}
+
+/// LN-773: a list of measures, compared in order, on every engine: each
+/// call checked as it enters, and one that isn't smaller in order stops.
+#[test]
+fn a_list_of_measures_is_compared_in_order() {
+    let src = ackermann("4003", "m__count_i, n__count_i");
+    assert_eq!(codes(&src), Vec::<&str>::new());
+    assert_eq!(run(&src).unwrap(), "9 61\n");
+    // In the other order, `(n, m)` grows at `A(m - 1, 1)`, called when
+    // `n` is 0.
+    assert_eq!(
+        run(&ackermann("4003", "n__count_i, m__count_i")).unwrap_err(),
+        vec!["L1040"]
+    );
+    // A list whose items stay equal isn't smaller.
+    let same = "constant MAX_DEPTH__COUNT_I := 5;
+
+function spin__count_i(n__count_i range 0 to 5, k__count_i range 0 to 5) range 0 to 5
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i, k__count_i;
+{
+    return 0 if n__count_i < 1;
+    return spin__count_i(n__count_i, k__count_i);
+}
+
+procedure main(void) {
+    constant S__COUNT_I := spin__count_i(1, 1);
+    write_output(\"{S__COUNT_I}\\n\");
+    return;
+}
+";
+    assert_eq!(run(same).unwrap_err(), vec!["L1040"]);
+    // Each item is at least 0.
+    let below = same
+        .replace("k__count_i range 0 to 5", "k__count_i range -1 to 5")
+        .replace("spin__count_i(1, 1);", "spin__count_i(1, -1);");
+    assert_eq!(run(&below).unwrap_err(), vec!["L1040"]);
+}
+
+/// Routines that call each other state as many measures (L0999), and a
+/// second `-- decreases` line is still one too many (L0218).
+#[test]
+fn a_cycle_states_measures_of_one_length() {
+    let src = "constant MAX_DEPTH__COUNT_I := 9;
+
+function ping__count_i(n__count_i range 0 to 9, k__count_i range 0 to 9) range 0 to 9
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i, k__count_i;
+{
+    return 0 if n__count_i < 1;
+    return pong__count_i(n__count_i - 1);
+}
+
+function pong__count_i(n__count_i range 0 to 9) range 0 to 9
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i;
+{
+    return ping__count_i(n__count_i, 0);
+}
+
+procedure main(void) {
+    constant P__COUNT_I := ping__count_i(3, 3);
+    write_output(\"{P__COUNT_I}\\n\");
+    return;
+}
+";
+    assert_eq!(codes(src), vec!["L0999"]);
+    let twice = ackermann("4003", "m__count_i;\n-- decreases n__count_i");
+    assert_eq!(codes(&twice), vec!["L0218"]);
+    // A loop's measure is one whole number.
+    let looped = "procedure main(void) {
+    variable n__count_i range 0 to 9 := 9;
+    start context_down if n__count_i > 0 {
+        -- decreases n__count_i, n__count_i;
+        n__count_i := n__count_i - 1;
+        restart context_down;
+    } end context_down
+    return;
+}
+";
+    assert!(!codes(looped).is_empty());
+}
+
+/// A proven build proves each item at least 0 and the list smaller in
+/// order at every call; the depth such a list shows waits for LN-989, so
+/// a proven build refuses the cycle's depth for now.
+#[test]
+fn a_proven_build_proves_a_list_smaller_in_order() {
+    use crate::ranges::ContractKind::{Depth, Measure};
+    let src = ackermann("4003", "m__count_i, n__count_i");
+    let (program, _) = crate::front_end(&src);
+    let shown: Vec<(crate::ranges::ContractKind, bool, String)> = program
+        .ranges
+        .contracts
+        .iter()
+        .map(|c| {
+            (
+                c.kind,
+                c.proof.is_some(),
+                c.proof.clone().unwrap_or(c.why.clone()),
+            )
+        })
+        .collect();
+    // Two items at least 0, three calls smaller in order.
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|c| (c.0, c.1) == (Measure, true))
+            .count(),
+        5,
+        "{shown:?}"
+    );
+    assert!(
+        shown.iter().any(|c| c.2.contains("this routine's `m__count_i` less the callee's `m__count_i`, with the arguments put in, is 0; this routine's `n__count_i` less the callee's `n__count_i`, with the arguments put in, is 1")),
+        "{shown:?}"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|c| c.0 == Depth && !c.1 && c.2.contains("LN-989")),
+        "{shown:?}"
+    );
+    assert!(proven_codes(&src).contains(&"L0917"));
+}
+
 #[test]
 fn the_ranges_show_each_recursion_line() {
     use crate::ranges::ContractKind::{Depth, Measure};

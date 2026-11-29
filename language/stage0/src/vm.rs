@@ -43,7 +43,7 @@ struct Frame {
     call_span: Span,
     /// A recursive routine's cycle and the measure it replaced as the
     /// cycle's, put back when it returns (`Op::RecursionEnter`).
-    recursion: Option<(u32, i64)>,
+    recursion: Option<(u32, Vec<i64>)>,
 }
 
 pub struct Vm<'a> {
@@ -53,8 +53,8 @@ pub struct Vm<'a> {
     globals: Vec<Value>,
     frames: Vec<Frame>,
     /// Each cycle of recursive routines: how many of its calls are
-    /// running, and the innermost one's measure (R5, LN-065).
-    cycles: Vec<(i64, i64)>,
+    /// running, and the innermost one's measures (R5, LN-065, LN-773).
+    cycles: Vec<(i64, Vec<i64>)>,
     base_dir: PathBuf,
     out: &'a mut dyn Write,
     /// Coverage counts, for a program lowered with `ir::lower_covered`.
@@ -71,7 +71,7 @@ impl<'a> Vm<'a> {
             locals: Vec::with_capacity(1024),
             globals: vec![Value::Int(0); ir.globals as usize],
             frames: Vec::new(),
-            cycles: vec![(0, 0); ir.cycles.len()],
+            cycles: vec![(0, Vec::new()); ir.cycles.len()],
             base_dir,
             out,
             cov: None,
@@ -452,7 +452,8 @@ impl<'a> Vm<'a> {
                     self.locals.truncate(frame.base);
                     if let Some((c, measure)) = frame.recursion {
                         let state = &mut self.cycles[c as usize];
-                        *state = (state.0 - 1, measure);
+                        state.0 -= 1;
+                        state.1 = measure;
                     }
                     if func.is_some() && self.frames.len() == depth {
                         return Ok(());
@@ -475,19 +476,24 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Op::RecursionEnter(cycle, first) => {
-                    let measure = match self.pop() {
-                        Value::Int(n) => n,
-                        v => {
-                            return Err(rt(
-                                "L1010",
-                                span,
-                                format!("expected a whole number, found a {}", v.kind()),
-                            ))
+                    let count = self.ir.cycles[*cycle as usize].measures as usize;
+                    let mut measure = Vec::with_capacity(count);
+                    for v in self.stack.split_off(self.stack.len() - count) {
+                        match v {
+                            Value::Int(n) => measure.push(n),
+                            v => {
+                                return Err(rt(
+                                    "L1010",
+                                    span,
+                                    format!("expected a whole number, found a {}", v.kind()),
+                                ))
+                            }
                         }
-                    };
-                    let (running, outer) = self.cycles[*cycle as usize];
+                    }
+                    let (running, outer) = self.cycles[*cycle as usize].clone();
                     let depth = self.ir.cycles[*cycle as usize].depth;
-                    let failed = if measure < 0 {
+                    // Smaller in order (LN-773): compared as a list.
+                    let failed = if measure.iter().any(|&m| m < 0) {
                         Some(*first)
                     } else if running > 0 && measure >= outer {
                         Some(*first + 1)

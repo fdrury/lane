@@ -632,9 +632,9 @@ struct FnState<'p> {
     /// The cycle of a recursive routine (R5, LN-065), whose calls inside
     /// it count in the cycle's stack, not in `callee_stack`.
     cycle: Option<u32>,
-    /// After `RecursionEnter`: the frame slot holding the measure this
+    /// After `RecursionEnter`: the frame slots holding the measures this
     /// call replaced as its cycle's, and the cycle's state in static
-    /// memory (calls running, then the innermost measure), put back by
+    /// memory (calls running, then the innermost measures), put back by
     /// every return (`epilogue`).
     recursion: Option<(Loc, Symbol)>,
     /// The local slots held in registers, and their registers (`homes`).
@@ -1519,6 +1519,16 @@ impl<'p> Cg<'p> {
         let frame = (self.f.frame + 8).div_ceil(8) * 8;
         self.f.frame = frame;
         Loc::Frame(-(frame as i32))
+    }
+
+    /// `n` 8-byte slots in a row in the frame: the first, whose `mem(8 *
+    /// k)` is the k-th.
+    fn temp_words(&mut self, n: u32) -> Loc {
+        let mut first = self.temp();
+        for _ in 1..n {
+            first = self.temp();
+        }
+        first
     }
 
     /// Fresh storage for an array with fixed dimensions.

@@ -1424,7 +1424,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1040",
         "Recursion measure failed (run time)",
         "A recursive routine's `-- decreases` measure was below 0 as it was called, or, called \
-      by a routine of its own cycle, wasn't smaller than that caller's (R5, LN-065). Either \
+      by a routine of its own cycle, wasn't smaller than that caller's (R5, LN-065). A list \
+      of measures (`-- decreases m__count_i, n__count_i;`, LN-773) is compared in order: \
+      the first smaller passes, the first larger fails, and an equal one passes the \
+      comparison to the next; all equal fails, and each must be at least 0. Either \
       means the recursion might not end, or might go deeper than its stated depth. A \
       development build checks both at each call of the cycle; a proven build needs them \
       proved (L0917), and has no check. SPARK checks a `Subprogram_Variant` the same way \
@@ -1524,6 +1527,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       are, so the stack holds `N + 1` frames of the cycle's largest. Different numbers on \
       its routines would leave unclear which holds. Fix: write the same depth on each, best \
       as one constant.",
+    ),
+    (
+        "L0999",
+        "Routines that call each other state different numbers of measures",
+        "A routine's measure may be a list compared in order (LN-773): `-- decreases \
+      m__count_i, n__count_i;` says each recursive call makes `m__count_i` smaller, or \
+      keeps it and makes `n__count_i` smaller, as Ackermann's calls do. Each list item is \
+      a whole number at least 0. A call compares the callee's list with its caller's, \
+      item by item, so every routine of a cycle states as many measures, in the same \
+      order of importance. Fix: give each routine of the cycle a list of the same \
+      length, in its own parameters. Compared: SPARK's `Subprogram_Variant` lists \
+      expressions compared in order, and mutually recursive subprograms state compatible \
+      ones; Dafny's `decreases` compares tuples of different lengths by padding the \
+      shorter with a top value; C and Rust have neither.",
     ),
     (
         "L0913",

@@ -105,7 +105,7 @@ meaning.
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
-| R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
+| R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550); the measure may be a list compared in order, `-- decreases m__count_i, n__count_i;` (LN-773). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941, L0999; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917, a list's depth waiting for LN-989; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -1380,7 +1380,18 @@ it can't prove stays, and `--proven` refuses it (R115).
   them a counter that moves it on every pass, and it is at least 0
   where the block starts; the listing gives the pass bound for timing
   analysis. Otherwise a development build checks it when it runs (L1024)
-  and a proven build refuses it (L0917).
+  and a proven build refuses it (L0917). A loop's measure is one whole
+  number; a list compared in order is a recursion's (LN-990).
+- **Recursion measures (LN-065, LN-773; the fixed rules, `ranges.rs`).**
+  A recursive routine's measure, one whole number or a list compared in
+  order, is proved at least 0 item by item from its parameters' ranges
+  and `-- requires`, and smaller at each call of its cycle: each
+  difference of caller's item less callee's (arguments put in) is a sum
+  whose equal terms cancel, bounded by the intervals at the call, and
+  the list is smaller where a difference at least 1 follows differences
+  each at least 0 (6.1b). The cycle's depth is proved from a single
+  measure's largest start; a list's waits for LN-989. The decision
+  procedure (below) isn't asked about measures yet.
 - **The decision procedure (prover phase 3, `decide.rs`,
   `ranges/solve.rs`; LN-540).** What the fixed rules leave open at a
   proof line (a callee's `-- requires` at a call, an `-- ensures` at a
@@ -2056,18 +2067,26 @@ analyse statically. Users write ordinary functions.
   ```
   `-- recursion <= N;` says at most `N` calls of the cycle run below the
   first; `-- decreases e;` gives a whole number at least 0 that every
-  recursive call makes smaller. Routines that call each other share one
-  depth, written on each (L0941), and each has its own measure, in its
-  own parameters; a call compares the callee's measure with the
-  caller's. Without both lines a cycle is refused (L0619, L0940); lines
+  recursive call makes smaller. The measure may be a list compared in
+  order (LN-773), `-- decreases m__count_i, n__count_i;`: each recursive
+  call makes the first smaller, or keeps it equal and makes the next
+  smaller, and so on, each item at least 0; Ackermann's calls make
+  `(m, n)` smaller that way, which one whole number says only with a
+  bound on `n` written in (`m * 1001 + n`). Routines that call each other
+  share one depth, written on each (L0941), and each has its own
+  measure, in its own parameters, with as many items on each (L0999); a
+  call compares the callee's measure with the caller's. Without both lines a cycle is refused (L0619, L0940); lines
   on a routine that doesn't recurse are too (L0912). The depth is a
   constant (L0908).
   - **A development build** checks, as each routine of a cycle is
     called, that its measure is at least 0 and, when a routine of its
-    cycle called it, smaller than that caller's (L1040), and that no
-    more than `N` calls of the cycle run below the first (L1041), on the
-    VM and natively alike (the IR's `RecursionEnter`; the cycle's state
-    is two numbers in static memory, put back as each call returns).
+    cycle called it, smaller than that caller's (L1040; a list item by
+    item, the first that differs deciding, all equal failing), and that
+    no more than `N` calls of the cycle run below the first (L1041), on
+    the VM and natively alike (the IR's `RecursionEnter`, which pops the
+    cycle's number of measures; the cycle's state is the calls running
+    and the innermost measures, one word each, in static memory, put
+    back as each call returns).
   - **A proven build** has none of that code and proves it instead
     (L0917, 12.1): the measure at least 0 from the parameters' declared
     ranges and the `-- requires` lines; smaller at each recursive call,
@@ -2077,7 +2096,15 @@ analyse statically. Users write ordinary functions.
     `n__count_i - 1` is 1); and the depth at least the largest value a
     measure of the cycle can start at. A chain of calls whose measures
     shrink and stay at least 0 can't be longer than that largest start,
-    so the stack holds.
+    so the stack holds. A list is proved item by item, in order: each
+    item at least 0 as the routine is called, and at each call the
+    first difference (caller's item less callee's) that is at least 1
+    must come after differences that are each at least 0 (`m__count_i`
+    less `m__count_i` is 0, then `n__count_i` less `n__count_i - 1` is
+    1). What depth a list proves is undecided (LN-989: the number of
+    lists below the largest start, as `m * 1001 + n` gave, is one
+    answer), so a proven build refuses such a cycle's depth for now
+    (L0917).
   - **The stack** is `N + 1` frames of the cycle's largest frame, above
     the deepest its routines call outside it (13.2, `lane build`'s
     stack report and the target's `stack__kibibytes`, L0888).
@@ -2089,9 +2116,12 @@ analyse statically. Users write ordinary functions.
     program keeps an explicit stack. Ada's Ravenscar profile restricts
     tasking only, and recursion stays allowed and unbounded unless a
     project adds Annex H's `No_Recursion` restriction. Lane takes
-    SPARK's variant, one whole number for now (LN-773), and adds the
-    depth, so the bound MISRA and JSF want is there without banning the
-    recursive form.
+    SPARK's variant, a list compared in order (LN-773; Dafny's
+    `decreases` compares tuples the same way, padding a shorter one
+    with a top value, where Lane asks for as many items on each routine
+    of a cycle, as SPARK asks mutually recursive variants to match), and
+    adds the depth, so the bound MISRA and JSF want is there without
+    banning the recursive form.
 - **Explicit stack:** depth-first search, flood fill, tree walks, and
   backtracking use a queue as a stack (`q := q.add(x);`, then `last()`
   and `q := q.without_last();`, R92) and a loop. A mechanical transformation (AoC 2015 day 7 does this).

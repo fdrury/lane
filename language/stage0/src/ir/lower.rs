@@ -234,6 +234,16 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 .and_then(|v| u64::try_from(v).ok())
         });
         let Some(depth) = depth else { continue };
+        // Every routine of a cycle states as many measures (L0999).
+        let measures = members
+            .iter()
+            .find_map(|m| {
+                program.items.iter().find_map(|i| match i {
+                    Item::Function(f) if f.name.norm == *m => Some(f.decreases.len()),
+                    _ => None,
+                })
+            })
+            .unwrap_or(1) as u32;
         let id = c.ir.cycles.len() as u32;
         let members: Vec<u32> = members
             .iter()
@@ -244,7 +254,11 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             // A failed measure or depth says where it was called from.
             c.ir.funcs[m as usize].has_contracts |= !program.proven;
         }
-        c.ir.cycles.push(super::Cycle { members, depth });
+        c.ir.cycles.push(super::Cycle {
+            members,
+            depth,
+            measures,
+        });
     }
     // The types the program declares, as native code lays them out.
     for item in &program.items {
@@ -825,11 +839,9 @@ impl Compiler<'_> {
     /// up (L1040, L1041). One statement, the first of the body; a proven
     /// build proves these instead (the ranges, L0917).
     fn recursion_entry(&mut self, f: &Function, index: usize) {
-        let (Some(cycle), Some(measure), false) = (
-            self.ir.funcs[index].cycle,
-            f.decreases.as_ref(),
-            self.proven,
-        ) else {
+        let (Some(cycle), Some(measure), false) =
+            (self.ir.funcs[index].cycle, f.decreases.first(), self.proven)
+        else {
             return;
         };
         let depth = self.ir.cycles[cycle as usize].depth;
@@ -839,11 +851,12 @@ impl Compiler<'_> {
             format!("the measure of `{name}` is below 0 as it is called"),
             true,
         );
-        self.failure(
-            "L1040",
-            format!("the measure of `{name}` isn't smaller than its caller's, which is in the same cycle"),
-            true,
-        );
+        let smaller = if f.decreases.len() > 1 {
+            "the measures of `{name}` aren't smaller in order than its caller's (the first smaller, or equal and the next smaller, and so on), which is in the same cycle"
+        } else {
+            "the measure of `{name}` isn't smaller than its caller's, which is in the same cycle"
+        };
+        self.failure("L1040", smaller.replace("{name}", name), true);
         self.failure(
             "L1041",
             format!(
@@ -854,7 +867,10 @@ impl Compiler<'_> {
         self.cov_quiet(true);
         let span = f.recursion.as_ref().map_or(measure.span, |e| e.span);
         let mark = self.stmt_start(span, "proof line");
-        self.expr(measure);
+        // Each measure, in order (LN-773).
+        for m in &f.decreases {
+            self.expr(m);
+        }
         self.emit(Op::RecursionEnter(cycle, first), measure.span);
         self.stmt_end(mark);
         self.cov_quiet(false);

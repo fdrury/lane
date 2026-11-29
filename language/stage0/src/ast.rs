@@ -1127,9 +1127,12 @@ pub struct Function {
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     /// `-- decreases e;` after the signature: a recursion's measure
-    /// (LN-550). Recursion isn't allowed yet (R5), so it is refused.
-    pub decreases: Option<Expr>,
-    /// `-- recursion <= N;` (LN-550), refused with it.
+    /// (LN-550), or a list of them compared in order,
+    /// `-- decreases m__count_i, n__count_i;` (LN-773): each recursive
+    /// call makes the first smaller, or keeps it and makes the next
+    /// smaller, and so on. Empty when there is no such line.
+    pub decreases: Vec<Expr>,
+    /// `-- recursion <= N;` (LN-550): the cycle's depth.
     pub recursion: Option<Expr>,
     /// `-- derives x from (a, b);` lines (LN-543), checked against the
     /// flow the compiler derives (`flow.rs`).

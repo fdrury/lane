@@ -51,7 +51,7 @@ type PResult<T> = Result<T, ()>;
 struct RoutineProofs {
     requires: Vec<Expr>,
     ensures: Vec<Expr>,
-    decreases: Option<Expr>,
+    decreases: Vec<Expr>,
     recursion: Option<Expr>,
     derives: Vec<Derives>,
     /// Whether there was any (a `.liner` signature ends with its last).
@@ -1898,18 +1898,23 @@ impl<'a> Parser<'a> {
                 }
                 Tok::Keyword(Kw::Decreases) => {
                     self.bump();
-                    let e = self.expr()?;
-                    if lines.decreases.is_some() {
+                    // One measure, or a list compared in order (LN-773).
+                    let mut list = vec![self.expr()?];
+                    while self.eat(&Tok::Comma) {
+                        list.push(self.expr()?);
+                    }
+                    let end = list.last().map_or(start, |e| e.span);
+                    if !lines.decreases.is_empty() {
                         self.diags.push(
                             Diagnostic::error(
                                 "L0218",
-                                start.to(e.span),
+                                start.to(end),
                                 "a second `-- decreases` line",
                             )
-                            .with_help("a function has one measure: write it as one expression"),
+                            .with_help("a routine has one measure line: write one expression, or several compared in order on one line, `-- decreases m__count_i, n__count_i;`"),
                         );
                     }
-                    lines.decreases = Some(e);
+                    lines.decreases = list;
                 }
                 Tok::Keyword(Kw::Recursion) => {
                     self.bump();
@@ -2036,7 +2041,15 @@ impl<'a> Parser<'a> {
             }
         };
         let expr = self.expr()?;
-        let end = self.expect(Tok::Semi, "`;` at the end of the proof line")?;
+        let end = if kind == ProofKind::Decreases {
+            // A list compared in order is a recursion's (LN-773, LN-990).
+            self.expect(
+                Tok::Semi,
+                "`;` at the end of the proof line (a loop's measure is one whole number; a list compared in order is a recursive routine's)",
+            )?
+        } else {
+            self.expect(Tok::Semi, "`;` at the end of the proof line")?
+        };
         Ok(Proof {
             kind,
             expr,

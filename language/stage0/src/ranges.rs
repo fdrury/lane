@@ -493,10 +493,10 @@ struct Globals {
     /// show them at each call (LN-206, L0909).
     requires: HashMap<String, (Vec<String>, Vec<Expr>)>,
     /// The program's recursive cycles (R5, LN-065), and each recursive
-    /// routine's measure with its parameters' names, to show it smaller
-    /// at each recursive call.
+    /// routine's measures (one, or a list compared in order, LN-773) with
+    /// its parameters' names, to show them smaller at each recursive call.
     cycles: crate::recursion::Cycles,
-    measures: HashMap<String, (String, Vec<String>, Expr)>,
+    measures: HashMap<String, (String, Vec<String>, Vec<Expr>)>,
     /// Each function's `-- ensures` lines with its parameters' and
     /// result's names: after a call, its result is known to meet them
     /// (LN-600, `relations.rs`).
@@ -1261,9 +1261,10 @@ struct Fa<'p, 'g> {
     /// Each call of a routine of the same recursive cycle: the callee, the
     /// arguments, what is known there, and where (R5, LN-065).
     rec_calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>, Span)>,
-    /// A recursive routine's measure with what its `-- requires` give at
-    /// entry; then its interval there, for its cycle's depth.
-    entry_measure: Option<(&'p Expr, Vec<Fact<'p>>)>,
+    /// A recursive routine's measures with what its `-- requires` give at
+    /// entry; then a single measure's interval there, for its cycle's
+    /// depth (a list's depth waits for LN-989).
+    entry_measure: Option<(&'p [Expr], Vec<Fact<'p>>)>,
     pub(crate) measure_iv: Option<Iv>,
     /// Each variable's congruence (`congruence.rs`), once solved.
     congs: Vec<Option<congruence::Cong>>,
@@ -2000,8 +2001,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             f.result.as_ref().map(|r| r.norm.clone()),
         );
         self.routine = f.name.norm.clone();
-        if let (Some(m), true) = (&f.decreases, self.g.measures.contains_key(&f.name.norm)) {
-            self.entry_measure = Some((m, facts.clone()));
+        if !f.decreases.is_empty() && self.g.measures.contains_key(&f.name.norm) {
+            self.entry_measure = Some((&f.decreases, facts.clone()));
         }
         self.block(&f.body, &mut facts);
         self.solve_congruences();
@@ -4589,45 +4590,55 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    /// A recursive routine's measure (R5, LN-065): at least 0 as it is
-    /// called, from its parameters' ranges and what its `-- requires`
-    /// give; and at each call of its cycle, the callee's measure (its
-    /// parameters standing for the arguments) smaller than this routine's.
-    /// The difference of the two is written as a sum of terms, so equal
-    /// terms cancel (`n__count_i` against `n__count_i - 1` leaves 1), and
-    /// the rest is bounded by the intervals known at the call. Both are
-    /// read where the call is: a parameter never changes (R37).
+    /// A recursive routine's measures (R5, LN-065, LN-773): each at least
+    /// 0 as it is called, from its parameters' ranges and what its
+    /// `-- requires` give; and at each call of its cycle, the callee's
+    /// measures (its parameters standing for the arguments) smaller than
+    /// this routine's, in order: the first smaller, or equal and the next
+    /// smaller, and so on, as SPARK's `Subprogram_Variant` and Dafny's
+    /// `decreases` compare a list. Each difference is written as a sum of
+    /// terms, so equal terms cancel (`n__count_i` against `n__count_i - 1`
+    /// leaves 1, `m__count_i` against itself 0), and the rest is bounded by
+    /// the intervals known at the call. The list is smaller where the
+    /// first difference that is at least 1 comes after differences that
+    /// are each at least 0 (each one either smaller, which settles it, or
+    /// equal, which passes to the next). All are read where the call is:
+    /// a parameter never changes (R37).
     fn decide_recursion(&mut self, report: &mut Report) {
-        let Some((own_name, own_params, own)) = self.g.measures.get(&self.routine) else {
+        let Some((own_name, _, own)) = self.g.measures.get(&self.routine) else {
             return;
         };
-        let _ = own_params;
-        if let Some((m, facts)) = &self.entry_measure {
-            let iv = self.eval(m, facts);
-            self.measure_iv = iv;
-            let (proof, why) = match iv {
-                Some(iv) if iv.lo >= 0 => (
-                    Some(format!("`{}` is {} as it is called", shown(m), show_iv(iv))),
-                    String::new(),
-                ),
-                Some(iv) => (
-                    None,
-                    format!("`{}` may be {} as it is called", shown(m), show_iv(iv)),
-                ),
-                None => (
-                    None,
-                    format!("the ranges give no interval for `{}`", shown(m)),
-                ),
-            };
-            report.contracts.push(ContractEntry {
-                span: m.span,
-                kind: ContractKind::Measure,
-                function: own_name.clone(),
-                text: format!("{} >= 0", shown(m)),
-                proof,
-                why,
-                certificate: None,
-            });
+        if let Some((ms, facts)) = &self.entry_measure {
+            self.measure_iv = None;
+            for m in ms.iter() {
+                let iv = self.eval(m, facts);
+                if ms.len() == 1 {
+                    self.measure_iv = iv;
+                }
+                let (proof, why) = match iv {
+                    Some(iv) if iv.lo >= 0 => (
+                        Some(format!("`{}` is {} as it is called", shown(m), show_iv(iv))),
+                        String::new(),
+                    ),
+                    Some(iv) => (
+                        None,
+                        format!("`{}` may be {} as it is called", shown(m), show_iv(iv)),
+                    ),
+                    None => (
+                        None,
+                        format!("the ranges give no interval for `{}`", shown(m)),
+                    ),
+                };
+                report.contracts.push(ContractEntry {
+                    span: m.span,
+                    kind: ContractKind::Measure,
+                    function: own_name.clone(),
+                    text: format!("{} >= 0", shown(m)),
+                    proof,
+                    why,
+                    certificate: None,
+                });
+            }
         }
         for (callee, args, facts, span) in &self.rec_calls {
             let Some((callee_name, params, theirs)) = self.g.measures.get(callee) else {
@@ -4638,53 +4649,63 @@ impl<'p, 'g> Fa<'p, 'g> {
                 .cloned()
                 .zip(args.iter().map(|a| &**a))
                 .collect();
-            let none = HashMap::new();
-            let mut lin = Lin::default();
-            let ok = self.lin(own, &none, 1, &mut lin) && self.lin(theirs, &sub, -1, &mut lin);
-            let mut iv = Some(Iv::point(lin.k));
-            if ok {
-                for (_, (coeff, e, with_sub)) in &lin.terms {
-                    let t = if *with_sub {
-                        self.eval_sub(e, &sub, facts)
-                    } else {
-                        self.eval(e, facts)
-                    };
-                    iv = match (iv, t) {
-                        (Some(a), Some(t)) => Some(a.add(t.mul(Iv::point(*coeff)))),
-                        _ => None,
-                    };
+            let text = if own.len() > 1 {
+                format!(
+                    "the measures of `{callee_name}` at this call are smaller in order than `{own_name}`'s"
+                )
+            } else {
+                format!(
+                    "the measure of `{callee_name}` at this call is smaller than `{own_name}`'s"
+                )
+            };
+            // Each pair's difference, in order, until one is at least 1.
+            let mut settled: Result<Vec<String>, String> = Err(String::new());
+            let mut equal = Vec::new();
+            for (k, (o, t)) in own.iter().zip(theirs.iter()).enumerate() {
+                let none = HashMap::new();
+                let mut lin = Lin::default();
+                let ok = self.lin(o, &none, 1, &mut lin) && self.lin(t, &sub, -1, &mut lin);
+                let mut iv = Some(Iv::point(lin.k));
+                if ok {
+                    for (_, (coeff, e, with_sub)) in &lin.terms {
+                        let v = if *with_sub {
+                            self.eval_sub(e, &sub, facts)
+                        } else {
+                            self.eval(e, facts)
+                        };
+                        iv = match (iv, v) {
+                            (Some(a), Some(v)) => Some(a.add(v.mul(Iv::point(*coeff)))),
+                            _ => None,
+                        };
+                    }
+                }
+                let pair = format!(
+                    "this routine's `{}` less the callee's `{}`, with the arguments put in,",
+                    shown(o),
+                    shown(t)
+                );
+                match (ok, iv) {
+                    (true, Some(d)) if d.lo >= 1 => {
+                        equal.push(format!("{pair} is {}", show_iv(d)));
+                        settled = Ok(equal);
+                        break;
+                    }
+                    (true, Some(d)) if d.lo >= 0 && k + 1 < own.len() => {
+                        equal.push(format!("{pair} is {}", show_iv(d)));
+                    }
+                    (true, Some(d)) => {
+                        settled = Err(format!("{pair} may be {}", show_iv(d)));
+                        break;
+                    }
+                    _ => {
+                        settled = Err(format!("{pair} isn't a sum the ranges can bound"));
+                        break;
+                    }
                 }
             }
-            let text = format!(
-                "the measure of `{callee_name}` at this call is smaller than `{own_name}`'s"
-            );
-            let (proof, why) = match (ok, iv) {
-                (true, Some(d)) if d.lo >= 1 => (
-                    Some(format!(
-                        "this routine's `{}` less the callee's `{}`, with the arguments put in, is {}",
-                        shown(own),
-                        shown(theirs),
-                        show_iv(d)
-                    )),
-                    String::new(),
-                ),
-                (true, Some(d)) => (
-                    None,
-                    format!(
-                        "this routine's `{}` less the callee's `{}`, with the arguments put in, may be {}",
-                        shown(own),
-                        shown(theirs),
-                        show_iv(d)
-                    ),
-                ),
-                _ => (
-                    None,
-                    format!(
-                        "this routine's `{}` less the callee's `{}`, with the arguments put in, isn't a sum the ranges can bound",
-                        shown(own),
-                        shown(theirs)
-                    ),
-                ),
+            let (proof, why) = match settled {
+                Ok(steps) => (Some(steps.join("; ")), String::new()),
+                Err(why) => (None, why),
             };
             report.contracts.push(ContractEntry {
                 span: *span,
@@ -6147,11 +6168,11 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     g.cycles = crate::recursion::of_program(program);
     for item in &program.items {
         if let Item::Function(f) = item {
-            if let (Some(m), Some(_)) = (&f.decreases, g.cycles.cycle_of(&f.name.norm)) {
+            if let (false, Some(_)) = (f.decreases.is_empty(), g.cycles.cycle_of(&f.name.norm)) {
                 let params = f.params.iter().map(|p| p.name.norm.clone()).collect();
                 g.measures.insert(
                     f.name.norm.clone(),
-                    (f.name.text.clone(), params, m.clone()),
+                    (f.name.text.clone(), params, f.decreases.clone()),
                 );
             }
         }
@@ -6359,7 +6380,23 @@ fn cycle_depths(
         };
         let mut largest: Option<i128> = Some(i128::MIN);
         let mut why = String::new();
-        for m in members {
+        // LN-989: what depth a list of measures shows isn't decided, so a
+        // proven build keeps no such cycle yet.
+        let listed = members.iter().find(|m| {
+            g.measures
+                .get(m.as_str())
+                .is_some_and(|(_, _, ms)| ms.len() > 1)
+        });
+        if let Some(m) = listed {
+            largest = None;
+            let name = funcs
+                .get(m.as_str())
+                .map_or(m.as_str(), |f| f.name.text.as_str());
+            why = format!(
+                "the measures of `{name}` are a list compared in order, whose largest chain of calls the ranges don't bound yet (LN-989)"
+            );
+        }
+        for m in members.iter().filter(|_| listed.is_none()) {
             match measure_ivs.get(m).copied().flatten() {
                 Some(iv) if iv.hi < INF => largest = largest.map(|l| l.max(iv.hi)),
                 _ => {

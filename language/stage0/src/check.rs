@@ -2810,7 +2810,7 @@ impl Checker {
             if cycles.cycle_of(&f.name.norm).is_some() {
                 continue;
             }
-            if let Some(e) = f.recursion.as_ref().or(f.decreases.as_ref()) {
+            if let Some(e) = f.recursion.as_ref().or(f.decreases.first()) {
                 self.err_help(
                     "L0912",
                     e.span,
@@ -2840,7 +2840,7 @@ impl Checker {
                 let Some(f) = by_name.get(name.as_str()) else {
                     continue;
                 };
-                match (&f.recursion, &f.decreases) {
+                match (&f.recursion, f.decreases.first()) {
                     (None, None) => {
                         let span = self
                             .calls
@@ -2894,6 +2894,32 @@ impl Checker {
                                 f.name.text, first_f.name.text
                             ),
                             "write the same depth on every routine in the cycle, best as one constant: `-- recursion <= MAX_DEPTH__COUNT_I;`",
+                        );
+                    }
+                }
+            }
+            // LN-773: a call compares the callee's measures with its
+            // caller's in order, so every routine of a cycle states as
+            // many.
+            let lists: Vec<&Function> = members
+                .iter()
+                .filter_map(|m| by_name.get(m.as_str()).copied())
+                .filter(|f| !f.decreases.is_empty())
+                .collect();
+            if let Some(first) = lists.first() {
+                for f in &lists[1..] {
+                    if f.decreases.len() != first.decreases.len() {
+                        self.err_help(
+                            "L0999",
+                            f.decreases[0].span,
+                            format!(
+                                "`{}` and `{}` call each other ({route}), so their measures are compared, but they state {} and {}",
+                                f.name.text,
+                                first.name.text,
+                                f.decreases.len(),
+                                first.decreases.len()
+                            ),
+                            "state as many measures on every routine in the cycle, each in its own parameters, in the same order of importance: `-- decreases m__count_i, n__count_i;`",
                         );
                     }
                 }

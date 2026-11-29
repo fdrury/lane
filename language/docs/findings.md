@@ -7243,6 +7243,9 @@ stand where the prover shows it another way (the measure falling by
 more than 1 per call, or the arguments' ranges at the calls); (c) keep
 the run-time depth check (L1041) in a proven build for such cycles.
 Recommended: (a) now, (b) with the decision procedure (prover phase 3).
+For a list of measures (LN-773) the largest start is a list, and how
+deep a chain of calls under it can go needs a rule of its own: LN-989.
+Ackermann now states its pair, and the overestimate is unchanged.
 
 #### LN-775: The flow of a recursive routine isn't found by a fixed point
 - Status: open
@@ -7279,6 +7282,49 @@ so native code refuses it (L0701) and the program runs on the VM.
 Suggested fix: a buffer per call in the frame, sized by the longest
 argument (a bound the bakery would state), or a copy into the caller's
 storage.
+
+#### LN-989: What depth a list of measures proves
+- Status: decision needed
+- Source: building LN-773, 2026-11-28
+- Rules: R5, R110; related LN-773, LN-774
+
+A proven build shows a cycle's stated depth from its measure: a chain
+of calls whose measure shrinks and stays at least 0 is no longer than
+the measure's largest start (LN-774). A list compared in order
+(`-- decreases m__count_i, n__count_i;`, LN-773) has no single largest
+start: when `m` falls, `n` may start again anywhere in its range, so
+the chain is bounded only by how many lists lie below the largest start,
+which needs each later item's largest value at every call, not only at
+the first. Stage 0 proves the list smaller at each call and each item
+at least 0, but leaves such a cycle's depth unproven, so a proven build
+refuses it (L0917); a development build checks the depth when it runs
+(L1041). Options: (a) the number of lists below the largest start, each
+later item bounded by the largest value the ranges give it anywhere in
+the cycle: for `(m, n)` with `m` up to 3 and `n` up to 1000 that is
+3 * 1001 + 1000 = 4,003, what Ackermann's `m * 1001 + n` stated before;
+(b) keep the run-time depth check (L1041) in a proven build for a cycle
+with a list (LN-774's option (c)); (c) a proven build accepts only one
+whole number as a measure, and a list stays a development build's.
+SPARK proves the variant decreases but leaves the stack to GNATstack,
+which needs a bound written by hand for recursion; Dafny proves only
+termination. Recommended: (a), the rule a single measure already
+follows, with LN-774's tighter depth to come for both.
+
+#### LN-990: A loop's measure is one whole number
+- Status: open
+- Source: building LN-773, 2026-11-28
+- Rules: R77; related LN-012, LN-548, LN-773
+
+A recursive routine's `-- decreases` may now be a list compared in
+order (LN-773), but a loop's is one expression: `-- decreases n__count_i,
+k__count_i;` first in a loop block is a syntax error asking for `;`.
+SPARK's `Loop_Variant` takes several expressions compared in order, as
+its `Subprogram_Variant` does, and Dafny's loop `decreases` takes a
+tuple. A nested search whose outer index falls while the inner one
+restarts needs one today (`outer * WIDTH + inner`), with a bound
+written in. Suggested fix: allow the list in a loop's line, checked at
+each `restart` as a recursion's is at each call (L1024) and proved item
+by item.
 
 ---
 

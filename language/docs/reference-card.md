@@ -384,7 +384,9 @@ function clamped__metres_i(d__metres_i range -5000 to 5000) range 0 to 1000
   There is no statement `x.f(a);` (L0809). No overloading or lambdas.
 - A routine may recurse, directly or through others, with `-- recursion <= N;` (at most
   `N` calls below the first, one depth per cycle) and `-- decreases e;` (at least 0,
-  smaller at each recursive call) after its signature (L0619, L0940).
+  smaller at each recursive call) after its signature (L0619, L0940). A list compares in
+  order: `-- decreases m__count_i, n__count_i;` (each call makes `m` smaller, or keeps it
+  and makes `n` smaller); every routine of a cycle states as many (L0999).
 - A record literal names every field once, one per line (section 3). `.` reads and
   assigns fields; `==` and `!=` compare records field by field.
 
