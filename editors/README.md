@@ -30,7 +30,7 @@ context_walk               context_ | walk
 | `_` before the letter | `_` in `_i` | `comment.separator.representation.lane` (dim) | `laneRepSep` (Comment) |
 | Nullable marker | `n` in `best__position_ni`, `found__flag_n` | `invalid.deprecated.nullable.lane` (stands out) | `laneNullable` (WarningMsg) |
 | Representation letter | `i`, `q`, `r`, `f` at the end | `storage.type.representation.lane` | `laneRep` (StorageClass) |
-| Constant or choice member | `INPUT_CAPACITY`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
+| Constant or choice member | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
 | Type name | `Wheel_State` | `entity.name.type.lane` | `laneType` |
 | Record variable | `Front` in `Front__Wheel_State` | `variable.other.record.lane` | `laneRecordDescription` |
 | Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |

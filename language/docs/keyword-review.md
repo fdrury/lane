@@ -32,7 +32,7 @@ or **MANY**.
 | `void` | An empty parameter list: `f(void)`. |
 | `record` | Declares a record in a recipe. |
 | `choice` | Declares a choice in a recipe. |
-| `type` | Declares a named text type: `type Name is text[40];`. |
+| `type` | Declares a named text type: `type name is text[40];`. |
 | `unit` | Declares a unit in a recipe. |
 | `equals` | A unit's exact conversion: `unit feet equals 381/1250 * metres;`. |
 | `reading` | A reading scale: `is reading of kelvin offset ...`. |
