@@ -7897,7 +7897,7 @@ both lexers need the same new rule: a `.` followed by `.` ends the
 number. `language/stage1/difftest.sh` will show any difference.
 
 #### LN-1128: Stage 0 copies an unclosed hole as UTF-8 characters but other text byte by byte
-- Status: open
+- Status: fixed (e641243): an unclosed hole's inside is copied byte by byte, as the rest of the literal; the difftest lists no known difference, and all 167 files match on both engines once LN-1163's suffix is fixed too
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R21; related LN-358
 
@@ -8006,3 +8006,29 @@ type in a declaration by the declaring file's own imports, not by each
 reader's. Expected: a recipe's types read a module's types through a
 `use` line of the recipe's own, or a record whose field type isn't
 imported is checked only in the programs that name the record.
+
+#### LN-1163: The stage 1 lexer reads no float exponent, and kept a glued suffix's `e`
+- Status: fixed in part (7330ade): a whole or decimal number's listing stops at its first `e`, as stage 0's does (`1.0e` is 1.0), so `tests/edges.lane` matches. Open: exponents
+- Source: LN-1128's difftest, 2026-11-29
+- Rules: R59, R60; related LN-621
+
+`bash language/stage1/difftest.sh` reported `tests/edges.lane` as
+differing: stage 0 lists `1.0e` as `decimal 1.0` and stage 1 listed
+`1.0e`. Stage 1 also has no exponent rule (LN-621): `6.022e+23f` is one
+float token in stage 0 and three tokens in stage 1 (`decimal 6.022`,
+`symbol +`, `int 23f`), and `1.0e300f` is a float with an L0106 in stage
+0 and a decimal in stage 1. No `.lane` file in the repository writes an
+exponent, so the difftest passes. Fix: the number scanner in
+`lexer.lane` takes `e`, a sign and digits after a fraction as stage 0's
+does, the printer writes a missing sign as `+`, and a test file holds
+the forms.
+
+#### LN-1164: The lexer difftest printed no diff when both engines differed
+- Status: fixed (13311ea)
+- Source: LN-1128's difftest, 2026-11-29
+- Rules: R43
+
+`difftest.sh` picked the engine to diff from " vm native" as
+`vm native`, looked for `vm native.txt`, and printed `diff: No such
+file` instead of the first lines that differ. It now takes the first
+engine named.

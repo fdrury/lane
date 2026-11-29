@@ -3644,8 +3644,7 @@ interference need abstract cache models or measurement.
   double-compiling addresses "trusting trust". The plan, its subset,
   milestones, and estimates are in [self-hosting.md](self-hosting.md);
   milestone 1, the lexer, is built in `language/stage1/` and gives the
-  same tokens as stage 0 on every `.lane` file in the repository but
-  one, a stage 0 quirk (LN-1128).
+  same tokens as stage 0 on every `.lane` file in the repository.
 
 ### 13.1a Native optimisation rules (implemented in stage 0)
 

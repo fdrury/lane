@@ -35,8 +35,7 @@ How it is tested at every step: **stage 1 must agree with stage 0.** For
 each milestone, both compilers produce the same intermediate result
 (tokens, then syntax, then diagnostics, then IR), and a script compares
 them on every `.lane` file in the repository. Milestone 1 does this
-already: 166 of 167 files give identical token listings, and the one
-difference is a stage 0 quirk (LN-1128).
+already: all 167 files give identical token listings.
 
 ## 2. What stage 1 must do
 
@@ -324,8 +323,8 @@ and its text (a number without `_`, a text's value with other bytes as
 8:63-8:64 symbol ;
 ```
 
-Results: 166 of 167 files match on both engines; the one difference is
-stage 0's (LN-1128). The largest file, `numfmt.lane` (135 KB, 13,975
+Results: all 167 files match on both engines, with no known
+differences. The largest file, `numfmt.lane` (135 KB, 13,975
 tokens), lexes in 0.05 s natively and 0.4 s on the VM, compile included;
 262,144 tokens take 0.2 s natively and 7 s on the VM. The whole test
 takes under a minute.
@@ -476,8 +475,9 @@ settled: rewriting 1,300 lines is cheap, rewriting 30,000 is not.
    in Rust and in Lane. The surface freeze first, and the difftests
    after, keep the two from drifting silently.
 2. **Matching stage 0 means matching its quirks.** Exact comparison
-   finds them (LN-1128), and each must be fixed in stage 0 or listed as a
-   known difference; a long list would weaken the test.
+   finds them (LN-1128, LN-1163), and each must be fixed in stage 0 or
+   stage 1, or listed as a known difference; a long list would weaken
+   the test.
 3. **The range analysis is the hardest port.** About 10,000 lines of
    stage 0 decide which checks are left out, and the IR records each
    decision, so stage 1's IR can't match until it is ported. The
@@ -514,8 +514,8 @@ Each is in the [findings register](findings.md), source "stage 1 lexer":
   loop (LN-1126); there are no unit tests (LN-1130).
 - The prover can't use a view's length (LN-1124); the tables' home
   (LN-1125).
-- `..` will change both lexers (LN-1127); stage 0's open-hole quirk
-  (LN-1128).
+- `..` will change both lexers (LN-1127); stage 1 reads no float
+  exponent yet (LN-1163).
 - Already in the register, with this source added: a result can't be
   named like its function (LN-004), changing one field rebuilds a record
   (LN-054), padded text loses trailing spaces (LN-195), a bit pattern
