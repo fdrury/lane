@@ -2,7 +2,7 @@
 // (lexer.liner); the plan is language/docs/self-hosting.md.
 //
 // Every limit below is written as a number, because a recipe can't name
-// a constant (LN-1124): 1_048_576 is lexer.liner's SOURCE_LIMIT__COUNT_I,
+// a constant (LN-370): 1_048_576 is lexer.liner's SOURCE_LIMIT__COUNT_I,
 // and 61 is the last position in its KEYWORDS__KEYWORD_WORD.
 
 // A keyword's spelling, padded with spaces: `descending` is the longest.
@@ -72,7 +72,7 @@ record Cursor {
 // One token: its kind, where it starts, and where it ends (the place just
 // after it). A token holds no text: its text is the source between its
 // two cursors, read again when it is needed (the printer, later the
-// parser), so the lexer needs no text pool for names (LN-1123).
+// parser), so the lexer needs no text pool for names (self-hosting.md, section 4).
 // `keyword__count_i` is the keyword's position in KEYWORDS__KEYWORD_WORD
 // (0 for any other kind), and `value__bits64` a bit pattern's value (0
 // for any other kind, and for a bit pattern stage 0 refuses, L0106).
@@ -140,7 +140,7 @@ record Text_Step {
 
 // How the token listing ends (tokens.lane): it is complete; the
 // command line names no single file; the file can't be opened or read;
-// or it holds more than the lexer's limits (LN-1125).
+// or it holds more than the lexer's limits (LN-1122).
 choice Tokens_Status {
     LISTED__TOKENS_STATUS,
     USAGE__TOKENS_STATUS,

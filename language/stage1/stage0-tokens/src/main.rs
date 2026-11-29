@@ -3,7 +3,7 @@
 //! (`language/stage1/tokens.lane`) prints, so the two can be diffed.
 //!
 //! Stage 0 is a binary crate with no library, and it has no `lane tokens`
-//! command (LN-1121), so this crate compiles stage 0's own `lexer.rs` and
+//! command (LN-1120), so this crate compiles stage 0's own `lexer.rs` and
 //! `span.rs` in place, by path, unchanged. `lexer.rs` needs only
 //! `Diagnostic::error`, `with_help`, and `exit::USAGE` from `diag.rs`; the
 //! small `diag` module below stands in for them, so none of the rest of

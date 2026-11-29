@@ -21,7 +21,7 @@ root=$(cd "$here/../.." && pwd)
 # Inputs where stage 0 and stage 1 are known to differ, each with the
 # finding that explains it.
 declare -A KNOWN=(
-    ["language/stage1/tests/open-hole-utf8.lane"]="LN-1136"
+    ["language/stage1/tests/open-hole-utf8.lane"]="LN-1128"
 )
 
 run_vm=0

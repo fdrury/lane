@@ -8,8 +8,13 @@
 // a proof line's `-- `).
 constant PEEK_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 3;
 
-// The bytes after `0` that start a bit pattern, `0x` or `0b`.
+// The length of a bit pattern's `0x` or `0b`, and of a proof line's
+// `--`; and the offset of a symbol's third byte from its first (`<<%`),
+// or of the space after `--`. Each is its own name, though all are 2
+// (R108).
 constant BITS_PREFIX__COUNT_I := 2;
+constant PROOF_MARK_LENGTH__COUNT_I := 2;
+constant THIRD_BYTE__COUNT_I := 2;
 
 // A bit pattern's digits: hex digits hold four bits each, binary one;
 // at most 16 hex or 64 binary digits count, not including leading
@@ -453,7 +458,7 @@ function text__scan(source__byte[], state__lexer_state) {
 // proof line is open until its `;`.
 function proof_mark__scan(state__lexer_state) {
     constant CURSOR__CURSOR := state__lexer_state.cursor__cursor;
-    constant END__CURSOR := moved__cursor(CURSOR__CURSOR, BITS_PREFIX__COUNT_I);
+    constant END__CURSOR := moved__cursor(CURSOR__CURSOR, PROOF_MARK_LENGTH__COUNT_I);
     return Scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
         token__token := Token {
@@ -510,7 +515,7 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
     constant AT__COUNT_I := CURSOR__CURSOR.at__count_i;
     constant CODE__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I);
     constant NEXT__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I + 1);
-    constant THIRD__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I + BITS_PREFIX__COUNT_I);
+    constant THIRD__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I + THIRD_BYTE__COUNT_I);
     constant ONE__CURSOR := moved__cursor(CURSOR__CURSOR, 1);
     constant TWO__CURSOR := moved__cursor(ONE__CURSOR, 1);
     constant THREE__CURSOR := moved__cursor(TWO__CURSOR, 1);
@@ -599,11 +604,11 @@ function skipped__lexer_state(source__byte[], state__lexer_state) {
             restart context_skip;
         } else if state__lexer_state.proof_open__flag and (CODE__COUNT_I == character_code("-"))
                 and (code_at__count_i(source__byte, AT__COUNT_I + 1) == character_code("-"))
-                and (code_at__count_i(source__byte, AT__COUNT_I + BITS_PREFIX__COUNT_I) == character_code(" "))
+                and (code_at__count_i(source__byte, AT__COUNT_I + THIRD_BYTE__COUNT_I) == character_code(" "))
                 and first_on_line__flag(source__byte, AT__COUNT_I)
                 and (cursor__cursor.line__count_i > proof_line__count_i) {
             proof_line__count_i := cursor__cursor.line__count_i;
-            cursor__cursor := moved__cursor(cursor__cursor, BITS_PREFIX__COUNT_I);
+            cursor__cursor := moved__cursor(cursor__cursor, PROOF_MARK_LENGTH__COUNT_I);
             restart context_skip;
         } else {
             // Anything else is a comment or a token.
