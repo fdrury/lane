@@ -1563,7 +1563,7 @@ constant ODD_PROBE__COUNT_I := 7;
 
     pub(crate) const COMPOUND_ASSIGNMENT: &str = "constant START__COUNT_I := 10;\nconstant GAIN__COUNT_I := 5;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {\n    variable n__count_i range ? := START__COUNT_I;\n    n__count_i := n__count_i + GAIN__COUNT_I;\n    n__count_i := n__count_i - (LOSS__COUNT_I + 1);\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
 
-    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };\n    write_output(\"{name__text.length}\");\n    write_output(\"\\n\");\n    write_output(\"{name__text.size()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.x.length}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.y.length}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };\n    write_output(\"{name__text.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{name__text.used()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.x.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.y.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n";
 
     /// Writes a bit pattern as `0x` and `digits` hex digits, and a line
     /// break: a bit pattern has no default format in a hole (LN-253).
@@ -1720,7 +1720,7 @@ function total__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000)
 }
 
 function first_of_three__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000
--- requires values__count_i.length == EXPECTED_LENGTH__COUNT_I;
+-- requires values__count_i.capacity() == EXPECTED_LENGTH__COUNT_I;
 {
     return values__count_i[first];
 }
@@ -2313,11 +2313,24 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
         assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
         let mixed = "procedure main(void) {
     variable t__text[4] := \"ab\";
-    write_output(t__text.length());
+    write_output(t__text.capacity);
     return;
 }
 ";
         assert!(codes(mixed).contains(&"L0215"));
+        // The spellings before LN-006 name the new ones.
+        let length = "procedure main(void) {\n    variable t__text[4] := \"ab\";\n    write_output(t__text.length);\n    return;\n}\n";
+        let d = check_source(length);
+        assert_eq!(d[0].code, "L0240");
+        assert_eq!(d[0].message, "`.length` is now written `.capacity()`");
+        assert!(
+            d[0].help.as_deref().unwrap().contains("t__text.capacity()"),
+            "{d:?}"
+        );
+        let size = "procedure main(void) {\n    variable t__text[4] := \"ab\";\n    write_output(t__text.size());\n    return;\n}\n";
+        let d = check_source(size);
+        assert_eq!(d[0].code, "L0241");
+        assert!(d[0].help.as_deref().unwrap().contains("t__text.used()"), "{d:?}");
     }
 
     #[test]
@@ -2544,16 +2557,16 @@ procedure main(void) {
     constant ROWS__COUNT_I := MIXED__COUNT_I / 10;
     variable ways__count_i[CAPACITY__COUNT_I + 1] range ? := { all := 0 };
     variable grid__count_i[x: ROWS__COUNT_I, y: (ROWS__COUNT_I * 3) mod 4] range ? := { all := 1 };
-    write_output(\"{ways__count_i.length}\");
+    write_output(\"{ways__count_i.capacity()}\");
     write_output(\"\\n\");
-    write_output(\"{table__count_i.x.length}\");
+    write_output(\"{table__count_i.x.capacity()}\");
     write_output(\"\\n\");
-    write_output(\"{table__count_i.y.length}\");
+    write_output(\"{table__count_i.y.capacity()}\");
     write_output(\"\\n\");
     write_output(\"{MIXED__COUNT_I}\\n\");
-    write_output(\"{grid__count_i.x.length}\");
+    write_output(\"{grid__count_i.x.capacity()}\");
     write_output(\"\\n\");
-    write_output(\"{grid__count_i.y.length}\");
+    write_output(\"{grid__count_i.y.capacity()}\");
     write_output(\"\\n\");
     return;
 }
@@ -2568,7 +2581,7 @@ procedure main(void) {
                 main_with("    write_output(\"1\");\n")
             ))
         };
-        // Not constant: a variable, a call, `.length`.
+        // Not constant: a variable, a call, `.capacity()`.
         assert_eq!(
             check("variable n__count_i range -1_000_000_000 .. 1_000_000_000 := 1;\nvariable a__count_i[n__count_i + 1] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };\n"),
             vec!["L0615"]
@@ -2867,7 +2880,7 @@ choice Gate {
         }} end context_shown_17
         write_output(\"}}}}\");
         write_output(\"\\n\");
-        write_output(\"{{my__car.history__count_i.length}}\");
+        write_output(\"{{my__car.history__count_i.capacity()}}\");
         write_output(\"\\n\");
         write_output(\"{{my__car.front__wheel_state.slip__count_i}}\\n\");
         write_output(\"{{my__car.name__text}}\\n\");
@@ -3047,7 +3060,7 @@ choice Gate {
             ))
         );
         assert_eq!(typed_codes(&wrong), vec!["L0808", "L0809", "L0808"]);
-        // `.length`, `.size()` and `.restarts()` keep their meaning.
+        // `.capacity()`, `.used()` and `.restarts()` keep their meaning.
         assert_eq!(run(LENGTH_AND_SIZE).unwrap(), "8\n4\n3\n5\n");
     }
 
@@ -3953,7 +3966,7 @@ procedure main(void) {
         \"ab\",
         \"c\",
     };
-    write_output(\"{r__text[x: first + 1, y: all].length}\");
+    write_output(\"{r__text[x: first + 1, y: all].capacity()}\");
     write_output(\"\\n\");
     start context_shown_4 if r__text[x: first + 1, y: first + LAST_COLUMN__COUNT_I] == \" \" {
         write_output(\"true\\n\");
@@ -4036,9 +4049,9 @@ record Link {
         to__wire_name_n := null,
     };
     variable maybe__wire_name_n := null;
-    write_output(\"{name__wire_name.length}\");
+    write_output(\"{name__wire_name.capacity()}\");
     write_output(\"\\n\");
-    write_output(\"{name__wire_name.size()}\");
+    write_output(\"{name__wire_name.used()}\");
     write_output(\"\\n\");
     start context_shown_22 if name__wire_name == \"a \" {
         write_output(\"true\\n\");
@@ -4261,9 +4274,9 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
     } end context_shown_43
     write_output(\"}}\");
     write_output(\"\\n\");
-    write_output(\"{todo__count_i_queue.size()}\");
+    write_output(\"{todo__count_i_queue.used()}\");
     write_output(\"\\n\");
-    write_output(\"{todo__count_i_queue.length}\");
+    write_output(\"{todo__count_i_queue.capacity()}\");
     write_output(\"\\n\");
     show_count(todo__count_i_queue.first(), 0);
     todo__count_i_queue := todo__count_i_queue.without_first();
@@ -4389,7 +4402,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
         write_output(\"false\\n\");
         leave context_shown_64;
     } end context_shown_64
-    write_output(\"{signals__wire_name_to_count_i_map.size()}\");
+    write_output(\"{signals__wire_name_to_count_i_map.used()}\");
     write_output(\"\\n\");
     start context_keys for key__wire_name in signals__wire_name_to_count_i_map {
         write_output(\"{key__wire_name}\\n\");
@@ -4666,11 +4679,11 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     write_output(\"{count_spaces__count_i(line__text[first + CORNER_START__COUNT_I .. last])}\");
     write_output(\"\\n\");
     write_output(\"{word__text}\\n\");
-    write_output(\"{word__text.size()}\");
+    write_output(\"{word__text.used()}\");
     write_output(\"\\n\");
     word__text := line__text[first .. first + (VERB_LENGTH__COUNT_I - 1)];
     write_output(\"{word__text}\\n\");
-    write_output(\"{line__text[first + CORNER_START__COUNT_I .. last].length}\");
+    write_output(\"{line__text[first + CORNER_START__COUNT_I .. last].capacity()}\");
     write_output(\"\\n\");
     start context_letters for letter__character in line__text[first .. first + (VERB_LENGTH__COUNT_I - 1)] {
         write_output(\"{letter__character}\\n\");
@@ -4688,7 +4701,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     } end context_shown_25
     write_output(\"}}\");
     write_output(\"\\n\");
-    write_output(\"{line__text[first + LINE_CAPACITY__COUNT_I .. first + (LINE_CAPACITY__COUNT_I - 1)].length}\");
+    write_output(\"{line__text[first + LINE_CAPACITY__COUNT_I .. first + (LINE_CAPACITY__COUNT_I - 1)].capacity()}\");
     write_output(\"\\n\");
 ",
             )
@@ -4878,7 +4891,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     } end context_shown_19
     write_output(\"}}\");
     write_output(\"\\n\");
-    write_output(\"{grid__count_i[x: first + LAST_ROW__COUNT_I, y: first .. first - 1].length}\");
+    write_output(\"{grid__count_i[x: first + LAST_ROW__COUNT_I, y: first .. first - 1].capacity()}\");
     write_output(\"\\n\");
     cube__count_i[x: first + 1, y: first, z: first + LAST_CELL__COUNT_I] := CUBE_MARK__COUNT_I;
     write_output(\"{{\");
@@ -5279,7 +5292,7 @@ function count_of__count_i(line__text[], pattern__text[]) range -1_000_000_000 .
         } end context_hit
         restart context_scan;
     } end context_scan
-    return total__count_i + (pattern__text.length * PATTERN_WEIGHT__COUNT_I);
+    return total__count_i + (pattern__text.capacity() * PATTERN_WEIGHT__COUNT_I);
 }
 
 function last__character(letters__character[]) {
@@ -5288,7 +5301,7 @@ function last__character(letters__character[]) {
 
 procedure show(line__text[]) {
     write_output("{line__text}\n");
-    write_output("{line__text.length}");
+    write_output("{line__text.capacity()}");
     write_output("\n");
     return;
 }
@@ -5435,9 +5448,9 @@ procedure main(void) {
     } end context_shown_43
     write_output("}}");
     write_output("\n");
-    write_output("{s__count_i_set.without_last().size()}");
+    write_output("{s__count_i_set.without_last().used()}");
     write_output("\n");
-    write_output("{s__count_i_set.size()}");
+    write_output("{s__count_i_set.used()}");
     write_output("\n");
     write_output("{{");
     start context_shown_44 for shown_44__count_i in with_two__count_i_queue(q__count_i_queue) {
@@ -5462,7 +5475,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     u__count_i_queue := u__count_i_queue.without_first();
-    write_output("{u__count_i_queue.size()}");
+    write_output("{u__count_i_queue.used()}");
     write_output("\n");
     u__count_i_queue := q__count_i_queue.add(COPIED__COUNT_I);
     write_output("{{");
@@ -5476,7 +5489,7 @@ procedure main(void) {
     } end context_shown_51
     write_output("}}");
     write_output("\n");
-    q__count_i_queue := q__count_i_queue.add(q__count_i_queue.size());
+    q__count_i_queue := q__count_i_queue.add(q__count_i_queue.used());
     write_output("{{");
     start context_shown_54 for shown_54__count_i in q__count_i_queue {
         start context_shown_55 if context_shown_54.restarts() > 0 {
@@ -5489,7 +5502,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     write_output("{greeting__text}\n");
-    write_output("{greeting__text.size()}");
+    write_output("{greeting__text.used()}");
     write_output("\n");
     return;
 }
@@ -5636,7 +5649,7 @@ procedure main(void) {
     write_output("\n");
     show_count(s__count_i_set.first(), -1);
     show_count(s__count_i_set.last(), -1);
-    write_output("{s__count_i_set.size()}");
+    write_output("{s__count_i_set.used()}");
     write_output("\n");
     t__count_i_set := s__count_i_set;
     t__count_i_set := t__count_i_set.add(1);
@@ -6056,7 +6069,7 @@ procedure main(void) {
     } end context_shown_97
     write_output("}}");
     write_output("\n");
-    write_output("{rows__text[x: first, y: all].size()}");
+    write_output("{rows__text[x: first, y: all].used()}");
     write_output("\n");
     start context_each for item__character in rows__text[x: first + 1, y: all] {
         write_output("{item__character}\n");
@@ -6416,7 +6429,7 @@ procedure main(void) {
         // Counting back by hand: unanchored, it is L0827 with the `last`
         // form; after `first +`, a warning with the `last` form.
         let d = check_source(&main_with(
-            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := 0 };\n    write_output(\"{xs__count_i[xs__count_i.length - 1]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + (xs__count_i.length - FROM_END__COUNT_I)]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + SKIP__COUNT_I .. last].sum()}\");\n",
+            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := 0 };\n    write_output(\"{xs__count_i[xs__count_i.capacity() - 1]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + (xs__count_i.capacity() - FROM_END__COUNT_I)]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + SKIP__COUNT_I .. last].sum()}\");\n",
         ));
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -6437,7 +6450,7 @@ procedure main(void) {
         assert_eq!(d[1].severity, super::Severity::Warning);
         // Another array's length is not the same thing.
         assert!(check_source(&main_with(
-            "    variable xs__count_i[4] range ? := { all := 0 };\n    variable ys__count_i[2] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + (ys__count_i.length - 1)]}\");\n    write_output(\"\\n\");\n"
+            "    variable xs__count_i[4] range ? := { all := 0 };\n    variable ys__count_i[2] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + (ys__count_i.capacity() - 1)]}\");\n    write_output(\"\\n\");\n"
         ))
         .is_empty());
     }
@@ -6592,7 +6605,7 @@ procedure main(void) {
     write_output("\n");
     write_output("{cpu__machine.registers__count_i[B__REGISTER]}");
     write_output("\n");
-    write_output("{RIGHT_OF__HEADING.length}");
+    write_output("{RIGHT_OF__HEADING.capacity()}");
     write_output("\n");
     start context_each for item__heading in RIGHT_OF__HEADING {
         start context_shown_37 on item__heading {
@@ -6805,7 +6818,7 @@ procedure main(void) {
     /// counts (natively too).
     pub(crate) fn anchors_program() -> String {
         main_with(
-            "    constant FILL__COUNT_I := 7;\n    constant SECOND_MARK__COUNT_I := 2;\n    constant THIRD_MARK__COUNT_I := 3;\n    constant LAST_MARK__COUNT_I := 9;\n    constant WORLD_START__COUNT_I := 6;\n    constant WORLD_LENGTH__COUNT_I := 5;\n    constant WORLD_FROM_END__COUNT_I := 9;\n    constant PREFIX_LENGTH__COUNT_I := 3;\n    constant XS_LENGTH__COUNT_I := 4;\n    constant TAIL_LENGTH__COUNT_I := 2;\n    constant TAIL_START__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n    xs__count_i[first] := 1;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start context_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if context_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart context_shown_17;\n    } end context_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I .. first + WORLD_START__COUNT_I + (WORLD_LENGTH__COUNT_I - 1)]);\n    write_output(\"\\n\");\n    write_output(line__text[line__text.size() - 1]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORLD_FROM_END__COUNT_I) - 1)]);\n    write_output(\"\\n\");\n    start context_walk if context_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + context_walk.restarts()]}\");\n        write_output(\"\\n\");\n        restart context_walk;\n    } end context_walk\n    start context_back if context_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + context_back.restarts() + TAIL_START__COUNT_I]}\");\n        write_output(\"\\n\");\n        restart context_back;\n    } end context_back\n",
+            "    constant FILL__COUNT_I := 7;\n    constant SECOND_MARK__COUNT_I := 2;\n    constant THIRD_MARK__COUNT_I := 3;\n    constant LAST_MARK__COUNT_I := 9;\n    constant WORLD_START__COUNT_I := 6;\n    constant WORLD_LENGTH__COUNT_I := 5;\n    constant WORLD_FROM_END__COUNT_I := 9;\n    constant PREFIX_LENGTH__COUNT_I := 3;\n    constant XS_LENGTH__COUNT_I := 4;\n    constant TAIL_LENGTH__COUNT_I := 2;\n    constant TAIL_START__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n    xs__count_i[first] := 1;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start context_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if context_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart context_shown_17;\n    } end context_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I .. first + WORLD_START__COUNT_I + (WORLD_LENGTH__COUNT_I - 1)]);\n    write_output(\"\\n\");\n    write_output(line__text[line__text.used() - 1]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORLD_FROM_END__COUNT_I) - 1)]);\n    write_output(\"\\n\");\n    start context_walk if context_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + context_walk.restarts()]}\");\n        write_output(\"\\n\");\n        restart context_walk;\n    } end context_walk\n    start context_back if context_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + context_back.restarts() + TAIL_START__COUNT_I]}\");\n        write_output(\"\\n\");\n        restart context_back;\n    } end context_back\n",
         )
     }
 

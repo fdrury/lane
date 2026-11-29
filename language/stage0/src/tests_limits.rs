@@ -165,7 +165,7 @@ fn arrays_have_at_most_8_dimensions() {
     };
     let dims = |n: usize| {
         format!(
-            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(\"{{g__count_i.a.length}}\");\n    return;\n}}\n",
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(\"{{g__count_i.a.capacity()}}\");\n    return;\n}}\n",
             named(n)
         )
     };
@@ -191,7 +191,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.length}\");\n    return;\n}\n";
+    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -201,7 +201,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.length}\");\n    return;\n}\n";
+    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n}\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -211,7 +211,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
     // The largest allowed is accepted.
     let fits = big.replace("65_536;", "11_585;");
     assert!(codes(&fits).is_empty(), "{:?}", codes(&fits));
-    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9 := {};\n    write_output(\"{q__count_i_queue.size()}\");\n    return;\n}\n";
+    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9 := {};\n    write_output(\"{q__count_i_queue.used()}\");\n    return;\n}\n";
     assert_eq!(codes(queue), vec!["L0871"]);
 }
 

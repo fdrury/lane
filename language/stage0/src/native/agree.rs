@@ -905,7 +905,7 @@ procedure main(void) {
         write_output(" ");
         restart context_each;
     } end context_each
-    write_output("{data__byte.length}");
+    write_output("{data__byte.capacity()}");
     write_output("\n");
     return;
 }
@@ -951,9 +951,9 @@ procedure main(void) {
     variable small__text[5] := "";
     variable long__text[20] := names__text(true);
     write_output("{long__text}|\n");
-    write_output("{either__text(0).length}");
-    write_output("{either__text(1).length}");
-    write_output("{either__text(TWO__COUNT_I).length}");
+    write_output("{either__text(0).capacity()}");
+    write_output("{either__text(1).capacity()}");
+    write_output("{either__text(TWO__COUNT_I).capacity()}");
     write_output(" ");
     write_output("{to_count(pick__byte(0))}");
     write_output("{to_count(pick__byte(TWO__COUNT_I))}");

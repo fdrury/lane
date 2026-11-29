@@ -44,7 +44,7 @@ constant PAIR__COUNT_I := 2;
 constant GREETING__TEXT := "hi there";
 
 function shown__count_i(line__text[]) range 0 .. 100 {
-    return line__text.size();
+    return line__text.used();
 }
 
 procedure tell(line__text[]) {
@@ -73,7 +73,7 @@ procedure main(void) {
     write_output("{below__count_i}|{letter__character}|{name__text}|{GREETING__TEXT}|{{braces}}\n");
     write_output("{DEEP__COUNT_I} {LIMIT__COUNT_I}\n");
     write_output("{car__car.speed__count_i} {car__car.name__car_name}.\n");
-    write_output("{LINE__TEXT.length}");
+    write_output("{LINE__TEXT.capacity()}");
     write_output("\n");
     write_output("[{LINE__TEXT}]\n");
     write_output("[{status__text}]\n");

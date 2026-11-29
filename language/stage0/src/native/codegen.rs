@@ -2154,7 +2154,7 @@ impl<'p> Cg<'p> {
         })
     }
 
-    /// The length `length` (a `.length` instruction) has when it is known
+    /// The length `length` (a `.capacity()` instruction) has when it is known
     /// when compiling: a declared array's, or a function result's (whose
     /// size is always fixed). `last` of a call's result is then a
     /// constant, and the call is made once (R100).
@@ -3734,17 +3734,17 @@ impl<'p> Cg<'p> {
         let base = self.arg(e, 0);
         if !self.is_array(base)? {
             self.expr(base)?;
-            return Err(trap("L1010", span, "`.length` needs an array"));
+            return Err(trap("L1010", span, "`.capacity()` needs an array"));
         }
         let r = self.arr(base)?;
         let Some(&d) = r.dims.get(k) else {
-            return Err(trap("L1010", span, "`.length` needs an array"));
+            return Err(trap("L1010", span, "`.capacity()` needs an array"));
         };
         self.dim(Rax, d);
         Ok(Val::of(Sc::Int))
     }
 
-    /// `.length` or `.size()` (an IR `LengthOf` or `LengthTop`).
+    /// `.capacity()` or `.used()` (an IR `LengthOf` or `LengthTop`).
     fn length(&mut self, e: X) -> CR<Val> {
         let span = self.sp(e);
         let (base, used) = match *self.op(e) {
@@ -3787,7 +3787,7 @@ impl<'p> Cg<'p> {
             if let LenBase::Val(b) = base {
                 self.expr(b)?;
             }
-            return Err(trap("L1010", span, "`.length` needs an array"));
+            return Err(trap("L1010", span, "`.capacity()` needs an array"));
         }
         let r = match base {
             LenBase::Val(b) => self.arr(b)?,
@@ -3828,9 +3828,13 @@ impl<'p> Cg<'p> {
             return Ok(Val::of(Sc::Int));
         }
         if r.elem != Sc::Char || r.dims.len() != 1 {
-            return Err(trap("L1010", span, "`.size()` is for text; use `.length`"));
+            return Err(trap(
+                "L1010",
+                span,
+                "`.used()` is for text and collections; an array's length is `.capacity()`",
+            ));
         }
-        self.needs_rows(&r, span, "`.size()`")?;
+        self.needs_rows(&r, span, "`.used()`")?;
         self.addr_of(Rcx, r.base);
         self.dim(Rdx, r.dims[0]);
         self.a.call(self.rt.text_size);

@@ -130,9 +130,9 @@ pub enum Op {
     LoadIndex(Slot, u8),
     /// Pop the value, then `n` indices, and store the element.
     StoreIndex(Slot, u8),
-    /// Pop `n` indices; push `.length` (false) or `.size()` (true).
+    /// Pop `n` indices; push `.capacity()` (false) or `.used()` (true).
     LengthOf(Slot, u8, bool),
-    /// Pop an array value; push `.length` or `.size()`.
+    /// Pop an array value; push `.capacity()` or `.used()`.
     LengthTop(bool),
     /// Pop an array value; push the length of its dimension `k` (1 or
     /// more), without indexing a row (LN-430, LN-433).

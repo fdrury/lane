@@ -544,7 +544,7 @@ procedure main(void) {
 }
 
 function text_size__count_i(void) range 0 .. 1_000_000 {
-    return read_file(\"input.txt\").length;
+    return read_file(\"input.txt\").capacity();
 }
 
 function given__count_i(void) range 0 .. 1_000_000 {
@@ -552,7 +552,7 @@ function given__count_i(void) range 0 .. 1_000_000 {
 }
 
 function first__count_i(void) range 0 .. 65_536 {
-    return argument(0).length;
+    return argument(0).capacity();
 }
 
 function input__count_i(void) range 0 .. 9_223_372_036_854_775_807 {
@@ -588,7 +588,7 @@ procedure guarded(k__count_i range 0 .. 9)
         // A procedure reads them anywhere in an expression, as a view.
         let in_procedure = "procedure first__count_i(void) range 0 .. 65_536 {
     return 0 if argument_count() == 0;
-    return argument(0).length + (file_length(\"input.txt\") * 0);
+    return argument(0).capacity() + (file_length(\"input.txt\") * 0);
 }
 ";
         assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));

@@ -471,7 +471,7 @@ procedure main(void) {
     } end context_twice
     write_output("}}\n");
     write_output("{log__text}\n");
-    write_output("{log__text.size()}");
+    write_output("{log__text.used()}");
     write_output("\n");
     log__text := "go";
     write_output("{log__text}\n");
@@ -679,7 +679,7 @@ const READ: &str = "procedure main(void) {
     variable tiny__text[4] := { all := \" \" };
     data__text := read_file(\"data.txt\");
     write_output(\"{data__text}\\n\");
-    write_output(\"{data__text.size()}\");
+    write_output(\"{data__text.used()}\");
     write_output(\"\\n\");
     start context_length {
         constant LENGTH__COUNT_I := file_length(\"data.txt\");
@@ -1010,7 +1010,7 @@ constant TWO__COUNT_I := 2;
 constant NINE__COUNT_I := 9;
 
 function word__text(long__flag)
--- ensures word__text.length >= TWO__COUNT_I;
+-- ensures word__text.capacity() >= TWO__COUNT_I;
 {
     return B__TEXT if long__flag;
     return A__TEXT;
@@ -1025,10 +1025,10 @@ function spot__spot(x__count_i range 0 .. 9)
 }
 
 function kept__count_i_queue(n__count_i range 0 .. 3) range 0 .. 9
--- ensures kept__count_i_queue.size() == n__count_i;
+-- ensures kept__count_i_queue.used() == n__count_i;
 {
     variable q__count_i_queue[4] range 0 .. 9 := {};
-    start context_add if q__count_i_queue.size() < n__count_i {
+    start context_add if q__count_i_queue.used() < n__count_i {
         q__count_i_queue := q__count_i_queue.add(1);
         restart context_add;
     } end context_add
@@ -1038,10 +1038,10 @@ function kept__count_i_queue(n__count_i range 0 .. 3) range 0 .. 9
 procedure main(void) {
     constant S__SPOT := spot__spot(TWO__COUNT_I);
     constant Q__COUNT_I_QUEUE[4] := kept__count_i_queue(TWO__COUNT_I);
-    write_output("{word__text(true).length}");
-    write_output("{word__text(false).length}");
+    write_output("{word__text(true).capacity()}");
+    write_output("{word__text(false).capacity()}");
     write_output("{S__SPOT.x__count_i}");
-    write_output("{Q__COUNT_I_QUEUE.size()}");
+    write_output("{Q__COUNT_I_QUEUE.used()}");
     write_output("\n");
     write_output("{spot__spot(NINE__COUNT_I).x__count_i}");
     return;
@@ -1435,7 +1435,7 @@ procedure main(void) {
         } end context_shown_113
         write_output("}}");
         write_output("\n");
-        write_output("{c__cell.label__text.size()}");
+        write_output("{c__cell.label__text.used()}");
         write_output("\n");
         write_output("{{");
         start context_shown_117 for shown_117__point in c__cell.path__point {
@@ -1759,7 +1759,7 @@ fn units_are_compile_time_only() {
     write_output(\"\\n\");
     write_output(\"{to_count(FIFTH_BIT__BITS8)}\");
     write_output(\"\\n\");
-    write_output(\"{a__count_i.length}\");
+    write_output(\"{a__count_i.capacity()}\");
     write_output(\"\\n\");
     return;
 }
@@ -2314,7 +2314,7 @@ procedure main(void) {
         write_output("\n");
         restart context_entries;
     } end context_entries
-    write_output("{entries__entry_set.size()}");
+    write_output("{entries__entry_set.used()}");
     write_output("\n");
     show_count(entries__entry_set.index_of(entry__entry("bob", null, 1)), -1);
     start context_shown_208 if entries__entry_set.index_of(entry__entry("bob", UNKNOWN_RANK__COUNT_I, 1)) is null {
@@ -2704,9 +2704,9 @@ procedure main(void) {
     } end context_shown_278
     write_output("}}");
     write_output("\n");
-    write_output("{log__count_i_queue.length}");
+    write_output("{log__count_i_queue.capacity()}");
     write_output("\n");
-    write_output("{log__count_i_queue.size()}");
+    write_output("{log__count_i_queue.used()}");
     write_output("\n");
     return;
 }
@@ -2821,7 +2821,7 @@ procedure main(void) {
         restart context_rows;
     } end context_rows
     write_output("{word__text}\n");
-    write_output("{word__text.size()}");
+    write_output("{word__text.used()}");
     write_output("\n");
     word__text := line__text[first + NEGATIVE_AT__COUNT_I .. first + NEGATIVE_AT__COUNT_I + (NUMBER_LENGTH__COUNT_I - 1)];
     write_output("{word__text}\n");
@@ -2975,7 +2975,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     start context_keys for key__tag in counts__tag_to_count_i_map {
-        write_output("{key__tag.size()}");
+        write_output("{key__tag.used()}");
         write_output("\n");
         restart context_keys;
     } end context_keys
@@ -3284,7 +3284,7 @@ fn a_keyed_fill_matches_the_vm() {
     );
 }
 
-/// Every anchor of R99 natively (`first`, `last`, `x.size()`, and
+/// Every anchor of R99 natively (`first`, `last`, `x.used()`, and
 /// `restarts()`, with and without a count), and a position before `first`.
 #[test]
 fn anchored_positions_match_the_vm() {
@@ -3839,9 +3839,9 @@ const ECHO_ARGUMENTS: &str =
 procedure echoed__main_status(word__byte[]) {
     write_output(word__byte);
     write_output(\"|\");
-    write_output(\"{word__byte.length}\");
+    write_output(\"{word__byte.capacity()}\");
     write_output(\"\\n\");
-    return EMPTY__MAIN_STATUS if word__byte.length == 0;
+    return EMPTY__MAIN_STATUS if word__byte.capacity() == 0;
     return SUCCESS__MAIN_STATUS;
 }
 
@@ -4063,7 +4063,7 @@ procedure main(void) {
             restart context_items;
         } end context_items
         start context_written_4 {
-            constant SHOWN_4__COUNT_I := q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size();
+            constant SHOWN_4__COUNT_I := q__count_i_queue.used() + s__count_i_set.used() + m__count_i_to_count_i_map.used();
             write_output(\"{SHOWN_4__COUNT_I}\");
             leave context_written_4;
         } end context_written_4
@@ -4071,7 +4071,7 @@ procedure main(void) {
         s__count_i_set := {};
         m__count_i_to_count_i_map := {};
         start context_written_5 {
-            constant SHOWN_5__COUNT_I := q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size();
+            constant SHOWN_5__COUNT_I := q__count_i_queue.used() + s__count_i_set.used() + m__count_i_to_count_i_map.used();
             write_output(\"{SHOWN_5__COUNT_I}\");
             leave context_written_5;
         } end context_written_5
@@ -4396,7 +4396,7 @@ fn process_errors_match_the_vm() {
     let dir = Dir::new("process_errors", &[]);
     let missing = "procedure main(void) {
     constant MISSING_ARGUMENT__COUNT_I := 2;
-    write_output(\"{argument(MISSING_ARGUMENT__COUNT_I).length}\");
+    write_output(\"{argument(MISSING_ARGUMENT__COUNT_I).capacity()}\");
     return;
 }
 ";
@@ -4832,13 +4832,13 @@ procedure main(void) {
             "bounds",
             5,
         ),
-        // `i <= xs.length` is one too many: the index reaches the length.
+        // `i <= xs.capacity()` is one too many: the index reaches the length.
         (
             "off_by_one",
             "constant SIZE__COUNT_I := 3;
 procedure walk(xs__count_i[] range 0 .. 9) {
     variable i__count_i range 0 .. 100 := 0;
-    start context_walk if i__count_i <= xs__count_i.length {
+    start context_walk if i__count_i <= xs__count_i.capacity() {
         write_output(\"{xs__count_i[first + i__count_i]}\");
         write_output(\"\\n\");
         i__count_i := i__count_i + 1;
@@ -4897,14 +4897,14 @@ procedure main(void) {
             "bounds",
             11,
         ),
-        // `x + 4 <= xs.length` proves `xs[first + x + 3]`, not `+ 4`.
+        // `x + 4 <= xs.capacity()` proves `xs[first + x + 3]`, not `+ 4`.
         (
             "shifted_bound",
             "constant SIZE__COUNT_I := 6;
 constant SPAN__COUNT_I := 4;
 constant START__COUNT_I := 2;
 function peek__count_i(xs__count_i[] range 0 .. 9, x__count_i range 0 .. 100) range 0 .. 9 {
-    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.length {
+    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.capacity() {
         return xs__count_i[first + x__count_i + SPAN__COUNT_I];
     } end context_fits
     return 0;
@@ -4931,7 +4931,7 @@ procedure main(void) {
     }
 }
 
-/// The proofs the same programs do get: `x + 4 <= xs.length` proves the
+/// The proofs the same programs do get: `x + 4 <= xs.capacity()` proves the
 /// index `x + 3`, and the overflow of `x + 3` and `first + i` are proved
 /// from the ranges; `lane ranges` lists each with why.
 #[test]
@@ -4940,7 +4940,7 @@ fn proved_checks_are_left_out_and_listed() {
 constant SPAN__COUNT_I := 4;
 constant START__COUNT_I := 2;
 function peek__count_i(xs__count_i[] range 0 .. 9, x__count_i range 0 .. 100) range 0 .. 9 {
-    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.length {
+    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.capacity() {
         return xs__count_i[first + x__count_i + (SPAN__COUNT_I - 1)];
     } end context_fits
     return 0;
@@ -4948,7 +4948,7 @@ function peek__count_i(xs__count_i[] range 0 .. 9, x__count_i range 0 .. 100) ra
 procedure main(void) {
     constant XS__COUNT_I[SIZE__COUNT_I] := { all := 3 };
     constant FOUR__COUNT_I[FEW__COUNT_I] := { all := 5 };
-    start context_each if context_each.restarts() < XS__COUNT_I.length {
+    start context_each if context_each.restarts() < XS__COUNT_I.capacity() {
         write_output(\"{XS__COUNT_I[first + context_each.restarts()]}\");
         write_output(\"\\n\");
         restart context_each;
@@ -4990,7 +4990,7 @@ fn argument_positions_need_a_bound() {
     let loose = "procedure main(void) {
     variable k__count_i range 0 .. 10 := 0;
     start context_args if k__count_i <= argument_count() {
-        write_output(\"{argument(k__count_i).length}\");
+        write_output(\"{argument(k__count_i).capacity()}\");
         write_output(\"\\n\");
         k__count_i := k__count_i + 1;
         restart context_args;

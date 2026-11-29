@@ -68,7 +68,7 @@ procedure show(item__parsed) {
         }
         WORD__PARSED {
             write_output(\"{item__parsed.word__tag}\\n\");
-            write_output(\"{item__parsed.word__tag.length}\");
+            write_output(\"{item__parsed.word__tag.capacity()}\");
             write_output(\"\\n\");
             leave context_show;
         }
@@ -109,7 +109,7 @@ procedure main(void) {
         result__parsed := parsed_of__parsed(1),
     };
     variable retries__parsed := parsed_of__parsed(1);
-    start context_fill if context_fill.restarts() < all__parsed.length {
+    start context_fill if context_fill.restarts() < all__parsed.capacity() {
         all__parsed[first + context_fill.restarts()] := parsed_of__parsed(context_fill.restarts());
         restart context_fill;
     } end context_fill

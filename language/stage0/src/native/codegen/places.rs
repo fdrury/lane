@@ -37,7 +37,7 @@ pub(super) enum ViewBase {
     Path,
 }
 
-/// What `.length` or `.size()` is of.
+/// What `.capacity()` or `.used()` is of.
 #[derive(Clone, Copy)]
 pub(super) enum LenBase {
     Val(X),

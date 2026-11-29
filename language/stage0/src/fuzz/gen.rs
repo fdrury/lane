@@ -87,9 +87,9 @@ pub enum E {
     Index(Box<E>, Vec<Ix>),
     /// `x is null` (false) or `x is not null` (true).
     IsNull(Box<E>, bool),
-    /// `x.length` or `x.dim.length`.
+    /// `x.capacity()` or `x.dim.capacity()`.
     Len(Box<E>, Option<String>),
-    /// `x.size()`.
+    /// `x.used()`.
     Size(Box<E>),
 }
 
@@ -328,9 +328,9 @@ impl E {
                     format!("{} is null", x.primary())
                 }
             }
-            E::Len(x, None) => format!("{}.length", x.primary()),
-            E::Len(x, Some(d)) => format!("{}.{d}.length", x.primary()),
-            E::Size(x) => format!("{}.size()", x.primary()),
+            E::Len(x, None) => format!("{}.capacity()", x.primary()),
+            E::Len(x, Some(d)) => format!("{}.{d}.capacity()", x.primary()),
+            E::Size(x) => format!("{}.used()", x.primary()),
         }
     }
 

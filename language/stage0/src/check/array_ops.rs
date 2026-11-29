@@ -869,7 +869,7 @@ fn target_parts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 }
 
 /// Whether `e` reads an element of the variable `root`: its lengths
-/// (`.length`, `last`) never change, so they don't count.
+/// (`.capacity()`, `last`) never change, so they don't count.
 fn reads_elements(e: &Expr, root: &str) -> bool {
     let r = |x: &Expr| reads_elements(x, root);
     match &e.kind {

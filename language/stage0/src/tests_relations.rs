@@ -32,12 +32,12 @@ const RELATIONS: &str = "constant CAP__COUNT_I := 64;
 constant TEXT_LIMIT__COUNT_I := 400;
 
 function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
--- ensures line_length__count_i <= text__text.length;
+-- ensures line_length__count_i <= text__text.capacity();
 {
     constant NEWLINE__COUNT_I_N := text__text.find(\"\\n\");
     start context_end on NEWLINE__COUNT_I_N {
         null {
-            return text__text.size();
+            return text__text.used();
         }
         not null {
             return NEWLINE__COUNT_I_N;
@@ -62,7 +62,7 @@ function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) rang
 procedure main(void) {
     variable input__text[8] := \"axbx\\nxx\\n\";
     variable start__count_i range 0 .. 9 := 0;
-    start context_lines if start__count_i < input__text.length {
+    start context_lines if start__count_i < input__text.capacity() {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         start context_long if LENGTH__COUNT_I > CAP__COUNT_I {
             return;
@@ -80,9 +80,9 @@ procedure main(void) {
 fn relations_prove_indices_views_and_stores() {
     assert_eq!(run(RELATIONS).unwrap(), "2\n2\n");
     let l = listing(RELATIONS);
-    // `index < length`, and `length <= line.length` at every call.
+    // `index < length`, and `length <= line.capacity()` at every call.
     assert!(
-        l.contains("`length__count_i <= line__text.length` at every call"),
+        l.contains("`length__count_i <= line__text.capacity()` at every call"),
         "{l}"
     );
     // The view's end, from `line_length`'s `-- ensures` (LN-600).

@@ -28,7 +28,7 @@ pub struct Parser<'a> {
     /// In a `start` line's condition, where `name {` opens the block.
     no_record: bool,
     /// What `last` means here (R99), innermost last: inside an index or a
-    /// view's start, the `.length` of what is indexed; inside a view's
+    /// view's start, the `.capacity()` of what is indexed; inside a view's
     /// length, `None` (`last` is a position, not a length). `first` is
     /// allowed where `last` is.
     last_of: Vec<Option<Expr>>,
@@ -1838,7 +1838,7 @@ impl<'a> Parser<'a> {
                                 "array parameters take any length: write `name[]`",
                             )
                             .with_help(format!(
-                                "if a size is required, add `-- requires {}.length == ...;`",
+                                "if a size is required, add `-- requires {}.capacity() == ...;`",
                                 pname.text
                             )),
                         );
@@ -3016,9 +3016,9 @@ impl<'a> Parser<'a> {
         self.primary()
     }
 
-    /// A primary expression followed by any `.length` / `.size()` (R58):
-    /// `.length` is the fixed capacity (no parentheses: it never changes),
-    /// `.size()` is how much is currently in it (used length of text).
+    /// A primary expression followed by any `.capacity()` / `.used()` (R58):
+    /// `.capacity()` is the fixed capacity (no parentheses: it never changes),
+    /// `.used()` is how much is currently in it (used length of text).
     fn primary(&mut self) -> PResult<Expr> {
         let (mut e, mut height) = self.measured(Self::primary_base)?;
         loop {
@@ -3124,7 +3124,7 @@ impl<'a> Parser<'a> {
                 span,
             }
         } else {
-            self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?
+            self.name("a field, a function, `capacity()`, `used()`, or `restarts()` after `.`")?
         };
         let has_parens = *self.peek() == Tok::LParen;
         if member.norm == "restarts" {
@@ -3146,17 +3146,51 @@ impl<'a> Parser<'a> {
             };
             return Ok(e);
         }
+        // `.capacity()` and `.used()` (LN-006, LN-231). The spellings
+        // before them, `.capacity()` and `.used()`, are errors whose help
+        // writes the new one (L0240, L0241); the value is read as the new
+        // spelling's, so nothing cascades.
         let used = match (member.norm.as_str(), has_parens) {
-            ("length", false) => false,
-            ("size", true) => true,
-            ("length", true) | ("size", false) => {
+            ("capacity", true) => false,
+            ("used", true) => true,
+            ("length", false) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0240",
+                        member.span,
+                        "`.capacity()` is now written `.capacity()`",
+                    )
+                    .with_help(format!(
+                        "write `{}.capacity()`: the fixed capacity, an array's length (LN-006)",
+                        crate::units::show(&e)
+                    )),
+                );
+                false
+            }
+            ("size", true) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0241",
+                        member.span,
+                        "`.used()` is now written `.used()`",
+                    )
+                    .with_help(format!(
+                        "write `{}.used()`: how much is in use, a text's characters or a collection's items (LN-006)",
+                        crate::units::show(&e)
+                    )),
+                );
+                true
+            }
+            ("capacity", false) | ("used", false) | ("length", true) | ("size", false) => {
                 self.diags.push(
                     Diagnostic::error(
                         "L0215",
                         member.span,
-                        "use `.length` (no parentheses) or `.size()` (with parentheses)",
+                        "use `.capacity()` or `.used()`, each with parentheses",
                     )
-                    .with_help("`.length` is the fixed capacity; `.size()` is how much is in use"),
+                    .with_help(
+                        "`.capacity()` is the fixed capacity; `.used()` is how much is in use",
+                    ),
                 );
                 return Err(());
             }
@@ -3217,7 +3251,7 @@ impl<'a> Parser<'a> {
                 return Ok(e);
             }
         };
-        if used {
+        if has_parens {
             self.bump();
             self.expect(Tok::RParen, "`)`")?;
         }
@@ -3488,7 +3522,7 @@ impl<'a> Parser<'a> {
                         ),
                     )
                     .with_help(format!(
-                        "if a size is required, add `-- requires {}.{}.length == ...;`",
+                        "if a size is required, add `-- requires {}.{}.capacity() == ...;`",
                         pname.text, n.text
                     )),
                 );
@@ -3705,7 +3739,7 @@ impl<'a> Parser<'a> {
                     crate::view_ends::EndError::Unanchored => (
                         "L0827",
                         format!("`{shown}` is a view's end, so it is written from an anchor (R99)"),
-                        "the anchors are `first`, `last`, and `x.size()`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
+                        "the anchors are `first`, `last`, and `x.used()`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
                     ),
                     crate::view_ends::EndError::Twice => (
                         "L0826",
@@ -3758,7 +3792,7 @@ impl<'a> Parser<'a> {
     /// The brackets of a view after its first range, one per following
     /// dimension (R84): an index drops the dimension, a range keeps it.
     /// `row(ix)` is a row of the viewed array, `ix.len()` dimensions past
-    /// the first range; its `.length` is what `last` means in the next
+    /// the first range; its `.capacity()` is what `last` means in the next
     /// bracket (R99). Every row of a dimension has the same length, so the
     /// first is used.
     fn view_rest(&mut self, row: &dyn Fn(Vec<Expr>) -> Expr) -> PResult<Vec<ViewPart>> {
@@ -4006,7 +4040,7 @@ impl<'a> Parser<'a> {
                         "`last` is used only inside an index or a view's start",
                     )
                     .with_help(
-                        "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.length - 1`",
+                        "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.capacity() - 1`",
                     ),
                 );
                 Err(())

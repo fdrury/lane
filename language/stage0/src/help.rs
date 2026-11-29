@@ -555,7 +555,7 @@ POSITIONS: ANCHORED INDICES
       x[first]            the first position
       x[first + i]        i positions after it (`first + y + 1` chains)
       x[last]             the last position; `x[last - 1]` before it
-      line__text[line__text.size()]      just after the used text
+      line__text[line__text.used()]      just after the used text
       x[first + context_walk.restarts()] the pass number of a context
       line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]
                                          a view: that many elements
@@ -571,14 +571,14 @@ NAMED DIMENSIONS
   columns can't be swapped (R56):
       variable grid__flag[x: 140, y: 140] := { all := false };
       grid__flag[x: first + 3, y: first + 5] := true;
-      grid__flag.x.length                  the length of dimension x
+      grid__flag.x.capacity()                  the length of dimension x
       function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600 {
   Every index names every dimension, in the order they are declared
   (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
   order); an argument names the same dimensions as its parameter
   (L0637). An array of one dimension names none: `line__text[80]`. An array's size (`x[10]`) and a view's length (`for N`) are
   counts, not positions, and a map's key (`m["ab"]`) is a key. On text
-  `last` is the last slot (as `.length` is the capacity). Positions
+  `last` is the last slot (as `.capacity()` is the capacity). Positions
   that `find` and `index_of` give count from `first`:
   `line__text[first + COMMA__COUNT_I + 1 .. last]`. An index past either
   end is an error, never a wrap-around.

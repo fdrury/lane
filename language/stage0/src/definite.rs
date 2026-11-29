@@ -8,7 +8,7 @@
 //!   element or a field (`x[first] := 1;`, `x.f := 1;`) needs `x` already
 //!   assigned, as reading it does, so a variable is never half assigned.
 //! - Every use of the name is a read: in an expression, a condition, an
-//!   index, `.length`, or the right side of its own assignment.
+//!   index, `.capacity()`, or the right side of its own assignment.
 //! - After a context, a variable is assigned if it is on every way out:
 //!   each `leave` of it, skipping it (an `if` arm list with no `else`, or
 //!   a `for` with no items), and falling off its end. A `return` or a

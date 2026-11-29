@@ -79,8 +79,8 @@ function line_total__count_i(line__count_i[] range 0 .. 99) range 0 .. 10_000 {
 function made_grid__count_i(void) range 0 .. 99 {
     constant TEN__COUNT_I := 10;
     variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := { all := 0 };
-    start context_rows if context_rows.restarts() < made__count_i.row.length {
-        start context_columns if context_columns.restarts() < made__count_i.column.length {
+    start context_rows if context_rows.restarts() < made__count_i.row.capacity() {
+        start context_columns if context_columns.restarts() < made__count_i.column.capacity() {
             made__count_i[row: first + context_rows.restarts(), column: first + context_columns.restarts()] := (context_rows.restarts() * TEN__COUNT_I) + context_columns.restarts();
             restart context_columns;
         } end context_columns
@@ -103,9 +103,9 @@ procedure main(void) {
     };
     variable at__count_i range ? := 0;
     write_output(REPORT__TEXT);
-    write_output(\"{GRID__COUNT_I.row.length}\");
+    write_output(\"{GRID__COUNT_I.row.capacity()}\");
     write_output(\" by \");
-    write_output(\"{GRID__COUNT_I.column.length}\");
+    write_output(\"{GRID__COUNT_I.column.capacity()}\");
     write_output(\"\\n\");
     at__count_i := GRID__COUNT_I[row: first + 1, column: last];
     write_output(\"{at__count_i}\\n\");
@@ -135,7 +135,7 @@ procedure main(void) {
     write_output(\"board {at__count_i} \");
     at__count_i := board__board.cells__count_i[row: first, column: first + 1];
     write_output(\"{at__count_i}\\n\");
-    start context_walk if context_walk.restarts() < GRID__COUNT_I.row.length {
+    start context_walk if context_walk.restarts() < GRID__COUNT_I.row.capacity() {
         at__count_i := GRID__COUNT_I[row: first + context_walk.restarts(), column: first];
         write_output(\"{at__count_i} \");
         restart context_walk;
@@ -225,13 +225,13 @@ fn every_dimension_is_named_in_declaration_order() {
         .unwrap()
         .starts_with("write `grid__count_i[x: all, y: first + 1]`"));
     // A length says whose.
-    let (code, _, help) = one("    write_output(\"{grid__count_i.length}\");\n");
+    let (code, _, help) = one("    write_output(\"{grid__count_i.capacity()}\");\n");
     assert_eq!(code, "L0633");
     assert_eq!(
         help.unwrap(),
-        "write `grid__count_i.x.length` or `grid__count_i.y.length`"
+        "write `grid__count_i.x.capacity()` or `grid__count_i.y.capacity()`"
     );
-    let (code, message, _) = one("    write_output(\"{grid__count_i.z.length}\");\n");
+    let (code, message, _) = one("    write_output(\"{grid__count_i.z.capacity()}\");\n");
     assert_eq!(
         (code, message.as_str()),
         ("L0634", "`grid__count_i` has no dimension `z` (R56)")
@@ -361,7 +361,7 @@ fn named_dimensions_have_explanations() {
 #[test]
 fn text_goes_over_several_lines() {
     let src = main_with(
-        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(\"{PLAIN__TEXT.length}\");\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
+        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(\"{PLAIN__TEXT.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
     );
     assert_eq!(run(&[], &src), Ok("one 7\ntwo 7\nabc 3\nxy\n".to_string()));
     // Two literals on one line are one literal.
@@ -392,7 +392,7 @@ function corner__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 
     return grid__count_i[row: first, column: last];
 }
 function rows__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 99 {
-    return grid__count_i.row.length;
+    return grid__count_i.row.capacity();
 }
 function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 9999 {
     return total__count_i(grid__count_i[row: first + 1 .. first + 1, column: all]);
@@ -424,7 +424,7 @@ pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
 /// LN-475).
 pub(crate) const TURNED_EMPTY_VIEW: &str = "constant TWO__COUNT_I := 2;
 function second__count_i(g__count_i[a:, b:] range 0 .. 9) range 0 .. 9 {
-    return g__count_i.b.length;
+    return g__count_i.b.capacity();
 }
 function turned__count_i(grid__count_i[row:, column:] range 0 .. 9) range 0 .. 9 {
     return second__count_i(grid__count_i[row is b, column is a]);

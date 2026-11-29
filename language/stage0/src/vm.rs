@@ -1029,20 +1029,24 @@ fn walk_mut<'v>(
     Ok(v)
 }
 
-/// `.length` (fixed size) or `.size()` (used length of padded text).
+/// `.capacity()` (fixed size) or `.used()` (used length of padded text).
 fn length(v: &Value, used: bool, span: Span) -> R<i64> {
     if let Value::Collection(c) = v {
         // R58: the capacity, or how many items are in it now.
         return Ok(if used { c.len() } else { c.capacity } as i64);
     }
     let Value::Array(items) = v else {
-        return Err(rt("L1010", span, "`.length` needs an array"));
+        return Err(rt("L1010", span, "`.capacity()` needs an array"));
     };
     if !used {
         return Ok(items.len() as i64);
     }
     if items.iter().any(|v| !matches!(v, Value::Char(_))) {
-        return Err(rt("L1010", span, "`.size()` is for text; use `.length`"));
+        return Err(rt(
+            "L1010",
+            span,
+            "`.used()` is for text and collections; an array's length is `.capacity()`",
+        ));
     }
     let mut n = items.len();
     while n > 0 && items[n - 1] == Value::Char(b' ') {

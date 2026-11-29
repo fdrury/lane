@@ -19,7 +19,7 @@
 //! declared ranges of what it reads (variables, parameters, fields,
 //! function results), the values of constants, and interval arithmetic:
 //! `+ - * / rem mod`, `minimum`, `maximum`, `absolute_value`, conversions
-//! (R25), `.length` and `.size()` (from declared sizes and capacities),
+//! (R25), `.capacity()` and `.used()` (from declared sizes and capacities),
 //! `character_code` (0 to 127), `find`, `find_last`, and `index_of` (0 to
 //! the length minus 1), `context_x.restarts()` (from the context's pass
 //! bound), and `parse_integer()` (any 64-bit number: a value from outside
@@ -60,7 +60,7 @@
 //! (R100). Two additions help the intervals: the sizes an array
 //! parameter can have, from every call of its function (not for a
 //! module's public ones), and a relational bound, `e <= length(a) + c`,
-//! from facts such as `i < xs.length` and `x + 4 <= xs.length`. A check
+//! from facts such as `i < xs.capacity()` and `x + 4 <= xs.capacity()`. A check
 //! the ranges can't prove keeps a reason in plain words, which
 //! `--proven` and the native listing show. `lane run --audit-checks`
 //! evaluates every left-out check on the VM (L1090).
@@ -1802,7 +1802,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             if var.rank == 1 && text.is_ascii() {
                 let n = text.trim_end_matches(' ').len() as i128;
                 let size = relations::Lin::term(relations::Term::Size(v));
-                let why = format!("`{}.size()` is {n}", var.name.text);
+                let why = format!("`{}.used()` is {n}", var.name.text);
                 self.add_relations(
                     vec![
                         relations::Relation {
@@ -2037,7 +2037,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 PTerm::Param(k) | PTerm::Len(k) => {
                     let n = &f.params[k].name.text;
                     if matches!(p, PTerm::Len(_)) {
-                        format!("{n}.length")
+                        format!("{n}.capacity()")
                     } else {
                         n.clone()
                     }
@@ -3319,7 +3319,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     // ----- relational bounds: a value against an array's length ------------
 
     /// `e` is at most the length of local array `a` plus `c`: `(a, c)`.
-    /// From `a.length`, `a.size()` (at most its length), a constant added
+    /// From `a.capacity()`, `a.used()` (at most its length), a constant added
     /// or taken away, and a local constant holding one of them. An array's
     /// length never changes, so the bound holds wherever `a` is known.
     fn sym(&self, e: &Expr, depth: u32) -> Option<(usize, i128)> {

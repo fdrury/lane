@@ -669,10 +669,10 @@ fn views_carry_their_arrays_units_and_ranges() {
 /// empty view stores nothing. The same on every engine.
 pub(crate) const EMPTY_VIEWS: &str = r#"constant THREE__COUNT_I := 3;
 function count__count_i(column__count_i[] range 0 .. 9) range 0 .. 9 {
-    return column__count_i.length;
+    return column__count_i.capacity();
 }
 function columns__count_i(grid__count_i[row:, col:] range 0 .. 9) range 0 .. 9 {
-    return grid__count_i.col.length;
+    return grid__count_i.col.capacity();
 }
 function first_column__count_i(grid__count_i[row:, col:] range 0 .. 9) range 0 .. 9 {
     return count__count_i(grid__count_i[row: all, col: first]);
@@ -733,7 +733,7 @@ fn last_in_a_later_dimension_reads_no_row() {
         vec![("L1001", "index 5 is outside 0..2".to_string(), 6)]
     );
     let fine = last_in_a_later_dimension(
-        "    start context_written_2 {\n        constant SHOWN_2__COUNT_I := g__count_i[row: last, col: last] + g__count_i.col.length;\n        write_output(\"{SHOWN_2__COUNT_I}\");\n        leave context_written_2;\n    } end context_written_2\n",
+        "    start context_written_2 {\n        constant SHOWN_2__COUNT_I := g__count_i[row: last, col: last] + g__count_i.col.capacity();\n        write_output(\"{SHOWN_2__COUNT_I}\");\n        leave context_written_2;\n    } end context_written_2\n",
     );
     assert_eq!(run_in(&[], &fine, "main", ".".into()), Ok("2".to_string()));
 }

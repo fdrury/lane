@@ -297,7 +297,7 @@ impl Checker {
                 }
             }
             ExprKind::IsNull { value, .. } => self.expr(value, None),
-            // `last` holds the array's `.length`, filled in by the parser.
+            // `last` holds the array's `.capacity()`, filled in by the parser.
             ExprKind::Last { .. } => {}
             ExprKind::View {
                 base,

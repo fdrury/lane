@@ -427,10 +427,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0215",
-        "`.length` vs `.size()`",
-        "`.length` (no parentheses) is a fixed capacity that never changes. `.size()` (with \
-      parentheses) is how much is currently in use: the used length of padded text, or later \
-      the number of items in a container.",
+        "`.capacity()` and `.used()` take parentheses",
+        "`.capacity()` is the fixed capacity, which never changes: an array's length, a \
+      text's or a collection's capacity. `.used()` is how much is in use now: a text's \
+      characters, or a collection's items. Both are written with parentheses, as methods \
+      are (LN-006).",
+    ),
+    (
+        "L0240",
+        "`.length` is now `.capacity()`",
+        "The fixed capacity was written `.length` before LN-006, and is now `.capacity()`: \
+      `grid__count_i.capacity()`, `grid__flag.x.capacity()`, `line__text.capacity()`. Two \
+      spellings that differed only by their parentheses (`.length` and `.size()`) were easy \
+      to swap; the new words say what each one is. Compared: Ada has `'Length` and a bounded \
+      string's `Max_Length`, Rust `len()` and `capacity()`, C++ `size()` and `capacity()`.",
+    ),
+    (
+        "L0241",
+        "`.size()` is now `.used()`",
+        "How much is in use was written `.size()` before LN-006, and is now `.used()`: a \
+      text's characters (`line__text.used()`) or a collection's items \
+      (`todo__point_queue.used()`). An array is always full, so it has no `.used()`: its \
+      length is `.capacity()`.",
     ),
     (
         "L0112",
@@ -665,7 +683,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0411",
         "Array argument mismatch",
         "Array parameters say so (R75): `name[]` takes an array of any length (its length \
-      travels with it, available as `name.length`), and `name[32]` takes exactly 32 \
+      travels with it, available as `name.capacity()`), and `name[32]` takes exactly 32 \
       elements. A parameter without brackets takes a single value. One exception, as \
       when storing (R21): a single character (`\"Y\"`, `line__text[first + at__count_i]`) passed to a text \
       parameter (`name__text[]`, `name__character[]`, or a named text type) is a text of one.",
@@ -675,7 +693,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Parameters take any length",
         "An array parameter is written `name[]`, never `name[32]` (R75): one way to declare \
       it. When a function needs a particular size, add a precondition such as \
-      `-- requires name.length == 16;`.",
+      `-- requires name.capacity() == 16;`.",
     ),
     (
         "L0412",
@@ -697,10 +715,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0907",
         "Counting back from the end by hand (warning)",
-        "`x[first + (x.length - 1)]` and `x[first + (x.length - k)]` count back from the \
-      end by hand, naming the array twice; a different array, or `.size()` for `.length`, \
+        "`x[first + (x.capacity() - 1)]` and `x[first + (x.capacity() - k)]` count back from the \
+      end by hand, naming the array twice; a different array, or `.used()` for `.capacity()`, \
       is an easy slip. Write `x[last]` and `x[last - (k - 1)]` instead (R99): `last` is \
-      the last position of exactly what is indexed. (Without `first +`, `x[x.length - k]` \
+      the last position of exactly what is indexed. (Without `first +`, `x[x.capacity() - k]` \
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
     (
@@ -1125,7 +1143,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` (exact, or \
       rounded as written, R104), `rem`, `mod`, negation, and parentheses, e.g. \
       `ways__count_i[CAPACITY__LITRES_I + 1]` or `constant SIZE__COUNT_I := \
-      CAPACITY__LITRES_I + 1;`. Variables, calls, and `.length` are not constant. A \
+      CAPACITY__LITRES_I + 1;`. Variables, calls, and `.capacity()` are not constant. A \
       constant declared later in the file can't be used yet.",
     ),
     (
@@ -2055,9 +2073,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `grid__flag[x: first + 3, y: first + 5]` is an element, `grid__flag[x: all, y: \
       first + 2]` a column, `grid__flag[x: first + 2, y: all]` a row, and \
       `grid__flag[x: first + 2 .. first + 4, y: all]` three rows (`all` is a whole dimension). A \
-      length names its dimension, `grid__flag.x.length`. This error is a missing name: an \
+      length names its dimension, `grid__flag.x.capacity()`. This error is a missing name: an \
       unnamed size or parameter of a multi-dimensional array, a dimension left out of an \
-      index or a view, positions in brackets of their own (`grid[i][j]`), or a `.length` \
+      index or a view, positions in brackets of their own (`grid[i][j]`), or a `.capacity()` \
       that doesn't say which. Compared: Fortran, C, and NumPy index by position only; \
       xarray (`da.isel(x=3, y=5)`) and Julia's NamedDims (`A[x=3, y=5]`) name dimensions \
       as Lane does, there optionally.",
@@ -2065,9 +2083,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0634",
         "Unknown dimension",
-        "A dimension written in an index, a view, or a `.length` is one the array declares \
+        "A dimension written in an index, a view, or a `.capacity()` is one the array declares \
       (R56): `grid__flag[x: 140, y: 140]` has `x` and `y`, so `grid__flag[z: first]` and \
-      `grid__flag.z.length` are errors, and the message lists the names it has. A \
+      `grid__flag.z.capacity()` are errors, and the message lists the names it has. A \
       dimension's name is a plain word, such as `x`, `row`, or `column`, not a value's name \
       with a unit, and a dimension has only a length: `grid__flag.x` alone is not a value. \
       When the array's names can't be known where it is indexed (a built-in's result), \
@@ -2380,7 +2398,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `index_of(x)` gives an item's position in a set, or null; `contains(x)` gives a \
       flag: whether a set holds the item or a map the key. First means oldest in a queue \
       and smallest in a set or map; on a map `first()` and `last()` give the value. \
-      `size()` is the item count and `.length` the capacity (R58). With the same variable \
+      `size()` is the item count and `.capacity()` the capacity (R58). With the same variable \
       on both sides, `q := q.add(x);` and `q := q.without_first();` change `q` in place, \
       by rule (LN-312), so they cost no copy. The old `take_first()` / `take_last()` / `peek_first()` / \
       `peek_last()` are gone: read with `first()`, then remove with `without_first()`. Only \
@@ -2443,8 +2461,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`first` and `last` are the first and last positions of what is indexed (R99): \
       `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[x: first + i, y: last]` (each \
       dimension its own), and a view's start, `line__text[last - (WIDTH__COUNT_I - 1) .. last]`. `last` is the \
-      length minus one, so on padded text it is the last slot, as `.length` is the \
-      capacity; `.size()` is the used part. They are written only inside the brackets \
+      length minus one, so on padded text it is the last slot, as `.capacity()` is the \
+      capacity; `.used()` is the used part. They are written only inside the brackets \
       they belong to: they are positions, so neither is a view's length (`x[first + i for \
       all]` runs to the end), and a collection has no positions (its first and last items \
       are `first()` and `last()`, and a map is indexed by key). A position before \
@@ -2463,8 +2481,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i, y: \
       first + j]` (each dimension its own, R56);\n\
       - `last`, the last position: `x[last]`, `x[last - 1]`;\n\
-      - `name.size()` of an array or text, the end of its used part: \
-      `line__text[line__text.size()]`.\n\
+      - `name.used()` of an array or text, the end of its used part: \
+      `line__text[line__text.used()]`.\n\
       A context's pass number is a count, not an anchor (LN-316): `x[first + \
       context_walk.restarts()]`, `x[first + context_walk.restarts() + 1]`, never \
       `x[context_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
@@ -2473,7 +2491,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `x[first + y + 1]`. The anchor is written once: `x[first + w - 1]` is \
       `x[first + (w - 1)]`, never `x[first + ((first + w) - 1)]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
-      `x[first]`, `x[i]` is `x[first + i]`, and `x[x.length - 1]` is `x[last]`. A view's \
+      `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
       start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
       a key, so neither has an anchor. Positions that `find` and `index_of` give count \
@@ -3364,7 +3382,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An array operation reads each element as it writes it. A single value in it, or a \
       position in one of its brackets, that reads the array being written could see an \
       element already written (LN-595): `c__count_i := c__count_i - c__count_i[first];` \
-      would subtract the new first element from every later one. Its lengths (`.length`, \
+      would subtract the new first element from every later one. Its lengths (`.capacity()`, \
       `last`) never change, so they may be read.\n\
       Fix: name the value first, `constant FIRST__COUNT_I := c__count_i[first];`, then use \
       the name.",

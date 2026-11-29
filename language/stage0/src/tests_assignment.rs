@@ -76,7 +76,7 @@ function sign__count_i(x__count_i range -9 .. 9) range -1 .. 1 {
 // The last even item of `xs`, or null: guards before the assignment.
 function last_even__count_i_n(xs__count_i[] range 0 .. 9) range 0 .. 9 {
     variable found__count_i_n range 0 .. 9;
-    return null if xs__count_i.length == 0;
+    return null if xs__count_i.capacity() == 0;
     found__count_i_n := null;
     start context_each for x__count_i in xs__count_i {
         restart context_each if (x__count_i mod TWO__COUNT_I) != 0;

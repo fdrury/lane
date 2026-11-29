@@ -316,7 +316,7 @@ fn overlap_is_refused() {
         ("    a__count_i[first .. first + (THREE__COUNT_I - 1)] := a__count_i[first + 1 .. first + THREE__COUNT_I] + 1;\n", vec!["L0923"]),
         ("    g__count_i[x: first, y: all] := g__count_i[x: all, y: first] + 1;\n", vec!["L0923"]),
         ("    a__count_i := a__count_i - a__count_i[first];\n", vec!["L0924"]),
-        ("    a__count_i := a__count_i - a__count_i.length;\n", vec![]),
+        ("    a__count_i := a__count_i - a__count_i.capacity();\n", vec![]),
     ] {
         assert_eq!(codes(&with(line)), want, "{line}");
     }

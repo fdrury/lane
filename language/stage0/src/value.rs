@@ -539,7 +539,7 @@ pub(crate) fn filled(v: &Value, sizes: &[usize]) -> Value {
 }
 
 /// The element of `v` at `indices`, one per dimension.
-/// The length of dimension `k` of the array `v` (`grid.y.length`, and
+/// The length of dimension `k` of the array `v` (`grid.y.capacity()`, and
 /// `last` in a later dimension): every row of a dimension has the same
 /// length, so it is read from any row, or from the shape an empty view
 /// keeps; no row is indexed, so none is checked (LN-430, LN-433).
@@ -553,12 +553,12 @@ pub(crate) fn dim_length(v: &Value, k: usize, span: Span) -> R<i64> {
                 // no positions either.
                 None => return Ok(0),
             },
-            _ => return Err(rt("L1010", span, "`.length` needs an array")),
+            _ => return Err(rt("L1010", span, "`.capacity()` needs an array")),
         };
     }
     match at {
         Value::Array(items) => Ok(items.len() as i64),
-        _ => Err(rt("L1010", span, "`.length` needs an array")),
+        _ => Err(rt("L1010", span, "`.capacity()` needs an array")),
     }
 }
 

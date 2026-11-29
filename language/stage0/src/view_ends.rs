@@ -14,7 +14,7 @@ use crate::ast::{BinOp, Expr, ExprKind, NodeId, UnOp};
 use crate::span::Span;
 
 /// The anchor of a position: `first`, `last` (with the `Last` node it was
-/// written as), or none (`x.size()` is a term like any other).
+/// written as), or none (`x.used()` is a term like any other).
 #[derive(Clone)]
 enum Anchor {
     First,
@@ -204,7 +204,7 @@ pub fn length(start: &Expr, end: &Expr) -> Result<Option<Expr>, EndError> {
     Ok(Some(build(&diff, end.span)))
 }
 
-/// Whether a position with no `first` or `last` starts with `x.size()`
+/// Whether a position with no `first` or `last` starts with `x.used()`
 /// (R99's third anchor).
 fn anchored_by_size(e: &Expr) -> bool {
     match &e.kind {
@@ -236,7 +236,7 @@ pub fn end_text(start: &Expr, count: Option<&Expr>) -> String {
         Some(Anchor::First) => "first".to_string(),
         Some(Anchor::Last(_)) => "last".to_string(),
         None => {
-            // `x.size() - 3` and the like: the first term is the anchor.
+            // `x.used() - 3` and the like: the first term is the anchor.
             match sum.terms.first() {
                 Some((false, t)) => {
                     let shown = crate::units::show(t);

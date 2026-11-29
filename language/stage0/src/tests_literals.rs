@@ -145,7 +145,7 @@ procedure main(void) {
     write_output(\"\\n\");
     write_output(last_letter__character(word__text[first .. first]));
     write_output(\"\\n\");
-    write_output(word__text[first + 1 .. first + (word__text.size() - 1)]);
+    write_output(word__text[first + 1 .. first + (word__text.used() - 1)]);
     write_output(\"\\n\");
     return;
 }
@@ -246,14 +246,14 @@ procedure main(void) {
     constant ROW__TEXT := ROWS__TEXT[first + 1];
     write_output(LOUD__TEXT[first + 1]);
     write_output(\"\\n\");
-    write_output(\"{LOUD__TEXT.length}\");
+    write_output(\"{LOUD__TEXT.capacity()}\");
     write_output(\"\\n\");
     write_output(ALSO__TEXT[last]);
     write_output(\"\\n\");
     write_output(\"{PART__TEXT}\\n\");
-    write_output(\"{PART__TEXT.length}\");
+    write_output(\"{PART__TEXT.capacity()}\");
     write_output(\"\\n\");
-    write_output(\"{ROW__TEXT.length}\");
+    write_output(\"{ROW__TEXT.capacity()}\");
     write_output(\"\\n\");
     write_output(ROWS__TEXT[last][first]);
     write_output(\"\\n\");

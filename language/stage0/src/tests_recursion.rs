@@ -128,20 +128,20 @@ constant EIGHT__COUNT_I := 8;
 constant NINE__COUNT_I := 9;
 
 function largest__count_i(xs__count_i[] range 0 .. 100, at__count_i range 0 .. 8) range 0 .. 100
--- requires at__count_i <= xs__count_i.length;
+-- requires at__count_i <= xs__count_i.capacity();
 -- ensures largest__count_i >= 0;
 -- recursion <= MAX_DEPTH__COUNT_I;
--- decreases xs__count_i.length - at__count_i;
+-- decreases xs__count_i.capacity() - at__count_i;
 {
-    return 0 if at__count_i >= xs__count_i.length;
+    return 0 if at__count_i >= xs__count_i.capacity();
     return maximum(xs__count_i[first + at__count_i], largest__count_i(xs__count_i, at__count_i + 1));
 }
 
 function holds__flag(xs__count_i[] range 0 .. 100, at__count_i range 0 .. 8, wanted__count_i range 0 .. 100)
 -- recursion <= MAX_DEPTH__COUNT_I;
--- decreases xs__count_i.length - at__count_i;
+-- decreases xs__count_i.capacity() - at__count_i;
 {
-    return false if at__count_i >= xs__count_i.length;
+    return false if at__count_i >= xs__count_i.capacity();
     return true if xs__count_i[first + at__count_i] == wanted__count_i;
     return holds__flag(xs__count_i, at__count_i + 1, wanted__count_i);
 }

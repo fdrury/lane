@@ -15,7 +15,7 @@
 //!   one order is accepted, so each element is written one way and the
 //!   brackets read as the declaration does; a different order is L0636,
 //!   whose fix-it gives the declared one.
-//! - **Lengths** name the dimension: `grid__flag.x.length`. A later
+//! - **Lengths** name the dimension: `grid__flag.x.capacity()`. A later
 //!   dimension's length, and `last` in a later dimension, become a
 //!   `DimLength`, read from the array's sizes without indexing a row
 //!   (LN-430, LN-433).
@@ -673,7 +673,7 @@ impl Resolver {
             ExprKind::Transposed { base, .. } => self.expr(base),
             ExprKind::DimLength { base, .. } => self.expr(base),
             ExprKind::Length { base, used } => {
-                // `grid.x.length`: the length of a named dimension.
+                // `grid.x.capacity()`: the length of a named dimension.
                 let mut visited = false;
                 if !*used {
                     if let ExprKind::Field { base: array, field } = &mut base.kind {
@@ -697,7 +697,7 @@ impl Resolver {
                         let shown = crate::units::show(base);
                         let choices: Vec<String> = names
                             .iter()
-                            .map(|n| format!("`{shown}.{}.length`", n.text))
+                            .map(|n| format!("`{shown}.{}.capacity()`", n.text))
                             .collect();
                         self.diags.push(
                             Diagnostic::error(
@@ -728,7 +728,7 @@ impl Resolver {
                                         field.text
                                     ),
                                 )
-                                .with_help(format!("write `{shown}.{}.length`", field.text)),
+                                .with_help(format!("write `{shown}.{}.capacity()`", field.text)),
                             );
                             // Read as its length, so nothing cascades.
                             let base = (**base).clone();
@@ -975,7 +975,7 @@ impl Resolver {
         );
     }
 
-    /// `array.name.length`: the length of the dimension `name`.
+    /// `array.name.capacity()`: the length of the dimension `name`.
     fn dimension_length(&mut self, e: &mut Expr, array: Expr, dim: &Name, names: &[Name]) {
         let Some(k) = names.iter().position(|n| n.norm == dim.norm) else {
             self.diags.push(unknown_dimension(&array, dim, names));

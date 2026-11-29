@@ -64,13 +64,13 @@ function digits__count_i(n__count_i range 0 .. 999) range 1 .. 2 {
 }
 
 function fits__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
--- requires (key__text.size() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
+-- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
-    return key__text.size() + digits__count_i(n__count_i);
+    return key__text.used() + digits__count_i(n__count_i);
 }
 
 function outer__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
--- requires (key__text.size() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
+-- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return fits__count_i(key__text, n__count_i);
 }

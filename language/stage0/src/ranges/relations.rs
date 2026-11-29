@@ -1,17 +1,17 @@
 //! Relational facts (prover phase 2; design notes 5.2a, R110). The
 //! intervals of `ranges.rs` know each value alone. These rules know how
-//! values relate: `i < n`, `n <= line.length`, `start + length <=
-//! input.length`, so a check that needs a relation between two values is
+//! values relate: `i < n`, `n <= line.capacity()`, `start + length <=
+//! input.capacity()`, so a check that needs a relation between two values is
 //! proved, as the octagons of Astrée and Frama-C's EVA do and as SPARK's
 //! provers do through their verification conditions.
 //!
 //! **The domain.** A relation is a linear form over *terms* that is at
 //! most 0: `Σ cᵢ·tᵢ + k <= 0`. A term is a local whole number (or a
 //! parameter, or a constant), a context's `restarts()`, an array's
-//! `.length` or `.size()`, `argument(v).length`, or `argument_count()`.
+//! `.capacity()` or `.used()`, `argument(v).capacity()`, or `argument_count()`.
 //! Difference bounds (`x - y <= c`, Miné's DBMs) are the common case and
 //! octagons (`±x ± y <= c`) a special one; a relation of three terms, such
-//! as a view's `start + length <= input.length`, is kept too.
+//! as a view's `start + length <= input.capacity()`, is kept too.
 //!
 //! **Where relations come from.** A condition or guard (`i < n` relates
 //! `i` and `n` when `n` is a term), a declaration or assignment `x := e`
@@ -57,11 +57,11 @@ pub(super) enum Term {
     Var(usize),
     /// A context's `restarts()`.
     Restarts(usize),
-    /// A local array's (first) `.length`; `ARGUMENTS`: `argument_count()`.
+    /// A local array's (first) `.capacity()`; `ARGUMENTS`: `argument_count()`.
     Len(usize),
-    /// A local array's `.size()`, at most its length.
+    /// A local array's `.used()`, at most its length.
     Size(usize),
-    /// `argument(v).length`, `v` a local whole number.
+    /// `argument(v).capacity()`, `v` a local whole number.
     ArgLen(usize),
 }
 
@@ -255,7 +255,7 @@ impl<'p> Fa<'p, '_> {
         var.rank == 0 && !var.coll && !matches!(var.kind, super::VarKind::Plain)
     }
 
-    /// `a.length` (or `.size()`, `used`) as a term: of a local array, or
+    /// `a.capacity()` (or `.used()`, `used`) as a term: of a local array, or
     /// of `argument(v)`.
     fn len_term(&self, a: &Expr, used: bool) -> Option<Term> {
         match &a.kind {
@@ -281,7 +281,7 @@ impl<'p> Fa<'p, '_> {
     }
 
     /// The length of an array expression's first dimension, as a linear
-    /// form: a local array's or an argument's `.length`, a view's written
+    /// form: a local array's or an argument's `.capacity()`, a view's written
     /// length, or what is left after a view's start (`for all`).
     pub(super) fn len_lin(&self, a: &Expr, facts: &[Fact]) -> Option<Linear> {
         match &a.kind {
@@ -408,7 +408,7 @@ impl<'p> Fa<'p, '_> {
     }
 
     /// Every relation known here, with the ones every term implies: a
-    /// `.size()` is at most its `.length`, and a for-each's pass number
+    /// `.used()` is at most its `.capacity()`, and a for-each's pass number
     /// is below its array's length.
     fn relations_here(&self, facts: &[Fact], goal: &Lin) -> Vec<Rc<Relation>> {
         let mut out = Vec::new();
@@ -425,7 +425,7 @@ impl<'p> Fa<'p, '_> {
             match t {
                 Term::Size(a) => out.push(Rc::new(Relation {
                     lin: Lin::term(Term::Size(a)).plus(&Lin::term(Term::Len(a)), -1),
-                    why: format!("`{}.size()` is at most its length", self.vars[a].name.text),
+                    why: format!("`{}.used()` is at most its length", self.vars[a].name.text),
                 })),
                 Term::Restarts(c) => {
                     if let Some(len) = &self.ctxs[c].each_len {
@@ -655,7 +655,7 @@ impl<'p> Fa<'p, '_> {
     /// `-- ensures` about its result gives that line with the arguments
     /// put in (LN-600: a development build checks it at the callee's
     /// `return`, a proven build proves it there); `t.find(p)` gives
-    /// `x + p's length <= t.length`.
+    /// `x + p's length <= t.capacity()`.
     pub(super) fn value_facts(&self, v: usize, e: &'p Expr, facts: &mut Vec<Fact<'p>>) {
         if !self.term_var(v) || self.mentions(e, v) {
             return;
@@ -688,7 +688,7 @@ impl<'p> Fa<'p, '_> {
                 args,
             } => match crate::builtins::Method::find(&method.norm) {
                 Some(crate::builtins::Method::Find | crate::builtins::Method::FindLast) => {
-                    // The match lies inside the receiver: `x + p <= t.length`
+                    // The match lies inside the receiver: `x + p <= t.capacity()`
                     // for a pattern of `p` characters (`collections::find`).
                     if let Some((len, r)) = self.len_lin(receiver, facts) {
                         let p = match args.first().map(|a| &a.kind) {

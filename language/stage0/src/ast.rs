@@ -149,7 +149,7 @@ pub enum ExprKind {
         callee: Name,
         args: Vec<Expr>,
     },
-    /// `a.length` (fixed capacity, compile-time) or `text.size()` (how much is
+    /// `a.capacity()` (fixed capacity, compile-time) or `text.used()` (how much is
     /// in use: padded text up to the last non-space). R58.
     /// `context_x.restarts()`: how many times the context has restarted,
     /// starting at 0 (R77).
@@ -159,7 +159,7 @@ pub enum ExprKind {
         used: bool,
     },
     /// The length of dimension `dim` (1 or more) of the array `base`:
-    /// `grid__flag.y.length`, and `last` in a later dimension
+    /// `grid__flag.y.capacity()`, and `last` in a later dimension
     /// (`grid__flag[x: first + 3, y: last]`), written by `dims.rs`. Every
     /// row of a dimension has the same length, so no row is indexed: it is
     /// known even when an earlier dimension is empty (LN-430, LN-433).
@@ -224,12 +224,12 @@ pub enum ExprKind {
     },
     /// `first` inside an index or a view's start (R99): the first
     /// position, 0. Every index is written from an anchor (`first`,
-    /// `last`, `x.size()`, or `context_x.restarts()`), so the source never
+    /// `last`, `x.used()`, or `context_x.restarts()`), so the source never
     /// shows a bare position.
     First,
     /// `last` inside an index or a view's start (R99): the last position
     /// of the array (or of that dimension), its length minus one. The
-    /// parser fills in `length`, the `.length` of what is indexed, so every
+    /// parser fills in `length`, the `.capacity()` of what is indexed, so every
     /// engine reads it as `length - 1`; the source shows `last`.
     Last {
         length: Box<Expr>,

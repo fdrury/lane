@@ -1777,9 +1777,9 @@ impl Checker {
     }
 
     /// R99: a position is written from an anchor, `first`, `last`,
-    /// `x.size()`, or `context_x.restarts()`, then optionally `+ term` or
+    /// `x.used()`, or `context_x.restarts()`, then optionally `+ term` or
     /// `- term`. L0827 otherwise, with the anchored form to write; L0907
-    /// for `first + (x.length - k)`, which is `last - (k - 1)`.
+    /// for `first + (x.capacity() - k)`, which is `last - (k - 1)`.
     fn anchored(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         if self.is_anchored(i) {
             self.position_in_count(of, i, tail);
@@ -1837,7 +1837,7 @@ impl Checker {
                 "`{shown}[{written}{written_tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
             ),
             format!(
-                "write `{shown}[{better}{better_tail}]`; the anchors are `first`, `last`, and `x.size()`, plus or minus a count"
+                "write `{shown}[{better}{better_tail}]`; the anchors are `first`, `last`, and `x.used()`, plus or minus a count"
             ),
         );
     }
@@ -1913,7 +1913,7 @@ impl Checker {
     fn is_anchored(&self, e: &Expr) -> bool {
         let is_anchor = |e: &Expr| match &e.kind {
             ExprKind::First | ExprKind::Last { .. } => true,
-            // `x.size()` of an array or text, not of a collection.
+            // `x.used()` of an array or text, not of a collection.
             ExprKind::Length { base, used: true } => {
                 !matches!(self.ty_of(base, true).kind, Kind::Collection(..))
             }
@@ -1939,7 +1939,7 @@ impl Checker {
         }
     }
 
-    /// `x[x.length - k]` written from `last`: `x[last - (k - 1)]`.
+    /// `x[x.capacity() - k]` written from `last`: `x[last - (k - 1)]`.
     fn last_form(&self, of: &Expr, index: &Expr) -> Option<String> {
         let ExprKind::Binary {
             op: BinOp::Sub,
@@ -6273,7 +6273,7 @@ impl Checker {
                             what(want)
                         ),
                     )
-                    .with_help("array parameters are declared `name[]` (any length; one `[]` per dimension); require a size with `-- requires name.length == 32;`"),
+                    .with_help("array parameters are declared `name[]` (any length; one `[]` per dimension); require a size with `-- requires name.capacity() == 32;`"),
                 );
             }
         }
@@ -6774,12 +6774,12 @@ impl Checker {
                             "L0609",
                             base.span,
                             format!("{} is not an array, so it has no length", self.show(base)),
-                            "`.length` is an array's capacity",
+                            "`.capacity()` is an array's capacity",
                         );
                     }
                 }
             },
-            // `grid.y.length`, or `last` in a later dimension: the names
+            // `grid.y.capacity()`, or `last` in a later dimension: the names
             // were checked by `dims.rs`.
             ExprKind::DimLength { base, dim, .. } => match &base.kind {
                 ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
@@ -7128,7 +7128,7 @@ impl Checker {
         }
     }
 
-    /// Lint (L0907): `x[first + (x.length - k)]` counts back from the end
+    /// Lint (L0907): `x[first + (x.capacity() - k)]` counts back from the end
     /// by hand; `x[last - (k - 1)]` says it directly and can't be off by
     /// one (R99). `of` is what the index belongs to: the array, or a row of
     /// it; `inner` is the count after `first +`.

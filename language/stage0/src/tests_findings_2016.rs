@@ -100,7 +100,7 @@ pub(crate) const NULLABLE_VIEWS_OUT: &str = "false\ntrue\nfalse\nnull\n3\n4\n";
 /// An index into an empty array (here a view of none of an array's
 /// elements) says the array is empty, not that the index is outside 0..0.
 pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 .. 9) {
-    write_output(\"{xs__count_i.length}\");
+    write_output(\"{xs__count_i.capacity()}\");
     write_output(\"\\n\");
     write_output(\"{xs__count_i[first]}\");
     write_output(\"\\n\");

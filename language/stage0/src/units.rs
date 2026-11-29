@@ -4138,7 +4138,7 @@ impl UnitChecker {
                 self.expr(base);
                 count_u()
             }
-            // R99: a position, counted like `.length`. What is indexed is
+            // R99: a position, counted like `.capacity()`. What is indexed is
             // checked where it is indexed.
             ExprKind::First | ExprKind::Last { .. } => count_u(),
             ExprKind::Unary {
@@ -5248,7 +5248,7 @@ pub fn show(e: &Expr) -> String {
             _ => format!("{}.{}({})", show(receiver), method.text, list(args)),
         },
         ExprKind::Restarts(n) => format!("{}.restarts()", n.text),
-        ExprKind::DimLength { base, name, .. } => format!("{}.{name}.length", show(base)),
+        ExprKind::DimLength { base, name, .. } => format!("{}.{name}.capacity()", show(base)),
         ExprKind::Transposed {
             base, names, from, ..
         } => format!(
@@ -5261,7 +5261,11 @@ pub fn show(e: &Expr) -> String {
                 .join(", ")
         ),
         ExprKind::Length { base, used } => {
-            format!("{}.{}", show(base), if *used { "size()" } else { "length" })
+            format!(
+                "{}.{}",
+                show(base),
+                if *used { "used()" } else { "capacity()" }
+            )
         }
         ExprKind::Unary { op, operand: x } => match op {
             UnOp::Neg => format!("-{}", operand(x, None)),

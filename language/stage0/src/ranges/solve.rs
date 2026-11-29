@@ -9,7 +9,7 @@
 //!
 //! **Atoms.** A value the procedure can't take apart is an atom, named by
 //! its text with each callee's parameter replaced by its argument: a
-//! variable, `a.length`, `t.size()`, a call of a pure function (R37), a
+//! variable, `a.capacity()`, `t.used()`, a call of a pure function (R37), a
 //! record's field, an element, a product or quotient of two values, a
 //! character (its code, 0 to 255), a flag (0 or 1). Equal text is the same
 //! value: a store ends every fact that reads what it stores, so two
@@ -144,7 +144,11 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             ExprKind::Name(n) => self.name_key(n, env)?,
             ExprKind::Restarts(n) => format!("{}.restarts()", n.norm),
             ExprKind::Length { base, used } => {
-                format!("{}.{}", k(base)?, if *used { "size()" } else { "length" })
+                format!(
+                    "{}.{}",
+                    k(base)?,
+                    if *used { "used()" } else { "capacity()" }
+                )
             }
             ExprKind::Index { base, indices } => {
                 let ix: Option<Vec<String>> = indices.iter().map(k).collect();
@@ -884,9 +888,9 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             Term::Var(v) => fa.vars[v].name.norm.clone(),
             Term::Restarts(c) => format!("{}.restarts()", fa.ctxs[c].name.norm),
             Term::Len(ARGUMENTS) => "argument_count()".into(),
-            Term::Len(v) => format!("{}.length", fa.vars[v].name.norm),
-            Term::Size(v) => format!("{}.size()", fa.vars[v].name.norm),
-            Term::ArgLen(v) => format!("argument({}).length", fa.vars[v].name.norm),
+            Term::Len(v) => format!("{}.capacity()", fa.vars[v].name.norm),
+            Term::Size(v) => format!("{}.used()", fa.vars[v].name.norm),
+            Term::ArgLen(v) => format!("argument({}).capacity()", fa.vars[v].name.norm),
         };
         let iv = fa.term_iv(t, self.facts);
         self.keyed(key, Some(iv))

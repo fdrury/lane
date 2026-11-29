@@ -61,7 +61,7 @@ constant PEARS__COUNT_I := 3;
 // or a carriage return before it.
 function line_length__count_i(text__text[]) range 0 .. CAPACITY__COUNT_I {
     constant NEWLINE__COUNT_I_N := text__text.find("\n");
-    variable length__count_i range 0 .. CAPACITY__COUNT_I := text__text.size();
+    variable length__count_i range 0 .. CAPACITY__COUNT_I := text__text.used();
     start context_end on NEWLINE__COUNT_I_N {
         null {
             leave context_end;
@@ -95,7 +95,7 @@ procedure main(void) {
     variable spaced__text[8] := "a b  ";
     input__text := "ab\r\ncde\n\tfgh\r\n";
     // A loop over the lines, each a view to the end of the text.
-    start context_lines if start__count_i < input__text.size() {
+    start context_lines if start__count_i < input__text.used() {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         lines__count_i := lines__count_i + 1;
         letters__count_i := letters__count_i + LENGTH__COUNT_I;
@@ -229,7 +229,7 @@ function counted__letter_count(count__count_i range 0 .. 100, letter__character)
 function top__letter_count_set(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) order (count__count_i descending, letter__character ascending) {
     variable best__letter_count_set[4] order (count__count_i descending, letter__character ascending) := {};
     start context_take for tally__letter_count in tallies__letter_count_set {
-        leave context_take if best__letter_count_set.size() == TOP__COUNT_I;
+        leave context_take if best__letter_count_set.used() == TOP__COUNT_I;
         best__letter_count_set := best__letter_count_set.add(tally__letter_count);
         restart context_take;
     } end context_take
@@ -297,7 +297,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     ends(common__letter_count_set);
-    write_output("{common__letter_count_set.size()}");
+    write_output("{common__letter_count_set.used()}");
     write_output("\n");
     start context_shown_47 if common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "c")) {
         write_output("true\n");
@@ -347,10 +347,10 @@ procedure main(void) {
     } end context_shown_53
     write_output("}}");
     write_output("\n");
-    write_output("{copy__letter_count_set.size()}");
+    write_output("{copy__letter_count_set.used()}");
     write_output("\n");
     // A priority queue, most common first.
-    start context_drain if copy__letter_count_set.size() > 0 {
+    start context_drain if copy__letter_count_set.used() > 0 {
         constant NEXT__LETTER_COUNT_N := copy__letter_count_set.first();
         copy__letter_count_set := copy__letter_count_set.without_first();
         leave context_drain if NEXT__LETTER_COUNT_N is null;
@@ -688,11 +688,11 @@ fn set_orders_are_checked() {
     let ordered = "order (count__count_i descending, letter__character ascending)";
     let types = codes(&format!(
         "procedure show(s__letter_count_set) {{
-    write_output(\"{{s__letter_count_set.size()}}\");
+    write_output(\"{{s__letter_count_set.used()}}\");
     return;
 }}
 procedure show_ordered(s__letter_count_set {ordered}) {{
-    write_output(\"{{s__letter_count_set.size()}}\");
+    write_output(\"{{s__letter_count_set.used()}}\");
     return;
 }}
 function same__letter_count_set(s__letter_count_set {ordered}) {{
