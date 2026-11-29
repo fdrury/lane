@@ -6329,7 +6329,7 @@ opens a context only to declare what follows its zero-increment check
 its block, or `constant X;` assigned once later (R112 for constants).
 
 #### LN-452: Natively, a function's returns must have one form
-- Status: open
+- Status: fixed (LN452-COMMIT): a one-dimensional array result whose `return`s differ in length is held natively in room for the longest, and the function gives the length it returned; a bit-pattern literal returned takes the result's width on every engine (LN-1180)
 - Source: coreutils fourth chunk (`b2sum`, `numfmt`)
 - Rules: R61, R109; related LN-119, LN-405
 

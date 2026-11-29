@@ -566,6 +566,10 @@ struct FnEntry<'p> {
     params: Vec<Ty>,
     /// Known once compiled; `None` for procedures.
     result: Option<Ty>,
+    /// A one-dimensional array result whose `return`s differ in length
+    /// (LN-452): `result` has a length known only when running, which
+    /// the function gives in rax, and the caller keeps room for this many.
+    result_cap: Option<u64>,
     has_contracts: bool,
     /// Bytes of stack this function needs, including its callees. For a
     /// recursive routine, its whole cycle at its stated depth (R5,
@@ -630,6 +634,8 @@ struct FnState<'p> {
     /// Compiling module-level declarations: they go to static memory.
     is_init: bool,
     result: Option<Ty>,
+    /// `FnEntry::result_cap`, while the function compiles.
+    result_cap: Option<u64>,
     result_name: Option<String>,
     /// The local slot of the result as `ensures` names it.
     result_local: Option<u32>,
@@ -896,6 +902,7 @@ pub fn build_files_for(
             status: Status::Pending,
             params: Vec::new(),
             result: None,
+            result_cap: None,
             has_contracts: f.has_contracts,
             stack: 0,
             frame: 0,
@@ -1394,10 +1401,11 @@ impl<'p> Cg<'p> {
                     Leaf::Imm(f64::from(*v).to_bits() as i64),
                     Val::of(Sc::Float32),
                 )),
-                Value::Bits { value, .. } => Some((
+                Value::Bits { value, width } => Some((
                     Leaf::Imm(*value as i64),
                     Val {
-                        sc: Sc::Bits(0),
+                        // Sized where it goes (LN-1180), or a literal of no width.
+                        sc: Sc::Bits(*width),
                         lit: Some(*value),
                     },
                 )),
@@ -3230,6 +3238,7 @@ impl<'p> Cg<'p> {
             self.a.store(W64, t.mem(0), Rax);
         }
         let mut out = None;
+        let mut varlen = None;
         match &result {
             Some(Ty::C(ct, cap)) => {
                 let cap = cap.expect("a collection result has a capacity");
@@ -3246,6 +3255,27 @@ impl<'p> Cg<'p> {
                     ty: *ct,
                     cap: Some(cap),
                 }));
+            }
+            Some(Ty::A(elem, _)) if self.funcs[idx].result_cap.is_some() => {
+                // Room for the longest `return`; the length comes back in
+                // rax (LN-452).
+                let cap = self.funcs[idx].result_cap.unwrap_or(0);
+                let base = match dest {
+                    Some(d) => d,
+                    None => self.temp_array(*elem, &[cap], span)?.base,
+                };
+                let t = self.temp();
+                self.addr_of(Rax, base);
+                self.a.store(W64, t.mem(0), Rax);
+                words.push(Word::Slot(t));
+                let length = self.temp();
+                out = Some(Called::Array(ArrRef {
+                    base,
+                    elem: *elem,
+                    dims: vec![DimV::At(length)],
+                    steps: None,
+                }));
+                varlen = Some(length);
             }
             Some(Ty::A(elem, dims)) => {
                 let fixed: Vec<u64> = dims
@@ -3315,6 +3345,9 @@ impl<'p> Cg<'p> {
             if !s.is_agg() {
                 out = Some(Called::Scalar(s));
             }
+        }
+        if let Some(length) = varlen {
+            self.a.store(W64, length.mem(0), Rax);
         }
         Ok(out)
     }
@@ -3447,10 +3480,10 @@ impl<'p> Cg<'p> {
                     self.imm(Rax, f64::from(*x).to_bits() as i64);
                     Ok(Val::of(Sc::Float32))
                 }
-                Value::Bits { value, .. } => {
+                Value::Bits { value, width } => {
                     self.imm(Rax, *value as i64);
                     Ok(Val {
-                        sc: Sc::Bits(0),
+                        sc: Sc::Bits(*width),
                         lit: Some(*value),
                     })
                 }

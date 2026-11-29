@@ -606,4 +606,54 @@ procedure main(void) {
 "#;
         assert_eq!(super::native_too(src), "45 45 2\n97 98 2\n0\nhi\n");
     }
+
+    /// LN-452: a function whose text `return`s differ in length gives
+    /// the one it returns, with its length, natively too (the caller keeps
+    /// room for the longest), through a call that returns it; a
+    /// bit-pattern literal returned beside a byte takes the byte's width.
+    #[test]
+    fn returns_of_different_lengths_run_natively() {
+        let src = r#"constant A__TEXT := "abcd";
+constant B__TEXT := "abcdefghijk";
+constant C__TEXT := "xyz";
+constant TWO__COUNT_I := 2;
+
+function names__text(sized__flag) {
+    return B__TEXT if sized__flag;
+    return A__TEXT;
+}
+
+function either__text(k__count_i range 0 to 2) {
+    return C__TEXT if k__count_i == 0;
+    return names__text(k__count_i == 1);
+}
+
+function pick__byte(k__count_i range 0 to 9) {
+    return 0x00 if k__count_i == 0;
+    return to_byte(k__count_i);
+}
+
+procedure main(void) {
+    variable small__text[5] := "";
+    variable long__text[20] := names__text(true);
+    write_output("{long__text}|\n");
+    write_output(either__text(0).length);
+    write_output(either__text(1).length);
+    write_output(either__text(TWO__COUNT_I).length);
+    write_output(" ");
+    write_output(to_count(pick__byte(0)));
+    write_output(to_count(pick__byte(TWO__COUNT_I)));
+    write_output("\n");
+    small__text := either__text(0);
+    write_output("{small__text}|\n");
+    small__text := either__text(TWO__COUNT_I);
+    write_output("{small__text}|\n");
+    return;
+}
+"#;
+        assert_eq!(
+            super::native_too(src),
+            "abcdefghijk|\n3114 02\nxyz|\nabcd|\n"
+        );
+    }
 }

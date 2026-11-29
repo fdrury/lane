@@ -1265,9 +1265,22 @@ impl<'p> Typer<'p> {
             StmtKind::Return { value, cond } => {
                 if let Some(v) = value {
                     let t = self.expr(v);
-                    if self.frame.returned.is_none() {
-                        self.frame.returned = Some(t);
-                    }
+                    self.frame.returned = Some(match self.frame.returned.take() {
+                        None => t,
+                        // Arrays returned in sizes that differ: a size
+                        // known only when it runs (LN-452).
+                        Some(Type::Array(e, d)) => match t {
+                            Type::Array(te, td) if te == e && td.len() == d.len() => Type::Array(
+                                e,
+                                d.iter()
+                                    .zip(&td)
+                                    .map(|(a, b)| if a == b { *a } else { Dim::Dynamic })
+                                    .collect(),
+                            ),
+                            _ => Type::Array(e, d),
+                        },
+                        Some(first) => first,
+                    });
                 }
                 if let Some(c) = cond {
                     self.expr(c);

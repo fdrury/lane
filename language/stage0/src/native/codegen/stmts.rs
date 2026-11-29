@@ -708,6 +708,7 @@ impl<'p> Cg<'p> {
         e.frame = stack - outside;
         e.outside = outside;
         e.result = self.f.result.clone();
+        e.result_cap = self.f.result_cap;
         e.status = Status::Done;
         // No `return` compiled (each one is after a statement that always
         // stops): a single value's type is the function's static type.
@@ -1610,20 +1611,29 @@ impl<'p> Cg<'p> {
             let Ty::A(elem, dims) = &src_ty else {
                 unreachable!()
             };
-            let fixed: Option<Vec<u64>> = dims
-                .iter()
-                .map(|d| match d {
-                    Dim::Fixed(n) => Some(*n),
-                    Dim::Dynamic => None,
-                })
-                .collect();
+            // A call whose `return`s differ in length gives at most this
+            // many (LN-452).
+            let callee_cap = match self.op(e) {
+                Op::Call(f, _, false) => self.funcs[*f as usize].result_cap,
+                _ => None,
+            };
+            let fixed: Option<Vec<u64>> = match callee_cap {
+                Some(cap) => Some(vec![cap]),
+                None => dims
+                    .iter()
+                    .map(|d| match d {
+                        Dim::Fixed(n) => Some(*n),
+                        Dim::Dynamic => None,
+                    })
+                    .collect(),
+            };
             let Some(fixed) = fixed else {
                 return Err(unsupported(
                     self.sp(e),
                     "an array result needs a size known when compiling (return a local array)",
                 ));
             };
-            self.set_result(src_ty.clone(), span)?;
+            self.set_array_result(*elem, &fixed, callee_cap.is_some(), span)?;
             let dest = ArrRef {
                 base: ABase::Via(hidden),
                 elem: *elem,
@@ -1631,13 +1641,22 @@ impl<'p> Cg<'p> {
                 steps: None,
             };
             if let Op::Call(_, _, false) = self.op(e) {
-                // The callee writes straight into our own result.
+                // The callee writes straight into our own result (and a
+                // length it gives is in rax).
                 self.user_call(e, Some(dest.base))?;
+                if callee_cap.is_none() && fixed.len() == 1 {
+                    self.imm(Rax, fixed[0] as i64);
+                }
                 self.epilogue();
                 return Ok(());
             }
             let src = self.arr(e)?;
             self.copy_array(&src, &dest, span, StoreMode::Declare)?;
+            if fixed.len() == 1 {
+                // The length, for a caller of a function whose `return`s
+                // differ in length (LN-452).
+                self.imm(Rax, fixed[0] as i64);
+            }
             self.epilogue();
             return Ok(());
         }
@@ -1684,6 +1703,33 @@ impl<'p> Cg<'p> {
         }
         self.ensures_scope(Some(v.sc))?;
         self.epilogue();
+        Ok(())
+    }
+
+    /// An array result of `dims` (a call's with a length known only when
+    /// running, for `varlen`): one-dimensional `return`s of different
+    /// lengths make a result of the longest's room and a length given in
+    /// rax (LN-452); any other difference is refused.
+    fn set_array_result(&mut self, elem: Sc, dims: &[u64], varlen: bool, span: Span) -> CR<()> {
+        let fixed = Ty::A(elem, dims.iter().map(|&d| Dim::Fixed(d)).collect());
+        let one = Ty::A(elem, vec![Dim::Dynamic]);
+        let n = match dims {
+            [n] => *n,
+            _ => return self.set_result(fixed, span),
+        };
+        let merged = match (&self.f.result, self.f.result_cap) {
+            (None, _) if !varlen => return self.set_result(fixed, span),
+            (None, _) => n,
+            (Some(t), Some(cap)) if *t == one => cap.max(n),
+            (Some(Ty::A(e, d)), None) if *e == elem && d.len() == 1 => match d[0] {
+                Dim::Fixed(m) if m == n && !varlen => return Ok(()),
+                Dim::Fixed(m) => m.max(n),
+                Dim::Dynamic => return self.set_result(fixed, span),
+            },
+            _ => return self.set_result(fixed, span),
+        };
+        self.f.result = Some(one);
+        self.f.result_cap = Some(merged);
         Ok(())
     }
 
