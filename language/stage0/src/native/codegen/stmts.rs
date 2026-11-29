@@ -1601,12 +1601,6 @@ impl<'p> Cg<'p> {
                 .f
                 .hidden
                 .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-            if self.f.has_ensures {
-                return Err(unsupported(
-                    span,
-                    "`ensures` on a function with an array result is not supported natively yet",
-                ));
-            }
             let src_ty = self.array_ty(e)?;
             let Ty::A(elem, dims) = &src_ty else {
                 unreachable!()
@@ -1647,15 +1641,26 @@ impl<'p> Cg<'p> {
                 if callee_cap.is_none() && fixed.len() == 1 {
                     self.imm(Rax, fixed[0] as i64);
                 }
-                self.epilogue();
-                return Ok(());
+            } else {
+                let src = self.arr(e)?;
+                self.copy_array(&src, &dest, span, StoreMode::Declare)?;
+                if fixed.len() == 1 {
+                    // The length, for a caller of a function whose
+                    // `return`s differ in length (LN-452).
+                    self.imm(Rax, fixed[0] as i64);
+                }
             }
-            let src = self.arr(e)?;
-            self.copy_array(&src, &dest, span, StoreMode::Declare)?;
-            if fixed.len() == 1 {
-                // The length, for a caller of a function whose `return`s
-                // differ in length (LN-452).
-                self.imm(Rax, fixed[0] as i64);
+            if self.f.has_ensures {
+                // The result, under its name, for the `ensures` next; the
+                // `return` after them gives its length back in rax.
+                let mut dest = dest;
+                if fixed.len() == 1 {
+                    let slot = self.result_slot();
+                    self.a.store(W64, slot.mem(0), Rax);
+                    dest.dims = vec![DimV::At(slot)];
+                }
+                self.name_result(Var::Array(dest));
+                return Ok(());
             }
             self.epilogue();
             return Ok(());
@@ -1683,15 +1688,16 @@ impl<'p> Cg<'p> {
                 .f
                 .hidden
                 .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-            if self.f.has_ensures {
-                return Err(unsupported(
-                    span,
-                    "`ensures` on a function with a record or nullable result is not supported \
-                     natively yet",
-                ));
-            }
             self.set_result(Ty::S(want), span)?;
             self.store_value(ABase::Via(hidden), want, e, true, span)?;
+            if self.f.has_ensures {
+                // The result, under its name, for the `ensures` next.
+                self.name_result(Var::Obj(ObjRef {
+                    base: ABase::Via(hidden),
+                    sc: want,
+                }));
+                return Ok(());
+            }
             self.epilogue();
             return Ok(());
         }
@@ -1749,6 +1755,34 @@ impl<'p> Cg<'p> {
                     t.describe()
                 ),
             )),
+        }
+    }
+
+    /// The slot that keeps the result (or an array result's length) while
+    /// the `ensures` are checked; the `return` after them loads it.
+    fn result_slot(&mut self) -> Loc {
+        match self.f.result_slot {
+            Some(s) => s,
+            None => {
+                let s = self.temp();
+                self.f.result_slot = Some(s);
+                s
+            }
+        }
+    }
+
+    /// An array, record, nullable or collection result, written to the
+    /// caller's storage, under the name `ensures` gives it.
+    pub(super) fn name_result(&mut self, var: Var) {
+        if let Some(local) = self.f.result_local {
+            self.declare(
+                Slot::Local(local),
+                VarInfo {
+                    var,
+                    global: false,
+                    konst: None,
+                },
+            );
         }
     }
 

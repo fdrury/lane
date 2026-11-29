@@ -963,6 +963,65 @@ procedure main(void) {
     );
 }
 
+/// `ensures` on a function whose result is an array (text of different
+/// lengths too), a record or a collection (LN-382): the result is named
+/// in the caller's storage while they are checked, and a failed one is
+/// L1014 with the call's line, as on the VM.
+#[test]
+fn ensures_on_arrays_records_and_collections_match_the_vm() {
+    let recipes = vec![Recipe {
+        file: "spot.recipe".into(),
+        source: "record Spot {\n    x__count_i range 0 to 9;\n}\n".into(),
+    }];
+    let src = r#"constant A__TEXT := "ab";
+constant B__TEXT := "abcd";
+constant TWO__COUNT_I := 2;
+constant NINE__COUNT_I := 9;
+
+function word__text(long__flag)
+-- ensures word__text.length >= TWO__COUNT_I;
+{
+    return B__TEXT if long__flag;
+    return A__TEXT;
+}
+
+function spot__spot(x__count_i range 0 to 9)
+-- ensures spot__spot.x__count_i < NINE__COUNT_I;
+{
+    return Spot {
+        x__count_i := x__count_i,
+    };
+}
+
+function kept__count_i_queue(n__count_i range 0 to 3) range 0 to 9
+-- ensures kept__count_i_queue.size() == n__count_i;
+{
+    variable q__count_i_queue[4] range 0 to 9 := {};
+    start context_add if q__count_i_queue.size() < n__count_i {
+        q__count_i_queue := q__count_i_queue.add(1);
+        restart context_add;
+    } end context_add
+    return q__count_i_queue;
+}
+
+procedure main(void) {
+    constant S__SPOT := spot__spot(TWO__COUNT_I);
+    constant Q__COUNT_I_QUEUE[4] := kept__count_i_queue(TWO__COUNT_I);
+    write_output(word__text(true).length);
+    write_output(word__text(false).length);
+    write_output(S__SPOT.x__count_i);
+    write_output(Q__COUNT_I_QUEUE.size());
+    write_output("\n");
+    write_output(spot__spot(NINE__COUNT_I).x__count_i);
+    return;
+}
+"#;
+    let o = same_with("ensures_results", src, &recipes, "main", &[]);
+    assert_eq!(o.stdout, "4222\n");
+    assert_eq!(error_at(&o), ("L1014".to_string(), 14), "{}", o.stderr);
+    assert!(o.stderr.contains("called from line 40"), "{}", o.stderr);
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
     let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";

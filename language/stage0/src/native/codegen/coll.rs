@@ -743,12 +743,6 @@ impl<'p> Cg<'p> {
             .f
             .hidden
             .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-        if self.f.has_ensures {
-            return Err(unsupported(
-                span,
-                "`ensures` on a function with a collection result is not supported natively yet",
-            ));
-        }
         let Shape::Coll(ct) = self.shape(e)? else {
             unreachable!("a collection")
         };
@@ -759,8 +753,7 @@ impl<'p> Cg<'p> {
                 // The callee writes straight into our own result.
                 self.set_result(Ty::C(ct, Some(cap)), span)?;
                 self.user_call(e, Some(ABase::Via(hidden)))?;
-                self.epilogue();
-                return Ok(());
+                return self.coll_returned(hidden, ct, cap);
             }
         }
         let src = self.coll(e)?;
@@ -773,6 +766,20 @@ impl<'p> Cg<'p> {
         })?;
         self.set_result(Ty::C(ct, Some(cap)), span)?;
         self.coll_copy(&src, ABase::Via(hidden), &ct, cap);
+        self.coll_returned(hidden, ct, cap)
+    }
+
+    /// After a collection result is written: under its name for the
+    /// `ensures` next, or returned.
+    fn coll_returned(&mut self, hidden: Loc, ty: CollTy, cap: u64) -> CR<()> {
+        if self.f.has_ensures {
+            self.name_result(Var::Coll(CollRef {
+                base: ABase::Via(hidden),
+                ty,
+                cap: Some(cap),
+            }));
+            return Ok(());
+        }
         self.epilogue();
         Ok(())
     }
