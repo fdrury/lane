@@ -1074,14 +1074,16 @@ Every number's name ends with a letter that says which one it uses
      `cvttsd2si`), with the control word every process starts with
      (nearest even, no flush to zero); no x87 instruction and no FMA is
      ever emitted, so the bits match the VM's, which uses Rust's `f64` on
-     the same instructions. A binary32 float (LN-620) is held as the
-     binary64 value equal to it (every binary32 value is one), so it is
-     stored, shown, compared and rounded to a whole number as binary64
-     is; each operation narrows its operands to single precision
+     the same instructions. A binary32 float (LN-620) is held in a
+     register as the binary64 value equal to it (every binary32 value is
+     one), so it is shown, compared and rounded to a whole number as
+     binary64 is; each operation narrows its operands to single precision
      (`cvtsd2ss`, exact), computes with the single-precision instruction
      (`addss`, `subss`, `mulss`, `divss`, `sqrtss`, `cvtsi2ss`), and
-     widens the result (`cvtss2sd`, exact), the VM's `f32` bits. A
-     binary32 array element takes 8 bytes, not 4 (LN-988). The tests run
+     widens the result (`cvtss2sd`, exact), the VM's `f32` bits. In
+     memory, an array element, a record field or a collection's item, it
+     takes 4 bytes, its binary32 bits, as a C `float` does: narrowed when
+     stored and widened when loaded, both exact (LN-988). The tests run
      every float program on both and compare the exact decimals
      (`native/agree.rs`, `native/differential.rs` on Windows and Linux),
      and the random programs compute at both widths.
@@ -4806,8 +4808,7 @@ design"):
 
 9. **Floating point:** decided (R59, R116) and built in stage 0 for
    binary64 and binary32 (5.1, LN-620). Still open: a dimensionless
-   binary32 float (LN-987), binary32's 4-byte storage natively
-   (LN-988), ranges and proofs (LN-623), the bakery opt-in (LN-625),
+   binary32 float (LN-987), ranges and proofs (LN-623), the bakery opt-in (LN-625),
    the float library (LN-627), error analysis, and the conversion
    built-ins `nearest_fraction(x, tolerance)` /
    `simplify_fraction(f, tolerance)`. (LN-025)

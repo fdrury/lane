@@ -101,11 +101,14 @@ pub(crate) enum Sc {
     /// general registers like a whole number and computed in `xmm0` and
     /// `xmm1` with SSE2 scalar instructions.
     Float,
-    /// A binary32 float (LN-620): held as the binary64 value equal to it
-    /// (every binary32 value is one), so it is stored, shown, compared and
+    /// A binary32 float (LN-620): in a register, the binary64 value equal
+    /// to it (every binary32 value is one), so it is shown, compared and
     /// rounded to a whole number as `Float` is; computed with the SSE
     /// single-precision instructions, its operands narrowed exactly
-    /// (`cvtsd2ss`) and its result widened exactly (`cvtss2sd`).
+    /// (`cvtsd2ss`) and its result widened exactly (`cvtss2sd`). In
+    /// memory (an element, a field, a collection's item) it takes 4 bytes,
+    /// its binary32 bits, as a C `float` does (LN-988): narrowed when
+    /// stored and widened when loaded, both exact.
     Float32,
     /// One byte.
     Char,
@@ -126,7 +129,8 @@ impl Sc {
     /// Bytes per array element.
     fn size(self) -> u32 {
         match self {
-            Sc::Int | Sc::Float | Sc::Float32 | Sc::Bits(0) => 8,
+            Sc::Int | Sc::Float | Sc::Bits(0) => 8,
+            Sc::Float32 => 4,
             Sc::Char | Sc::Bool => 1,
             Sc::Bits(w) => w as u32 / 8,
             Sc::Choice(_) => 4,
@@ -456,6 +460,10 @@ fn const_bytes(items: &[Value]) -> Vec<u8> {
         })
         .collect()
 }
+
+/// The SSE register that widens and narrows a binary32 float as it is
+/// loaded and stored (LN-988); the float templates use `xmm0` and `xmm1`.
+const SCRATCH_XMM: super::x86::Xmm = super::x86::Xmm(2);
 
 /// A record or nullable value in memory.
 #[derive(Clone, Copy, Debug)]
@@ -1492,7 +1500,8 @@ impl<'p> Cg<'p> {
         }
     }
 
-    /// Load an element of type `sc` from `mem` into `r`, zero-extended.
+    /// Load an element of type `sc` from `mem` into `r`, zero-extended; a
+    /// binary32 float is widened to the binary64 value it is held as.
     fn load_elem(&mut self, r: Reg, sc: Sc, mem: Mem) {
         match sc.size() {
             1 => self.a.load_u8(r, mem),
@@ -1500,15 +1509,50 @@ impl<'p> Cg<'p> {
             4 => self.a.load(W32, r, mem),
             _ => self.a.load(W64, r, mem),
         }
+        if sc == Sc::Float32 {
+            self.widen32(r);
+        }
     }
 
+    /// Store `r`, an element of type `sc`, to `mem`; a binary32 float is
+    /// stored as its 4 bytes (LN-988), and `r` keeps its value.
     fn store_elem(&mut self, sc: Sc, mem: Mem, r: Reg) {
+        if sc == Sc::Float32 {
+            self.narrow32(r);
+            self.a.store(W32, mem, r);
+            self.widen32(r);
+            return;
+        }
         match sc.size() {
             1 => self.a.store8(mem, r),
             2 => self.a.store16(mem, r),
             4 => self.a.store(W32, mem, r),
             _ => self.a.store(W64, mem, r),
         }
+    }
+
+    /// The binary64 value of the binary32 float whose bits are in the low
+    /// half of `r`, exactly (`cvtss2sd`).
+    fn widen32(&mut self, r: Reg) {
+        self.a.movq_to_xmm(SCRATCH_XMM, r);
+        self.a.cvtss2sd(SCRATCH_XMM, SCRATCH_XMM);
+        self.a.movq_from_xmm(r, SCRATCH_XMM);
+    }
+
+    /// The binary32 bits, in the low half of `r`, of the binary32 float
+    /// `r` holds as a binary64 value, exactly (`cvtsd2ss`).
+    fn narrow32(&mut self, r: Reg) {
+        self.a.movq_to_xmm(SCRATCH_XMM, r);
+        self.a.cvtsd2ss(SCRATCH_XMM, SCRATCH_XMM);
+        self.a.movq_from_xmm(r, SCRATCH_XMM);
+    }
+
+    /// Fill with `rep stos`: rax, a value of type `sc`, in its stored form.
+    fn fill_stos(&mut self, sc: Sc) {
+        if sc == Sc::Float32 {
+            self.narrow32(Rax);
+        }
+        self.a.rep_stos(sc.size());
     }
 
     /// Keep only the low `width` bits of rax.
@@ -2537,6 +2581,11 @@ impl<'p> Cg<'p> {
                 }
             }
         }
+        if matches!(l.elem, Sc::Float | Sc::Float32) {
+            // The VM compares element by element, and a float is never
+            // compared with `==` (LN-1182).
+            return Err(type_error(types::float_order().at(span)));
+        }
         if l.steps.is_some() || r.steps.is_some() {
             // A block or a column (R84): element by element, in place.
             return self.equal_strided(l, r);
@@ -2901,7 +2950,7 @@ impl<'p> Cg<'p> {
                 let count: u64 = dims.iter().product();
                 self.addr_of(Rdi, r.base);
                 self.imm(Rcx, count as i64);
-                self.a.rep_stos(r.elem.size());
+                self.fill_stos(r.elem);
                 Ok(())
             }
             IInit::List { .. } => {

@@ -2006,7 +2006,7 @@ impl<'p> Cg<'p> {
                 let count: u64 = dims.iter().product();
                 self.addr_of(Rdi, r.base);
                 self.imm(Rcx, count as i64);
-                self.a.rep_stos(sc.size());
+                self.fill_stos(sc);
                 r
             }
             init @ IInit::List { .. } => {
@@ -2482,7 +2482,7 @@ impl<'p> Cg<'p> {
                 let count: u64 = dims.iter().product();
                 self.addr_of(Rdi, dst.base);
                 self.imm(Rcx, count as i64);
-                self.a.rep_stos(dst.elem.size());
+                self.fill_stos(dst.elem);
                 Ok(())
             }
             init => {

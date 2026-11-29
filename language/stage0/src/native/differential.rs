@@ -869,6 +869,100 @@ constant MINUS__SQUARE_VOLTS_F := -2.0f;
     }
 }
 
+/// binary32 floats in memory (LN-988): 4 bytes each, as a C `float`, in
+/// arrays (filled, listed, stored by index, walked, copied), record
+/// fields, nullable fields and queues, agreeing with the VM to the bit.
+/// Arrays of floats are never compared with `==` (LN-1182): the VM stops
+/// with L1010, so the build does.
+#[test]
+fn binary32_floats_in_memory_match_the_vm() {
+    let recipes = vec![
+        Recipe {
+            file: "units.recipe".into(),
+            source: "unit volts float 32;\n".into(),
+        },
+        Recipe {
+            file: "sample.recipe".into(),
+            source: "record Sample {\n    level__volts_f;\n    spare__volts_f_n;\n    tick__count_i range 0 to 9;\n}\n"
+                .into(),
+        },
+    ];
+    let src = r#"constant HALF__VOLTS_F := 0.5f;
+constant THIRD__VOLTS_F := 0.333_333_34f;
+constant TENTH__VOLTS_F := 0.1f;
+
+procedure main(void) {
+    variable xs__volts_f[4] := { all HALF__VOLTS_F };
+    variable ys__volts_f[3] := {
+        HALF__VOLTS_F,
+        THIRD__VOLTS_F,
+        TENTH__VOLTS_F,
+    };
+    variable zs__volts_f[3] := { all TENTH__VOLTS_F };
+    variable total__volts_f := 0.0f;
+    variable r__sample := Sample {
+        level__volts_f := THIRD__VOLTS_F,
+        spare__volts_f_n := null,
+        tick__count_i := 1,
+    };
+    variable q__volts_f_queue[4] := {};
+    xs__volts_f[first + 1] := THIRD__VOLTS_F + TENTH__VOLTS_F;
+    start context_each for x__volts_f in xs__volts_f {
+        total__volts_f := total__volts_f + x__volts_f;
+        restart context_each;
+    } end context_each
+    write_output("{total__volts_f:exact}\n");
+    zs__volts_f := ys__volts_f;
+    zs__volts_f := { all THIRD__VOLTS_F };
+    total__volts_f := zs__volts_f[last] + ys__volts_f[first + 1];
+    write_output("{total__volts_f:exact}\n");
+    r__sample.spare__volts_f_n := r__sample.level__volts_f + THIRD__VOLTS_F;
+    start context_spare on r__sample.spare__volts_f_n {
+        null {
+            leave context_spare;
+        }
+        not null {
+            total__volts_f := r__sample.spare__volts_f_n;
+            write_output("{total__volts_f:exact} {r__sample.tick__count_i}\n");
+            leave context_spare;
+        }
+    } end context_spare
+    q__volts_f_queue := q__volts_f_queue.add(TENTH__VOLTS_F);
+    q__volts_f_queue := q__volts_f_queue.add(THIRD__VOLTS_F);
+    start context_items for v__volts_f in q__volts_f_queue {
+        total__volts_f := v__volts_f;
+        write_output("{total__volts_f:exact}\n");
+        restart context_items;
+    } end context_items
+    return;
+}
+"#;
+    recipes_ok(
+        "floats32_memory",
+        src,
+        &recipes,
+        "1.93333339691162109375\n0.666666686534881591796875\n0.666666686534881591796875 1\n0.100000001490116119384765625\n0.3333333432674407958984375\n",
+    );
+    let compared = r#"constant HALF__VOLTS_F := 0.5f;
+
+procedure main(void) {
+    variable xs__volts_f[2] := { all HALF__VOLTS_F };
+    variable ys__volts_f[2] := { all HALF__VOLTS_F };
+    start context_same if xs__volts_f == ys__volts_f {
+        write_output("same\n");
+        leave context_same;
+    } end context_same
+    return;
+}
+"#;
+    let e = build_with(compared, &recipes, "main").unwrap_err();
+    assert!(e.starts_with("error[L1010]"), "{e}");
+    assert_eq!(
+        error_at(&on_vm_with(compared, &recipes, "main", Path::new("."))),
+        ("L1010".to_string(), 6)
+    );
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
     let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";

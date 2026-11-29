@@ -343,7 +343,7 @@ storage class, never folded, proved over its whole declared range, with
 A2L generated from recipes.
 
 #### LN-025: Floating-point rules
-- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1); binary32 fixed by LN-620 (7f12041), exponents by LN-621 (939d0e7), inexact literals listed by LN-624 (dc3807e). Open parts: LN-622 to LN-623, LN-625 to LN-627, LN-987, LN-988
+- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1); binary32 fixed by LN-620 (7f12041), exponents by LN-621 (939d0e7), inexact literals listed by LN-624 (dc3807e), 4-byte binary32 storage natively by LN-988 (LN988-COMMIT). Open parts: LN-622 to LN-623, LN-625 to LN-627, LN-987
 - Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
 - Rules: R59, R60
 
@@ -3589,7 +3589,7 @@ probabilities are out of its scope. Gates run backwards would want an
 inverse form (Q#'s `Adjoint`).
 
 #### LN-620: binary32 has no spelling
-- Status: fixed (7f12041), decided 2026-11-28, option (a): `unit volts float 32;` makes every float in volts binary32 and names stay `_f`; each operation rounds once at binary32 (Rust's `f32` on the VM, SSE single-precision instructions natively); a literal and `to_float(n)` round once, straight to the width they meet or are stored at; the widths never meet in one operation (L0899); stored as binary64 a binary32 value widens exactly, but not straight from arithmetic (L0899); stored as binary32 a binary64 value names `.round_nearest_even()` (L0898); a conversion changes width first and applies the factor at the new width; overflow at binary32's limits is L1009 and `square_root` works at 32 bits. Open: no dimensionless binary32 float (LN-987), binary32 held in 8 bytes natively (LN-988)
+- Status: fixed (7f12041), decided 2026-11-28, option (a): `unit volts float 32;` makes every float in volts binary32 and names stay `_f`; each operation rounds once at binary32 (Rust's `f32` on the VM, SSE single-precision instructions natively); a literal and `to_float(n)` round once, straight to the width they meet or are stored at; the widths never meet in one operation (L0899); stored as binary64 a binary32 value widens exactly, but not straight from arithmetic (L0899); stored as binary32 a binary64 value names `.round_nearest_even()` (L0898); a conversion changes width first and applies the factor at the new width; overflow at binary32's limits is L1009 and `square_root` works at 32 bits. Open: no dimensionless binary32 float (LN-987); binary32 takes 4 bytes in memory natively since LN-988 (LN988-COMMIT)
 - Source: float profile build (track B), 2026-11-27; related LN-025
 - Rules: R59, R70
 
@@ -5468,7 +5468,7 @@ name, not by position. Fix: print the IR in the order native code
 compiles it, or record that order in the listing.
 
 #### LN-988: A binary32 float takes 8 bytes natively
-- Status: open
+- Status: fixed (LN988-COMMIT): in memory (an element, a field, a nullable value, a collection's item) a binary32 float is its 4 bytes, narrowed when stored and widened when loaded (`cvtsd2ss`, `cvtss2sd`, both exact), so an array is laid out as a C `float[]`; in a register it is still the binary64 value equal to it
 - Source: building LN-620, 2026-11-28
 - Rules: R59, R86; related LN-620, LN-106
 
@@ -5511,6 +5511,20 @@ refuse text where bytes are held in `lane check`, except a literal
 ---
 
 ## Standard library
+
+
+#### LN-1182: Arrays of floats compared with `==` pass `lane check`
+- Status: open; natively narrowed (LN988-COMMIT): the build stops with the VM's L1010
+- Source: building LN-988, 2026-11-29
+- Rules: R17, R20, R100; L0834; related LN-025
+
+`xs__volts_f == ys__volts_f` on two float arrays passes `lane check`,
+though a float is compared only with `compare` (R20): the VM stops with
+L1010 at the first element, and native code compared the bytes and went
+on. A build now stops with the VM's L1010, as for any type error
+certain from types. Remains: `lane check` should refuse it (L0834), and
+records with a float field compared with `==` still compare their bytes
+natively, where the VM stops at the first float field both hold.
 
 #### LN-125: No standard-library modules yet
 - Status: open
