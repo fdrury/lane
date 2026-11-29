@@ -1022,6 +1022,30 @@ procedure main(void) {
     assert!(o.stderr.contains("called from line 40"), "{}", o.stderr);
 }
 
+/// `read_file` into a view laid out as one row (LN-382): padded when the
+/// file is shorter, L1011 when it is longer, as into an array.
+#[test]
+fn read_file_into_a_view_matches_the_vm() {
+    let src = "constant TWO__COUNT_I := 2;
+constant FIVE__COUNT_I := 5;
+
+procedure main(void) {
+    variable buf__text[10] := \"xxxxxxxxxx\";
+    variable n__count_i range 0 to 8 := FIVE__COUNT_I;
+    buf__text[first + TWO__COUNT_I for n__count_i] := read_file(\"short.txt\");
+    write_output(\"{buf__text}|\\n\");
+    buf__text[first for TWO__COUNT_I] := read_file(\"short.txt\");
+    write_output(\"{buf__text}|\\n\");
+    buf__text[first for n__count_i] := read_file(\"long.txt\");
+    return;
+}
+";
+    let files: &[(&str, &[u8])] = &[("short.txt", b"hi"), ("long.txt", b"too long")];
+    let o = same("read_view", src, "main", files);
+    assert_eq!(o.stdout, "xxhi   xxx|\nhihi   xxx|\n");
+    assert_eq!(error_at(&o), ("L1011".to_string(), 11), "{}", o.stderr);
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
     let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";

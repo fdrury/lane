@@ -1790,7 +1790,7 @@ impl<'p> Cg<'p> {
     }
 
     /// `x := read_file(path);` or `variable x[n] := read_file(path);`.
-    fn read_file_into(
+    pub(super) fn read_file_into(
         &mut self,
         dst: &ArrRef,
         path: X,

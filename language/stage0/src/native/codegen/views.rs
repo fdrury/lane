@@ -494,10 +494,11 @@ impl<'p> Cg<'p> {
             return self.assign_list(at, value);
         }
         if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(value) {
-            return Err(unsupported(
-                self.sp(value),
-                "`read_file` into a view is not supported natively yet",
-            ));
+            // Into a view laid out as one row, as into an array (LN-382).
+            let path = self.argv(value)[0];
+            let dst = self.view_place(at)?;
+            self.needs_rows(&dst, span, "`read_file` into a view")?;
+            return self.read_file_into(&dst, path, self.sp(value), span, StoreMode::Assign);
         }
         if !self.is_array(value)? && !self.is_single(value)? {
             return Err(unsupported(self.sp(value), "an array is needed here"));
