@@ -3902,7 +3902,7 @@ not say so.
 Card: section 3 should say a byte is written in hex as a constant's value (`constant DASH__BYTE := 0x2D;`) or a constant array's item, never in decimal.
 
 #### LN-960: What a float hole with no format shows
-- Status: decided 2026-11-28, option (c): a float in a hole must name a format, as `_q` does (L0860); stage 0 still builds (a); to build
+- Status: fixed (9369d09), option (c), decided 2026-11-28: a float in a hole, or written whole by `write_output`, names a format, or it is L0860, as an `_r` number is; the help and `lane explain L0860` show `format two_places` (`places: 2`, `rounding: nearest_even`), and a format with no `places` shows every digit. A fixed-point value (`_q`) keeps its plain form, its exact decimal at its delta, which has only the places the delta needs (it takes no format yet, LN-931)
 - Source: named formats build (LN-660), 2026-11-28; LN-903; supersedes LN-626
 - Rules: R25, R59; related LN-253, LN-484
 
