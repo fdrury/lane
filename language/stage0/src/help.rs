@@ -291,7 +291,8 @@ RANGES OF WHOLE NUMBERS
 
   A float (`_f`) is an IEEE 754 binary64 number, never NaN or infinite:
   a divisor of zero stops the program (L1002), and so does a result too
-  large (L1009). Its literals show their fraction and end in `f` (`0.5f`).
+  large (L1009). Its literals show their fraction and end in `f` (`0.5f`);
+  an exponent always shows its sign (`6.022e+23f`, `1.0e-300f`).
   It meets a whole number only through `to_float(n)` and a rounding
   method (`x__metres_f.round_nearest_even()`). `square_root(x)` is
   correctly rounded, in the root of x's unit (`square_metres` gives

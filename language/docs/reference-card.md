@@ -110,7 +110,8 @@ function parsed__parsed_leg(line__log_line);
   (`"a"`), `true`, `false`, and `null`. Other numbers appear only as a constant's value, a
   range, a size, or a delta: name them (L0851). A literal takes the unit (and a `_q`
   value's delta) of where it goes: `(F + F) - 1.0f` with `F` in `count`. `2.5` is a `_q`
-  literal, `0.5f` a float. Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four
+  literal, `0.5f` a float; a float's exponent always shows its sign, `6.022e+23f`,
+  `1.0e-300f` (`1.0e300f` is L0106). Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four
   or fewer never (`1000`). A byte's literal is hex, never decimal: `constant DASH__BYTE :=
   0x2D;`, or a constant array's items.
 - A pure number is named in `count`: `constant HALF__COUNT_F := 0.5f;`. `count` scales any

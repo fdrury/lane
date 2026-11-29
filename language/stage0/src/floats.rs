@@ -34,14 +34,22 @@ use std::fmt::Write as _;
 use crate::ast::{BinOp, Rounding};
 use crate::semantics::Fault;
 
-/// A float literal's digits (`_` and the `f` already removed): the
-/// binary64 value nearest it, ties to even. `None` for a literal too large
-/// for binary64, or one that isn't zero but is nearer zero than any float
-/// (it would vanish).
+/// A float literal's digits (`_` and the `f` already removed), with an
+/// exponent if it has one (`6.022e+23`, LN-621): the binary64 value
+/// nearest it, ties to even, from its exact decimal value (one rounding,
+/// whatever the number of digits). `None` for a literal too large for
+/// binary64, or one that isn't zero but is nearer zero than any float (it
+/// would vanish).
 pub fn literal(digits: &str) -> Option<f64> {
     let v: f64 = digits.replace('_', "").parse().ok()?;
-    let nonzero = digits.bytes().any(|b| (b'1'..=b'9').contains(&b));
-    (v.is_finite() && (v != 0.0 || !nonzero)).then_some(v)
+    (v.is_finite() && (v != 0.0 || !nonzero_digits(digits))).then_some(v)
+}
+
+/// Does a literal's decimal part (before any exponent) have a digit
+/// other than 0?
+fn nonzero_digits(digits: &str) -> bool {
+    let mantissa = digits.split('e').next().unwrap_or(digits);
+    mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
 }
 
 /// Does a name hold floats (its unit ends in `_f`, or `_nf` if nullable,

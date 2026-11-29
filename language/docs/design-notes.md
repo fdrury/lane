@@ -160,7 +160,7 @@ meaning.
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; binary64 implemented in stage 0 on every engine and natively (5.1); binary32 has no spelling yet (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
-| R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided; implemented (L0106); no exponent yet (LN-621) |
+| R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided; implemented (L0106), with an exponent whose sign is always written, `6.022e+23f` (LN-621) |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
@@ -903,12 +903,20 @@ Every number's name ends with a letter that says which one it uses
    implemented in stage 0 on the VM and natively:
    - **Format.** IEEE 754 binary64. binary32 is decided too, but R70
      gives it no spelling yet (LN-620), so stage 0 has binary64 only.
-   - **Literals** (R60): a decimal number and `f`, `0.5f`, `1_000.25f`,
-     grouped as R105 says, naming the binary64 value nearest it (ties to
-     even). One too large, or so near zero that it would be 0, is L0106.
-     There is no exponent (LN-621), and a literal that isn't exact in
-     binary (`0.1f`) is accepted (LN-624). Only `0.0f` and `1.0f` are
-     written in expressions (R108).
+   - **Literals** (R60): a decimal number and `f`, `0.5f`, `10_000.25f`,
+     grouped as R105 says, naming the binary64 value nearest its exact
+     decimal value (ties to even, one rounding however many digits are
+     written). One too large, or so near zero that it would be 0, is
+     L0106. An exponent may follow the fraction (LN-621), its sign always
+     written: `6.022e+23f`, `1.0e-300f`; `1.0e300f` is L0106, whose help
+     shows both signs, so a dropped `-` can't turn a tiny number into a
+     huge one, and only a float takes one (`1.0e+3`, a fixed-point value,
+     is L0106). C, Rust and Fortran write `6.022e23` with the sign
+     optional, and Ada `6.022E+23` with it optional too (Ada's exponent
+     is also allowed on whole literals, `1E6`); Lane keeps the exponent
+     on floats, which are approximate anyway, and makes the sign
+     mandatory. A literal that isn't exact in binary (`0.1f`) is accepted
+     (LN-624). Only `0.0f` and `1.0f` are written in expressions (R108).
    - **Arithmetic.** `+ - * /` and negation on two floats, each rounded
      once to nearest even: no fused multiply-add, no flush to zero (a
      tiny result becomes subnormal, then 0). `/` needs no rounding
@@ -4662,7 +4670,7 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), exponents in literals (LN-621), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
+9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
 11. **A division that converts rounds twice:** a division says how it
     rounds (R104), and a conversion after it says how the conversion

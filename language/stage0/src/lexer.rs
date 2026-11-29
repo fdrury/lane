@@ -502,7 +502,12 @@ pub fn grouped(digits: &str, by: usize) -> String {
 }
 
 /// A whole-number literal's digits as R105 writes them (`4_294_967_295`).
+/// A float's exponent (LN-621, `6.022e+23`) is kept as it is, after its
+/// grouped digits.
 pub fn show_int(digits: &str) -> String {
+    if let Some(at) = digits.find('e') {
+        return format!("{}{}", show_int(&digits[..at]), &digits[at..]);
+    }
     match digits.split_once('.') {
         Some((whole, fraction)) => {
             let rev: String = fraction.chars().rev().collect();
@@ -760,6 +765,44 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 }
                 digits(&mut c);
             }
+            let mantissa_end = c.pos;
+            // An exponent (LN-621): `e`, its sign, always written, and
+            // digits, `6.022e+23f`, `1.0e-300f`. A missing sign is an
+            // error, so a lost `-` (`1.0e300f` for `1.0e-300f`) shows.
+            let byte_at = |k: usize| source.as_bytes().get(k).copied();
+            let signed = matches!(c.peek2(), Some(b'+' | b'-'))
+                && byte_at(c.pos + 2).is_some_and(|b| b.is_ascii_digit());
+            let unsigned = c.peek2().is_some_and(|b| b.is_ascii_digit());
+            let mut exponent: Option<String> = None;
+            if c.peek() == Some(b'e') && (signed || unsigned) {
+                c.bump();
+                let sign = if signed {
+                    c.bump().map(char::from)
+                } else {
+                    None
+                };
+                let from = c.pos;
+                digits(&mut c);
+                let written_exp = source[from..c.pos].to_string();
+                if sign.is_none() {
+                    let t = make(&c, Tok::Int("0".into()));
+                    let tail = if c.peek() == Some(b'f') { "f" } else { "" };
+                    let mantissa = &source[start..mantissa_end];
+                    diags.push(
+                        Diagnostic::error(
+                            "L0106",
+                            t.span,
+                            format!(
+                                "an exponent always shows its sign: `{mantissa}e+{written_exp}{tail}` (LN-621)"
+                            ),
+                        )
+                        .with_help(format!(
+                            "write `{mantissa}e+{written_exp}{tail}` for a large number, or `{mantissa}e-{written_exp}{tail}` for a small one; a sign that is always written shows when a `-` is lost"
+                        )),
+                    );
+                }
+                exponent = Some(format!("e{}{written_exp}", sign.unwrap_or('+')));
+            }
             // A float literal (R59, R60): a decimal number and `f`, with
             // its fractional part always shown (`1.0f`, never `1f`).
             let float_end = c.pos + 1;
@@ -768,17 +811,30 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     .as_bytes()
                     .get(float_end)
                     .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-            if is_float && !is_decimal {
-                c.bump();
+            if let (Some(e), false) = (&exponent, is_float) {
                 let t = make(&c, Tok::Int("0".into()));
-                let whole = source[start..c.pos - 1].to_string();
+                let mantissa = &source[start..mantissa_end];
                 diags.push(
                     Diagnostic::error(
                         "L0106",
                         t.span,
-                        format!("a float literal shows its fractional part: `{whole}.0f` (R60)"),
+                        format!("only a float literal has an exponent: `{mantissa}{e}f` (LN-621)"),
                     )
-                    .with_help("a float is written with digits on both sides of the point and `f`: `1.0f`, `0.5f`"),
+                    .with_help("an exponent is written on a float, after its fraction and before its `f`: `6.022e+23f`; a whole number or a fixed-point value writes every digit"),
+                );
+            }
+            if is_float && !is_decimal {
+                c.bump();
+                let t = make(&c, Tok::Int("0".into()));
+                let whole = &source[start..mantissa_end];
+                let e = exponent.as_deref().unwrap_or("");
+                diags.push(
+                    Diagnostic::error(
+                        "L0106",
+                        t.span,
+                        format!("a float literal shows its fractional part: `{whole}.0{e}f` (R60)"),
+                    )
+                    .with_help("a float is written with digits on both sides of the point and `f`: `1.0f`, `0.5f`, `6.0e+23f`"),
                 );
             }
             let suffix_f = is_float && is_decimal;
@@ -820,7 +876,18 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 };
                 diags.push(grouping(t.span, written, &wanted, rule));
             }
-            let text = written.replace('_', "");
+            let mut text = written.replace('_', "");
+            if let Some(at) = text.find('e') {
+                // Reported above: only a float has an exponent, and it has
+                // a sign.
+                if suffix_f {
+                    if !matches!(text.as_bytes().get(at + 1), Some(b'+' | b'-')) {
+                        text.insert(at + 1, '+');
+                    }
+                } else {
+                    text.truncate(at);
+                }
+            }
             let tok = if suffix_f {
                 Tok::Float(text)
             } else if is_decimal {

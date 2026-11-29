@@ -179,12 +179,19 @@ three_digits = digit digit digit .
 decimal_number = whole_number "." fraction .
 
 (* A float (R59, R60): a decimal number and `f`, so its fractional part is
-   always shown: `0.5f`, `1.0f`, never `1f` or `1.f` (L0106). There is no
-   exponent (LN-621). Checked: it names the binary64 value nearest it,
-   ties to even, and must have one, neither too large nor so near zero
-   that it would be 0 (L0106); outside a constant's value, a range, and a
-   size, only `0.0f` and `1.0f` may be written (R108, L0851). *)
-float_number = decimal_number "f" .
+   always shown: `0.5f`, `1.0f`, never `1f` or `1.f` (L0106). An exponent
+   may follow the fraction, its sign always written (LN-621): `6.022e+23f`,
+   `1.0e-300f`; `1.0e300f` is L0106, and so is an exponent on anything but
+   a float. The decimal part groups as any decimal number does (R105).
+   Checked: it names the binary64 value nearest its exact value, ties to
+   even (one rounding), and must have one, neither too large nor so near
+   zero that it would be 0 (L0106); outside a constant's value, a range,
+   and a size, only `0.0f` and `1.0f` may be written (R108, L0851). *)
+float_number = decimal_number [ exponent ] "f" .
+
+(* A float's exponent: `e`, a sign, and its digits (four or fewer, so no
+   `_`). *)
+exponent = "e" ( "+" | "-" ) digit { digit } .
 
 (* A fraction's digits: up to four with no `_`, more in threes from the
    point, the last group shorter. *)

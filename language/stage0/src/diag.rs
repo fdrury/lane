@@ -262,7 +262,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       float's `f` (R59, R60), after a fractional part that is always shown: `0.5f`, \
       `1.0f`, never `1f` or `1.f`. A float literal names the binary64 value nearest it \
       (ties to even), so it must have one: not too large (about 1.8 * 10^308 at most), and \
-      not so near zero that it would become 0. Exponents are not supported (LN-621).",
+      not so near zero that it would become 0. A float may have an exponent after its       fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; `1.0e300f` is       this error, so a lost `-` shows, and only a float has one (`1.0e+3` is this error).       C, Rust and Fortran write `6.022e23` with the sign optional; Ada writes `6.022E+23`       and allows `E23` too.",
     ),
     (
         "L0107",

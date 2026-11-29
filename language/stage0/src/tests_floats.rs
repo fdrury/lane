@@ -339,6 +339,110 @@ fn float_literals_show_a_fraction_and_are_named() {
     assert_eq!(codes(&src), Vec::<&str>::new());
 }
 
+/// The messages of a program's diagnostics, with their help.
+fn messages(src: &str) -> Vec<String> {
+    crate::front_end_formats(src, &[], &exact_format())
+        .1
+        .iter()
+        .map(|d| {
+            format!(
+                "{}: {} | {}",
+                d.code,
+                d.message,
+                d.help.clone().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn float_literals_take_a_signed_exponent() {
+    // LN-621: the sign is always written.
+    for ok in [
+        "6.022e+23f",
+        "1.0e-300f",
+        "1.0e+0f",
+        "0.0e+5f",
+        "10_000.5e+3f",
+        "4.940_656_458_412_465_44e-324f",
+        "1.797_693_134_862_315_7e+308f",
+    ] {
+        assert_eq!(
+            codes(&format!("constant A__COUNT_F := {ok};\n")),
+            Vec::<&str>::new(),
+            "{ok}"
+        );
+    }
+    let m = messages("constant A__COUNT_F := 1.0e300f;\n");
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with("L0106: an exponent always shows its sign: `1.0e+300f`"),
+        "{m:?}"
+    );
+    assert!(m[0].contains("`1.0e-300f`"), "{m:?}");
+    // Only a float has one, and a float still shows its fraction.
+    let m = messages("constant A__COUNT_Q := 1.0e+3;\n");
+    assert!(
+        m.iter()
+            .any(|m| m.starts_with("L0106: only a float literal has an exponent: `1.0e+3f`")),
+        "{m:?}"
+    );
+    let m = messages("constant A__COUNT_F := 6e+23f;\n");
+    assert!(m[0].contains("`6.0e+23f`"), "{m:?}");
+    // The digits group as R105 says; the exponent's are few.
+    assert_eq!(
+        codes("constant A__COUNT_F := 10000.5e+3f;\n"),
+        vec!["L0107"]
+    );
+    assert_eq!(
+        codes("constant A__COUNT_F := 1.0e+1_000f;\n"),
+        vec!["L0107", "L0106"]
+    );
+    // Too large, or so small it would vanish.
+    assert_eq!(codes("constant A__COUNT_F := 1.0e+309f;\n"), vec!["L0106"]);
+    assert_eq!(codes("constant A__COUNT_F := 1.0e-400f;\n"), vec!["L0106"]);
+}
+
+#[test]
+fn exponent_literals_are_correctly_rounded() {
+    // Each is the binary64 nearest its exact decimal, ties to even, as the
+    // same digits written out in full.
+    let src = program(
+        &format!(
+            "constant AVOGADRO__COUNT_F := 6.022_140_76e+23f;
+constant TINY__COUNT_F := 4.940_656_458_412_465_44e-324f;
+constant LARGEST__COUNT_F := 1.797_693_134_862_315_7e+308f;
+constant TENTH__COUNT_F := 1.0e-1f;
+constant SPELLED__COUNT_F := {}f;
+constant HALFWAY__COUNT_F := 9.007_199_254_740_993e+15f;",
+            grouped("602214076000000000000000.0")
+        ),
+        "    variable x__count_f := AVOGADRO__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+    x__count_f := SPELLED__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+    x__count_f := TINY__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+    x__count_f := LARGEST__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+    x__count_f := TENTH__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+    x__count_f := HALFWAY__COUNT_F;
+    write_output(\"{x__count_f:exact}\\n\");
+",
+    );
+    let want = [
+        crate::floats::show(6.022_140_76e23),
+        crate::floats::show(6.022_140_76e23),
+        crate::floats::show(f64::from_bits(1)),
+        crate::floats::show(f64::MAX),
+        crate::floats::show(0.1),
+        // 2^53 + 1 is halfway between 2^53 and 2^53 + 2: to the even one.
+        "9007199254740992.0".to_string(),
+    ];
+    assert_eq!(run(&src).unwrap(), want.join("\n") + "\n", "{src}");
+}
+
 #[test]
 fn floats_take_units() {
     let recipes = vec![crate::Recipe {
