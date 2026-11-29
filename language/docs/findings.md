@@ -45,6 +45,8 @@ numbering, and shows the register ID beside each finding.
     "notes 13.10": `design-notes.md`;
   - "showcase pack 1" (`ring-buffer-crc`, `state-machine`, ...): the
     programs under `projects/examples/`, and its README.
+  - "stage 1 lexer": the stage 1 lexer in `language/stage1/` and the
+    self-hosting plan, [self-hosting.md](self-hosting.md).
 
 ## Summary
 
@@ -187,7 +189,7 @@ Proposed: UPPER for fixed values, everything else lower.
 
 #### LN-004: Case-insensitive names clash
 - Status: decided (owner, 2026-11-25): keep the error; no shadowing
-- Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples); procedure results (LN-252: `cat`'s `copied__exit_status_i` and its caller's variable)
+- Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples); procedure results (LN-252: `cat`'s `copied__exit_status_i` and its caller's variable); stage 1 lexer, 2026-11-29 (five renames in 1,100 lines: a result named like the function that gives it, `TOKEN__SCAN` from `token__scan`, and a procedure named like a member, `listed__tokens_status` and `LISTED__TOKENS_STATUS`)
 - Rules: R28, R73, R97; L0410, L0604, L0607
 
 A module constant `TOTAL__TEASPOONS_I` and a parameter
@@ -645,7 +647,7 @@ initializer.
 
 #### LN-054: Record literals are long
 - Status: open
-- Source: AoC 2015 finding 23; showcase pack 1
+- Source: AoC 2015 finding 23; showcase pack 1; stage 1 lexer, 2026-11-29 (a step function that changes one field of a four-field state record writes all four, nested records too: `made__scan`, `proof_mark__scan`, `semicolon__scan` in `language/stage1/lexer.lane`; Ada 2022 writes `(S with delta Proof_Open => True)`, Rust `State { proof_open: true, ..s }`)
 - Rules: R87
 
 A literal names every field, one per line, so a two-field record takes
@@ -1325,7 +1327,7 @@ language now requires in source.
 
 #### LN-195: Text as its own type with a stored length; character arrays as plain arrays
 - Status: decided (owner, 2026-11-25): text is its own type with a capacity and a stored length; character arrays are plain arrays
-- Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193
+- Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193; stage 1 lexer, 2026-11-29 (a padded text can't hold a literal whose value ends in spaces, `"a "`, so a compiler holds literal values as bytes and a length until the stored length is built)
 - Rules: R5, R21, R58
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 1; decisions LN-230 to LN-234
 
@@ -1944,7 +1946,7 @@ computed number.
 
 #### LN-293: Flags, choices, bit patterns, records and collections are spelled out
 - Status: open (waits for LN-237, LN-249)
-- Source: R120 build
+- Source: R120 build; stage 1 lexer, 2026-11-29 (`write_bits` in `language/stage1/tokens.lane`, a nibble loop, since `{v:hex}` is L0341 for a `bits64`)
 - Rules: R63, R80, R120
 
 None has a default format in a hole (LN-253), so the programs that
@@ -2621,7 +2623,7 @@ write L1022's message and exit 70; (c) make it an outcome of
 
 #### LN-370: A recipe can't name a constant, so record bounds are restated
 - Status: open
-- Source: LN-340 build
+- Source: LN-340 build; stage 1 lexer, 2026-11-29 (`stage1.recipe` restates the lexer's 1 MiB source limit and the keyword count in every record bound)
 - Rules: R26, R43, R79; related LN-340, LN-076
 
 `.liner` constants are shared (LN-340), but a record's sizes and ranges
@@ -5919,7 +5921,7 @@ GNU's tests check that both exist and exit 0.
 
 #### LN-400: A procedure can't fill its caller's buffer, so readers and writers can't be helpers
 - Status: open
-- Source: coreutils third chunk (`sort -o`, `comm`, `join`, `md5sum -c`); showcase pack 1
+- Source: coreutils third chunk (`sort -o`, `comm`, `join`, `md5sum -c`); showcase pack 1; stage 1 lexer, 2026-11-29 (a compiler phase can't fill the token or node array its caller holds, so the lexer is a pure step function and the start procedure owns every table and the loop; the parser and checker will have to be written the same way, see self-hosting.md section 4 and LN-1125)
 - Rules: R37, R53, 7.2; related LN-312, LN-015
 
 Parameters are read-only (R37), so a helper can't add bytes to a
@@ -7760,3 +7762,193 @@ size passed in instead, and 0.06 s through `line_length__count_i(
 input__text[first + start for all])`. The kit calls `.size()` once per text and passes views. LN-230's
 stored length (decided) fixes it; this measures how much it matters to
 any text loop.
+
+---
+
+## Stage 1
+
+Found while writing milestone 1 of self-hosting, the lexer in Lane
+(`language/stage1/`, plan in [self-hosting.md](self-hosting.md)). Points
+the register already held got this source added instead of a new ID:
+LN-004 (a result can't be named like its function), LN-054 (changing one
+field rebuilds the record), LN-195 (padded text loses trailing spaces),
+LN-293 (a bit pattern has no hex form), LN-370 (a recipe can't name a
+constant), and LN-400 (a procedure can't fill its caller's array).
+
+#### LN-1120: Stage 0 can't show its tokens or syntax tree, so each stage 1 milestone needs its own oracle
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R15; related LN-359
+
+Each stage 1 milestone is tested by comparing its result with stage 0's
+on every file (self-hosting.md, section 8). Stage 0 is a binary crate
+with no library, and prints neither tokens nor a syntax tree (it prints
+the IR, `lane ir`). For the lexer, `language/stage1/stage0-tokens`
+compiles `lexer.rs` and `span.rs` by path, unchanged, with a small
+stand-in for `diag.rs`. That works only because `lexer.rs` uses nothing
+else of stage 0; `parser.rs` reaches `ast.rs`, `limits.rs`, `diag.rs`
+and more, and the next new import in `lexer.rs` breaks the trick.
+Proposed: `lane tokens file.lane` (the listing `tokens.lane` prints,
+section 5 of the plan) and `lane syntax file.lane` (the tree as an
+S-expression), each also as JSON; or a `lib.rs` so tools can link stage
+0's front end. Go has `go/scanner` and `go/parser` as libraries; rustc
+has `-Z unpretty=ast-tree`; GNAT has `-gnatdt` for its tree.
+
+#### LN-1121: A choice-indexed constant array names every member, with no `others`
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R102
+
+`SPELLINGS__SPELLING[Token_Kind]` in `tokens.lane` gives each of the 45
+token kinds its spelling, one `MEMBER := value,` per line (L0828), and
+11 of them are the empty text: only the 34 symbols have one. Ada's
+aggregate ends `others => ""`; C's designated initializers leave the
+rest zero; Rust has no such array and writes a `match`. An `others` line
+would keep the rule that every member is accounted for, in one line.
+
+#### LN-1122: Every fixed capacity is checked and reported by hand
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R5, R92; related LN-032, LN-184, LN-1104
+
+The lexer has three limits (1 MiB of source, 262_144 tokens, 65_536
+comment lines). Each needs a test before its store, a message naming the
+limit, and a status, written out at each place (`lexed__tokens_status`
+in `tokens.lane`); without them the store stops the program with L1001,
+which names an index rather than the limit the input passed. Stage 1
+will have about thirty tables (self-hosting.md, section 4). Proposed:
+one diagnostic shape for "the input has more X than the limit N", with
+its own code, and a standard way to write the check once per table;
+whether the limits come from the bakery is LN-184's question.
+
+#### LN-1123: A brace as a character is `"{{"`, so byte tests read as two braces
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R21; related LN-253, LN-261
+
+A lexer compares bytes with characters: `code == character_code("{{")`,
+`byte == to_byte("}}")`. A character literal is a text literal, where a
+brace is written twice because of holes, so the code says `{{` where it
+means one `{`, in 12 places in `lexer.lane` and `tokens.lane`. Rust
+writes `b'{'`, C and Ada `'{'`: a character literal has its own quote
+and no holes. Proposed: a character literal with no holes (`'{'`), or
+no holes in a literal of one character.
+
+#### LN-1124: A proven build can't use a view parameter's length, so the lexer has 75 unproven checks
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R86, R115; related LN-549, LN-552
+
+`lane check --proven --start tokens__tokens_status tokens.lane` reports
+75 errors. 24 are bounds checks on `source__byte[]`, whose size "isn't
+known when compiling", although each index is guarded by
+`at__count_i < source__byte.length` or comes from `code_at__count_i`,
+which gives -1 past the end; 6 are loop measures not proved yet (L0917);
+most of the rest are cursor fields one past their range after `+ 1`,
+where the loop's guard bounds them. So stage 1 can be built only as a
+development build, which runs every check. Proposed: the prover takes a
+guard on `x.length` as a fact about a view parameter's length, as SPARK
+does for an index guarded by `I in X'Range`.
+
+#### LN-1125: With no package-level variables, a compiler's tables are one start procedure's locals
+- Status: decision needed
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R5, R53; related LN-545, LN-400, LN-1006
+
+Package-level variables are removed (LN-545), and a procedure can't fill
+its caller's array (LN-400), so every table a phase writes must be a
+local of the one procedure that runs the phases, passed down read-only.
+The lexer's driver alone holds 1 MiB of source and 262_144 tokens: its
+native build has a 20 MiB stack (`stack 20416 KiB`). A whole compiler
+needs syntax nodes, names, types, and IR too, about 100 MiB
+(self-hosting.md, section 4), all in that procedure's frame. The start
+procedure runs once and nothing recurses into it, so its frame could be
+static memory by rule. Options: (a) say that the start procedure's
+locals are static memory, sized like any static data; (b) a declared
+table, a variable that only the start procedure and the routines it
+names may write; (c) keep the stack, sized from the call graph (L0888)
+as now. I recommend (a): no new syntax, and the listing shows each
+table's size.
+
+#### LN-1126: Reading a whole file named at run time takes a 30-line loop
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R5; related LN-400, LN-223
+
+`read_file` takes a literal path next to the program and stops the
+program if the file is missing, so a compiler reads its input with
+`open_file`, then `read_chunk` into a 64 KiB result, copied into its own
+array through a view, a chunk at a time, with a limit test and three
+failure arms (`listed__tokens_status` in `tokens.lane`). Every tool that
+reads a named file writes this loop (coreutils `cat`, `sort`, `sums`).
+Proposed: a built-in outcome that reads a whole file into an array the
+caller names, with `TOO_LARGE`, `FAILED`, and the count, as Ada's `Read`
+gives the last index filled.
+
+#### LN-1127: `..` ranges change both lexers: `1..5` lexes as `1.` and `.5` today
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R22, R105
+
+Stage 0's number rule takes a `.` after digits as a decimal point and
+reports L0106 when no digit follows, so `1..5` is `1.` (an error), then
+`.5`. The stage 1 lexer copies that exactly. When `..` ranges are built,
+both lexers need the same new rule: a `.` followed by `.` ends the
+number. `language/stage1/difftest.sh` will show any difference.
+
+#### LN-1128: Stage 0 copies an unclosed hole as UTF-8 characters but other text byte by byte
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R21; related LN-358
+
+Inside a text literal, `lexer.rs` adds each source byte as one character
+(`value.push(b as char)`), but a hole with no closing `}` adds its
+inside with `value.push_str(inner)`, as UTF-8 characters. So an `é` in
+the source is two characters (0xC3, 0xA9) in plain text and one (0xE9)
+in an unclosed hole. Both are already errors (L0101, L0115), so no
+program runs with either value, but the token's value depends on the
+path. The stage 1 lexer keeps bytes everywhere; the difftest lists
+`tests/open-hole-utf8.lane` as this known difference. Fix: add the
+inside byte by byte, as the rest of the literal is.
+
+#### LN-1129: Stage 0 can print its IR but not read it, which the first stage 1 target needs
+- Status: decision needed
+- Source: stage 1 lexer, 2026-11-29; self-hosting.md, section 6
+- Rules: R15, R52; related LN-322, LN-323
+
+The plan recommends that stage 1 first writes the Lane IR as text, which
+stage 0's VM and native back end then run and build (self-hosting.md,
+section 6). Stage 0 has `lane ir` to print the IR, but nothing reads it
+back, and the text summarizes some side tables. Two stage 0 changes are
+needed: (1) a complete, re-readable IR text, with `lane build --ir
+file.ir` and `lane run --ir file.ir`; (2) a mode that keeps every
+run-time check, so stage 1's IR can match stage 0's before stage 1 has a
+range prover (today the IR records which checks the ranges left out).
+Pascal-P did the same with P-code, and LLVM's textual IR is read back by
+`llc`. To decide: whether stage 0 takes these two changes.
+
+#### LN-1130: No unit tests below a whole program
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R43; related LN-068, notes 12.2
+
+`bits_value__bits64` or `hole_named__flag` can be tested only through
+a program and its output: the lexer's tests are files the whole lexer
+reads (`language/stage1/tests/`). A compiler of 30_000 lines needs tests
+of its functions alone. Doubles through `.liner` files are decided but
+not built (LN-068), and section 12.2 of the design notes is a proposal.
+Rust has `#[test]`, Go `_test.go` files, Ada AUnit; the smallest form for
+Lane is a test procedure the bakery names, run by `lane test`.
+
+#### LN-1131: Small lookahead offsets get names that are all 2
+- Status: open
+- Source: stage 1 lexer, 2026-11-29
+- Rules: R108; related LN-317
+
+Only `0`, `1`, and `-1` appear in expressions, so the lexer names
+`BITS_PREFIX__COUNT_I`, `PROOF_MARK_LENGTH__COUNT_I`, and
+`THIRD_BYTE__COUNT_I`, each 2, and builds `TWO__CURSOR` as one step past
+`ONE__CURSOR`. The names say why, but in a lexer offsets of 2 and 3
+bytes are the grammar itself, and three names for one small number are
+noise. Typed literals (LN-317, `2__count_i`) may answer it, if a typed
+literal may appear in an expression.
