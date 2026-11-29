@@ -6431,7 +6431,7 @@ or a conditional view expression.
 ---
 
 #### LN-1170: `tail` with no arguments stops instead of reading standard input
-- Status: open
+- Status: fixed (LN1170-COMMIT): the length is read once an argument is known to exist; `compare.sh` has `tail_no_arguments`
 - Source: building LN-015, 2026-11-29
 - Rules: R100; L1001
 
