@@ -458,10 +458,10 @@ record Engine_Frame {
 }
 
 encoding engine_can of Gear_State {
-    PARK__GEAR_STATE := 0,
-    DRIVE__GEAR_STATE := 1,
-    REVERSE__GEAR_STATE := 2,
-    null := 3,
+    PARK__GEAR_STATE := 0b00,
+    DRIVE__GEAR_STATE := 0b01,
+    REVERSE__GEAR_STATE := 0b10,
+    null := 0b11,
 }
 
 encoding engine_can of Engine_Frame {
@@ -488,7 +488,10 @@ encoding engine_can of Engine_Frame {
   after that is what a raw 0 stands for (value = raw + N: `-128 to 127` with `offset 40`
   holds `-88 to 167`). The scale is the field's unit (`quarter_...`), converted when stored.
 - A choice field uses an `encoding` of the choice with the frame's name, one code per
-  member. A raw value with no member needs a nullable field (`_n`) and a `null := 3,` line.
+  member, written in binary (or hex), never decimal (L0837): `PARK__GEAR_STATE := 0b00,`.
+  A raw value with no member needs a nullable field (`_n`) and a `null := 0b11,` line. An
+  `exit_code` is a status number, in decimal; bit positions, lengths, `byte[N]`, and
+  `offset` are decimal too.
 - A number field has no `null` code (LN-647; a `_ni` field is L0892). A code the sender
   reserves for "not available" (DBC's top code, 0xFFF in 12 bits) is a value of a plain
   field whose range is all its bits hold (`0 to 4095`); the program compares it with the
@@ -593,4 +596,5 @@ exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 | L0815 | `a + found__count_ni` | `return if found__count_ni is null;`, or `on` |
 | L0413, L0504 | `frame__byte[8]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
-| L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 3,` (section 9) |
+| L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |
+| L0837 | `PARK__GEAR_STATE := 0,` at a bus | `PARK__GEAR_STATE := 0b00,` (an `exit_code` stays decimal) |

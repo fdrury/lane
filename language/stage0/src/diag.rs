@@ -1912,18 +1912,33 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
       The choice (or record, L0890) must be declared; every member is listed exactly once, \
-      one per line, each with a whole number written out (recipes have no constants), in \
-      any order; and a type has one encoding at each boundary. An exit code lies in 0 to \
-      255, since operating systems keep 8 bits of it, and members may share one. Any other \
+      one per line, each with its code written out (recipes have no constants), in any \
+      order; and a type has one encoding at each boundary. An exit code lies in 0 to 255, \
+      since operating systems keep 8 bits of it, and members may share one. Any other \
       boundary is a bit encoding's (a bus, a register): a code is the raw bits of a choice \
-      field read as a whole number, so each code is written once, and `null := 3,` names a \
-      code that decodes to `null` in a nullable field (LN-276):\n\n\
-      encoding chassis_can of Wheel_Direction {\n    STANDSTILL__WHEEL_DIRECTION := 0,\n    \
-      FORWARD__WHEEL_DIRECTION := 1,\n    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n\
+      field, written in binary or hex (L0837), so each code is written once, and `null := \
+      0b11,` names a code that decodes to `null` in a nullable field (LN-276):\n\n\
+      encoding chassis_can of Wheel_Direction {\n    STANDSTILL__WHEEL_DIRECTION := 0b00,\n    \
+      FORWARD__WHEEL_DIRECTION := 0b01,\n    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := \
+      0b11,\n}\n\n\
       `is` for `:=` is refused with the fix. Ada's representation clause, `for Head_Status \
       use (Success => 0, Failed => 1);`, is the model: the values are declared apart from \
       the type, where C's `enum { A = 0 }` and Rust's `#[repr(u8)] enum S { A = 0 }` \
       number the type itself.",
+    ),
+    (
+        "L0837",
+        "A code written in the wrong base",
+        "A choice's code at a bit boundary (a bus, a register) is raw bits, so it is written \
+      in binary or hex, never in decimal (LN-985): `PARK__GEAR_STATE := 0b00,`, `null := \
+      0b11,`, or `0x3`. Binary is preferred, and the help writes it as wide as the \
+      encoding's widest code, so the codes line up with the field's bits. An exit code is a \
+      process status number, not bits, so it is written in decimal: `SUCCESS__HEAD_STATUS := \
+      0,`. Bit positions and lengths (`bits[first + 16 for 8]`), a frame's size \
+      (`byte[8]`), and an `offset` are counts and values in the field's unit, not raw \
+      bits, and stay decimal. DBC files write value tables in decimal, and C enums take any \
+      base; Lane makes the base say what the number is, as its byte literals are always hex \
+      (LN-919).",
     ),
     (
         "L0890",

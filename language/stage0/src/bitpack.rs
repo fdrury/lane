@@ -991,7 +991,7 @@ impl Context<'_> {
                         .members
                         .iter()
                         .enumerate()
-                        .map(|(k, m)| format!("{} := {k},", m.text))
+                        .map(|(k, m)| format!("{} := {},", m.text, binary_code(k as i128, width)))
                         .collect::<Vec<_>>()
                         .join(" ")
                 ),
@@ -1090,12 +1090,12 @@ impl Context<'_> {
             let help = if nullable {
                 format!(
                     "every raw value must decode (LN-276): give them `null`, `null := {},` in the `{}` encoding of `{}`, or narrow the run",
-                    missing[0], e.target.text, choice.name.text
+                    binary_code(missing[0], width), e.target.text, choice.name.text
                 )
             } else {
                 format!(
                     "every raw value must decode (LN-276): make the field nullable (`{}_n`) and give them `null := {},` in the `{}` encoding of `{}`, or narrow the run",
-                    r.name.text, missing[0], e.target.text, choice.name.text
+                    r.name.text, binary_code(missing[0], width), e.target.text, choice.name.text
                 )
             };
             diags.push(err(
@@ -1552,6 +1552,13 @@ fn parse_written(text: &str, span: Span) -> Result<Vec<Item>, String> {
 
 /// A whole number as a recipe or constant writes it (R105): five digits
 /// or more grouped by threes.
+/// A raw code as a recipe writes it, in binary as wide as its field's
+/// `width` bits (LN-985): `0b11`, `0b0000_0101`.
+fn binary_code(v: i128, width: u32) -> String {
+    let digits = format!("{v:0w$b}", w = width as usize);
+    format!("0b{}", crate::lexer::grouped(&digits, 4))
+}
+
 /// L0892's help for a nullable whole number placed in `width` bits
 /// (LN-647): the field is a plain whole number whose range is exactly what
 /// its bits hold, and the program compares it with the reserved code

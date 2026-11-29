@@ -360,7 +360,7 @@ procedure quiet(void) {
         // once, with `null` lines for codes that mean nothing.
         assert_eq!(
             encoding_codes(&format!(
-                "{choice}\nencoding wire of Tool_Status {{\n    FAILED__TOOL_STATUS := 0,\n    SUCCESS__TOOL_STATUS := 2,\n    null := 1,\n    null := 3,\n}}\n"
+                "{choice}\nencoding wire of Tool_Status {{\n    FAILED__TOOL_STATUS := 0b00,\n    SUCCESS__TOOL_STATUS := 0b10,\n    null := 0b01,\n    null := 0x3,\n}}\n"
             )),
             vec![]
         );
@@ -400,15 +400,15 @@ procedure quiet(void) {
                 "an exit code can't stand for `null`",
             ),
             (
-                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 0,\n}}\n"),
+                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0b0,\n    FAILED__TOOL_STATUS := 0b0,\n}}\n"),
                 "`FAILED__TOOL_STATUS` has the code 0, which `SUCCESS__TOOL_STATUS` already has",
             ),
             (
-                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n    null := 1,\n}}\n"),
+                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0b0,\n    FAILED__TOOL_STATUS := 0b1,\n    null := 0b1,\n}}\n"),
                 "`null` has the code 1, which `FAILED__TOOL_STATUS` already has",
             ),
             (
-                format!("{choice}\nencoding wire of Tool_Status {{\n    byte[8],\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n}}\n"),
+                format!("{choice}\nencoding wire of Tool_Status {{\n    byte[8],\n    SUCCESS__TOOL_STATUS := 0b0,\n    FAILED__TOOL_STATUS := 0b1,\n}}\n"),
                 "`byte` is a line of a record's bit encoding, and `Tool_Status` is a choice",
             ),
             (

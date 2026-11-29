@@ -772,23 +772,25 @@ Payload = name [ Sizes ] [ Range ] [ Delta ] .
    line each, every line ending with `,`: `encoding exit_code of
    Head_Status { SUCCESS__HEAD_STATUS := 0, }` gives a choice's members
    their values; `encoding chassis_can of Wheel_Speed { byte[8], ... }` is
-   a record's bit layout (LN-207). Numbers are whole-number literals:
-   recipes have no constants. Checked: a choice's encoding lists every
-   member once, each value in 0 to 255 for `exit_code`, and at any other
-   boundary each code once, with `null` lines for codes that mean `null`
-   (L0836); a record's is checked by L0890 to L0893. *)
+   a record's bit layout (LN-207). Numbers are literals: recipes have no
+   constants. Checked: a choice's encoding lists every member once, each
+   value in 0 to 255 for `exit_code`, and at any other boundary each code
+   once, with `null` lines for codes that mean `null` (L0836); a raw code
+   is written in binary or hex and an exit code in decimal (L0837,
+   LN-985); a record's is checked by L0890 to L0893. *)
 EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
 
-(* One line of an encoding: a member's value `SUCCESS__HEAD_STATUS :=
-   0,`; a code that means `null`, `null := 3,`, in a choice's encoding
-   only (a number field has no `null` code, LN-647); a word about the whole
+(* One line of an encoding: a member's value, `PARK__GEAR_STATE :=
+   0b00,` at a bit boundary or `SUCCESS__HEAD_STATUS := 0,` for
+   `exit_code`; a code that means `null`, `null := 0b11,`, in a choice's
+   encoding only (a number field has no `null` code, LN-647); a word about the whole
    frame, `byte[8],` or `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`; a field's
    place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
    uses, `unused := bits[first + 15 for all],` (LN-278). Checked: a
    record's encoding starts with its shape, byte order, and bit numbering
    (L0890); `is` for `:=` is L0836. *)
 EncodingLine = ( name [ FrameSize | ":=" EncodedValue ]
-               | "null" ":=" whole_number
+               | "null" ":=" EncodedCode
                | "unused" ":=" BitPlace ) "," .
 
 (* A frame of bytes: `byte[8]` (L0890). *)
@@ -798,7 +800,13 @@ FrameSize = "[" whole_number "]" .
    (`TWOS_COMPLEMENT__SIGNEDNESS`) and bias (`offset 1`, `offset -40`).
    Checked: the field's values fit its bits and every raw value decodes
    (L0892). *)
-EncodedValue = whole_number | BitPlace [ name ] [ "offset" [ "-" ] whole_number ] .
+EncodedValue = EncodedCode | BitPlace [ name ] [ "offset" [ "-" ] whole_number ] .
+
+(* A choice member's code: a raw code at a bit boundary is bits,
+   `0b10` or `0x2`; an exit code is a status number, `2` (LN-985).
+   Checked: which one the boundary takes (L0837). Positions, lengths,
+   sizes, and offsets are always `whole_number`. *)
+EncodedCode = bit_pattern | whole_number .
 
 (* A run of the frame's bits: `bits[first + 3 for 12]`, `bits[last]`,
    `bits[first + 15 for all]`, from an anchor (R99), in the encoding's

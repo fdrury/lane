@@ -1213,7 +1213,8 @@ pub struct EncodingDecl {
     pub span: Span,
 }
 
-/// `SUCCESS__HEAD_STATUS := 0,` in an encoding.
+/// `PARK__GEAR_STATE := 0b00,` (a raw code) or `SUCCESS__HEAD_STATUS :=
+/// 0,` (an exit code) in an encoding.
 #[derive(Debug, Clone)]
 pub struct EncodedMember {
     pub name: Name,
@@ -1221,15 +1222,20 @@ pub struct EncodedMember {
     /// constants), or `None` when it doesn't fit 128 bits.
     pub value: Option<i128>,
     pub value_span: Span,
+    /// Whether it is written in decimal, which only an exit code is
+    /// (LN-985); otherwise in binary or hex.
+    pub decimal: bool,
 }
 
-/// `null := 3,` in a choice's encoding: a raw code that decodes to `null`
-/// (LN-276).
+/// `null := 0b11,` in a choice's encoding: a raw code that decodes to
+/// `null` (LN-276).
 #[derive(Debug, Clone)]
 pub struct EncodedNull {
     pub span: Span,
     pub value: Option<i128>,
     pub value_span: Span,
+    /// Whether it is written in decimal (LN-985).
+    pub decimal: bool,
 }
 
 /// A line of a bit encoding that is one word, perhaps with a size:

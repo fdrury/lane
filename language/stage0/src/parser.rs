@@ -853,17 +853,32 @@ impl<'a> Parser<'a> {
         Ok((digits.replace('_', "").parse().ok(), span))
     }
 
+    /// A code written in an encoding: a raw code in binary or hex
+    /// (`0b11`, `0x3`), or an exit code in decimal (LN-985). Its value,
+    /// where, and whether it is decimal; the checker says which one the
+    /// boundary takes (L0837).
+    fn encoding_code(&mut self, what: &str) -> PResult<(Option<i128>, Span, bool)> {
+        if let Tok::Bits(v) = self.peek().clone() {
+            let span = self.span();
+            self.bump();
+            return Ok((Some(i128::from(v)), span, false));
+        }
+        let (value, span) = self.encoding_number(what)?;
+        Ok((value, span, true))
+    }
+
     /// One line of an encoding, without its comma.
     fn encoding_line(&mut self, enc: &mut EncodingDecl) -> PResult<()> {
         let start = self.span();
         if self.eat_kw(Kw::Null) {
-            self.encoding_assign("null := 3,")?;
-            let (value, value_span) =
-                self.encoding_number("a whole number, the raw code that means `null`")?;
+            self.encoding_assign("null := 0b11,")?;
+            let (value, value_span, decimal) =
+                self.encoding_code("the raw code that means `null`, in binary such as `0b11`")?;
             enc.nulls.push(EncodedNull {
                 span: start,
                 value,
                 value_span,
+                decimal,
             });
             return Ok(());
         }
@@ -895,14 +910,15 @@ impl<'a> Parser<'a> {
             enc.frame.push(FrameWord { name, size: None });
             return Ok(());
         }
-        self.encoding_assign("SUCCESS__HEAD_STATUS := 0,")?;
-        if let Tok::Int(_) = self.peek() {
-            let (value, value_span) =
-                self.encoding_number("a whole number (recipes have no constants)")?;
+        self.encoding_assign("PARK__GEAR_STATE := 0b00,")?;
+        if let Tok::Int(_) | Tok::Bits(_) = self.peek() {
+            let (value, value_span, decimal) =
+                self.encoding_code("a code (recipes have no constants)")?;
             enc.members.push(EncodedMember {
                 name,
                 value,
                 value_span,
+                decimal,
             });
             return Ok(());
         }

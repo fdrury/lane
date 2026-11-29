@@ -47,10 +47,10 @@ encoding chassis_can of Wheel_Speed {
 }
 
 encoding chassis_can of Wheel_Direction {
-    STANDSTILL__WHEEL_DIRECTION := 0,
-    FORWARD__WHEEL_DIRECTION := 1,
-    REVERSE__WHEEL_DIRECTION := 2,
-    null := 3,
+    STANDSTILL__WHEEL_DIRECTION := 0b00,
+    FORWARD__WHEEL_DIRECTION := 0b01,
+    REVERSE__WHEEL_DIRECTION := 0b10,
+    null := 0b11,
 }
 
 // Motorola order, as the body bus sends it (DBC `4|12@0+`).
@@ -65,10 +65,10 @@ encoding body_can of Wheel_Speed {
 }
 
 encoding body_can of Wheel_Direction {
-    STANDSTILL__WHEEL_DIRECTION := 0,
-    FORWARD__WHEEL_DIRECTION := 1,
-    REVERSE__WHEEL_DIRECTION := 2,
-    null := 3,
+    STANDSTILL__WHEEL_DIRECTION := 0b00,
+    FORWARD__WHEEL_DIRECTION := 0b01,
+    REVERSE__WHEEL_DIRECTION := 0b10,
+    null := 0b11,
 }
 
 // Signed signals in Motorola order, with an alive counter and a checksum.
@@ -111,10 +111,10 @@ encoding timer_register of Timer_Control {
 }
 
 encoding timer_register of Timer_Mode {
-    ONE_SHOT__TIMER_MODE := 0,
-    PERIODIC__TIMER_MODE := 1,
-    CAPTURE__TIMER_MODE := 2,
-    null := 3,
+    ONE_SHOT__TIMER_MODE := 0b00,
+    PERIODIC__TIMER_MODE := 0b01,
+    CAPTURE__TIMER_MODE := 0x2,
+    null := 0b11,
 }
 
 // The two mixed pairs: a field's bits run against its bytes' order.
@@ -599,12 +599,12 @@ fn a_layout_is_checked_whole() {
             "`braking__flag` is a flag, which takes 1 bit, and its run holds 2",
         ),
         (
-            changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n    null := 4,\n}\n\n// Motorola"),
+            changed("    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := 0b11,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := 0b100,\n}\n\n// Motorola"),
             "L0892",
             "`null`'s code 4 doesn't fit `direction__wheel_direction_n`'s 2 bits, which hold 0 to 3",
         ),
         (
-            changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n}\n\n// Motorola"),
+            changed("    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := 0b11,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 0b10,\n}\n\n// Motorola"),
             "L0892",
             "raw value 3 of `direction__wheel_direction_n` decodes to no member",
         ),
@@ -764,5 +764,47 @@ encoding engine_can of Oil_Frame {
         Some(
             "declare `oil__kilopascals_i range 0 to 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;` and `return null if to_count(frame__oil_frame.oil__kilopascals_i) == to_count(OIL_NOT_AVAILABLE__BITS16);`"
         )
+    );
+}
+
+#[test]
+fn a_raw_code_is_binary_or_hex_and_an_exit_code_decimal() {
+    // LN-985: a choice's code at a bit boundary is bits, written in binary
+    // (preferred) or hex; an exit code is a status number, in decimal.
+    let recipe = changed(
+        "    FORWARD__WHEEL_DIRECTION := 0b01,\n    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := 0b11,\n",
+        "    FORWARD__WHEEL_DIRECTION := 1,\n    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := 3,\n",
+    );
+    let (_, diags) = crate::front_end_with(NOTHING, &types_with(&recipe));
+    let found: Vec<(&str, String, Option<String>)> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, d.message.clone(), d.help.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (
+                "L0837",
+                "`FORWARD__WHEEL_DIRECTION`'s raw code is written in decimal, and a raw code is bits, written in binary or hex".to_string(),
+                Some("write `FORWARD__WHEEL_DIRECTION := 0b01,` (or in hex, `0x1`) (LN-985)".to_string()),
+            ),
+            (
+                "L0837",
+                "`null`'s raw code is written in decimal, and a raw code is bits, written in binary or hex".to_string(),
+                Some("write `null := 0b11,` (or in hex, `0x3`) (LN-985)".to_string()),
+            ),
+        ]
+    );
+    // An exit code in binary is refused; in decimal it is the rule.
+    let status = format!(
+        "{TYPES}\nchoice Run_Status {{\n    OK__RUN_STATUS,\n    BAD__RUN_STATUS,\n}}\n\nencoding exit_code of Run_Status {{\n    OK__RUN_STATUS := 0,\n    BAD__RUN_STATUS := 0b1,\n}}\n"
+    );
+    assert_eq!(
+        problems(&status, NOTHING),
+        vec![(
+            "L0837",
+            "`BAD__RUN_STATUS`'s exit code is written in binary or hex, and an exit code is a process status number, written in decimal".to_string()
+        )]
     );
 }

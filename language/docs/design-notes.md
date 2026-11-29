@@ -180,7 +180,7 @@ meaning.
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code decodes to one member and `null := 3,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -1651,7 +1651,8 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
 - `and`, `or`, `xor`, `not` act per bit on bit patterns and logically
   on flags; mixing them is an error.
 - Literals are hex or binary (R61). They take the width of where they
-  are used and must fit.
+  are used and must fit. An encoding's raw codes are written the same
+  way (LN-985, 5.9).
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
 - Every shift amount is defined: by the width or more gives 0, and rotations use the amount mod width. Only a negative amount is an error (L1015), since amounts are counts.
@@ -1685,10 +1686,10 @@ encoding chassis_can of Wheel_Speed {
 }
 
 encoding chassis_can of Wheel_Direction {
-    STANDSTILL__WHEEL_DIRECTION := 0,
-    FORWARD__WHEEL_DIRECTION := 1,
-    REVERSE__WHEEL_DIRECTION := 2,
-    null := 3,
+    STANDSTILL__WHEEL_DIRECTION := 0b00,
+    FORWARD__WHEEL_DIRECTION := 0b01,
+    REVERSE__WHEEL_DIRECTION := 0b10,
+    null := 0b11,
 }
 ```
 ```
@@ -1753,8 +1754,23 @@ field the program compares.
 **Every field once (L0893).** Each field of the record has exactly one
 line, so an encoding can't drop one. A choice field uses the choice's
 own encoding at the same boundary, which gives each member its code
-(L0836: each code once, and `null := 3,` lines for codes that decode to
-`null`).
+(L0836: each code once, and `null := 0b11,` lines for codes that decode
+to `null`).
+
+**Raw codes in binary or hex (L0837, LN-985, decided).** A choice's code
+at a bit boundary is raw bits, so it is written as bits are: in binary,
+which the owner prefers and every help writes, or in hex, never in
+decimal: `PARK__GEAR_STATE := 0b00,`, `null := 0b11,`. A decimal code is
+L0837, whose help gives the binary form as wide as the encoding's widest
+code, so the codes line up with the field's bits, and the hex form. An
+`exit_code` encoding is a process status number, not bits, so its codes
+are decimal, and binary or hex there is L0837 too. Bit positions and
+lengths (`bits[first + 16 for 8]`), a frame's size (`byte[8]`), and an
+`offset` are counts and values in the unit, and stay decimal. So the
+base of a number says what it is, as a byte's literal is always hex
+(LN-919). Compared: DBC value tables and C enums are written in any
+base, usually decimal; SVD's enumerated values may be written `0b` or
+`#` binary, as datasheets draw them.
 
 **Values against bits (L0892).** A value always fits its bits, and every
 raw value decodes (LN-276), so `encoded` loses nothing and `decoded`

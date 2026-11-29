@@ -2303,6 +2303,7 @@ impl Checker {
                 code(self, n.value, n.value_span, "`null`".to_string());
             }
         }
+        self.check_code_bases(e, exit_code);
         let mut seen: HashMap<String, Span> = HashMap::new();
         for m in &e.members {
             if !choice.members.iter().any(|c| c.norm == m.name.norm) {
@@ -2374,6 +2375,62 @@ impl Checker {
 
     /// One encoding of a type at each boundary (R80): the first is
     /// recorded, a second is L0836. `exit_code` encodes a choice only.
+    /// L0837 (LN-985): a choice's raw codes are written in binary or hex,
+    /// never decimal, since they are bits; an exit code is a process
+    /// status number, and is written in decimal. The help gives the
+    /// binary form, as wide as the encoding's widest code
+    /// (`PARK__GEAR_STATE := 0b00,` beside `null := 0b11,`).
+    fn check_code_bases(&mut self, e: &EncodingDecl, exit_code: bool) {
+        let lines = e
+            .members
+            .iter()
+            .map(|m| (m.name.text.as_str(), m.value, m.value_span, m.decimal))
+            .chain(
+                e.nulls
+                    .iter()
+                    .map(|n| ("null", n.value, n.value_span, n.decimal)),
+            );
+        let width = e
+            .members
+            .iter()
+            .map(|m| m.value)
+            .chain(e.nulls.iter().map(|n| n.value))
+            .flatten()
+            .filter(|v| *v >= 0)
+            .map(|v| 128 - v.leading_zeros())
+            .max()
+            .unwrap_or(1)
+            .max(1) as usize;
+        let mut problems = Vec::new();
+        for (name, value, span, decimal) in lines {
+            let Some(v) = value.filter(|v| *v >= 0) else {
+                continue;
+            };
+            if exit_code && name == "null" {
+                continue;
+            }
+            if exit_code && !decimal {
+                problems.push((
+                    span,
+                    format!("`{name}`'s exit code is written in binary or hex, and an exit code is a process status number, written in decimal"),
+                    format!("write `{name} := {v},` (LN-985)"),
+                ));
+            } else if !exit_code && decimal {
+                let digits = format!("{v:0width$b}");
+                let binary = crate::lexer::grouped(&digits, 4);
+                let hex = crate::lexer::grouped(&format!("{v:X}"), 4);
+                problems.push((
+                    span,
+                    format!("`{name}`'s raw code is written in decimal, and a raw code is bits, written in binary or hex"),
+                    format!("write `{name} := 0b{binary},` (or in hex, `0x{hex}`) (LN-985)"),
+                ));
+            }
+        }
+        for (span, msg, help) in problems {
+            self.err_help("L0837", span, msg, help);
+        }
+    }
+
     fn check_encoding_once(
         &mut self,
         e: &EncodingDecl,
