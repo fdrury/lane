@@ -54,8 +54,8 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-994 | 97 | 15 | 92 | 154 | 7 | 1 | 1 | 367 |
-| Consistency audit, 2026-11-29 | 987-1140 | 13 | 5 | 0 | 13 | 0 | 0 | 0 | 31 |
+| Language design | 001-994 | 97 | 15 | 90 | 156 | 7 | 1 | 1 | 367 |
+| Consistency audit, 2026-11-29 | 987-1143 | 10 | 5 | 0 | 19 | 0 | 0 | 0 | 34 |
 | Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-988 | 18 | 0 | 1 | 9 | 0 | 0 | 0 | 28 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
@@ -73,8 +73,8 @@ sits in the section where it was registered, whatever its ID):
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1164 | 11 | 3 | 0 | 3 | 0 | 0 | 0 | 17 |
-| **Total** | | **257** | **30** | **114** | **257** | **8** | **1** | **1** | **668** |
+| Stage 1 | 1120-1164 | 10 | 3 | 0 | 4 | 0 | 0 | 0 | 17 |
+| **Total** | | **253** | **30** | **112** | **266** | **8** | **1** | **1** | **671** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -189,7 +189,7 @@ The owner's dispatch-header form is still listed as an alternative to
 arms on the `start` line. Decide it, or retire it.
 
 #### LN-010: Views: second meanings, aliasing, timing
-- Status: fixed: ranges are written `a .. b` everywhere, both ends included: declared ranges (`range 0 .. 120`, `range 0.0 .. 60.0 delta 0.001`), views (`line__text[first + 6 .. first + 12]`, `[first + 6 .. last]` to the end, an empty view ending one before its start) and runs of bits (`bits[first + 3 .. first + 14]`); the parser works out a view's length, `end - start + 1`, term by term (`view_ends.rs`), so the engines and native code are unchanged; `range 0 to 120` is L0230 and `[s for n]` L0231, each with the new form in its help; an end before one before the start is L0232, an end with no anchor L0827, one with two L0826; both lexers read `1..5` as three tokens (LN-1127); every program, test, message, `lane help`, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
+- Status: fixed (4430c20, 0150d01): ranges are written `a .. b` everywhere, both ends included: declared ranges (`range 0 .. 120`, `range 0.0 .. 60.0 delta 0.001`), views (`line__text[first + 6 .. first + 12]`, `[first + 6 .. last]` to the end, an empty view ending one before its start) and runs of bits (`bits[first + 3 .. first + 14]`); the parser works out a view's length, `end - start + 1`, term by term (`view_ends.rs`), so the engines and native code are unchanged; `range 0 to 120` is L0230 and `[s for n]` L0231, each with the new form in its help; an end before one before the start is L0232, an end with no anchor L0827, one with two L0826; both lexers read `1..5` as three tokens (LN-1127); every program, test, message, `lane help`, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
 - Source: learnability (simplification 7); safety risk 10
 - Rules: R21, R84
 
@@ -1140,7 +1140,7 @@ its configuration; (c) Lane's own kernel first, and AUTOSAR Classic as a
 later target (a step is a runnable). Recommended: (c).
 
 #### LN-512: New reserved words for concurrency
-- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency. The words are in `KEYWORDS` as planned, with their scopes (`name-end`, `bakery`), since K11 is built (LN-1143)
+- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency. The words are in `KEYWORDS` as planned, with their scopes (`name-end`, `bakery`), since K11 is built (LN-1143, a67cccc)
 - Source: [proposal](proposals/concurrency-and-timing.md) 9; related LN-314, LN-249
 - Rules: R27, R89, R93
 
@@ -2848,7 +2848,7 @@ needs a corpus of correct programs, and the compiler, `lane taste` and the
 random program generator can check its output.
 
 #### LN-482: Keyed fills: `{ all := value }`, with `all` first for the rest
-- Status: fixed: `{ all := value }` in declarations and assignments (`{ all value }` is L0233, whose help gives the new form); an array indexed by a choice may start its list with `all := value,` and name only the members that differ, each at most once (L0828), which `check::lower_choice_arrays` fills in member order, on every engine and natively; `all` not first, or `{ all := value, }`, is L0234; every program, test, message, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
+- Status: fixed (a1b1128): `{ all := value }` in declarations and assignments (`{ all value }` is L0233, whose help gives the new form); an array indexed by a choice may start its list with `all := value,` and name only the members that differ, each at most once (L0828), which `check::lower_choice_arrays` fills in member order, on every engine and natively; `all` not first, or `{ all := value, }`, is L0234; every program, test, message, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
 - Source: owner, 2026-11-26
 - Rules: R42, R102
 
@@ -4131,7 +4131,7 @@ the old text of R-rule bodies, 10.3, the card at :161, grammar.md
 `ModulePath`, and `lane help`.
 
 #### LN-1002: Ranges and views are written with `to` and `for` after LN-010 chose `a .. b`
-- Status: fixed with LN-010: R22, R23, R84, the grammar, the card's code, `lane help` and the lexer's comment on `to` give `a .. b`
+- Status: fixed with LN-010 (4430c20): R22, R23, R84, the grammar, the card's code, `lane help` and the lexer's comment on `to` give `a .. b`
 - Source: consistency audit, 2026-11-29
 - Rules: R22, R23, R84; LN-010, K9
 
@@ -4152,7 +4152,7 @@ range forms in grammar.md, the card's code, `lane help`, and the lexer's
 comment on `to` (stage 0 source, left for the compiler work).
 
 #### LN-1003: Fills are written `{ all v }` after LN-482 chose `{ all := v }`
-- Status: fixed with LN-482: the compiler, R42, R56, R113, grammar.md `ListBody`, the card, the design notes, `lane help` and every program write `{ all := v }`; LN-204 points at LN-482
+- Status: fixed with LN-482 (a1b1128): the compiler, R42, R56, R113, grammar.md `ListBody`, the card, the design notes, `lane help` and every program write `{ all := v }`; LN-204 points at LN-482
 - Source: consistency audit, 2026-11-29
 - Rules: R42, R56, R113; LN-482, LN-204
 
@@ -4308,7 +4308,7 @@ to LN-511 and no longer mention protected objects or `within`; the
 proposal's status line says decided, not built.
 
 #### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
-- Status: fixed: K10 (LN-1140, 6f89c65), K5 (LN-1141), K6 (LN-1142) and K11 (LN-1143) are registered and built
+- Status: fixed: K10 (LN-1140, 6f89c65), K5 (LN-1141, a8f444c), K6 (LN-1142, 3658d12) and K11 (LN-1143, a67cccc) are registered and built
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R45, R80, R93, R122; K5, K6, K10, K11; LN-301, LN-527
 
@@ -4863,7 +4863,7 @@ old flag is refused rather than kept as a second spelling (R27). The
 owner may prefer another flag.
 
 #### LN-1141: An encoding names its type first (K5)
-- Status: fixed: `encoding Head_Status exit_code { ... }` and `encoding Wheel_Speed chassis_can { ... }`, the type first and no `of`; the order before, `encoding exit_code of Head_Status`, is L0235, whose help gives the new order; every recipe, test program, `lane help`, R23, R80, R122, the grammar, the card and the lexer's comments are migrated; LN-301 is superseded
+- Status: fixed (a8f444c, 9bbadda): `encoding Head_Status exit_code { ... }` and `encoding Wheel_Speed chassis_can { ... }`, the type first and no `of`; the order before, `encoding exit_code of Head_Status`, is L0235, whose help gives the new order; every recipe, test program, `lane help`, R23, R80, R122, the grammar, the card and the lexer's comments are migrated; LN-301 is superseded
 - Source: keyword review K5 (owner, 2026-11-27); consistency audit (LN-1010)
 - Rules: R23, R27, R80, R122; LN-301, LN-207
 
@@ -4875,7 +4875,7 @@ exit_code)`, still names the boundary last. Ada names the type first too
 itself.
 
 #### LN-1143: Words are reserved only in their own kind of text (K11)
-- Status: fixed: `KEYWORDS` gives each word a scope (`lane keywords` prints it): the proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) are keywords only inside a proof line, in stage 0's and stage 1's lexers, and names elsewhere (a record may be called `Invariant`; `requires` before a signature's `{` without `-- ` is still L0217); the bakery's scheduling words and `channel` and `shared` are listed as planned with their scopes (LN-512); VS Code and Vim colour proof words only in proof lines (Notepad++ can't); R93, grammar.md (`source_keyword`, `proof_keyword`) and the editors follow
+- Status: fixed (a67cccc): `KEYWORDS` gives each word a scope (`lane keywords` prints it): the proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) are keywords only inside a proof line, in stage 0's and stage 1's lexers, and names elsewhere (a record may be called `Invariant`; `requires` before a signature's `{` without `-- ` is still L0217); the bakery's scheduling words and `channel` and `shared` are listed as planned with their scopes (LN-512); VS Code and Vim colour proof words only in proof lines (Notepad++ can't); R93, grammar.md (`source_keyword`, `proof_keyword`) and the editors follow
 - Source: keyword review K11 (owner, 2026-11-27); LN-512; consistency audit (LN-1010)
 - Rules: R27, R93; LN-206, LN-512, LN-096
 
@@ -4889,7 +4889,7 @@ which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1142: `out` is retired (K6)
-- Status: fixed: `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow
+- Status: fixed (3658d12): `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow
 - Source: keyword review K6 (owner, 2026-11-27); consistency audit (LN-1010)
 - Rules: R27, R37, R93; LN-007
 
@@ -4919,7 +4919,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: superseded by K5 (LN-1141): built (3bedb54) as `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's. K5 put the type first, `encoding Head_Status exit_code`, and the order below is L0235
+- Status: fixed (3bedb54), superseded by K5 (LN-1141): built as `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's. K5 put the type first, `encoding Head_Status exit_code`, and the order below is L0235
 - Source: LN-255 build
 - Rules: R80, R96, R122
 
@@ -8043,7 +8043,7 @@ caller names, with `TOO_LARGE`, `FAILED`, and the count, as Ada's `Read`
 gives the last index filled.
 
 #### LN-1127: `..` ranges change both lexers: `1..5` lexes as `1.` and `.5` today
-- Status: fixed with LN-010: in both lexers a `.` followed by `.` ends the number, and `..` is one token; `language/stage1/tests/edges.lane` holds the cases, and the difftest matches on every file
+- Status: fixed with LN-010 (4430c20): in both lexers a `.` followed by `.` ends the number, and `..` is one token; `language/stage1/tests/edges.lane` holds the cases, and the difftest matches on every file
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R22, R105
 
