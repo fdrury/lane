@@ -433,7 +433,10 @@ function clamped__metres_i(d__metres_i range -5000 .. 5000) range 0 .. 1000
   `N` calls below the first, one depth per cycle) and `-- decreases e;` (at least 0,
   smaller at each recursive call) after its signature (L0619, L0940). A list compares in
   order: `-- decreases m__count_i, n__count_i;` (each call makes `m` smaller, or keeps it
-  and makes `n` smaller); every routine of a cycle states as many (L0999).
+  and makes `n` smaller); every routine of a cycle states as many (L0999). A proven build
+  shows `N` covers a list's start: `(H1 + 1) * ... * (Hk + 1) - 1`, each `H` an item's
+  largest value at any call, 4 * 1001 - 1 = 4003 for `m` up to 3 and `n` up to 1000
+  (LN-989).
 - A record literal names every field once, one per line (section 3). `.` reads and
   assigns fields; `==` and `!=` compare records field by field.
 

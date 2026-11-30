@@ -107,7 +107,7 @@ a real name carries its unit (L0406).
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Units are checked by their dimensions. The compiler works out the dimensions of every arithmetic result from its operands' units (`metres / seconds`), and the result must match the declared unit it is stored in, passed as, or compared with; mixing dimensions, or the same dimension at another scale without a conversion, is a compile error. There are no declared operations (`distance / duration gives speed`) and no quantity kinds: two quantities with the same dimensions, such as torque and energy, are told apart by their names (LN-070, LN-1014). | Decided; implemented in stage 0 (4.3), on every engine and natively |
-| R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550); the measure may be a list compared in order, `-- decreases m__count_i, n__count_i;` (LN-773). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941, L0999; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917, a list's depth waiting for LN-989; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
+| R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550); the measure may be a list compared in order, `-- decreases m__count_i, n__count_i;` (LN-773). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941, L0999; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917, a list's depth from the lists below its largest start, LN-989; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented; The one return point after the guards is decided, not yet built (LN-483) |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -1422,8 +1422,9 @@ it can't prove stays, and `--proven` refuses it (R115).
   whose equal terms cancel, bounded by the intervals at the call, and
   the list is smaller where a difference at least 1 follows differences
   each at least 0 (6.1b). The cycle's depth is proved from a single
-  measure's largest start; a list's waits for LN-989. The decision
-  procedure (below) isn't asked about measures yet.
+  measure's largest start, and a list's from the number of lists below
+  its largest start (LN-989, 6.1b). The decision procedure (below) isn't
+  asked about measures yet.
 - **The decision procedure (prover phase 3, `decide.rs`,
   `ranges/solve.rs`; LN-540).** What the fixed rules leave open at a
   proof line (a callee's `-- requires` at a call, an `-- ensures` at a
@@ -2148,10 +2149,19 @@ analyse statically. Users write ordinary functions.
     first difference (caller's item less callee's) that is at least 1
     must come after differences that are each at least 0 (`m__count_i`
     less `m__count_i` is 0, then `n__count_i` less `n__count_i - 1` is
-    1). What depth a list proves is undecided (LN-989: the number of
-    lists below the largest start, as `m * 1001 + n` gave, is one
-    answer), so a proven build refuses such a cycle's depth for now
-    (L0917).
+    1). A list's depth is the number of lists below its largest start
+    (LN-989, decided): every item is at least 0, and when an earlier
+    item falls a later one may start again anywhere in its range, so
+    each item `k` is bounded by `Hk`, the largest value the ranges give
+    it at the entry of any routine of the cycle, and every list in a
+    chain is one of `(H1 + 1) * ... * (Hk + 1)`. So a chain holds at
+    most `(H1 + 1) * ... * (Hk + 1) - 1` calls below the first, and the
+    stated depth must be at least that (L0917 otherwise): for
+    Ackermann's `(m, n)` with `m` up to 3 and `n` up to 1000, 4 * 1001 -
+    1 = 4,003, what `m * 1001 + n` gave. One measure is the same rule,
+    `H1`. `lane build --proven --listing` shows the bound with each
+    `Hk`. It is a bound, not the depth reached (Ackermann's table
+    reaches 126), as a single measure's is (LN-774 would tighten both).
   - **The stack** is `N + 1` frames of the cycle's largest frame, above
     the deepest its routines call outside it (13.2, `lane build`'s
     stack report and the target's `stack__kibibytes`, L0888).

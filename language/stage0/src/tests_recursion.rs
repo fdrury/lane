@@ -466,8 +466,9 @@ procedure main(void) {
 }
 
 /// A proven build proves each item at least 0 and the list smaller in
-/// order at every call; the depth such a list shows waits for LN-989, so
-/// a proven build refuses the cycle's depth for now.
+/// order at every call, and the depth from the lists below the largest
+/// start (LN-989): `(3 + 1) * (1000 + 1) - 1` = 4,003 for Ackermann's
+/// `(m, n)`, so a depth of 4,003 is proved and 4,002 is not.
 #[test]
 fn a_proven_build_proves_a_list_smaller_in_order() {
     use crate::ranges::ContractKind::{Depth, Measure};
@@ -499,12 +500,87 @@ fn a_proven_build_proves_a_list_smaller_in_order() {
         "{shown:?}"
     );
     assert!(
-        shown
-            .iter()
-            .any(|c| c.0 == Depth && !c.1 && c.2.contains("LN-989")),
+        shown.iter().any(|c| c.0 == Depth
+            && c.1
+            && c.2 == "the measures are at most (3, 1000) at any call, so at most 4 * 1001 - 1 lists lie below the largest start: at most 4003 calls run below the first, within 4003"),
         "{shown:?}"
     );
-    assert!(proven_codes(&src).contains(&"L0917"));
+    // Ackermann's arguments stay in range only by checks a proven build
+    // can't show (L0853), but its depth is shown.
+    assert!(!proven_codes(&src).contains(&"L0917"));
+    // One fewer is not shown, and a proven build refuses it.
+    let short = ackermann("4002", "m__count_i, n__count_i");
+    let (program, _) = crate::front_end(&short);
+    assert!(
+        program.ranges.contracts.iter().any(|c| c.kind == Depth
+            && c.proof.is_none()
+            && c.why
+                .contains("a chain of 4003 calls below the first fits them, more than 4002")),
+        "{:?}",
+        program.ranges.contracts
+    );
+    assert!(proven_codes(&short).contains(&"L0917"));
+    // An item with no upper bound leaves the depth unshown.
+    let open = ackermann("4003", "m__count_i, n__count_i").replace(
+        "n__count_i range 0 .. VALUE_LIMIT__COUNT_I) range 0 .. VALUE_LIMIT__COUNT_I",
+        "n__count_i range ?) range 0 .. VALUE_LIMIT__COUNT_I",
+    );
+    let (program, _) = crate::front_end(&open);
+    assert!(
+        !program
+            .ranges
+            .contracts
+            .iter()
+            .any(|c| c.kind == Depth && c.proof.is_some()),
+        "{:?}",
+        program.ranges.contracts
+    );
+}
+
+/// LN-989 across a cycle of two routines: each item's bound is the
+/// largest at the entry of either routine.
+#[test]
+fn a_cycle_of_lists_takes_each_items_largest_anywhere() {
+    use crate::ranges::ContractKind::Depth;
+    let src = "constant MAX_DEPTH__COUNT_I := 59;
+constant RESTART__COUNT_I := 5;
+
+function ping__count_i(n__count_i range 0 .. 4, k__count_i range 0 .. 9) range 0 .. 9
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i, k__count_i;
+{
+    return 0 if n__count_i < 1;
+    return pong__count_i(n__count_i - 1, RESTART__COUNT_I);
+}
+
+function pong__count_i(n__count_i range 0 .. 4, k__count_i range 0 .. 11) range 0 .. 9
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i, k__count_i;
+{
+    return 0 if n__count_i < 1;
+    return ping__count_i(n__count_i - 1, k__count_i) if k__count_i < 1;
+    return pong__count_i(n__count_i, k__count_i - 1);
+}
+
+procedure main(void) {
+    constant P__COUNT_I := ping__count_i(3, 3);
+    write_output(\"{P__COUNT_I}\\n\");
+    return;
+}
+";
+    let (program, _) = crate::front_end(src);
+    let depth: Vec<&crate::ranges::ContractEntry> = program
+        .ranges
+        .contracts
+        .iter()
+        .filter(|c| c.kind == Depth)
+        .collect();
+    // (4 + 1) * (11 + 1) - 1 = 59.
+    assert!(
+        depth.iter().any(|c| c.proof.as_deref() == Some("the measures are at most (4, 11) at any call, so at most 5 * 12 - 1 lists lie below the largest start: at most 59 calls run below the first, within 59")),
+        "{depth:?}"
+    );
+    assert_eq!(run(src).unwrap(), "0\n");
 }
 
 #[test]

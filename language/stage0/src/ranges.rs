@@ -1320,10 +1320,10 @@ struct Fa<'p, 'g> {
     /// arguments, what is known there, and where (R5, LN-065).
     rec_calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>, Span)>,
     /// A recursive routine's measures with what its `-- requires` give at
-    /// entry; then a single measure's interval there, for its cycle's
-    /// depth (a list's depth waits for LN-989).
+    /// entry; then each measure's interval there, in order, for its
+    /// cycle's depth (LN-065, LN-989).
     entry_measure: Option<(&'p [Expr], Vec<Fact<'p>>)>,
-    pub(crate) measure_iv: Option<Iv>,
+    pub(crate) measure_iv: Vec<Option<Iv>>,
     /// Each variable's congruence (`congruence.rs`), once solved.
     congs: Vec<Option<congruence::Cong>>,
     /// The routine's name, lowercased.
@@ -1368,7 +1368,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             routine: String::new(),
             rec_calls: Vec::new(),
             entry_measure: None,
-            measure_iv: None,
+            measure_iv: Vec::new(),
             congs: Vec::new(),
             fnorm: String::new(),
             proving: std::cell::Cell::new(false),
@@ -4688,12 +4688,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             return;
         };
         if let Some((ms, facts)) = &self.entry_measure {
-            self.measure_iv = None;
+            self.measure_iv.clear();
             for m in ms.iter() {
                 let iv = self.eval(m, facts);
-                if ms.len() == 1 {
-                    self.measure_iv = iv;
-                }
+                self.measure_iv.push(iv);
                 let (proof, why) = match iv {
                     Some(iv) if iv.lo >= 0 => (
                         Some(format!("`{}` is {} as it is called", shown(m), show_iv(iv))),
@@ -6381,7 +6379,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     }
     g.public = program.public.clone();
     infer_param_lens(program, &mut g);
-    let mut measure_ivs: HashMap<String, Option<Iv>> = HashMap::new();
+    let mut measure_ivs: HashMap<String, Vec<Option<Iv>>> = HashMap::new();
     for item in &program.items {
         let Item::Function(f) = item else { continue };
         let kind = if f.result.is_some() {
@@ -6401,7 +6399,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         let before = report.unbounded.len();
         fa.decide(&mut plan, &mut report);
         if g.measures.contains_key(&f.name.norm) {
-            measure_ivs.insert(f.name.norm.clone(), fa.measure_iv);
+            measure_ivs.insert(f.name.norm.clone(), fa.measure_iv.clone());
         }
         // LN-548: a development build warns of a loop with no bound and no
         // measure; a proven build refuses it (L0955, `certify.rs`).
@@ -6438,10 +6436,25 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
 /// keeps it at least 0, so it holds at most as many calls below the first
 /// as the largest value a measure starts at. The depth must be at least
 /// that.
+///
+/// A list of measures compared in order (LN-773, LN-989): each call makes
+/// the list smaller and keeps every item at least 0, so a chain of calls
+/// is no longer than the number of lists below its start. When the first
+/// item falls, a later one may start again anywhere in its range, so each
+/// item is bounded by the largest value the ranges give it at the entry of
+/// any routine of the cycle, `H1` to `Hk` (every call enters with its
+/// parameters in range and its `-- requires` shown). Every list below
+/// `(H1, ..., Hk)` is one of `(H1 + 1) * ... * (Hk + 1)` lists, the start
+/// among them, so the chain holds at most `(H1 + 1) * ... * (Hk + 1) - 1`
+/// calls below the first: for Ackermann's `(m, n)`, `m` up to 3 and `n` up
+/// to 1000, 3 * 1001 + 1000 = 4,003. One measure is the same rule, `H1`.
+/// SPARK proves a `Subprogram_Variant` list decreases and leaves the
+/// stack to GNATstack, which needs a bound written by hand for recursion;
+/// Dafny proves only termination.
 fn cycle_depths(
     program: &Program,
     g: &Globals,
-    measure_ivs: &HashMap<String, Option<Iv>>,
+    measure_ivs: &HashMap<String, Vec<Option<Iv>>>,
     report: &mut Report,
 ) {
     let funcs: HashMap<&str, &Function> = program
@@ -6462,38 +6475,89 @@ fn cycle_depths(
         let Some(depth) = fold(line, &|n: &Name| g.consts.get(&n.norm).copied()) else {
             continue;
         };
-        let mut largest: Option<i128> = Some(i128::MIN);
+        let text_of = |m: &str| funcs.get(m).map_or(m.to_string(), |f| f.name.text.clone());
+        // The largest value of each item of the cycle's measures at the
+        // entry of any of its routines (LN-989): `H1` to `Hk`.
+        let mut highest: Vec<i128> = Vec::new();
         let mut why = String::new();
-        // LN-989: what depth a list of measures shows isn't decided, so a
-        // proven build keeps no such cycle yet.
-        let listed = members.iter().find(|m| {
-            g.measures
-                .get(m.as_str())
-                .is_some_and(|(_, _, ms)| ms.len() > 1)
-        });
-        if let Some(m) = listed {
-            largest = None;
-            let name = funcs
-                .get(m.as_str())
-                .map_or(m.as_str(), |f| f.name.text.as_str());
-            why = format!(
-                "the measures of `{name}` are a list compared in order, whose largest chain of calls the ranges don't bound yet (LN-989)"
-            );
-        }
-        for m in members.iter().filter(|_| listed.is_none()) {
-            match measure_ivs.get(m).copied().flatten() {
-                Some(iv) if iv.hi < INF => largest = largest.map(|l| l.max(iv.hi)),
-                _ => {
-                    largest = None;
-                    let name = funcs
-                        .get(m.as_str())
-                        .map_or(m.as_str(), |f| f.name.text.as_str());
-                    why = format!("the measure of `{name}` has no upper bound the ranges can show");
-                    break;
+        for m in members {
+            let ivs = measure_ivs.get(m).cloned().unwrap_or_default();
+            if ivs.is_empty() {
+                continue;
+            }
+            if !highest.is_empty() && ivs.len() != highest.len() {
+                highest.clear();
+                why = format!(
+                    "the routines of the cycle have lists of measures of different lengths (`{}` has {})",
+                    text_of(m),
+                    ivs.len()
+                );
+                break;
+            }
+            highest.resize(ivs.len(), 0);
+            let mut bounded = true;
+            for (k, iv) in ivs.iter().enumerate() {
+                match iv {
+                    Some(iv) if iv.hi < INF => highest[k] = highest[k].max(iv.hi),
+                    _ => {
+                        bounded = false;
+                        why = if ivs.len() == 1 {
+                            format!(
+                                "the measure of `{}` has no upper bound the ranges can show",
+                                text_of(m)
+                            )
+                        } else {
+                            format!(
+                                "measure {} of `{}` has no upper bound the ranges can show",
+                                k + 1,
+                                text_of(m)
+                            )
+                        };
+                    }
                 }
             }
+            if !bounded {
+                highest.clear();
+                break;
+            }
         }
+        // `(H1 + 1) * ... * (Hk + 1) - 1` lists lie below the largest
+        // start; one measure gives `H1`.
+        let largest = if highest.is_empty() {
+            None
+        } else {
+            let count = highest
+                .iter()
+                .try_fold(1_i128, |n, h| n.checked_mul(h.max(&0) + 1));
+            if count.is_none() {
+                why = "the measures' ranges allow more lists than 2^127".into();
+            }
+            count.map(|n| n - 1)
+        };
+        let how = if highest.len() > 1 {
+            let terms: Vec<String> = highest
+                .iter()
+                .map(|h| format!("{}", h.max(&0) + 1))
+                .collect();
+            format!(
+                "the measures are at most ({}) at any call, so at most {} - 1 lists lie below the largest start",
+                highest
+                    .iter()
+                    .map(|h| h.max(&0).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                terms.join(" * ")
+            )
+        } else {
+            String::new()
+        };
         let (proof, why) = match largest {
+            Some(l) if l <= depth && highest.len() > 1 => (
+                Some(format!(
+                    "{how}: at most {l} calls run below the first, within {depth}"
+                )),
+                String::new(),
+            ),
             Some(l) if l <= depth => (
                 Some(format!(
                     "the measures start at most at {}, so at most {} calls run below the first, within {depth}",
@@ -6501,6 +6565,10 @@ fn cycle_depths(
                     l.max(0)
                 )),
                 String::new(),
+            ),
+            Some(l) if highest.len() > 1 => (
+                None,
+                format!("{how}: a chain of {l} calls below the first fits them, more than {depth}"),
             ),
             Some(l) => (
                 None,

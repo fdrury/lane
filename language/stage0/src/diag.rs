@@ -1699,7 +1699,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `-- decreases e;` (R5, LN-550). The depth bounds the stack: `N + 1` frames of its \
       cycle at most. The measure is why the depth holds: a whole number at least 0 that \
       every recursive call makes smaller, so a chain of calls can't be longer than the \
-      measure's largest value, which a proven build shows is at most `N` (L0917). SPARK \
+      measure's largest value, which a proven build shows is at most `N` (L0917); a list \
+      of measures compared in order (LN-773) bounds it by the lists below its largest \
+      start, `(H1 + 1) * ... * (Hk + 1) - 1` with `Hk` each item's largest value at any \
+      call of the cycle (LN-989). SPARK \
       asks for the measure only (`Subprogram_Variant`), and leaves the stack to a separate \
       analysis; Lane asks for both, so the stack report needs no other tool.",
     ),
