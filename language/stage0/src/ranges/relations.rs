@@ -260,6 +260,15 @@ impl<'p> Fa<'p, '_> {
     fn len_term(&self, a: &Expr, used: bool) -> Option<Term> {
         match &a.kind {
             ExprKind::Name(n) => {
+                // Text's capacity is not its length, and a text whose
+                // stores change its length has no term (LN-195); a text
+                // that keeps its length, `.used()`, is its length.
+                if self.is_text_name(&n.norm) {
+                    if !used || self.text_changes(&n.norm) {
+                        return None;
+                    }
+                    return Some(Term::Len(self.var_of(n)?));
+                }
                 let v = self.var_of(n)?;
                 let var = &self.vars[v];
                 if var.coll || var.rank == 0 {
@@ -286,7 +295,8 @@ impl<'p> Fa<'p, '_> {
     pub(super) fn len_lin(&self, a: &Expr, facts: &[Fact]) -> Option<Linear> {
         match &a.kind {
             ExprKind::Name(_) | ExprKind::Call { .. } => {
-                if let Some(t) = self.len_term(a, false) {
+                // Text's length is its characters in use (LN-195).
+                if let Some(t) = self.len_term(a, self.table.ty(a).is_text()) {
                     return Some((Lin::term(t), Iv::point(0)));
                 }
                 Some((Lin::default(), self.length(a, facts)))
@@ -830,7 +840,8 @@ impl<'p> Fa<'p, '_> {
                 let Some(a) = sub.get(n.norm.as_str()) else {
                     return self.var_of(n).and_then(|_| self.lin_of(e, facts));
                 };
-                if *used {
+                // Text's `.used()` is its length (LN-195), a view's too.
+                if *used && !self.table.ty(a).is_text() {
                     match self.len_term(a, true) {
                         Some(t) => Some((Lin::term(t), Iv::point(0))),
                         None => Some((Lin::default(), Iv::new(0, self.length(a, facts).hi))),

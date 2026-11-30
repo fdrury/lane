@@ -888,6 +888,9 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             Term::Var(v) => fa.vars[v].name.norm.clone(),
             Term::Restarts(c) => format!("{}.restarts()", fa.ctxs[c].name.norm),
             Term::Len(ARGUMENTS) => "argument_count()".into(),
+            Term::Len(v) if fa.is_text_name(&fa.vars[v].name.norm) => {
+                format!("{}.used()", fa.vars[v].name.norm)
+            }
             Term::Len(v) => format!("{}.capacity()", fa.vars[v].name.norm),
             Term::Size(v) => format!("{}.used()", fa.vars[v].name.norm),
             Term::ArgLen(v) => format!("argument({}).capacity()", fa.vars[v].name.norm),

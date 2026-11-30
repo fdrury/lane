@@ -1330,6 +1330,40 @@ struct Fa<'p, 'g> {
     fnorm: String,
     /// Each variable's predicates (LN-546), to prove at its stores.
     predicates: Vec<(usize, &'p Proof)>,
+    /// The texts this routine assigns after their declaration (LN-195):
+    /// their length changes, so nothing is related to it. A text no
+    /// statement assigns (a parameter, an input read once) keeps the
+    /// length it starts with, as an array does.
+    changed_texts: HashSet<String>,
+}
+
+/// The names a routine assigns (`x := ...`, `x[i] := ...`, `x.f := ...`).
+#[derive(Default)]
+struct Assigned(HashSet<String>);
+
+impl crate::walk::VisitMut for Assigned {
+    fn stmt(&mut self, s: &mut Stmt) {
+        if let StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } = &s.kind {
+            let mut e = target;
+            loop {
+                e = match &e.kind {
+                    ExprKind::Name(n) => {
+                        self.0.insert(n.norm.clone());
+                        break;
+                    }
+                    ExprKind::Index { base, .. } => {
+                        self.0.insert(base.norm.clone());
+                        break;
+                    }
+                    ExprKind::Field { base, .. }
+                    | ExprKind::Element { base, .. }
+                    | ExprKind::View { base, .. } => base,
+                    _ => break,
+                };
+            }
+        }
+        crate::walk::walk_stmt(self, s);
+    }
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -1373,6 +1407,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             fnorm: String::new(),
             proving: std::cell::Cell::new(false),
             predicates: Vec::new(),
+            changed_texts: HashSet::new(),
         }
     }
 
@@ -1985,6 +2020,14 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     fn function(&mut self, f: &'p Function) {
         self.fnorm = f.name.norm.clone();
+        let mut body = f.body.clone();
+        let mut assigned = Assigned::default();
+        crate::walk::walk_block(&mut assigned, &mut body);
+        self.changed_texts = assigned
+            .0
+            .into_iter()
+            .filter(|n| self.is_text_name(n))
+            .collect();
         for (k, p) in f.params.iter().enumerate() {
             let whole = holds_whole(&p.name.norm);
             let iv = self.g.fns.get(&f.name.norm).and_then(|s| {
@@ -2036,7 +2079,12 @@ impl<'p, 'g> Fa<'p, 'g> {
             let name = |p: PTerm| match p {
                 PTerm::Param(k) | PTerm::Len(k) => {
                     let n = &f.params[k].name.text;
-                    if matches!(p, PTerm::Len(_)) {
+                    if matches!(p, PTerm::Len(_))
+                        && text_named(&f.params[k].name.norm, &self.g.text_sizes)
+                    {
+                        // Text's length is its characters in use (LN-195).
+                        format!("{n}.used()")
+                    } else if matches!(p, PTerm::Len(_)) {
                         format!("{n}.capacity()")
                     } else {
                         n.clone()
@@ -2105,7 +2153,16 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.scan_init(init, facts);
         }
         let whole = holds_whole(&d.name.norm);
-        let dims: Vec<Option<i128>> = d.dims.iter().map(|x| self.fold(x)).collect();
+        let mut dims: Vec<Option<i128>> = d.dims.iter().map(|x| self.fold(x)).collect();
+        // Text's length is the characters in use, which every store
+        // changes (LN-195): its size is its capacity, not its length.
+        let text_cap = if self.is_text_name(&d.name.norm) {
+            let cap = dims.first().copied().flatten();
+            dims = vec![None; dims.len()];
+            Some(cap)
+        } else {
+            None
+        };
         let coll = is_coll(&d.name.norm);
         let what = format!("`{}`", d.name.text);
         if module_level {
@@ -2130,15 +2187,18 @@ impl<'p, 'g> Fa<'p, 'g> {
         };
         // A size known only when the program runs is fixed when the
         // array is made.
-        let lens = d
-            .dims
-            .iter()
-            .zip(&dims)
-            .map(|(x, n)| match n {
-                Some(n) => Len::Iv(Iv::point(*n)),
-                None => Len::Of(x, facts.clone()),
-            })
-            .collect();
+        let lens = match text_cap {
+            Some(cap) => vec![Len::Iv(Iv::new(0, cap.unwrap_or(INF))); dims.len()],
+            None => d
+                .dims
+                .iter()
+                .zip(&dims)
+                .map(|(x, n)| match n {
+                    Some(n) => Len::Iv(Iv::point(*n)),
+                    None => Len::Of(x, facts.clone()),
+                })
+                .collect(),
+        };
         let var = Var {
             name: d.name.clone(),
             kind,
@@ -2630,16 +2690,32 @@ impl<'p, 'g> Fa<'p, 'g> {
         if !dims.is_empty() {
             return dims;
         }
-        // A named text type is text of its declared size.
+        // Text (a named text type's too) has a length known only when the
+        // program runs: its characters in use (LN-195).
         let norm = match &e.kind {
             ExprKind::Name(n) => &n.norm,
             ExprKind::Field { field, .. } => &field.norm,
             _ => return dims,
         };
         match record_unit(norm).and_then(|u| self.g.text_sizes.get(&u).copied()) {
-            Some(size) => vec![Some(size)],
+            Some(_) => vec![None],
             None => dims,
         }
+    }
+
+    /// Whether a value named `norm` holds text (LN-195): `__text`, or a
+    /// named text type, nullable or not.
+    fn is_text_name(&self, norm: &str) -> bool {
+        text_named(norm, &self.g.text_sizes)
+    }
+
+    /// Whether `norm` is text whose length may change here: assigned in
+    /// this routine after its declaration, or module-level (LN-195).
+    pub(super) fn text_changes(&self, norm: &str) -> bool {
+        self.is_text_name(norm)
+            && (self.changed_texts.contains(norm)
+                || (self.g.vars.contains_key(norm)
+                    && !self.vars.iter().any(|v| v.name.norm == norm)))
     }
 
     fn declared_dims(&self, e: &Expr) -> Vec<Option<i128>> {
@@ -3277,6 +3353,18 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// The capacity of an array, text, or collection expression.
     fn length(&self, e: &Expr, facts: &[Fact]) -> Iv {
+        let len = self.length_of(e, facts);
+        // Text holds at most its capacity (LN-195).
+        match self.table.ty(e).present() {
+            crate::types::Type::Text(crate::types::Dim::Fixed(c)) => {
+                let cap = Iv::new(0, *c as i128);
+                len.meet(cap).unwrap_or(cap)
+            }
+            _ => len,
+        }
+    }
+
+    fn length_of(&self, e: &Expr, facts: &[Fact]) -> Iv {
         let unknown = self.unknown_len();
         match &e.kind {
             ExprKind::View { base, length, .. } => {
@@ -3327,10 +3415,15 @@ impl<'p, 'g> Fa<'p, 'g> {
             return None;
         }
         match &e.kind {
-            ExprKind::Length { base, .. } => {
+            ExprKind::Length { base, used } => {
                 let ExprKind::Name(n) = &base.kind else {
                     return None;
                 };
+                // Text's capacity is not its length, and a text whose
+                // stores change its length bounds nothing (LN-195).
+                if self.is_text_name(&n.norm) && (!*used || self.text_changes(&n.norm)) {
+                    return None;
+                }
                 let a = self.var_of(n)?;
                 (!self.vars[a].coll).then_some((a, 0))
             }
@@ -3751,6 +3844,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                     .unwrap_or(self.unknown_len()),
             ),
             ExprKind::Length { base, used } => {
+                // Text's capacity is its own, not its length (LN-195).
+                if let (false, crate::types::Type::Text(crate::types::Dim::Fixed(c))) =
+                    (*used, self.table.ty(base).present())
+                {
+                    return Some(Iv::point(*c as i128));
+                }
                 let len = self.length(base, facts);
                 Some(if *used { Iv::new(0, len.hi) } else { len })
             }
@@ -6124,11 +6223,17 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         &format!("{} range LOW .. HIGH;", f.name.text),
                         &r.file,
                     );
-                    let dims = f
+                    let dims: Vec<Option<i128>> = f
                         .dims
                         .iter()
                         .map(|d| fold(d, &|n: &Name| v.const_of(&n.norm)))
                         .collect();
+                    // Text's length is its characters in use (LN-195).
+                    let dims = if text_named(&f.name.norm, &g.text_sizes) {
+                        vec![None; dims.len()]
+                    } else {
+                        dims
+                    };
                     fields.insert(
                         f.name.norm.clone(),
                         FieldSig {
@@ -6152,11 +6257,14 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         is_const: d.is_const,
                         whole: holds_whole(&d.name.norm),
                         iv,
-                        dims: d
-                            .dims
-                            .iter()
-                            .map(|x| fold(x, &|n: &Name| v.const_of(&n.norm)))
-                            .collect(),
+                        dims: if text_named(&d.name.norm, &g.text_sizes) {
+                            vec![None; d.dims.len()]
+                        } else {
+                            d.dims
+                                .iter()
+                                .map(|x| fold(x, &|n: &Name| v.const_of(&n.norm)))
+                                .collect()
+                        },
                         coll: is_coll(&d.name.norm),
                     },
                 );
@@ -6682,7 +6790,13 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
                     if p.rank == 0 {
                         continue;
                     }
-                    let dims = fa.dim_ivs(a, facts);
+                    // Text's length: a literal's, or at most a capacity
+                    // (LN-195).
+                    let dims = if fa.table.ty(a).is_text() {
+                        vec![fa.length(a, facts)]
+                    } else {
+                        fa.dim_ivs(a, facts)
+                    };
                     for (j, slot) in entry[k].iter_mut().enumerate() {
                         let iv = dims.get(j).copied().unwrap_or(unknown);
                         *slot = Some(slot.map_or(iv, |o| o.hull(iv)));
@@ -7149,4 +7263,15 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
 struct Lin<'e> {
     terms: std::collections::BTreeMap<String, (i128, &'e Expr, bool)>,
     k: i128,
+}
+
+/// Whether a value named `norm` holds plain text (LN-195), `__text`,
+/// nullable or not, whose size is its capacity. A named text type's value
+/// has no size of its own (its length is unknown, `dims_of`), and an
+/// array of them is an array.
+fn text_named(norm: &str, _text_sizes: &HashMap<String, i128>) -> bool {
+    let Some(unit) = crate::names::unit(norm) else {
+        return false;
+    };
+    unit.strip_suffix("_n").unwrap_or(unit) == "text"
 }
