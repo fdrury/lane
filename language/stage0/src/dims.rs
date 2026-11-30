@@ -3,15 +3,15 @@
 //! means.
 //!
 //! - **Declarations** name every dimension in one bracket,
-//!   `variable grid__flag[x: 140, y: 140] := { all := false };`, as do record
+//!   `variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };`, as do record
 //!   fields and outcome payloads; a parameter leaves the sizes out,
 //!   `grid__flag[x:, y:]`. An array of one dimension names none
-//!   (`line__text[80]`, `row__count_i[]`). The parser checks these forms
+//!   (`line__text[80__count_i]`, `row__count_i[]`). The parser checks these forms
 //!   (L0633, L0635, L0638).
 //! - **Indices and views** name every dimension, in declaration order:
-//!   `grid__flag[x: first + 3, y: first + 5]` (an element),
-//!   `grid__flag[x: all, y: first + 2]` (a column),
-//!   `grid__flag[x: first + 2 .. first + 4, y: all]` (three whole rows). Only
+//!   `grid__flag[x: first + 3__count_i, y: first + 5__count_i]` (an element),
+//!   `grid__flag[x: all, y: first + 2__count_i]` (a column),
+//!   `grid__flag[x: first + 2__count_i .. first + 4__count_i, y: all]` (three whole rows). Only
 //!   one order is accepted, so each element is written one way and the
 //!   brackets read as the declaration does; a different order is L0636,
 //!   whose fix-it gives the declared one.
@@ -27,8 +27,8 @@
 //!
 //! This pass runs first, before every other check: it checks the names
 //! and rewrites each named index into the positional form the rest of the
-//! compiler knows (`grid[first + 3][first + 5]`, `grid[all][first + 2]`,
-//! a row `grid[first + 2]` when the whole dimensions come last), so the
+//! compiler knows (`grid[first + 3__count_i][first + 5__count_i]`, `grid[all][first + 2__count_i]`,
+//! a row `grid[first + 2__count_i]` when the whole dimensions come last), so the
 //! checker, the engines, and native code are unchanged. Every name it
 //! checks is written in the program; the checker's messages show the
 //! positions it rewrote with their names again (`show_named`).
@@ -116,7 +116,7 @@ thread_local! {
     static LABELS: RefCell<HashMap<Span, (usize, Vec<String>)>> = RefCell::new(HashMap::new());
 }
 
-/// One part of a named index, as written: `x: first + 3`, `y: all`.
+/// One part of a named index, as written: `x: first + 3__count_i`, `y: all`.
 pub fn show_part(p: &NamedPart) -> String {
     let show = crate::units::show;
     match &p.kind {
@@ -133,7 +133,7 @@ pub fn show_part(p: &NamedPart) -> String {
 }
 
 /// The brackets of an index or view this pass rewrote, shown as written
-/// (`[x: first + 3, y: all]`), or `None` for any other: each bracket is
+/// (`[x: first + 3__count_i, y: all]`), or `None` for any other: each bracket is
 /// a position, or a view's start and length (`Some(None)` runs to the
 /// end; `[all]` is a start of `first` with no length).
 pub fn show_named(brackets: Vec<(&Expr, Option<Option<&Expr>>)>) -> Option<String> {
@@ -480,7 +480,7 @@ impl Resolver {
                     format!("`{}` is text, and a list makes an array of texts", d.name.text),
                 )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2, column: 3]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2__count_i, column: 3__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -550,7 +550,7 @@ impl Resolver {
                     ),
                     )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type line is text[80];`, then `{base}__line[100]`); a grid of characters is a character array (`{base}__character[row: 5, column: 5]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type line is text[80];`, then `{base}__line[100__count_i]`); a grid of characters is a character array (`{base}__character[row: 5__count_i, column: 5__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -822,7 +822,7 @@ impl Resolver {
                         self.expr(l);
                     }
                 }
-                // A view of rows `grid[i][first .. first + 2]` was reported at
+                // A view of rows `grid[i][first .. first + 2__count_i]` was reported at
                 // its rows.
                 if !matches!(base.kind, ExprKind::Index { .. } | ExprKind::Element { .. }) {
                     let array = self.shape_of(base);
@@ -976,7 +976,7 @@ impl Resolver {
     }
 
     /// L0633: positions written one bracket each (`grid[i][j]`, a row
-    /// `grid[i]`, a view `grid[all][first + 2]`) into an array whose
+    /// `grid[i]`, a view `grid[all][first + 2__count_i]`) into an array whose
     /// dimensions are named, with the named form to write.
     fn positional(
         &mut self,
@@ -1538,7 +1538,7 @@ fn fill_last(e: &mut Expr, array: &Expr, dim: usize, name: String) {
 /// The positional form of a named index or view whose parts are in
 /// declaration order (`names`, when they were checked): a bracket per
 /// dimension, with the whole dimensions at the end left out, as the
-/// parser builds `grid[i][j]`, `grid[i]`, and `grid[all][first + 2]`.
+/// parser builds `grid[i][j]`, `grid[i]`, and `grid[all][first + 2__count_i]`.
 fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span) -> Expr {
     let all_names: Vec<String> = match &names {
         Some(n) => n.iter().map(|n| n.text.clone()).collect(),

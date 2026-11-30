@@ -13,7 +13,7 @@ in [grammar.md](../grammar.md) 5; holes that name a format are built too
 (LN-660). Tasks, interrupts, shared values, and channels are built too, in the
 same form (LN-663, LN-500 to LN-512, design notes 13.2 and 11.1): `task`,
 `interrupt`, `health`, `shared`, and `channel` blocks, with each time
-naming its unit in its key (`every__milliseconds: 5,`, LN-1260, LN-1300);
+naming its unit in its key (`every: 5__milliseconds_i,`, LN-1260, LN-1300);
 and a `target` block may give the timing model `lane timing` uses
 (`cycles_per__microseconds: 100,`, `cost_div: 40,`), with no `system`
 when Lane has no back end for its core (LN-1306). What is left:

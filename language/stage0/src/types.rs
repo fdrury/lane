@@ -56,10 +56,10 @@ pub enum Type {
     /// A value that may be `null` (R82).
     Nullable(Box<Type>),
     /// An array: its element and one size per dimension, outermost first.
-    /// An array of characters (`row__character[5]`) is a plain array.
+    /// An array of characters (`row__character[5__count_i]`) is a plain array.
     Array(Box<Type>, Vec<Dim>),
     /// Text (LN-195, LN-230): a capacity and the characters in use. The
-    /// dimension is the capacity (`line__text[80]`, a named text type's,
+    /// dimension is the capacity (`line__text[80__count_i]`, a named text type's,
     /// R95; a literal's is its length). Indexed, it gives a character in
     /// use; an array of texts is an array of `Text` elements.
     Text(Dim),

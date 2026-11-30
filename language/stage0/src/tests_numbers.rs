@@ -92,9 +92,24 @@ pub(crate) fn division_program() -> (String, String) {
     let mut dividends = String::new();
     let mut divisors = String::new();
     let mut out = String::new();
+    // Each number carries its name (R108): `-7__count_i`.
+    let named = |s: &str| {
+        s.split(' ')
+            .map(|w| {
+                match w
+                    .trim_start_matches('-')
+                    .starts_with(|c: char| c.is_ascii_digit())
+                {
+                    true => format!("{w}__count_i"),
+                    false => w.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     for (p, d, want) in table {
-        dividends.push_str(&format!("    {p},\n"));
-        divisors.push_str(&format!("    {d},\n"));
+        dividends.push_str(&format!("    {},\n", named(p)));
+        divisors.push_str(&format!("    {},\n", named(d)));
         for w in want {
             out.push_str(w);
             out.push('\n');
@@ -103,7 +118,7 @@ pub(crate) fn division_program() -> (String, String) {
     let mut src = format!(
         "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);\n        restart loop_each;\n    }} end loop_each\n"
     );
-    src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807, d__count_i range -4 .. 4) {\n");
+    src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, d__count_i range -4__count_i .. 4__count_i) {\n");
     for m in METHODS {
         src.push_str(&format!(
             "    start context_{m} {{\n        constant ROUNDED__COUNT_I := (p__count_i / d__count_i).{m}();\n        write_output(\"{{ROUNDED__COUNT_I}}\\n\");\n        leave context_{m};\n    }} end context_{m}\n"
@@ -132,9 +147,9 @@ pub(crate) fn conversion_program() -> (String, String) {
     let mut out = String::new();
     for (unit, v, want) in table {
         if unit == "half" {
-            halves.push_str(&format!("    {v},\n"));
+            halves.push_str(&format!("    {v}__half_metres_i,\n"));
         } else {
-            feet.push_str(&format!("    {v},\n"));
+            feet.push_str(&format!("    {v}__feet_i,\n"));
         }
         for w in want {
             out.push_str(w);
@@ -146,8 +161,9 @@ pub(crate) fn conversion_program() -> (String, String) {
     );
     src.push_str("    return;\n}\n");
     for (unit, name) in [("half", "h__half_metres_i"), ("feet", "f__feet_i")] {
+        let named = &name[1..];
         src.push_str(&format!(
-            "\nprocedure from_{unit}({name} range -100 .. 100) {{\n    variable m__metres_i range -100 .. 100 := 0;\n"
+            "\nprocedure from_{unit}({name} range -100{named} .. 100{named}) {{\n    variable m__metres_i range -100__metres_i .. 100__metres_i := 0;\n"
         ));
         for m in METHODS {
             src.push_str(&format!(
@@ -220,16 +236,16 @@ fn rounding_matches_the_reference() {
 fn a_division_says_how_it_rounds_unless_proved_exact() {
     let body = |line: &str| {
         main_with(&format!(
-            "    constant TEN__COUNT_I := 10;\n    constant FIVE__COUNT_I := TEN__COUNT_I / 2;\n    constant GUESS__COUNT_I := 7;\n    constant PAIR__COUNT_I := 2;\n    constant ROWS__COUNT_I := 3;\n    constant SEATS__COUNT_I := 6;\n    variable x__count_i range 0 .. 9 := GUESS__COUNT_I;\n    variable y__count_i range ? := 0;\n{line}"
+            "    constant TEN__COUNT_I := 10__count_i;\n    constant FIVE__COUNT_I := TEN__COUNT_I / 2__count_i;\n    constant GUESS__COUNT_I := 7__count_i;\n    constant PAIR__COUNT_I := 2__count_i;\n    constant ROWS__COUNT_I := 3__count_i;\n    constant SEATS__COUNT_I := 6__count_i;\n    variable x__count_i range 0 .. 9__count_i := GUESS__COUNT_I;\n    variable y__count_i range ? := 0;\n{line}"
         ))
     };
     // Proved exact: the divisor is the constant 1 (or -1), or both sides
     // are constants that divide evenly.
     for line in [
-        "    y__count_i := x__count_i / 1;\n",
-        "    y__count_i := x__count_i / -1;\n",
+        "    y__count_i := x__count_i / 1__count_i;\n",
+        "    y__count_i := x__count_i / -1__count_i;\n",
         "    y__count_i := TEN__COUNT_I / FIVE__COUNT_I;\n",
-        "    constant SHARE__COUNT_I := 12 / 4;\n    y__count_i := SHARE__COUNT_I;\n",
+        "    constant SHARE__COUNT_I := 12__count_i / 4__count_i;\n    y__count_i := SHARE__COUNT_I;\n",
         "    y__count_i := (TEN__COUNT_I * ROWS__COUNT_I) / SEATS__COUNT_I;\n",
         "    y__count_i := (x__count_i / PAIR__COUNT_I).round_toward_zero();\n",
         "    y__count_i := (x__count_i / PAIR__COUNT_I).round_nearest_even() * ROWS__COUNT_I;\n",
@@ -246,45 +262,48 @@ fn a_division_says_how_it_rounds_unless_proved_exact() {
     for line in [
         "    y__count_i := x__count_i / PAIR__COUNT_I;\n",
         "    y__count_i := TEN__COUNT_I / ROWS__COUNT_I;\n",
-        "    constant SHARE__COUNT_I := 7 / 2;\n    y__count_i := SHARE__COUNT_I;\n",
+        "    constant SHARE__COUNT_I := 7__count_i / 2__count_i;\n    y__count_i := SHARE__COUNT_I;\n",
         "    y__count_i := x__count_i / x__count_i;\n",
         "    write_output(x__count_i / ROWS__COUNT_I);\n",
-        "    y__count_i := (x__count_i / PAIR__COUNT_I) + 1;\n",
+        "    y__count_i := (x__count_i / PAIR__COUNT_I) + 1__count_i;\n",
     ] {
         assert_eq!(codes(&body(line)), vec!["L0717"], "{line}");
     }
     // Sizes, capacities, and range bounds too.
     assert_eq!(
-        codes("variable a__count_i[10 / 3] range 0 .. 9 := { all := 0 };\n"),
+        codes("variable a__count_i[10__count_i / 3__count_i] range 0 .. 9__count_i := { all := 0 };\n"),
         vec!["L0717"]
     );
-    assert!(codes("variable a__count_i[10 / 2] range 0 .. 9 := { all := 0 };\n").is_empty());
+    assert!(codes(
+        "variable a__count_i[10__count_i / 2__count_i] range 0 .. 9__count_i := { all := 0 };\n"
+    )
+    .is_empty());
     assert!(
-        codes("variable a__count_i[(10 / 3).round_toward_positive()] range 0 .. 9 := { all := 0 };\nprocedure main(void) {\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n")
+        codes("variable a__count_i[(10__count_i / 3__count_i).round_toward_positive()] range 0 .. 9__count_i := { all := 0 };\nprocedure main(void) {\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n")
             .is_empty()
     );
     assert_eq!(
-        codes("variable a__count_i range 0 .. 10 / 3 := 0;\n"),
+        codes("variable a__count_i range 0 .. 10__count_i / 3__count_i := 0;\n"),
         vec!["L0717"]
     );
     // The fix-it rounds toward zero, and names the others.
     let d = diags(&body(
-        "    y__count_i := (x__count_i + 1) / PAIR__COUNT_I;\n",
+        "    y__count_i := (x__count_i + 1__count_i) / PAIR__COUNT_I;\n",
     ));
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
         d[0].message,
-        "`(x__count_i + 1) / PAIR__COUNT_I` can leave a remainder, so it says how it rounds (R104)"
+        "`(x__count_i + 1__count_i) / PAIR__COUNT_I` can leave a remainder, so it says how it rounds (R104)"
     );
     assert_eq!(
         d[0].help.as_deref(),
         Some(
-            "write `((x__count_i + 1) / PAIR__COUNT_I).round_toward_zero()` to drop the remainder, or round another way with `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or `.round_nearest_even()`; only a division the compiler proves exact needs none (its divisor is the constant 1, or both sides are constants that divide evenly)"
+            "write `((x__count_i + 1__count_i) / PAIR__COUNT_I).round_toward_zero()` to drop the remainder, or round another way with `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or `.round_nearest_even()`; only a division the compiler proves exact needs none (its divisor is the constant 1, or both sides are constants that divide evenly)"
         )
     );
     // A constant rounded when compiling gives its value to sizes.
     let sizes = main_with(
-        "    constant HALF__COUNT_I := (7 / 2).round_toward_positive();\n    constant DEBT_HALF__COUNT_I := (-7 / 2).round_away_from_zero();\n    variable a__count_i[HALF__COUNT_I] range ? := { all := 0 };\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{DEBT_HALF__COUNT_I}\\n\");\n",
+        "    constant HALF__COUNT_I := (7__count_i / 2__count_i).round_toward_positive();\n    constant DEBT_HALF__COUNT_I := (-7__count_i / 2__count_i).round_away_from_zero();\n    variable a__count_i[HALF__COUNT_I] range ? := { all := 0 };\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{DEBT_HALF__COUNT_I}\\n\");\n",
     );
     assert_eq!(run(&sizes).unwrap(), "4\n-4\n");
 }
@@ -294,7 +313,7 @@ fn rounding_methods_have_their_new_names() {
     // The old names are errors that name the new one, after a conversion
     // or a division, and nothing else is reported.
     let d = diags(&main_with(
-        "    constant GUESS__COUNT_I := 7;\n    constant PAIR__COUNT_I := 2;\n    variable x__count_i range 0 .. 9 := GUESS__COUNT_I;\n    write_output((x__count_i / PAIR__COUNT_I).round_down());\n",
+        "    constant GUESS__COUNT_I := 7__count_i;\n    constant PAIR__COUNT_I := 2__count_i;\n    variable x__count_i range 0 .. 9__count_i := GUESS__COUNT_I;\n    write_output((x__count_i / PAIR__COUNT_I).round_down());\n",
     ));
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0718");
@@ -306,7 +325,7 @@ fn rounding_methods_have_their_new_names() {
         ("ROUND_NEAREST", "round_nearest_even"),
     ] {
         let src = main_with(&format!(
-            "    constant PLANK__FEET_I := 10;\n    variable f__feet_i range ? := PLANK__FEET_I;\n    variable m__metres_i range ? := f__feet_i.{old}();\n    write_output(\"{{m__metres_i}}\\n\");\n"
+            "    constant PLANK__FEET_I := 10__feet_i;\n    variable f__feet_i range ? := PLANK__FEET_I;\n    variable m__metres_i range ? := f__feet_i.{old}();\n    write_output(\"{{m__metres_i}}\\n\");\n"
         ));
         let d = crate::front_end_with(&src, &recipes).1;
         assert_eq!(d.len(), 1, "{old}: {d:#?}");
@@ -326,7 +345,7 @@ fn ranges_and_units_follow_the_rounding() {
     // zero it is 4, proved in range.
     let src = |m: &str| {
         main_with(&format!(
-            "    constant LOAD__COUNT_I := 9;\n    constant PAIR__COUNT_I := 2;\n    variable x__count_i range 9 .. 9 := LOAD__COUNT_I;\n    variable h__count_i range 0 .. 4 := (x__count_i / PAIR__COUNT_I).{m}();\n    write_output(\"{{h__count_i}}\\n\");\n"
+            "    constant LOAD__COUNT_I := 9__count_i;\n    constant PAIR__COUNT_I := 2__count_i;\n    variable x__count_i range 9__count_i .. 9__count_i := LOAD__COUNT_I;\n    variable h__count_i range 0 .. 4__count_i := (x__count_i / PAIR__COUNT_I).{m}();\n    write_output(\"{{h__count_i}}\\n\");\n"
         ))
     };
     assert!(codes(&src("round_toward_zero")).is_empty());
@@ -339,7 +358,7 @@ fn ranges_and_units_follow_the_rounding() {
     let recipes = crate::units::tests::conversions();
     let body = |dest: &str| {
         main_with(&format!(
-            "    constant SPRINT__METRES_I := 100;\n    constant SPRINT__SECONDS_I := 7;\n    variable d__metres_i range ? := SPRINT__METRES_I;\n    variable t__seconds_i range 1 .. 60 := SPRINT__SECONDS_I;\n    variable {dest} range ? := (d__metres_i / t__seconds_i).round_nearest_even();\n    write_output(\"1\\n\");\n"
+            "    constant SPRINT__METRES_I := 100__metres_i;\n    constant SPRINT__SECONDS_I := 7__seconds_i;\n    variable d__metres_i range ? := SPRINT__METRES_I;\n    variable t__seconds_i range 1__seconds_i .. 60__seconds_i := SPRINT__SECONDS_I;\n    variable {dest} range ? := (d__metres_i / t__seconds_i).round_nearest_even();\n    write_output(\"1\\n\");\n"
         ))
     };
     assert!(codes_with(&recipes, &body("v__metres_per_second_i")).is_empty());
@@ -347,7 +366,7 @@ fn ranges_and_units_follow_the_rounding() {
     // Stored where it converts and can round, the conversion says how
     // too: the division rounds first, then the conversion.
     let twice = main_with(
-        "    constant ROPE__FEET_I := 1000;\n    constant PIECES__COUNT_I := 3;\n    variable f__feet_i range ? := ROPE__FEET_I;\n    variable n__count_i range 1 .. 9 := PIECES__COUNT_I;\n    variable m__metres_i range ? := (f__feet_i / n__count_i).round_toward_zero().round_nearest_even();\n    write_output(\"{m__metres_i}\\n\");\n",
+        "    constant ROPE__FEET_I := 1000__feet_i;\n    constant PIECES__COUNT_I := 3__count_i;\n    variable f__feet_i range ? := ROPE__FEET_I;\n    variable n__count_i range 1__count_i .. 9__count_i := PIECES__COUNT_I;\n    variable m__metres_i range ? := (f__feet_i / n__count_i).round_toward_zero().round_nearest_even();\n    write_output(\"{m__metres_i}\\n\");\n",
     );
     // 1000 / 3 is 333 feet toward zero, which is 101.4984 metres.
     assert_eq!(
@@ -378,7 +397,7 @@ fn digits_are_grouped_by_threes_and_fours() {
         let src = if n.starts_with("0x") || n.starts_with("0b") {
             format!("constant N__BITS32 := {n};\n")
         } else {
-            format!("constant N__COUNT_I := {n};\n")
+            format!("constant N__COUNT_I := {n}__count_i;\n")
         };
         assert!(codes(&src).is_empty(), "{n}: {:?}", codes(&src));
     }
@@ -395,7 +414,7 @@ fn digits_are_grouped_by_threes_and_fours() {
         let src = if n.starts_with("0x") || n.starts_with("0b") {
             format!("constant N__BITS32 := {n};\n")
         } else {
-            format!("constant N__COUNT_I := {n};\n")
+            format!("constant N__COUNT_I := {n}__count_i;\n")
         };
         let d = diags(&src);
         assert_eq!(d.len(), 1, "{n}: {d:#?}");
@@ -415,13 +434,13 @@ fn digits_are_grouped_by_threes_and_fours() {
     assert!(codes_with(&recipe("0.000_25"), "").is_empty());
     assert_eq!(codes_with(&recipe("0.00025"), ""), vec!["L0107"]);
     // `_` goes only between digits.
-    assert!(codes("constant N__COUNT_I := 1_000_;\n").contains(&"L0106"));
-    assert!(codes("constant N__COUNT_I := 1__000;\n").contains(&"L0106"));
+    assert!(codes("constant N__COUNT_I := 1_000___count_i;\n").contains(&"L0106"));
+    assert!(codes("constant N__COUNT_I := 1__000__count_i;\n").contains(&"L0106"));
     // The value is the digits'.
     let src = format!(
         "{}{}",
         main_with(
-            "    constant WORD_LIMIT__COUNT_I := 4_294_967_295;\n    constant LOWEST__COUNT_I := -9_223_372_036_854_775_807 - 1;\n    constant ALL_SET__BITS32 := 0xFFFF_FFFF;\n    write_output(\"{WORD_LIMIT__COUNT_I}\\n\");\n    write_output(\"{LOWEST__COUNT_I}\\n\");\n    write_hex(to_bits64(to_count(ALL_SET__BITS32)), DIGITS32__COUNT_I);\n",
+            "    constant WORD_LIMIT__COUNT_I := 4_294_967_295__count_i;\n    constant LOWEST__COUNT_I := -9_223_372_036_854_775_807__count_i - 1__count_i;\n    constant ALL_SET__BITS32 := 0xFFFF_FFFF;\n    write_output(\"{WORD_LIMIT__COUNT_I}\\n\");\n    write_output(\"{LOWEST__COUNT_I}\\n\");\n    write_hex(to_bits64(to_count(ALL_SET__BITS32)), DIGITS32__COUNT_I);\n",
         ),
         crate::tests::hex_helper!()
     );
@@ -431,9 +450,12 @@ fn digits_are_grouped_by_threes_and_fours() {
     );
     // Messages show numbers grouped, as they are written.
     let d = diags(&main_with(
-        "    constant SHARE__COUNT_I := 12_345 / 10_000;\n    write_output(\"{SHARE__COUNT_I}\\n\");\n",
+        "    constant SHARE__COUNT_I := 12_345__count_i / 10_000__count_i;\n    write_output(\"{SHARE__COUNT_I}\\n\");\n",
     ));
-    assert!(d[0].message.contains("`12_345 / 10_000`"), "{d:#?}");
+    assert!(
+        d[0].message.contains("`12_345__count_i / 10_000__count_i`"),
+        "{d:#?}"
+    );
     assert!(crate::diag::explain("L0107").is_some());
 }
 
@@ -442,11 +464,11 @@ fn digits_are_grouped_by_threes_and_fours() {
 /// as it is; anywhere else the literal is a bit pattern.
 #[test]
 fn a_whole_number_may_be_written_in_binary_or_hex_as_its_declared_value() {
-    let src = r#"constant NOT_AVAILABLE__COUNT_I := 0b1111_1111_1111;
-constant MASK__COUNT_I := 0xFF;
+    let src = r#"constant NOT_AVAILABLE__COUNT_I := 0b1111_1111_1111__count_i;
+constant MASK__COUNT_I := 0xFF__count_i;
 procedure main(void) {
-    variable zero__count_i range 0 .. 4095 := 0x0;
-    variable code__count_i range 0 .. 4095 := NOT_AVAILABLE__COUNT_I;
+    variable zero__count_i range 0 .. 4095__count_i := 0x0;
+    variable code__count_i range 0 .. 4095__count_i := NOT_AVAILABLE__COUNT_I;
     write_output("{NOT_AVAILABLE__COUNT_I} {MASK__COUNT_I} {code__count_i} {zero__count_i}\n");
     start context_code if code__count_i == NOT_AVAILABLE__COUNT_I {
         write_output("not available\n");
@@ -458,33 +480,33 @@ procedure main(void) {
     assert_eq!(codes(src), Vec::<&str>::new(), "{:?}", diags(src));
     assert_eq!(run(src).unwrap(), "4095 255 4095 0\nnot available\n");
     // The largest whole number fits; one more doesn't (L0106).
-    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF;
+    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF__count_i;
 procedure main(void) {
     write_output("{TOP__COUNT_I}\n");
     return;
 }
 "#;
     assert_eq!(run(largest).unwrap(), "9223372036854775807\n");
-    let d = diags("constant TOP__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF;\n");
+    let d = diags("constant TOP__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF__count_i;\n");
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0106"]);
     assert!(
         d[0].message
-            .contains("`0xFFFF_FFFF_FFFF_FFFF` is beyond the largest whole number"),
+            .contains("`0xFFFF_FFFF_FFFF_FFFF__count_i` is beyond the largest whole number"),
         "{}",
         d[0].message
     );
-    // A variable's value other than 0 or 1 is named by a constant (R108),
-    // shown as written, named in the variable's unit.
+    // A bare one carries its name (LN-1144), named in the variable's
+    // unit.
     let d = diags(
         "procedure main(void) {\n    variable code__count_i range ? := 0xFFF;\n    return;\n}\n",
     );
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0851"]);
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0311"]);
     assert!(d[0].message.starts_with("`0xFFF`"), "{}", d[0].message);
     assert!(
         d[0].help
             .as_deref()
             .unwrap_or_default()
-            .contains("`constant MEANING__COUNT_I := 0xFFF;`"),
+            .contains("`0xFFF__count_i`"),
         "{:?}",
         d[0].help
     );
@@ -513,7 +535,7 @@ procedure main(void) {
 fn a_decimal_beyond_a_whole_number_is_an_error_when_checking() {
     let program = |value: &str| {
         format!(
-            r#"constant BIG__COUNT_I := {value};
+            r#"constant BIG__COUNT_I := {value}__count_i;
 procedure main(void) {{
     write_output("{{BIG__COUNT_I}}");
     return;
@@ -553,7 +575,7 @@ procedure main(void) {{
     }
     // A range's bound too, reported once.
     let d = diags(
-        "procedure main(void) {\n    variable n__count_i range 0 .. 9_999_999_999_999_999_999 := 0;\n    return;\n}\n",
+        "procedure main(void) {\n    variable n__count_i range 0 .. 9_999_999_999_999_999_999__count_i := 0;\n    return;\n}\n",
     );
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),

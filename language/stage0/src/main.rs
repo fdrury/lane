@@ -331,6 +331,25 @@ pub fn check_parsed_in(
     items.append(&mut program.items);
     program.items = items;
     program.imported = imported;
+    // LN-1144: every number but `0` carries its name, checked as written,
+    // before anything adds numbers of its own (sizes, encodings).
+    let bare_at = diags.len();
+    // A number the lexer already refused (L0106, L0107, L0312) is not
+    // reported again as bare.
+    let refused: Vec<span::Span> = diags
+        .iter()
+        .filter(|d| matches!(d.code, "L0106" | "L0107" | "L0312"))
+        .map(|d| d.span)
+        .collect();
+    diags.extend(literals::check(&program.items).into_iter().filter(|d| {
+        d.code != "L0311"
+            || !refused.iter().any(|r| {
+                r.file == d.span.file
+                    && r.line == d.span.line
+                    && r.col < d.span.end_col
+                    && d.span.col < r.end_col
+            })
+    }));
     // LN-207: bit encodings of records are checked, and each `encoded` and
     // `decoded` becomes a call of a Lane function written for it, which
     // everything below checks as it checks the program's own.
@@ -342,8 +361,6 @@ pub fn check_parsed_in(
     diags.extend(formats::resolve(&mut program, formats));
     // R109: a constant without a written size takes its value's.
     diags.extend(sizes::infer(&mut program));
-    // R108: numbers in expressions are named constants.
-    diags.extend(literals::check(&program.items));
     // LN-502: where connections stand, and how the concurrency built-ins
     // use them.
     diags.extend(tasks::check_source(&program, program.clock.as_deref()));
@@ -373,6 +390,9 @@ pub fn check_parsed_in(
     // converts, below.
     let (unit_diags, unit_report) = units::check(&program);
     c.diags.extend(unit_diags);
+    // L0311's help names the number as the unit checker found it, from
+    // the unit of where it stands (LN-1144).
+    units::name_bare(&mut diags[bare_at..], &unit_report);
     units::apply(&mut program, &unit_report);
     // Every name resolved and every expression typed (LN-320, LN-325),
     // for the checks below; again at the end, once range checks and
@@ -446,15 +466,6 @@ pub fn check_parsed_in(
         .map(|d| d.span)
         .collect();
     diags.retain(|d| d.code != "L0834" || !narrowed.iter().any(|n| inside(*n, &d.span)));
-    // LN-731: a named literal (`5__count_i`) is reported once, by the
-    // lexer's L0106, which says what to write today; its number isn't
-    // reported again as one that needs a name.
-    let named: Vec<span::Span> = diags
-        .iter()
-        .filter(|d| d.code == "L0106" && d.message.contains("is a named literal"))
-        .map(|d| d.span)
-        .collect();
-    diags.retain(|d| d.code != "L0851" || !named.contains(&d.span));
     // LN-668: an item renamed on its `use` line has its new name alone in
     // this file, so its old name is not declared here; say what to write.
     for u in &program.uses {
@@ -1392,40 +1403,40 @@ mod tests {
     // Runnable programs, shared with the native back end's differential
     // tests (`native/mod.rs`), which run each on the VM and natively.
     pub(crate) const CONTEXTS_GUARDS_AND_CALLS: &str = r#"
-function sum_to__count_i(limit__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function sum_to__count_i(limit__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     variable total__count_i range ? := 0;
-    variable index__count_i range ? := 1;
+    variable index__count_i range ? := 1__count_i;
     start loop_sum {
         leave loop_sum if index__count_i > limit__count_i;
         total__count_i := total__count_i + index__count_i;
-        index__count_i := index__count_i + 1;
+        index__count_i := index__count_i + 1__count_i;
         restart loop_sum;
     } end loop_sum
     return total__count_i;
 }
 
-constant SUM_UP_TO__COUNT_I := 10;
-constant DOUBLING__COUNT_I := 2;
-constant FILL__COUNT_I := 7;
-constant LAST_COLUMN__COUNT_I := 2;
-constant MARK__COUNT_I := 9;
-constant DIVIDEND__COUNT_I := -7;
-constant DIVISOR__COUNT_I := 3;
-constant HALVING__COUNT_I := 2;
+constant SUM_UP_TO__COUNT_I := 10__count_i;
+constant DOUBLING__COUNT_I := 2__count_i;
+constant FILL__COUNT_I := 7__count_i;
+constant LAST_COLUMN__COUNT_I := 2__count_i;
+constant MARK__COUNT_I := 9__count_i;
+constant DIVIDEND__COUNT_I := -7__count_i;
+constant DIVISOR__COUNT_I := 3__count_i;
+constant HALVING__COUNT_I := 2__count_i;
 
-function double__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function double__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return value__count_i * DOUBLING__COUNT_I;
 }
 
 procedure main(void) {
     variable result__count_i range ? := sum_to__count_i(SUM_UP_TO__COUNT_I);
-    variable grid__count_i[x: 2, y: 3] range ? := { all := FILL__COUNT_I };
-    variable name__text[8] := "lane";
+    variable grid__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := FILL__COUNT_I };
+    variable name__text[8__count_i] := "lane";
     result__count_i := double__count_i(result__count_i);
     write_output("{result__count_i}\n");
-    grid__count_i[x: first + 1, y: first + LAST_COLUMN__COUNT_I] := MARK__COUNT_I;
+    grid__count_i[x: first + 1__count_i, y: first + LAST_COLUMN__COUNT_I] := MARK__COUNT_I;
     start context_written_50 {
-        constant SHOWN_50__COUNT_I := grid__count_i[x: first + 1, y: first + LAST_COLUMN__COUNT_I] + grid__count_i[x: first, y: first];
+        constant SHOWN_50__COUNT_I := grid__count_i[x: first + 1__count_i, y: first + LAST_COLUMN__COUNT_I] + grid__count_i[x: first, y: first];
         write_output("{SHOWN_50__COUNT_I}");
         leave context_written_50;
     } end context_written_50
@@ -1447,21 +1458,21 @@ procedure main(void) {
 }
 "#;
 
-    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    write_output(\"{a__count_i[first + SIZE__COUNT_I]}\");\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2;\n";
+    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    write_output(\"{a__count_i[first + SIZE__COUNT_I]}\");\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2__count_i;\n";
 
-    pub(crate) const CHECK_DIVIDE: &str = "constant DIVIDEND__COUNT_I := 7;\nconstant DIVISOR__COUNT_I := 3;\nconstant HALVING__COUNT_I := 2;\nprocedure main(void) {\n    start context_written_53 {\n        constant SHOWN_53__COUNT_I := (DIVIDEND__COUNT_I / HALVING__COUNT_I).round_toward_zero();\n        write_output(\"{SHOWN_53__COUNT_I}\");\n        leave context_written_53;\n    } end context_written_53\n    write_output(\"\\n\");\n    start context_written_54 {\n        constant SHOWN_54__COUNT_I := DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_54__COUNT_I}\");\n        leave context_written_54;\n    } end context_written_54\n    write_output(\"\\n\");\n    start context_written_55 {\n        constant SHOWN_55__COUNT_I := -DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_55__COUNT_I}\");\n        leave context_written_55;\n    } end context_written_55\n    write_output(\"\\n\");\n    start context_written_56 {\n        constant SHOWN_56__COUNT_I := DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_56__COUNT_I}\");\n        leave context_written_56;\n    } end context_written_56\n    write_output(\"\\n\");\n    start context_written_57 {\n        constant SHOWN_57__COUNT_I := -DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_57__COUNT_I}\");\n        leave context_written_57;\n    } end context_written_57\n    write_output(\"\\n\");\n    return;\n}\n";
+    pub(crate) const CHECK_DIVIDE: &str = "constant DIVIDEND__COUNT_I := 7__count_i;\nconstant DIVISOR__COUNT_I := 3__count_i;\nconstant HALVING__COUNT_I := 2__count_i;\nprocedure main(void) {\n    start context_written_53 {\n        constant SHOWN_53__COUNT_I := (DIVIDEND__COUNT_I / HALVING__COUNT_I).round_toward_zero();\n        write_output(\"{SHOWN_53__COUNT_I}\");\n        leave context_written_53;\n    } end context_written_53\n    write_output(\"\\n\");\n    start context_written_54 {\n        constant SHOWN_54__COUNT_I := DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_54__COUNT_I}\");\n        leave context_written_54;\n    } end context_written_54\n    write_output(\"\\n\");\n    start context_written_55 {\n        constant SHOWN_55__COUNT_I := -DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_55__COUNT_I}\");\n        leave context_written_55;\n    } end context_written_55\n    write_output(\"\\n\");\n    start context_written_56 {\n        constant SHOWN_56__COUNT_I := DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_56__COUNT_I}\");\n        leave context_written_56;\n    } end context_written_56\n    write_output(\"\\n\");\n    start context_written_57 {\n        constant SHOWN_57__COUNT_I := -DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_57__COUNT_I}\");\n        leave context_written_57;\n    } end context_written_57\n    write_output(\"\\n\");\n    return;\n}\n";
 
-    pub(crate) const CHECK_ZERO: &str = "procedure main(void) {\n    variable z__count_i range ? := 0;\n    constant SHOWN_60__COUNT_I := (DIVIDEND__COUNT_I / z__count_i).round_toward_zero();\n    write_output(\"{SHOWN_60__COUNT_I}\");\n    return;\n}\nconstant DIVIDEND__COUNT_I := 7;\n";
+    pub(crate) const CHECK_ZERO: &str = "procedure main(void) {\n    variable z__count_i range ? := 0;\n    constant SHOWN_60__COUNT_I := (DIVIDEND__COUNT_I / z__count_i).round_toward_zero();\n    write_output(\"{SHOWN_60__COUNT_I}\");\n    return;\n}\nconstant DIVIDEND__COUNT_I := 7__count_i;\n";
 
-    pub(crate) const CHECK_ORDERED: &str = "constant START__COUNT_I := 5;
-constant LOW_BAR__COUNT_I := 3;
-constant HIGH_BAR__COUNT_I := 4;
-constant SIZE__COUNT_I := 2;
-constant ARM_A2__COUNT_I := 2;
-constant ARM_A3__COUNT_I := 3;
-constant ARM_B1__COUNT_I := 4;
-constant ARM_B2__COUNT_I := 5;
-constant ARM_B3__COUNT_I := 6;
+    pub(crate) const CHECK_ORDERED: &str = "constant START__COUNT_I := 5__count_i;
+constant LOW_BAR__COUNT_I := 3__count_i;
+constant HIGH_BAR__COUNT_I := 4__count_i;
+constant SIZE__COUNT_I := 2__count_i;
+constant ARM_A2__COUNT_I := 2__count_i;
+constant ARM_A3__COUNT_I := 3__count_i;
+constant ARM_B1__COUNT_I := 4__count_i;
+constant ARM_B2__COUNT_I := 5__count_i;
+constant ARM_B3__COUNT_I := 6__count_i;
 procedure main(void) {
     variable n__count_i range ? := START__COUNT_I;
     variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };
@@ -1491,11 +1502,11 @@ procedure main(void) {
 ";
 
     pub(crate) const IF_AND_WHILE: &str = r#"
-constant START__COUNT_I := 12;
-constant LIMIT__COUNT_I := 10;
-constant TARGET__COUNT_I := 5;
-constant STEP__COUNT_I := 2;
-constant NEVER_SHOWN__COUNT_I := 999;
+constant START__COUNT_I := 12__count_i;
+constant LIMIT__COUNT_I := 10__count_i;
+constant TARGET__COUNT_I := 5__count_i;
+constant STEP__COUNT_I := 2__count_i;
+constant NEVER_SHOWN__COUNT_I := 999__count_i;
 
 procedure main(void) {
     variable count__count_i range ? := START__COUNT_I;
@@ -1528,19 +1539,19 @@ procedure main(void) {
 "#;
 
     pub(crate) const ARMS_FLAGS_AND_CONTRACTS: &str = r#"
-function sign_of__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000
--- ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
+function sign_of__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i
+-- ensures (sign_of__count_i >= -1__count_i) and (sign_of__count_i <= 1__count_i);
 {
     start context_pick if value__count_i > 0 {
-        return 1;
+        return 1__count_i;
     } else if value__count_i < 0 {
-        return -1;
+        return -1__count_i;
     } else {
         return 0;
     } end context_pick
 }
 
-function half__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000
+function half__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i
 -- requires (value__count_i mod HALVING__COUNT_I) == 0;
 {
     return (value__count_i / HALVING__COUNT_I).round_toward_zero();
@@ -1550,7 +1561,7 @@ procedure main(void) {
     variable seen__flag := false;
     write_output("{sign_of__count_i(NEGATIVE_PROBE__COUNT_I)}");
     write_output("\n");
-    start context_mark if sign_of__count_i(POSITIVE_PROBE__COUNT_I) == 1 {
+    start context_mark if sign_of__count_i(POSITIVE_PROBE__COUNT_I) == 1__count_i {
         seen__flag := true;
         leave context_mark;
     } else {
@@ -1571,18 +1582,18 @@ procedure main(void) {
     return;
 }
 
-constant HALVING__COUNT_I := 2;
-constant NEGATIVE_PROBE__COUNT_I := -5;
-constant POSITIVE_PROBE__COUNT_I := 3;
-constant EVEN_PROBE__COUNT_I := 8;
-constant ODD_PROBE__COUNT_I := 7;
+constant HALVING__COUNT_I := 2__count_i;
+constant NEGATIVE_PROBE__COUNT_I := -5__count_i;
+constant POSITIVE_PROBE__COUNT_I := 3__count_i;
+constant EVEN_PROBE__COUNT_I := 8__count_i;
+constant ODD_PROBE__COUNT_I := 7__count_i;
 "#;
 
-    pub(crate) const INCREMENTS: &str = "procedure main(void) {\n    variable n__count_i range ? := 1;\n    n__count_i := n__count_i + 1;\n    n__count_i := n__count_i + 1;\n    n__count_i := n__count_i - 1;\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
+    pub(crate) const INCREMENTS: &str = "procedure main(void) {\n    variable n__count_i range ? := 1__count_i;\n    n__count_i := n__count_i + 1__count_i;\n    n__count_i := n__count_i + 1__count_i;\n    n__count_i := n__count_i - 1__count_i;\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
 
-    pub(crate) const COMPOUND_ASSIGNMENT: &str = "constant START__COUNT_I := 10;\nconstant GAIN__COUNT_I := 5;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {\n    variable n__count_i range ? := START__COUNT_I;\n    n__count_i := n__count_i + GAIN__COUNT_I;\n    n__count_i := n__count_i - (LOSS__COUNT_I + 1);\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
+    pub(crate) const COMPOUND_ASSIGNMENT: &str = "constant START__COUNT_I := 10__count_i;\nconstant GAIN__COUNT_I := 5__count_i;\nconstant LOSS__COUNT_I := 2__count_i;\nprocedure main(void) {\n    variable n__count_i range ? := START__COUNT_I;\n    n__count_i := n__count_i + GAIN__COUNT_I;\n    n__count_i := n__count_i - (LOSS__COUNT_I + 1__count_i);\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
 
-    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };\n    write_output(\"{name__text.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{name__text.used()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.x.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.y.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8__count_i] := \"lane\";\n    variable grid__count_i[x: 3__count_i, y: 5__count_i] range ? := { all := 0 };\n    write_output(\"{name__text.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{name__text.used()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.x.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\"{grid__count_i.y.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n";
 
     /// Writes a bit pattern as `0x` and `digits` hex digits, and a line
     /// break: a bit pattern has no default format in a hole (LN-253).
@@ -1590,21 +1601,21 @@ constant ODD_PROBE__COUNT_I := 7;
         () => {
             r#"
 constant HEX_DIGITS__TEXT := "0123456789abcdef";
-constant NIBBLE_BITS__COUNT_I := 4;
+constant NIBBLE_BITS__COUNT_I := 4__count_i;
 constant LOW_NIBBLE__BITS64 := 0x0000_0000_0000_000f;
-constant DIGITS8__COUNT_I := 2;
-constant DIGITS16__COUNT_I := 4;
-constant DIGITS32__COUNT_I := 8;
-constant DIGITS64__COUNT_I := 16;
-procedure write_hex(value__bits64, digits__count_i range 1 .. 16) {
+constant DIGITS8__COUNT_I := 2__count_i;
+constant DIGITS16__COUNT_I := 4__count_i;
+constant DIGITS32__COUNT_I := 8__count_i;
+constant DIGITS64__COUNT_I := 16__count_i;
+procedure write_hex(value__bits64, digits__count_i range 1__count_i .. 16__count_i) {
     write_hex_digits(value__bits64, digits__count_i);
     write_output("\n");
     return;
 }
-procedure write_hex_digits(value__bits64, digits__count_i range 1 .. 16) {
+procedure write_hex_digits(value__bits64, digits__count_i range 1__count_i .. 16__count_i) {
     write_output("0x");
     start loop_digit if loop_digit.restarts() < digits__count_i {
-        constant SHIFT__COUNT_I := ((digits__count_i - 1) - loop_digit.restarts()) * NIBBLE_BITS__COUNT_I;
+        constant SHIFT__COUNT_I := ((digits__count_i - 1__count_i) - loop_digit.restarts()) * NIBBLE_BITS__COUNT_I;
         constant DIGIT__COUNT_I := to_count((value__bits64 >> SHIFT__COUNT_I) and LOW_NIBBLE__BITS64);
         write_output(HEX_DIGITS__TEXT[first + DIGIT__COUNT_I]);
         restart loop_digit;
@@ -1620,15 +1631,15 @@ procedure write_hex_digits(value__bits64, digits__count_i range 1 .. 16) {
         r#"
 constant ALL_ONES__BITS32 := 0xffff_ffff;
 constant LOW_NIBBLE__BITS32 := 0x0000_000f;
-constant SAMPLE__COUNT_I := 200;
-constant NIBBLE_WIDTH__COUNT_I := 4;
-constant ROTATE_LEFT__COUNT_I := 30;
-constant ROTATE_RIGHT__COUNT_I := 2;
+constant SAMPLE__COUNT_I := 200__count_i;
+constant NIBBLE_WIDTH__COUNT_I := 4__count_i;
+constant ROTATE_LEFT__COUNT_I := 30__count_i;
+constant ROTATE_RIGHT__COUNT_I := 2__count_i;
 constant ALTERNATE_BYTES__BITS32 := 0x00ff_00ff;
 constant BIT_FOUR__BITS32 := 0x10;
 constant DOUBLER__BITS8 := 0x02;
-constant DIVIDEND__COUNT_I := 17;
-constant DIVISOR__COUNT_I := 5;
+constant DIVIDEND__COUNT_I := 17__count_i;
+constant DIVISOR__COUNT_I := 5__count_i;
 
 procedure main(void) {
     variable a__bits32 := ALL_ONES__BITS32;
@@ -1659,39 +1670,39 @@ procedure main(void) {
 
     pub(crate) const BITS_SHIFT: &str = concat!(
         "constant HIGH_AND_LOW__BITS32 := 0x8000_0001;
-constant WORD_WIDTH__COUNT_I := 32;
-constant OVERSHIFT__COUNT_I := 40;
+constant WORD_WIDTH__COUNT_I := 32__count_i;
+constant OVERSHIFT__COUNT_I := 40__count_i;
 procedure main(void) {
     variable a__bits32 := HIGH_AND_LOW__BITS32;
     write_hex(to_bits64(to_count(a__bits32 << WORD_WIDTH__COUNT_I)), DIGITS32__COUNT_I);
     write_hex(to_bits64(to_count(a__bits32 >> OVERSHIFT__COUNT_I)), DIGITS32__COUNT_I);
-    write_hex(to_bits64(to_count(a__bits32 <<% (WORD_WIDTH__COUNT_I + 1))), DIGITS32__COUNT_I);
+    write_hex(to_bits64(to_count(a__bits32 <<% (WORD_WIDTH__COUNT_I + 1__count_i))), DIGITS32__COUNT_I);
     return;
 }
 ",
         hex_helper!()
     );
 
-    pub(crate) const ARRAY_RESULTS: &str = "constant LENGTH__COUNT_I := 3;
-constant DOUBLING__COUNT_I := 2;
-constant STARTING_VALUES__COUNT_I[3] := {
-    1,
-    2,
-    3,
+    pub(crate) const ARRAY_RESULTS: &str = "constant LENGTH__COUNT_I := 3__count_i;
+constant DOUBLING__COUNT_I := 2__count_i;
+constant STARTING_VALUES__COUNT_I[3__count_i] := {
+    1__count_i,
+    2__count_i,
+    3__count_i,
 };
-function double_all__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable out__count_i[3] range -1_000_000_000 .. 1_000_000_000 := values__count_i;
+function double_all__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable out__count_i[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := values__count_i;
     variable i__count_i range ? := 0;
     start loop_each if i__count_i < LENGTH__COUNT_I {
         out__count_i[first + i__count_i] := values__count_i[first + i__count_i] * DOUBLING__COUNT_I;
-        i__count_i := i__count_i + 1;
+        i__count_i := i__count_i + 1__count_i;
         restart loop_each;
     } end loop_each
     return out__count_i;
 }
 procedure main(void) {
-    variable v__count_i[3] range ? := STARTING_VALUES__COUNT_I;
-    variable w__count_i[3] range ? := double_all__count_i(double_all__count_i(v__count_i));
+    variable v__count_i[3__count_i] range ? := STARTING_VALUES__COUNT_I;
+    variable w__count_i[3__count_i] range ? := double_all__count_i(double_all__count_i(v__count_i));
     v__count_i := double_all__count_i(v__count_i);
     write_output(\"{{\");
     start loop_shown_160 for shown_160__count_i in w__count_i {
@@ -1708,10 +1719,10 @@ procedure main(void) {
 }
 ";
 
-    pub(crate) const ARRAY_COPY: &str = "constant FILL__COUNT_I := 7;
+    pub(crate) const ARRAY_COPY: &str = "constant FILL__COUNT_I := 7__count_i;
 procedure main(void) {
-    variable a__count_i[3] range ? := { all := FILL__COUNT_I };
-    variable b__count_i[3] range ? := { all := 0 };
+    variable a__count_i[3__count_i] range ? := { all := FILL__COUNT_I };
+    variable b__count_i[3__count_i] range ? := { all := 0 };
     b__count_i := a__count_i;
     write_output(\"{{\");
     start loop_shown_172 for shown_172__count_i in b__count_i {
@@ -1729,8 +1740,8 @@ procedure main(void) {
 ";
 
     pub(crate) const ARRAY_PARAMETERS: &str = r#"
-function total__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+function total__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable sum__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_each for value__count_i in values__count_i {
         sum__count_i := sum__count_i + value__count_i;
         restart loop_each;
@@ -1738,15 +1749,15 @@ function total__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000)
     return sum__count_i;
 }
 
-function first_of_three__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000
+function first_of_three__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i
 -- requires values__count_i.capacity() == EXPECTED_LENGTH__COUNT_I;
 {
     return values__count_i[first];
 }
 
 procedure main(void) {
-    variable short__count_i[2] range ? := { all := SHORT_FILL__COUNT_I };
-    variable long__count_i[4] range ? := { all := 1 };
+    variable short__count_i[2__count_i] range ? := { all := SHORT_FILL__COUNT_I };
+    variable long__count_i[4__count_i] range ? := { all := 1__count_i };
     write_output("{total__count_i(short__count_i)}");
     write_output("\n");
     write_output("{total__count_i(long__count_i)}");
@@ -1756,18 +1767,18 @@ procedure main(void) {
     return;
 }
 
-constant EXPECTED_LENGTH__COUNT_I := 3;
-constant SHORT_FILL__COUNT_I := 5;
+constant EXPECTED_LENGTH__COUNT_I := 3__count_i;
+constant SHORT_FILL__COUNT_I := 5__count_i;
 "#;
 
     pub(crate) const FOR_EACH_AND_RESTARTS: &str = r#"
-constant FILL__COUNT_I := 7;
-constant ROUNDS__COUNT_I := 3;
-constant DIGIT_PLACE__COUNT_I := 10;
+constant FILL__COUNT_I := 7__count_i;
+constant ROUNDS__COUNT_I := 3__count_i;
+constant DIGIT_PLACE__COUNT_I := 10__count_i;
 
 procedure main(void) {
-    variable word__text[8] := "lane";
-    variable grid__count_i[x: 2, y: 3] range ? := { all := FILL__COUNT_I };
+    variable word__text[8__count_i] := "lane";
+    variable grid__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := FILL__COUNT_I };
     start loop_letters for letter__character in word__text {
         start context_stop if letter__character == " " {
             leave loop_letters;
@@ -1820,20 +1831,20 @@ procedure main(void) {
 
     const GOOD: &str = r#"
 // A valid stage 0 program.
-constant VNE_AIRSPEED__KNOTS_I := 250;
-constant SAMPLE_COUNT__COUNT_I := 3;
+constant VNE_AIRSPEED__KNOTS_I := 250__knots_i;
+constant SAMPLE_COUNT__COUNT_I := 3__count_i;
 constant INITIAL_SAMPLES__VOLTS_I[SAMPLE_COUNT__COUNT_I] := {
-    1,
-    2,
-    3,
+    1__volts_i,
+    2__volts_i,
+    3__volts_i,
 };
-variable samples__volts_i[SAMPLE_COUNT__COUNT_I] range -1_000_000_000 .. 1_000_000_000 := INITIAL_SAMPLES__VOLTS_I;
-variable history__volts_i[64] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };
+variable samples__volts_i[SAMPLE_COUNT__COUNT_I] range -1_000_000_000__volts_i .. 1_000_000_000__volts_i := INITIAL_SAMPLES__VOLTS_I;
+variable history__volts_i[64__count_i] range -1_000_000_000__volts_i .. 1_000_000_000__volts_i := { all := 0 };
 
 function add_wind__knots_i(
-    true_airspeed__knots_i range -1_000_000_000 .. 1_000_000_000,
-    wind_speed__knots_i range -1_000_000_000 .. 1_000_000_000
-) range -1_000_000_000 .. 1_000_000_000 {
+    true_airspeed__knots_i range -1_000_000_000__knots_i .. 1_000_000_000__knots_i,
+    wind_speed__knots_i range -1_000_000_000__knots_i .. 1_000_000_000__knots_i
+) range -1_000_000_000__knots_i .. 1_000_000_000__knots_i {
     return true_airspeed__knots_i + wind_speed__knots_i;
 }
 
@@ -1843,7 +1854,7 @@ procedure scan(void) {
         leave loop_scan;
     } else {
         samples__volts_i[first + index__count_i] := 0;
-        index__count_i := index__count_i + 1;
+        index__count_i := index__count_i + 1__count_i;
         restart loop_scan;
     } end loop_scan
     return;
@@ -1859,16 +1870,16 @@ procedure scan(void) {
     #[test]
     fn lone_equals_is_rejected() {
         assert!(codes(
-            "variable x__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nprocedure f(void) {\n    x__count_i = 1;\n    return;\n}\n"
+            "variable x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    x__count_i = 1__count_i;\n    return;\n}\n"
         )
         .contains(&"L0104"));
     }
 
     #[test]
     fn mixed_operators_need_parentheses() {
-        let src = "constant A__COUNT_I := 1;\nconstant B__COUNT_I := 2;\nconstant C__COUNT_I := A__COUNT_I * B__COUNT_I / 2;\n";
+        let src = "constant A__COUNT_I := 1__count_i;\nconstant B__COUNT_I := 2__count_i;\nconstant C__COUNT_I := A__COUNT_I * B__COUNT_I / 2__count_i;\n";
         assert!(codes(src).contains(&"L0301"));
-        let ok = "constant A__COUNT_I := 1;\nconstant B__COUNT_I := 2;\nconstant C__COUNT_I := (A__COUNT_I * B__COUNT_I) / 2;\n";
+        let ok = "constant A__COUNT_I := 1__count_i;\nconstant B__COUNT_I := 2__count_i;\nconstant C__COUNT_I := (A__COUNT_I * B__COUNT_I) / 2__count_i;\n";
         assert!(!codes(ok).contains(&"L0301"));
     }
 
@@ -1909,30 +1920,33 @@ procedure scan(void) {
 
     #[test]
     fn subtraction_cannot_chain() {
-        assert!(codes("constant A__COUNT_I := 5 - 2 - 1;\n").contains(&"L0302"));
+        assert!(
+            codes("constant A__COUNT_I := 5__count_i - 2__count_i - 1__count_i;\n")
+                .contains(&"L0302")
+        );
     }
 
     #[test]
     fn same_associative_operator_may_chain() {
-        assert!(codes("constant A__COUNT_I := 1 + 2 + 3;\n").is_empty());
+        assert!(codes("constant A__COUNT_I := 1__count_i + 2__count_i + 3__count_i;\n").is_empty());
     }
 
     #[test]
     fn context_must_terminate() {
-        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__count_i range ? := 0;\n    start context_b {\n        x__count_i := 1;\n    } end context_b\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__count_i range ? := 0;\n    start context_b {\n        x__count_i := 1__count_i;\n    } end context_b\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0502"]);
     }
 
     #[test]
     fn context_prefix_rules() {
-        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\n";
+        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\n";
         let c = codes(src);
         assert!(c.contains(&"L0401"));
         assert!(c.contains(&"L0402"));
-        let loop_value = "variable loop_bad__count_i range 0 .. 9 := 0;\n";
+        let loop_value = "variable loop_bad__count_i range 0 .. 9__count_i := 0;\n";
         assert_eq!(codes(loop_value), vec!["L0402"]);
         // `loop` as the whole description is no prefix.
-        assert!(codes("variable loop__count_i range 0 .. 9 := 0;\n").is_empty());
+        assert!(codes("variable loop__count_i range 0 .. 9__count_i := 0;\n").is_empty());
     }
 
     /// LN-1012: a context a `restart` names, from any arm or from a
@@ -1943,11 +1957,11 @@ procedure scan(void) {
         let diags_of = |src: &str| super::front_end_with(src, &test_units()).1;
         let wrap = |body: &str| {
             format!(
-                "constant LIMIT__COUNT_I := 9;\nprocedure f(items__count_i[] range 0 .. 9) {{\n    variable n__count_i range 0 .. 9 := 0;\n{body}    return;\n}}\n"
+                "constant LIMIT__COUNT_I := 9__count_i;\nprocedure f(items__count_i[] range 0 .. 9__count_i) {{\n    variable n__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}}\n"
             )
         };
         let fine = [
-            "    start loop_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1;\n        restart loop_a;\n    } end loop_a\n",
+            "    start loop_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1__count_i;\n        restart loop_a;\n    } end loop_a\n",
             "    start loop_a for item__count_i in items__count_i {\n        start context_b if item__count_i > 0 {\n            restart loop_a;\n        } end context_b\n        restart loop_a;\n    } end loop_a\n",
             "    start context_a for item__count_i in items__count_i {\n        leave context_a;\n    } end context_a\n",
             "    start context_a if n__count_i < LIMIT__COUNT_I {\n        leave context_a;\n    } end context_a\n",
@@ -1959,7 +1973,7 @@ procedure scan(void) {
                 codes(&wrap(body))
             );
         }
-        let looping = wrap("    start context_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1;\n        restart context_a;\n    } end context_a\n");
+        let looping = wrap("    start context_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1__count_i;\n        restart context_a;\n    } end context_a\n");
         let d = diags_of(&looping);
         assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0307"]);
         assert!(
@@ -1997,32 +2011,32 @@ procedure scan(void) {
     #[test]
     fn array_rules() {
         let size =
-            "variable a__count_i[3] range -1_000_000_000 .. 1_000_000_000 := {\n    0,\n    1,\n};\n";
+            "variable a__count_i[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {\n    0,\n    1__count_i,\n};\n";
         assert!(codes(size).contains(&"L0601"));
         let comma =
-            "variable a__count_i[2] range -1_000_000_000 .. 1_000_000_000 := {\n    0,\n    1\n};\n";
+            "variable a__count_i[2__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {\n    0,\n    1__count_i\n};\n";
         assert!(codes(comma).contains(&"L0602"));
         let layout =
-            "variable a__count_i[2] range -1_000_000_000 .. 1_000_000_000 := {\n    0, 1,\n};\n";
+            "variable a__count_i[2__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {\n    0, 1__count_i,\n};\n";
         assert!(codes(layout).contains(&"L0603"));
     }
 
     #[test]
     fn conditions_belong_to_contexts() {
-        let src = "variable x__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nprocedure f(void) {\n    if x__count_i > 0 {\n        return;\n    }\n    return;\n}\n";
+        let src = "variable x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    if x__count_i > 0 {\n        return;\n    }\n    return;\n}\n";
         assert!(codes(src).contains(&"L0209"));
     }
 
     #[test]
     fn unreachable_code_is_error() {
         let src =
-            "variable x__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nprocedure f(void) {\n    return;\n    x__count_i := 1;\n}\n";
+            "variable x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    return;\n    x__count_i := 1__count_i;\n}\n";
         assert!(codes(src).contains(&"L0508"));
     }
 
     #[test]
     fn valued_functions_are_pure() {
-        let src = "variable g__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nfunction f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    g__count_i := a__count_i;\n    return a__count_i;\n}\nfunction h__count_i(out b__count_i) range -1_000_000_000 .. 1_000_000_000 {\n    return 1;\n}\n";
+        let src = "variable g__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nfunction f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    g__count_i := a__count_i;\n    return a__count_i;\n}\nfunction h__count_i(out b__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return 1__count_i;\n}\n";
         let c = codes(src);
         assert!(c.contains(&"L0614"));
         assert!(c.contains(&"L0624"));
@@ -2030,13 +2044,13 @@ procedure scan(void) {
 
     #[test]
     fn names_are_case_insensitive() {
-        let src = "variable speed__knots_i range -1_000_000_000 .. 1_000_000_000 := 0;\nvariable SPEED__KNOTS_I range -1_000_000_000 .. 1_000_000_000 := 1;\n";
+        let src = "variable speed__knots_i range -1_000_000_000__knots_i .. 1_000_000_000__knots_i := 0;\nvariable SPEED__KNOTS_I range -1_000_000_000__knots_i .. 1_000_000_000__knots_i := 1__knots_i;\n";
         assert!(codes(src).contains(&"L0604"));
     }
 
     #[test]
     fn one_statement_per_line() {
-        let src = "variable a__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nprocedure f(void) {\n    a__count_i := 1; a__count_i := 0;\n    return;\n}\n";
+        let src = "variable a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    a__count_i := 1__count_i; a__count_i := 0;\n    return;\n}\n";
         assert!(codes(src).contains(&"L0904"));
     }
 
@@ -2074,16 +2088,22 @@ procedure scan(void) {
     fn parameters_and_arguments_have_no_trailing_comma() {
         let routine = |params: &str, args: &str| {
             format!(
-                "function sum__count_i({params}) range 0 .. 18 {{\n    return a__count_i + b__count_i;\n}}\nprocedure main(void) {{\n    write_output(\"{{sum__count_i({args})}}\");\n    return;\n}}\n"
+                "function sum__count_i({params}) range 0 .. 18__count_i {{\n    return a__count_i + b__count_i;\n}}\nprocedure main(void) {{\n    write_output(\"{{sum__count_i({args})}}\");\n    return;\n}}\n"
             )
         };
-        let ab = "a__count_i range 0 .. 9, b__count_i range 0 .. 9";
-        assert!(codes(&routine(ab, "1, 1")).is_empty());
-        assert_eq!(codes(&routine(&format!("{ab},"), "1, 1")), vec!["L0216"]);
-        assert_eq!(codes(&routine(ab, "1, 1,")), vec!["L0216"]);
-        let d = super::front_end_with(&routine(ab, "1, 1,"), &test_units()).1;
+        let ab = "a__count_i range 0 .. 9__count_i, b__count_i range 0 .. 9__count_i";
+        assert!(codes(&routine(ab, "1__count_i, 1__count_i")).is_empty());
+        assert_eq!(
+            codes(&routine(&format!("{ab},"), "1__count_i, 1__count_i")),
+            vec!["L0216"]
+        );
+        assert_eq!(
+            codes(&routine(ab, "1__count_i, 1__count_i,")),
+            vec!["L0216"]
+        );
+        let d = super::front_end_with(&routine(ab, "1__count_i, 1__count_i,"), &test_units()).1;
         assert_eq!(d[0].message, "a list of arguments has no trailing comma");
-        assert_eq!((d[0].span.line, d[0].span.col), (5, 37));
+        assert_eq!((d[0].span.line, d[0].span.col), (5, 55));
     }
 
     /// LN-358: a character that isn't Lane poisons its statement, so the
@@ -2200,8 +2220,8 @@ procedure scan(void) {
     fn flags_differ_by_xor_and_are_never_compared() {
         // LN-144: `xor` of two flags, on the VM and natively alike, in a
         // function, a chain, and a condition.
-        let xor = "constant ONE__COUNT_I := 1;
-constant THREE__COUNT_I := 3;
+        let xor = "constant ONE__COUNT_I := 1__count_i;
+constant THREE__COUNT_I := 3__count_i;
 
 function differ__flag(a__flag, b__flag) {
     return a__flag xor b__flag;
@@ -2210,7 +2230,7 @@ function differ__flag(a__flag, b__flag) {
 procedure main(void) {
     constant P__FLAG := true;
     constant Q__FLAG := false;
-    variable n__count_i range 0 .. 9 := THREE__COUNT_I;
+    variable n__count_i range 0 .. 9__count_i := THREE__COUNT_I;
     start context_one if differ__flag(P__FLAG, Q__FLAG) {
         write_output(\"differ\\n\");
         leave context_one;
@@ -2235,7 +2255,7 @@ procedure main(void) {
         // `xor` of a flag and a whole number stops every time (L0834).
         let mixed = "procedure main(void) {
     constant P__FLAG := true;
-    constant N__COUNT_I := 3;
+    constant N__COUNT_I := 3__count_i;
     start context_one if P__FLAG xor N__COUNT_I {
         leave context_one;
     } end context_one
@@ -2245,13 +2265,13 @@ procedure main(void) {
         assert_eq!(codes(mixed), ["L0834"]);
         // A flag is tested as it is, and two flags differ by `xor`
         // (L0838): each help writes the replacement.
-        let compared = "constant ONE__COUNT_I := 1;
+        let compared = "constant ONE__COUNT_I := 1__count_i;
 
 function same__flag(a__flag, b__flag) {
     return a__flag == b__flag;
 }
 
-function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
+function other__flag(a__flag, b__flag, n__count_i range 0 .. 9__count_i) {
     return (n__count_i > ONE__COUNT_I) != a__flag if b__flag != false;
     return a__flag == true;
 }
@@ -2297,7 +2317,7 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
     fn conditional_contexts_need_explained_else() {
         let single = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a\n    return;\n}\n";
         assert!(codes(single).is_empty());
-        let no_else = "variable x__count_i range -1_000_000_000 .. 1_000_000_000 := 0;\nprocedure f(void) {\n    start context_a if x__count_i > 1 {\n        return;\n    } else if x__count_i < 0 {\n        return;\n    } end context_a\n    return;\n}\n";
+        let no_else = "variable x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    start context_a if x__count_i > 1__count_i {\n        return;\n    } else if x__count_i < 0 {\n        return;\n    } end context_a\n    return;\n}\n";
         assert!(codes(no_else).contains(&"L0211"));
         let silent = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert!(codes(silent).contains(&"L0210"));
@@ -2311,7 +2331,7 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
         assert_eq!(run(INCREMENTS).unwrap(), "2\n");
         assert_eq!(run(COMPOUND_ASSIGNMENT).unwrap(), "12\n");
         let with = |line: &str| {
-            format!("constant START__COUNT_I := 10;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {{\n    variable n__count_i range ? := START__COUNT_I;\n    variable xs__count_i[3] range ? := {{ all := 0 }};\n{line}    return;\n}}\n")
+            format!("constant START__COUNT_I := 10__count_i;\nconstant LOSS__COUNT_I := 2__count_i;\nprocedure main(void) {{\n    variable n__count_i range ? := START__COUNT_I;\n    variable xs__count_i[3__count_i] range ? := {{ all := 0 }};\n{line}    return;\n}}\n")
         };
         // Each shortcut is one targeted error whose fix-it is the
         // assignment, and nothing cascades from it.
@@ -2319,27 +2339,27 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
             (
                 "    n__count_i++;\n",
                 "L0111",
-                "write `n__count_i := n__count_i + 1;`",
+                "write `n__count_i := n__count_i + 1__count_i;`",
             ),
             (
                 "    n__count_i--;\n",
                 "L0111",
-                "write `n__count_i := n__count_i - 1;`",
+                "write `n__count_i := n__count_i - 1__count_i;`",
             ),
             (
                 "    ++n__count_i;\n",
                 "L0111",
-                "write `n__count_i := n__count_i + 1;`",
+                "write `n__count_i := n__count_i + 1__count_i;`",
             ),
             (
                 "    write_output(n__count_i++);\n",
                 "L0111",
-                "write `n__count_i := n__count_i + 1;`",
+                "write `n__count_i := n__count_i + 1__count_i;`",
             ),
             (
-                "    xs__count_i[first + 1]++;\n",
+                "    xs__count_i[first + 1__count_i]++;\n",
                 "L0111",
-                "write `xs__count_i[first + 1] := xs__count_i[first + 1] + 1;`",
+                "write `xs__count_i[first + 1__count_i] := xs__count_i[first + 1__count_i] + 1__count_i;`",
             ),
             (
                 "    n__count_i += LOSS__COUNT_I;\n",
@@ -2347,14 +2367,14 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
                 "write `n__count_i := n__count_i + LOSS__COUNT_I;`",
             ),
             (
-                "    n__count_i -= LOSS__COUNT_I - 1;\n",
+                "    n__count_i -= LOSS__COUNT_I - 1__count_i;\n",
                 "L0110",
-                "write `n__count_i := n__count_i - (LOSS__COUNT_I - 1);`",
+                "write `n__count_i := n__count_i - (LOSS__COUNT_I - 1__count_i);`",
             ),
             (
-                "    n__count_i += LOSS__COUNT_I + 1;\n",
+                "    n__count_i += LOSS__COUNT_I + 1__count_i;\n",
                 "L0110",
-                "write `n__count_i := n__count_i + LOSS__COUNT_I + 1;`",
+                "write `n__count_i := n__count_i + LOSS__COUNT_I + 1__count_i;`",
             ),
             (
                 "    n__count_i *= LOSS__COUNT_I;\n",
@@ -2375,9 +2395,9 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
 
     #[test]
     fn newcomer_mistakes_get_targeted_errors_without_cascades() {
-        let src = "procedure main(void) {\n    variable n__count_i range ? := 1;\n    while n__count_i < 3 {\n        n__count_i := n__count_i + 1;\n    }\n    return;\n}\n";
+        let src = "procedure main(void) {\n    variable n__count_i range ? := 1__count_i;\n    while n__count_i < 3 {\n        n__count_i := n__count_i + 1__count_i;\n    }\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0212"]);
-        let semi = "procedure main(void) {\n    variable n__count_i range ? := 1\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
+        let semi = "procedure main(void) {\n    variable n__count_i range ? := 1__count_i\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
         let d = check_source(semi);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].code, d[0].span.line), ("L0213", 2));
@@ -2388,14 +2408,14 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
         let src = LENGTH_AND_SIZE;
         assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
         let mixed = "procedure main(void) {
-    variable t__text[4] := \"ab\";
+    variable t__text[4__count_i] := \"ab\";
     write_output(t__text.capacity);
     return;
 }
 ";
         assert!(codes(mixed).contains(&"L0215"));
         // The spellings before LN-006 name the new ones.
-        let length = "procedure main(void) {\n    variable t__text[4] := \"ab\";\n    write_output(t__text.length);\n    return;\n}\n";
+        let length = "procedure main(void) {\n    variable t__text[4__count_i] := \"ab\";\n    write_output(t__text.length);\n    return;\n}\n";
         let d = check_source(length);
         assert_eq!(d[0].code, "L0240");
         assert_eq!(d[0].message, "`.length` is now written `.capacity()`");
@@ -2403,7 +2423,7 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
             d[0].help.as_deref().unwrap().contains("t__text.capacity()"),
             "{d:?}"
         );
-        let size = "procedure main(void) {\n    variable t__text[4] := \"ab\";\n    write_output(t__text.size());\n    return;\n}\n";
+        let size = "procedure main(void) {\n    variable t__text[4__count_i] := \"ab\";\n    write_output(t__text.size());\n    return;\n}\n";
         let d = check_source(size);
         assert_eq!(d[0].code, "L0241");
         assert!(
@@ -2424,7 +2444,7 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
         assert_eq!(run(plus).unwrap_err(), vec!["L0834"]);
         let shift = BITS_SHIFT;
         assert_eq!(run(shift).unwrap(), "0x00000000\n0x00000000\n0x00000003\n");
-        let percent = "constant DIVIDEND__COUNT_I := 7;\nconstant DIVISOR__COUNT_I := 3;\nprocedure main(void) {\n    write_output(DIVIDEND__COUNT_I % DIVISOR__COUNT_I);\n    return;\n}\n";
+        let percent = "constant DIVIDEND__COUNT_I := 7__count_i;\nconstant DIVISOR__COUNT_I := 3__count_i;\nprocedure main(void) {\n    write_output(DIVIDEND__COUNT_I % DIVISOR__COUNT_I);\n    return;\n}\n";
         assert!(codes(percent).contains(&"L0116"));
     }
 
@@ -2465,21 +2485,22 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
 "
         )
         .contains(&"L0409"));
-        let fine = "variable steps__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+        let fine =
+            "variable steps__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
 variable ready__flag := true;
 variable word__bits32 := 0x0;
 variable letter__character := \"a\";
 ";
         assert!(codes(fine).is_empty());
         assert!(codes(
-            "function half(a__count_i range -1_000_000_000 .. 1_000_000_000) {
+            "function half(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     return a__count_i;
 }
 "
         )
         .contains(&"L0405"));
         assert!(codes(
-            "function half__count(a__count_i range -1_000_000_000 .. 1_000_000_000) {
+            "function half__count(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     return a__count_i;
 }
 "
@@ -2493,8 +2514,8 @@ variable letter__character := \"a\";
     #[test]
     fn the_nullable_marker_goes_last() {
         let fine = "procedure report(void) {
-    variable best__count_i_n range 0 .. 9 := null;
-    variable signals__count_i_n[3] range 0 .. 9 := { all := null };
+    variable best__count_i_n range 0 .. 9__count_i := null;
+    variable signals__count_i_n[3__count_i] range 0 .. 9__count_i := { all := null };
     variable found__flag_n := null;
     best__count_i_n := signals__count_i_n[first];
     found__flag_n := best__count_i_n is null;
@@ -2507,7 +2528,7 @@ variable letter__character := \"a\";
             ("BEST__COUNT_NI", "BEST__COUNT_I_N"),
         ] {
             let src = format!(
-                "procedure report(void) {{\n    variable {old} range 0 .. 9 := null;\n    return;\n}}\n"
+                "procedure report(void) {{\n    variable {old} range 0 .. 9__count_i := null;\n    return;\n}}\n"
             );
             let d = super::front_end_with(&src, &test_units()).1;
             let codes: Vec<&str> = d.iter().map(|d| d.code).collect();
@@ -2520,12 +2541,12 @@ variable letter__character := \"a\";
         }
         // The fix-it never garbles the new form (LN-1000), and a flag has
         // no letter to put the marker after.
-        assert!(codes("variable n__count_i_n range 0 .. 9 := null;\n").is_empty());
+        assert!(codes("variable n__count_i_n range 0 .. 9__count_i := null;\n").is_empty());
         let d = super::front_end_with("variable f__flag_ni := null;\n", &test_units()).1;
         assert!(d
             .iter()
             .any(|d| d.code == "L0409" && d.message.contains("`__flag_n`")));
-        assert!(codes("variable q__count_i_queue_n[2] := { };\n").contains(&"L0409"));
+        assert!(codes("variable q__count_i_queue_n[2__count_i] := { };\n").contains(&"L0409"));
     }
 
     /// LN-981: a procedure named `x__y` whose `y` is no unit gets the
@@ -2550,7 +2571,7 @@ variable letter__character := \"a\";
     /// spelling (L0604, L0607); the same spelling keeps the short message.
     #[test]
     fn a_clash_only_by_case_names_the_other_spelling() {
-        let src = "constant SEED__COUNT_I := 42;\nvariable seed__count_i range 0 .. 99 := 0;\nprocedure main(void) {\n    variable seed__count_i range 0 .. 99 := 0;\n    variable limit__count_i range 0 .. 99 := 0;\n    variable limit__count_i range 0 .. 99 := 0;\n    return;\n}\n";
+        let src = "constant SEED__COUNT_I := 42__count_i;\nvariable seed__count_i range 0 .. 99__count_i := 0;\nprocedure main(void) {\n    variable seed__count_i range 0 .. 99__count_i := 0;\n    variable limit__count_i range 0 .. 99__count_i := 0;\n    variable limit__count_i range 0 .. 99__count_i := 0;\n    return;\n}\n";
         let d = super::front_end_with(src, &test_units()).1;
         let found: Vec<(&str, bool)> = d
             .iter()
@@ -2572,11 +2593,11 @@ variable letter__character := \"a\";
 
     #[test]
     fn values_cannot_share_a_function_name() {
-        let src = "function step__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+        let src = "function step__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return a__count_i;
 }
 procedure main(void) {
-    constant STEP__COUNT_I := step__count_i(1);
+    constant STEP__COUNT_I := step__count_i(1__count_i);
     write_output(STEP__COUNT_I);
     return;
 }
@@ -2584,21 +2605,21 @@ procedure main(void) {
         assert_eq!(codes(src), vec!["L0410"]);
         // The clash is the only error: uses of the value, which find the
         // function, are not reported again (no L0608, L0614).
-        let uses = "function total__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    return a__count_i + 1;
+        let uses = "function total__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    return a__count_i + 1__count_i;
 }
-variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
-function sum__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+variable count__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
+function sum__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     variable total__count_i range ? := 0;
     total__count_i := total__count_i + a__count_i;
-    total__count_i := total__count_i + total__count_i(1);
+    total__count_i := total__count_i + total__count_i(1__count_i);
     return total__count_i;
 }
-variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+variable sum__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
 procedure main(void) {
-    sum__count_i := 1;
-    write_output(sum__count_i + 1);
-    count__count_i := sum__count_i(1);
+    sum__count_i := 1__count_i;
+    write_output(sum__count_i + 1__count_i);
+    count__count_i := sum__count_i(1__count_i);
     return;
 }
 ";
@@ -2619,7 +2640,7 @@ procedure main(void) {
     write_output(start__lights__flag);
     return;
 }
-function on__lights__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function on__lights__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return a__count_i;
 }
 ";
@@ -2628,14 +2649,14 @@ function on__lights__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) r
 
     /// Array sizes and constants made of constant arithmetic (L0615),
     /// folded when checking; the VM and native code agree.
-    pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__COUNT_I := 25;
-constant SIZE__COUNT_I := CAPACITY__COUNT_I + 1;
-constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2) - (7 / 2).round_toward_zero()) + ((-7 rem 3) + (-7 mod 3));
-variable table__count_i[x: SIZE__COUNT_I, y: CAPACITY__COUNT_I - 20] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };
+    pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__COUNT_I := 25__count_i;
+constant SIZE__COUNT_I := CAPACITY__COUNT_I + 1__count_i;
+constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2__count_i) - (7__count_i / 2__count_i).round_toward_zero()) + ((-7__count_i rem 3__count_i) + (-7__count_i mod 3__count_i));
+variable table__count_i[x: SIZE__COUNT_I, y: CAPACITY__COUNT_I - 20__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := { all := 0 };
 procedure main(void) {
-    constant ROWS__COUNT_I := MIXED__COUNT_I / 10;
-    variable ways__count_i[CAPACITY__COUNT_I + 1] range ? := { all := 0 };
-    variable grid__count_i[x: ROWS__COUNT_I, y: (ROWS__COUNT_I * 3) mod 4] range ? := { all := 1 };
+    constant ROWS__COUNT_I := MIXED__COUNT_I / 10__count_i;
+    variable ways__count_i[CAPACITY__COUNT_I + 1__count_i] range ? := { all := 0 };
+    variable grid__count_i[x: ROWS__COUNT_I, y: (ROWS__COUNT_I * 3__count_i) mod 4__count_i] range ? := { all := 1__count_i };
     write_output(\"{ways__count_i.capacity()}\");
     write_output(\"\\n\");
     write_output(\"{table__count_i.x.capacity()}\");
@@ -2662,31 +2683,33 @@ procedure main(void) {
         };
         // Not constant: a variable, a call, `.capacity()`.
         assert_eq!(
-            check("variable n__count_i range -1_000_000_000 .. 1_000_000_000 := 1;\nvariable a__count_i[n__count_i + 1] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };\n"),
+            check("variable n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 1__count_i;\nvariable a__count_i[n__count_i + 1__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := { all := 0 };\n"),
             vec!["L0615"]
         );
         assert_eq!(
-            check("constant N__COUNT_I := 0;\nvariable a__count_i[N__COUNT_I * 5] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };\n"),
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[N__COUNT_I * 5__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := { all := 0 };\n"),
             vec!["L0615"]
         );
         // Division by zero and leaving the 64-bit range fail when checking.
         assert_eq!(
-            check("constant N__COUNT_I := 0;\nvariable a__count_i[4 / N__COUNT_I] range -1_000_000_000 .. 1_000_000_000 := { all := 0 };\n"),
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[4__count_i / N__COUNT_I] range -1_000_000_000__count_i .. 1_000_000_000__count_i := { all := 0 };\n"),
             vec!["L0625"]
         );
         assert_eq!(
-            check("constant N__COUNT_I := 5 mod (2 - 2);\n"),
+            check("constant N__COUNT_I := 5__count_i mod (2__count_i - 2__count_i);\n"),
             vec!["L0625"]
         );
         assert_eq!(
-            check("constant BIG__COUNT_I := 9_223_372_036_854_775_807;\nconstant BIGGER__COUNT_I := BIG__COUNT_I + 1;\n"),
+            check("constant BIG__COUNT_I := 9_223_372_036_854_775_807__count_i;\nconstant BIGGER__COUNT_I := BIG__COUNT_I + 1__count_i;\n"),
             vec!["L0625"]
         );
         assert_eq!(
-            check("constant LOW__COUNT_I := -9_223_372_036_854_775_808;\nconstant LOWER__COUNT_I := LOW__COUNT_I / -1;\n"),
+            check("constant LOW__COUNT_I := -9_223_372_036_854_775_808__count_i;\nconstant LOWER__COUNT_I := LOW__COUNT_I / -1__count_i;\n"),
             vec!["L0625"]
         );
-        assert!(check("constant LOW__COUNT_I := -9_223_372_036_854_775_808;\n").is_empty());
+        assert!(
+            check("constant LOW__COUNT_I := -9_223_372_036_854_775_808__count_i;\n").is_empty()
+        );
     }
 
     #[test]
@@ -2701,14 +2724,14 @@ procedure main(void) {
         crate::ranges::allow_unshown_here(false);
         assert_eq!(ran, vec!["L1013"]);
         let exact =
-            "function f__count_i(values__count_i[3]) range -1_000_000_000 .. 1_000_000_000 {
+            "function f__count_i(values__count_i[3]) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return values__count_i[first];
 }
 ";
         assert!(codes(exact).contains(&"L0413"));
-        let scalar_to_array = "function f__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return values__count_i[first];\n}\nprocedure main(void) {\n    write_output(\"{f__count_i(1)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+        let scalar_to_array = "function f__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return values__count_i[first];\n}\nprocedure main(void) {\n    write_output(\"{f__count_i(1__count_i)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
         assert!(codes(scalar_to_array).contains(&"L0411"));
-        let array_to_scalar = "function f__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] range ? := { all := 0 };\n    write_output(\"{f__count_i(a__count_i)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+        let array_to_scalar = "function f__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2__count_i] range ? := { all := 0 };\n    write_output(\"{f__count_i(a__count_i)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
         assert!(codes(array_to_scalar).contains(&"L0411"));
     }
 
@@ -2725,7 +2748,7 @@ procedure main(void) {
 
     #[test]
     fn restarts_le_warns() {
-        let src = "constant ROUNDS__COUNT_I := 3;
+        let src = "constant ROUNDS__COUNT_I := 3__count_i;
 procedure main(void) {
     start loop_a if loop_a.restarts() <= ROUNDS__COUNT_I {
         restart loop_a;
@@ -2734,7 +2757,7 @@ procedure main(void) {
 }
 ";
         assert_eq!(codes(src), vec!["L0905"]);
-        let fine = "constant ROUNDS__COUNT_I := 3;
+        let fine = "constant ROUNDS__COUNT_I := 3__count_i;
 procedure main(void) {
     start loop_a if loop_a.restarts() < ROUNDS__COUNT_I {
         restart loop_a;
@@ -2748,13 +2771,13 @@ procedure main(void) {
     #[test]
     fn parameters_are_read_only() {
         let src =
-            "function f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    a__count_i := 1;\n    return a__count_i;\n}\n";
+            "function f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    a__count_i := 1__count_i;\n    return a__count_i;\n}\n";
         assert!(codes(src).contains(&"L0606"));
     }
 
     #[test]
     fn recursion_is_rejected() {
-        let src = "function f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return g__count_i(a__count_i);\n}\nfunction g__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return f__count_i(a__count_i);\n}\n";
+        let src = "function f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return g__count_i(a__count_i);\n}\nfunction g__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return f__count_i(a__count_i);\n}\n";
         assert!(codes(src).contains(&"L0619"));
     }
 
@@ -2769,18 +2792,19 @@ procedure main(void) {
         // Functions carry their result's unit; a procedure with a unit
         // gives a result, so a bare `return` is refused (R37).
         assert!(codes(
-            "function f(a__count_i range -1_000_000_000 .. 1_000_000_000) {\n    return a__count_i;\n}\n"
+            "function f(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {\n    return a__count_i;\n}\n"
         )
         .contains(&"L0405"));
         assert!(
-            codes("procedure p__count_i(void) range 0 .. 1 {\n    return;\n}\n").contains(&"L0506")
+            codes("procedure p__count_i(void) range 0 .. 1__count_i {\n    return;\n}\n")
+                .contains(&"L0506")
         );
-        assert!(codes("procedure p(void) {\n    return 1;\n}\n").contains(&"L0507"));
+        assert!(codes("procedure p(void) {\n    return 1__count_i;\n}\n").contains(&"L0507"));
     }
 
     #[test]
     fn functions_cannot_call_procedures() {
-        let src = "procedure p(void) {\n    return;\n}\nfunction f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    p();\n    return a__count_i;\n}\n";
+        let src = "procedure p(void) {\n    return;\n}\nfunction f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    p();\n    return a__count_i;\n}\n";
         assert!(codes(src).contains(&"L0622"));
     }
 
@@ -2837,16 +2861,16 @@ procedure main(void) {
 
     pub(crate) const TYPES: &str = "// Types for the tests.
 record wheel_state {
-    speed__count_i range -1_000_000_000 .. 1_000_000_000;
-    slip__count_i range -1_000_000_000 .. 1_000_000_000;
+    speed__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    slip__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
     brake__flag;
 }
 
 record car {
     front__wheel_state;
-    history__count_i[3] range -1_000_000_000 .. 1_000_000_000;
-    name__text[8];
-    best__count_i_n range -1_000_000_000 .. 1_000_000_000;
+    history__count_i[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    name__text[8__count_i];
+    best__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i;
 }
 
 choice gate {
@@ -2882,7 +2906,7 @@ choice gate {
 
     /// What test programs print for a number that may be absent: the
     /// number, or the second argument when it is null.
-    pub(crate) const SHOW_COUNT: &str = "procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    pub(crate) const SHOW_COUNT: &str = "procedure show_count(n__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__count_i_n {
         null {
             write_output(\"{if_null__count_i}\\n\");
@@ -2896,7 +2920,7 @@ choice gate {
     return;
 }
 
-procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__index_i_n {
         null {
             write_output(\"{if_null__count_i}\\n\");
@@ -2917,8 +2941,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     }
 
     const WHEEL: &str = "    constant ROLLING__WHEEL_STATE := wheel_state {
-        speed__count_i := 10,
-        slip__count_i := 2,
+        speed__count_i := 10__count_i,
+        slip__count_i := 2__count_i,
         brake__flag := false,
     };
     variable front__wheel_state := ROLLING__WHEEL_STATE;
@@ -2928,10 +2952,10 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     /// natively: `native/differential.rs` runs them too).
     pub(crate) fn record_programs() -> Vec<(String, &'static str)> {
         let fields = main_with(&format!(
-            "{WHEEL}    constant SKID__COUNT_I := 3;
-    constant LOGGED__COUNT_I := 7;
-    constant SLIPPING__COUNT_I := 9;
-    constant TOP_SPEED__COUNT_I := 99;
+            "{WHEEL}    constant SKID__COUNT_I := 3__count_i;
+    constant LOGGED__COUNT_I := 7__count_i;
+    constant SLIPPING__COUNT_I := 9__count_i;
+    constant TOP_SPEED__COUNT_I := 99__count_i;
     write_output(\"wheel_state {{{{ \");
     write_output(\"speed__count_i := \");
     write_output(\"{{front__wheel_state.speed__count_i}}\");
@@ -2947,7 +2971,7 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     }} end context_shown_14
     write_output(\" }}}}\");
     write_output(\"\\n\");
-    front__wheel_state.speed__count_i := front__wheel_state.speed__count_i + 1;
+    front__wheel_state.speed__count_i := front__wheel_state.speed__count_i + 1__count_i;
     front__wheel_state.slip__count_i := front__wheel_state.slip__count_i + SKID__COUNT_I;
     write_output(\"{{front__wheel_state.speed__count_i}}\\n\");
     // Declarations come first (R97), so the copies of the changed
@@ -2959,8 +2983,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
             name__text := \"lane\",
             best__count_i_n := null,
         }};
-        variable wheels__wheel_state[2] := {{ all := front__wheel_state }};
-        my__car.history__count_i[first + 1] := LOGGED__COUNT_I;
+        variable wheels__wheel_state[2__count_i] := {{ all := front__wheel_state }};
+        my__car.history__count_i[first + 1__count_i] := LOGGED__COUNT_I;
         my__car.front__wheel_state.slip__count_i := SLIPPING__COUNT_I;
         write_output(\"{{{{\");
         start loop_shown_17 for shown_17__count_i in my__car.history__count_i {{
@@ -2977,10 +3001,10 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         write_output(\"\\n\");
         write_output(\"{{my__car.front__wheel_state.slip__count_i}}\\n\");
         write_output(\"{{my__car.name__text}}\\n\");
-        wheels__wheel_state[first + 1].speed__count_i := TOP_SPEED__COUNT_I;
-        write_output(\"{{wheels__wheel_state[first + 1].speed__count_i}}\");
+        wheels__wheel_state[first + 1__count_i].speed__count_i := TOP_SPEED__COUNT_I;
+        write_output(\"{{wheels__wheel_state[first + 1__count_i].speed__count_i}}\");
         write_output(\"\\n\");
-        start context_shown_24 if wheels__wheel_state[first] == wheels__wheel_state[first + 1] {{
+        start context_shown_24 if wheels__wheel_state[first] == wheels__wheel_state[first + 1__count_i] {{
             write_output(\"true\");
             leave context_shown_24;
         }} else {{
@@ -3065,7 +3089,7 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         // A record literal names every field once, one per line.
         let missing = main_with(
             "    variable w__wheel_state := wheel_state {
-        speed__count_i := 1,
+        speed__count_i := 1__count_i,
         speed__count_i := 0,
         flat__flag := true,
     };
@@ -3074,7 +3098,7 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         let c = typed_codes(&missing);
         assert_eq!(c, vec!["L0806", "L0806", "L0806"], "{c:?}");
         let layout = main_with(
-            "    variable w__wheel_state := wheel_state { speed__count_i := 1,
+            "    variable w__wheel_state := wheel_state { speed__count_i := 1__count_i,
         slip__count_i := 0,
         brake__flag := false };
 ",
@@ -3082,7 +3106,7 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         assert!(typed_codes(&layout).contains(&"L0603"));
         let comma = main_with(
             "    variable w__wheel_state := wheel_state {
-        speed__count_i := 1,
+        speed__count_i := 1__count_i,
         slip__count_i := 0,
         brake__flag := false
     };
@@ -3090,13 +3114,13 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         );
         assert_eq!(typed_codes(&comma), vec!["L0602"]);
         let unknown = main_with(
-            "    variable w__wheel_state := Tyre {\n        speed__count_i := 1,\n    };\n",
+            "    variable w__wheel_state := Tyre {\n        speed__count_i := 1__count_i,\n    };\n",
         );
         assert!(typed_codes(&unknown).contains(&"L0805"));
         // Fields exist, belong to records, and arrays are indexed first.
         let field = main_with(&format!(
-            "{WHEEL}    variable n__count_i range ? := 1;
-    variable all__wheel_state[2] := {{ all := front__wheel_state }};
+            "{WHEEL}    variable n__count_i range ? := 1__count_i;
+    variable all__wheel_state[2__count_i] := {{ all := front__wheel_state }};
     write_output(front__wheel_state.grip__count_i);
     write_output(n__count_i.speed__count_i);
     write_output(all__wheel_state.speed__count_i);
@@ -3111,16 +3135,16 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         // Types must match; records have no arithmetic or ordering.
         let mismatch = main_with(&format!(
             "{WHEEL}    variable kind__gate := front__wheel_state;
-    variable n__count_i range ? := front__wheel_state + 1;
+    variable n__count_i range ? := front__wheel_state + 1__count_i;
     write_output(front__wheel_state < front__wheel_state);
 "
         ));
         assert_eq!(typed_codes(&mismatch), vec!["L0818", "L0810", "L0810"]);
         // Fields of read-only values can't be assigned.
         let read_only =
-            "function f__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_000 {
+            "function f__count_i(wheel__wheel_state) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     wheel__wheel_state.speed__count_i := 0;
-    return 1;
+    return 1__count_i;
 }
 ";
         assert_eq!(typed_codes(read_only), vec!["L0606"]);
@@ -3139,12 +3163,12 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
         // The first parameter must take the receiver, and there is no
         // statement form: a change is written `x := x.f(args);` (L0809).
         let wrong = format!(
-            "function total__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_000 {{
+            "function total__count_i(wheel__wheel_state) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
     return wheel__wheel_state.speed__count_i;
 }}
 {}",
             main_with(&format!(
-                "{WHEEL}    variable n__count_i range ? := 1;
+                "{WHEEL}    variable n__count_i range ? := 1__count_i;
     write_output(n__count_i.total__count_i());
     write_output(\"\\n\");
     front__wheel_state.total__count_i();
@@ -3160,20 +3184,20 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     /// Methods (R85), with the program's output.
     pub(crate) fn methods_program() -> (String, &'static str) {
         let src = format!(
-            "constant DOUBLING__COUNT_I := 2;
-constant START__COUNT_I := 5;
-constant LIGHT_BRAKING__COUNT_I := 4;
-constant HARD_BRAKING__COUNT_I := 10;
-function braked__wheel_state(wheel__wheel_state, amount__count_i range -1_000_000_000 .. 1_000_000_000) {{
+            "constant DOUBLING__COUNT_I := 2__count_i;
+constant START__COUNT_I := 5__count_i;
+constant LIGHT_BRAKING__COUNT_I := 4__count_i;
+constant HARD_BRAKING__COUNT_I := 10__count_i;
+function braked__wheel_state(wheel__wheel_state, amount__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {{
     variable result__wheel_state := wheel__wheel_state;
     result__wheel_state.speed__count_i := result__wheel_state.speed__count_i - amount__count_i;
     result__wheel_state.brake__flag := true;
     return result__wheel_state;
 }}
-function total__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_000 {{
+function total__count_i(wheel__wheel_state) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
     return wheel__wheel_state.speed__count_i + wheel__wheel_state.slip__count_i;
 }}
-function doubled__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {{
+function doubled__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
     return value__count_i * DOUBLING__COUNT_I;
 }}
 procedure report(wheel__wheel_state) {{
@@ -3183,20 +3207,20 @@ procedure report(wheel__wheel_state) {{
 {}",
             main_with(&format!(
                 "{WHEEL}    variable n__count_i range ? := START__COUNT_I;
-    variable wheels__wheel_state[2] := {{ all := front__wheel_state }};
+    variable wheels__wheel_state[2__count_i] := {{ all := front__wheel_state }};
     write_output(\"{{front__wheel_state.total__count_i()}}\");
     write_output(\"\\n\");
     front__wheel_state := front__wheel_state.braked__wheel_state(LIGHT_BRAKING__COUNT_I);
     write_output(\"{{front__wheel_state.speed__count_i}}\\n\");
-    write_output(\"{{front__wheel_state.braked__wheel_state(1).total__count_i()}}\");
+    write_output(\"{{front__wheel_state.braked__wheel_state(1__count_i).total__count_i()}}\");
     write_output(\"\\n\");
     n__count_i := n__count_i.doubled__count_i();
     write_output(\"{{n__count_i.doubled__count_i()}}\");
     write_output(\"\\n\");
     write_output(\"{{front__wheel_state.speed__count_i.doubled__count_i()}}\");
     write_output(\"\\n\");
-    wheels__wheel_state[first + 1] := wheels__wheel_state[first + 1].braked__wheel_state(HARD_BRAKING__COUNT_I);
-    write_output(\"{{wheels__wheel_state[first + 1].speed__count_i}}\");
+    wheels__wheel_state[first + 1__count_i] := wheels__wheel_state[first + 1__count_i].braked__wheel_state(HARD_BRAKING__COUNT_I);
+    write_output(\"{{wheels__wheel_state[first + 1__count_i].speed__count_i}}\");
     write_output(\"\\n\");
     report(front__wheel_state);
 "
@@ -3214,9 +3238,9 @@ procedure report(wheel__wheel_state) {{
     /// Choices and `on` (R80, R81), with the program's output.
     pub(crate) fn choices_program() -> (String, &'static str) {
         let src = format!(
-            "constant LEFT__COUNT_I := 3;
-constant RIGHT__COUNT_I := 4;
-function apply__count_i(kind__gate, a__count_i range -1_000_000_000 .. 1_000_000_000, b__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {{
+            "constant LEFT__COUNT_I := 3__count_i;
+constant RIGHT__COUNT_I := 4__count_i;
+function apply__count_i(kind__gate, a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i, b__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
     start context_apply on kind__gate {{
         AND__GATE {{
             return a__count_i * b__count_i;
@@ -3229,7 +3253,7 @@ function apply__count_i(kind__gate, a__count_i range -1_000_000_000 .. 1_000_000
 {}",
             main_with(
                 "    variable kind__gate := OR__GATE;
-    variable gates__gate[2] := { all := NOT__GATE };
+    variable gates__gate[2__count_i] := { all := NOT__GATE };
     start context_shown_25 on kind__gate {
         AND__GATE {
             write_output(\"AND__GATE\");
@@ -3390,7 +3414,7 @@ procedure main(void) {
         assert_eq!(typed_codes(&open), vec!["L0502"]);
         // `on` needs a choice or a nullable value.
         let plain = main_with(
-            "    variable n__count_i range ? := 1;
+            "    variable n__count_i range ? := 1__count_i;
     start context_a on n__count_i {
         null {
             leave context_a;
@@ -3402,13 +3426,13 @@ procedure main(void) {
         // No arithmetic and no ordering on choices.
         let arithmetic = main_with(
             "    variable kind__gate := AND__GATE;
-    variable a__count_i[3] range ? := { all := 0 };
-    write_output(kind__gate + 1);
+    variable a__count_i[3__count_i] range ? := { all := 0 };
+    write_output(kind__gate + 1__count_i);
     write_output(kind__gate < OR__GATE);
     write_output(minimum(kind__gate, OR__GATE));
     write_output(\"{a__count_i[kind__gate]}\");
     write_output(\"\\n\");
-    write_output(kind__gate == 1);
+    write_output(kind__gate == 1__count_i);
 ",
         );
         assert_eq!(
@@ -3417,7 +3441,7 @@ procedure main(void) {
         );
         // Choice values take no representation letter.
         assert!(typed_codes(
-            "variable kind__gate_i range -1_000_000_000 .. 1_000_000_000 := AND__GATE;\n"
+            "variable kind__gate_i range -1_000_000_000__gate_i .. 1_000_000_000__gate_i := AND__GATE;\n"
         )
         .contains(&"L0409"));
     }
@@ -3432,24 +3456,24 @@ procedure main(void) {
     /// R94), with the program's output.
     pub(crate) fn nullables_program() -> (String, &'static str) {
         let src = format!(
-            "constant SAMPLE_VALUES__COUNT_I[4] := {{
-    5,
-    6,
-    7,
-    8,
+            "constant SAMPLE_VALUES__COUNT_I[4__count_i] := {{
+    5__count_i,
+    6__count_i,
+    7__count_i,
+    8__count_i,
 }};
-constant PRESENT__COUNT_I := 7;
-constant ABSENT__COUNT_I := 9;
-constant MARK_OFFSET__COUNT_I := 100;
-constant DOUBLING__COUNT_I := 2;
-constant NOT_FOUND_MARK__COUNT_I := -2;
-constant NULL_MARK__COUNT_I := -3;
-constant GUESS__COUNT_I := 4;
-constant SMALL_LIMIT__COUNT_I := 3;
-constant LARGE_LIMIT__COUNT_I := 10;
-constant MISSING_MARK__COUNT_I := 7;
-constant BEST_LAP__COUNT_I := 3;
-function find__count_i_n(values__count_i[] range -1_000_000_000 .. 1_000_000_000, wanted__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {{
+constant PRESENT__COUNT_I := 7__count_i;
+constant ABSENT__COUNT_I := 9__count_i;
+constant MARK_OFFSET__COUNT_I := 100__count_i;
+constant DOUBLING__COUNT_I := 2__count_i;
+constant NOT_FOUND_MARK__COUNT_I := -2__count_i;
+constant NULL_MARK__COUNT_I := -3__count_i;
+constant GUESS__COUNT_I := 4__count_i;
+constant SMALL_LIMIT__COUNT_I := 3__count_i;
+constant LARGE_LIMIT__COUNT_I := 10__count_i;
+constant MISSING_MARK__COUNT_I := 7__count_i;
+constant BEST_LAP__COUNT_I := 3__count_i;
+function find__count_i_n(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i, wanted__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
     start loop_each for value__count_i in values__count_i {{
         start context_hit if value__count_i == wanted__count_i {{
             return loop_each.restarts();
@@ -3458,18 +3482,18 @@ function find__count_i_n(values__count_i[] range -1_000_000_000 .. 1_000_000_000
     }} end loop_each
     return null;
 }}
-function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {{
-    return value__count_i + 1;
+function plus_one__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
+    return value__count_i + 1__count_i;
 }}
 {}",
             main_with_show(
-                "    variable values__count_i[4] range ? := SAMPLE_VALUES__COUNT_I;
+                "    variable values__count_i[4__count_i] range ? := SAMPLE_VALUES__COUNT_I;
     variable where__count_i_n range ? := find__count_i_n(values__count_i, PRESENT__COUNT_I);
     variable seen__flag_n := null;
-    variable nothing__count_i_n[2] range ? := { all := null };
+    variable nothing__count_i_n[2__count_i] range ? := { all := null };
     variable my__car := car {
         front__wheel_state := wheel_state {
-            speed__count_i := 1,
+            speed__count_i := 1__count_i,
             slip__count_i := 0,
             brake__flag := false,
         },
@@ -3504,7 +3528,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         write_output(\"false\\n\");
         leave context_shown_40;
     } end context_shown_40
-    show_count(where__count_i_n, -1);
+    show_count(where__count_i_n, -1__count_i);
     start context_check if where__count_i_n is not null {
         write_output(where__count_i_n * DOUBLING__COUNT_I);
         leave context_check;
@@ -3526,7 +3550,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         write_output(\"{where__count_i_n}\\n\");
         leave context_first;
     } end context_first
-    start context_shown_46 if (where__count_i_n is not null) and (where__count_i_n > 1) {
+    start context_shown_46 if (where__count_i_n is not null) and (where__count_i_n > 1__count_i) {
         write_output(\"true\\n\");
         leave context_shown_46;
     } else {
@@ -3555,7 +3579,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
     show_count(nothing__count_i_n[first], MISSING_MARK__COUNT_I);
     my__car.best__count_i_n := BEST_LAP__COUNT_I;
     start context_best if my__car.best__count_i_n is not null {
-        write_output(my__car.best__count_i_n + 1);
+        write_output(my__car.best__count_i_n + 1__count_i);
         write_output(\"\\n\");
         leave context_best;
     } end context_best
@@ -3579,11 +3603,11 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
 
     #[test]
     fn nullable_errors() {
-        let header = "function find__count_i_n(wanted__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+        let header = "function find__count_i_n(wanted__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return null;
 }
-function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    return value__count_i + 1;
+function plus_one__count_i(value__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    return value__count_i + 1__count_i;
 }
 ";
         let check = |body: &str| typed_codes(&format!("{header}{}", main_with(body)));
@@ -3592,7 +3616,10 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
             check("    variable n__count_i range ? := null;\n"),
             vec!["L0813"]
         );
-        assert_eq!(check("    write_output(null + 1);\n"), vec!["L0813"]);
+        assert_eq!(
+            check("    write_output(null + 1__count_i);\n"),
+            vec!["L0813"]
+        );
         // Tests are `is null` / `is not null`.
         assert_eq!(
             check("    variable n__count_i_n range ? := null;\n    write_output(n__count_i_n == null);\n    write_output(null != n__count_i_n);\n"),
@@ -3601,11 +3628,11 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         // Using a nullable value without a check: arithmetic, a parameter
         // that isn't nullable, an index, a condition, a plain variable.
         let unchecked = check(
-            "    variable n__count_i_n range ? := find__count_i_n(1);
+            "    variable n__count_i_n range ? := find__count_i_n(1__count_i);
     variable flag__flag_n := null;
     variable m__count_i range ? := n__count_i_n;
-    variable a__count_i[3] range ? := { all := 0 };
-    write_output(n__count_i_n + 1);
+    variable a__count_i[3__count_i] range ? := { all := 0 };
+    write_output(n__count_i_n + 1__count_i);
     write_output(\"{plus_one__count_i(n__count_i_n)}\");
     write_output(\"\\n\");
     write_output(\"{a__count_i[first + n__count_i_n]}\");
@@ -3622,21 +3649,21 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         // array elements, nor after a `leave ... if x is null;` once the
         // variable may be assigned again.
         let lost = check(
-            "    variable n__count_i_n range ? := find__count_i_n(1);
-    variable a__count_i_n[2] range ? := { all := null };
+            "    variable n__count_i_n range ? := find__count_i_n(1__count_i);
+    variable a__count_i_n[2__count_i] range ? := { all := null };
     start context_a if n__count_i_n is not null {
         n__count_i_n := null;
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
     start context_b if a__count_i_n[first] is not null {
-        write_output(a__count_i_n[first] + 1);
+        write_output(a__count_i_n[first] + 1__count_i);
         leave context_b;
     } end context_b
     start context_c {
         leave context_c if n__count_i_n is null;
         n__count_i_n := find__count_i_n(0);
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         leave context_c;
     } end context_c
 ",
@@ -3646,10 +3673,10 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
             &format!(
                 "{header}{}",
                 main_with(
-                    "    variable n__count_i_n range ? := find__count_i_n(1);
+                    "    variable n__count_i_n range ? := find__count_i_n(1__count_i);
     start context_a if n__count_i_n is not null {
         n__count_i_n := null;
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
 "
@@ -3667,7 +3694,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         );
         // `is null` needs a nullable value.
         assert_eq!(
-            check("    variable n__count_i range ? := 1;\n    write_output(n__count_i is null);\n"),
+            check("    variable n__count_i range ? := 1__count_i;\n    write_output(n__count_i is null);\n"),
             vec!["L0816"]
         );
         // `on` a nullable needs both cases, once each, and a name.
@@ -3690,15 +3717,15 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
         );
         assert_eq!(on, vec!["L0811", "L0812"], "{on:?}");
         // `null :=` discards a function's result, and only that.
-        assert_eq!(check("    find__count_i_n(1);\n"), vec!["L0612"]);
-        assert!(check("    null := find__count_i_n(1);\n").is_empty());
+        assert_eq!(check("    find__count_i_n(1__count_i);\n"), vec!["L0612"]);
+        assert!(check("    null := find__count_i_n(1__count_i);\n").is_empty());
         assert_eq!(
             check("    null := 0;\n    null := write_output(\"1\");\n"),
             vec!["L0817", "L0817"]
         );
         // A nullable result needs a nullable name.
         assert_eq!(
-            check("    variable n__count_i range ? := find__count_i_n(1);\n"),
+            check("    variable n__count_i range ? := find__count_i_n(1__count_i);\n"),
             vec!["L0815"]
         );
         // Names: `n` goes before a number's letter; `_n` on others.
@@ -3711,18 +3738,18 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
     /// A walk over nullable values (R82, L0815): the proof from the
     /// context's condition covers the reads before the assignment, and the
     /// right side of the assignment itself.
-    const NULL_WALK: &str = "constant END__COUNT_I := 5;
-constant SECOND_START__COUNT_I := 2;
-constant SCALE__COUNT_I := 10;
-function next__count_i_n(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+    const NULL_WALK: &str = "constant END__COUNT_I := 5__count_i;
+constant SECOND_START__COUNT_I := 2__count_i;
+constant SCALE__COUNT_I := 10__count_i;
+function next__count_i_n(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     start context_end if x__count_i >= END__COUNT_I {
         return null;
     } end context_end
-    return x__count_i + 1;
+    return x__count_i + 1__count_i;
 }
 procedure main(void) {
-    variable x__count_i_n range ? := 1;
-    variable total__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+    variable x__count_i_n range ? := 1__count_i;
+    variable total__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_walk if x__count_i_n is not null {
         total__count_i := total__count_i + x__count_i_n;
         x__count_i_n := next__count_i_n(x__count_i_n);
@@ -3737,14 +3764,14 @@ procedure main(void) {
         not null {
             write_output(x__count_i_n * SCALE__COUNT_I);
             write_output(\"\\n\");
-            x__count_i_n := x__count_i_n + 1;
+            x__count_i_n := x__count_i_n + 1__count_i;
             show_count(x__count_i_n, 0);
             leave context_on;
         }
     } end context_on
     return;
 }
-procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_count(n__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__count_i_n {
         null {
             write_output(\"{if_null__count_i}\\n\");
@@ -3758,7 +3785,7 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
-procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__index_i_n {
         null {
             write_output(\"{if_null__count_i}\\n\");
@@ -3776,11 +3803,11 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     #[test]
     fn null_proofs_last_until_the_first_assignment() {
         assert_eq!(run(NULL_WALK).unwrap(), "15\n20\n3\n");
-        let header = "function next__count_i_n(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+        let header = "function next__count_i_n(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return null;
 }
-variable shared__count_i_n range -1_000_000_000 .. 1_000_000_000 := 1;
-constant ROUNDS__COUNT_I := 3;
+variable shared__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i := 1__count_i;
+constant ROUNDS__COUNT_I := 3__count_i;
 procedure touch(void) {
     shared__count_i_n := null;
     return;
@@ -3790,13 +3817,13 @@ procedure touch(void) {
         // Reads after the assignment are not covered, to the end of the
         // branch, even inside a later context.
         let after = check(
-            "    variable x__count_i_n range ? := 1;
+            "    variable x__count_i_n range ? := 1__count_i;
     start context_a if x__count_i_n is not null {
-        write_output(x__count_i_n + 1);
+        write_output(x__count_i_n + 1__count_i);
         x__count_i_n := next__count_i_n(x__count_i_n);
-        write_output(x__count_i_n + 1);
+        write_output(x__count_i_n + 1__count_i);
         start context_b if true {
-            write_output(x__count_i_n + 1);
+            write_output(x__count_i_n + 1__count_i);
             leave context_b;
         } end context_b
         leave context_a;
@@ -3808,10 +3835,10 @@ procedure touch(void) {
         // before it: its reads come before the assignment only on the
         // first run.
         let nested = check(
-            "    variable x__count_i_n range ? := 1;
+            "    variable x__count_i_n range ? := 1__count_i;
     start context_a if x__count_i_n is not null {
         start loop_loop if loop_loop.restarts() < ROUNDS__COUNT_I {
-            write_output(x__count_i_n + 1);
+            write_output(x__count_i_n + 1__count_i);
             x__count_i_n := null;
             restart loop_loop;
         } end loop_loop
@@ -3823,10 +3850,10 @@ procedure touch(void) {
         // `x := x.f();` stores to `x`: its receiver is still
         // covered, the reads after it are not.
         let method = check(
-            "    variable x__count_i_n range ? := 1;
+            "    variable x__count_i_n range ? := 1__count_i;
     start context_a if x__count_i_n is not null {
         x__count_i_n := x__count_i_n.next__count_i_n();
-        write_output(x__count_i_n + 1);
+        write_output(x__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
 ",
@@ -3835,8 +3862,8 @@ procedure touch(void) {
         // Reads in a statement that assigns, other than the right side of
         // the assignment itself, are not covered: here a condition.
         let condition = check(
-            "    variable x__count_i_n range ? := 1;
-    variable a__count_i_n[3] range ? := { all := null };
+            "    variable x__count_i_n range ? := 1__count_i;
+    variable a__count_i_n[3__count_i] range ? := { all := null };
     start context_a if x__count_i_n is not null {
         a__count_i_n[first + x__count_i_n] := x__count_i_n;
         start context_b if x__count_i_n > 0 {
@@ -3851,9 +3878,9 @@ procedure touch(void) {
         // A module-level variable's proof ends at a procedure call.
         let global = check(
             "    start context_a if shared__count_i_n is not null {
-        write_output(shared__count_i_n + 1);
+        write_output(shared__count_i_n + 1__count_i);
         touch();
-        write_output(shared__count_i_n + 1);
+        write_output(shared__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
 ",
@@ -3861,11 +3888,11 @@ procedure touch(void) {
         assert_eq!(global, vec!["L0815"], "{global:?}");
         // A new check after the assignment proves it again.
         let again = check(
-            "    variable x__count_i_n range ? := 1;
+            "    variable x__count_i_n range ? := 1__count_i;
     start context_a if x__count_i_n is not null {
         x__count_i_n := next__count_i_n(x__count_i_n);
         start context_b if x__count_i_n is not null {
-            write_output(x__count_i_n + 1);
+            write_output(x__count_i_n + 1__count_i);
             leave context_b;
         } end context_b
         leave context_a;
@@ -3889,18 +3916,21 @@ procedure touch(void) {
                 .collect()
         };
         // Recipes hold only records and choices, and those live only there.
-        assert_eq!(codes_for("constant A__COUNT_I := 1;\n", ""), vec!["L0801"]);
+        assert_eq!(
+            codes_for("constant A__COUNT_I := 1__count_i;\n", ""),
+            vec!["L0801"]
+        );
         assert_eq!(
             codes_for(
                 "",
-                "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"
+                "record pair {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\n"
             ),
             vec!["L0802"]
         );
         // Type names, members, emptiness, and containment.
         assert_eq!(
             codes_for(
-                "record pair__thing {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\nchoice empty {\n}\n",
+                "record pair__thing {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\nchoice empty {\n}\n",
                 ""
             ),
             vec!["L0803", "L0803"]
@@ -3919,14 +3949,14 @@ procedure touch(void) {
         );
         assert_eq!(
             codes_for(
-                "record Wheel_State {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
+                "record Wheel_State {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\n",
                 ""
             ),
             vec!["L0906"]
         );
         assert_eq!(
             codes_for(
-                "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n    A__COUNT_I range -1_000_000_000 .. 1_000_000_000;\n    b__count;\n}\n",
+                "record pair {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n    A__COUNT_I range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n    b__count;\n}\n",
                 ""
             ),
             vec!["L0902", "L0604", "L0409"]
@@ -3949,7 +3979,7 @@ procedure touch(void) {
     slip__count_i := 0,
     brake__flag := false,
 };
-variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+variable count__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
 ";
         assert_eq!(typed_codes(names), vec!["L0902"]);
         // A record unit takes no representation letter.
@@ -3969,7 +3999,7 @@ variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
         std::fs::write(dir.join("b.recipe"), "choice gate {\n    AND__GATE,\n}\n").unwrap();
         std::fs::write(
             dir.join("a.recipe"),
-            "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
+            "record pair {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\n",
         )
         .unwrap();
         std::fs::write(dir.join("notes.txt"), "not a recipe").unwrap();
@@ -4070,7 +4100,7 @@ variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
         // A row of a character array is filled only by a literal of its
         // length (LN-234, L0244); text has one size (L0243).
         let short = "procedure main(void) {
-    variable r__character[x: 2, y: 4] := {
+    variable r__character[x: 2__count_i, y: 4__count_i] := {
         \"ab\",
         \"cdef\",
     };
@@ -4079,18 +4109,18 @@ variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
 ";
         assert_eq!(codes(short), vec!["L0244"]);
         assert_eq!(
-            codes("procedure main(void) {\n    variable r__text[x: 2, y: 4] := { all := \" \" };\n    return;\n}\n")[0],
+            codes("procedure main(void) {\n    variable r__text[x: 2__count_i, y: 4__count_i] := { all := \" \" };\n    return;\n}\n")[0],
             "L0243"
         );
-        let out = run("constant LAST_COLUMN__COUNT_I := 3;
+        let out = run("constant LAST_COLUMN__COUNT_I := 3__count_i;
 procedure main(void) {
-    variable r__character[x: 2, y: 4] := {
+    variable r__character[x: 2__count_i, y: 4__count_i] := {
         \"abcd\",
         \"c  d\",
     };
-    write_output(\"{r__character[x: first + 1, y: all].capacity()}\");
+    write_output(\"{r__character[x: first + 1__count_i, y: all].capacity()}\");
     write_output(\"\\n\");
-    start context_shown_4 if r__character[x: first + 1, y: first + LAST_COLUMN__COUNT_I] == \"d\" {
+    start context_shown_4 if r__character[x: first + 1__count_i, y: first + LAST_COLUMN__COUNT_I] == \"d\" {
         write_output(\"true\\n\");
         leave context_shown_4;
     } else {
@@ -4112,12 +4142,12 @@ true
     // ----- named text types, collections, views, text helpers -------------
     // (R84, R85, R88, R92, R95)
 
-    const MORE_TYPES: &str = "type wire_name is text[2];
+    const MORE_TYPES: &str = "type wire_name is text[2__count_i];
 unit volts;
 
 record point {
-    x__count_i range -1_000_000_000 .. 1_000_000_000;
-    y__count_i range -1_000_000_000 .. 1_000_000_000;
+    x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    y__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
 }
 
 record link {
@@ -4165,7 +4195,7 @@ record link {
     pub(crate) fn named_text_program() -> (String, &'static str) {
         let src = main_with(
             "    variable name__wire_name := \"a\";
-    variable names__wire_name[2] := { all := \"b\" };
+    variable names__wire_name[2__count_i] := { all := \"b\" };
     variable link__link := link {
         from__wire_name := \"e\",
         to__wire_name_n := null,
@@ -4192,7 +4222,7 @@ record link {
         write_output(\"false\\n\");
         leave context_shown_26;
     } end context_shown_26
-    names__wire_name[first + 1] := \"cd\";
+    names__wire_name[first + 1__count_i] := \"cd\";
     start context_shown_27 if names__wire_name[first] == \"b\" {
         write_output(\"true\\n\");
         leave context_shown_27;
@@ -4200,7 +4230,7 @@ record link {
         write_output(\"false\\n\");
         leave context_shown_27;
     } end context_shown_27
-    write_output(names__wire_name[first + 1]);
+    write_output(names__wire_name[first + 1__count_i]);
     write_output(\"\\n\");
     link__link.to__wire_name_n := \"fg\";
     write_output(\"link {{ from__wire_name := {link__link.from__wire_name}, to__wire_name_n := \");
@@ -4248,7 +4278,7 @@ record link {
 
     /// A function whose parameter is a named text type.
     pub(crate) const SECOND_CHARACTER: &str = "function second__character(name__wire_name) {
-    return name__wire_name[first + 1];
+    return name__wire_name[first + 1__count_i];
 }
 ";
 
@@ -4301,67 +4331,70 @@ record link {
         // be mistaken for a unit, and only in a recipe. Its name is
         // lower case like every type's (LN-1317): a capital is a
         // warning, as for a record.
-        assert_eq!(recipe_codes("type Wire_Name is text[2];\n"), vec!["L0906"]);
-        assert!(recipe_codes("type wire_name is text[2];\n").is_empty());
+        assert_eq!(
+            recipe_codes("type Wire_Name is text[2__count_i];\n"),
+            vec!["L0906"]
+        );
+        assert!(recipe_codes("type wire_name is text[2__count_i];\n").is_empty());
         for bad in [
-            "type count_i is text[2];\n",
-            "type flag is text[2];\n",
-            "type point_set is text[2];\n",
-            "type tag is count[2];\n",
+            "type count_i is text[2__count_i];\n",
+            "type flag is text[2__count_i];\n",
+            "type point_set is text[2__count_i];\n",
+            "type tag is count[2__count_i];\n",
             "type tag is text[0];\n",
         ] {
             assert_eq!(recipe_codes(bad), vec!["L0819"], "{bad}");
         }
         assert_eq!(
-            recipe_codes("type tag is text[2];\nrecord tag {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"),
+            recipe_codes("type tag is text[2__count_i];\nrecord tag {\n    a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\n"),
             vec!["L0604"]
         );
-        assert!(codes("type tag is text[2];\n").contains(&"L0802"));
+        assert!(codes("type tag is text[2__count_i];\n").contains(&"L0802"));
     }
 
     /// Queues, sets, and maps (R92), with their output (natively too).
     pub(crate) fn collections_program() -> (String, &'static str) {
         let src = format!(
-            "constant PENDING__COUNT_I_QUEUE[3] := {{
-    5,
-    6,
+            "constant PENDING__COUNT_I_QUEUE[3__count_i] := {{
+    5__count_i,
+    6__count_i,
 }};
-constant FIRST_SEEN__COUNT_I_SET[8] := {{
-    30,
-    -4,
-    12,
+constant FIRST_SEEN__COUNT_I_SET[8__count_i] := {{
+    30__count_i,
+    -4__count_i,
+    12__count_i,
 }};
-constant CORNERS__POINT_SET[4] := {{
+constant CORNERS__POINT_SET[4__count_i] := {{
     point {{
-        x__count_i := 2,
-        y__count_i := 1,
+        x__count_i := 2__count_i,
+        y__count_i := 1__count_i,
     }},
     point {{
-        x__count_i := 1,
-        y__count_i := 5,
+        x__count_i := 1__count_i,
+        y__count_i := 5__count_i,
     }},
     point {{
-        x__count_i := 1,
-        y__count_i := 2,
+        x__count_i := 1__count_i,
+        y__count_i := 2__count_i,
     }},
 }};
-constant NEXT_TASK__COUNT_I := 7;
-constant LATE_TASK__COUNT_I := 8;
-constant SEEN_AGAIN__COUNT_I := 12;
-constant NEVER_SEEN__COUNT_I := 5;
-constant DIGIT_PLACE__COUNT_I := 10;
-constant AB_SIGNAL__COUNT_I := 2;
-constant X_SIGNAL__COUNT_I := 3;
+constant NEXT_TASK__COUNT_I := 7__count_i;
+constant LATE_TASK__COUNT_I := 8__count_i;
+constant SEEN_AGAIN__COUNT_I := 12__count_i;
+constant NEVER_SEEN__COUNT_I := 5__count_i;
+constant DIGIT_PLACE__COUNT_I := 10__count_i;
+constant AB_SIGNAL__COUNT_I := 2__count_i;
+constant X_SIGNAL__COUNT_I := 3__count_i;
 function with_origin__point_set(points__point_set) {{
-    variable result__point_set[4] := points__point_set;
+    variable result__point_set[4__count_i] := points__point_set;
     result__point_set := result__point_set.add(point {{
         x__count_i := 0,
         y__count_i := 0,
     }});
     return result__point_set;
 }}
-function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {{
-    variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
+    variable sum__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_each for n__count_i in numbers__count_i_queue {{
         sum__count_i := sum__count_i + n__count_i;
         restart loop_each;
@@ -4370,20 +4403,20 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
 }}
 {}",
             main_with_show(
-                "    variable todo__count_i_queue[3] range ? := PENDING__COUNT_I_QUEUE;
-    variable empty__count_i_queue[2] range ? := {};
-    variable seen__count_i_set[8] range ? := FIRST_SEEN__COUNT_I_SET;
-    variable names__wire_name_set[4] := {
+                "    variable todo__count_i_queue[3__count_i] range ? := PENDING__COUNT_I_QUEUE;
+    variable empty__count_i_queue[2__count_i] range ? := {};
+    variable seen__count_i_set[8__count_i] range ? := FIRST_SEEN__COUNT_I_SET;
+    variable names__wire_name_set[4__count_i] := {
         \"b\",
         \"ab\",
         \"B\",
     };
-    variable points__point_set[4] := CORNERS__POINT_SET;
-    variable gates__gate_set[3] := {
+    variable points__point_set[4__count_i] := CORNERS__POINT_SET;
+    variable gates__gate_set[3__count_i] := {
         NOT__GATE,
         AND__GATE,
     };
-    variable signals__wire_name_to_count_i_map[3] range ? := {};
+    variable signals__wire_name_to_count_i_map[3__count_i] range ? := {};
     todo__count_i_queue := todo__count_i_queue.add(NEXT_TASK__COUNT_I);
     write_output(\"{{\");
     start loop_shown_43 for shown_43__count_i in todo__count_i_queue {
@@ -4440,7 +4473,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
     } end loop_shown_63
     write_output(\"}}\");
     write_output(\"\\n\");
-    show_index(seen__count_i_set.index_of(SEEN_AGAIN__COUNT_I), -1);
+    show_index(seen__count_i_set.index_of(SEEN_AGAIN__COUNT_I), -1__count_i);
     start context_shown_51 if seen__count_i_set.index_of(NEVER_SEEN__COUNT_I) is null {
         write_output(\"true\\n\");
         leave context_shown_51;
@@ -4490,7 +4523,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
     } end loop_shown_56
     write_output(\"}}\");
     write_output(\"\\n\");
-    signals__wire_name_to_count_i_map[\"x\"] := 1;
+    signals__wire_name_to_count_i_map[\"x\"] := 1__count_i;
     signals__wire_name_to_count_i_map[\"ab\"] := AB_SIGNAL__COUNT_I;
     signals__wire_name_to_count_i_map[\"x\"] := X_SIGNAL__COUNT_I;
     write_output(\"{{\");
@@ -4581,30 +4614,30 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0820"]
         );
         assert_eq!(
-            check("    variable q__count_i_queue[2][3] range ? := {};\n"),
+            check("    variable q__count_i_queue[2__count_i][3__count_i] range ? := {};\n"),
             vec!["L0820"]
         );
         assert_eq!(
-            check("    variable m__wire_name_to_count_i_map[2] range ? := {\n        \"a\",\n    };\n"),
+            check("    variable m__wire_name_to_count_i_map[2__count_i] range ? := {\n        \"a\",\n    };\n"),
             vec!["L0820"]
         );
         assert_eq!(
             check(
-                "    variable q__count_i_queue[1] range ? := {\n        0,\n        1,\n    };\n"
+                "    variable q__count_i_queue[1__count_i] range ? := {\n        0,\n        1__count_i,\n    };\n"
             ),
             vec!["L0820"]
         );
         assert_eq!(
-            check("    variable q__count_i_queue[2] range ? := { all := 0 };\n"),
+            check("    variable q__count_i_queue[2__count_i] range ? := { all := 0 };\n"),
             vec!["L0820"]
         );
         assert_eq!(
-            more_codes("function f__count_i(q__count_i_queue[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return 1;\n}\n"),
+            more_codes("function f__count_i(q__count_i_queue[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return 1__count_i;\n}\n"),
             vec!["L0820"]
         );
         assert_eq!(
             recipe_codes(
-                "record bag {\n    items__count_i_queue[4] range -1_000_000_000 .. 1_000_000_000;\n}\n"
+                "record bag {\n    items__count_i_queue[4__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n}\n"
             ),
             vec!["L0820"]
         );
@@ -4620,25 +4653,27 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             "q__count_queue",
         ] {
             assert_eq!(
-                check(&format!("    variable {bad}[2] := {{}};\n")),
+                check(&format!("    variable {bad}[2__count_i] := {{}};\n")),
                 vec!["L0821"],
                 "{bad}"
             );
         }
         // Values may carry error; only keys must be exact.
-        assert!(check("    variable m__wire_name_to_volts_f_map[2] := {};\n").is_empty());
+        assert!(check("    variable m__wire_name_to_volts_f_map[2__count_i] := {};\n").is_empty());
         // No collection holds fixed point yet (LN-108).
         for bad in [
             "s__count_q_set",
             "m__wire_name_to_volts_q_map",
             "q__count_q_queue",
         ] {
-            let codes = check(&format!("    variable {bad}[2] range 0 .. 9 := {{}};\n"));
+            let codes = check(&format!(
+                "    variable {bad}[2__count_i] range 0 .. 9__count_i := {{}};\n"
+            ));
             assert_eq!(codes.first(), Some(&"L0310"), "{bad}");
         }
-        let header = "    variable q__count_i_queue[2] range ? := {};
-    variable m__wire_name_to_point_map[2] := {};
-    variable n__count_i range ? := 1;
+        let header = "    variable q__count_i_queue[2__count_i] range ? := {};
+    variable m__wire_name_to_point_map[2__count_i] := {};
+    variable n__count_i range ? := 1__count_i;
 ";
         let with = |body: &str| check(&format!("{header}{body}"));
         assert!(with("").is_empty());
@@ -4646,11 +4681,11 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
         // change is an assignment, and the old takes and peeks name their
         // replacements.
         assert_eq!(
-            with("    m__wire_name_to_point_map := m__wire_name_to_point_map.add(1);\n"),
+            with("    m__wire_name_to_point_map := m__wire_name_to_point_map.add(1__count_i);\n"),
             vec!["L0822"]
         );
         assert_eq!(
-            with("    write_output(q__count_i_queue.index_of(1) is null);\n"),
+            with("    write_output(q__count_i_queue.index_of(1__count_i) is null);\n"),
             vec!["L0822"]
         );
         assert_eq!(
@@ -4658,7 +4693,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0822"]
         );
         assert_eq!(
-            with("    null := q__count_i_queue.add(1);\n"),
+            with("    null := q__count_i_queue.add(1__count_i);\n"),
             vec!["L0817"]
         );
         assert_eq!(
@@ -4666,7 +4701,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0817"]
         );
         assert_eq!(
-            with("    n__count_i := n__count_i.add(1);\n"),
+            with("    n__count_i := n__count_i.add(1__count_i);\n"),
             vec!["L0822"]
         );
         assert_eq!(
@@ -4674,7 +4709,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0822"]
         );
         assert_eq!(
-            with("    m__wire_name_to_point_map[\"a\"].x__count_i := 1;\n"),
+            with("    m__wire_name_to_point_map[\"a\"].x__count_i := 1__count_i;\n"),
             vec!["L0822"]
         );
         assert_eq!(with("    q__count_i_queue.take_first();\n"), vec!["L0822"]);
@@ -4689,7 +4724,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0618"]
         );
         assert_eq!(
-            with("    q__count_i_queue := q__count_i_queue.add(point {\n        x__count_i := 1,\n        y__count_i := 0,\n    });\n"),
+            with("    q__count_i_queue := q__count_i_queue.add(point {\n        x__count_i := 1__count_i,\n        y__count_i := 0,\n    });\n"),
             vec!["L0818"]
         );
         assert_eq!(
@@ -4711,7 +4746,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
         // Parameters are read-only, and functions don't change globals.
         assert_eq!(
             more_codes(
-                "function second__count_i_n(q__count_i_queue range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+                "function second__count_i_n(q__count_i_queue range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     q__count_i_queue := q__count_i_queue.without_first();
     return q__count_i_queue.first();
 }
@@ -4721,10 +4756,10 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
         );
         assert_eq!(
             more_codes(
-                "variable g__count_i_queue[2] range -1_000_000_000 .. 1_000_000_000 := {};
-function f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+                "variable g__count_i_queue[2__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {};
+function f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     g__count_i_queue := g__count_i_queue.add(a__count_i);
-    return 1;
+    return 1__count_i;
 }
 "
             ),
@@ -4735,10 +4770,10 @@ function f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_0
     /// Programs that fill a collection (L1018), with the line that stops.
     pub(crate) fn full_collections() -> Vec<(String, u32)> {
         [
-            ("    variable q__count_i_queue[1] range ? := {};\n    q__count_i_queue := q__count_i_queue.add(1);\n    q__count_i_queue := q__count_i_queue.add(0);\n", 4),
-            ("    variable s__count_i_set[1] range ? := {};\n    s__count_i_set := s__count_i_set.add(1);\n    s__count_i_set := s__count_i_set.add(1);\n    s__count_i_set := s__count_i_set.add(0);\n", 5),
-            ("    variable m__count_i_to_count_i_map[1] range ? := {};\n    m__count_i_to_count_i_map[1] := 1;\n    m__count_i_to_count_i_map[1] := 0;\n    m__count_i_to_count_i_map[0] := 1;\n", 5),
-            ("    variable big__count_i_queue[3] range ? := {\n        1,\n        0,\n        1,\n    };\n    variable small__count_i_queue[2] range ? := big__count_i_queue;\n", 7),
+            ("    variable q__count_i_queue[1__count_i] range ? := {};\n    q__count_i_queue := q__count_i_queue.add(1__count_i);\n    q__count_i_queue := q__count_i_queue.add(0);\n", 4),
+            ("    variable s__count_i_set[1__count_i] range ? := {};\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(0);\n", 5),
+            ("    variable m__count_i_to_count_i_map[1__count_i] range ? := {};\n    m__count_i_to_count_i_map[1__count_i] := 1__count_i;\n    m__count_i_to_count_i_map[1__count_i] := 0;\n    m__count_i_to_count_i_map[0] := 1__count_i;\n", 5),
+            ("    variable big__count_i_queue[3__count_i] range ? := {\n        1__count_i,\n        0,\n        1__count_i,\n    };\n    variable small__count_i_queue[2__count_i] range ? := big__count_i_queue;\n", 7),
         ]
         .into_iter()
         .map(|(body, line)| (main_with(&format!("{body}    write_output(\"0\");\n")), line))
@@ -4756,20 +4791,20 @@ function f__count_i(a__count_i range -1_000_000_000 .. 1_000_000_000) range -1_0
     pub(crate) fn views_program() -> (String, &'static str) {
         let src = format!(
             "// Where the words of \"turn on 0,0\" are, and the grid's marks.
-constant LINE_CAPACITY__COUNT_I := 16;
-constant LINE_LENGTH__COUNT_I := 11;
-constant VERB_LENGTH__COUNT_I := 4;
-constant SWITCH_START__COUNT_I := 5;
-constant SWITCH_LENGTH__COUNT_I := 2;
-constant CORNER_START__COUNT_I := 8;
-constant MARKED_COLUMN__COUNT_I := 2;
-constant MARK__COUNT_I := 9;
-constant WINDOW__COUNT_I := 3;
-function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_000 {{
-    variable n__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+constant LINE_CAPACITY__COUNT_I := 16__count_i;
+constant LINE_LENGTH__COUNT_I := 11__count_i;
+constant VERB_LENGTH__COUNT_I := 4__count_i;
+constant SWITCH_START__COUNT_I := 5__count_i;
+constant SWITCH_LENGTH__COUNT_I := 2__count_i;
+constant CORNER_START__COUNT_I := 8__count_i;
+constant MARKED_COLUMN__COUNT_I := 2__count_i;
+constant MARK__COUNT_I := 9__count_i;
+constant WINDOW__COUNT_I := 3__count_i;
+function count_spaces__count_i(text__text[]) range -1_000_000_000__count_i .. 1_000_000_000__count_i {{
+    variable n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_each for c__character in text__text {{
         start context_space if c__character == \" \" {{
-            n__count_i := n__count_i + 1;
+            n__count_i := n__count_i + 1__count_i;
             leave context_space;
         }} end context_space
         restart loop_each;
@@ -4779,42 +4814,42 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
 {}",
             main_with(
                 "    variable line__text[LINE_CAPACITY__COUNT_I] := \"turn on 0,0\";
-    variable word__text[6] := line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1)];
-    variable grid__count_i[x: 2, y: 4] range ? := { all := 1 };
-    write_output(line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1)]);
+    variable word__text[6__count_i] := line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1__count_i)];
+    variable grid__count_i[x: 2__count_i, y: 4__count_i] range ? := { all := 1__count_i };
+    write_output(line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1__count_i)]);
     write_output(\"\\n\");
-    start context_shown_16 if line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1)] == \"on\" {
+    start context_shown_16 if line__text[first + SWITCH_START__COUNT_I .. first + SWITCH_START__COUNT_I + (SWITCH_LENGTH__COUNT_I - 1__count_i)] == \"on\" {
         write_output(\"true\\n\");
         leave context_shown_16;
     } else {
         write_output(\"false\\n\");
         leave context_shown_16;
     } end context_shown_16
-    start context_shown_17 if line__text[first .. first + (VERB_LENGTH__COUNT_I - 1)] != \"togg\" {
+    start context_shown_17 if line__text[first .. first + (VERB_LENGTH__COUNT_I - 1__count_i)] != \"togg\" {
         write_output(\"true\\n\");
         leave context_shown_17;
     } else {
         write_output(\"false\\n\");
         leave context_shown_17;
     } end context_shown_17
-    write_output(\"{count_spaces__count_i(line__text[first .. first + (CORNER_START__COUNT_I - 1)])}\");
+    write_output(\"{count_spaces__count_i(line__text[first .. first + (CORNER_START__COUNT_I - 1__count_i)])}\");
     write_output(\"\\n\");
     write_output(\"{count_spaces__count_i(line__text[first + CORNER_START__COUNT_I .. last])}\");
     write_output(\"\\n\");
     write_output(\"{word__text}\\n\");
     write_output(\"{word__text.used()}\");
     write_output(\"\\n\");
-    word__text := line__text[first .. first + (VERB_LENGTH__COUNT_I - 1)];
+    word__text := line__text[first .. first + (VERB_LENGTH__COUNT_I - 1__count_i)];
     write_output(\"{word__text}\\n\");
     write_output(\"{line__text[first + CORNER_START__COUNT_I .. last].capacity()}\");
     write_output(\"\\n\");
-    start loop_letters for letter__character in line__text[first .. first + (VERB_LENGTH__COUNT_I - 1)] {
+    start loop_letters for letter__character in line__text[first .. first + (VERB_LENGTH__COUNT_I - 1__count_i)] {
         write_output(\"{letter__character}\\n\");
         restart loop_letters;
     } end loop_letters
-    grid__count_i[x: first + 1, y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
+    grid__count_i[x: first + 1__count_i, y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
     write_output(\"{{\");
-    start loop_shown_25 for shown_25__count_i in grid__count_i[x: first + 1, y: first + 1 .. first + WINDOW__COUNT_I] {
+    start loop_shown_25 for shown_25__count_i in grid__count_i[x: first + 1__count_i, y: first + 1__count_i .. first + WINDOW__COUNT_I] {
         start context_shown_26 if loop_shown_25.restarts() > 0 {
             write_output(\", \");
             leave context_shown_26;
@@ -4824,7 +4859,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     } end loop_shown_25
     write_output(\"}}\");
     write_output(\"\\n\");
-    write_output(\"{line__text[first + LINE_LENGTH__COUNT_I .. first + (LINE_LENGTH__COUNT_I - 1)].capacity()}\");
+    write_output(\"{line__text[first + LINE_LENGTH__COUNT_I .. first + (LINE_LENGTH__COUNT_I - 1__count_i)].capacity()}\");
     write_output(\"\\n\");
 ",
             )
@@ -4845,29 +4880,29 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         [
             (
                 "LATE_START__COUNT_I",
-                "[first + at__count_i .. first + at__count_i + (LONG_LENGTH__COUNT_I - 1)]",
-                "constant LATE_START__COUNT_I := 10;\nconstant LONG_LENGTH__COUNT_I := 7;\n",
+                "[first + at__count_i .. first + at__count_i + (LONG_LENGTH__COUNT_I - 1__count_i)]",
+                "constant LATE_START__COUNT_I := 10__count_i;\nconstant LONG_LENGTH__COUNT_I := 7__count_i;\n",
             ),
             (
                 "PAST_END__COUNT_I",
                 "[first + at__count_i .. last]",
-                "constant PAST_END__COUNT_I := 17;\n",
+                "constant PAST_END__COUNT_I := 17__count_i;\n",
             ),
             (
-                "-1",
-                "[first + at__count_i .. first + at__count_i + (PAIR__COUNT_I - 1)]",
-                "constant PAIR__COUNT_I := 2;\n",
+                "-1__count_i",
+                "[first + at__count_i .. first + at__count_i + (PAIR__COUNT_I - 1__count_i)]",
+                "constant PAIR__COUNT_I := 2__count_i;\n",
             ),
             (
-                "-1",
-                "[first + PAIR__COUNT_I .. first + PAIR__COUNT_I + (at__count_i - 1)]",
-                "constant PAIR__COUNT_I := 2;\n",
+                "-1__count_i",
+                "[first + PAIR__COUNT_I .. first + PAIR__COUNT_I + (at__count_i - 1__count_i)]",
+                "constant PAIR__COUNT_I := 2__count_i;\n",
             ),
         ]
         .iter()
         .map(|(at, view, names)| {
             let body = format!(
-                "    variable line__text[16] := \"turn on\";\n    variable at__count_i range -20 .. 20 := {at};\n    write_output(line__text{view});\n"
+                "    variable line__text[16__count_i] := \"turn on\";\n    variable at__count_i range -20__count_i .. 20__count_i := {at};\n    write_output(line__text{view});\n"
             );
             format!("{}{names}", main_with(&body))
         })
@@ -4887,11 +4922,11 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         // place of `:=`, which writes its array (R84, R113).
         let check = |body: &str| {
             more_codes(&main_with(&format!(
-                "    variable line__text[16] := \"turn on\";\n{body}"
+                "    variable line__text[16__count_i] := \"turn on\";\n{body}"
             )))
         };
         assert_eq!(
-            check("    constant PAIR__COUNT_I := 2;\n    line__text[first .. first + (PAIR__COUNT_I - 1)] := \"ab\";\n"),
+            check("    constant PAIR__COUNT_I := 2__count_i;\n    line__text[first .. first + (PAIR__COUNT_I - 1__count_i)] := \"ab\";\n"),
             Vec::<&str>::new()
         );
         // `[all]` last adds nothing: the dimension is whole when it is
@@ -4908,16 +4943,16 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         );
         // A list fills a view only when its lengths are known.
         assert_eq!(
-            check("    variable at__count_i range 0 .. 2 := 1;\n    line__text[first + at__count_i .. last] := {\n        \"a\",\n    };\n"),
+            check("    variable at__count_i range 0 .. 2__count_i := 1__count_i;\n    line__text[first + at__count_i .. last] := {\n        \"a\",\n    };\n"),
             vec!["L0823"]
         );
         assert_eq!(
-            check("    line__text[first + 1 .. last] := {\n        \"a\",\n    };\n"),
+            check("    line__text[first + 1__count_i .. last] := {\n        \"a\",\n    };\n"),
             vec!["L0601"]
         );
         // A parameter's view is read-only, as the parameter is.
         assert_eq!(
-            more_codes("constant PAIR__COUNT_I := 2;\nprocedure f(t__text[]) {\n    t__text[first .. first + (PAIR__COUNT_I - 1)] := \"ab\";\n    return;\n}\n"),
+            more_codes("constant PAIR__COUNT_I := 2__count_i;\nprocedure f(t__text[]) {\n    t__text[first .. first + (PAIR__COUNT_I - 1__count_i)] := \"ab\";\n    return;\n}\n"),
             vec!["L0606"]
         );
         assert_eq!(
@@ -4931,15 +4966,15 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
             vec!["L0823"]
         );
         assert_eq!(
-            check("    variable n__count_i range ? := 1;\n    write_output(\"{n__count_i[first .. first]}\");\n    write_output(\"\\n\");\n"),
+            check("    variable n__count_i range ? := 1__count_i;\n    write_output(\"{n__count_i[first .. first]}\");\n    write_output(\"\\n\");\n"),
             vec!["L0823"]
         );
         assert_eq!(
-            check("    start context_written_63 {\n        constant SHOWN_63__COUNT_I := character_code(line__text[first .. first]) + 1;\n        write_output(\"{SHOWN_63__COUNT_I}\");\n        leave context_written_63;\n    } end context_written_63\n"),
+            check("    start context_written_63 {\n        constant SHOWN_63__COUNT_I := character_code(line__text[first .. first]) + 1__count_i;\n        write_output(\"{SHOWN_63__COUNT_I}\");\n        leave context_written_63;\n    } end context_written_63\n"),
             Vec::<&str>::new()
         );
         assert_eq!(
-            more_codes("constant PAIR__COUNT_I := 2;\nfunction f__text(t__text[]) {\n    return t__text[first .. first + (PAIR__COUNT_I - 1)];\n}\n"),
+            more_codes("constant PAIR__COUNT_I := 2__count_i;\nfunction f__text(t__text[]) {\n    return t__text[first .. first + (PAIR__COUNT_I - 1__count_i)];\n}\n"),
             vec!["L0823"]
         );
     }
@@ -4961,28 +4996,28 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         // A view of a row, of a row of a row, and of an array field reads
         // the array in place (R84, 10.4): only the window is copied.
         let src = main_with(
-            "    constant CUBE_FILL__COUNT_I := 4;
-    constant LAPS__COUNT_I[3] := {
-        3,
-        6,
-        9,
+            "    constant CUBE_FILL__COUNT_I := 4__count_i;
+    constant LAPS__COUNT_I[3__count_i] := {
+        3__count_i,
+        6__count_i,
+        9__count_i,
     };
-    constant MARKED_COLUMN__COUNT_I := 2;
-    constant NEXT_COLUMN__COUNT_I := 3;
-    constant FIRST_MARK__COUNT_I := 7;
-    constant SECOND_MARK__COUNT_I := 8;
-    constant PAIR__COUNT_I := 2;
-    constant LAST_ROW__COUNT_I := 2;
-    constant LAST_CELL__COUNT_I := 2;
-    constant CUBE_MARK__COUNT_I := 5;
-    constant SECOND_WORD_START__COUNT_I := 5;
-    constant SECOND_WORD_LENGTH__COUNT_I := 3;
-    constant WINDOW__COUNT_I := 3;
-    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };
-    variable cube__count_i[x: 2, y: 2, z: 3] range ? := { all := CUBE_FILL__COUNT_I };
+    constant MARKED_COLUMN__COUNT_I := 2__count_i;
+    constant NEXT_COLUMN__COUNT_I := 3__count_i;
+    constant FIRST_MARK__COUNT_I := 7__count_i;
+    constant SECOND_MARK__COUNT_I := 8__count_i;
+    constant PAIR__COUNT_I := 2__count_i;
+    constant LAST_ROW__COUNT_I := 2__count_i;
+    constant LAST_CELL__COUNT_I := 2__count_i;
+    constant CUBE_MARK__COUNT_I := 5__count_i;
+    constant SECOND_WORD_START__COUNT_I := 5__count_i;
+    constant SECOND_WORD_LENGTH__COUNT_I := 3__count_i;
+    constant WINDOW__COUNT_I := 3__count_i;
+    variable grid__count_i[x: 3__count_i, y: 5__count_i] range ? := { all := 0 };
+    variable cube__count_i[x: 2__count_i, y: 2__count_i, z: 3__count_i] range ? := { all := CUBE_FILL__COUNT_I };
     variable my__car := car {
         front__wheel_state := wheel_state {
-            speed__count_i := 1,
+            speed__count_i := 1__count_i,
             slip__count_i := 0,
             brake__flag := false,
         },
@@ -4990,10 +5025,10 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         name__text := \"lane car\",
         best__count_i_n := null,
     };
-    grid__count_i[x: first + 1, y: first + MARKED_COLUMN__COUNT_I] := FIRST_MARK__COUNT_I;
-    grid__count_i[x: first + 1, y: first + NEXT_COLUMN__COUNT_I] := SECOND_MARK__COUNT_I;
+    grid__count_i[x: first + 1__count_i, y: first + MARKED_COLUMN__COUNT_I] := FIRST_MARK__COUNT_I;
+    grid__count_i[x: first + 1__count_i, y: first + NEXT_COLUMN__COUNT_I] := SECOND_MARK__COUNT_I;
     write_output(\"{{\");
-    start loop_shown_16 for shown_16__count_i in grid__count_i[x: first + 1, y: first + MARKED_COLUMN__COUNT_I .. first + MARKED_COLUMN__COUNT_I + (PAIR__COUNT_I - 1)] {
+    start loop_shown_16 for shown_16__count_i in grid__count_i[x: first + 1__count_i, y: first + MARKED_COLUMN__COUNT_I .. first + MARKED_COLUMN__COUNT_I + (PAIR__COUNT_I - 1__count_i)] {
         start context_shown_17 if loop_shown_16.restarts() > 0 {
             write_output(\", \");
             leave context_shown_17;
@@ -5004,7 +5039,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     write_output(\"}}\");
     write_output(\"\\n\");
     write_output(\"{{\");
-    start loop_shown_19 for shown_19__count_i in grid__count_i[x: first + 1, y: first + NEXT_COLUMN__COUNT_I .. last] {
+    start loop_shown_19 for shown_19__count_i in grid__count_i[x: first + 1__count_i, y: first + NEXT_COLUMN__COUNT_I .. last] {
         start context_shown_20 if loop_shown_19.restarts() > 0 {
             write_output(\", \");
             leave context_shown_20;
@@ -5014,11 +5049,11 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     } end loop_shown_19
     write_output(\"}}\");
     write_output(\"\\n\");
-    write_output(\"{grid__count_i[x: first + LAST_ROW__COUNT_I, y: first .. first - 1].capacity()}\");
+    write_output(\"{grid__count_i[x: first + LAST_ROW__COUNT_I, y: first .. first - 1__count_i].capacity()}\");
     write_output(\"\\n\");
-    cube__count_i[x: first + 1, y: first, z: first + LAST_CELL__COUNT_I] := CUBE_MARK__COUNT_I;
+    cube__count_i[x: first + 1__count_i, y: first, z: first + LAST_CELL__COUNT_I] := CUBE_MARK__COUNT_I;
     write_output(\"{{\");
-    start loop_shown_23 for shown_23__count_i in cube__count_i[x: first + 1, y: first, z: first + 1 .. first + PAIR__COUNT_I] {
+    start loop_shown_23 for shown_23__count_i in cube__count_i[x: first + 1__count_i, y: first, z: first + 1__count_i .. first + PAIR__COUNT_I] {
         start context_shown_24 if loop_shown_23.restarts() > 0 {
             write_output(\", \");
             leave context_shown_24;
@@ -5029,7 +5064,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     write_output(\"}}\");
     write_output(\"\\n\");
     write_output(\"{{\");
-    start loop_shown_26 for shown_26__count_i in my__car.history__count_i[first + 1 .. first + PAIR__COUNT_I] {
+    start loop_shown_26 for shown_26__count_i in my__car.history__count_i[first + 1__count_i .. first + PAIR__COUNT_I] {
         start context_shown_27 if loop_shown_26.restarts() > 0 {
             write_output(\", \");
             leave context_shown_27;
@@ -5039,14 +5074,14 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     } end loop_shown_26
     write_output(\"}}\");
     write_output(\"\\n\");
-    start context_shown_29 if my__car.name__text[first + SECOND_WORD_START__COUNT_I .. first + SECOND_WORD_START__COUNT_I + (SECOND_WORD_LENGTH__COUNT_I - 1)] == \"car\" {
+    start context_shown_29 if my__car.name__text[first + SECOND_WORD_START__COUNT_I .. first + SECOND_WORD_START__COUNT_I + (SECOND_WORD_LENGTH__COUNT_I - 1__count_i)] == \"car\" {
         write_output(\"true\\n\");
         leave context_shown_29;
     } else {
         write_output(\"false\\n\");
         leave context_shown_29;
     } end context_shown_29
-    start loop_each for item__count_i in grid__count_i[x: first + 1, y: first + 1 .. first + WINDOW__COUNT_I] {
+    start loop_each for item__count_i in grid__count_i[x: first + 1__count_i, y: first + 1__count_i .. first + WINDOW__COUNT_I] {
         write_output(\"{item__count_i}\\n\");
         restart loop_each;
     } end loop_each
@@ -5061,14 +5096,14 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         // The numbers are named after `main`, which keeps the view on line
         // 4; the window's start is a variable, since a constant one past
         // the row is a check error (L0726).
-        let names = "constant ROWS__COUNT_I := 3;\nconstant LAST_COLUMN__COUNT_I := 4;\nconstant PAIR__COUNT_I := 2;\n";
+        let names = "constant ROWS__COUNT_I := 3__count_i;\nconstant LAST_COLUMN__COUNT_I := 4__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n";
         for (view, message) in [
             (
-                "[x: first + ROWS__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)]",
+                "[x: first + ROWS__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
                 "index 3 is outside 0..2",
             ),
             (
-                "[x: first + 1, y: first + at__count_i .. first + at__count_i + (PAIR__COUNT_I - 1)]",
+                "[x: first + 1__count_i, y: first + at__count_i .. first + at__count_i + (PAIR__COUNT_I - 1__count_i)]",
                 "the view from position 4, 2 long, goes past the end of an array of 5",
             ),
         ] {
@@ -5081,7 +5116,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
                 let src = format!(
                     "{}{names}",
                     main_with(&format!(
-                        "    variable grid__count_i[x: 3, y: 5] range ? := {{ all := 0 }};\n    variable at__count_i range 0 .. 9 := LAST_COLUMN__COUNT_I;\n{line}"
+                        "    variable grid__count_i[x: 3__count_i, y: 5__count_i] range ? := {{ all := 0 }};\n    variable at__count_i range 0 .. 9__count_i := LAST_COLUMN__COUNT_I;\n{line}"
                     ))
                 );
                 let errors = run_errors(&types(), &src);
@@ -5098,11 +5133,11 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     /// output (natively too).
     pub(crate) fn text_helpers_program() -> (String, &'static str) {
         let src = main_with_show(
-            "    constant X_START__COUNT_I := 8;
-    constant Y_START__COUNT_I := 11;
-    constant LAST_WORD_TAIL__COUNT_I := 18;
-    variable line__text[24] := \"turn on 12,-34 through\";
-    variable pattern__text[8] := \"on\";
+            "    constant X_START__COUNT_I := 8__count_i;
+    constant Y_START__COUNT_I := 11__count_i;
+    constant LAST_WORD_TAIL__COUNT_I := 18__count_i;
+    variable line__text[24__count_i] := \"turn on 12,-34 through\";
+    variable pattern__text[8__count_i] := \"on\";
     variable name__wire_name := \"ab\";
     start context_shown_16 if line__text.starts_with(\"turn on\") {
         write_output(\"true\\n\");
@@ -5118,7 +5153,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_18;
     } end context_shown_18
-    show_index(line__text.find(\",\"), -1);
+    show_index(line__text.find(\",\"), -1__count_i);
     start context_shown_19 if line__text.find(\"x\") is null {
         write_output(\"true\\n\");
         leave context_shown_19;
@@ -5126,7 +5161,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_19;
     } end context_shown_19
-    show_index(line__text.find(\" \"), -1);
+    show_index(line__text.find(\" \"), -1__count_i);
     start context_shown_20 if line__text[first + LAST_WORD_TAIL__COUNT_I .. last].find(\" \") is null {
         write_output(\"true\\n\");
         leave context_shown_20;
@@ -5134,7 +5169,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_20;
     } end context_shown_20
-    show_index(line__text.find(pattern__text), -1);
+    show_index(line__text.find(pattern__text), -1__count_i);
     show_count(line__text[first + X_START__COUNT_I .. last].parse_integer(), 0);
     show_count(line__text[first + Y_START__COUNT_I .. last].parse_integer(), 0);
     start context_shown_21 if line__text.parse_integer() is null {
@@ -5158,7 +5193,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_25;
     } end context_shown_25
-    write_output(character_from_code(character_code(\"a\") + 1));
+    write_output(character_from_code(character_code(\"a\") + 1__count_i));
     write_output(\"\\n\");
 ",
         );
@@ -5173,12 +5208,12 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         let (src, out) = text_helpers_program();
         assert_eq!(more_run(&src).unwrap(), out);
         let wrong = main_with(
-            "    constant PAST_ASCII__COUNT_I := 200;\n    write_output(character_from_code(PAST_ASCII__COUNT_I));\n",
+            "    constant PAST_ASCII__COUNT_I := 200__count_i;\n    write_output(character_from_code(PAST_ASCII__COUNT_I));\n",
         );
         assert_eq!(more_run(&wrong).unwrap_err(), vec!["L1019"]);
         let check = |body: &str| {
             more_codes(&main_with(&format!(
-                "    variable line__text[16] := \"turn on\";\n    variable n__count_i range ? := 1;\n{body}"
+                "    variable line__text[16__count_i] := \"turn on\";\n    variable n__count_i range ? := 1__count_i;\n{body}"
             )))
         };
         assert_eq!(
@@ -5186,7 +5221,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
             vec!["L0824"]
         );
         assert_eq!(
-            check("    write_output(line__text.find(1) is null);\n"),
+            check("    write_output(line__text.find(1__count_i) is null);\n"),
             vec!["L0824"]
         );
         assert_eq!(
@@ -5214,47 +5249,47 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
                 .and_then(|d| d.help)
                 .unwrap_or_default()
         };
-        let sizeless = "procedure main(void) {\n    variable word__text := \"abc\";\n    write_output(word__text[first + 1]);\n    return;\n}\n";
+        let sizeless = "procedure main(void) {\n    variable word__text := \"abc\";\n    write_output(word__text[first + 1__count_i]);\n    return;\n}\n";
         assert!(help(sizeless, "L0609").contains("declare it as `word__text[N]`"));
         // A constant takes its size from its text (R109), so it indexes.
-        let sized = "constant ABC__TEXT := \"abc\";\nprocedure main(void) {\n    write_output(ABC__TEXT[first + 1]);\n    return;\n}\n";
+        let sized = "constant ABC__TEXT := \"abc\";\nprocedure main(void) {\n    write_output(ABC__TEXT[first + 1__count_i]);\n    return;\n}\n";
         let d = check_source(sized);
         assert!(d.is_empty(), "{d:#?}");
-        let case = "constant RACE__SECONDS_I := 5;\nfunction f__seconds_i(race__seconds_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return race__seconds_i;\n}\n";
+        let case = "constant RACE__SECONDS_I := 5__seconds_i;\nfunction f__seconds_i(race__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i) range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i {\n    return race__seconds_i;\n}\n";
         assert!(help(case, "L0607").contains("ignore case"));
-        let unit = "function digit_value(c__character) {\n    return 1;\n}\n";
+        let unit = "function digit_value(c__character) {\n    return 1__count_i;\n}\n";
         assert!(help(unit, "L0405").contains("digit_value__count_i"));
     }
 
     // ----- found while writing AoC 2015 days 19-25 -------------------------
 
     /// Module-level initializers that call functions (natively too).
-    pub(crate) const MODULE_INIT_CALLS: &str = r#"constant DOUBLING__COUNT_I := 2;
-constant LAST_SLOT__COUNT_I := 2;
+    pub(crate) const MODULE_INIT_CALLS: &str = r#"constant DOUBLING__COUNT_I := 2__count_i;
+constant LAST_SLOT__COUNT_I := 2__count_i;
 
-function twice__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function twice__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i * DOUBLING__COUNT_I;
 }
 
-constant SIX__COUNT_I := twice__count_i(3);
+constant SIX__COUNT_I := twice__count_i(3__count_i);
 constant TWELVE__COUNT_I := twice__count_i(SIX__COUNT_I);
-variable total__count_i range -1_000_000_000 .. 1_000_000_000 := twice__count_i(TWELVE__COUNT_I) + 1;
-constant TABLE__COUNT_I[3] := make_table__count_i(SIX__COUNT_I);
+variable total__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := twice__count_i(TWELVE__COUNT_I) + 1__count_i;
+constant TABLE__COUNT_I[3__count_i] := make_table__count_i(SIX__COUNT_I);
 
-function make_table__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable t__count_i[3] range ? := { all := x__count_i };
-    t__count_i[first + LAST_SLOT__COUNT_I] := plus_six__count_i(1);
+function make_table__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable t__count_i[3__count_i] range ? := { all := x__count_i };
+    t__count_i[first + LAST_SLOT__COUNT_I] := plus_six__count_i(1__count_i);
     return t__count_i;
 }
 
-function plus_six__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function plus_six__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i + SIX__COUNT_I;
 }
 
 procedure main(void) {
     write_output("{SIX__COUNT_I}\n");
     write_output("{TWELVE__COUNT_I}\n");
-    total__count_i := total__count_i + 1;
+    total__count_i := total__count_i + 1__count_i;
     write_output("{total__count_i}\n");
     start context_written_59 {
         constant SHOWN_59__COUNT_I := TABLE__COUNT_I[first] + TABLE__COUNT_I[first + LAST_SLOT__COUNT_I];
@@ -5270,21 +5305,22 @@ procedure main(void) {
     fn module_initializers_may_call_functions() {
         assert_eq!(run(MODULE_INIT_CALLS).unwrap(), "6\n12\n26\n13\n");
         // Real recursion is still found.
-        let cycle = "function f__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return f__count_i(x__count_i);\n}\nconstant A__COUNT_I := f__count_i(1);\n";
+        let cycle = "function f__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return f__count_i(x__count_i);\n}\nconstant A__COUNT_I := f__count_i(1__count_i);\n";
         assert_eq!(codes(cycle), vec!["L0619"]);
         // An initializer uses only values declared above it, directly or
         // through the functions it calls (L0626).
-        let later = "constant A__COUNT_I := B__COUNT_I + 1;\nconstant B__COUNT_I := 2;\n";
+        let later =
+            "constant A__COUNT_I := B__COUNT_I + 1__count_i;\nconstant B__COUNT_I := 2__count_i;\n";
         assert_eq!(codes(later), vec!["L0626"]);
-        let through = "function plus_b__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return x__count_i + B__COUNT_I;\n}\nconstant A__COUNT_I := plus_b__count_i(1);\nconstant B__COUNT_I := 2;\n";
+        let through = "function plus_b__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return x__count_i + B__COUNT_I;\n}\nconstant A__COUNT_I := plus_b__count_i(1__count_i);\nconstant B__COUNT_I := 2__count_i;\n";
         let d = check_source(through);
         assert_eq!(d.len(), 1, "{d:#?}");
         assert_eq!(d[0].code, "L0626");
         assert!(d[0].message.contains("through `plus_b__count_i`"), "{d:#?}");
-        let itself = "function plus_a__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return x__count_i + A__COUNT_I;\n}\nconstant A__COUNT_I := plus_a__count_i(1);\n";
+        let itself = "function plus_a__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return x__count_i + A__COUNT_I;\n}\nconstant A__COUNT_I := plus_a__count_i(1__count_i);\n";
         assert_eq!(codes(itself), vec!["L0626"]);
         // Declared above: fine, also from a function declared anywhere.
-        let fine = "constant B__COUNT_I := 2;\nconstant A__COUNT_I := plus_b__count_i(1);\nfunction plus_b__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return x__count_i + B__COUNT_I;\n}\n";
+        let fine = "constant B__COUNT_I := 2__count_i;\nconstant A__COUNT_I := plus_b__count_i(1__count_i);\nfunction plus_b__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return x__count_i + B__COUNT_I;\n}\n";
         assert!(codes(fine).is_empty(), "{:?}", codes(fine));
     }
 
@@ -5292,31 +5328,31 @@ procedure main(void) {
     /// from finding the outer name instead of the new one.
     #[test]
     fn a_case_clash_is_reported_once() {
-        let local = "constant PLAYER__HIT_POINTS_I := 50;
-constant START__HIT_POINTS_I := 10;
-constant HIT__HIT_POINTS_I := 3;
+        let local = "constant PLAYER__HIT_POINTS_I := 50__hit_points_i;
+constant START__HIT_POINTS_I := 10__hit_points_i;
+constant HIT__HIT_POINTS_I := 3__hit_points_i;
 procedure main(void) {
     variable player__hit_points_i range ? := START__HIT_POINTS_I;
     player__hit_points_i := player__hit_points_i - HIT__HIT_POINTS_I;
-    player__hit_points_i := player__hit_points_i + 1;
+    player__hit_points_i := player__hit_points_i + 1__hit_points_i;
     write_output(\"{player__hit_points_i}\\n\");
     return;
 }
 ";
         assert_eq!(codes(local), vec!["L0607"]);
-        let in_function = "constant PLAYER__HIT_POINTS_I := 50;
-constant START__HIT_POINTS_I := 10;
-function hurt__hit_points_i(damage__hit_points_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+        let in_function = "constant PLAYER__HIT_POINTS_I := 50__hit_points_i;
+constant START__HIT_POINTS_I := 10__hit_points_i;
+function hurt__hit_points_i(damage__hit_points_i range -1_000_000_000__hit_points_i .. 1_000_000_000__hit_points_i) range -1_000_000_000__hit_points_i .. 1_000_000_000__hit_points_i {
     variable player__hit_points_i range ? := START__HIT_POINTS_I;
     player__hit_points_i := player__hit_points_i - damage__hit_points_i;
     return player__hit_points_i;
 }
 ";
         assert_eq!(codes(in_function), vec!["L0607"]);
-        let global_variable = "constant BOSS_START__HIT_POINTS_I := 50;
-constant START__HIT_POINTS_I := 10;
-variable boss__hit_points_i range -1_000_000_000 .. 1_000_000_000 := BOSS_START__HIT_POINTS_I;
-function hurt__hit_points_i(damage__hit_points_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+        let global_variable = "constant BOSS_START__HIT_POINTS_I := 50__hit_points_i;
+constant START__HIT_POINTS_I := 10__hit_points_i;
+variable boss__hit_points_i range -1_000_000_000__hit_points_i .. 1_000_000_000__hit_points_i := BOSS_START__HIT_POINTS_I;
+function hurt__hit_points_i(damage__hit_points_i range -1_000_000_000__hit_points_i .. 1_000_000_000__hit_points_i) range -1_000_000_000__hit_points_i .. 1_000_000_000__hit_points_i {
     variable BOSS__HIT_POINTS_I range ? := START__HIT_POINTS_I;
     BOSS__HIT_POINTS_I := BOSS__HIT_POINTS_I - damage__hit_points_i;
     return BOSS__HIT_POINTS_I;
@@ -5331,12 +5367,12 @@ function hurt__hit_points_i(damage__hit_points_i range -1_000_000_000 .. 1_000_0
 
     /// `leave context_x if x is null;` proves `x` present for the rest of
     /// the block (R82), until the first statement that may assign it.
-    pub(crate) const LEAVE_PROVES_PRESENT: &str = r#"constant HALVING__COUNT_I := 2;
-constant FIRST_PROBE__COUNT_I := 8;
-constant SECOND_PROBE__COUNT_I := 6;
-constant ROUNDS__COUNT_I := 6;
+    pub(crate) const LEAVE_PROVES_PRESENT: &str = r#"constant HALVING__COUNT_I := 2__count_i;
+constant FIRST_PROBE__COUNT_I := 8__count_i;
+constant SECOND_PROBE__COUNT_I := 6__count_i;
+constant ROUNDS__COUNT_I := 6__count_i;
 
-function half__count_i_n(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function half__count_i_n(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     start context_even if (x__count_i rem HALVING__COUNT_I) == 0 {
         return (x__count_i / HALVING__COUNT_I).round_toward_zero();
     } end context_even
@@ -5367,31 +5403,31 @@ procedure main(void) {
     #[test]
     fn leave_if_null_proves_present() {
         assert_eq!(run(LEAVE_PROVES_PRESENT).unwrap(), "3\n12\n");
-        let header = "function find__count_i_n(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return null;\n}\n";
+        let header = "function find__count_i_n(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return null;\n}\n";
         let check = |body: &str| codes(&format!("{header}{}", main_with(body)));
         // The proof ends at an assignment, and with its block.
         let ended = check(
-            "    variable n__count_i_n range ? := find__count_i_n(1);
+            "    variable n__count_i_n range ? := find__count_i_n(1__count_i);
     start context_a {
         leave context_a if n__count_i_n is null;
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         n__count_i_n := find__count_i_n(0);
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
-    write_output(n__count_i_n + 1);
+    write_output(n__count_i_n + 1__count_i);
 ",
         );
         assert_eq!(ended, vec!["L0815", "L0815"], "{ended:?}");
         // `and` proves nothing when it is false, and `is not null` proves
         // nothing on the lines after it.
         let not_proven = check(
-            "    variable n__count_i_n range ? := find__count_i_n(1);
+            "    variable n__count_i_n range ? := find__count_i_n(1__count_i);
     variable m__count_i_n range ? := find__count_i_n(0);
     start context_a {
         leave context_a if (n__count_i_n is null) and (m__count_i_n is null);
         leave context_a if m__count_i_n is not null;
-        write_output(n__count_i_n + 1);
+        write_output(n__count_i_n + 1__count_i);
         leave context_a;
     } end context_a
 ",
@@ -5402,15 +5438,15 @@ procedure main(void) {
     /// A single character passed to a `name__text[]` or
     /// `name__character[]` parameter is a text of one (R21), and
     /// `parse_integer` reads a leading `+` (natively too).
-    pub(crate) const CHARACTER_AS_TEXT: &str = r#"constant PATTERN_WEIGHT__COUNT_I := 100;
-constant COMMA_AT__COUNT_I := 3;
-constant SECOND_NUMBER_AT__COUNT_I := 4;
+    pub(crate) const CHARACTER_AS_TEXT: &str = r#"constant PATTERN_WEIGHT__COUNT_I := 100__count_i;
+constant COMMA_AT__COUNT_I := 3__count_i;
+constant SECOND_NUMBER_AT__COUNT_I := 4__count_i;
 
-function count_of__count_i(line__text[], pattern__text[]) range -1_000_000_000 .. 1_000_000_000 {
-    variable total__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+function count_of__count_i(line__text[], pattern__text[]) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable total__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_scan for c__character in line__text {
         start context_hit if c__character == pattern__text[first] {
-            total__count_i := total__count_i + 1;
+            total__count_i := total__count_i + 1__count_i;
             leave context_hit;
         } end context_hit
         restart loop_scan;
@@ -5430,9 +5466,9 @@ procedure show(line__text[]) {
 }
 
 procedure main(void) {
-    variable line__text[8] := "aYbYcY";
+    variable line__text[8__count_i] := "aYbYcY";
     variable y__character := "Y";
-    variable signed__text[8] := "+42,-7";
+    variable signed__text[8__count_i] := "+42,-7";
     constant SHOWN_45__COUNT_I := count_of__count_i(line__text, "Y");
     write_output("{SHOWN_45__COUNT_I}");
     write_output("\n");
@@ -5444,7 +5480,7 @@ procedure main(void) {
     write_output("\n");
     write_output("{count_of__count_i(line__text, y__character)}");
     write_output("\n");
-    write_output("{count_of__count_i(line__text, line__text[first + 1])}");
+    write_output("{count_of__count_i(line__text, line__text[first + 1__count_i])}");
     write_output("\n");
     write_output(last__character("q"));
     write_output("\n");
@@ -5466,7 +5502,7 @@ procedure main(void) {
     } end context_shown_20
     return;
 }
-procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_count(n__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -5480,7 +5516,7 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
-procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__index_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -5502,7 +5538,7 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
             "103\n203\n103\n103\nq\n101\nz\n1\n42\n-7\ntrue\n"
         );
         // Still one value, not an array, for a parameter of numbers.
-        let numbers = "function sum__count_i(a__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return a__count_i[first];\n}\nprocedure main(void) {\n    write_output(\"{sum__count_i(1)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+        let numbers = "function sum__count_i(a__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return a__count_i[first];\n}\nprocedure main(void) {\n    write_output(\"{sum__count_i(1__count_i)}\");\n    write_output(\"\\n\");\n    return;\n}\n";
         assert_eq!(codes(numbers), vec!["L0411"]);
     }
 
@@ -5512,18 +5548,18 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     /// Methods change nothing (R92): `add` and `without_*` give a changed
     /// copy, except `x := x.add(...);` with the same variable on both sides,
     /// which runs in place. Declared text is padded from a call's result.
-    pub(crate) const PURE_METHODS: &str = r#"constant EXTRA_ITEM__COUNT_I := 2;
-constant STARTING__COUNT_I_SET[4] := {
-    3,
-    1,
+    pub(crate) const PURE_METHODS: &str = r#"constant EXTRA_ITEM__COUNT_I := 2__count_i;
+constant STARTING__COUNT_I_SET[4__count_i] := {
+    3__count_i,
+    1__count_i,
 };
-constant ADDED__COUNT_I := 5;
-constant CHAINED_FIRST__COUNT_I := 7;
-constant CHAINED_SECOND__COUNT_I := 8;
-constant COPIED__COUNT_I := 9;
+constant ADDED__COUNT_I := 5__count_i;
+constant CHAINED_FIRST__COUNT_I := 7__count_i;
+constant CHAINED_SECOND__COUNT_I := 8__count_i;
+constant COPIED__COUNT_I := 9__count_i;
 
-function with_two__count_i_queue(q__count_i_queue range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable copy__count_i_queue[4] range ? := q__count_i_queue;
+function with_two__count_i_queue(q__count_i_queue range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable copy__count_i_queue[4__count_i] range ? := q__count_i_queue;
     copy__count_i_queue := copy__count_i_queue.add(EXTRA_ITEM__COUNT_I);
     return copy__count_i_queue;
 }
@@ -5533,14 +5569,14 @@ function hello__text(void) {
 }
 
 procedure main(void) {
-    variable q__count_i_queue[4] range ? := {
-        1,
+    variable q__count_i_queue[4__count_i] range ? := {
+        1__count_i,
     };
-    variable r__count_i_queue[4] range ? := q__count_i_queue.add(ADDED__COUNT_I);
-    variable s__count_i_set[4] range ? := STARTING__COUNT_I_SET;
-    variable t__count_i_set[4] range ? := s__count_i_set.without_first();
-    variable u__count_i_queue[4] range ? := {};
-    variable greeting__text[12] := hello__text();
+    variable r__count_i_queue[4__count_i] range ? := q__count_i_queue.add(ADDED__COUNT_I);
+    variable s__count_i_set[4__count_i] range ? := STARTING__COUNT_I_SET;
+    variable t__count_i_set[4__count_i] range ? := s__count_i_set.without_first();
+    variable u__count_i_queue[4__count_i] range ? := {};
+    variable greeting__text[12__count_i] := hello__text();
     write_output("{{");
     start loop_shown_54 for shown_54__count_i in q__count_i_queue {
         start context_shown_55 if loop_shown_54.restarts() > 0 {
@@ -5658,7 +5694,7 @@ procedure main(void) {
     fn changes_are_assignments_and_declarations_come_first() {
         // A method statement is an error with a fix-it.
         let d = check_source(&main_with(
-            "    variable q__count_i_queue[2] range ? := {};\n    q__count_i_queue.add(1);\n",
+            "    variable q__count_i_queue[2__count_i] range ? := {};\n    q__count_i_queue.add(1);\n",
         ));
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].code, "L0809");
@@ -5670,18 +5706,18 @@ procedure main(void) {
         );
         // The old names say what replaced them.
         let d = check_source(&main_with(
-            "    variable q__count_i_queue[2] range ? := {};\n    write_output(q__count_i_queue.take_first() is null);\n",
+            "    variable q__count_i_queue[2__count_i] range ? := {};\n    write_output(q__count_i_queue.take_first() is null);\n",
         ));
         assert_eq!(d.len(), 1, "{d:?}");
         assert!(d[0].message.contains("read with `q__count_i_queue.first()`, then `q__count_i_queue := q__count_i_queue.without_first();`"), "{d:?}");
         // Declarations come first in every kind of block.
         for (src, line) in [
-            (main_with("    write_output(\"1\");\n    variable a__count_i range ? := 1;\n"), 3),
+            (main_with("    write_output(\"1\");\n    variable a__count_i range ? := 1__count_i;\n"), 3),
             (
-                "procedure p(void) {\n    constant A__COUNT_I := 1;\n    write_output(\"{A__COUNT_I}\\n\");\n    constant B__COUNT_I := 2;\n    return;\n}\n".to_string(),
+                "procedure p(void) {\n    constant A__COUNT_I := 1__count_i;\n    write_output(\"{A__COUNT_I}\\n\");\n    constant B__COUNT_I := 2__count_i;\n    return;\n}\n".to_string(),
                 4,
             ),
-            (main_with("    start context_a {\n        write_output(\"1\\n\");\n        variable a__count_i range ? := 1;\n        leave context_a;\n    } end context_a\n"), 4),
+            (main_with("    start context_a {\n        write_output(\"1\\n\");\n        variable a__count_i range ? := 1__count_i;\n        leave context_a;\n    } end context_a\n"), 4),
             (main_with("    start loop_e for c__character in \"ab\" {\n        write_output(\"{c__character}\\n\");\n        constant D__CHARACTER := c__character;\n        restart loop_e;\n    } end loop_e\n"), 4),
         ] {
             let d = check_source(&src);
@@ -5689,47 +5725,47 @@ procedure main(void) {
             assert_eq!(d[0].span.line, line, "{src}");
         }
         let d = check_source(&main_with(
-            "    write_output(\"1\");\n    variable a__count_i range ? := 1;\n",
+            "    write_output(\"1\");\n    variable a__count_i range ? := 1__count_i;\n",
         ));
         assert!(d[0].message.contains("(line 2)"), "{d:?}");
         // A nested context starts a new block, so it may declare first.
         assert!(check_source(&main_with(
-            "    variable a__count_i range ? := 1;\n    a__count_i := a__count_i + 1;\n    start context_b {\n        constant B__COUNT_I := a__count_i;\n        write_output(\"{B__COUNT_I}\\n\");\n        leave context_b;\n    } end context_b\n"
+            "    variable a__count_i range ? := 1__count_i;\n    a__count_i := a__count_i + 1__count_i;\n    start context_b {\n        constant B__COUNT_I := a__count_i;\n        write_output(\"{B__COUNT_I}\\n\");\n        leave context_b;\n    } end context_b\n"
         ))
         .is_empty());
     }
 
     pub(crate) const PRIORITY_QUEUE: &str = r#"// Jobs by priority, taken from the front (lowest first); the map holds a
 // job's cost, ten times its priority.
-constant MIDDLE_JOB__COUNT_I := 5;
-constant URGENT_JOB__COUNT_I := 3;
-constant IDLE_JOB__COUNT_I := 9;
-constant SOON_JOB__COUNT_I := 7;
-constant NEXT_SOON_JOB__COUNT_I := 8;
-constant LATER_JOB__COUNT_I := 20;
-constant LAST_JOB__COUNT_I := 30;
-constant BETWEEN_JOB__COUNT_I := 25;
-constant AFTER_BETWEEN_JOB__COUNT_I := 26;
-constant REPEATED_JOB__COUNT_I := 10;
-constant REFILL_HIGH_JOB__COUNT_I := 4;
-constant REFILL_LOW_JOB__COUNT_I := 2;
-constant COST_SCALE__COUNT_I := 10;
-constant REVISED_COST__COUNT_I := 77;
+constant MIDDLE_JOB__COUNT_I := 5__count_i;
+constant URGENT_JOB__COUNT_I := 3__count_i;
+constant IDLE_JOB__COUNT_I := 9__count_i;
+constant SOON_JOB__COUNT_I := 7__count_i;
+constant NEXT_SOON_JOB__COUNT_I := 8__count_i;
+constant LATER_JOB__COUNT_I := 20__count_i;
+constant LAST_JOB__COUNT_I := 30__count_i;
+constant BETWEEN_JOB__COUNT_I := 25__count_i;
+constant AFTER_BETWEEN_JOB__COUNT_I := 26__count_i;
+constant REPEATED_JOB__COUNT_I := 10__count_i;
+constant REFILL_HIGH_JOB__COUNT_I := 4__count_i;
+constant REFILL_LOW_JOB__COUNT_I := 2__count_i;
+constant COST_SCALE__COUNT_I := 10__count_i;
+constant REVISED_COST__COUNT_I := 77__count_i;
 
 procedure main(void) {
     variable got__count_i_n range ? := null;
-    variable s__count_i_set[6] range ? := {};
-    variable t__count_i_set[8] range ? := {};
+    variable s__count_i_set[6__count_i] range ? := {};
+    variable t__count_i_set[8__count_i] range ? := {};
     variable total__count_i range ? := 0;
-    variable m__count_i_to_count_i_map[4] range ? := {};
-    variable u__count_i_to_count_i_map[4] range ? := {};
+    variable m__count_i_to_count_i_map[4__count_i] range ? := {};
+    variable u__count_i_to_count_i_map[4__count_i] range ? := {};
     s__count_i_set := s__count_i_set.add(MIDDLE_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(URGENT_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(IDLE_JOB__COUNT_I);
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    show_count(got__count_i_n, -1);
-    s__count_i_set := s__count_i_set.add(1);
+    show_count(got__count_i_n, -1__count_i);
+    s__count_i_set := s__count_i_set.add(1__count_i);
     write_output("{{");
     start loop_shown_48 for shown_48__count_i in s__count_i_set {
         start context_shown_49 if loop_shown_48.restarts() > 0 {
@@ -5743,10 +5779,10 @@ procedure main(void) {
     write_output("\n");
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     s__count_i_set := s__count_i_set.add(SOON_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(NEXT_SOON_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(LATER_JOB__COUNT_I);
@@ -5763,13 +5799,13 @@ procedure main(void) {
     } end loop_shown_48
     write_output("}}");
     write_output("\n");
-    show_index(s__count_i_set.index_of(LATER_JOB__COUNT_I), -1);
+    show_index(s__count_i_set.index_of(LATER_JOB__COUNT_I), -1__count_i);
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     s__count_i_set := s__count_i_set.add(AFTER_BETWEEN_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(REPEATED_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(REPEATED_JOB__COUNT_I);
@@ -5784,12 +5820,12 @@ procedure main(void) {
     } end loop_shown_48
     write_output("}}");
     write_output("\n");
-    show_count(s__count_i_set.first(), -1);
-    show_count(s__count_i_set.last(), -1);
+    show_count(s__count_i_set.first(), -1__count_i);
+    show_count(s__count_i_set.last(), -1__count_i);
     write_output("{s__count_i_set.used()}");
     write_output("\n");
     t__count_i_set := s__count_i_set;
-    t__count_i_set := t__count_i_set.add(1);
+    t__count_i_set := t__count_i_set.add(1__count_i);
     write_output("{{");
     start loop_shown_43 for shown_43__count_i in t__count_i_set {
         start context_shown_44 if loop_shown_43.restarts() > 0 {
@@ -5809,7 +5845,7 @@ procedure main(void) {
     write_output("{total__count_i}\n");
     got__count_i_n := s__count_i_set.last();
     s__count_i_set := s__count_i_set.without_last();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     start loop_drain {
         variable next__count_i_n range ? := s__count_i_set.first();
         s__count_i_set := s__count_i_set.without_first();
@@ -5831,16 +5867,16 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     m__count_i_to_count_i_map[MIDDLE_JOB__COUNT_I] := MIDDLE_JOB__COUNT_I * COST_SCALE__COUNT_I;
-    m__count_i_to_count_i_map[1] := COST_SCALE__COUNT_I;
+    m__count_i_to_count_i_map[1__count_i] := COST_SCALE__COUNT_I;
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     m__count_i_to_count_i_map[URGENT_JOB__COUNT_I] := URGENT_JOB__COUNT_I * COST_SCALE__COUNT_I;
     m__count_i_to_count_i_map[IDLE_JOB__COUNT_I] := IDLE_JOB__COUNT_I * COST_SCALE__COUNT_I;
     m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := SOON_JOB__COUNT_I * COST_SCALE__COUNT_I;
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     m__count_i_to_count_i_map[REFILL_HIGH_JOB__COUNT_I] := REFILL_HIGH_JOB__COUNT_I * COST_SCALE__COUNT_I;
     write_output("{{");
     start loop_shown_55 for shown_55__count_i in m__count_i_to_count_i_map {
@@ -5865,14 +5901,14 @@ procedure main(void) {
     } end loop_shown_55
     write_output("}}");
     write_output("\n");
-    show_count(m__count_i_to_count_i_map[SOON_JOB__COUNT_I], -1);
+    show_count(m__count_i_to_count_i_map[SOON_JOB__COUNT_I], -1__count_i);
     m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := REVISED_COST__COUNT_I;
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    show_count(got__count_i_n, -1);
+    show_count(got__count_i_n, -1__count_i);
     m__count_i_to_count_i_map[NEXT_SOON_JOB__COUNT_I] := NEXT_SOON_JOB__COUNT_I * COST_SCALE__COUNT_I;
     write_output("{{");
     start loop_shown_55 for shown_55__count_i in m__count_i_to_count_i_map {
@@ -5897,9 +5933,9 @@ procedure main(void) {
     } end loop_shown_55
     write_output("}}");
     write_output("\n");
-    show_count(m__count_i_to_count_i_map[IDLE_JOB__COUNT_I], -1);
+    show_count(m__count_i_to_count_i_map[IDLE_JOB__COUNT_I], -1__count_i);
     u__count_i_to_count_i_map := m__count_i_to_count_i_map;
-    show_count(u__count_i_to_count_i_map.first(), -1);
+    show_count(u__count_i_to_count_i_map.first(), -1__count_i);
     write_output("{{");
     start loop_shown_59 for shown_59__count_i in u__count_i_to_count_i_map {
         constant SHOWN_VALUE_59__COUNT_I_N := u__count_i_to_count_i_map[shown_59__count_i];
@@ -5925,7 +5961,7 @@ procedure main(void) {
     write_output("\n");
     return;
 }
-procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_count(n__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -5939,7 +5975,7 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
-procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__index_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -5958,57 +5994,57 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i ran
     /// `contains` on sets and maps, `find_last`, whole rows read and
     /// assigned, a 2-D character array listed as texts, and text methods
     /// on a function's text result (natively too).
-    pub(crate) const AOC_2016_FIXES: &str = r#"constant KEYPAD__CHARACTER[x: 3, y: 3] := {
+    pub(crate) const AOC_2016_FIXES: &str = r#"constant KEYPAD__CHARACTER[x: 3__count_i, y: 3__count_i] := {
     "ab ",
     " cd",
     "e  ",
 };
-constant D_COLUMN__COUNT_I := 2;
-constant LAST_ROW__COUNT_I := 2;
-constant LAST_COLUMN__COUNT_I := 2;
-constant PAIR__COUNT_I := 2;
-constant FIRST_SEEN__COUNT_I := 3;
-constant SECOND_SEEN__COUNT_I := 7;
-constant UNSEEN__COUNT_I := 4;
-constant SIGNAL__COUNT_I := 5;
-constant TWO_WORDS__COUNT_I := 5;
-constant LABEL__COUNT_I := 3;
-constant OTHER_LABEL__COUNT_I := 4;
-constant BANNER_DIGIT__COUNT_I := 7;
-constant DIGIT_SLOT__COUNT_I := 5;
-constant LETTER_INDEX__COUNT_I := 2;
-constant ROW_START__COUNT_I := 4;
-constant ROW_LAST_STEP__COUNT_I := 2;
+constant D_COLUMN__COUNT_I := 2__count_i;
+constant LAST_ROW__COUNT_I := 2__count_i;
+constant LAST_COLUMN__COUNT_I := 2__count_i;
+constant PAIR__COUNT_I := 2__count_i;
+constant FIRST_SEEN__COUNT_I := 3__count_i;
+constant SECOND_SEEN__COUNT_I := 7__count_i;
+constant UNSEEN__COUNT_I := 4__count_i;
+constant SIGNAL__COUNT_I := 5__count_i;
+constant TWO_WORDS__COUNT_I := 5__count_i;
+constant LABEL__COUNT_I := 3__count_i;
+constant OTHER_LABEL__COUNT_I := 4__count_i;
+constant BANNER_DIGIT__COUNT_I := 7__count_i;
+constant DIGIT_SLOT__COUNT_I := 5__count_i;
+constant LETTER_INDEX__COUNT_I := 2__count_i;
+constant ROW_START__COUNT_I := 4__count_i;
+constant ROW_LAST_STEP__COUNT_I := 2__count_i;
 
-function labelled__wire_name(n__count_i range -1_000_000_000 .. 1_000_000_000) {
+function labelled__wire_name(n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     constant DIGIT__CHARACTER := character_from_code(character_code("0") + n__count_i);
     variable name__wire_name := "x";
     name__wire_name := "{name__wire_name}{DIGIT__CHARACTER}";
     return name__wire_name;
 }
 
-function banner__text(n__count_i range -1_000_000_000 .. 1_000_000_000) {
+function banner__text(n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     constant DIGIT__CHARACTER := character_from_code(character_code("0") + n__count_i);
-    variable line__text[6] := "a-b-c";
+    variable line__text[6__count_i] := "a-b-c";
     line__text := "{line__text}{DIGIT__CHARACTER}";
     return line__text;
 }
 
-function initial__character(n__count_i range -1_000_000_000 .. 1_000_000_000) {
+function initial__character(n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     return character_from_code(character_code("a") + n__count_i);
 }
 
-function row_of__count_i(first__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable row__count_i[3] range -1_000_000_000 .. 1_000_000_000 := {
+function row_of__count_i(first__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable row__count_i[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {
         first__count_i,
-        first__count_i + 1,
+        first__count_i + 1__count_i,
         first__count_i + ROW_LAST_STEP__COUNT_I,
     };
     return row__count_i;
 }
 
-function total__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+function total__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable sum__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_add for value__count_i in values__count_i {
         sum__count_i := sum__count_i + value__count_i;
         restart loop_add;
@@ -6017,16 +6053,16 @@ function total__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000)
 }
 
 procedure main(void) {
-    constant KEYPAD_ROW__CHARACTER := KEYPAD__CHARACTER[x: first + 1, y: all];
+    constant KEYPAD_ROW__CHARACTER := KEYPAD__CHARACTER[x: first + 1__count_i, y: all];
     constant KEYPAD_ROW__TEXT := "{KEYPAD_ROW__CHARACTER}";
-    variable seen__count_i_set[4] range ? := {};
-    variable points__point_set[4] := {};
-    variable names__wire_name_set[4] := {};
-    variable signals__wire_name_to_count_i_map[4] range ? := {};
-    variable line__text[16] := "ab-cd-ef[xy]";
-    variable sides__count_i[x: 2, y: 3] range ? := { all := 0 };
-    variable rows__wire_name[2] := { all := "." };
-    variable words__wire_name[x: 2, y: 2] := { all := "zz" };
+    variable seen__count_i_set[4__count_i] range ? := {};
+    variable points__point_set[4__count_i] := {};
+    variable names__wire_name_set[4__count_i] := {};
+    variable signals__wire_name_to_count_i_map[4__count_i] range ? := {};
+    variable line__text[16__count_i] := "ab-cd-ef[xy]";
+    variable sides__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 0 };
+    variable rows__wire_name[2__count_i] := { all := "." };
+    variable words__wire_name[x: 2__count_i, y: 2__count_i] := { all := "zz" };
     seen__count_i_set := seen__count_i_set.add(FIRST_SEEN__COUNT_I);
     seen__count_i_set := seen__count_i_set.add(SECOND_SEEN__COUNT_I);
     start context_shown_58 if seen__count_i_set.contains(SECOND_SEEN__COUNT_I) {
@@ -6044,11 +6080,11 @@ procedure main(void) {
         leave context_shown_60;
     } end context_shown_60
     points__point_set := points__point_set.add(point {
-        x__count_i := 1,
+        x__count_i := 1__count_i,
         y__count_i := 0,
     });
     start context_has_right if points__point_set.contains(point {
-        x__count_i := 1,
+        x__count_i := 1__count_i,
         y__count_i := 0,
     }) {
         write_output("true\n");
@@ -6059,7 +6095,7 @@ procedure main(void) {
     } end context_has_right
     start context_has_up if points__point_set.contains(point {
         x__count_i := 0,
-        y__count_i := 1,
+        y__count_i := 1__count_i,
     }) {
         write_output("true\n");
         leave context_has_up;
@@ -6102,9 +6138,9 @@ procedure main(void) {
         leave context_found;
     } end context_found
 
-    show_index(line__text.find_last("-"), -1);
-    show_index(line__text[first .. first + (TWO_WORDS__COUNT_I - 1)].find_last("-"), -1);
-    show_index(line__text.find_last("cd-"), -1);
+    show_index(line__text.find_last("-"), -1__count_i);
+    show_index(line__text[first .. first + (TWO_WORDS__COUNT_I - 1__count_i)].find_last("-"), -1__count_i);
+    show_index(line__text.find_last("cd-"), -1__count_i);
     start context_shown_74 if line__text.find_last(" ") is null {
         write_output("true\n");
         leave context_shown_74;
@@ -6112,7 +6148,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_74;
     } end context_shown_74
-    show_index(line__text.find_last("ab  "), -1);
+    show_index(line__text.find_last("ab  "), -1__count_i);
     start context_shown_75 if line__text.find_last("zz") is null {
         write_output("true\n");
         leave context_shown_75;
@@ -6120,7 +6156,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_75;
     } end context_shown_75
-    show_index("aaa".find_last("aa"), -1);
+    show_index("aaa".find_last("aa"), -1__count_i);
     start context_shown_76 if "ab".find_last("abc") is null {
         write_output("true\n");
         leave context_shown_76;
@@ -6128,7 +6164,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_76;
     } end context_shown_76
-    show_index(labelled__wire_name(OTHER_LABEL__COUNT_I).find_last("4"), -1);
+    show_index(labelled__wire_name(OTHER_LABEL__COUNT_I).find_last("4"), -1__count_i);
 
     write_output(labelled__wire_name(LABEL__COUNT_I));
     write_output("\n");
@@ -6139,9 +6175,9 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_79;
     } end context_shown_79
-    show_index(labelled__wire_name(LABEL__COUNT_I).find("3"), -1);
-    show_index(banner__text(BANNER_DIGIT__COUNT_I).find_last("-"), -1);
-    show_count(banner__text(BANNER_DIGIT__COUNT_I)[first + DIGIT_SLOT__COUNT_I .. first + DIGIT_SLOT__COUNT_I].parse_integer(), -1);
+    show_index(labelled__wire_name(LABEL__COUNT_I).find("3"), -1__count_i);
+    show_index(banner__text(BANNER_DIGIT__COUNT_I).find_last("-"), -1__count_i);
+    show_count(banner__text(BANNER_DIGIT__COUNT_I)[first + DIGIT_SLOT__COUNT_I .. first + DIGIT_SLOT__COUNT_I].parse_integer(), -1__count_i);
     start context_shown_81 if initial__character(LETTER_INDEX__COUNT_I).starts_with("c") {
         write_output("true\n");
         leave context_shown_81;
@@ -6150,8 +6186,8 @@ procedure main(void) {
         leave context_shown_81;
     } end context_shown_81
 
-    show_line(KEYPAD__CHARACTER[x: first + 1, y: all]);
-    write_output(KEYPAD__CHARACTER[x: first + 1, y: first + D_COLUMN__COUNT_I]);
+    show_line(KEYPAD__CHARACTER[x: first + 1__count_i, y: all]);
+    write_output(KEYPAD__CHARACTER[x: first + 1__count_i, y: first + D_COLUMN__COUNT_I]);
     write_output("\n");
     start context_shown_84 if KEYPAD__CHARACTER[x: first + LAST_ROW__COUNT_I, y: first + LAST_COLUMN__COUNT_I] == " " {
         write_output("true\n");
@@ -6160,8 +6196,8 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_84;
     } end context_shown_84
-    show_index(KEYPAD_ROW__TEXT.find("d"), -1);
-    start context_shown_85 if KEYPAD__CHARACTER[x: first + 1, y: first + 1 .. first + PAIR__COUNT_I] == "cd" {
+    show_index(KEYPAD_ROW__TEXT.find("d"), -1__count_i);
+    start context_shown_85 if KEYPAD__CHARACTER[x: first + 1__count_i, y: first + 1__count_i .. first + PAIR__COUNT_I] == "cd" {
         write_output("true\n");
         leave context_shown_85;
     } else {
@@ -6169,9 +6205,9 @@ procedure main(void) {
         leave context_shown_85;
     } end context_shown_85
 
-    sides__count_i[x: first + 1, y: all] := row_of__count_i(ROW_START__COUNT_I);
+    sides__count_i[x: first + 1__count_i, y: all] := row_of__count_i(ROW_START__COUNT_I);
     write_output("{{");
-    start loop_shown_86 for shown_86__count_i in sides__count_i[x: first + 1, y: all] {
+    start loop_shown_86 for shown_86__count_i in sides__count_i[x: first + 1__count_i, y: all] {
         start context_shown_87 if loop_shown_86.restarts() > 0 {
             write_output(", ");
             leave context_shown_87;
@@ -6181,10 +6217,10 @@ procedure main(void) {
     } end loop_shown_86
     write_output("}}");
     write_output("\n");
-    write_output("{total__count_i(sides__count_i[x: first + 1, y: all])}");
+    write_output("{total__count_i(sides__count_i[x: first + 1__count_i, y: all])}");
     write_output("\n");
-    sides__count_i[x: first, y: all] := sides__count_i[x: first + 1, y: all];
-    start context_shown_90 if sides__count_i[x: first, y: all] == sides__count_i[x: first + 1, y: all] {
+    sides__count_i[x: first, y: all] := sides__count_i[x: first + 1__count_i, y: all];
+    start context_shown_90 if sides__count_i[x: first, y: all] == sides__count_i[x: first + 1__count_i, y: all] {
         write_output("true\n");
         leave context_shown_90;
     } else {
@@ -6212,7 +6248,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     rows__wire_name[first] := "ab";
-    rows__wire_name[first + 1] := "c";
+    rows__wire_name[first + 1__count_i] := "c";
     write_output("{{");
     start loop_shown_97 for shown_97__text in rows__wire_name {
         start context_shown_99 if loop_shown_97.restarts() > 0 {
@@ -6226,13 +6262,13 @@ procedure main(void) {
     write_output("\n");
     write_output("{rows__wire_name[first].used()}");
     write_output("\n");
-    start loop_each for item__character in rows__wire_name[first + 1] {
+    start loop_each for item__character in rows__wire_name[first + 1__count_i] {
         write_output("{item__character}\n");
         leave loop_each if loop_each.restarts() > 0;
         restart loop_each;
     } end loop_each
-    words__wire_name[x: first + 1, y: first] := "a";
-    words__wire_name[x: first, y: all] := words__wire_name[x: first + 1, y: all];
+    words__wire_name[x: first + 1__count_i, y: first] := "a";
+    words__wire_name[x: first, y: all] := words__wire_name[x: first + 1__count_i, y: all];
     write_output("{{");
     start loop_shown_rows for shown_row__wire_name in words__wire_name {
         start context_shown_rows_comma if loop_shown_rows.restarts() > 0 {
@@ -6255,7 +6291,7 @@ procedure main(void) {
     write_output("\n");
     return;
 }
-procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_count(n__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -6269,7 +6305,7 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
-procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     start context_show on n__index_i_n {
         null {
             write_output("{if_null__count_i}\n");
@@ -6337,19 +6373,19 @@ c
     /// length (L1011), also as a list item; text longer than its row is
     /// never truncated.
     pub(crate) fn row_errors() -> Vec<(String, &'static str, u32)> {
-        let row_of = "function row_of__count_i(first__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    variable row__count_i[2] range ? := { all := first__count_i };\n    return row__count_i;\n}\n";
+        let row_of = "function row_of__count_i(first__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    variable row__count_i[2__count_i] range ? := { all := first__count_i };\n    return row__count_i;\n}\n";
         [
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    write_output(\"{g__count_i[x: first + at__count_i, y: first]}\");\n", "L1001", 8),
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    g__count_i[x: first, y: all] := row_of__count_i(1);\n", "L1011", 7),
-            ("    variable g__character[x: 2, y: 3] := { all := \" \" };\n    g__character[x: first + 1, y: all] := \"abcd\";\n", "L1011", 7),
-            ("    variable g__count_i[x: 2, y: 3] range ? := {\n        row_of__count_i(0),\n        row_of__count_i(1),\n    };\n    write_output(\"{g__count_i[x: first, y: first]}\");\n", "L1011", 7),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    write_output(\"{g__count_i[x: first + at__count_i, y: first]}\");\n", "L1001", 8),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    g__count_i[x: first, y: all] := row_of__count_i(1__count_i);\n", "L1011", 7),
+            ("    variable g__character[x: 2__count_i, y: 3__count_i] := { all := \" \" };\n    g__character[x: first + 1__count_i, y: all] := \"abcd\";\n", "L1011", 7),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := {\n        row_of__count_i(0),\n        row_of__count_i(1__count_i),\n    };\n    write_output(\"{g__count_i[x: first, y: first]}\");\n", "L1011", 7),
         ]
         .into_iter()
         // The row count is named after `main`, which keeps the lines.
         .map(|(body, code, line)| {
             (
-                format!("{row_of}{}constant ROWS__COUNT_I := 2;\n", main_with(body)),
+                format!("{row_of}{}constant ROWS__COUNT_I := 2__count_i;\n", main_with(body)),
                 code,
                 line,
             )
@@ -6364,7 +6400,7 @@ c
         }
         // A row plus a number is an array operation, which is no argument
         // (L0920, LN-590); a dimension the array lacks is L0634 (R56).
-        let src = main_with("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    write_output(g__count_i[x: first + 1, y: all] + 1);\n    write_output(g__count_i[x: first + 1, y: first + 1, z: first]);\n    write_output(\"\\n\");\n");
+        let src = main_with("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    write_output(g__count_i[x: first + 1__count_i, y: all] + 1__count_i);\n    write_output(g__count_i[x: first + 1__count_i, y: first + 1__count_i, z: first]);\n    write_output(\"\\n\");\n");
         assert_eq!(codes(&src), vec!["L0920", "L0634"]);
     }
 
@@ -6372,28 +6408,28 @@ c
     fn contains_find_last_and_call_results_are_checked() {
         for (body, code) in [
             // `contains` is for sets and maps, with an item or key of their type.
-            ("    variable q__count_i_queue[2] range ? := {};\n    write_output(q__count_i_queue.contains(1));\n", "L0822"),
-            ("    variable s__point_set[2] := {};\n    write_output(s__point_set.contains(1));\n", "L0818"),
-            ("    variable n__count_i range ? := 1;\n    write_output(n__count_i.contains(1));\n", "L0822"),
-            ("    variable s__count_i_set[2] range ? := {};\n    s__count_i_set.contains(1);\n", "L0612"),
+            ("    variable q__count_i_queue[2__count_i] range ? := {};\n    write_output(q__count_i_queue.contains(1__count_i));\n", "L0822"),
+            ("    variable s__point_set[2__count_i] := {};\n    write_output(s__point_set.contains(1__count_i));\n", "L0818"),
+            ("    variable n__count_i range ? := 1__count_i;\n    write_output(n__count_i.contains(1__count_i));\n", "L0822"),
+            ("    variable s__count_i_set[2__count_i] range ? := {};\n    s__count_i_set.contains(1__count_i);\n", "L0612"),
             // `find_last` works on text and looks for text or a character.
-            ("    variable n__count_i range ? := 1;\n    write_output(n__count_i.find_last(\"a\") is null);\n", "L0824"),
-            ("    write_output(\"ab\".find_last(1) is null);\n", "L0824"),
+            ("    variable n__count_i range ? := 1__count_i;\n    write_output(n__count_i.find_last(\"a\") is null);\n", "L0824"),
+            ("    write_output(\"ab\".find_last(1__count_i) is null);\n", "L0824"),
             ("    variable n__index_i range ? := \"ab\".find_last(\"a\");\n", "L0815"),
         ] {
             assert_eq!(more_codes(&main_with(body)), vec![code], "{body}");
         }
         // A text method on a call works when the function's name says it
         // gives text; a number is still refused.
-        let f = "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(n__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return n__count_i * DOUBLING__COUNT_I;\n}\n";
+        let f = "constant DOUBLING__COUNT_I := 2__count_i;\nfunction twice__count_i(n__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return n__count_i * DOUBLING__COUNT_I;\n}\n";
         let src = format!(
             "{f}{}",
-            main_with("    write_output(twice__count_i(1).starts_with(\"a\"));\n")
+            main_with("    write_output(twice__count_i(1__count_i).starts_with(\"a\"));\n")
         );
         assert_eq!(more_codes(&src), vec!["L0824"]);
         // An undeclared function is reported once, with no follow-on errors
         // about its result.
-        let src = main_with("    variable p__point := missing__point(0);\n    write_output(missing__point(1).x__count_i);\n    write_output(missing__point(1).find(\"a\") is null);\n");
+        let src = main_with("    variable p__point := missing__point(0);\n    write_output(missing__point(1__count_i).x__count_i);\n    write_output(missing__point(1__count_i).find(\"a\") is null);\n");
         assert_eq!(more_codes(&src), vec!["L0605", "L0605", "L0605"]);
     }
 
@@ -6408,31 +6444,31 @@ c
     /// `last` (R99) in indices, rows, views, parameters, fields, and call
     /// results, and `return ... if` guards (R91), with the output (natively
     /// too).
-    pub(crate) const LAST_AND_GUARDS: &str = r#"constant DIGIT_FILL__COUNT_I := 4;
-constant LAST_DIGIT__COUNT_I := 5;
-constant SCALE__COUNT_I := 10;
-constant FILL__COUNT_I := 7;
-constant HISTORY_FILL__COUNT_I := 2;
-constant LAST_MARK__COUNT_I := 9;
-constant GRID_BACK__COUNT_I := 2;
-constant WORD_BACK__COUNT_I := 5;
-constant PREFIX_LENGTH__COUNT_I := 3;
-constant LAST_LAP__COUNT_I := 8;
-constant PAIR__COUNT_I := 2;
+    pub(crate) const LAST_AND_GUARDS: &str = r#"constant DIGIT_FILL__COUNT_I := 4__count_i;
+constant LAST_DIGIT__COUNT_I := 5__count_i;
+constant SCALE__COUNT_I := 10__count_i;
+constant FILL__COUNT_I := 7__count_i;
+constant HISTORY_FILL__COUNT_I := 2__count_i;
+constant LAST_MARK__COUNT_I := 9__count_i;
+constant GRID_BACK__COUNT_I := 2__count_i;
+constant WORD_BACK__COUNT_I := 5__count_i;
+constant PREFIX_LENGTH__COUNT_I := 3__count_i;
+constant LAST_LAP__COUNT_I := 8__count_i;
+constant PAIR__COUNT_I := 2__count_i;
 
 // The position after the first comma, or null if there is none.
-function after_comma__count_i_n(line__text[]) range -1_000_000_000 .. 1_000_000_000 {
+function after_comma__count_i_n(line__text[]) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     constant AT__INDEX_I_N := line__text.find(",");
     return null if AT__INDEX_I_N is null;
-    return (AT__INDEX_I_N - first) + 1;
+    return (AT__INDEX_I_N - first) + 1__count_i;
 }
 
 function final__character(letters__character[]) {
     return letters__character[last];
 }
 
-function digits__count_i(void) range -1_000_000_000 .. 1_000_000_000 {
-    variable result__count_i[3] range ? := { all := DIGIT_FILL__COUNT_I };
+function digits__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable result__count_i[3__count_i] range ? := { all := DIGIT_FILL__COUNT_I };
     result__count_i[last] := LAST_DIGIT__COUNT_I;
     return result__count_i;
 }
@@ -6446,24 +6482,24 @@ procedure report(line__text[]) {
 }
 
 procedure main(void) {
-    constant GRID__COUNT_I[x: 2, y: 3] := {
+    constant GRID__COUNT_I[x: 2__count_i, y: 3__count_i] := {
         {
-            1,
-            2,
-            3,
+            1__count_i,
+            2__count_i,
+            3__count_i,
         },
         {
-            4,
-            5,
-            6,
+            4__count_i,
+            5__count_i,
+            6__count_i,
         },
     };
-    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };
-    variable word__text[8] := "abcdef";
-    variable k__count_i range ? := 1;
+    variable xs__count_i[4__count_i] range ? := { all := FILL__COUNT_I };
+    variable word__text[8__count_i] := "abcdef";
+    variable k__count_i range ? := 1__count_i;
     variable my__car := car {
         front__wheel_state := wheel_state {
-            speed__count_i := 1,
+            speed__count_i := 1__count_i,
             slip__count_i := 0,
             brake__flag := false,
         },
@@ -6472,7 +6508,7 @@ procedure main(void) {
         best__count_i_n := null,
     };
     xs__count_i[last] := LAST_MARK__COUNT_I;
-    xs__count_i[last - k__count_i] := xs__count_i[last - k__count_i] + 1;
+    xs__count_i[last - k__count_i] := xs__count_i[last - k__count_i] + 1__count_i;
     write_output("{{");
     start loop_shown_17 for shown_17__count_i in xs__count_i {
         start context_shown_19 if loop_shown_17.restarts() > 0 {
@@ -6508,9 +6544,9 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_32;
     } end context_shown_32
-    write_output(word__text[last - WORD_BACK__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORD_BACK__COUNT_I) - 1)]);
+    write_output(word__text[last - WORD_BACK__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORD_BACK__COUNT_I) - 1__count_i)]);
     write_output("\n");
-    start context_shown_34 if word__text[last - 1 .. last] == "ef" {
+    start context_shown_34 if word__text[last - 1__count_i .. last] == "ef" {
         write_output("true\n");
         leave context_shown_34;
     } else {
@@ -6519,14 +6555,14 @@ procedure main(void) {
     } end context_shown_34
     write_output(final__character("xyz"));
     write_output("\n");
-    write_output(final__character(word__text[first .. first + (PREFIX_LENGTH__COUNT_I - 1)]));
+    write_output(final__character(word__text[first .. first + (PREFIX_LENGTH__COUNT_I - 1__count_i)]));
     write_output("\n");
     write_output("{xs__count_i[first + GRID__COUNT_I[x: first, y: last]]}");
     write_output("\n");
     my__car.history__count_i[last] := LAST_LAP__COUNT_I;
     write_output("{my__car.history__count_i[last]}");
     write_output("\n");
-    start context_shown_39 if my__car.name__text[last - 1 .. last + ((PAIR__COUNT_I - 1) - 1)] == "ar" {
+    start context_shown_39 if my__car.name__text[last - 1__count_i .. last + ((PAIR__COUNT_I - 1__count_i) - 1__count_i)] == "ar" {
         write_output("true\n");
         leave context_shown_39;
     } else {
@@ -6549,12 +6585,12 @@ procedure main(void) {
         assert_eq!(more_run(LAST_AND_GUARDS).unwrap(), LAST_AND_GUARDS_OUTPUT);
         // Out of range is an error, never a wrap-around.
         for index in [
-            "last + 1",
+            "last + 1__count_i",
             "last - XS_LENGTH__COUNT_I",
             "last - FAR_BACK__COUNT_I",
         ] {
             let src = main_with(&format!(
-                "    constant XS_LENGTH__COUNT_I := 2;\n    constant FAR_BACK__COUNT_I := 9;\n    variable xs__count_i[2] range ? := {{ all := 0 }};\n    write_output(\"{{xs__count_i[{index}]}}\");\n"
+                "    constant XS_LENGTH__COUNT_I := 2__count_i;\n    constant FAR_BACK__COUNT_I := 9__count_i;\n    variable xs__count_i[2__count_i] range ? := {{ all := 0 }};\n    write_output(\"{{xs__count_i[{index}]}}\");\n"
             ));
             assert_eq!(run(&src), Err(vec!["L1001"]), "{index}");
         }
@@ -6565,19 +6601,19 @@ procedure main(void) {
         for (body, says) in [
             ("    variable n__count_i range ? := last;\n", "only inside an index"),
             (
-                "    variable line__text[4] := \"ab\";\n    write_output(line__text[first .. last + last]);\n",
+                "    variable line__text[4__count_i] := \"ab\";\n    write_output(line__text[first .. last + last]);\n",
                 "counts from an anchor twice",
             ),
             (
-                "    variable q__count_i_queue[2] range ? := {};\n    write_output(q__count_i_queue[last]);\n",
+                "    variable q__count_i_queue[2__count_i] range ? := {};\n    write_output(q__count_i_queue[last]);\n",
                 "is a collection",
             ),
             (
-                "    variable line__text[4] := \"ab\";\n    write_output(line__text[first .. first + (first - 1)]);\n",
+                "    variable line__text[4__count_i] := \"ab\";\n    write_output(line__text[first .. first + (first - 1__count_i)]);\n",
                 "counts from an anchor twice",
             ),
             (
-                "    variable m__count_i_to_count_i_map[2] range ? := {};\n    write_output(\"{m__count_i_to_count_i_map[first]}\");\n",
+                "    variable m__count_i_to_count_i_map[2__count_i] range ? := {};\n    write_output(\"{m__count_i_to_count_i_map[first]}\");\n",
                 "is a collection",
             ),
         ] {
@@ -6597,13 +6633,13 @@ procedure main(void) {
         );
         // `first()` and `last()` are still a collection's methods.
         assert!(check_source(&main_with(
-            "    variable q__count_i_queue[2] range ? := {};\n    variable empty__flag := q__count_i_queue.last() is null;\n    variable none__flag := q__count_i_queue.first() is null;\n"
+            "    variable q__count_i_queue[2__count_i] range ? := {};\n    variable empty__flag := q__count_i_queue.last() is null;\n    variable none__flag := q__count_i_queue.first() is null;\n"
         ))
         .is_empty());
         // Counting back by hand: unanchored, it is L0827 with the `last`
         // form; after `first +`, a warning with the `last` form.
         let d = check_source(&main_with(
-            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := 0 };\n    write_output(\"{xs__count_i[xs__count_i.capacity() - 1]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + (xs__count_i.capacity() - FROM_END__COUNT_I)]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + SKIP__COUNT_I .. last].sum()}\");\n",
+            "    constant FROM_END__COUNT_I := 3__count_i;\n    constant SKIP__COUNT_I := 2__count_i;\n    variable xs__count_i[4__count_i] range ? := { all := 0 };\n    write_output(\"{xs__count_i[xs__count_i.capacity() - 1__count_i]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + (xs__count_i.capacity() - FROM_END__COUNT_I)]}\");\n    write_output(\"\\n\");\n    write_output(\"{xs__count_i[first + SKIP__COUNT_I .. last].sum()}\");\n",
         ));
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -6618,13 +6654,13 @@ procedure main(void) {
         );
         assert!(
             d[1].message
-                .contains("write `xs__count_i[last - (FROM_END__COUNT_I - 1)]`"),
+                .contains("write `xs__count_i[last - (FROM_END__COUNT_I - 1__count_i)]`"),
             "{d:?}"
         );
         assert_eq!(d[1].severity, super::Severity::Warning);
         // Another array's length is not the same thing.
         assert!(check_source(&main_with(
-            "    variable xs__count_i[4] range ? := { all := 0 };\n    variable ys__count_i[2] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + (ys__count_i.capacity() - 1)]}\");\n    write_output(\"\\n\");\n"
+            "    variable xs__count_i[4__count_i] range ? := { all := 0 };\n    variable ys__count_i[2__count_i] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + (ys__count_i.capacity() - 1__count_i)]}\");\n    write_output(\"\\n\");\n"
         ))
         .is_empty());
     }
@@ -6646,8 +6682,8 @@ choice register {
 }
 
 record machine {
-    registers__count_i[register] range -1_000_000_000 .. 1_000_000_000;
-    position__count_i range -1_000_000_000 .. 1_000_000_000;
+    registers__count_i[register] range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    position__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
 }
 "
             .into(),
@@ -6664,33 +6700,33 @@ record machine {
     EAST__HEADING := SOUTH__HEADING,
     SOUTH__HEADING := WEST__HEADING,
 };
-constant START_GRID__COUNT_I[x: heading, y: 2] := {
+constant START_GRID__COUNT_I[x: heading, y: 2__count_i] := {
     NORTH__HEADING := {
-        1,
-        2,
+        1__count_i,
+        2__count_i,
     },
     EAST__HEADING := {
-        3,
-        4,
+        3__count_i,
+        4__count_i,
     },
     SOUTH__HEADING := {
-        5,
-        6,
+        5__count_i,
+        6__count_i,
     },
     WEST__HEADING := {
-        7,
-        8,
+        7__count_i,
+        8__count_i,
     },
 };
 constant START_REGISTERS__COUNT_I[register] := {
-    B__REGISTER := 5,
-    A__REGISTER := 1,
+    B__REGISTER := 5__count_i,
+    A__REGISTER := 1__count_i,
 };
-constant STEP_GAIN__COUNT_I := 10;
-constant TURNS__COUNT_I := 6;
+constant STEP_GAIN__COUNT_I := 10__count_i;
+constant TURNS__COUNT_I := 6__count_i;
 
-function total__count_i(counts__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
-    variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
+function total__count_i(counts__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+    variable sum__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;
     start loop_each for count__count_i in counts__count_i {
         sum__count_i := sum__count_i + count__count_i;
         restart loop_each;
@@ -6701,21 +6737,21 @@ function total__count_i(counts__count_i[] range -1_000_000_000 .. 1_000_000_000)
 function stepped__machine(current__machine, register__register) {
     variable next__machine := current__machine;
     next__machine.registers__count_i[register__register] := next__machine.registers__count_i[register__register] + STEP_GAIN__COUNT_I;
-    next__machine.position__count_i := next__machine.position__count_i + 1;
+    next__machine.position__count_i := next__machine.position__count_i + 1__count_i;
     return next__machine;
 }
 
 procedure main(void) {
     variable facing__heading := NORTH__HEADING;
     variable steps__count_i[heading] range ? := { all := 0 };
-    variable grid__count_i[x: heading, y: 2] range ? := START_GRID__COUNT_I;
+    variable grid__count_i[x: heading, y: 2__count_i] range ? := START_GRID__COUNT_I;
     variable cpu__machine := machine {
         registers__count_i := START_REGISTERS__COUNT_I,
         position__count_i := 0,
     };
     start loop_turn if loop_turn.restarts() < TURNS__COUNT_I {
         facing__heading := RIGHT_OF__HEADING[facing__heading];
-        steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1;
+        steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1__count_i;
         restart loop_turn;
     } end loop_turn
     start context_shown_20 on facing__heading {
@@ -6825,20 +6861,20 @@ procedure main(void) {
         };
         let body = |line: &str| {
             main_with(&format!(
-                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[heading] range ? := {{ all := 0 }};\n    variable plain__count_i[4] range ? := {{ all := 0 }};\n{line}"
+                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[heading] range ? := {{ all := 0 }};\n    variable plain__count_i[4__count_i] range ? := {{ all := 0 }};\n{line}"
             ))
         };
         for (line, says) in [
             (
-                "    steps__count_i[first] := 1;\n",
+                "    steps__count_i[first] := 1__count_i;\n",
                 "so its index is a `heading` value",
             ),
             (
-                "    steps__count_i[A__REGISTER] := 1;\n",
+                "    steps__count_i[A__REGISTER] := 1__count_i;\n",
                 "this is a `register` choice",
             ),
             (
-                "    plain__count_i[facing__heading] := 1;\n",
+                "    plain__count_i[facing__heading] := 1__count_i;\n",
                 "is indexed by position",
             ),
             (
@@ -6862,15 +6898,15 @@ procedure main(void) {
                 "so each item names its member",
             ),
             (
-                "constant R__COUNT_I[2] := {\n    A__REGISTER := 1,\n    B__REGISTER := 2,\n};\n",
+                "constant R__COUNT_I[2__count_i] := {\n    A__REGISTER := 1__count_i,\n    B__REGISTER := 2__count_i,\n};\n",
                 "is indexed by position, so its items don't name",
             ),
             (
-                "constant R__COUNT_I[register] := {\n    A__REGISTER := 1,\n    C__REGISTER := 2,\n};\n",
+                "constant R__COUNT_I[register] := {\n    A__REGISTER := 1__count_i,\n    C__REGISTER := 2__count_i,\n};\n",
                 "`C__REGISTER` is not a member of `register`",
             ),
             (
-                "variable q__count_i_queue[register] range -1_000_000_000 .. 1_000_000_000 := {};\n",
+                "variable q__count_i_queue[register] range -1_000_000_000__count_i .. 1_000_000_000__count_i := {};\n",
                 "a collection's capacity is a number",
             ),
         ] {
@@ -6881,7 +6917,9 @@ procedure main(void) {
             );
         }
         // Mixing named and plain items is a syntax error.
-        let d = codes("constant R__COUNT_I[register] := {\n    A__REGISTER := 1,\n    2,\n};\n");
+        let d = codes(
+            "constant R__COUNT_I[register] := {\n    A__REGISTER := 1__count_i,\n    2,\n};\n",
+        );
         assert!(d.iter().any(|d| d.0 == "L0828"), "{d:?}");
     }
 
@@ -6891,9 +6929,9 @@ procedure main(void) {
     fn a_proof_word_names_a_type_outside_proof_lines() {
         let recipes = vec![super::Recipe {
             file: "words.recipe".into(),
-            source: "record invariant {\n    from__count_i range 0 .. 9;\n}\n".into(),
+            source: "record invariant {\n    from__count_i range 0 .. 9__count_i;\n}\n".into(),
         }];
-        let src = "procedure main(void) {\n    variable x__invariant := invariant {\n        from__count_i := 1,\n    };\n    -- invariant x__invariant.from__count_i >= 0;\n    write_output(\"{x__invariant.from__count_i}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+        let src = "procedure main(void) {\n    variable x__invariant := invariant {\n        from__count_i := 1__count_i,\n    };\n    -- invariant x__invariant.from__count_i >= 0;\n    write_output(\"{x__invariant.from__count_i}\");\n    write_output(\"\\n\");\n    return;\n}\n";
         let (_, diags) = super::front_end_with(src, &recipes);
         let errors: Vec<_> = diags
             .iter()
@@ -6906,8 +6944,8 @@ procedure main(void) {
     /// A fill with keys (LN-482): `all := value,` first, then the members
     /// it doesn't cover, in a declaration and an assignment (R113).
     pub(crate) const KEYED_FILL: &str = r#"procedure main(void) {
-    constant FIVE__COUNT_I := 5;
-    constant SEVEN__COUNT_I := 7;
+    constant FIVE__COUNT_I := 5__count_i;
+    constant SEVEN__COUNT_I := 7__count_i;
     variable steps__count_i[heading] range ? := {
         all := 0,
         WEST__HEADING := SEVEN__COUNT_I,
@@ -6919,7 +6957,7 @@ procedure main(void) {
     } end loop_each
     write_output("\n");
     steps__count_i := {
-        all := 1,
+        all := 1__count_i,
         NORTH__HEADING := FIVE__COUNT_I,
     };
     start loop_again for s__count_i in steps__count_i {
@@ -6950,7 +6988,7 @@ procedure main(void) {
         };
         // The fill before LN-482.
         assert_eq!(
-            found("variable g__count_i[4] range 0 .. 9 := { all 0 };\n"),
+            found("variable g__count_i[4__count_i] range 0 .. 9__count_i := { all 0 };\n"),
             vec![(
                 "L0233",
                 "a fill is written `{ all := value }`".to_string(),
@@ -6962,25 +7000,25 @@ procedure main(void) {
         );
         // `all` comes first, and a fill alone has no comma.
         let d = found(
-            "constant R__COUNT_I[heading] := {\n    NORTH__HEADING := 1,\n    all := 0,\n};\n",
+            "constant R__COUNT_I[heading] := {\n    NORTH__HEADING := 1__count_i,\n    all := 0,\n};\n",
         );
         assert!(
             d.iter()
                 .any(|d| d.0 == "L0234" && d.1.contains("comes first")),
             "{d:?}"
         );
-        let d = found("variable g__count_i[4] range 0 .. 9 := { all := 0, };\n");
+        let d = found("variable g__count_i[4__count_i] range 0 .. 9__count_i := { all := 0, };\n");
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].0, "L0234");
         // A member named twice, and keys on an array indexed by position.
-        let d = found("constant R__COUNT_I[heading] := {\n    all := 0,\n    NORTH__HEADING := 1,\n    NORTH__HEADING := 1,\n};\n");
+        let d = found("constant R__COUNT_I[heading] := {\n    all := 0,\n    NORTH__HEADING := 1__count_i,\n    NORTH__HEADING := 1__count_i,\n};\n");
         assert!(
             d.iter().any(|d| d.0 == "L0828"
                 && d.1.contains("listed more than once: `NORTH__HEADING`")
                 && !d.1.contains("missing")),
             "{d:?}"
         );
-        let d = found("constant R__COUNT_I[4] := {\n    all := 0,\n    NORTH__HEADING := 1,\n};\n");
+        let d = found("constant R__COUNT_I[4__count_i] := {\n    all := 0,\n    NORTH__HEADING := 1__count_i,\n};\n");
         assert!(
             d.iter()
                 .any(|d| d.0 == "L0828" && d.1.contains("indexed by position")),
@@ -6992,7 +7030,7 @@ procedure main(void) {
     /// counts (natively too).
     pub(crate) fn anchors_program() -> String {
         main_with(
-            "    constant FILL__COUNT_I := 7;\n    constant SECOND_MARK__COUNT_I := 2;\n    constant THIRD_MARK__COUNT_I := 3;\n    constant LAST_MARK__COUNT_I := 9;\n    constant WORLD_START__COUNT_I := 6;\n    constant WORLD_LENGTH__COUNT_I := 5;\n    constant WORLD_FROM_END__COUNT_I := 4;\n    constant PREFIX_LENGTH__COUNT_I := 3;\n    constant XS_LENGTH__COUNT_I := 4;\n    constant TAIL_LENGTH__COUNT_I := 2;\n    constant TAIL_START__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n    xs__count_i[first] := 1;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start loop_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if loop_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart loop_shown_17;\n    } end loop_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I .. first + WORLD_START__COUNT_I + (WORLD_LENGTH__COUNT_I - 1)]);\n    write_output(\"\\n\");\n    write_output(line__text[last]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORLD_FROM_END__COUNT_I) - 1)]);\n    write_output(\"\\n\");\n    start loop_walk if loop_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + loop_walk.restarts()]}\");\n        write_output(\"\\n\");\n        restart loop_walk;\n    } end loop_walk\n    start loop_back if loop_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + loop_back.restarts() + TAIL_START__COUNT_I]}\");\n        write_output(\"\\n\");\n        restart loop_back;\n    } end loop_back\n",
+            "    constant FILL__COUNT_I := 7__count_i;\n    constant SECOND_MARK__COUNT_I := 2__count_i;\n    constant THIRD_MARK__COUNT_I := 3__count_i;\n    constant LAST_MARK__COUNT_I := 9__count_i;\n    constant WORLD_START__COUNT_I := 6__count_i;\n    constant WORLD_LENGTH__COUNT_I := 5__count_i;\n    constant WORLD_FROM_END__COUNT_I := 4__count_i;\n    constant PREFIX_LENGTH__COUNT_I := 3__count_i;\n    constant XS_LENGTH__COUNT_I := 4__count_i;\n    constant TAIL_LENGTH__COUNT_I := 2__count_i;\n    constant TAIL_START__COUNT_I := 2__count_i;\n    variable xs__count_i[4__count_i] range ? := { all := FILL__COUNT_I };\n    variable line__text[16__count_i] := \"hello world\";\n    variable i__count_i range ? := 1__count_i;\n    xs__count_i[first] := 1__count_i;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1__count_i] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start loop_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if loop_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart loop_shown_17;\n    } end loop_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I .. first + WORLD_START__COUNT_I + (WORLD_LENGTH__COUNT_I - 1__count_i)]);\n    write_output(\"\\n\");\n    write_output(line__text[last]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I .. last + ((PREFIX_LENGTH__COUNT_I - WORLD_FROM_END__COUNT_I) - 1__count_i)]);\n    write_output(\"\\n\");\n    start loop_walk if loop_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + loop_walk.restarts()]}\");\n        write_output(\"\\n\");\n        restart loop_walk;\n    } end loop_walk\n    start loop_back if loop_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(\"{xs__count_i[first + loop_back.restarts() + TAIL_START__COUNT_I]}\");\n        write_output(\"\\n\");\n        restart loop_back;\n    } end loop_back\n",
         )
     }
 
@@ -7005,7 +7043,7 @@ procedure main(void) {
     fn positions_are_written_from_an_anchor() {
         let body = |line: &str| {
             main_with(&format!(
-                "    constant FILL__COUNT_I := 7;\n    variable xs__count_i[4] range ? := {{ all := FILL__COUNT_I }};\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n{line}"
+                "    constant FILL__COUNT_I := 7__count_i;\n    variable xs__count_i[4__count_i] range ? := {{ all := FILL__COUNT_I }};\n    variable line__text[16__count_i] := \"hello world\";\n    variable i__count_i range ? := 1__count_i;\n{line}"
             ))
         };
         for (line, fix) in [
@@ -7015,42 +7053,42 @@ procedure main(void) {
                 "xs__count_i[first + i__count_i]",
             ),
             (
-                "    write_output(xs__count_i[i__count_i + 1]);\n",
-                "xs__count_i[first + i__count_i + 1]",
+                "    write_output(xs__count_i[i__count_i + 1__count_i]);\n",
+                "xs__count_i[first + i__count_i + 1__count_i]",
             ),
             (
-                "    write_output(xs__count_i[i__count_i - 1]);\n",
-                "xs__count_i[first + (i__count_i - 1)]",
+                "    write_output(xs__count_i[i__count_i - 1__count_i]);\n",
+                "xs__count_i[first + (i__count_i - 1__count_i)]",
             ),
             (
-                "    write_output(xs__count_i[-1]);\n",
-                "xs__count_i[first - 1]",
+                "    write_output(xs__count_i[-1__count_i]);\n",
+                "xs__count_i[first - 1__count_i]",
             ),
             (
                 "    write_output(xs__count_i[i__count_i + first]);\n",
                 "xs__count_i[first + i__count_i]",
             ),
             (
-                "    write_output(line__text[1 .. first + 1]);\n",
-                "line__text[first + 1 .. first + 1]",
+                "    write_output(line__text[1__count_i .. first + 1__count_i]);\n",
+                "line__text[first + 1__count_i .. first + 1__count_i]",
             ),
-            ("    xs__count_i[1] := 1;\n", "xs__count_i[first + 1]"),
+            ("    xs__count_i[1__count_i] := 1__count_i;\n", "xs__count_i[first + 1__count_i]"),
             (
                 "    xs__count_i[i__count_i] := FILL__COUNT_I;\n",
                 "xs__count_i[first + i__count_i]",
             ),
             // A context's pass number is a count, not an anchor (LN-316).
             (
-                "    start loop_walk if loop_walk.restarts() < 1 {\n        write_output(xs__count_i[loop_walk.restarts()]);\n        restart loop_walk;\n    } end loop_walk\n",
+                "    start loop_walk if loop_walk.restarts() < 1__count_i {\n        write_output(xs__count_i[loop_walk.restarts()]);\n        restart loop_walk;\n    } end loop_walk\n",
                 "xs__count_i[first + loop_walk.restarts()]",
             ),
             (
-                "    start loop_walk if loop_walk.restarts() < 1 {\n        write_output(xs__count_i[loop_walk.restarts() + 1]);\n        restart loop_walk;\n    } end loop_walk\n",
-                "xs__count_i[first + loop_walk.restarts() + 1]",
+                "    start loop_walk if loop_walk.restarts() < 1__count_i {\n        write_output(xs__count_i[loop_walk.restarts() + 1__count_i]);\n        restart loop_walk;\n    } end loop_walk\n",
+                "xs__count_i[first + loop_walk.restarts() + 1__count_i]",
             ),
             (
-                "    start loop_walk if loop_walk.restarts() < 1 {\n        write_output(xs__count_i[loop_walk.restarts() - 1]);\n        restart loop_walk;\n    } end loop_walk\n",
-                "xs__count_i[first + (loop_walk.restarts() - 1)]",
+                "    start loop_walk if loop_walk.restarts() < 1__count_i {\n        write_output(xs__count_i[loop_walk.restarts() - 1__count_i]);\n        restart loop_walk;\n    } end loop_walk\n",
+                "xs__count_i[first + (loop_walk.restarts() - 1__count_i)]",
             ),
         ] {
             let d = check_source(&body(line));
@@ -7074,12 +7112,14 @@ procedure main(void) {
         assert_eq!(run(&anchors_program()).unwrap(), ANCHORS_OUTPUT);
         // A position before `first` stops, never wrapping around.
         assert_eq!(
-            run(&body("    write_output(\"{xs__count_i[first - 1]}\");\n")),
+            run(&body(
+                "    write_output(\"{xs__count_i[first - 1__count_i]}\");\n"
+            )),
             Err(vec!["L1001"])
         );
         // Map keys are keys, not positions; array sizes are capacities.
         assert!(check_source(&main_with(
-            "    constant KEY__COUNT_I := 5;\n    variable m__count_i_to_count_i_map[4] range ? := {};\n    variable v__count_i_n range ? := null;\n    m__count_i_to_count_i_map[KEY__COUNT_I] := 1;\n    v__count_i_n := m__count_i_to_count_i_map[KEY__COUNT_I];\n"
+            "    constant KEY__COUNT_I := 5__count_i;\n    variable m__count_i_to_count_i_map[4__count_i] range ? := {};\n    variable v__count_i_n range ? := null;\n    m__count_i_to_count_i_map[KEY__COUNT_I] := 1__count_i;\n    v__count_i_n := m__count_i_to_count_i_map[KEY__COUNT_I];\n"
         ))
         .is_empty());
     }
@@ -7119,12 +7159,12 @@ procedure main(void) {
         // A guard proves presence for the rest of the block; `return ...
         // if` in a function, too.
         assert!(check_source(
-            "function plus__count_i_n(x__count_i_n range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return null if x__count_i_n is null;\n    return x__count_i_n + 1;\n}\n"
+            "function plus__count_i_n(x__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return null if x__count_i_n is null;\n    return x__count_i_n + 1__count_i;\n}\n"
         )
         .is_empty());
         // A guard is not the end of a function: it still needs a return.
         let d = check_source(
-            "function f__count_i_n(x__count_i_n range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return null if x__count_i_n is null;\n}\n",
+            "function f__count_i_n(x__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return null if x__count_i_n is null;\n}\n",
         );
         assert!(
             d.iter().any(|d| d.code == "L0503" || d.code == "L0504"),

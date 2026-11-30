@@ -71,6 +71,10 @@ syn match laneNumber      "\<\d\+\(_\d\+\)*\>"
 syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\>"
 syn match laneNumber      "\<0x[0-9A-Fa-f]\+\(_[0-9A-Fa-f]\+\)*\>"
 syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
+" A named number (LN-1144): the number, `__`, its unit and letter; a bare
+" float is zero, 0.0f.
+syn match laneNumber      "\<\(0[xb][0-9A-Fa-f_]\+\|\d\+\(_\d\+\)*\(\.\d\+\(_\d\+\)*\)\=\(e[+-]\d\+\)\=\)__\a[A-Za-z0-9_]\{-}_[iqfIQF]\>"
+syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\(e[+-]\d\+\)\=f\>"
 
 syn match  laneEscapeError +\\.+ contained
 syn match  laneEscape      +\\[\\"ntrabefv]+ contained

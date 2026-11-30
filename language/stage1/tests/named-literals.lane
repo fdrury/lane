@@ -1,6 +1,11 @@
-// Named literals for the stage 1 differential test (difftest.sh,
-// LN-731): `1__count_i` is decided but not built (LN-317, LN-1144), so
-// stage 0 lists its number alone, after one L0106. This file is not a
-// valid program.
+// Named numbers for the stage 1 differential test (difftest.sh,
+// LN-1144): the number, `__`, and its unit and letter are one token,
+// listed with its name, a binary or hex one's value in decimal; one whose
+// name or form is wrong (L0312) is listed as the number alone, a binary
+// or hex one as 0. This file is not a valid program.
 x__count_i := y__count_i + 1__count_i;
-1.5__volts_q 1__0 10_000__metres_i 12_34__count_i 1__ 1___x 1__x1 0x1__count_i 1.0e+5__x 1__count_if
+1.5__volts_q 5__volts_q 0.5__count_f 6.022e+23__count_f 1.0e5__count_f 10_000__metres_i 12_34__count_i
+1__0 1__ 1___x 1__x1 1.0e+5__x 1__count_if 2.5__volts_i 1__volts_f 1e+5__count_q 5__METRES_I
+1__count_i_n 1__count_r 1__x__y_i 1__9x_i 1__x__i
+0x1__count_i 0b1111_1111_1111__kilopascals_i 0xFFFF_FFFF_FFFF_FFFF__count_i 0x7FFF_FFFF_FFFF_FFFF__count_i
+0x1__count_q 0x__count_i 0x1__ 0xG__count_i 0x_1__count_i 0b10__x

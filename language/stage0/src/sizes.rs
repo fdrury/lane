@@ -184,7 +184,7 @@ fn dims_exprs(dims: &[Dim], span: Span) -> Vec<Expr> {
         .map(|d| match d {
             Dim::N(n) => Expr {
                 id: crate::ast::NodeId::NONE,
-                kind: ExprKind::Int(n.to_string()),
+                kind: ExprKind::Int(n.to_string().into()),
                 span,
             },
             Dim::Choice(c) => Expr {
@@ -638,7 +638,7 @@ impl Pass {
         let known = |n: Option<i128>| match n {
             Some(n) if n > 0 => Expr {
                 id: crate::ast::NodeId::NONE,
-                kind: ExprKind::Int(n.to_string()),
+                kind: ExprKind::Int(n.to_string().into()),
                 span,
             },
             _ => Expr::view_length(span),

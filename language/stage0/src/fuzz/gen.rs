@@ -211,11 +211,15 @@ pub struct Prog {
 
 // ----- rendering -------------------------------------------------------------
 
-/// A whole number as Lane writes it (R105); the smallest 64-bit number,
-/// which has no literal, as an expression.
+/// A whole number as Lane writes it (R105), named in `count` (LN-1144),
+/// as every value the generator makes is; `0` bare. The smallest 64-bit
+/// number, which has no literal, as an expression.
 pub fn lit(v: i128) -> String {
     if v == MIN {
-        return "-9_223_372_036_854_775_807 - 1".to_string();
+        return "-9_223_372_036_854_775_807__count_i - 1__count_i".to_string();
+    }
+    if v == 0 {
+        return "0".to_string();
     }
     let digits = v.unsigned_abs().to_string();
     let grouped = if digits.len() <= 4 {
@@ -231,9 +235,9 @@ pub fn lit(v: i128) -> String {
         out
     };
     if v < 0 {
-        format!("-{grouped}")
+        format!("-{grouped}__count_i")
     } else {
-        grouped
+        format!("{grouped}__count_i")
     }
 }
 
@@ -300,15 +304,21 @@ impl E {
                                     let n = l.operand();
                                     match &p.pos {
                                         Pos::All | Pos::First(None) => {
-                                            format!(" .. first + ({n} - 1)")
+                                            format!(" .. first + ({n} - 1__count_i)")
                                         }
                                         Pos::First(Some(e)) => {
-                                            format!(" .. first + {} + ({n} - 1)", e.operand())
+                                            format!(
+                                                " .. first + {} + ({n} - 1__count_i)",
+                                                e.operand()
+                                            )
                                         }
-                                        Pos::Last(None) => format!(" .. last + ({n} - 1)"),
-                                        Pos::Last(Some(e)) => {
-                                            format!(" .. last - ({} - ({n} - 1))", e.operand())
+                                        Pos::Last(None) => {
+                                            format!(" .. last + ({n} - 1__count_i)")
                                         }
+                                        Pos::Last(Some(e)) => format!(
+                                            " .. last - ({} - ({n} - 1__count_i))",
+                                            e.operand()
+                                        ),
                                     }
                                 }
                             },
@@ -881,7 +891,7 @@ impl Gen {
             return E::raw(lit(v));
         }
         if v == -1 {
-            return E::Un("-", Box::new(E::raw("1")));
+            return E::Un("-", Box::new(E::raw("1__count_i")));
         }
         if let Some((n, _, _)) = self.consts.iter().find(|(_, x, _)| *x == v) {
             return E::raw(n.clone());
@@ -1137,7 +1147,7 @@ impl Gen {
                     && self.is_constant(&a)
                     && self.is_constant(&b)
                 {
-                    b = E::raw("1");
+                    b = E::raw("1__count_i");
                 }
                 let m = *self.rng.pick(ROUNDINGS);
                 let big = ai.0.abs().max(ai.1.abs());
@@ -1571,7 +1581,7 @@ impl Gen {
                     let (b, bi) = self.int_expr(0);
                     // A length that may be 0 (LN-410) only when asked.
                     let (b, bi) = if nonempty && bi.0 <= 0 {
-                        (E::raw("1"), (1, 1))
+                        (E::raw("1__count_i"), (1, 1))
                     } else if bi.1 < 0 {
                         // A length certain to be negative: written as a
                         // number, its end is before its start, a check
@@ -1587,7 +1597,10 @@ impl Gen {
                         ai.1 < 0 || ai.0 > n || bi.1 < 0 || ai.0.saturating_add(bi.0) > n
                     });
                     let (a, b) = if past {
-                        (E::raw("0"), E::raw(if nonempty { "1" } else { "0" }))
+                        (
+                            E::raw("0"),
+                            E::raw(if nonempty { "1__count_i" } else { "0" }),
+                        )
                     } else {
                         (a, b)
                     };
@@ -1946,7 +1959,7 @@ impl Gen {
                 }
                 match s.as_str() {
                     "0" => Some((0, 0)),
-                    "1" => Some((1, 1)),
+                    "1__count_i" => Some((1, 1)),
                     _ => self
                         .int_leaves()
                         .into_iter()
@@ -1995,7 +2008,10 @@ impl Gen {
     fn is_constant(&self, e: &E) -> bool {
         match e {
             E::Raw(s) => {
-                s.chars().all(|c| c.is_ascii_digit() || c == '_')
+                // A number, bare or named (`-1__count_i`, LN-1144).
+                let digits = s.trim_start_matches('-');
+                let digits = digits.split_once("__").map_or(digits, |(d, _)| d);
+                (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '_'))
                     || self.consts.iter().any(|(n, _, _)| n == s)
                     || self.bits_consts.iter().any(|(n, _, _)| n == s)
             }
@@ -2471,7 +2487,7 @@ impl Gen {
                     id,
                     kw: "variable",
                     name,
-                    shape: format!("[{len}]"),
+                    shape: format!("[{}]", lit(len as i128)),
                     range: int_range_text(range),
                     init: Some(init),
                 }
@@ -2491,7 +2507,7 @@ impl Gen {
                     id,
                     kw: "variable",
                     name,
-                    shape: format!("[row: {rows}, col: {cols}]"),
+                    shape: format!("[row: {}, col: {}]", lit(rows as i128), lit(cols as i128)),
                     range: int_range_text(range),
                     init: Some(init),
                 }
@@ -2566,7 +2582,7 @@ impl Gen {
                     id,
                     kw: "variable",
                     name,
-                    shape: format!("[{cap}]"),
+                    shape: format!("[{}]", lit(cap as i128)),
                     range: String::new(),
                     init: Some(Init::E(init)),
                 }
@@ -3039,7 +3055,10 @@ impl Gen {
                 crate::lexer::show_int(&format!("{whole}.{frac:0places$}"))
             }
         };
-        format!("{sign}{body}f")
+        if body == "0.0" {
+            return format!("{sign}0.0f");
+        }
+        format!("{sign}{body}__count_f")
     }
 
     /// A float expression over `pool` (names of floats), `0.0f`, `1.0f`,
@@ -3048,7 +3067,7 @@ impl Gen {
         if depth == 0 || self.rng.chance(35) {
             return match self.rng.below(20) {
                 0 => E::raw("0.0f"),
-                1 => E::raw("1.0f"),
+                1 => E::raw("1.0__count_f"),
                 2 | 3 => {
                     let (n, _) = self.int_leaf();
                     E::Call("to_float".into(), vec![n])
@@ -3224,10 +3243,13 @@ impl Gen {
     /// A fixed-point literal (LN-108) of `k` steps at delta 1/`den`, as the
     /// program writes it: its exact decimal, grouped (R105).
     fn fixed_literal(k: i64, den: u64) -> String {
+        if k == 0 {
+            return "0".to_string();
+        }
         let shown = crate::fixed::show(k, den);
         match shown.strip_prefix('-') {
-            Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
-            None => crate::lexer::show_int(&shown),
+            Some(rest) => format!("-{}__count_q", crate::lexer::show_int(rest)),
+            None => format!("{}__count_q", crate::lexer::show_int(&shown)),
         }
     }
 
@@ -3242,7 +3264,7 @@ impl Gen {
             .map(|(e, _)| e)
             .collect();
         if leaves.is_empty() {
-            return E::raw("1");
+            return E::raw("1__count_i");
         }
         self.rng.pick(&leaves).clone()
     }
@@ -3370,8 +3392,8 @@ impl Gen {
             match self.rng.below(8) {
                 0 | 1 => {
                     let e = match self.rng.below(10) {
-                        0 => E::raw("1"),
-                        1 => E::Chain("+", vec![E::raw(x.clone()), E::raw("1")]),
+                        0 => E::raw("1__count_q"),
+                        1 => E::Chain("+", vec![E::raw(x.clone()), E::raw("1__count_q")]),
                         _ => self.fixed_expr(&pool, 2),
                     };
                     b.stmts.push(S::Assign {
@@ -3792,7 +3814,11 @@ impl Gen {
             for (pn, t) in ps {
                 self.add_var(pn.clone(), t.clone(), false);
             }
-            let guard = E::Bin("<", Box::new(E::raw(a.clone())), Box::new(E::raw("1")));
+            let guard = E::Bin(
+                "<",
+                Box::new(E::raw(a.clone())),
+                Box::new(E::raw("1__count_i")),
+            );
             // The value at the guard, where `a` is 0; below it, at least 1.
             let base = result.map(|r| self.int_into(r, 2));
             let written = (*kind == Kind::Procedure).then(|| self.write_stmt());
@@ -3800,7 +3826,7 @@ impl Gen {
             let mut args = vec![E::Bin(
                 "-",
                 Box::new(E::raw(a.clone())),
-                Box::new(E::raw("1")),
+                Box::new(E::raw("1__count_i")),
             )];
             for (j, (pn, t)) in callee_params[1..].iter().enumerate() {
                 let own = &ps[j + 1].0;

@@ -8,14 +8,14 @@ use crate::tests::run_in;
 use crate::Recipe;
 
 pub(crate) const ASSIGNMENT_TYPES: &str = "record plot {
-    cells__count_i[3] range 0 .. 9;
-    label__text[4];
+    cells__count_i[3__count_i] range 0 .. 9__count_i;
+    label__text[4__count_i];
 }
 choice shade {
     LIGHT__SHADE,
     DARK__SHADE,
 }
-type code is text[3];
+type code is text[3__count_i];
 ";
 
 pub(crate) fn assignment_types() -> Vec<Recipe> {
@@ -48,21 +48,21 @@ fn codes(src: &str) -> Vec<&'static str> {
 /// refilled with a fill and with lists (a variable, a row, a record's
 /// array field, text); and the five new escapes.
 pub(crate) const NO_VALUE_AND_REFILL: &str = concat!(
-    r#"constant SIZE__COUNT_I := 3;
-constant TWO__COUNT_I := 2;
-constant FIVE__COUNT_I := 5;
-constant NINE__COUNT_I := 9;
+    r#"constant SIZE__COUNT_I := 3__count_i;
+constant TWO__COUNT_I := 2__count_i;
+constant FIVE__COUNT_I := 5__count_i;
+constant NINE__COUNT_I := 9__count_i;
 constant ALL_ONES__BITS8 := 0xFF;
 constant CONTROLS__TEXT := "\a\b\e\f\v";
 
 // -1, 0 or 1: every arm assigns the result.
-function sign__count_i(x__count_i range -9 .. 9) range -1 .. 1 {
-    variable result__count_i range -1 .. 1;
+function sign__count_i(x__count_i range -9__count_i .. 9__count_i) range -1__count_i .. 1__count_i {
+    variable result__count_i range -1__count_i .. 1__count_i;
     start context_sign if x__count_i < 0 {
-        result__count_i := -1;
+        result__count_i := -1__count_i;
         leave context_sign;
     } else if x__count_i > 0 {
-        result__count_i := 1;
+        result__count_i := 1__count_i;
         leave context_sign;
     } else {
         // zero is its own sign
@@ -74,8 +74,8 @@ function sign__count_i(x__count_i range -9 .. 9) range -1 .. 1 {
 }
 
 // The last even item of `xs`, or null: guards before the assignment.
-function last_even__count_i_n(xs__count_i[] range 0 .. 9) range 0 .. 9 {
-    variable found__count_i_n range 0 .. 9;
+function last_even__count_i_n(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable found__count_i_n range 0 .. 9__count_i;
     return null if xs__count_i.capacity() == 0;
     found__count_i_n := null;
     start loop_each for x__count_i in xs__count_i {
@@ -106,35 +106,35 @@ function flipped__shade(s__shade) {
 
 procedure main(void) {
     constant EVENS__COUNT_I[SIZE__COUNT_I] := {
-        4,
-        7,
-        8,
+        4__count_i,
+        7__count_i,
+        8__count_i,
     };
-    variable total__count_i range 0 .. 100;
-    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9;
+    variable total__count_i range 0 .. 100__count_i;
+    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9__count_i;
     variable plot__plot;
     variable shade__shade;
     variable word__code;
-    variable maybe__count_i_n range 0 .. 9;
-    variable line__text[8];
-    variable row__character[8];
+    variable maybe__count_i_n range 0 .. 9__count_i;
+    variable line__text[8__count_i];
+    variable row__character[8__count_i];
     variable masks__bits8[SIZE__COUNT_I];
-    variable by_shade__count_i[shade] range 0 .. 9;
+    variable by_shade__count_i[shade] range 0 .. 9__count_i;
     total__count_i := FIVE__COUNT_I;
     grid__count_i := { all := 0 };
     grid__count_i[x: last, y: all] := {
-        1,
+        1__count_i,
         FIVE__COUNT_I,
         NINE__COUNT_I,
     };
     plot__plot := plot {
-        cells__count_i := { all := 1 },
+        cells__count_i := { all := 1__count_i },
         label__text := "ab",
     };
     plot__plot.cells__count_i := {
         NINE__COUNT_I,
         0,
-        grid__count_i[x: last, y: first + 1],
+        grid__count_i[x: last, y: first + 1__count_i],
     };
     plot__plot.label__text := "zzzz";
     shade__shade := flipped__shade(LIGHT__SHADE);
@@ -143,13 +143,13 @@ procedure main(void) {
     line__text := "hi";
     masks__bits8 := { all := ALL_ONES__BITS8 };
     by_shade__count_i := {
-        LIGHT__SHADE := 1,
+        LIGHT__SHADE := 1__count_i,
         DARK__SHADE := NINE__COUNT_I,
     };
     write_output("{total__count_i}\n");
     write_output("{grid__count_i[x: first, y: first]}");
     write_output("\n");
-    write_output("{grid__count_i[x: last, y: first + 1]}");
+    write_output("{grid__count_i[x: last, y: first + 1__count_i]}");
     write_output("\n");
     write_output("{plot__plot.cells__count_i[last]}");
     write_output("\n");
@@ -196,11 +196,11 @@ procedure main(void) {
     write_output("{row__character}\n");
     write_output("{character_code(CONTROLS__TEXT[first])}");
     write_output("\n");
-    write_output("{character_code(CONTROLS__TEXT[first + 1])}");
+    write_output("{character_code(CONTROLS__TEXT[first + 1__count_i])}");
     write_output("\n");
     write_output("{character_code(CONTROLS__TEXT[first + TWO__COUNT_I])}");
     write_output("\n");
-    write_output("{character_code(CONTROLS__TEXT[last - 1])}");
+    write_output("{character_code(CONTROLS__TEXT[last - 1__count_i])}");
     write_output("\n");
     write_output("{character_code(CONTROLS__TEXT[last])}");
     write_output("\n");
@@ -246,8 +246,8 @@ fn no_value_and_refill_run_the_same_on_both_engines() {
 /// a float can't be stored over (L1010).
 #[test]
 fn floats_declared_with_no_value_run_on_both_engines() {
-    let src = "constant SIZE__COUNT_I := 2;
-constant HALF__COUNT_F := 0.5f;
+    let src = "constant SIZE__COUNT_I := 2__count_i;
+constant HALF__COUNT_F := 0.5__count_f;
 procedure main(void) {
     variable measured__count_f;
     variable levels__count_f[SIZE__COUNT_I];
@@ -272,9 +272,9 @@ procedure main(void) {
 /// A function body with `body`, declaring `x__count_i` with no value.
 fn with_x(body: &str) -> String {
     format!(
-        "constant LIMIT__COUNT_I := 5;
-function f__count_i(a__count_i range 0 .. 9, items__count_i[] range 0 .. 9) range 0 .. 9 {{
-    variable x__count_i range 0 .. 9;
+        "constant LIMIT__COUNT_I := 5__count_i;
+function f__count_i(a__count_i range 0 .. 9__count_i, items__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {{
+    variable x__count_i range 0 .. 9__count_i;
 {body}}}
 procedure main(void) {{
     return;
@@ -289,7 +289,7 @@ fn a_variable_assigned_on_every_path_may_be_read() {
         // Assigned straight away, and after a guard.
         "    return 0 if a__count_i > LIMIT__COUNT_I;\n    x__count_i := a__count_i;\n    return x__count_i;\n",
         // Every arm, with an `else`.
-        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1;\n        leave context_c;\n    } else {\n        // the rest\n        x__count_i := 0;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
+        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    } else {\n        // the rest\n        x__count_i := 0;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
         // An arm that doesn't assign it returns instead.
         "    start context_c if a__count_i > LIMIT__COUNT_I {\n        return 0;\n    }\n    end context_c\n    x__count_i := a__count_i;\n    return x__count_i;\n",
         // A loop that assigns it before it reads it, on every pass.
@@ -318,12 +318,12 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
         ),
         // In a condition.
         (
-            "    start context_c if x__count_i > 0 {\n        return 1;\n    }\n    end context_c\n    return 0;\n",
+            "    start context_c if x__count_i > 0 {\n        return 1__count_i;\n    }\n    end context_c\n    return 0;\n",
             "between its declaration",
         ),
         // One arm and no `else`.
         (
-            "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
+            "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
             "when no arm of `context_c` (line 4) is taken, nothing assigns it",
         ),
         // Left before the assignment.
@@ -344,7 +344,7 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
         ),
         // Its own right side.
         (
-            "    x__count_i := x__count_i + 1;\n    return x__count_i;\n",
+            "    x__count_i := x__count_i + 1__count_i;\n    return x__count_i;\n",
             "between its declaration",
         ),
     ];
@@ -364,10 +364,10 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
     }
     // Writing an element needs the whole array assigned first; the help
     // says how (R113).
-    let src = "constant SIZE__COUNT_I := 3;
+    let src = "constant SIZE__COUNT_I := 3__count_i;
 procedure main(void) {
-    variable xs__count_i[SIZE__COUNT_I] range 0 .. 9;
-    xs__count_i[first] := 1;
+    variable xs__count_i[SIZE__COUNT_I] range 0 .. 9__count_i;
+    xs__count_i[first] := 1__count_i;
     xs__count_i := { all := 0 };
     return;
 }
@@ -389,7 +389,7 @@ procedure main(void) {
 
 #[test]
 fn constants_and_module_level_variables_need_their_value() {
-    let src = "variable shared__count_i range 0 .. 9;
+    let src = "variable shared__count_i range 0 .. 9__count_i;
 procedure main(void) {
     constant LIMIT__COUNT_I;
     return;
@@ -413,45 +413,58 @@ procedure main(void) {
 fn refills_are_checked_as_declarations_are() {
     let main = |decls: &str, body: &str| {
         format!(
-            "constant SIZE__COUNT_I := 3;\nprocedure main(void) {{\n{decls}{body}    return;\n}}\n"
+            "constant SIZE__COUNT_I := 3__count_i;\nprocedure main(void) {{\n{decls}{body}    return;\n}}\n"
         )
     };
-    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 .. 9 := { all := 0 };\n";
+    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 .. 9__count_i := { all := 0 };\n";
     // Too few items (L0601), one per line (L0603), a single value (L0616).
     assert_eq!(
         codes(&main(
             grid,
-            "    grid__count_i := {\n        1,\n        0,\n    };\n"
+            "    grid__count_i := {\n        1__count_i,\n        0,\n    };\n"
         )),
         vec!["L0601"]
     );
     assert_eq!(
-        codes(&main(grid, "    grid__count_i := { 1, 0, 1, };\n")),
+        codes(&main(
+            grid,
+            "    grid__count_i := { 1__count_i, 0, 1__count_i, };\n"
+        )),
         vec!["L0603", "L0603", "L0603", "L0603"]
     );
     assert_eq!(
         codes(&main(
-            "    variable n__count_i range 0 .. 9 := 0;\n",
+            "    variable n__count_i range 0 .. 9__count_i := 0;\n",
             "    n__count_i := { all := 0 };\n"
         )),
         vec!["L0616"]
     );
     // A fill value always outside the range is caught as a store (L0724).
-    let codes_out = codes(&main(grid, "    grid__count_i := { all := -1 };\n"));
+    let codes_out = codes(&main(
+        grid,
+        "    grid__count_i := { all := -1__count_i };\n",
+    ));
     assert_eq!(codes_out, vec!["L0724"]);
-    // Numbers in a list follow R108.
+    // Numbers in a list follow R108: named, and only `0` bare.
     assert_eq!(
         codes(&main(
             grid,
-            "    grid__count_i := {\n        1,\n        7,\n        0,\n    };\n"
+            "    grid__count_i := {\n        1__count_i,\n        7__count_i,\n        0,\n    };\n"
         )),
-        vec!["L0851"]
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes(&main(
+            grid,
+            "    grid__count_i := {\n        1__count_i,\n        7,\n        0,\n    };\n"
+        )),
+        vec!["L0311"]
     );
     // A constant can't be refilled; a collection isn't an array.
     assert_eq!(
         codes(&main(
             "    constant FIXED__COUNT_I[SIZE__COUNT_I] := { all := 0 };\n",
-            "    FIXED__COUNT_I := { all := 1 };\n"
+            "    FIXED__COUNT_I := { all := 1__count_i };\n"
         )),
         vec!["L0606"]
     );
@@ -459,7 +472,7 @@ fn refills_are_checked_as_declarations_are() {
     // after its declaration; a fill or a list is refused.
     let queue = |body: &str| {
         main(
-            "    variable q__count_i_queue[SIZE__COUNT_I] range 0 .. 9 := {};\n",
+            "    variable q__count_i_queue[SIZE__COUNT_I] range 0 .. 9__count_i := {};\n",
             body,
         )
     };
@@ -468,21 +481,23 @@ fn refills_are_checked_as_declarations_are() {
         Vec::<&str>::new()
     );
     assert_eq!(
-        codes(&queue("    q__count_i_queue := { all := 1 };\n")),
+        codes(&queue("    q__count_i_queue := { all := 1__count_i };\n")),
         vec!["L0616"]
     );
     assert_eq!(
-        codes(&queue("    q__count_i_queue := {\n        1,\n    };\n")),
+        codes(&queue(
+            "    q__count_i_queue := {\n        1__count_i,\n    };\n"
+        )),
         vec!["L0616"]
     );
-    let d = diags(&queue("    q__count_i_queue := { all := 1 };\n"));
+    let d = diags(&queue("    q__count_i_queue := { all := 1__count_i };\n"));
     assert_eq!(
         d[0].message,
         "`q__count_i_queue` is a collection: `{}` empties it, and nothing else in braces is assigned to it"
     );
     // A set and a map too, and nowhere but a whole collection.
     let set = main(
-        "    variable s__count_i_set[SIZE__COUNT_I] range 0 .. 9 := {};\n    variable m__count_i_to_count_i_map[SIZE__COUNT_I] range 0 .. 9 := {};\n",
+        "    variable s__count_i_set[SIZE__COUNT_I] range 0 .. 9__count_i := {};\n    variable m__count_i_to_count_i_map[SIZE__COUNT_I] range 0 .. 9__count_i := {};\n",
         "    s__count_i_set := {};\n    m__count_i_to_count_i_map := {};\n",
     );
     assert_eq!(codes(&set), Vec::<&str>::new());

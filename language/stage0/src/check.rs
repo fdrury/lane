@@ -565,9 +565,9 @@ impl Checker {
         }
     }
 
-    /// An array by name whose `n` is its elements' (`starts__count_i_n[8]`,
-    /// `names__text_n[4][20]`): the array itself is never null. A text's
-    /// `n` (`name__text_n[20]`) is the whole text's.
+    /// An array by name whose `n` is its elements' (`starts__count_i_n[8__count_i]`,
+    /// `names__text_n[4__count_i][20__count_i]`): the array itself is never null. A text's
+    /// `n` (`name__text_n[20__count_i]`) is the whole text's.
     fn nullable_elements(&self, e: &Expr) -> bool {
         let ExprKind::Name(n) = &e.kind else {
             return false;
@@ -669,7 +669,7 @@ impl Checker {
         let Some(order) = order else {
             return;
         };
-        let example = "e.g. `variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};`";
+        let example = "e.g. `variable common__letter_count_set[26__count_i] order (count__count_i descending, letter__character ascending) := {};`";
         let inner = match names::collection_of(&name.norm) {
             Some((CollKind::Set, inner)) => inner,
             Some((CollKind::Map, _)) => {
@@ -1269,7 +1269,7 @@ impl Checker {
                     let shown = &name.text[name.text.len() - unit.len()..name.text.len() - 2];
                     self.diags.push(
                         Diagnostic::error("L0409", name.span, msg).with_help(format!(
-                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome parsed_ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
+                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome parsed_ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000__count_i], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
                             kind.word()
                         )),
                     );
@@ -1780,7 +1780,7 @@ impl Checker {
     /// R99: a position is written from an anchor, `first` or `last`,
     /// then optionally `+ term` or
     /// `- term`. L0827 otherwise, with the anchored form to write; L0907
-    /// for `first + (x.capacity() - k)`, which is `last - (k - 1)`.
+    /// for `first + (x.capacity() - k)`, which is `last - (k - 1__count_i)`.
     fn anchored(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         if self.is_anchored(i) {
             self.position_in_count(of, i, tail);
@@ -1838,7 +1838,7 @@ impl Checker {
                         "`{shown}[{written}{written_tail}]`: `.used()` is no longer an anchor (LN-231)"
                     ),
                     format!(
-                        "positions are inside the used part, so its last character is `{shown}[last]`, and one before it `{shown}[last - 1]`; the anchors are `first` and `last`, plus or minus a count"
+                        "positions are inside the used part, so its last character is `{shown}[last]`, and one before it `{shown}[last - 1__count_i]`; the anchors are `first` and `last`, plus or minus a count"
                     ),
                 );
                 return;
@@ -1920,7 +1920,9 @@ impl Checker {
                 let fixed = format!("{} {sign} {rest}", show(anchor));
                 format!("write `{}[{fixed}{}]`", show(of), tail_text(&fixed, tail))
             }
-            _ => "write the count alone after the anchor: `x[first + (w - 1)]`".to_string(),
+            _ => {
+                "write the count alone after the anchor: `x[first + (w - 1__count_i)]`".to_string()
+            }
         };
         self.err_help(
             "L0826",
@@ -1937,7 +1939,7 @@ impl Checker {
     }
 
     /// An anchor, or an anchor plus or minus a count (a chain of `+` counts
-    /// too: `first + y + 1`).
+    /// too: `first + y + 1__count_i`).
     fn is_anchored(&self, e: &Expr) -> bool {
         // A position held in a value is its own anchor (LN-1013).
         let is_anchor = |e: &Expr| {
@@ -1963,7 +1965,7 @@ impl Checker {
         }
     }
 
-    /// `x[x.capacity() - k]` written from `last`: `x[last - (k - 1)]`.
+    /// `x[x.capacity() - k]` written from `last`: `x[last - (k - 1__count_i)]`.
     fn last_form(&self, of: &Expr, index: &Expr) -> Option<String> {
         let ExprKind::Binary {
             op: BinOp::Sub,
@@ -1982,10 +1984,10 @@ impl Checker {
         Some(match &rhs.kind {
             ExprKind::Int(k) if k == "1" => "last".to_string(),
             ExprKind::Int(k) => match k.parse::<i64>() {
-                Ok(n) if n > 1 => format!("last - {}", n - 1),
-                _ => format!("last - ({k} - 1)"),
+                Ok(n) if n > 1 => format!("last - {}__count_i", n - 1),
+                _ => format!("last - ({k} - 1__count_i)"),
             },
-            _ => format!("last - ({} - 1)", crate::units::show(rhs)),
+            _ => format!("last - ({} - 1__count_i)", crate::units::show(rhs)),
         })
     }
 
@@ -2267,7 +2269,7 @@ impl Checker {
                         "L0615",
                         dim.span,
                         "a field's array size must be a positive whole number or a choice",
-                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`, or the choice that indexes it, `registers__count_i[register];` (R102)",
+                        "recipes have no constants yet: write the size, e.g. `history__count_i[8__count_i];`, or the choice that indexes it, `registers__count_i[register];` (R102)",
                     );
                 }
             }
@@ -2375,7 +2377,7 @@ impl Checker {
     /// checks. A choice's lists every member exactly once, each with a
     /// value the boundary can carry: at `exit_code`, 0 to 255, and members
     /// may share one; at any other boundary (a bit encoding's, LN-276), a
-    /// whole number of 0 or more, every code once, and `null := 3,` lines
+    /// whole number of 0 or more, every code once, and `null := 3__count_i,` lines
     /// for codes that decode to `null`.
     /// LN-1161: a `.liner` encodes only the choices it declares, and a
     /// choice declared in a `.liner` is encoded only there, so its
@@ -2760,7 +2762,7 @@ impl Checker {
                     "L0615",
                     dim.span,
                     "a payload's array size must be a positive whole number",
-                    "recipes have no constants yet: write the size, e.g. `gives data__byte[65_536]`",
+                    "recipes have no constants yet: write the size, e.g. `gives data__byte[65_536__count_i]`",
                 );
             }
         }
@@ -3309,7 +3311,7 @@ impl Checker {
         true
     }
 
-    /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
+    /// `variable todo__point_queue[256__count_i] := {};` (R83, R92): one capacity,
     /// and an empty list, the starting items one per line, or another
     /// collection of the same kind.
     fn check_collection_decl(&mut self, d: &Decl, kind: CollKind) {
@@ -3336,7 +3338,7 @@ impl Checker {
                     d.name.span,
                     format!("a {} has one capacity in brackets", kind.word()),
                     format!(
-                        "e.g. `variable {}[256]{} := {{}};`",
+                        "e.g. `variable {}[256__count_i]{} := {{}};`",
                         d.name.text,
                         if crate::ranges::holds_whole(&d.name.norm) {
                             " range ?"
@@ -3919,7 +3921,7 @@ impl Checker {
                         "{} has {g} dimension(s), and `{what}` has {w}",
                         self.show(e)
                     ),
-                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y .. first + y + 2][first + x .. first + x + 2]` a block",
+                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y .. first + y + 2__count_i][first + x .. first + x + 2__count_i]` a block",
                 );
             }
         }
@@ -4785,7 +4787,7 @@ impl Checker {
                             "a view is an array, and `{}` is a single value",
                             target_text(target)
                         ),
-                        "copy a view into an array or text, or index it: `line__text[first + 6]`",
+                        "copy a view into an array or text, or index it: `line__text[first + 6__count_i]`",
                     );
                 }
             }
@@ -5389,7 +5391,7 @@ impl Checker {
                     "L0823",
                     init.span(),
                     format!("a list fills `{what}` only when its lengths are known when compiling"),
-                    "give the view constant lengths, `x[first + i .. first + i + 2][first + j .. first + j + 1]`, or fill it with `{ all := v }`, or assign an array of its shape",
+                    "give the view constant lengths, `x[first + i .. first + i + 2__count_i][first + j .. first + j + 1__count_i]`, or fill it with `{ all := v }`, or assign an array of its shape",
                 ),
             }
             return;
@@ -5609,7 +5611,7 @@ impl Checker {
                         "L0823",
                         target.span,
                         "only a view of a variable's array can be assigned to",
-                        "assign to a view of a variable, such as `grid__count_i[first + 2 .. first + 4][first + 4 .. first + 8] := { all := 0 };`",
+                        "assign to a view of a variable, such as `grid__count_i[first + 2__count_i .. first + 4__count_i][first + 4__count_i .. first + 8__count_i] := { all := 0 };`",
                     ),
                 }
                 return;
@@ -5671,7 +5673,7 @@ impl Checker {
         };
         self.writable(name);
         // Assigning a whole array (`grid := step(grid);`) or a whole row
-        // (`grid[1] := row;`) is allowed; the lengths must match, and text
+        // (`grid[1__count_i] := row;`) is allowed; the lengths must match, and text
         // is padded (checked when it runs).
         if !indices.is_empty() && !self.is_row(target) {
             self.check_index_count(name, &sym, indices.len());
@@ -5762,7 +5764,7 @@ impl Checker {
                 "L0810",
                 i.span,
                 format!("a view's length is a whole number, and this is a {desc}"),
-                "the length counts elements: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
+                "the length counts elements: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`",
             );
         }
     }
@@ -5789,7 +5791,7 @@ impl Checker {
             return;
         };
         match &base.kind {
-            // A row of a multi-dimensional array: `grid__count_i[first + 1][first .. first + 2]`.
+            // A row of a multi-dimensional array: `grid__count_i[first + 1__count_i][first .. first + 2__count_i]`.
             ExprKind::Index {
                 base: array,
                 indices,
@@ -5813,7 +5815,7 @@ impl Checker {
                 }
             }
             // An array by name is never null, though its elements may be
-            // (`starts__count_i_n[first .. first + (n - 1)]`): it is viewed as it is read
+            // (`starts__count_i_n[first .. first + (n - 1__count_i)]`): it is viewed as it is read
             // whole, by `for` or as an argument.
             _ if self.nullable_elements(base) => self.read(base),
             _ => {
@@ -5832,7 +5834,7 @@ impl Checker {
                     "a view is a window into an array, and {} is a {desc}",
                     self.show(base)
                 ),
-                "view an array or text: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
+                "view an array or text: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`",
             );
         }
         // A view's start is a position (R99); its length is a count.
@@ -5860,8 +5862,8 @@ impl Checker {
 
     /// The brackets of a view after its first range (R84), one per
     /// following dimension of what is viewed: an index drops the dimension
-    /// (`grid[all][first + 2]`, a column), a range keeps it
-    /// (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`, a block). Dimensions not
+    /// (`grid[all][first + 2__count_i]`, a column), a range keeps it
+    /// (`grid[first + 2__count_i .. first + 4__count_i][first + 4__count_i .. first + 8__count_i]`, a block). Dimensions not
     /// written are whole, so a last bracket `[all]` adds nothing and is
     /// refused: one way to write each view.
     fn view_rest(&mut self, e: &Expr, base: &Expr, alone: bool, start: &Expr, rest: &[ViewPart]) {
@@ -5985,7 +5987,7 @@ impl Checker {
         if t.kind == Kind::Unknown || t.dims.is_none() {
             return true;
         }
-        // A character, or one element of text (`line__text[first + 3]`).
+        // A character, or one element of text (`line__text[first + 3__count_i]`).
         let character = t.dims == Some(0)
             && matches!(t.kind, Kind::Scalar(_))
             && t.unit
@@ -6044,7 +6046,7 @@ impl Checker {
                     "L0824",
                     method.span,
                     format!("`{}` works on text, and `{shown}` is a {desc}", m.name()),
-                    "call it on text, a named text type, or a view: `line__text[first + 6 .. last].find(\" \")`",
+                    "call it on text, a named text type, or a view: `line__text[first + 6__count_i .. last].find(\" \")`",
                 );
                 ok = false;
             }
@@ -6681,7 +6683,7 @@ impl Checker {
     }
 
     /// A by-value argument: any expression, a whole array by name, or a
-    /// whole row of one (`grid__character[1]`).
+    /// whole row of one (`grid__character[1__count_i]`).
     fn arg(&mut self, a: &Expr) {
         if let ExprKind::Name(n) = &a.kind {
             if let Some(sym) = self.lookup(&n.norm) {
@@ -6700,7 +6702,7 @@ impl Checker {
     }
 
     /// A row of a multi-dimensional array: fewer indices than dimensions
-    /// (`grid__character[1]` of a `[3][4]` grid). An element of an array
+    /// (`grid__character[1__count_i]` of a `[3][4]` grid). An element of an array
     /// of a named text type is a single text, not a row.
     fn is_row(&self, e: &Expr) -> bool {
         let ExprKind::Index { base, indices } = &e.kind else {
@@ -6795,7 +6797,7 @@ impl Checker {
                     "L0823",
                     e.span,
                     "a view is read where it is written, so it can't be used here",
-                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, name it with a constant in a block (`constant WORD__TEXT := line__text[first .. first + (WIDTH__COUNT_I - 1)];`), or copy it into an array: `variable word__text[8] := line__text[first .. first + (WIDTH__COUNT_I - 1)];`",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, name it with a constant in a block (`constant WORD__TEXT := line__text[first .. first + (WIDTH__COUNT_I - 1__count_i)];`), or copy it into an array: `variable word__text[8__count_i] := line__text[first .. first + (WIDTH__COUNT_I - 1__count_i)];`",
                 );
             }
             ExprKind::Index { base, indices } => {
@@ -7322,7 +7324,7 @@ impl Checker {
     }
 
     /// Lint (L0907): `x[first + (x.capacity() - k)]` counts back from the end
-    /// by hand; `x[last - (k - 1)]` says it directly and can't be off by
+    /// by hand; `x[last - (k - 1__count_i)]` says it directly and can't be off by
     /// one (R99). `of` is what the index belongs to: the array, or a row of
     /// it; `inner` is the count after `first +`.
     fn lint_length_index(&mut self, of: &Expr, inner: &Expr, at: Span) {
@@ -7893,8 +7895,8 @@ fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
 /// An unanchored index written from `first` (R99), for L0827's help: `0`
 /// is `first`, `-k` is `first - k`, a chain of `+` continues after
 /// `first +`, a chain that ends in an anchor starts with it, a chain that
-/// starts with `first` keeps it once (`first + w - 1` is `first + (w -
-/// 1)`), and anything else is grouped: `first + (i - 1)`.
+/// starts with `first` keeps it once (`first + w - 1__count_i` is `first + (w -
+/// 1__count_i)`), and anything else is grouped: `first + (i - 1)`.
 fn anchored_text(i: &Expr) -> String {
     let show = crate::units::show;
     if let Some((negative, rest)) = strip_first(i) {
@@ -7906,6 +7908,13 @@ fn anchored_text(i: &Expr) -> String {
     }
     match &i.kind {
         ExprKind::Int(k) if k.parse::<i128>() == Ok(0) => "first".to_string(),
+        // A number counts from `first`, as how many (LN-1013, LN-1144).
+        ExprKind::Int(k) if k.unit.is_some() => {
+            format!(
+                "first + {}",
+                crate::lexer::Num::named(k.digits.clone(), "count_i").written(false)
+            )
+        }
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
@@ -8095,7 +8104,7 @@ impl Lower {
     fn dim(&self, d: &mut Expr) {
         if let ExprKind::Name(n) = &d.kind {
             if let Some(m) = self.members.get(&n.norm) {
-                d.kind = ExprKind::Int(m.len().to_string());
+                d.kind = ExprKind::Int(m.len().to_string().into());
             }
         }
     }
@@ -8383,7 +8392,7 @@ fn tail_text(start: &str, tail: Tail) -> String {
                 ExprKind::Binary { .. } => format!("({})", crate::units::show(n)),
                 _ => crate::units::show(n),
             };
-            format!(" .. {start} + ({count} - 1)")
+            format!(" .. {start} + ({count} - 1__count_i)")
         }
     }
 }

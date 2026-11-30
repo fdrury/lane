@@ -19,8 +19,8 @@ unit celsius is reading of kelvin offset 27_315/100;
 unit absolute is reading of kelvin;
 
 record probe {
-    level__metres_q range -10.0 .. 10.0 delta 0.05;
-    at__seconds_q range 0.0 .. 100.0 delta 0.001;
+    level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05;
+    at__seconds_q range 0.0 .. 100.0__seconds_q delta 0.001;
 }
 "
         .into(),
@@ -47,15 +47,15 @@ fn program(consts: &str, body: &str) -> String {
 #[test]
 fn values_show_their_exact_decimal_at_their_delta() {
     let src = program(
-        "constant LIMIT__METRES_Q delta 0.01 := 120.5;
-constant HALF__METRES_Q delta 0.5 := -0.5;
-constant EIGHTH__COUNT_Q delta 1/256 := 0.125;
-constant STEP__COUNT_Q delta 0.05 := 1.1;
+        "constant LIMIT__METRES_Q delta 0.01 := 120.5__metres_q;
+constant HALF__METRES_Q delta 0.5 := -0.5__metres_q;
+constant EIGHTH__COUNT_Q delta 1/256 := 0.125__count_q;
+constant STEP__COUNT_Q delta 0.05 := 1.1__count_q;
 constant FIRST__PROBE := probe {
-    level__metres_q := -2.35,
-    at__seconds_q := 1.25,
+    level__metres_q := -2.35__metres_q,
+    at__seconds_q := 1.25__seconds_q,
 };",
-        "    variable line__text[40] := \"\";
+        "    variable line__text[40__count_i] := \"\";
     write_output(\"{LIMIT__METRES_Q} {HALF__METRES_Q} {EIGHTH__COUNT_Q} {STEP__COUNT_Q}\\n\");
     write_output(\"{FIRST__PROBE.level__metres_q} {FIRST__PROBE.at__seconds_q}\\n\");
     write_output(LIMIT__METRES_Q);
@@ -72,11 +72,11 @@ constant FIRST__PROBE := probe {
 #[test]
 fn sums_differences_and_comparisons_are_exact_at_one_delta() {
     let src = program(
-        "constant A__METRES_Q delta 0.01 := 1.25;
-constant B__METRES_Q delta 0.01 := -3.5;",
+        "constant A__METRES_Q delta 0.01 := 1.25__metres_q;
+constant B__METRES_Q delta 0.01 := -3.5__metres_q;",
         "    variable x__metres_q range ? delta 0.01 := A__METRES_Q + B__METRES_Q;
     write_output(\"{x__metres_q}\\n\");
-    x__metres_q := (A__METRES_Q - B__METRES_Q) - 1;
+    x__metres_q := (A__METRES_Q - B__METRES_Q) - 1__metres_q;
     write_output(\"{x__metres_q}\\n\");
     x__metres_q := -x__metres_q;
     write_output(\"{x__metres_q}\\n\");
@@ -99,7 +99,7 @@ constant B__METRES_Q delta 0.01 := -3.5;",
     } end context_order
 ",
     ) + "
-procedure leave_if_equal(p__metres_q range -9.0 .. 9.0 delta 0.01, q__metres_q range -9.0 .. 9.0 delta 0.01) {
+procedure leave_if_equal(p__metres_q range -9.0__metres_q .. 9.0__metres_q delta 0.01, q__metres_q range -9.0__metres_q .. 9.0__metres_q delta 0.01) {
     return if p__metres_q != q__metres_q;
     write_output(\"equal\\n\");
     return;
@@ -114,10 +114,10 @@ procedure leave_if_equal(p__metres_q range -9.0 .. 9.0 delta 0.01, q__metres_q r
 #[test]
 fn products_and_quotients_round_once_where_they_are_stored() {
     let src = program(
-        "constant A__METRES_Q delta 0.01 := 2.55;
-constant B__SECONDS_Q delta 0.01 := -1.5;
-constant SPEED__METRES_PER_SECOND_Q delta 0.001 := 0.125;
-constant THREE__COUNT_I := 3;",
+        "constant A__METRES_Q delta 0.01 := 2.55__metres_q;
+constant B__SECONDS_Q delta 0.01 := -1.5__seconds_q;
+constant SPEED__METRES_PER_SECOND_Q delta 0.001 := 0.125__metres_per_second_q;
+constant THREE__COUNT_I := 3__count_i;",
         "    variable p__metres_q range ? delta 0.01 := 0;
     variable v__metres_per_second_q range ? delta 0.001 := 0;
     variable t__seconds_q range ? delta 0.01 := 0;
@@ -147,9 +147,9 @@ constant THREE__COUNT_I := 3;",
 #[test]
 fn deltas_and_units_convert_where_a_value_is_stored() {
     let src = program(
-        "constant D__METRES_Q delta 0.01 := 10.07;
-constant ROOM__CELSIUS_Q delta 0.01 := 21.5;
-constant N__METRES_I := 7;",
+        "constant D__METRES_Q delta 0.01 := 10.07__metres_q;
+constant ROOM__CELSIUS_Q delta 0.01 := 21.5__celsius_q;
+constant N__METRES_I := 7__metres_i;",
         "    variable fine__metres_q range ? delta 0.001 := D__METRES_Q;
     variable coarse__metres_q range ? delta 0.1 := D__METRES_Q.round_nearest_even();
     variable binary__metres_q range ? delta 1/8 := D__METRES_Q.round_toward_zero();
@@ -177,7 +177,7 @@ fn leaving_fixed_point_always_names_a_rounding() {
         file: "volts.recipe".into(),
         source: "unit volts;\nunit kilovolts equals 1000 * volts;\n".into(),
     }];
-    let consts = "constant X__KILOVOLTS_Q delta 0.001 := -1.234;";
+    let consts = "constant X__KILOVOLTS_Q delta 0.001 := -1.234__kilovolts_q;";
     let implicit = program(
         consts,
         "    variable n__volts_i range ? := X__KILOVOLTS_Q;\n",
@@ -232,15 +232,15 @@ fn leaving_fixed_point_always_names_a_rounding() {
 
 #[test]
 fn checks_fail_with_decimals_on_every_engine() {
-    let bump = "constant STEP__METRES_Q delta 0.01 := 0.75;
+    let bump = "constant STEP__METRES_Q delta 0.01 := 0.75__metres_q;
 
-function bumped__metres_q(v__metres_q range -2.0 .. 2.0 delta 0.01) range -2.0 .. 2.0 delta 0.01 {
+function bumped__metres_q(v__metres_q range -2.0__metres_q .. 2.0__metres_q delta 0.01) range -2.0__metres_q .. 2.0__metres_q delta 0.01 {
     return v__metres_q + STEP__METRES_Q;
 }
 ";
     let src = program(
         bump,
-        "    variable x__metres_q range -2.0 .. 2.0 delta 0.01 := 0;
+        "    variable x__metres_q range -2.0__metres_q .. 2.0__metres_q delta 0.01 := 0;
     x__metres_q := bumped__metres_q(x__metres_q);
     x__metres_q := bumped__metres_q(x__metres_q);
     x__metres_q := bumped__metres_q(x__metres_q);
@@ -255,7 +255,7 @@ function bumped__metres_q(v__metres_q range -2.0 .. 2.0 delta 0.01) range -2.0 .
         "2.25 is outside the range -2.00 to 2.00 of the result of `bumped__metres_q`"
     );
     let zero = program(
-        "constant A__METRES_Q delta 0.01 := 1.0;",
+        "constant A__METRES_Q delta 0.01 := 1.0__metres_q;",
         "    variable b__seconds_q range ? delta 0.01 := 0;
     variable v__metres_per_second_q range ? delta 0.01 := (A__METRES_Q / b__seconds_q).round_toward_zero();
     write_output(\"{v__metres_per_second_q}\\n\");
@@ -265,7 +265,7 @@ function bumped__metres_q(v__metres_q range -2.0 .. 2.0 delta 0.01) range -2.0 .
     // The product of the steps (2^50 each) doesn't fit 64 bits, though the
     // rounded result would: every intermediate fits 64 bits (R86).
     let big = program(
-        "constant BIG__COUNT_Q delta 1/1_048_576 := 1_000_000_000.0;",
+        "constant BIG__COUNT_Q delta 1/1_048_576 := 1_000_000_000.0__count_q;",
         "    variable x__count_q range ? delta 1/1_048_576 := 0;
     variable square__count_q range ? delta 0.5 := 0;
     x__count_q := BIG__COUNT_Q;
@@ -279,51 +279,51 @@ function bumped__metres_q(v__metres_q range -2.0 .. 2.0 delta 0.01) range -2.0 .
 #[test]
 fn every_rule_has_its_error() {
     let cases: &[(&str, &str, &str)] = &[
-        ("", "    variable x__metres_q range 0.0 .. 1.0 := 0;\n", "L0303"),
-        ("", "    variable n__count_i range 0 .. 1 delta 0.01 := 0;\n", "L0303"),
-        ("", "    variable x__metres_q range 0.0 .. 1.0 delta 0.3 := 0;\n", "L0304"),
-        ("", "    variable x__metres_q range 0.0 .. 1.0 delta 1/3 := 0;\n", "L0304"),
-        ("constant A__METRES_Q delta 0.01 := 0.125;", "", "L0305"),
-        ("", "    variable x__metres_q range 0.0 .. 0.125 delta 0.01 := 0;\n", "L0305"),
-        ("constant A__COUNT_I := 1.5;", "", "L0305"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0__metres_q := 0;\n", "L0303"),
+        ("", "    variable n__count_i range 0 .. 1__count_i delta 0.01 := 0;\n", "L0303"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0__metres_q delta 0.3 := 0;\n", "L0304"),
+        ("", "    variable x__metres_q range 0.0 .. 1.0__metres_q delta 1/3 := 0;\n", "L0304"),
+        ("constant A__METRES_Q delta 0.01 := 0.125__metres_q;", "", "L0305"),
+        ("", "    variable x__metres_q range 0.0 .. 0.125__metres_q delta 0.01 := 0;\n", "L0305"),
+        ("constant A__COUNT_I := 1.5__count_q;", "", "L0305"),
         (
-            "constant A__METRES_Q delta 0.01 := 1.0;\nconstant B__METRES_Q delta 0.001 := 1.0;",
+            "constant A__METRES_Q delta 0.01 := 1.0__metres_q;\nconstant B__METRES_Q delta 0.001 := 1.0__metres_q;",
             "    variable x__metres_q range ? delta 0.01 := A__METRES_Q + B__METRES_Q;\n",
             "L0306",
         ),
         (
-            "constant A__METRES_Q delta 0.01 := 1.0;\nconstant B__METRES_I := 1;",
+            "constant A__METRES_Q delta 0.01 := 1.0__metres_q;\nconstant B__METRES_I := 1__metres_i;",
             "    variable x__metres_q range ? delta 0.01 := A__METRES_Q + B__METRES_I;\n",
             "L0306",
         ),
         (
-            "constant B__METRES_I := 1;",
+            "constant B__METRES_I := 1__metres_i;",
             "    variable x__metres_q range ? delta 0.01 := B__METRES_I;\n",
             "L0308",
         ),
         (
-            "constant A__COUNT_Q delta 0.01 := 1.0;",
+            "constant A__COUNT_Q delta 0.01 := 1.0__count_q;",
             "    variable n__count_i range ? := to_count(A__COUNT_Q);\n",
             "L0308",
         ),
         (
-            "constant A__METRES_Q delta 0.01 := 1.0;\nconstant T__SECONDS_Q delta 0.01 := 1.0;\nconstant C__METRES_PER_SECOND_Q delta 0.01 := 1.0;",
+            "constant A__METRES_Q delta 0.01 := 1.0__metres_q;\nconstant T__SECONDS_Q delta 0.01 := 1.0__seconds_q;\nconstant C__METRES_PER_SECOND_Q delta 0.01 := 1.0__metres_per_second_q;",
             "    variable v__metres_per_second_q range ? delta 0.01 := (A__METRES_Q / T__SECONDS_Q).round_toward_zero() + C__METRES_PER_SECOND_Q;\n",
             "L0309",
         ),
-        ("", "    variable q__metres_q_queue[4] range 0 .. 9 := {};\n", "L0310"),
+        ("", "    variable q__metres_q_queue[4__count_i] range 0 .. 9__metres_q := {};\n", "L0310"),
         (
-            "constant A__METRES_Q delta 0.001 := 1.0;",
+            "constant A__METRES_Q delta 0.001 := 1.0__metres_q;",
             "    variable x__metres_q range ? delta 0.01 := A__METRES_Q;\n",
             "L0715",
         ),
         (
-            "constant A__METRES_Q delta 0.01 := 1.0;\nconstant T__SECONDS_Q delta 0.01 := 1.0;",
+            "constant A__METRES_Q delta 0.01 := 1.0__metres_q;\nconstant T__SECONDS_Q delta 0.01 := 1.0__seconds_q;",
             "    variable d__metres_q range ? delta 0.01 := (A__METRES_Q * T__SECONDS_Q).round_toward_zero();\n",
             "L0713",
         ),
         (
-            "constant A__METRES_Q delta 0.01 := 1.0;\nconstant B__METRES_Q delta 0.01 := 1.0;",
+            "constant A__METRES_Q delta 0.01 := 1.0__metres_q;\nconstant B__METRES_Q delta 0.01 := 1.0__metres_q;",
             "    variable x__count_q range ? delta 0.01 := A__METRES_Q * B__METRES_Q;\n",
             "L0713",
         ),
@@ -335,7 +335,7 @@ fn every_rule_has_its_error() {
     }
     // A product rounds only where it is stored, and only if it can.
     let exact = program(
-        "constant A__COUNT_Q delta 0.1 := 1.5;\nconstant B__COUNT_Q delta 0.1 := 2.5;",
+        "constant A__COUNT_Q delta 0.1 := 1.5__count_q;\nconstant B__COUNT_Q delta 0.1 := 2.5__count_q;",
         "    variable x__count_q range ? delta 0.01 := A__COUNT_Q * B__COUNT_Q;\n    write_output(\"{x__count_q}\\n\");\n",
     );
     assert_eq!(run(&exact).unwrap(), "3.75\n");
@@ -367,10 +367,10 @@ pub(crate) fn random_fixed_program() -> (String, String) {
     xs.extend([0, 50, -50, 150, -250, 1]);
     let list = xs
         .iter()
-        .map(|&k| format!("    {},\n", literal(k, 100)))
+        .map(|&k| format!("    {}__count_q,\n", literal(k, 100)))
         .collect::<String>();
     let mut src = format!(
-        "constant XS__COUNT_Q[{}] delta 0.01 := {{\n{list}}};\n\n",
+        "constant XS__COUNT_Q[{}__count_i] delta 0.01 := {{\n{list}}};\n\n",
         xs.len()
     );
     src.push_str(
@@ -382,11 +382,11 @@ pub(crate) fn random_fixed_program() -> (String, String) {
     return;
 }
 
-procedure show(a__count_q range -100.0 .. 100.0 delta 0.01, b__count_q range -100.0 .. 100.0 delta 0.01) {
+procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b__count_q range -100.0__count_q .. 100.0__count_q delta 0.01) {
     variable x__count_q range ? delta 0.01 := a__count_q + b__count_q;
-    variable q__count_q range -1_000_000.0 .. 1_000_000.0 delta 0.001 := 0;
-    variable e__count_q range -1000.0 .. 1000.0 delta 1/8 := 0;
-    variable n__count_i range -1000 .. 1000 := 0;
+    variable q__count_q range -1_000_000.0__count_q .. 1_000_000.0__count_q delta 0.001 := 0;
+    variable e__count_q range -1000.0__count_q .. 1000.0__count_q delta 1/8 := 0;
+    variable n__count_i range -1000__count_i .. 1000__count_i := 0;
     write_output(\"{x__count_q}\\n\");
     x__count_q := a__count_q - b__count_q;
     write_output(\"{x__count_q}\\n\");
@@ -494,12 +494,12 @@ fn float_run(src: &str) -> Result<String, Vec<&'static str>> {
 }
 
 /// A fixed-point literal of `k` steps at delta 1/`den`, as a program
-/// writes it (grouped, R105).
-fn grouped_literal(k: i64, den: u64) -> String {
+/// writes it (grouped, R105), named in `unit` (LN-1144).
+fn grouped_literal(k: i64, den: u64, unit: &str) -> String {
     let shown = crate::fixed::show(k, den);
     match shown.strip_prefix('-') {
-        Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
-        None => crate::lexer::show_int(&shown),
+        Some(rest) => format!("-{}__{unit}_q", crate::lexer::show_int(rest)),
+        None => format!("{}__{unit}_q", crate::lexer::show_int(&shown)),
     }
 }
 
@@ -547,6 +547,10 @@ fn floats_and_fixed_point_convert_on_every_engine() {
     let mut consts = String::new();
     let mut calls = String::new();
     for (k, (lit, _)) in floats.iter().enumerate() {
+        let lit = match lit.strip_suffix('f') {
+            Some(n) if n.trim_start_matches('-') != "0.0" => format!("{n}__volts_f"),
+            _ => lit.to_string(),
+        };
         consts.push_str(&format!("constant Y{k}__VOLTS_F := {lit};\n"));
         calls.push_str(&format!("    show(Y{k}__VOLTS_F);\n"));
     }
@@ -555,8 +559,8 @@ fn floats_and_fixed_point_convert_on_every_engine() {
     for (d, (delta, den)) in DELTAS.iter().enumerate() {
         decls.push_str(&format!(
             "    variable v{d}__volts_q range {} .. {} delta {delta} := 0;\n",
-            grouped_literal(i64::MIN, *den),
-            grouped_literal(i64::MAX, *den)
+            grouped_literal(i64::MIN, *den, "volts"),
+            grouped_literal(i64::MAX, *den, "volts")
         ));
         for m in METHODS {
             body.push_str(&format!(
@@ -605,10 +609,10 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
     for (d, (delta, den)) in DELTAS.iter().enumerate() {
         src.push_str(&format!(
             "procedure show{d}(x__volts_q range {} .. {} delta {delta}, a__amperes_q range {} .. {} delta {delta}) {{\n    constant F__VOLTS_F := to_float(x__volts_q);\n    constant G__AMPERES_F := to_float(a__amperes_q);\n    write_output(\"{{F__VOLTS_F:exact}} {{G__AMPERES_F:exact}}\\n\");\n    return;\n}}\n\n",
-            grouped_literal(i64::MIN, *den),
-            grouped_literal(i64::MAX, *den),
-            grouped_literal(i64::MIN, *den),
-            grouped_literal(i64::MAX, *den)
+            grouped_literal(i64::MIN, *den, "volts"),
+            grouped_literal(i64::MAX, *den, "volts"),
+            grouped_literal(i64::MIN, *den, "amperes"),
+            grouped_literal(i64::MAX, *den, "amperes")
         ));
     }
     let mut consts = String::new();
@@ -617,8 +621,8 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
         for (k, s) in steps.iter().enumerate() {
             consts.push_str(&format!(
                 "constant X{d}_{k}__VOLTS_Q delta {delta} := {};\nconstant A{d}_{k}__AMPERES_Q delta {delta} := {};\n",
-                grouped_literal(*s, *den),
-                grouped_literal(*s, *den)
+                grouped_literal(*s, *den, "volts"),
+                grouped_literal(*s, *den, "amperes")
             ));
             calls.push_str(&format!(
                 "    show{d}(X{d}_{k}__VOLTS_Q, A{d}_{k}__AMPERES_Q);\n"
@@ -642,14 +646,15 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
 fn a_float_too_large_for_fixed_point_stops() {
     let program = |y: &str, delta: &str, range: &str| {
         format!(
-            "constant INPUT__VOLTS_F := {y};\n\nprocedure store_it(y__volts_f) {{\n    variable v__volts_q range {range} delta {delta} := 0;\n    v__volts_q := to_fixed(y__volts_f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n    return;\n}}\n\nprocedure main(void) {{\n    store_it(INPUT__VOLTS_F);\n    return;\n}}\n"
+            "constant INPUT__VOLTS_F := {}__volts_f;\n\nprocedure store_it(y__volts_f) {{\n    variable v__volts_q range {range} delta {delta} := 0;\n    v__volts_q := to_fixed(y__volts_f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n    return;\n}}\n\nprocedure main(void) {{\n    store_it(INPUT__VOLTS_F);\n    return;\n}}\n",
+            y.trim_end_matches('f')
         )
     };
     let full = |den: u64| {
         format!(
             "{} .. {}",
-            grouped_literal(i64::MIN, den),
-            grouped_literal(i64::MAX, den)
+            grouped_literal(i64::MIN, den, "volts"),
+            grouped_literal(i64::MAX, den, "volts")
         )
     };
     for y in [
@@ -678,7 +683,7 @@ fn a_float_too_large_for_fixed_point_stops() {
         Err(vec!["L1009"])
     );
     assert_eq!(
-        float_run(&program("51.0f", "0.01", "-50.0 .. 50.0")).unwrap_err(),
+        float_run(&program("51.0f", "0.01", "-50.0__volts_q .. 50.0__volts_q")).unwrap_err(),
         vec!["L1020"]
     );
 }
@@ -690,11 +695,11 @@ fn a_float_too_large_for_fixed_point_stops() {
 fn converting_between_fixed_point_and_floats_is_deliberate() {
     let program = |body: &str| {
         format!(
-            "constant Y__VOLTS_F := 2.5f;\nconstant HIGH__KILOVOLTS_F := 2.5f;\nconstant START__VOLTS_Q delta 0.01 := 1.25;\n\n{}",
+            "constant Y__VOLTS_F := 2.5__volts_f;\nconstant HIGH__KILOVOLTS_F := 2.5__kilovolts_f;\nconstant START__VOLTS_Q delta 0.01 := 1.25__volts_q;\n\n{}",
             main_with(body)
         )
     };
-    let fixed = "    variable v__volts_q range -50.0 .. 50.0 delta 0.01 := 0;\n";
+    let fixed = "    variable v__volts_q range -50.0__volts_q .. 50.0__volts_q delta 0.01 := 0;\n";
     // No rounding named: the help says what each method gives.
     let d = float_diags(&program(&format!(
         "{fixed}    v__volts_q := to_fixed(Y__VOLTS_F);\n    write_output(\"{{v__volts_q}}\\n\");\n"
@@ -724,7 +729,7 @@ fn converting_between_fixed_point_and_floats_is_deliberate() {
     // Stored in a whole number.
     assert_eq!(
         float_codes(&program(
-            "    variable n__volts_i range -50 .. 50 := 0;\n    n__volts_i := to_fixed(Y__VOLTS_F).round_toward_zero();\n    write_output(\"{n__volts_i}\\n\");\n"
+            "    variable n__volts_i range -50__volts_i .. 50__volts_i := 0;\n    n__volts_i := to_fixed(Y__VOLTS_F).round_toward_zero();\n    write_output(\"{n__volts_i}\\n\");\n"
         )),
         vec!["L0261"]
     );

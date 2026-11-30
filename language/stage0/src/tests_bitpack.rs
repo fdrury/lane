@@ -32,7 +32,7 @@ choice timer_mode {
 record wheel_speed {
     braking__flag;
     direction__wheel_direction_n;
-    speed__sixteenth_kilometres_per_hour_i range 0 .. 4095;
+    speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;
 }
 
 // Intel order, as the chassis bus sends it (DBC `3|12@1+`).
@@ -73,9 +73,9 @@ encoding wheel_direction body_can {
 
 // Signed signals in Motorola order, with an alive counter and a checksum.
 record steering {
-    counter__count_i range 0 .. 15;
-    angle__count_i range -32_768 .. 32_767;
-    rate__count_i range -2048 .. 2047;
+    counter__count_i range 0 .. 15__count_i;
+    angle__count_i range -32_768__count_i .. 32_767__count_i;
+    rate__count_i range -2048__count_i .. 2047__count_i;
     checksum__byte;
 }
 
@@ -94,7 +94,7 @@ encoding steering body_can {
 record timer_control {
     enabled__flag;
     mode__timer_mode_n;
-    divider__count_i range 1 .. 256;
+    divider__count_i range 1__count_i .. 256__count_i;
     pending__flag;
 }
 
@@ -119,7 +119,7 @@ encoding timer_mode timer_register {
 
 // The two mixed pairs: a field's bits run against its bytes' order.
 record mixed {
-    level__count_i range 0 .. 1023;
+    level__count_i range 0 .. 1023__count_i;
     tag__bits8;
 }
 
@@ -167,12 +167,12 @@ const SHOW: &str = "procedure show(frame__byte[]) {
 }
 
 // A nullable direction as its code, to print it.
-function direction_code__count_i(direction__wheel_direction_n) range 0 .. 3 {
-    constant REVERSE_CODE__COUNT_I := 2;
-    constant NONE_CODE__COUNT_I := 3;
+function direction_code__count_i(direction__wheel_direction_n) range 0 .. 3__count_i {
+    constant REVERSE_CODE__COUNT_I := 2__count_i;
+    constant NONE_CODE__COUNT_I := 3__count_i;
     return NONE_CODE__COUNT_I if direction__wheel_direction_n is null;
     return 0 if direction__wheel_direction_n == STANDSTILL__WHEEL_DIRECTION;
-    return 1 if direction__wheel_direction_n == FORWARD__WHEEL_DIRECTION;
+    return 1__count_i if direction__wheel_direction_n == FORWARD__WHEEL_DIRECTION;
     return REVERSE_CODE__COUNT_I;
 }
 ";
@@ -214,7 +214,7 @@ fn an_intel_and_a_motorola_signal_are_where_dbc_puts_them() {
     // D1 D0 S11..S7, byte 1 is S6..S0 0, so the speed crosses the byte
     // boundary from the top of byte 0 to the top of byte 1.
     let out = run("procedure main(void) {
-    constant SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I := 3194;
+    constant SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I := 3194__sixteenth_kilometres_per_hour_i;
     constant WHEEL__WHEEL_SPEED := wheel_speed {
         braking__flag := true,
         direction__wheel_direction_n := REVERSE__WHEEL_DIRECTION,
@@ -237,13 +237,13 @@ fn a_motorola_frame_decodes_and_its_scale_is_the_unit() {
     // 255.9375 km/h; stored into whole km/h it rounds as written (R25).
     // Reserved bits set to 1 are ignored when decoding, and written 0.
     let out = run("procedure main(void) {
-    constant TOP__COUNT_I := 95;
-    constant NEXT__COUNT_I := 255;
-    variable frame__byte[8] := { all := to_byte(NEXT__COUNT_I) };
+    constant TOP__COUNT_I := 95__count_i;
+    constant NEXT__COUNT_I := 255__count_i;
+    variable frame__byte[8__count_i] := { all := to_byte(NEXT__COUNT_I) };
     variable wheel__wheel_speed;
-    variable speed__kilometres_per_hour_i range 0 .. 256;
+    variable speed__kilometres_per_hour_i range 0 .. 256__kilometres_per_hour_i;
     frame__byte[first] := to_byte(TOP__COUNT_I);
-    frame__byte[first + 1] := to_byte(NEXT__COUNT_I);
+    frame__byte[first + 1__count_i] := to_byte(NEXT__COUNT_I);
     wheel__wheel_speed := decoded(frame__byte, body_can);
     speed__kilometres_per_hour_i := wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
     write_output(\"{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i} {speed__kilometres_per_hour_i} \");
@@ -267,13 +267,13 @@ fn signed_signals_round_trip_in_twos_complement() {
     // counter 9, the angle, the rate, and the checksum 0xA5 are the bytes
     // 1001_1111 1110_1101 0100_1111 1111_1111 1010_0101 0.
     let out = run("procedure main(void) {
-    constant ANGLE__COUNT_I := -300;
-    constant COUNTER__COUNT_I := 9;
-    constant CHECKSUM__COUNT_I := 165;
+    constant ANGLE__COUNT_I := -300__count_i;
+    constant COUNTER__COUNT_I := 9__count_i;
+    constant CHECKSUM__COUNT_I := 165__count_i;
     constant STEERING__STEERING := steering {
         counter__count_i := COUNTER__COUNT_I,
         angle__count_i := ANGLE__COUNT_I,
-        rate__count_i := -1,
+        rate__count_i := -1__count_i,
         checksum__byte := to_byte(CHECKSUM__COUNT_I),
     };
     constant FRAME__BYTE := encoded(STEERING__STEERING, body_can);
@@ -293,7 +293,7 @@ fn signed_signals_round_trip_in_twos_complement() {
 fn every_value_round_trips_through_both_orders() {
     // Every speed, through Intel and Motorola, and every angle's sign and
     // size through two's complement: none comes back changed.
-    let out = run("function wheel_round_trips__flag(speed__sixteenth_kilometres_per_hour_i range 0 .. 4095) {
+    let out = run("function wheel_round_trips__flag(speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i) {
     constant WHEEL__WHEEL_SPEED := wheel_speed {
         braking__flag := false,
         direction__wheel_direction_n := FORWARD__WHEEL_DIRECTION,
@@ -303,13 +303,13 @@ fn every_value_round_trips_through_both_orders() {
     constant MOTOROLA__WHEEL_SPEED := decoded(encoded(WHEEL__WHEEL_SPEED, body_can), body_can);
     return (INTEL__WHEEL_SPEED.speed__sixteenth_kilometres_per_hour_i == speed__sixteenth_kilometres_per_hour_i)
             and (MOTOROLA__WHEEL_SPEED.speed__sixteenth_kilometres_per_hour_i == speed__sixteenth_kilometres_per_hour_i)
-            and (direction_code__count_i(INTEL__WHEEL_SPEED.direction__wheel_direction_n) == 1)
-            and (direction_code__count_i(MOTOROLA__WHEEL_SPEED.direction__wheel_direction_n) == 1)
+            and (direction_code__count_i(INTEL__WHEEL_SPEED.direction__wheel_direction_n) == 1__count_i)
+            and (direction_code__count_i(MOTOROLA__WHEEL_SPEED.direction__wheel_direction_n) == 1__count_i)
             and (not INTEL__WHEEL_SPEED.braking__flag)
             and (not MOTOROLA__WHEEL_SPEED.braking__flag);
 }
 
-function angle_round_trips__flag(angle__count_i range -32_768 .. 32_767) {
+function angle_round_trips__flag(angle__count_i range -32_768__count_i .. 32_767__count_i) {
     constant STEERING__STEERING := steering {
         counter__count_i := 0,
         angle__count_i := angle__count_i,
@@ -321,22 +321,22 @@ function angle_round_trips__flag(angle__count_i range -32_768 .. 32_767) {
 }
 
 procedure main(void) {
-    constant SPEEDS__COUNT_I := 4096;
-    constant ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I := 1;
-    constant ANGLE_STEP__COUNT_I := 7;
-    constant LOWEST__COUNT_I := -32_768;
-    constant ANGLES__COUNT_I := 9363;
-    variable failures__count_i range 0 .. 20_000 := 0;
+    constant SPEEDS__COUNT_I := 4096__count_i;
+    constant ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I := 1__sixteenth_kilometres_per_hour_i;
+    constant ANGLE_STEP__COUNT_I := 7__count_i;
+    constant LOWEST__COUNT_I := -32_768__count_i;
+    constant ANGLES__COUNT_I := 9363__count_i;
+    variable failures__count_i range 0 .. 20_000__count_i := 0;
     start loop_speed if loop_speed.restarts() < SPEEDS__COUNT_I {
         start context_check if not wheel_round_trips__flag(loop_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
-            failures__count_i := failures__count_i + 1;
+            failures__count_i := failures__count_i + 1__count_i;
             leave context_check;
         } end context_check
         restart loop_speed;
     } end loop_speed
     start loop_angle if loop_angle.restarts() < ANGLES__COUNT_I {
         start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
-            failures__count_i := failures__count_i + 1;
+            failures__count_i := failures__count_i + 1__count_i;
             leave context_check;
         } end context_check
         restart loop_angle;
@@ -356,28 +356,28 @@ fn a_register_has_a_bias_a_null_code_and_reserved_bits() {
     // reserved bit set decodes the same fields, and is written back with
     // them 0; mode 3 decodes to `null`, and `null` is written 3.
     let out = run("procedure main(void) {
-    constant DIVIDER__COUNT_I := 256;
-    constant ALL_SET__COUNT_I := 255;
-    constant LOW_BYTE__COUNT_I := 251;
-    constant MODE_NONE__COUNT_I := 7;
-    constant TOP_BYTE__COUNT_I := 127;
+    constant DIVIDER__COUNT_I := 256__count_i;
+    constant ALL_SET__COUNT_I := 255__count_i;
+    constant LOW_BYTE__COUNT_I := 251__count_i;
+    constant MODE_NONE__COUNT_I := 7__count_i;
+    constant TOP_BYTE__COUNT_I := 127__count_i;
     constant TIMER__TIMER_CONTROL := timer_control {
         enabled__flag := true,
         mode__timer_mode_n := PERIODIC__TIMER_MODE,
         divider__count_i := DIVIDER__COUNT_I,
         pending__flag := true,
     };
-    variable register__byte[4] := { all := to_byte(ALL_SET__COUNT_I) };
+    variable register__byte[4__count_i] := { all := to_byte(ALL_SET__COUNT_I) };
     variable read__timer_control;
     show(encoded(TIMER__TIMER_CONTROL, timer_register));
     register__byte[first] := to_byte(LOW_BYTE__COUNT_I);
-    register__byte[first + 1] := to_byte(0);
+    register__byte[first + 1__count_i] := to_byte(0);
     register__byte[last] := to_byte(TOP_BYTE__COUNT_I);
     read__timer_control := decoded(register__byte, timer_register);
     write_output(\"{read__timer_control.divider__count_i}\\n\");
     show(encoded(read__timer_control, timer_register));
     register__byte[first] := to_byte(MODE_NONE__COUNT_I);
-    register__byte[first + 1] := to_byte(ALL_SET__COUNT_I);
+    register__byte[first + 1__count_i] := to_byte(ALL_SET__COUNT_I);
     read__timer_control := decoded(register__byte, timer_register);
     start context_mode if read__timer_control.mode__timer_mode_n is null {
         write_output(\"no mode\\n\");
@@ -404,7 +404,7 @@ fn the_mixed_orders_run_each_field_against_its_bytes() {
     // level's bit 9 is byte 0's bit 3 and its bit 0 byte 1's bit 4; the
     // tag's bit 7 is byte 1's bit 5 and its bit 0 byte 2's bit 4.
     let out = run("procedure main(void) {
-    constant LEVEL__COUNT_I := 513;
+    constant LEVEL__COUNT_I := 513__count_i;
     constant MIXED__MIXED := mixed {
         level__count_i := LEVEL__COUNT_I,
         tag__bits8 := 0x81,
@@ -497,10 +497,10 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     // random programs found it, seed 455).
     let out = run("procedure main(void) {
     constant TAG__BITS8 := 0x80;
-    variable grid__count_i[row: 2, col: 3] range 0 .. 1023 := { all := 0 };
-    grid__count_i[row: last, col: first + 1] := 1;
+    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 1023__count_i := { all := 0 };
+    grid__count_i[row: last, col: first + 1__count_i] := 1__count_i;
     write_output(encoded(mixed {
-        level__count_i := grid__count_i[row: last, col: first + 1],
+        level__count_i := grid__count_i[row: last, col: first + 1__count_i],
         tag__bits8 := TAG__BITS8,
     }, msb_stream)[last]);
     write_output(\"\\n\");
@@ -518,7 +518,7 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
 fn a_frame_of_another_length_stops_at_the_call() {
     let src = format!(
         "{SHOW}\nprocedure main(void) {{
-    variable frame__byte[7] := {{ all := 0x00 }};
+    variable frame__byte[7__count_i] := {{ all := 0x00 }};
     variable wheel__wheel_speed;
     wheel__wheel_speed := decoded(frame__byte, chassis_can);
     write_output(\"{{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i}}\\n\");
@@ -575,12 +575,12 @@ fn a_layout_is_checked_whole() {
             "`speed__sixteenth_kilometres_per_hour_i` reaches past the frame: positions 60 to 71, and a frame of 8 bytes has positions 0 to 63",
         ),
         (
-            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 5000;"),
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 5000__sixteenth_kilometres_per_hour_i;"),
             "L0892",
             "`speed__sixteenth_kilometres_per_hour_i` holds 0 to 5000, which doesn't fit its 12 bits: they hold 0 to 4095",
         ),
         (
-            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 4000;"),
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 4000__sixteenth_kilometres_per_hour_i;"),
             "L0892",
             "raw values of `speed__sixteenth_kilometres_per_hour_i` would decode outside its range: its 12 bits hold 0 to 4095, and it holds 0 to 4000",
         ),
@@ -683,8 +683,8 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all := 0x00 };
-    variable level__count_i range 0 .. 1023;
+    variable frame__byte[3__count_i] := { all := 0x00 };
+    variable level__count_i range 0 .. 1023__count_i;
     level__count_i := decoded(frame__byte, lsb_stream);
     write_output(\"{level__count_i}\");
     return;
@@ -694,7 +694,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all := 0x00 };
+    variable frame__byte[3__count_i] := { all := 0x00 };
     write_output(decoded(frame__byte, lsb_stream).level__count_i);
     return;
 }
@@ -716,7 +716,7 @@ procedure main(void) {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all := 0x00 };
+    variable frame__byte[3__count_i] := { all := 0x00 };
     variable mixed__mixed;
     mixed__mixed := decoded(frame__byte);
     return;
@@ -742,7 +742,7 @@ fn a_number_field_has_no_null_code_and_the_help_shows_the_pattern() {
     let recipe = "unit kilopascals;
 
 record oil_frame {
-    oil__kilopascals_i_n range 0 .. 4094;
+    oil__kilopascals_i_n range 0 .. 4094__kilopascals_i;
 }
 
 encoding oil_frame engine_can {
@@ -763,7 +763,7 @@ encoding oil_frame engine_can {
     assert_eq!(
         d[0].help.as_deref(),
         Some(
-            "declare `oil__kilopascals_i range 0 .. 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994) and `return null if frame__oil_frame.oil__kilopascals_i == OIL_NOT_AVAILABLE__KILOPASCALS_I;`"
+            "declare `oil__kilopascals_i range 0 .. 4095__kilopascals_i` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994) and `return null if frame__oil_frame.oil__kilopascals_i == OIL_NOT_AVAILABLE__KILOPASCALS_I;`"
         )
     );
 }

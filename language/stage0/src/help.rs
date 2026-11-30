@@ -234,9 +234,9 @@ COMMANDS
       idle_speed,`), so a project may hold several programs with tasks;
       `lane run`, `lane timing`, and `lane check` take the program whose
       file they are given. The bakery declares each `task` (`step`, `initial`,
-      `every__milliseconds` or `on` a channel with a
-      `separation__milliseconds`, `deadline__...`, `budget__...`; a time
-      names its unit in its key), each `interrupt` (with a `vector`),
+      `every` or `on` a channel with a `separation`, `deadline`, and
+      `budget`; a time is a named number, `every: 10__milliseconds_i,`),
+      each `interrupt` (with a `vector`),
       and how they connect: `shared` values (one writer, the latest
       value) and `channel`s (a queue, one receiver). A step's
       connections are its parameters, named as the bakery names them:
@@ -385,10 +385,10 @@ COMMANDS
 RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_i_n` if it may be missing)
   says which values it can hold, after its name and any sizes:
-      variable floor__count_i range -10_000 .. 10_000 := 0;
-      variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };
-      function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000 {
-      procedure visit(x__count_i range 0 .. 511) {
+      variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;
+      variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };
+      function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000__count_i {
+      procedure visit(x__count_i range 0 .. 511__count_i) {
   Parameters, results, record fields, and module-level variables declare
   their range: they are where values cross from one part of a program to
   another. A local variable may write `range ?` instead, and the compiler
@@ -428,8 +428,8 @@ RANGES OF WHOLE NUMBERS
 
   A fixed-point value (`_q`) is a whole number of steps of its delta,
   which every `_q` declaration states (L0303), decimal or binary:
-      variable speed__metres_per_second_q range 0.0 .. 60.0 delta 0.001 := 0;
-      constant GAIN__COUNT_Q delta 1/256 := 1.5;
+      variable speed__metres_per_second_q range 0.0 .. 60.0__metres_per_second_q delta 0.001 := 0;
+      constant GAIN__COUNT_Q delta 1/256 := 1.5__count_q;
   It is exact: `+`, `-`, and comparisons (`==` too) need one delta on
   both sides (L0306), and a value converts to another delta, or unit,
   only where it is stored, naming its rounding if it can round (L0715).
@@ -446,15 +446,21 @@ RANGES OF WHOLE NUMBERS
       v__volts_q := to_fixed(model__volts_f).round_nearest_even(); A hole shows the exact decimal: `12.50`.
 
 NUMBERS HAVE NAMES
-  A number is written only where it gets a name or a size: a constant's
-  initializer, a range, the size of an array, text, or collection, and
-  recipes. In every other expression only `0` and `1` appear (and so
-  `-1`); any other number is a constant named for what it means (L0851):
-      constant LETTERS__COUNT_I := 26;
-      start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
-  That holds in contracts, indices (`x[first + HEADER__COUNT_I]`), view
-  lengths, loop bounds, and masks (`LOW_BYTE__BITS32 := 0xFF`).
-  Characters and text are not numbers, and are written anywhere.
+  Every number but `0` carries its name, the unit and letter of a
+  value's name after `__`, so it can't silently change meaning when a
+  name changes unit (L0311):
+      constant LETTERS__COUNT_I := 26__count_i;
+      variable d__metres_i range 0 .. 120__metres_i := 0;
+      d__metres_i := d__metres_i + 5__metres_i;
+      x__count_i[first + 2__count_i] := 1__count_i;
+  The letter says the form: `5__metres_i` whole, `2.5__volts_q` fixed
+  point, `0.5__count_f` a float (no `f`), `0xFFF__kilopascals_i` a raw
+  code (L0312). A named number stands anywhere, an expression too; a
+  constant is for a number that means something, `LETTERS__COUNT_I`.
+  Written bare: `0`, a `delta`, a recipe's units and encodings, and bit
+  patterns, which have no unit and are named by a constant
+  (`LOW_BYTE__BITS32 := 0xFF`, L0851). Characters and text are not
+  numbers, and are written anywhere.
 
   A constant takes its size from its value when that is known while
   compiling, so it needs no size of its own (L0852 says when it isn't):
@@ -480,12 +486,12 @@ TWO RULES THAT SHAPE EVERY BLOCK
   lists its `constant` and `variable` declarations before any other
   statement, so its names are all at the top (L0627). An initializer can
   call functions, so a declaration carries its computation:
-      variable input__text[20_000] := read_file("input_day01.txt");
+      variable input__text[20_000__count_i] := read_file("input_day01.txt");
   If a value needs earlier statements, declare it at the top with no
   value and assign it after them:
       variable high__count_i_n range ?;
-      return null if DASH__COUNT_I_N is null;
-      high__count_i_n := line__text[first + DASH__COUNT_I_N + 1 .. last].parse_integer();
+      return null if DASH__INDEX_I_N is null;
+      high__count_i_n := line__text[DASH__INDEX_I_N + 1__count_i .. last].parse_integer();
   Lane proves, along every path, that it is assigned before anything
   reads it (L0628): every arm assigns it, or the ones that don't leave
   or return. A constant always has its value. A whole array is refilled
@@ -513,7 +519,8 @@ TWO RULES THAT SHAPE EVERY BLOCK
   `{{` and `}}` write braces. There is no `print` (L0862).
 
   No hidden changes. A line changes only what it assigns: a change is
-  always written `x := ...;`, `count__count_i := count__count_i + 1;`.
+  always written `x := ...;`:
+  `count__count_i := count__count_i + 1__count_i;`.
   There is no `++`, `--`, `+=`, or `-=` (L0111, L0110 give the
   assignment to write). Methods never change their receiver, so
   collections are updated by assignment too (L0809):
@@ -533,17 +540,18 @@ TWO RULES THAT SHAPE EVERY BLOCK
 TEXT
   Text has a capacity, in brackets, and the characters in use, every
   one of them data, trailing spaces too:
-      variable line__text[80] := "";              // empty, room for 80
+      variable line__text[80__count_i] := "";     // empty, room for 80
       line__text := "{line__text}{word__text} ";  // text grows by holes
   `.capacity()` is 80 and `.used()` the characters it holds now; `last`
   is the last character in use, and positions exist only up to it.
   `"ab" == "ab "` is false. Text too long for where it is stored is an
   error when compiling (L0620) or when it runs (L1011), never cut.
-  `row__character[5]` is a plain array of characters, all of them data:
-  a literal fills it only at its length (`"12345"`, L0244), and a hole
-  makes text of it (`"{row__character}"`, L0247). A grid of characters
-  is `keypad__character[row: 3, column: 3]`; an array of texts names a
-  text type from a recipe (`type line is text[80];`, `lines__line[100]`).
+  `row__character[5__count_i]` is a plain array of characters, all of
+  them data: a literal fills it only at its length (`"12345"`, L0244),
+  and a hole makes text of it (`"{row__character}"`, L0247). A grid of
+  characters is `keypad__character[row: 3__count_i, column: 3__count_i]`;
+  an array of texts names a text type from a recipe (`type line is
+  text[80__count_i];`, `lines__line[100__count_i]`).
   `.length` and `.size()` are now `.capacity()` and `.used()` (L0240,
   L0241).
 
@@ -551,7 +559,7 @@ VALUES THAT MAY BE MISSING
   A value that may be absent is "nullable", and its name says so with a
   final `_n`, always last, after the letter for a number
   (`comma__count_i_n`, `best__point_n`). On an array it marks the
-  elements: `signals__count_i_n[729]`. `find`, `parse_integer`, and
+  elements: `signals__count_i_n[729__count_i]`. `find`, `parse_integer`, and
   a map lookup give one. There is no default for a missing value: Lane
   makes you decide what absence means, where it happens (L0825).
   When absence means something, act on both cases:
@@ -601,7 +609,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
   parsing function gives "these ranges, or malformed" (a collection is
   never null, so `_set_n` is no name):
       outcome parsed_ranges {
-          RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
+          RANGES__PARSED_RANGES gives ranges__ip_range_set[1000__count_i],
           MALFORMED__PARSED_RANGES,
       }
   `RANGES__PARSED_RANGES(found__ip_range_set)` copies the set in, and
@@ -613,12 +621,12 @@ POSITIONS: ANCHORED INDICES
   Every index, and every view's start, is written from an anchor, so
   there is no 0-or-1 question:
       x[first]            the first position
-      x[first + i]        i positions after it (`first + y + 1` chains)
-      x[last]             the last position; `x[last - 1]` before it
+      x[first + i]        i positions after it (`first + y + 1__count_i`)
+      x[last]             the last position; `x[last - 1__count_i]` too
       line__text[line__text.used()]      just after the used text
       x[first + loop_walk.restarts()]    the pass number of a loop
-      x[at__index_i + 1]  after a position held in an `index` value
-      line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]
+      x[at__index_i + 1__count_i]   after a position in an `index` value
+      line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]
                                          a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
   has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
@@ -636,40 +644,42 @@ POSITIONS: ANCHORED INDICES
 NAMED DIMENSIONS
   An array of two or more dimensions names each one, so rows and
   columns can't be swapped (R56):
-      variable grid__flag[x: 140, y: 140] := { all := false };
-      grid__flag[x: first + 3, y: first + 5] := true;
+      variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };
+      grid__flag[x: first + 3__count_i, y: first + 5__count_i] := true;
       grid__flag.x.capacity()                  the length of dimension x
-      function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600 {
+      function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600__count_i {
   Every index names every dimension, in the order they are declared
   (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
   order); an argument names the same dimensions as its parameter
-  (L0637). An array of one dimension names none: `line__text[80]`. An array's size (`x[10]`) and a view's length (`for N`) are
-  counts, not positions, and a map's key (`m["ab"]`) is a key. On text
-  `last` is the last slot (as `.capacity()` is the capacity). Positions
-  that `find` and `index_of` give count from `first`:
-  `line__text[first + COMMA__COUNT_I + 1 .. last]`. An index past either
-  end is an error, never a wrap-around.
+  (L0637). An array of one dimension names none:
+  `line__text[80__count_i]`. An array's size (`x[10__count_i]`) and a
+  view's length are counts, not positions, and a map's key (`m["ab"]`)
+  is a key. On text `last` is the last slot (as `.capacity()` is the
+  capacity). Positions that `find` and `index_of` give are `index`
+  values, their own anchor: `line__text[COMMA__INDEX_I + 1__count_i ..
+  last]`. An index past either end is an error, never a wrap-around.
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each
   dimension is named: a position drops it, a range `start .. end` keeps
   it (both ends included, `.. last` to the end), and `all` keeps it
   whole:
-      line__text[first + 6 .. first + 12]     7 characters from the 7th
+      line__text[first + 6__count_i .. first + 12__count_i]   7 characters from the 7th
       grid[y: first + i, x: all]              a row
-      grid[y: first + 2 .. first + 4, x: all]
+      grid[y: first + 2__count_i .. first + 4__count_i, x: all]
                                               3 whole rows
-      grid[y: first + 2 .. first + 4, x: first + 4 .. first + 8]
+      grid[y: first + 2__count_i .. first + 4__count_i, x: first + 4__count_i .. first + 8__count_i]
                                               a block of 3 rows of 5
       grid[y: all, x: first + j]              a column
-  A view of `n` from `first + i` ends at `first + i + (n - 1)`; an empty
-  view ends one before it starts.
+  A view of `n` from `first + i` ends at `first + i + (n -
+  1__count_i)`; an empty view ends one before it starts.
   A view is passed to a parameter with the same dimensions (`b[y:, x:]`
   for a block), looped over with `for` (row by row: each item is a row
   of the view), compared with `==`, copied into an array of its shape
-  (`variable b__count_i[y: 3, x: 5] := grid[y: ..., x: ...];`), and
-  assigned to, which writes the array: `grid[y: first + 2 .. first + 4,
-  x: first + 4 .. first + 8] := { all := 0 };`. A constant in a block
+  (`variable b__count_i[y: 3__count_i, x: 5__count_i] := grid[y: ...,
+  x: ...];`), and assigned to, which writes the array: `grid[y: first +
+  2__count_i .. first + 4__count_i, x: first + 4__count_i .. first +
+  8__count_i] := { all := 0 };`. A constant in a block
   may hold one, so a view used twice is written once (LN-1103):
       constant LINE__TEXT := input__text[first + at__count_i .. last];
   It has the view's shape and lengths, its start and length worked out

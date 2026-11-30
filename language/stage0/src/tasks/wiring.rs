@@ -168,14 +168,23 @@ impl<'a> Wiring<'a> {
         what: &str,
     ) {
         let whole = names::letter(unit) == Some('i');
+        // A starting number other than 0 carries its name (LN-1144), and
+        // its name is the value's.
+        let mine = unit.strip_suffix("_shared").unwrap_or(unit);
         let problem = match &at.value {
-            Initial::Number(n) if whole => match range {
+            Initial::Number(n, None) if *n != 0 && whole => Some(format!(
+                "{what} starts at `{n}`, a number without its name: write `{n}__{mine}` (LN-1144)"
+            )),
+            Initial::Number(n, Some(u)) if whole && u.as_str() != mine => Some(format!(
+                "{what} is `__{unit}`, and `{n}__{u}` is a number of another unit"
+            )),
+            Initial::Number(n, _) if whole => match range {
                 Some((lo, hi)) if i128::from(*n) < lo || i128::from(*n) > hi => Some(format!(
                     "{what} starts at {n}, outside its range {lo} to {hi}"
                 )),
                 _ => None,
             },
-            Initial::Number(_) => Some(format!(
+            Initial::Number(..) => Some(format!(
                 "{what} carries `__{unit}`, and a bare number starts only a whole number (`_i`)"
             )),
             Initial::Flag(_) if unit == "flag" => None,

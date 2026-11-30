@@ -1586,7 +1586,7 @@ fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
     let unit = plain.split_once("__").map_or("count_i", |(_, u)| u);
     let reserved = format!("{description}_NOT_AVAILABLE__{}", unit.to_ascii_uppercase());
     format!(
-        "declare `{plain} range 0 .. {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` (LN-994) and `return null if frame__{record}.{plain} == {reserved};`",
+        "declare `{plain} range 0 .. {}__{unit}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` (LN-994) and `return null if frame__{record}.{plain} == {reserved};`",
         literal(pow2(width) - 1)
     )
 }

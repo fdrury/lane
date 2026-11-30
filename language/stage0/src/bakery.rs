@@ -80,12 +80,13 @@ impl Bakery {
 
 /// A time written in the bakery: a whole number of a unit the recipes
 /// declare, the unit named in the key, as `memory__mebibytes` names its
-/// (`every__milliseconds: 5,`). It is converted exactly to the clock's
+/// (`every: 5__milliseconds_i,`). It is converted exactly to the clock's
 /// unit when the program is checked (`tasks.rs`, L0863).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Duration {
     pub count: u64,
-    /// The unit, as the key names it (`milliseconds`).
+    /// The unit, as the named number names it (`milliseconds` in
+    /// `10__milliseconds_i`, LN-1260); a core's speed's, as its key does.
     pub unit: String,
     /// The key and its value.
     pub span: Span,
@@ -94,7 +95,7 @@ pub struct Duration {
 /// What releases a task's job (LN-507).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Release {
-    /// A periodic task: `every__<unit>`, first released at `offset__<unit>`.
+    /// A periodic task: `every`, first released at `offset`.
     Every {
         period: Duration,
         offset: Option<Duration>,
@@ -121,7 +122,8 @@ pub enum Release {
 /// the name of a constant from the program's packages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Initial {
-    Number(u64),
+    /// A whole number, named (`5__rpm_i`, LN-1144) or `0`.
+    Number(u64, Option<String>),
     Flag(bool),
     Name(String),
 }
@@ -409,6 +411,9 @@ impl Default for Lints {
 pub(crate) enum Value {
     Text(String),
     Number(u64),
+    /// A named whole number (LN-1144, LN-1260): `10__milliseconds_i`, its
+    /// count and its unit and letter.
+    Quantity(u64, String),
     Flag(bool),
     Name(String),
 }
@@ -418,6 +423,7 @@ impl Value {
         match self {
             Value::Text(_) => "text",
             Value::Number(_) => "a whole number",
+            Value::Quantity(..) => "a named whole number",
             Value::Flag(_) => "a flag",
             Value::Name(_) => "a name",
         }
@@ -658,6 +664,9 @@ impl Reader<'_> {
             // An event task's channel, `on: faults__fault_event_channel,`
             // (section 3.3 of the concurrency proposal).
             Tok::Keyword(Kw::On) => "on".to_string(),
+            // A periodic task's first release, `offset: 5__milliseconds_i,`
+            // (LN-1260), a recipe's word for a reading's zero elsewhere.
+            Tok::Keyword(Kw::Offset) => "offset".to_string(),
             Tok::Error => {
                 self.skip_pair();
                 return None;
@@ -702,7 +711,10 @@ impl Reader<'_> {
         let value = match &v.tok {
             Tok::Str(s) => Value::Text(s.clone()),
             Tok::Int(s) => match s.replace('_', "").parse::<u64>() {
-                Ok(n) => Value::Number(n),
+                Ok(n) => match &s.unit {
+                    Some(u) => Value::Quantity(n, u.clone()),
+                    None => Value::Number(n),
+                },
                 Err(_) => {
                     self.error(
                         v.span,
@@ -747,7 +759,9 @@ impl Reader<'_> {
                     Tok::Holes(_) => {
                         "a bakery text has no holes: write a brace twice, `{{` or `}}`".to_string()
                     }
-                    Tok::Decimal(_) => "bakery numbers are whole numbers".to_string(),
+                    Tok::Decimal(_) | Tok::Float(_) => {
+                        "bakery numbers are whole numbers".to_string()
+                    }
                     Tok::Minus => "bakery numbers are never negative".to_string(),
                     _ => format!(
                         "a value is text, a whole number, `true` or `false`, or a name, not {}",
@@ -803,8 +817,8 @@ enum Want {
     Flag,
     /// A whole number in this range.
     Number(u64, u64),
-    /// A time, at least this many of the unit the key names after `__`
-    /// (`every__milliseconds: 5,`).
+    /// A time, at least this many of the unit it names (`every:
+    /// 5__milliseconds_i,`, LN-1260).
     Duration(u64),
     /// A starting value: a whole number, a flag, or a constant's name.
     Initial,
@@ -1026,21 +1040,39 @@ const KINDS: &[Kind] = &[
     },
 ];
 
-/// Whether `written` is `key`: the same word, or for a time the word, `__`,
-/// and a unit (`every__milliseconds` is `every`).
+/// Whether `written` is `key`: the same word, or for a core's speed the
+/// word, `__`, and a unit (`cycles_per__microseconds` is `cycles_per`).
 fn is_key(k: &Key, written: &str) -> bool {
     if matches!(k.want, Want::Cost(_)) {
         return written
             .strip_prefix("cost_")
             .is_some_and(crate::timing::is_opcode);
     }
-    if !matches!(k.want, Want::Duration(_)) {
+    if !matches!(k.want, Want::Duration(_)) || k.name != RATE {
         return written == k.name;
     }
     written
         .strip_prefix(k.name)
         .and_then(|r| r.strip_prefix("__"))
         .is_some_and(|u| !u.is_empty())
+}
+
+/// The one key that names its unit after `__`: a core's speed,
+/// `cycles_per__microseconds: 100,`, cycles in one unit of time, which is
+/// not a time of that unit. Every other time is a named number,
+/// `every: 10__milliseconds_i,` (LN-1260).
+const RATE: &str = "cycles_per";
+
+/// `every__milliseconds` written as a time's key, the form before LN-1260:
+/// the key it should be, and the unit.
+fn unit_in_key<'a>(kind: &Kind, written: &'a str) -> Option<(&'static str, &'a str)> {
+    kind.keys.iter().find_map(|k| {
+        if !matches!(k.want, Want::Duration(_)) || k.name == RATE {
+            return None;
+        }
+        let unit = written.strip_prefix(k.name)?.strip_prefix("__")?;
+        (!unit.is_empty()).then_some((k.name, unit))
+    })
 }
 
 /// Kinds that are not blocks, and why.
@@ -1172,14 +1204,28 @@ impl Values {
             .is_some_and(|v| matches!(v.value, Value::Flag(true)))
     }
 
-    /// A time: `key__<unit>: count,`.
+    /// A time: `key: count__<unit>_i,` (LN-1260); a core's speed,
+    /// `cycles_per__<unit>: count,`.
     fn duration(&self, key: &str) -> Option<Duration> {
         self.pairs.iter().find_map(|p| {
-            let unit = p.key.value.strip_prefix(key)?.strip_prefix("__")?;
-            match p.value.value {
-                Value::Number(count) if !unit.is_empty() => Some(Duration {
-                    count,
-                    unit: unit.to_string(),
+            if key == RATE {
+                let unit = p.key.value.strip_prefix(key)?.strip_prefix("__")?;
+                return match p.value.value {
+                    Value::Number(count) if !unit.is_empty() => Some(Duration {
+                        count,
+                        unit: unit.to_string(),
+                        span: p.key.span.to(p.value.span),
+                    }),
+                    _ => None,
+                };
+            }
+            if p.key.value != key {
+                return None;
+            }
+            match &p.value.value {
+                Value::Quantity(count, unit) => Some(Duration {
+                    count: *count,
+                    unit: crate::names::number_unit(unit).unwrap_or(unit).to_string(),
                     span: p.key.span.to(p.value.span),
                 }),
                 _ => None,
@@ -1190,7 +1236,8 @@ impl Values {
     fn initial(&self, key: &str) -> Option<Written<Initial>> {
         self.get(key).and_then(|v| {
             let value = match &v.value {
-                Value::Number(n) => Initial::Number(*n),
+                Value::Number(n) => Initial::Number(*n, None),
+                Value::Quantity(n, u) => Initial::Number(*n, Some(u.clone())),
                 Value::Flag(f) => Initial::Flag(*f),
                 Value::Name(n) => Initial::Name(n.clone()),
                 Value::Text(_) => return None,
@@ -1329,6 +1376,25 @@ impl Checker {
     fn keys(&mut self, kind: &Kind, b: &Block) -> Values {
         let mut kept: Vec<Pair> = Vec::new();
         for p in &b.pairs {
+            // LN-1260: a time is a named number, not a key that names its
+            // unit.
+            if let Some((name, unit)) = unit_in_key(kind, &p.key.value) {
+                let count = match &p.value.value {
+                    Value::Number(n) => n.to_string(),
+                    _ => "10".to_string(),
+                };
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0314",
+                        p.key.span,
+                        format!("`{}` names a time's unit in its key", p.key.value),
+                    )
+                    .with_help(format!(
+                        "a time is a named number now (LN-1260): write `{name}: {count}__{unit}_i,`"
+                    )),
+                );
+                continue;
+            }
             let Some(k) = kind.keys.iter().find(|k| is_key(k, &p.key.value)) else {
                 let renamed = kind.name == "program" && p.key.value == "start";
                 let timed = kind
@@ -1341,7 +1407,7 @@ impl Checker {
                         "the key is `main:` now (K10): `main: head__head_status,`".to_string()
                     }
                     _ if timed.is_some() => format!(
-                        "a time names its unit after `__`, a unit the recipes declare: `{}__milliseconds: 5,`",
+                        "a time is a named number of a unit the recipes declare: `{}: 5__milliseconds_i,`",
                         p.key.value
                     ),
                     _ if kind.name == "target" && p.key.value.starts_with("cost_") => {
@@ -1358,7 +1424,7 @@ impl Checker {
                     // (LN-1360), not built.
                     _ if matches!(kind.name, "shared" | "channel") && matches!(p.key.value.as_str(), "from" | "to") => "a connection between two programs of the project is not built yet (LN-1360): each program's connection belongs to it alone, and one the world outside writes is marked `outside: true,`".to_string(),
                     _ if p.key.value.starts_with("period") => {
-                        "a periodic task's period is `every__<unit>`: `every__milliseconds: 5,`".to_string()
+                        "a periodic task's period is `every`: `every: 5__milliseconds_i,`".to_string()
                     }
                     Some(n) => format!("did you mean `{n}`?"),
                     None => {
@@ -1391,7 +1457,47 @@ impl Checker {
                 (Want::Text, Value::Text(_)) => true,
                 (Want::Name, Value::Name(_)) => true,
                 (Want::Flag, Value::Flag(_)) => true,
-                (Want::Initial, Value::Number(_) | Value::Flag(_) | Value::Name(_)) => true,
+                (
+                    Want::Initial,
+                    Value::Number(_) | Value::Quantity(..) | Value::Flag(_) | Value::Name(_),
+                ) => true,
+                // LN-1260: a time is a whole number of its unit, named.
+                (Want::Duration(_), Value::Number(n)) if k.name != RATE => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0314",
+                            p.value.span,
+                            format!("`{}` is a time, and `{n}` doesn't say its unit", p.key.value),
+                        )
+                        .with_help(format!(
+                            "a time is a named number of a unit the recipes declare (LN-1260): `{}: {n}__milliseconds_i,`",
+                            p.key.value
+                        )),
+                    );
+                    continue;
+                }
+                (Want::Duration(lo), Value::Quantity(n, unit)) if k.name != RATE => {
+                    if crate::names::letter(unit) != Some('i') {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0314",
+                                p.value.span,
+                                format!("`{}` is a time, a whole number: `__{unit}` isn't one", p.key.value),
+                            )
+                            .with_help("a time is a whole number of its unit: `every: 10__milliseconds_i,` (LN-1260)"),
+                        );
+                        continue;
+                    }
+                    if *n < lo {
+                        self.value(
+                            p.value.span,
+                            format!("`{}` is {n}, and a time here is at least {lo}", p.key.value),
+                            "a period, separation, deadline, or budget is never 0",
+                        );
+                        continue;
+                    }
+                    true
+                }
                 (Want::Duration(lo), Value::Number(n)) => {
                     if *n < lo {
                         self.value(
@@ -1688,18 +1794,18 @@ impl Checker {
                             "task `{}` is released both `every` period and `on` a channel",
                             name.value
                         ),
-                        "a task is periodic (`every__milliseconds: 5,`) or released by each item of a channel (`on: faults__fault_event_channel,`), not both",
+                        "a task is periodic (`every: 5__milliseconds_i,`) or released by each item of a channel (`on: faults__fault_event_channel,`), not both",
                     );
                     None
                 }
-                // A release written wrong (`every: 5`, `every__ticks: 0`) is
+                // A release written wrong (`every: 5`, `every: 0__ticks_i`) is
                 // reported once, where it is written.
                 (None, None) if at("every").is_some() || at("on").is_some() => None,
                 (None, None) => {
                     self.value(
                         name.span,
                         format!("task `{}` has no release", name.value),
-                        "write `every__milliseconds: 5,` for a periodic task, or `on: faults__fault_event_channel,` with `separation__milliseconds: 2,` for one released by each item of a channel (LN-507)",
+                        "write `every: 5__milliseconds_i,` for a periodic task, or `on: faults__fault_event_channel,` with `separation: 2__milliseconds_i,` for one released by each item of a channel (LN-507)",
                     );
                     None
                 }
@@ -1728,7 +1834,7 @@ impl Checker {
                                 "task `{}` is released `on` a channel, and needs a `separation`",
                                 name.value
                             ),
-                            "write `separation__milliseconds: 2,`: the shortest time between two releases, which keeps an event task's load bounded (section 3.6 of the proposal)",
+                            "write `separation: 2__milliseconds_i,`: the shortest time between two releases, which keeps an event task's load bounded (section 3.6 of the proposal)",
                         );
                         None
                     }
@@ -2181,11 +2287,11 @@ fn example(kind: &str, key: &str) -> String {
         (_, "step") => "step: controlled__brake_state,",
         (_, "initial") => "initial: BRAKE_START__BRAKE_STATE,",
         (_, "vector") => "vector: adc1,",
-        (_, "separation") => "separation__milliseconds: 2,",
-        (_, "deadline") => "deadline__milliseconds: 5,",
-        (_, "budget") => "budget__microseconds: 400,",
-        (_, "every") => "every__milliseconds: 5,",
-        (_, "offset") => "offset__milliseconds: 1,",
+        (_, "separation") => "separation: 2__milliseconds_i,",
+        (_, "deadline") => "deadline: 5__milliseconds_i,",
+        (_, "budget") => "budget: 400__microseconds_i,",
+        (_, "every") => "every: 5__milliseconds_i,",
+        (_, "offset") => "offset: 1__milliseconds_i,",
         (_, "on") => "on: faults__fault_event_channel,",
         (_, "capacity") => "capacity: 8,",
         (_, "outside") => "outside: true,",
@@ -2509,37 +2615,37 @@ interrupt adc_done {
     program: brake_unit,
     step: converted,
     vector: adc1,
-    separation__microseconds: 250,
-    deadline__microseconds: 250,
-    budget__microseconds: 3,
+    separation: 250__microseconds_i,
+    deadline: 250__microseconds_i,
+    budget: 3__microseconds_i,
 }
 
 task pedal_input {
     program: brake_unit,
     step: filtered__pedal_filter,
     initial: PEDAL_START__PEDAL_FILTER,
-    every__milliseconds: 1,
-    deadline__milliseconds: 1,
-    budget__microseconds: 50,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 50__microseconds_i,
 }
 
 task brake_control {
     program: brake_unit,
     step: controlled__brake_state,
     initial: BRAKE_START__BRAKE_STATE,
-    every__milliseconds: 5,
-    offset__milliseconds: 1,
-    deadline__milliseconds: 5,
-    budget__microseconds: 400,
+    every: 5__milliseconds_i,
+    offset: 1__milliseconds_i,
+    deadline: 5__milliseconds_i,
+    budget: 400__microseconds_i,
 }
 
 task fault_logger {
     program: brake_unit,
     step: logged__fault_log,
     on: faults__fault_event_channel,
-    separation__milliseconds: 2,
-    deadline__milliseconds: 2,
-    budget__microseconds: 100,
+    separation: 2__milliseconds_i,
+    deadline: 2__milliseconds_i,
+    budget: 100__microseconds_i,
 }
 "#;
 
@@ -2594,9 +2700,9 @@ task fault_logger {
 task sensor {{
     program: {program},
     step: sensed,
-    every__ticks: 5,
-    deadline__ticks: 5,
-    budget__ticks: 1,
+    every: 5__ticks_i,
+    deadline: 5__ticks_i,
+    budget: 1__ticks_i,
 }}
 "
             )
@@ -2661,13 +2767,13 @@ program ecus::rear {{
                 d[0].help.clone().unwrap_or_default(),
             )
         };
-        let timed = "    deadline__ticks: 5,\n    budget__ticks: 1,\n";
+        let timed = "    deadline: 5__ticks_i,\n    budget: 1__ticks_i,\n";
         let (c, m, _) = one(&format!(
             "task a {{\n    program: p,\n    step: s,\n{timed}}}\n"
         ));
         assert_eq!((c, m.as_str()), ("L0884", "task `a` has no release"));
         let (_, m, _) = one(&format!(
-            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    on: q__count_i_channel,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n    on: q__count_i_channel,\n{timed}}}\n"
         ));
         assert!(m.contains("both"), "{m}");
         let (_, m, _) = one(&format!(
@@ -2675,23 +2781,29 @@ program ecus::rear {{
         ));
         assert!(m.contains("needs a `separation`"), "{m}");
         let (_, m, _) = one(&format!(
-            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    separation__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n    separation: 5__ticks_i,\n{timed}}}\n"
         ));
         assert!(m.contains("takes no `separation`"), "{m}");
         let (c, _, h) = one(&format!(
             "task a {{\n    program: p,\n    step: s,\n    every: 5,\n{timed}}}\n"
         ));
-        assert_eq!(c, "L0883");
-        assert!(h.contains("`every__milliseconds: 5,`"), "{h}");
+        assert_eq!(c, "L0314");
+        assert!(h.contains("`every: 5__milliseconds_i,`"), "{h}");
+        // LN-1260: the form with the unit in the key says what to write.
+        let (c, _, h) = one(&format!(
+            "task a {{\n    program: p,\n    step: s,\n    every__milliseconds: 5,\n{timed}}}\n"
+        ));
+        assert_eq!(c, "L0314");
+        assert!(h.contains("`every: 5__milliseconds_i,`"), "{h}");
         let (_, _, h) = one(&format!(
-            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    priority: 3,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n    priority: 3,\n{timed}}}\n"
         ));
         assert!(h.contains("LN-506"), "{h}");
         let (_, m, _) =
-            one("task a {\n    program: p,\n    step: s,\n    every__ticks: 5,\n    budget__ticks: 1,\n}\n");
+            one("task a {\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n    budget: 1__ticks_i,\n}\n");
         assert_eq!(m, "this `task` block needs `deadline`");
         let (_, m, _) = one(&format!(
-            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 0,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 0__ticks_i,\n{timed}}}\n"
         ));
         assert!(m.contains("at least 1"), "{m}");
         let (_, m, _) = one("shared speed__count_i {\n    program: p,\n    initial: 0,\n}\n");
@@ -2704,24 +2816,24 @@ program ecus::rear {{
         assert_eq!(c, "L0883");
         assert!(m.contains("a word of the bakery"), "{m}");
         let (_, m, _) = one(&format!(
-            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n{timed}}}\ninterrupt a {{\n    program: p,\n    step: t,\n    vector: v,\n    separation__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n{timed}}}\ninterrupt a {{\n    program: p,\n    step: t,\n    vector: v,\n    separation: 5__ticks_i,\n{timed}}}\n"
         ));
         assert_eq!(m, "`a` is declared twice in program `p`");
         // Tasks belong to a program with a clock, which has no main
         // (LN-1261).
         let (_, m, _) = one(&format!(
-            "task a {{\n    program: q,\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    program: q,\n    step: s,\n    every: 5__ticks_i,\n{timed}}}\n"
         ));
         assert_eq!(
             m,
             "the task `a` belongs to `q`, and no `program` block is named so"
         );
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    step: s,\n    every: 5__ticks_i,\n{timed}}}\n"
         ));
         assert_eq!(m, "this `task` block needs `program`");
         let d = parse(&format!(
-            "program p {{\n    main: m,\n}}\ntask a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+            "program p {{\n    main: m,\n}}\ntask a {{\n    program: p,\n    step: s,\n    every: 5__ticks_i,\n{timed}}}\n"
         ))
         .1;
         assert_eq!(d.len(), 1, "{d:#?}");
@@ -2768,7 +2880,7 @@ program ecus::rear {{
     fn the_health_block_reads() {
         // The health step (LN-508): an event task on the built-in fault
         // channel, so it has no `on`; one per program.
-        let health = "health monitor {\n    program: p,\n    step: handled__health_log,\n    initial: HEALTHY__HEALTH_LOG,\n    capacity: 4,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n";
+        let health = "health monitor {\n    program: p,\n    step: handled__health_log,\n    initial: HEALTHY__HEALTH_LOG,\n    capacity: 4,\n    separation: 10__ticks_i,\n    deadline: 10__ticks_i,\n    budget: 2__ticks_i,\n}\n";
         let (b, d) = parse(&format!("program p {{\n    clock: ticks,\n}}\n{health}"));
         assert!(d.is_empty(), "{d:#?}");
         assert_eq!(b.tasks[0].kind(), "health");
@@ -2784,9 +2896,9 @@ program ecus::rear {{
         .1;
         assert_eq!(d.len(), 1, "{d:#?}");
         assert_eq!(d[0].message, "program `p` has one `health` block");
-        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    separation: 10__ticks_i,\n    deadline: 10__ticks_i,\n    budget: 2__ticks_i,\n}\n").1;
         assert_eq!(d[0].message, "this `health` block needs `capacity`");
-        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    on: q__count_i_channel,\n    capacity: 1,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    on: q__count_i_channel,\n    capacity: 1,\n    separation: 10__ticks_i,\n    deadline: 10__ticks_i,\n    budget: 2__ticks_i,\n}\n").1;
         assert_eq!(d[0].message, "a `health` block has no key `on`");
     }
 

@@ -32,7 +32,7 @@ pub(crate) const READINGS: &str = "unit kelvin;\nunit rankine equals 5/9 * kelvi
 
 /// A reading scale declared with `reading` converts by scale and offset.
 pub(crate) const READING_PROGRAM: &str = "procedure main(void) {
-    constant BOILING__CELSIUS_I := 100;
+    constant BOILING__CELSIUS_I := 100__celsius_i;
     variable hot__fahrenheit_i range ? := BOILING__CELSIUS_I.round_nearest_even();
     variable rise__kelvin_i range ? := BOILING__CELSIUS_I - BOILING__CELSIUS_I;
     write_output(\"{hot__fahrenheit_i}\\n\");
@@ -73,11 +73,11 @@ fn the_old_point_form_names_reading() {
 fn reading_of_and_offset_are_reserved_in_any_case() {
     for (source, word) in [
         (
-            "record reading {\n    x__count_i range 0 .. 9;\n}\n",
+            "record reading {\n    x__count_i range 0 .. 9__count_i;\n}\n",
             "reading",
         ),
         (
-            "record OFFSET {\n    x__count_i range 0 .. 9;\n}\n",
+            "record OFFSET {\n    x__count_i range 0 .. 9__count_i;\n}\n",
             "offset",
         ),
         ("choice of {\n    A__OF,\n}\n", "of"),
@@ -91,7 +91,7 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
     }
     // `point` is an ordinary name now.
     let d = diags_with(
-        &recipe("record point {\n    x__count_i range 0 .. 9;\n}\n"),
+        &recipe("record point {\n    x__count_i range 0 .. 9__count_i;\n}\n"),
         "procedure main(void) {\n    return;\n}\n",
     );
     assert!(d.is_empty(), "{d:#?}");
@@ -101,51 +101,51 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
 
 /// Every place a number literal may appear, and `0`, `1`, `-1`,
 /// characters, and text in expressions.
-pub(crate) const NAMED_NUMBERS: &str = "constant LETTERS__COUNT_I := 26;
-constant LIMITS__COUNT_I[3] := {
-    10,
-    20,
-    30,
+pub(crate) const NAMED_NUMBERS: &str = "constant LETTERS__COUNT_I := 26__count_i;
+constant LIMITS__COUNT_I[3__count_i] := {
+    10__count_i,
+    20__count_i,
+    30__count_i,
 };
 constant LOW_BYTE__BITS32 := 0xFF;
-constant SHIFT__COUNT_I := 4 * 2;
-constant PATTERN__COUNT_I := 4660;
+constant SHIFT__COUNT_I := 4__count_i * 2__count_i;
+constant PATTERN__COUNT_I := 4660__count_i;
 
 function last_letter__character(word__text[]) {
     return word__text[last];
 }
 
-function clamp__count_i(x__count_i range -100 .. 100) range -1 .. 99
--- requires x__count_i >= -1;
+function clamp__count_i(x__count_i range -100__count_i .. 100__count_i) range -1__count_i .. 99__count_i
+-- requires x__count_i >= -1__count_i;
 {
-    return -1 if x__count_i < 0;
-    return x__count_i - 1;
+    return -1__count_i if x__count_i < 0;
+    return x__count_i - 1__count_i;
 }
 
 procedure main(void) {
     variable word__text[LETTERS__COUNT_I] := \"abc\";
-    variable total__count_i range 0 .. 1000 := 0;
+    variable total__count_i range 0 .. 1000__count_i := 0;
     variable mask__bits32 := to_bits32(PATTERN__COUNT_I);
     start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
-        total__count_i := total__count_i + 1;
+        total__count_i := total__count_i + 1__count_i;
         restart loop_letters;
     } end loop_letters
     write_output(\"{total__count_i}\\n\");
     start context_written_1 {
-        constant SHOWN_1__COUNT_I := LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1];
+        constant SHOWN_1__COUNT_I := LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1__count_i];
         write_output(\"{SHOWN_1__COUNT_I}\");
         leave context_written_1;
     } end context_written_1
     write_output(\"\\n\");
     write_output(\"{to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32)}\");
     write_output(\"\\n\");
-    write_output(\"{clamp__count_i(-1)}\");
+    write_output(\"{clamp__count_i(-1__count_i)}\");
     write_output(\"\\n\");
     write_output(\"{clamp__count_i(LETTERS__COUNT_I)}\");
     write_output(\"\\n\");
     write_output(last_letter__character(word__text[first .. first]));
     write_output(\"\\n\");
-    write_output(word__text[first + 1 .. first + (word__text.used() - 1)]);
+    write_output(word__text[first + 1__count_i .. first + (word__text.used() - 1__count_i)]);
     write_output(\"\\n\");
     return;
 }
@@ -162,60 +162,139 @@ fn numbers_are_written_where_they_are_named_or_sized() {
 }
 
 #[test]
-fn a_number_anywhere_else_is_l0851() {
-    let decls = "    variable x__count_i range -100 .. 100 := 0;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8] := \"abcdefgh\";\n";
-    for (line, shown) in [
-        ("    x__count_i := x__count_i + 26;\n", "26"),
-        ("    x__count_i := -2;\n", "2"),
-        ("    write_output(word__text[first + 2]);\n", "2"),
-        ("    write_output(word__text[first + 1 .. first + 3]);\n", "3"),
-        ("    start loop_x if loop_x.restarts() < 10 {\n        restart loop_x;\n    } end loop_x\n", "10"),
-        ("    b__bits32 := b__bits32 and 0xFF;\n", "0xFF"),
-        ("    b__bits32 := b__bits32 << 8;\n", "8"),
-        ("    b__bits32 := to_bits32(12_345);\n", "12_345"),
+fn a_bare_number_is_l0311_with_its_named_form() {
+    let units = recipe("unit metres;\nunit seconds;\nunit kelvin;\nunit celsius is reading of kelvin offset 27_315/100;\n");
+    let decls = "    variable x__count_i range -100__count_i .. 100__count_i := 0;\n    variable d__metres_i range 0 .. 1000__metres_i := 0;\n    variable t__celsius_i range -40__celsius_i .. 50__celsius_i := 0;\n    variable f__metres_f := 0.0f;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8__count_i] := \"abcdefgh\";\n";
+    for (line, shown, named) in [
+        ("    x__count_i := x__count_i + 26;\n", "26", "26__count_i"),
+        ("    x__count_i := -2;\n", "2", "2__count_i"),
+        ("    d__metres_i := d__metres_i + 5;\n", "5", "5__metres_i"),
+        ("    d__metres_i := d__metres_i * 2;\n", "2", "2__count_i"),
+        ("    t__celsius_i := t__celsius_i - 5;\n", "5", "5__kelvin_i"),
+        ("    f__metres_f := f__metres_f * 0.5f;\n", "0.5f", "0.5__count_f"),
+        ("    write_output(word__text[first + 2]);\n", "2", "2__count_i"),
+        ("    start loop_x if loop_x.restarts() < 10 {\n        restart loop_x;\n    } end loop_x\n", "10", "10__count_i"),
+        ("    b__bits32 := b__bits32 << 8;\n", "8", "8__count_i"),
+        ("    b__bits32 := to_bits32(12_345);\n", "12_345", "12_345__count_i"),
     ] {
         let src = crate::tests::main_with(&format!("{decls}{line}"));
-        let d = diags(&src);
+        let d = diags_with(&units, &src);
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
-            vec!["L0851"],
+            vec!["L0311"],
             "{line}: {d:#?}"
         );
-        assert_eq!(
-            d[0].message,
-            format!("`{shown}` is a number in an expression: name it"),
-            "{line}"
-        );
+        let shown_f = if shown.ends_with('f') { shown.to_string() } else { crate::lexer::show_int(&shown.replace('_', "")) };
+        assert_eq!(d[0].message, format!("`{shown_f}` is a number without its name"), "{line}");
+        let help = d[0].help.as_deref().unwrap_or_default();
+        assert!(help.contains(&format!("write `{named}`")), "{line}: {help}");
     }
-    // A variable's initializer, a fill, a contract, and a return are
-    // expressions too.
-    let f = "function f__count_i(x__count_i range 0 .. 100) range 0 .. 100\n-- requires x__count_i < 50;\n{\n    variable y__count_i range ? := 7;\n    variable z__count_i[4] range ? := { all := 3 };\n    return 5 if y__count_i == z__count_i[first];\n    return x__count_i;\n}\n";
-    assert_eq!(codes(f), vec!["L0851"; 4]);
-    // A constant may hold numbers, even beside variables, and so may a
-    // module-level constant's record literal and list.
-    let ok = "procedure main(void) {\n    variable x__count_i range 0 .. 9 := 0;\n    constant NEXT__COUNT_I := x__count_i + 2;\n    write_output(\"{NEXT__COUNT_I}\\n\");\n    return;\n}\n";
-    assert!(codes(ok).is_empty());
+    // A declaration's numbers carry their names too: a range's bounds, a
+    // size, a constant's value, and a contract's bound.
+    let f = "constant LIMIT__COUNT_I := 50;\nfunction f__count_i(x__count_i range 0 .. 100) range 0 .. 100__count_i\n-- requires x__count_i < 50;\n{\n    variable z__count_i[4] range ? := { all := 0 };\n    return x__count_i;\n}\n";
+    assert_eq!(codes(f), vec!["L0311"; 4]);
+    // A bit pattern has no unit: it is a constant's value, and only 0 and
+    // 1 are written in an expression (L0851).
+    let src = crate::tests::main_with(&format!("{decls}    b__bits32 := b__bits32 and 0xFF;\n"));
+    let d = diags_with(&units, &src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0851"],
+        "{d:#?}"
+    );
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap_or_default()
+        .contains("`constant MEANING__BITS32 := 0xFF;`"));
 }
 
 #[test]
-fn the_fix_suggests_a_constant_in_the_neighbours_unit() {
-    let units = recipe("unit metres;\n");
+fn a_named_number_is_a_value_of_its_unit() {
+    let units =
+        recipe("unit metres;\nunit kilometres equals 1000 * metres;\nunit seconds;\nunit volts;\n");
+    let decls = "    variable d__metres_i range 0 .. 100_000__metres_i := 0;\n    variable v__volts_q range -100__volts_q .. 100__volts_q delta 0.01 := 0;\n";
+    let check = |line: &str| {
+        let src = crate::tests::main_with(&format!("{decls}{line}"));
+        diags_with(&units, &src)
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>()
+    };
+    for fine in [
+        "    d__metres_i := d__metres_i + 5__metres_i;\n",
+        "    d__metres_i := 2__kilometres_i;\n",
+        "    d__metres_i := d__metres_i * 2__count_i;\n",
+        "    v__volts_q := v__volts_q + 1.25__volts_q;\n",
+        "    v__volts_q := 5__volts_q;\n",
+        "    d__metres_i := 0xFF__metres_i;\n",
+    ] {
+        assert!(check(fine).is_empty(), "{fine}: {:?}", check(fine));
+    }
+    for (bad, code) in [
+        ("    d__metres_i := d__metres_i + 5__seconds_i;\n", "L0712"),
+        ("    d__metres_i := 5__seconds_i;\n", "L0713"),
+        ("    v__volts_q := v__volts_q + 1.25__metres_q;\n", "L0313"),
+        (
+            "    variable e__metres_i range 0 .. 9__seconds_i := 0;\n",
+            "L0313",
+        ),
+        ("    d__metres_i := 5__lengths_i;\n", "L0710"),
+    ] {
+        assert_eq!(check(bad), vec![code], "{bad}");
+    }
+    // The result runs: two kilometres stored in metres are 2000.
     let src = crate::tests::main_with(
-        "    variable d__metres_i range 0 .. 100 := 0;\n    d__metres_i := d__metres_i + 26;\n",
+        "    variable d__metres_i range 0 .. 100_000__metres_i := 2__kilometres_i;\n    d__metres_i := d__metres_i + 5__metres_i;\n    write_output(\"{d__metres_i}\\n\");\n",
     );
+    assert_eq!(
+        run_in(&units, &src, "main", ".".into()),
+        Ok("2005\n".to_string())
+    );
+}
+
+/// LN-1144: a named number is one token, `1__count_i`; its letter says
+/// its form (L0312), and a delta is written bare.
+#[test]
+fn a_named_number_is_one_token_whose_letter_is_its_form() {
+    let units = recipe("unit volts;\n");
+    let decls = "    variable x__count_i range -100__count_i .. 100__count_i := 0;\n    variable v__volts_q range -100__volts_q .. 100__volts_q delta 0.01 := 0;\n";
+    for (line, says) in [
+        (
+            "    x__count_i := 2.5__count_i;\n",
+            "is a whole number (`_i`)",
+        ),
+        (
+            "    x__count_i := 1__count_f;\n",
+            "shows its fractional part",
+        ),
+        ("    x__count_i := 1__count_i_n;\n", "never null"),
+        ("    x__count_i := 1__count_if;\n", "is not a named number"),
+        (
+            "    x__count_i := 0x1__count_q;\n",
+            "is a whole number: `__count_i`",
+        ),
+    ] {
+        let src = crate::tests::main_with(&format!("{decls}{line}"));
+        let d = diags_with(&units, &src);
+        assert!(
+            d.iter()
+                .any(|d| d.code == "L0312" && d.message.contains(says)),
+            "{line}: {d:#?}"
+        );
+    }
+    let src = "procedure main(void) {\n    variable v__volts_q range 0 .. 1__volts_q delta 0.01__volts_q := 0;\n    return;\n}\n";
+    assert!(diags_with(&units, src)
+        .iter()
+        .any(|d| d.code == "L0312" && d.message.contains("is a delta")));
+    // `1__0__count_i` is not a named number: a number with letters glued on.
+    let src = crate::tests::main_with(&format!("{decls}    x__count_i := 1__0__count_i;\n"));
     let d = diags_with(&units, &src);
-    assert_eq!(d.len(), 1, "{d:#?}");
-    let help = d[0].help.as_deref().unwrap_or_default();
-    assert!(
-        help.contains("`constant MEANING__METRES_I := 26;`"),
-        "{help}"
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0106"],
+        "{d:#?}"
     );
-    assert!(help.contains("R108"), "{help}");
-    let bits = crate::tests::main_with(
-        "    variable b__bits8 := to_bits8(0);\n    b__bits8 := b__bits8 xor 0x0F;\n",
-    );
-    let help = diags(&bits)[0].help.clone().unwrap_or_default();
-    assert!(help.contains("`constant MEANING__BITS8 := 0xF;`"), "{help}");
 }
 
 // ----- R109: a constant takes its size from its value -----------------
@@ -223,9 +302,9 @@ fn the_fix_suggests_a_constant_in_the_neighbours_unit() {
 /// Constants without written sizes, sized from a text literal, a call,
 /// another constant, and a view of constant length. (A list of texts is
 /// an array of texts, which names a text type, L0243.)
-pub(crate) const SIZED_CONSTANTS: &str = "constant WIDTH__COUNT_I := 8;
+pub(crate) const SIZED_CONSTANTS: &str = "constant WIDTH__COUNT_I := 8__count_i;
 constant GREETING__TEXT := \"hello\";
-constant PART__COUNT_I := 3;
+constant PART__COUNT_I := 3__count_i;
 
 function padded__text(word__text[]) {
     variable out__text[WIDTH__COUNT_I] := word__text;
@@ -239,9 +318,9 @@ function shouted__text(word__text[]) {
 procedure main(void) {
     constant LOUD__TEXT := shouted__text(\"hi\");
     constant ALSO__TEXT := GREETING__TEXT;
-    constant PART__TEXT := GREETING__TEXT[first + 1 .. first + PART__COUNT_I];
+    constant PART__TEXT := GREETING__TEXT[first + 1__count_i .. first + PART__COUNT_I];
 
-    write_output(LOUD__TEXT[first + 1]);
+    write_output(LOUD__TEXT[first + 1__count_i]);
     write_output(\"\\n\");
     write_output(\"{LOUD__TEXT.capacity()}\");
     write_output(\"\\n\");
@@ -294,7 +373,7 @@ fn a_size_known_only_when_running_is_l0852() {
 /// says where it may go.
 #[test]
 fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
-    let src = "constant GREETING__TEXT := \"hello\";\nconstant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n\nprocedure main(void) {\n    return;\n}\n";
+    let src = "constant GREETING__TEXT := \"hello\";\nconstant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n\nprocedure main(void) {\n    return;\n}\n";
     let d = diags(src);
     let e = d.iter().find(|d| d.code == "L0852").expect("L0852");
     assert!(
@@ -304,47 +383,9 @@ fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
         "{}",
         e.message
     );
-    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.capacity()}\\n\");\n    return;\n}\n";
+    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.capacity()}\\n\");\n    return;\n}\n";
     assert_eq!(
         crate::tests::run_in(&[], src, "main", ".".into()),
         Ok("ello 4\n".to_string())
     );
-}
-
-/// LN-731: a named literal (LN-317), decided and not built (LN-1144), is
-/// one L0106 that says so and what to write today: not also a suffix, a
-/// grouping, or a number that needs a name.
-#[test]
-fn a_named_literal_is_one_l0106() {
-    let decls = "    variable x__count_i range -100 .. 100 := 0;\n";
-    for (line, help) in [
-        (
-            "    x__count_i := x__count_i + 1__count_i;\n",
-            "write the number alone today: `x__count_i + 1` (R108)",
-        ),
-        (
-            "    x__count_i := x__count_i + 5__count_i;\n",
-            "`constant STEP__COUNT_I := 5;`, then `x__count_i + STEP__COUNT_I`",
-        ),
-    ] {
-        let src = crate::tests::main_with(&format!("{decls}{line}"));
-        let d = diags(&src);
-        assert_eq!(
-            d.iter().map(|d| d.code).collect::<Vec<_>>(),
-            vec!["L0106"],
-            "{line}: {d:#?}"
-        );
-        assert!(
-            d[0].message
-                .contains("decided but not built yet (LN-317, LN-1144)"),
-            "{d:#?}"
-        );
-        assert!(
-            d[0].help.as_deref().is_some_and(|h| h.contains(help)),
-            "{d:#?}"
-        );
-    }
-    // `1__0` is the number 10 grouped wrongly, not a named literal.
-    let src = crate::tests::main_with(&format!("{decls}    x__count_i := 1__0;\n"));
-    assert_eq!(codes(&src), vec!["L0106", "L0107", "L0851"]);
 }

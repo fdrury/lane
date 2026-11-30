@@ -194,7 +194,7 @@ fn lower_one(
                         dest_name.text
                     ),
                 )
-                .with_help("declare the destination before the narrowing, with the range it takes: `variable travel__millimetres_i range 0 .. 120;`"),
+                .with_help("declare the destination before the narrowing, with the range it takes: `variable travel__millimetres_i range 0 .. 120__millimetres_i;`"),
             );
             return None;
         }

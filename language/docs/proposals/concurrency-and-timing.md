@@ -9,7 +9,7 @@ and what is built. Where the decisions differ from this text, they win:
 a full channel drops its oldest item, so `send` gives no outcome
 (LN-504); budgets are never written in source (LN-510). The bakery is
 built in the form of LN-520, so its blocks are `key: value` pairs and a
-time names its unit in its key (`every__milliseconds: 5,`, LN-1260)
+time names its unit in its key (`every: 5__milliseconds_i,`, LN-1260)
 rather than the sketches below. The health step is a `health` block
 (LN-1300), told a `task_fault` naming its task or channel by a member of
 the choice `task_part` (LN-1301); WCET is computed on the IR for
@@ -590,9 +590,9 @@ program ecus::steering {
 task sensor {
     program: ecus::brake,
     step: sensed,
-    every__milliseconds: 1,
-    deadline__milliseconds: 1,
-    budget__microseconds: 50,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 50__microseconds_i,
 }
 ```
 

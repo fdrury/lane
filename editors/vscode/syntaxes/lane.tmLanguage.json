@@ -92,6 +92,8 @@
     },
     "numbers": {
       "patterns": [
+        { "comment": "A named number (LN-1144): the number, `__`, its unit, `_` and its letter, coloured as a name's parts are.", "match": "\\b(0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0b[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:e[+-][0-9]+)?)(__)([A-Za-z][A-Za-z0-9_]*?)(_)([iqfIQF])\\b", "captures": { "1": { "name": "constant.numeric.named.lane" }, "2": { "name": "comment.separator.unit.lane" }, "3": { "name": "entity.name.type.unit.lane" }, "4": { "name": "comment.separator.representation.lane" }, "5": { "name": "storage.type.representation.lane" } } },
+        { "comment": "A bare float is zero, `0.0f` (LN-1144).", "name": "constant.numeric.float.lane", "match": "\\b[0-9]+(?:_[0-9]+)*\\.[0-9]+(?:_[0-9]+)*(?:e[+-][0-9]+)?f\\b" },
         { "comment": "Digits may be grouped with `_` between them (R105); the compiler checks the grouping.", "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*\\b" },
         { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+(?:_[01]+)*\\b" },
         { "name": "invalid.illegal.numeric.lane", "match": "\\b[0-9][0-9._]*(?:[A-Za-z][A-Za-z0-9_]*|_)\\b" },

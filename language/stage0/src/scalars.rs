@@ -845,13 +845,13 @@ mod tests {
     #[test]
     fn certain_type_errors_are_check_errors() {
         for (body, line) in [
-            ("    write_output(\"a\" + 1);\n", 2),
+            ("    write_output(\"a\" + 1__count_i);\n", 2),
             ("    variable a__bits32 := 0x1;\n    write_output(a__bits32 + 0x1);\n", 3),
             ("    variable f__flag := true;\n    write_output(-f__flag);\n", 3),
             ("    constant TOO_WIDE__BITS8 := 0x1ff;\n", 2),
-            ("    variable c__character := \"a\";\n    write_output(c__character < 1);\n", 3),
+            ("    variable c__character := \"a\";\n    write_output(c__character < 1__count_i);\n", 3),
             (
-                "    variable n__count_i range ? := 1;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
+                "    variable n__count_i range ? := 1__count_i;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
                 3,
             ),
         ] {
@@ -867,9 +867,9 @@ mod tests {
             // A name without a unit may change type in stage 0.
             "    variable x := 1;\n    variable same__flag := false;\n    x := \"a\";\n    same__flag := x == \"a\";\n",
             "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    variable same__flag := a__bits8 == LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n",
-            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1);\n",
-            "    variable t__text[4] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
-            "    constant SAMPLE__COUNT_I := 7;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1\n",
+            "    constant START__COUNT_I := 3__count_i;\n    constant LIMIT__COUNT_I := 4__count_i;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1__count_i);\n",
+            "    variable t__text[4__count_i] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
+            "    constant SAMPLE__COUNT_I := 7__count_i;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1__count_i;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);
@@ -902,7 +902,7 @@ mod tests {
         assert!(help(&format!("constant BIG__BYTE := 300;\n{main}"), "L0835").contains("0 to 255"));
         let hole = "constant DASH__BYTE := 0x2D;\nprocedure main(void) {\n    write_output(\"{DASH__BYTE}\\n\");\n    return;\n}\n";
         assert!(help(hole, "L0860").contains("`to_count(b)`"));
-        assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n}\n"), vec![]);
+        assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2__count_i] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n}\n"), vec![]);
     }
 
     /// LN-984: an array of numbers, flags, or wide bit patterns has no
@@ -910,14 +910,14 @@ mod tests {
     /// stop on every engine (L1010); bytes and text are written.
     #[test]
     fn writing_an_array_takes_bytes_or_text() {
-        let src = "constant SEVEN__COUNT_I := 7;
+        let src = "constant SEVEN__COUNT_I := 7__count_i;
 constant A__BITS8 := 0x41;
 procedure main(void) {
-    variable n__count_i[3] range 0 .. 9 := { all := SEVEN__COUNT_I };
-    variable f__flag[2] := { all := true };
-    variable w__bits16[2] := { all := 0x0 };
-    variable b__bits8[2] := { all := A__BITS8 };
-    variable t__text[4] := \"ab\";
+    variable n__count_i[3__count_i] range 0 .. 9__count_i := { all := SEVEN__COUNT_I };
+    variable f__flag[2__count_i] := { all := true };
+    variable w__bits16[2__count_i] := { all := 0x0 };
+    variable b__bits8[2__count_i] := { all := A__BITS8 };
+    variable t__text[4__count_i] := \"ab\";
     write_output(n__count_i);
     write_error(f__flag);
     write_output(w__bits16);

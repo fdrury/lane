@@ -52,24 +52,24 @@ fn verdicts(src: &str) -> Vec<(ContractKind, u32, bool, bool)> {
 
 /// A call whose precondition is the caller's own line, with a call in
 /// it: equal terms are one value.
-const SAME_TERM: &str = "constant LIMIT__COUNT_I := 50;
-constant CAP__COUNT_I := 9;
-constant TEN__COUNT_I := 10;
-constant TWO__COUNT_I := 2;
-constant PROBE__COUNT_I := 12;
+const SAME_TERM: &str = "constant LIMIT__COUNT_I := 50__count_i;
+constant CAP__COUNT_I := 9__count_i;
+constant TEN__COUNT_I := 10__count_i;
+constant TWO__COUNT_I := 2__count_i;
+constant PROBE__COUNT_I := 12__count_i;
 
-function digits__count_i(n__count_i range 0 .. 999) range 1 .. 2 {
-    return 1 if n__count_i < TEN__COUNT_I;
+function digits__count_i(n__count_i range 0 .. 999__count_i) range 1__count_i .. 2__count_i {
+    return 1__count_i if n__count_i < TEN__COUNT_I;
     return TWO__COUNT_I;
 }
 
-function fits__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
+function fits__count_i(key__text[], n__count_i range 0 .. 999__count_i) range 0 .. 99__count_i
 -- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return key__text.used() + digits__count_i(n__count_i);
 }
 
-function outer__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
+function outer__count_i(key__text[], n__count_i range 0 .. 999__count_i) range 0 .. 99__count_i
 -- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return fits__count_i(key__text, n__count_i);
@@ -96,7 +96,7 @@ fn equal_terms_are_one_value_at_a_call() {
 
 /// A guard by a flag function whose `-- ensures` says what it checks, and
 /// a branch of an `on` that fixes a choice.
-const FLAG_AND_CHOICE: &str = "constant WIDE__COUNT_I := 2;
+const FLAG_AND_CHOICE: &str = "constant WIDE__COUNT_I := 2__count_i;
 
 function digit__flag(symbol__character)
 -- ensures (not digit__flag) or ((symbol__character >= \"0\") and (symbol__character <= \"9\"));
@@ -104,18 +104,18 @@ function digit__flag(symbol__character)
     return (symbol__character >= \"0\") and (symbol__character <= \"9\");
 }
 
-function value__count_i(symbol__character) range 0 .. 9
+function value__count_i(symbol__character) range 0 .. 9__count_i
 -- requires (symbol__character >= \"0\") and (symbol__character <= \"9\");
 {
     return character_code(symbol__character) - character_code(\"0\");
 }
 
-function width__count_i(kind__shape) range 1 .. 2
+function width__count_i(kind__shape) range 1__count_i .. 2__count_i
 -- ensures (kind__shape != WIDE__SHAPE) or (width__count_i == WIDE__COUNT_I);
 {
     start context_kind on kind__shape {
         SQUARE__SHAPE {
-            return 1;
+            return 1__count_i;
         }
         WIDE__SHAPE {
             return WIDE__COUNT_I;
@@ -123,7 +123,7 @@ function width__count_i(kind__shape) range 1 .. 2
     } end context_kind
 }
 
-function wide_only__count_i(columns__count_i range 1 .. 2) range 2 .. 2
+function wide_only__count_i(columns__count_i range 1__count_i .. 2__count_i) range 2__count_i .. 2__count_i
 -- requires columns__count_i == WIDE__COUNT_I;
 {
     return columns__count_i;
@@ -168,17 +168,17 @@ fn a_flag_functions_ensures_and_a_branch_choice_show_calls() {
 
 /// Loop invariants the facts at each start show or don't, and a
 /// predicate every store keeps.
-const LINES: &str = "constant LIMIT__COUNT_I := 10;
-constant HALF__COUNT_I := 5;
+const LINES: &str = "constant LIMIT__COUNT_I := 10__count_i;
+constant HALF__COUNT_I := 5__count_i;
 
 procedure main(void) {
-    variable n__count_i range 0 .. 20 := 0;
-    variable m__count_i range 0 .. 20 := 0;
+    variable n__count_i range 0 .. 20__count_i := 0;
+    variable m__count_i range 0 .. 20__count_i := 0;
     -- invariant m__count_i <= LIMIT__COUNT_I;
     start loop_count if n__count_i < LIMIT__COUNT_I {
         -- invariant n__count_i < LIMIT__COUNT_I;
         -- invariant n__count_i < HALF__COUNT_I;
-        n__count_i := n__count_i + 1;
+        n__count_i := n__count_i + 1__count_i;
         m__count_i := n__count_i;
         restart loop_count;
     } end loop_count
@@ -233,17 +233,17 @@ fn decided_proofs_replay_in_the_certificate_and_a_wrong_one_is_refused() {
 fn a_field_guard_shows_a_requires_by_the_declared_range() {
     let bag = vec![Recipe {
         file: "bag.recipe".into(),
-        source: "record bag {\n    count__count_i range 0 .. 10;\n}\n".into(),
+        source: "record bag {\n    count__count_i range 0 .. 10__count_i;\n}\n".into(),
     }];
     let src = |guard: &str| {
         format!(
-            "constant CAP__COUNT_I := 10;
+            "constant CAP__COUNT_I := 10__count_i;
 
 function grown__bag(bag__bag)
 -- requires bag__bag.count__count_i < CAP__COUNT_I;
 {{
     return bag {{
-        count__count_i := bag__bag.count__count_i + 1,
+        count__count_i := bag__bag.count__count_i + 1__count_i,
     }};
 }}
 
@@ -277,5 +277,5 @@ procedure main(void) {{
         crate::tests::run_in(&bag, &shown, "main", std::env::temp_dir()).unwrap(),
         "1\n"
     );
-    assert_eq!(errors(&src("(CAP__COUNT_I - 1)")), vec!["L0909"]);
+    assert_eq!(errors(&src("(CAP__COUNT_I - 1__count_i)")), vec!["L0909"]);
 }

@@ -32,16 +32,16 @@ fn program(consts: &str, body: &str) -> String {
 fn arithmetic_rounds_to_nearest_even_and_shows_exactly() {
     let src = program(
         &format!(
-            "constant TENTH__COUNT_F := 0.1f;
-constant FIFTH__COUNT_F := 0.2f;
-constant THREE__COUNT_F := 3.0f;
-constant HUGE__COUNT_F := 123_456_789_012_345_680_000.0f;
-constant TINY__COUNT_F := {}f;",
+            "constant TENTH__COUNT_F := 0.1__count_f;
+constant FIFTH__COUNT_F := 0.2__count_f;
+constant THREE__COUNT_F := 3.0__count_f;
+constant HUGE__COUNT_F := 123_456_789_012_345_680_000.0__count_f;
+constant TINY__COUNT_F := {}__count_f;",
             grouped(&format!("0.{}1", "0".repeat(299)))
         ),
         "    variable x__count_f := TENTH__COUNT_F + FIFTH__COUNT_F;
     write_output(\"{x__count_f:exact}\\n\");
-    x__count_f := 1.0f / THREE__COUNT_F;
+    x__count_f := 1.0__count_f / THREE__COUNT_F;
     write_output(\"{x__count_f:exact}\\n\");
     x__count_f := THREE__COUNT_F * THREE__COUNT_F;
     write_output(\"{x__count_f:exact}\\n\");
@@ -75,8 +75,8 @@ fn subnormal_results_are_kept_and_shown_exactly() {
     // The smallest float above zero (2^-1074): a subnormal, never flushed.
     let src = program(
         &format!(
-            "constant SMALL__COUNT_F := {}f;
-constant TWO__COUNT_F := 2.0f;",
+            "constant SMALL__COUNT_F := {}__count_f;
+constant TWO__COUNT_F := 2.0__count_f;",
             grouped(&format!("0.{}22250738585072014", "0".repeat(307)))
         ),
         "    variable x__count_f := SMALL__COUNT_F;
@@ -95,7 +95,7 @@ constant TWO__COUNT_F := 2.0f;",
 #[test]
 fn overflow_and_division_by_zero_stop_the_program() {
     let big = &format!(
-        "constant BIG__COUNT_F := {}f;",
+        "constant BIG__COUNT_F := {}__count_f;",
         grouped(&format!("1{}.0", "0".repeat(308)))
     );
     for (body, code) in [
@@ -103,8 +103,8 @@ fn overflow_and_division_by_zero_stop_the_program() {
         ("    variable x__count_f := BIG__COUNT_F + BIG__COUNT_F;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n    x__count_f := x__count_f + x__count_f;\n", "L1009"),
         ("    variable x__count_f := BIG__COUNT_F / 0.0f;\n", "L1002"),
         ("    variable x__count_f := 0.0f / 0.0f;\n", "L1002"),
-        ("    variable x__count_f := 1.0f / -0.0f;\n", "L1002"),
-        ("    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := BIG__COUNT_F.round_toward_zero();\n", "L1009"),
+        ("    variable x__count_f := 1.0__count_f / -0.0f;\n", "L1002"),
+        ("    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := BIG__COUNT_F.round_toward_zero();\n", "L1009"),
     ] {
         let src = program(big, body);
         assert_eq!(run(&src).unwrap_err(), vec![code], "{src}");
@@ -137,14 +137,14 @@ fn floats_round_to_whole_numbers_by_each_method() {
     let mut values = String::new();
     let mut out = String::new();
     for (v, want) in table {
-        values.push_str(&format!("    {v}f,\n"));
+        values.push_str(&format!("    {v}__count_f,\n"));
         for w in want {
             out.push_str(w);
             out.push('\n');
         }
     }
     let mut src = format!(
-        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;\n"
+        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;\n"
     );
     for m in crate::ast::Rounding::METHODS {
         src.push_str(&format!(
@@ -159,8 +159,8 @@ fn floats_round_to_whole_numbers_by_each_method() {
 #[test]
 fn a_division_of_floats_then_rounds_to_a_whole_number() {
     let src = program(
-        "constant SEVEN__COUNT_F := 7.0f;\nconstant TWO__COUNT_F := 2.0f;",
-        "    variable n__count_i range -10 .. 10 := (SEVEN__COUNT_F / TWO__COUNT_F).round_nearest_even();
+        "constant SEVEN__COUNT_F := 7.0__count_f;\nconstant TWO__COUNT_F := 2.0__count_f;",
+        "    variable n__count_i range -10__count_i .. 10__count_i := (SEVEN__COUNT_F / TWO__COUNT_F).round_nearest_even();
     write_output(\"{n__count_i}\\n\");
     n__count_i := (SEVEN__COUNT_F / TWO__COUNT_F).round_toward_zero();
     write_output(\"{n__count_i}\\n\");
@@ -172,14 +172,14 @@ fn a_division_of_floats_then_rounds_to_a_whole_number() {
 #[test]
 fn whole_numbers_become_floats_rounded_to_nearest_even() {
     let src = program(
-        "constant BIG__COUNT_I := 9_007_199_254_740_993;\nconstant ODD__COUNT_I := 9_007_199_254_740_995;\nconstant MOST__COUNT_I := 9_223_372_036_854_775_807;",
+        "constant BIG__COUNT_I := 9_007_199_254_740_993__count_i;\nconstant ODD__COUNT_I := 9_007_199_254_740_995__count_i;\nconstant MOST__COUNT_I := 9_223_372_036_854_775_807__count_i;",
         "    variable x__count_f := to_float(BIG__COUNT_I);
     write_output(\"{x__count_f:exact}\\n\");
     x__count_f := to_float(ODD__COUNT_I);
     write_output(\"{x__count_f:exact}\\n\");
     x__count_f := to_float(MOST__COUNT_I);
     write_output(\"{x__count_f:exact}\\n\");
-    x__count_f := to_float(-1);
+    x__count_f := to_float(-1__count_i);
     write_output(\"{x__count_f:exact}\\n\");
 ",
     );
@@ -191,6 +191,20 @@ fn whole_numbers_become_floats_rounded_to_nearest_even() {
 
 /// `on compare(a, b)` with each pair: its three arms, two of them shared.
 fn compare_program(a: &str, b: &str, unit: &str) -> String {
+    // Each number named in the constants' unit (LN-1144); 0 bare.
+    let named = |n: &str| {
+        let digits = n.trim_end_matches('f');
+        if digits
+            .trim_start_matches('-')
+            .trim_matches(['0', '.'])
+            .is_empty()
+        {
+            n.to_string()
+        } else {
+            format!("{digits}__{}", unit.to_ascii_lowercase())
+        }
+    };
+    let (a, b) = (named(a), named(b));
     format!(
         "constant A__{u} := {a};\nconstant B__{u} := {b};\n\n{}",
         main_with(&format!(
@@ -250,7 +264,7 @@ fn compare_has_three_outcomes() {
 fn compare_needs_each_arm_once() {
     let arms = |labels: &[&str]| {
         let mut body = String::from(
-            "    variable x__count_f := 1.0f;\n    start context_order on compare(x__count_f, 0.0f) {\n",
+            "    variable x__count_f := 1.0__count_f;\n    start context_order on compare(x__count_f, 0.0f) {\n",
         );
         for l in labels {
             body.push_str(&format!(
@@ -287,12 +301,12 @@ fn compare_needs_each_arm_once() {
 fn floats_are_compared_only_with_compare() {
     for op in ["==", "!=", "<", "<=", ">", ">="] {
         let src = main_with(&format!(
-            "    variable x__count_f := 1.0f;\n    variable b__flag := x__count_f {op} 0.0f;\n"
+            "    variable x__count_f := 1.0__count_f;\n    variable b__flag := x__count_f {op} 0.0f;\n"
         ));
         assert_eq!(codes(&src), vec!["L0881"], "{op}");
     }
     let src = main_with(
-        "    variable x__count_f := 1.0f;\n    variable y__count_f := minimum(x__count_f, 0.0f);\n",
+        "    variable x__count_f := 1.0__count_f;\n    variable y__count_f := minimum(x__count_f, 0.0f);\n",
     );
     assert_eq!(codes(&src), vec!["L0881"]);
 }
@@ -300,42 +314,58 @@ fn floats_are_compared_only_with_compare() {
 #[test]
 fn floats_and_whole_numbers_never_mix() {
     for body in [
-        "    variable x__count_f := 1.0f;\n    variable y__count_f := x__count_f + 1;\n",
-        "    variable n__count_i range ? := 1.0f;\n",
-        "    variable x__count_f := 1;\n",
-        "    variable x__count_f := 1.0f;\n    variable n__count_i range ? := x__count_f;\n",
-        "    variable x__count_f := 1.0f;\n    variable y__count_f := x__count_f rem 1.0f;\n",
-        "    variable x__count_f := to_float(1.0f);\n",
+        "    variable x__count_f := 1.0__count_f;\n    variable y__count_f := x__count_f + 1__count_i;\n",
+        "    variable n__count_i range ? := 1.0__count_f;\n",
+        "    variable x__count_f := 1__count_i;\n",
+        "    variable x__count_f := 1.0__count_f;\n    variable n__count_i range ? := x__count_f;\n",
+        "    variable x__count_f := 1.0__count_f;\n    variable y__count_f := x__count_f rem 1.0__count_f;\n",
+        "    variable x__count_f := to_float(1.0__count_f);\n",
     ] {
         assert_eq!(codes(&main_with(body)), vec!["L0834"], "{body}");
     }
     let src = main_with(
-        "    variable x__count_f := 1.0f;\n    start context_order on compare(x__count_f, 1) {\n        above, overlap, below {\n            leave context_order;\n        }\n    } end context_order\n",
+        "    variable x__count_f := 1.0__count_f;\n    start context_order on compare(x__count_f, 1__count_i) {\n        above, overlap, below {\n            leave context_order;\n        }\n    } end context_order\n",
     );
     assert_eq!(codes(&src), vec!["L0834"]);
 }
 
 #[test]
 fn float_literals_show_a_fraction_and_are_named() {
-    assert_eq!(codes("constant A__COUNT_F := 1f;\n"), vec!["L0106"]);
+    assert_eq!(codes("constant A__COUNT_F := 1__count_f;\n"), vec!["L0312"]);
     assert_eq!(codes("constant A__COUNT_F := 1.f;\n"), vec!["L0106"]);
-    assert_eq!(codes("constant A__COUNT_F := 1.5f;\n"), Vec::<&str>::new());
     assert_eq!(
-        codes("constant A__COUNT_F := 1.0005f;\n"),
+        codes("constant A__COUNT_F := 1.5__count_f;\n"),
         Vec::<&str>::new()
     );
     assert_eq!(
-        codes("constant A__COUNT_F := 1.000_25f;\n"),
+        codes("constant A__COUNT_F := 1.0005__count_f;\n"),
         Vec::<&str>::new()
     );
-    assert_eq!(codes("constant A__COUNT_F := 1.000_5f;\n"), vec!["L0107"]);
-    let huge = format!("constant A__COUNT_F := 1{}.0f;\n", "_000".repeat(103));
+    assert_eq!(
+        codes("constant A__COUNT_F := 1.000_25__count_f;\n"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("constant A__COUNT_F := 1.000_5__count_f;\n"),
+        vec!["L0107"]
+    );
+    let huge = format!(
+        "constant A__COUNT_F := 1{}.0__count_f;\n",
+        "_000".repeat(103)
+    );
     assert_eq!(codes(&huge), vec!["L0106"]);
-    // R108: only 0.0f and 1.0f are written in an expression.
-    let src = main_with("    variable x__count_f := 1.0f;\n    x__count_f := x__count_f * 2.5f;\n");
-    assert_eq!(codes(&src), vec!["L0851"]);
-    let src =
-        main_with("    variable x__count_f := -1.0f;\n    x__count_f := x__count_f * 0.0f;\n");
+    // R108: a named float stands in an expression; only zero is bare.
+    let src = main_with(
+        "    variable x__count_f := 1.0__count_f;\n    x__count_f := x__count_f * 2.5__count_f;\n",
+    );
+    assert_eq!(codes(&src), Vec::<&str>::new());
+    let src = main_with(
+        "    variable x__count_f := 1.0__count_f;\n    x__count_f := x__count_f * 2.5f;\n",
+    );
+    assert_eq!(codes(&src), vec!["L0311"]);
+    let src = main_with(
+        "    variable x__count_f := -1.0__count_f;\n    x__count_f := x__count_f * 0.0f;\n",
+    );
     assert_eq!(codes(&src), Vec::<&str>::new());
 }
 
@@ -368,39 +398,55 @@ fn float_literals_take_a_signed_exponent() {
         "1.797_693_134_862_315_7e+308f",
     ] {
         assert_eq!(
-            codes(&format!("constant A__COUNT_F := {ok};\n")),
+            codes(&format!(
+                "constant A__COUNT_F := {}__count_f;\n",
+                ok.trim_end_matches('f')
+            )),
             Vec::<&str>::new(),
             "{ok}"
         );
     }
-    let m = messages("constant A__COUNT_F := 1.0e300f;\n");
+    let m = messages("constant A__COUNT_F := 1.0e300__count_f;\n");
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
-        m[0].starts_with("L0106: an exponent always shows its sign: `1.0e+300f`"),
+        m[0].starts_with("L0106: an exponent always shows its sign: `1.0e+300__count_f`"),
         "{m:?}"
     );
-    assert!(m[0].contains("`1.0e-300f`"), "{m:?}");
+    assert!(m[0].contains("`1.0e-300__count_f`"), "{m:?}");
     // Only a float has one, and a float still shows its fraction.
-    let m = messages("constant A__COUNT_Q := 1.0e+3;\n");
+    let m = messages("constant A__COUNT_F := 1.0e+3;\n");
+    assert!(
+        m.iter().any(
+            |m| m.starts_with("L0106: only a float literal has an exponent: `1.0e+3__count_f`")
+        ),
+        "{m:?}"
+    );
+    let m = messages("constant A__COUNT_Q := 1.0e+3__count_q;\n");
     assert!(
         m.iter()
-            .any(|m| m.starts_with("L0106: only a float literal has an exponent: `1.0e+3f`")),
+            .any(|m| m.starts_with("L0312: ") && m.contains("no exponent")),
         "{m:?}"
     );
-    let m = messages("constant A__COUNT_F := 6e+23f;\n");
-    assert!(m[0].contains("`6.0e+23f`"), "{m:?}");
+    let m = messages("constant A__COUNT_F := 6e+23__count_f;\n");
+    assert!(m[0].contains("`6.0e+23__count_f`"), "{m:?}");
     // The digits group as R105 says; the exponent's are few.
     assert_eq!(
-        codes("constant A__COUNT_F := 10000.5e+3f;\n"),
+        codes("constant A__COUNT_F := 10000.5e+3__count_f;\n"),
         vec!["L0107"]
     );
     assert_eq!(
-        codes("constant A__COUNT_F := 1.0e+1_000f;\n"),
+        codes("constant A__COUNT_F := 1.0e+1_000__count_f;\n"),
         vec!["L0107", "L0106"]
     );
     // Too large, or so small it would vanish.
-    assert_eq!(codes("constant A__COUNT_F := 1.0e+309f;\n"), vec!["L0106"]);
-    assert_eq!(codes("constant A__COUNT_F := 1.0e-400f;\n"), vec!["L0106"]);
+    assert_eq!(
+        codes("constant A__COUNT_F := 1.0e+309__count_f;\n"),
+        vec!["L0106"]
+    );
+    assert_eq!(
+        codes("constant A__COUNT_F := 1.0e-400__count_f;\n"),
+        vec!["L0106"]
+    );
 }
 
 #[test]
@@ -409,12 +455,12 @@ fn exponent_literals_are_correctly_rounded() {
     // same digits written out in full.
     let src = program(
         &format!(
-            "constant AVOGADRO__COUNT_F := 6.022_140_76e+23f;
-constant TINY__COUNT_F := 4.940_656_458_412_465_44e-324f;
-constant LARGEST__COUNT_F := 1.797_693_134_862_315_7e+308f;
-constant TENTH__COUNT_F := 1.0e-1f;
-constant SPELLED__COUNT_F := {}f;
-constant HALFWAY__COUNT_F := 9.007_199_254_740_993e+15f;",
+            "constant AVOGADRO__COUNT_F := 6.022_140_76e+23__count_f;
+constant TINY__COUNT_F := 4.940_656_458_412_465_44e-324__count_f;
+constant LARGEST__COUNT_F := 1.797_693_134_862_315_7e+308__count_f;
+constant TENTH__COUNT_F := 1.0e-1__count_f;
+constant SPELLED__COUNT_F := {}__count_f;
+constant HALFWAY__COUNT_F := 9.007_199_254_740_993e+15__count_f;",
             grouped("602214076000000000000000.0")
         ),
         "    variable x__count_f := AVOGADRO__COUNT_F;
@@ -457,24 +503,26 @@ fn floats_take_units() {
             .collect()
     };
     let ok = program(
-        "constant SPEED__METRES_PER_SECOND_F := 2.5f;\nconstant TIME__SECONDS_F := 4.0f;",
-        "    variable d__metres_f := SPEED__METRES_PER_SECOND_F * TIME__SECONDS_F;\n    variable n__metres_i range -100 .. 100 := d__metres_f.round_toward_zero();\n    write_output(\"{d__metres_f:exact} {n__metres_i}\\n\");\n",
+        "constant SPEED__METRES_PER_SECOND_F := 2.5__metres_per_second_f;\nconstant TIME__SECONDS_F := 4.0__seconds_f;",
+        "    variable d__metres_f := SPEED__METRES_PER_SECOND_F * TIME__SECONDS_F;\n    variable n__metres_i range -100__metres_i .. 100__metres_i := d__metres_f.round_toward_zero();\n    write_output(\"{d__metres_f:exact} {n__metres_i}\\n\");\n",
     );
     assert_eq!(codes_in(&ok), Vec::<&str>::new());
     assert_eq!(
         run_in_formats(&recipes, &exact_format(), &ok).unwrap(),
         "10.0 10\n"
     );
-    let wrong =
-        main_with("    variable d__metres_f := 1.0f;\n    variable t__seconds_f := d__metres_f;\n");
+    let wrong = main_with(
+        "    variable d__metres_f := 1.0__metres_f;\n    variable t__seconds_f := d__metres_f;\n",
+    );
     assert_eq!(codes_in(&wrong), vec!["L0713"]);
     // A float converts between scales of its unit (LN-900); a whole array
     // and a key still never do.
-    let scaled =
-        main_with("    variable d__metres_f := 1.0f;\n    variable f__feet_f := d__metres_f;\n");
+    let scaled = main_with(
+        "    variable d__metres_f := 1.0__metres_f;\n    variable f__feet_f := d__metres_f;\n",
+    );
     assert_eq!(codes_in(&scaled), Vec::<&str>::new());
     let array = main_with(
-        "    variable d__metres_f[2] := { all := 1.0f };\n    variable f__feet_f[2] := d__metres_f;\n",
+        "    variable d__metres_f[2__count_i] := { all := 1.0__metres_f };\n    variable f__feet_f[2__count_i] := d__metres_f;\n",
     );
     assert_eq!(codes_in(&array), vec!["L0713"]);
 }
@@ -494,7 +542,7 @@ fn floats_convert_between_scales_of_a_unit() {
     // Too large for binary64: L1009 on both engines.
     let huge = program(
         &format!(
-            "constant BIG__METRES_F := {}f;",
+            "constant BIG__METRES_F := {}__metres_f;",
             grouped(&format!("1{}.0", "0".repeat(307)))
         ),
         "    variable c__centimetres_f := BIG__METRES_F;\n    write_output(\"{c__centimetres_f:exact}\\n\");\n",
@@ -520,7 +568,7 @@ unit fahrenheit is reading of rankine offset 45_967/100;
         .into(),
     }];
     let src = program(
-        "constant LENGTH__METRES_F := 3.55f;\nconstant WARM__CELSIUS_F := 21.5f;",
+        "constant LENGTH__METRES_F := 3.55__metres_f;\nconstant WARM__CELSIUS_F := 21.5__celsius_f;",
         "    variable c__centimetres_f := LENGTH__METRES_F;
     variable f__feet_f := LENGTH__METRES_F;
     variable back__metres_f := f__feet_f;
@@ -547,10 +595,10 @@ fn count_scales_floats_and_whole_numbers() {
         source: "unit metres;\n".into(),
     }];
     let src = program(
-        "constant HALF__COUNT_F := 0.5f;
-constant LENGTH__METRES_F := 3.0f;
-constant THREE__COUNT_I := 3;
-constant WIDTH__METRES_I := 4;",
+        "constant HALF__COUNT_F := 0.5__count_f;
+constant LENGTH__METRES_F := 3.0__metres_f;
+constant THREE__COUNT_I := 3__count_i;
+constant WIDTH__METRES_I := 4__metres_i;",
         "    variable a__metres_f := HALF__COUNT_F * LENGTH__METRES_F;
     variable b__metres_f := LENGTH__METRES_F * HALF__COUNT_F;
     variable c__metres_f := LENGTH__METRES_F / HALF__COUNT_F;
@@ -574,12 +622,12 @@ constant WIDTH__METRES_I := 4;",
         "1.5 1.5 6.0 1.5 12 12\n"
     );
     let added = program(
-        "constant HALF__COUNT_F := 0.5f;\nconstant LENGTH__METRES_F := 3.0f;",
+        "constant HALF__COUNT_F := 0.5__count_f;\nconstant LENGTH__METRES_F := 3.0__metres_f;",
         "    variable a__metres_f := HALF__COUNT_F + LENGTH__METRES_F;\n",
     );
     assert_eq!(codes_in(&added), vec!["L0712"]);
     // A ratio unit nobody declared points to `count`.
-    let ratio = program("constant HALF__RATIO_F := 0.5f;", "");
+    let ratio = program("constant HALF__RATIO_F := 0.5__ratio_f;", "");
     let diags = crate::front_end_formats(&ratio, &recipes, &exact_format()).1;
     assert_eq!(diags.len(), 1, "{diags:#?}");
     assert_eq!(diags[0].code, "L0710");
@@ -604,11 +652,11 @@ pub(crate) fn square_roots() -> (Vec<crate::Recipe>, String, String) {
         source: ROOT_UNITS.into(),
     }];
     let src = program(
-        &format!("constant AREA__SQUARE_METRES_F := 2.0f;
-constant FIELD__HECTARES_F := 4.0f;
-constant TINY__COUNT_F := {}f;
-constant DX__METRES_F := 3.0f;
-constant DY__METRES_F := 4.0f;", grouped(&format!("0.{}1", "0".repeat(320)))),
+        &format!("constant AREA__SQUARE_METRES_F := 2.0__square_metres_f;
+constant FIELD__HECTARES_F := 4.0__hectares_f;
+constant TINY__COUNT_F := {}__count_f;
+constant DX__METRES_F := 3.0__metres_f;
+constant DY__METRES_F := 4.0__metres_f;", grouped(&format!("0.{}1", "0".repeat(320)))),
         "    variable side__metres_f := square_root(AREA__SQUARE_METRES_F);
     variable edge__metres_f := square_root(FIELD__HECTARES_F);
     variable small__count_f := square_root(TINY__COUNT_F);
@@ -636,7 +684,7 @@ fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
         want
     );
     let below = program(
-        "constant TWO__COUNT_F := 2.0f;",
+        "constant TWO__COUNT_F := 2.0__count_f;",
         "    variable x__count_f := 0.0f - TWO__COUNT_F;\n    x__count_f := square_root(x__count_f);\n",
     );
     assert_eq!(
@@ -645,7 +693,7 @@ fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
     );
     let codes_in = |body: &str| -> Vec<&'static str> {
         let src = program(
-            "constant D__METRES_F := 2.0f;\nconstant A__ACRES_F := 2.0f;\nconstant T__CELSIUS_F := 2.0f;\nconstant N__COUNT_I := 2;",
+            "constant D__METRES_F := 2.0__metres_f;\nconstant A__ACRES_F := 2.0__acres_f;\nconstant T__CELSIUS_F := 2.0__celsius_f;\nconstant N__COUNT_I := 2__count_i;",
             body,
         );
         crate::front_end_formats(&src, &recipes, &exact_format())
@@ -686,14 +734,15 @@ fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
 
 #[test]
 fn a_float_takes_no_range() {
-    let src = main_with("    variable x__count_f range 0 .. 1 := 1.0f;\n");
+    let src = main_with("    variable x__count_f range 0 .. 1__count_i := 1.0__count_f;\n");
     assert_eq!(codes(&src), vec!["L0721"]);
-    let src = "procedure main(void) {\n    show(1.0f);\n    return;\n}\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f:exact}\\n\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    show(1.0__count_f);\n    return;\n}\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f:exact}\\n\");\n    return;\n}\n";
     assert_eq!(run(src).unwrap(), "1.0\n");
 }
 
 /// A float as a Lane literal that names it exactly: its exact decimal,
-/// grouped (R105), with `f`, and a `-` before it if negative.
+/// grouped (R105), named in `count` (LN-1144), and a `-` before it if
+/// negative.
 fn literal_of(x: f64) -> String {
     let shown = crate::floats::show(x.abs());
     let sign = if x.is_sign_negative() && x != 0.0 {
@@ -701,7 +750,7 @@ fn literal_of(x: f64) -> String {
     } else {
         ""
     };
-    format!("{sign}{}f", grouped(&shown))
+    format!("{sign}{}__count_f", grouped(&shown))
 }
 
 /// Random floats through every operation, with each result worked out by
@@ -760,7 +809,7 @@ pub(crate) fn random_float_program() -> (String, String) {
 
 procedure show(a__count_f, b__count_f) {
     variable x__count_f := a__count_f + b__count_f;
-    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;
+    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;
     write_output(\"{x__count_f:exact}\\n\");
     x__count_f := a__count_f - b__count_f;
     write_output(\"{x__count_f:exact}\\n\");
@@ -841,15 +890,15 @@ fn random_floats_agree_to_the_bit_on_every_engine() {
 /// and holes, and written directly, on every engine.
 #[test]
 fn floats_are_held_in_arrays_queues_and_nullable_names() {
-    let src = r#"constant HALF__COUNT_F := 0.5f;
+    let src = r#"constant HALF__COUNT_F := 0.5__count_f;
 
 procedure main(void) {
-    variable q__count_f_queue[4] := {};
-    variable xs__count_f[3] := { all := HALF__COUNT_F };
+    variable q__count_f_queue[4__count_i] := {};
+    variable xs__count_f[3__count_i] := { all := HALF__COUNT_F };
     variable m__count_f_n := null;
     q__count_f_queue := q__count_f_queue.add(HALF__COUNT_F);
-    xs__count_f[first + 1] := 1.0f;
-    m__count_f_n := xs__count_f[first + 1];
+    xs__count_f[first + 1__count_i] := 1.0__count_f;
+    m__count_f_n := xs__count_f[first + 1__count_i];
     start loop_each for x__count_f in xs__count_f {
         write_output("{x__count_f:exact}\n");
         restart loop_each;
@@ -912,9 +961,9 @@ fn single_run(src: &str) -> Result<String, Vec<&'static str>> {
     run_in_formats(&single_recipes(), &exact_format(), src)
 }
 
-/// A binary32 value as a Lane literal that names it exactly.
-fn literal32_of(x: f32) -> String {
-    literal_of(f64::from(x))
+/// A binary32 value as a Lane literal that names it exactly, in `unit`.
+fn literal32_of(x: f32, unit: &str) -> String {
+    literal_of(f64::from(x)).replace("__count_f", &format!("__{unit}_f"))
 }
 
 /// Random binary32 floats through every operation, each result worked out
@@ -944,16 +993,16 @@ pub(crate) fn random_float32_program() -> (Vec<crate::Recipe>, String, String) {
         .filter(|x| x.is_finite())
         .collect();
     wild.extend([f32::from_bits(1), -f32::from_bits(0x007F_FFFF), f32::MAX]);
-    let list = |xs: &[f32]| {
+    let list = |xs: &[f32], unit: &str| {
         xs.iter()
-            .map(|x| format!("    {},\n", literal32_of(*x)))
+            .map(|x| format!("    {},\n", literal32_of(*x, unit)))
             .collect::<String>()
     };
     let mut src = format!(
         "constant TAME__VOLTS_F := {{\n{}}};\nconstant WILD__VOLTS_F := {{\n{}}};\nconstant LOAD__OHMS_F := {{\n{}}};\n\n",
-        list(&tame),
-        list(&wild),
-        list(&tame.iter().rev().copied().collect::<Vec<_>>()),
+        list(&tame, "volts"),
+        list(&wild, "volts"),
+        list(&tame.iter().rev().copied().collect::<Vec<_>>(), "ohms"),
     );
     src.push_str(
         "procedure main(void) {
@@ -972,7 +1021,7 @@ procedure show(a__volts_f, b__volts_f, r__ohms_f) {
     variable x__volts_f := a__volts_f + b__volts_f;
     variable p__square_volts_f := a__volts_f * b__volts_f;
     variable i__amps_f := 0.0f;
-    variable n__volts_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;
+    variable n__volts_i range -9_223_372_036_854_775_808__volts_i .. 9_223_372_036_854_775_807__volts_i := 0;
     write_output(\"{x__volts_f:exact}\\n\");
     x__volts_f := a__volts_f - b__volts_f;
     write_output(\"{x__volts_f:exact}\\n{p__square_volts_f:exact}\\n\");
@@ -1062,16 +1111,16 @@ fn binary32_literals_and_conversions_round_once() {
     // halfway point, which would then round to 1; read at binary32 it is
     // above halfway, so 1 + 2^-23.
     let src = program(
-        "constant JUST_ABOVE__VOLTS_F := 1.000_000_059_604_644_775_4f;
-constant JUST_ABOVE__METRES_F := 1.000_000_059_604_644_775_4f;
-constant ODD__VOLTS_I := 9_007_199_791_611_905;
-constant LARGE__VOLTS_F := 3.0e+38f;",
+        "constant JUST_ABOVE__VOLTS_F := 1.000_000_059_604_644_775_4__volts_f;
+constant JUST_ABOVE__METRES_F := 1.000_000_059_604_644_775_4__metres_f;
+constant ODD__VOLTS_I := 9_007_199_791_611_905__volts_i;
+constant LARGE__VOLTS_F := 3.0e+38__volts_f;",
         "    variable v__volts_f := JUST_ABOVE__VOLTS_F;
     variable d__metres_f := JUST_ABOVE__METRES_F;
     write_output(\"{v__volts_f:exact}\\n{d__metres_f:exact}\\n\");
     v__volts_f := to_float(ODD__VOLTS_I);
     write_output(\"{v__volts_f:exact}\\n{LARGE__VOLTS_F:exact}\\n\");
-    v__volts_f := v__volts_f * 1.0f;
+    v__volts_f := v__volts_f * 1.0__count_f;
     write_output(\"{v__volts_f:exact}\\n\");
 ",
     );
@@ -1093,8 +1142,8 @@ constant LARGE__VOLTS_F := 3.0e+38f;",
 #[test]
 fn binary32_and_binary64_meet_only_where_stored() {
     let src = program(
-        "constant THIRD__METRES_F := 0.333_333_333_333_333_3f;
-constant TENTH__VOLTS_F := 0.1f;",
+        "constant THIRD__METRES_F := 0.333_333_333_333_333_3__metres_f;
+constant TENTH__VOLTS_F := 0.1__volts_f;",
         "    variable f__feet_f := THIRD__METRES_F.round_nearest_even();
     variable back__metres_f := f__feet_f;
     variable m__millivolts_f := TENTH__VOLTS_F;
@@ -1135,10 +1184,10 @@ constant TENTH__VOLTS_F := 0.1f;",
 
 #[test]
 fn binary32_checks_stop_at_its_own_limits() {
-    let consts = "constant LARGE__VOLTS_F := 3.0e+38f;
-constant LARGE__METRES_F := 1.0e+39f;
-constant TWO__VOLTS_F := 2.0f;
-constant NEGATIVE__SQUARE_VOLTS_F := -2.0f;";
+    let consts = "constant LARGE__VOLTS_F := 3.0e+38__volts_f;
+constant LARGE__METRES_F := 1.0e+39__metres_f;
+constant TWO__VOLTS_F := 2.0__volts_f;
+constant NEGATIVE__SQUARE_VOLTS_F := -2.0__square_volts_f;";
     for (body, code) in [
         // Finite at binary64, beyond binary32's largest.
         (
@@ -1167,10 +1216,10 @@ constant NEGATIVE__SQUARE_VOLTS_F := -2.0f;";
 
 #[test]
 fn binary32_and_binary64_never_mix_in_an_operation() {
-    let consts = "constant ONE__VOLTS_F := 1.0f;
-constant ONE__METRES_F := 1.0f;
-constant ONE__FEET_F := 1.0f;
-constant HALF__COUNT_F := 0.5f;";
+    let consts = "constant ONE__VOLTS_F := 1.0__volts_f;
+constant ONE__METRES_F := 1.0__metres_f;
+constant ONE__FEET_F := 1.0__feet_f;
+constant HALF__COUNT_F := 0.5__count_f;";
     for (body, want) in [
         // One operation, two widths.
         ("    variable x__feet_f := ONE__FEET_F * HALF__COUNT_F;\n", vec!["L0899"]),
@@ -1183,7 +1232,7 @@ constant HALF__COUNT_F := 0.5f;";
         ("    variable f__feet_f := ONE__METRES_F;\n", vec!["L0898"]),
         ("    variable f__feet_f := ONE__METRES_F.round_toward_zero();\n", vec!["L0898"]),
         // A literal or `to_float` takes the width it meets.
-        ("    variable v__volts_f := (ONE__VOLTS_F + 1.0f) * 1.0f;\n", vec![]),
+        ("    variable v__volts_f := (ONE__VOLTS_F + 1.0__volts_f) * 1.0__count_f;\n", vec![]),
         // A stored binary32 value widens exactly.
         ("    variable f__feet_f := ONE__FEET_F;\n    variable d__metres_f := f__feet_f;\n", vec![]),
     ] {
@@ -1204,15 +1253,15 @@ constant HALF__COUNT_F := 0.5f;";
     );
     // A literal binary32 can't hold.
     assert_eq!(
-        single_codes("constant BIG__VOLTS_F := 1.0e+39f;\n"),
+        single_codes("constant BIG__VOLTS_F := 1.0e+39__volts_f;\n"),
         vec!["L0106"]
     );
     assert_eq!(
-        single_codes("constant TINY__VOLTS_F := 1.0e-50f;\n"),
+        single_codes("constant TINY__VOLTS_F := 1.0e-50__volts_f;\n"),
         vec!["L0106"]
     );
     assert_eq!(
-        single_codes("constant TINY__METRES_F := 1.0e-50f;\n"),
+        single_codes("constant TINY__METRES_F := 1.0e-50__metres_f;\n"),
         Vec::<&str>::new()
     );
     // Only 32 and 64 bits.
@@ -1220,7 +1269,12 @@ constant HALF__COUNT_F := 0.5f;";
         file: "units.recipe".into(),
         source: "unit volts float 16;\n".into(),
     }];
-    let d = crate::front_end_formats("constant A__VOLTS_F := 1.0f;\n", &bad, &exact_format()).1;
+    let d = crate::front_end_formats(
+        "constant A__VOLTS_F := 1.0__volts_f;\n",
+        &bad,
+        &exact_format(),
+    )
+    .1;
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0711"]);
 }
 
@@ -1237,12 +1291,12 @@ fn inexact_literals_are_listed_for_review() {
     assert_eq!(crate::floats::exact_decimal("100.0"), "100.0");
     assert_eq!(crate::floats::exact_decimal("0.0e+5"), "0.0");
     let src = program(
-        "constant TENTH__METRES_F := 0.1f;
-constant TENTH__VOLTS_F := 0.1f;
-constant HALF__METRES_F := 0.5f;
-constant BIG__METRES_F := 1.0e+300f;
-constant QUARTER__VOLTS_F := 2.5e-1f;",
-        "    variable d__metres_f := TENTH__METRES_F * 1.0f;\n",
+        "constant TENTH__METRES_F := 0.1__metres_f;
+constant TENTH__VOLTS_F := 0.1__volts_f;
+constant HALF__METRES_F := 0.5__metres_f;
+constant BIG__METRES_F := 1.0e+300__metres_f;
+constant QUARTER__VOLTS_F := 2.5e-1__volts_f;",
+        "    variable d__metres_f := TENTH__METRES_F * 1.0__count_f;\n",
     );
     let (checked, diags) = crate::front_end_formats(&src, &single_recipes(), &exact_format());
     assert!(diags.is_empty(), "{diags:#?}");
@@ -1251,15 +1305,15 @@ constant QUARTER__VOLTS_F := 2.5e-1f;",
         listed,
         format!(
             "Float literals that aren't exact in binary (LN-624), each naming the float nearest it, rounded once to nearest even at its width:
-  main.lane:1:29  `0.1f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625
-  main.lane:2:28  `0.1f` (binary32) names 0.100000001490116119384765625
-  main.lane:4:27  `1.0e+300f` (binary64) names {}
+  main.lane:1:29  `0.1__metres_f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625
+  main.lane:2:28  `0.1__volts_f` (binary32) names 0.100000001490116119384765625
+  main.lane:4:27  `1.0e+300__metres_f` (binary64) names {}
 3 of 6 float literals round; the others are exact.
 ",
             crate::floats::show(1e300)
         )
     );
-    let exact = program("constant HALF__METRES_F := 0.5f;", "");
+    let exact = program("constant HALF__METRES_F := 0.5__metres_f;", "");
     let (checked, _) = crate::front_end_formats(&exact, &single_recipes(), &exact_format());
     assert_eq!(
         crate::floats::listing(&checked, "main.lane"),

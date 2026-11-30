@@ -6,7 +6,7 @@
 //!   c.restarts() < N { a[first + c.restarts()] := ...; restart c; }`, whose
 //!   one statement stores an element of an array from elements of arrays at
 //!   the same position, single values, and the operators that work on
-//!   arrays. It is `a[first .. first + (N - 1)] := ...;`, each array read as a view.
+//!   arrays. It is `a[first .. first + (N - 1__count_i)] := ...;`, each array read as a view.
 //! - **L0928**, a reduction: a for-each over an array (or nested ones over
 //!   its rows), or a counted loop, whose one statement adds each element to
 //!   a total, counts the elements equal to a value, keeps the largest or
@@ -17,7 +17,7 @@
 //! A loop is flagged only when the array form gives the same results:
 //! nothing else in the body, no early exit, no element read at another
 //! position, the counter used only as a position, and nothing but the
-//! target (or total) changed. Counter variables (`i := i + 1;`) are not
+//! target (or total) changed. Counter variables (`i := i + 1__count_i;`) are not
 //! read yet (LN-683).
 
 use super::elementwise;
@@ -169,7 +169,7 @@ impl Lint<'_> {
             return false;
         };
         let count = show(rhs);
-        let view = |a: &str| format!("{a}[first .. first + ({count} - 1)]");
+        let view = |a: &str| format!("{a}[first .. first + ({count} - 1__count_i)]");
         // A reduction of the elements at the counter.
         let table = self.table;
         let element = |e: &Expr| at_counter(e, &c.norm).filter(|_| elements(table.ty(e)).is_none());
@@ -235,7 +235,7 @@ impl Lint<'_> {
                 *ok = false;
                 return None;
             }
-            return Some(format!("{arr}[first .. first + ({count} - 1)]"));
+            return Some(format!("{arr}[first .. first + ({count} - 1__count_i)]"));
         }
         match &e.kind {
             ExprKind::Binary { op, lhs, rhs } => {
@@ -362,7 +362,7 @@ fn fold_of<'s>(s: &'s Stmt, item: &str) -> Option<(Name, Fold)> {
                 return None;
             };
             let is_acc = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if n.norm == acc.norm);
-            // A count: `n := n + 1;` when the item equals a value.
+            // A count: `n := n + 1__count_i;` when the item equals a value.
             let counted = matches!(&v.kind, ExprKind::Binary { op: BinOp::Add, lhs, rhs }
                 if is_acc(lhs) && matches!(&rhs.kind, ExprKind::Int(s) if s == "1"));
             if counted {

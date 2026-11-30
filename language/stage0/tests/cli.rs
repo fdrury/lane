@@ -46,17 +46,17 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    write_output(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "constant DOUBLING__COUNT_I := 2__count_i;\nfunction twice__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3__count_i);\nprocedure main(void) {\n    write_output(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (
             "warning",
-            "procedure main(void) {\n    variable Total__count_i range ? := 1;\n    write_output(\"{Total__count_i}\\n\");\n    return;\n}\n",
+            "procedure main(void) {\n    variable Total__count_i range ? := 1__count_i;\n    write_output(\"{Total__count_i}\\n\");\n    return;\n}\n",
             "L0902",
         ),
         (
             "run_error",
-            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n",
+            "constant SIZE__COUNT_I := 2__count_i;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n",
             "L1001",
         ),
     ];
@@ -99,7 +99,7 @@ fn each_diagnostic_is_reported_once() {
 fn units_are_listed_and_checked() {
     let p = Program::new(
         "units",
-        "procedure main(void) {\n    variable d__metres_i range ? := 7;\n    write_output(to_count(d__metres_i));\n    variable far__metres_i range ? := d__metres_i * d__metres_i;\n    return;\n}\n",
+        "procedure main(void) {\n    variable d__metres_i range ? := 7__metres_i;\n    write_output(to_count(d__metres_i));\n    variable far__metres_i range ? := d__metres_i * d__metres_i;\n    return;\n}\n",
     );
     std::fs::write(
         p.0.join("units.recipe"),
@@ -134,7 +134,7 @@ fn units_are_listed_and_checked() {
 fn proven_builds_refuse_unproven_checks() {
     let p = Program::new(
         "proven",
-        "procedure main(void) {\n    variable n__count_i range 0 .. 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
+        "procedure main(void) {\n    variable n__count_i range 0 .. 9__count_i;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
     );
     let check = stderr_of(&["check", &p.file(), "--proven", "--main", "main"]);
     assert!(
@@ -226,7 +226,7 @@ fn exit_statuses_tell_what_happened() {
     );
     let run = Program::new(
         "status_run",
-        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    return;\n}\n",
+        "constant SIZE__COUNT_I := 2__count_i;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    return;\n}\n",
     );
     let fine = Program::new(
         "status_fine",
@@ -269,7 +269,7 @@ fn exit_statuses_tell_what_happened() {
 fn ir_prints_the_lowered_program() {
     let p = Program::new(
         "ir",
-        "procedure main(void) {\n    variable total__count_i range ? := 1;\n    total__count_i := total__count_i + 1;\n    write_output(\"{total__count_i}\\n\");\n    return;\n}\n",
+        "procedure main(void) {\n    variable total__count_i range ? := 1__count_i;\n    total__count_i := total__count_i + 1__count_i;\n    write_output(\"{total__count_i}\\n\");\n    return;\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
         .args(["ir", &p.file(), "--main", "main"])
@@ -297,7 +297,7 @@ fn ir_prints_the_lowered_program() {
 fn ir_text_runs_and_builds_like_its_source() {
     let p = Program::new(
         "ir_back",
-        "constant LIMIT__COUNT_I := 4;\nprocedure main(void) {\n    variable total__count_i range 0 .. 100 := 1;\n    start loop_more if total__count_i < LIMIT__COUNT_I {\n        total__count_i := total__count_i + 1;\n        restart loop_more;\n    } end loop_more\n    write_output(\"total {total__count_i}\\n\");\n    return;\n}\n",
+        "constant LIMIT__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable total__count_i range 0 .. 100__count_i := 1__count_i;\n    start loop_more if total__count_i < LIMIT__COUNT_I {\n        total__count_i := total__count_i + 1__count_i;\n        restart loop_more;\n    } end loop_more\n    write_output(\"total {total__count_i}\\n\");\n    return;\n}\n",
     );
     let lane = env!("CARGO_BIN_EXE_lane");
     let ir = p.0.join("main.ir");
@@ -401,7 +401,7 @@ fn wsl() -> bool {
 fn a_failed_write_exits_1_quietly_on_every_engine() {
     let p = Program::new(
         "closed_pipe",
-        "constant TIMES__COUNT_I := 200_000;\nprocedure main(void) {\n    start loop_write if loop_write.restarts() < TIMES__COUNT_I {\n        write_output(\"a line of output\\n\");\n        restart loop_write;\n    } end loop_write\n    write_error(\"finished\\n\");\n    return;\n}\n",
+        "constant TIMES__COUNT_I := 200_000__count_i;\nprocedure main(void) {\n    start loop_write if loop_write.restarts() < TIMES__COUNT_I {\n        write_output(\"a line of output\\n\");\n        restart loop_write;\n    } end loop_write\n    write_error(\"finished\\n\");\n    return;\n}\n",
     );
     let file = p.file();
     let vm = into_closed_pipe(
@@ -454,7 +454,7 @@ fn a_failed_write_exits_1_quietly_on_every_engine() {
 fn inexact_float_literals_are_listed() {
     let p = Program::new(
         "floats",
-        "constant TENTH__COUNT_F := 0.1f;\nconstant HALF__COUNT_F := 0.5f;\n\nprocedure main(void) {\n    return;\n}\n",
+        "constant TENTH__COUNT_F := 0.1__count_f;\nconstant HALF__COUNT_F := 0.5__count_f;\n\nprocedure main(void) {\n    return;\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
         .args(["floats", &p.file()])
@@ -463,7 +463,7 @@ fn inexact_float_literals_are_listed() {
     let listing = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success(), "{listing}");
     assert!(
-        listing.contains(":1:28  `0.1f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625\n"),
+        listing.contains(":1:28  `0.1__count_f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625\n"),
         "{listing}"
     );
     assert!(listing.contains("1 of 2 float literals round"), "{listing}");

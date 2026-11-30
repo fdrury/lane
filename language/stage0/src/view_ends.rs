@@ -3,7 +3,7 @@
 //! parser reads a view as its start and its length (`ExprKind::View`), so
 //! the parser turns the end into a length here: `end - start + 1`, worked
 //! out on the terms of both sums, so that what is written twice cancels.
-//! `x[first + i .. first + i + (n - 1)]` has the length `n` itself, the
+//! `x[first + i .. first + i + (n - 1__count_i)]` has the length `n` itself, the
 //! same tree as before LN-010, and so the same checks, ranges, and code.
 //! `x[s .. last]` runs to the end, as a view with no length.
 //!
@@ -129,7 +129,7 @@ fn node(kind: ExprKind, span: Span) -> Expr {
 }
 
 fn int(v: i128, span: Span) -> Expr {
-    node(ExprKind::Int(v.to_string()), span)
+    node(ExprKind::Int(v.to_string().into()), span)
 }
 
 fn binary(op: BinOp, lhs: Expr, rhs: Expr, span: Span) -> Expr {
@@ -267,7 +267,7 @@ pub fn end_text(start: &Expr, count: Option<&Expr>) -> String {
                 }
                 _ => {
                     return format!(
-                        "{} + {} - 1",
+                        "{} + {} - 1__count_i",
                         crate::units::show(start),
                         crate::units::show(count)
                     )
@@ -292,9 +292,9 @@ pub fn end_text(start: &Expr, count: Option<&Expr>) -> String {
         .map(|(_, t)| shown(t))
         .collect();
     if sum.konst > 0 {
-        pos.push(sum.konst.to_string());
+        pos.push(format!("{}__count_i", sum.konst));
     } else if sum.konst < 0 {
-        neg.push((-sum.konst).to_string());
+        neg.push(format!("{}__count_i", -sum.konst));
     }
     match (pos.is_empty(), neg.is_empty()) {
         (true, true) => anchor,

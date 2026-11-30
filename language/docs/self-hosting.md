@@ -39,7 +39,7 @@ already: all 167 files give identical token listings.
 
 ## 2. What stage 1 must do
 
-A compiler is a pipeline. For one line, `total__count_i := a__count_i + 1;`:
+A compiler is a pipeline. For one line, `total__count_i := a__count_i + 1__count_i;`:
 
 1. **Lex**: bytes to tokens. `total__count_i` is a name, `:=` a symbol,
    `1` a whole number, each with its line and column.
@@ -155,7 +155,7 @@ record token {
 
 Its text is the source between its two places, read again when needed:
 the printer does it, and the parser will. The tokens of a file go in a
-fixed array, `tokens__token[262_144]`.
+fixed array, `tokens__token[262_144__count_i]`.
 
 ### The syntax tree as node arrays linked by index
 
@@ -172,7 +172,7 @@ record node {
 }
 ```
 
-For `total__count_i := a__count_i + 1;` (position 0 means "none"):
+For `total__count_i := a__count_i + 1__count_i;` (position 0 means "none"):
 
 | node | kind | child | sibling |
 |-----:|------|------:|--------:|

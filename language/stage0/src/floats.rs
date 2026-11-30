@@ -187,14 +187,14 @@ pub fn exact_decimal(digits: &str) -> String {
 /// even, at the width of where it is (LN-620).
 pub fn listing(program: &crate::ast::Program, file: &str) -> String {
     use crate::ast::ExprKind;
-    let mut found: Vec<(crate::span::Span, String, bool)> = Vec::new();
+    let mut found: Vec<(crate::span::Span, crate::lexer::Num, bool)> = Vec::new();
     crate::typed::each_expr(program, &mut |e| {
         // Only literals as written: one the compiler wrote (a starting
-        // value, R112) spans its whole declaration.
-        let written = |digits: &str| {
+        // value, R112) spans its whole declaration. A named one spans its
+        // name too (LN-1144).
+        let written = |digits: &crate::lexer::Num| {
             e.span.end_line == e.span.line
-                && (e.span.end_col - e.span.col) as usize
-                    == crate::lexer::show_int(digits).len() + 1
+                && (e.span.end_col - e.span.col) as usize == digits.written(true).len()
         };
         if let ExprKind::Float { digits, single } = &e.kind {
             if e.span.file == 0 && written(digits) {
@@ -218,10 +218,10 @@ pub fn listing(program: &crate::ast::Program, file: &str) -> String {
             let names = show(named.abs());
             (exact != names).then(|| {
                 format!(
-                    "  {file}:{}:{}  `{}f` ({width}) names {names}\n",
+                    "  {file}:{}:{}  `{}` ({width}) names {names}\n",
                     span.line,
                     span.col,
-                    crate::lexer::show_int(digits)
+                    digits.written(true)
                 )
             })
         })

@@ -780,7 +780,7 @@ impl<'a> Parser<'a> {
     /// An encoding (R80, R122, LN-301), one line each, every line ending
     /// with `,`: the type first, then the boundary (K5). Of a choice:
     /// `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
-    /// and `null := 3,` for a code that decodes to `null`. Of a record, a
+    /// and `null := 3__count_i,` for a code that decodes to `null`. Of a record, a
     /// bit layout (LN-207): `byte[8],`, the byte order and bit numbering
     /// as bare names, then `speed__count_i := bits[first + 3 .. first +
     /// 14],` per field (with an optional signedness and `offset`), and
@@ -1335,7 +1335,7 @@ impl<'a> Parser<'a> {
                             "a `.liner` holds only public constants, the signatures of public functions and procedures, the types and units they use, and the encodings of its choices",
                         )
                         .with_help(
-                            "e.g. `constant LIMIT__COUNT_I := 64;`, `function digit_value__count_i(symbol__character);`, or `unit nautical_miles;`; bodies go in the `.lane` file",
+                            "e.g. `constant LIMIT__COUNT_I := 64__count_i;`, `function digit_value__count_i(symbol__character);`, or `unit nautical_miles;`; bodies go in the `.lane` file",
                         ),
                     );
                     Err(())
@@ -1443,7 +1443,7 @@ impl<'a> Parser<'a> {
             let span = self.span();
             self.diags.push(
                 Diagnostic::error("L0722", span, "array sizes come before the range").with_help(
-                    "write `variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };`",
+                    "write `variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };`",
                 ),
             );
             return Err(());
@@ -1525,7 +1525,7 @@ impl<'a> Parser<'a> {
             return;
         }
         match i64::try_from(v) {
-            Ok(n) => e.kind = ExprKind::Int(n.to_string()),
+            Ok(n) => e.kind = ExprKind::Int(n.to_string().into()),
             Err(_) => self.diags.push(
                 Diagnostic::error(
                     "L0106",
@@ -1737,7 +1737,7 @@ impl<'a> Parser<'a> {
                         "`all` comes first in a list, before the members it doesn't cover",
                     )
                     .with_help(
-                        "move `all := value,` to the first line: `{ all := 0, NORTH__HEADING := 5, }` gives every member 0 but `NORTH__HEADING` (LN-482)",
+                        "move `all := value,` to the first line: `{ all := 0, NORTH__HEADING := 5__count_i, }` gives every member 0 but `NORTH__HEADING` (LN-482)",
                     ),
                 );
                 return Err(());
@@ -2512,7 +2512,7 @@ impl<'a> Parser<'a> {
                 let place = self.primary()?;
                 if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
                     // `x++;` and `x--;` were removed (LN-316): a change is
-                    // an assignment, `x := x + 1;`. It is read as that, so
+                    // an assignment, `x := x + 1__count_i;`. It is read as that, so
                     // nothing cascades from it.
                     let (op, sign) = if *self.peek() == Tok::PlusPlus {
                         (BinOp::Add, "+")
@@ -2523,9 +2523,18 @@ impl<'a> Parser<'a> {
                     let shown = self.text_of(place.span);
                     self.diags.push(no_increment(at, sign, &shown));
                     let end = self.expect(Tok::Semi, "`;`")?;
+                    // The `1` carries the place's name (LN-1144).
+                    let unit = one_unit(&shown);
                     let one = Expr {
                         id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Int("1".into()),
+                        kind: match crate::names::letter(&unit) {
+                            Some('q') => ExprKind::Decimal(Num::named("1", unit)),
+                            Some('f') => ExprKind::Float {
+                                digits: Num::named("1.0", unit),
+                                single: false,
+                            },
+                            _ => ExprKind::Int(Num::named("1", unit)),
+                        },
                         span: at,
                     };
                     let value = Expr {
@@ -3099,7 +3108,7 @@ impl<'a> Parser<'a> {
     #[inline(never)]
     fn element_step(&mut self, mut e: Expr) -> PResult<Expr> {
         // An element of an array that is not a plain name, such
-        // as an array field (`cities.names__character[3]`).
+        // as an array field (`cities.names__character[3__count_i]`).
         let mut indices: Vec<Expr> = Vec::new();
         let mut view = None;
         while *self.peek() == Tok::LBracket {
@@ -3605,7 +3614,7 @@ impl<'a> Parser<'a> {
         Ok((dims, names))
     }
 
-    /// `base[x: first + 3, y: all]`: every dimension of an array named in
+    /// `base[x: first + 3__count_i, y: all]`: every dimension of an array named in
     /// one bracket (R56), as written. `dims::resolve` puts it in
     /// declaration order. Inside a part, `last` is that dimension's last
     /// position, filled in there.
@@ -3675,7 +3684,7 @@ impl<'a> Parser<'a> {
                     at,
                     "a named array is indexed in one bracket, every dimension named (R56)",
                 )
-                .with_help("write every dimension in the first bracket: `grid[x: first + 3, y: first + 5]`"),
+                .with_help("write every dimension in the first bracket: `grid[x: first + 3__count_i, y: first + 5__count_i]`"),
             );
             return Err(());
         }
@@ -3690,7 +3699,7 @@ impl<'a> Parser<'a> {
     }
 
     /// One `[...]` of `of`: an index, or a view's start and length (R84):
-    /// `[first + 6 .. first + 12]` gives `Some(Some(7))`, `[first + 6 ..
+    /// `[first + 6__count_i .. first + 12__count_i]` gives `Some(Some(7))`, `[first + 6 ..
     /// last]` gives `Some(None)`, and `[all]`, the whole dimension
     /// (LN-254), is `[first .. last]`, which is never written itself.
     /// Inside the index and both ends, `last` is `of`'s last position
@@ -3790,12 +3799,12 @@ impl<'a> Parser<'a> {
                     crate::view_ends::EndError::Unanchored => (
                         "L0827",
                         format!("`{shown}` is a view's end, so it is written from an anchor (R99)"),
-                        "the anchors are `first` and `last`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
+                        "the anchors are `first` and `last`, plus or minus a count: `[first + i .. first + i + (n - 1__count_i)]`".to_string(),
                     ),
                     crate::view_ends::EndError::Twice => (
                         "L0826",
                         format!("the view's end `{shown}` counts from an anchor twice, or subtracts one"),
-                        "write one anchor, then the counts after it: `[first + i .. first + (w - 1)]`".to_string(),
+                        "write one anchor, then the counts after it: `[first + i .. first + (w - 1__count_i)]`".to_string(),
                     ),
                     crate::view_ends::EndError::BeforeStart(by) => (
                         "L0232",
@@ -3803,7 +3812,7 @@ impl<'a> Parser<'a> {
                             "the view's end is {by} position(s) before its start; an empty view ends one before it starts"
                         ),
                         format!(
-                            "the end is in the view: `[{0} .. {0}]` is one element, and `{0} - 1` the least end, for an empty view",
+                            "the end is in the view: `[{0} .. {0}]` is one element, and `{0} - 1__count_i` the least end, for an empty view",
                             crate::units::show(index)
                         ),
                     ),
@@ -4038,7 +4047,7 @@ impl<'a> Parser<'a> {
                         "`first` is a position, so it can't be a view's length",
                     )
                     .with_help(
-                        "use it in the view's start; the length is a count: `x[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`",
+                        "use it in the view's start; the length is a count: `x[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`",
                     ),
                 );
                 Err(())
@@ -4076,7 +4085,7 @@ impl<'a> Parser<'a> {
                         "`last` is a position, so it can't be a view's length",
                     )
                     .with_help(
-                        "use it in the view's start, `x[last - 3 .. last]`, or run to the end with `x[first + i .. last]`",
+                        "use it in the view's start, `x[last - 3__count_i .. last]`, or run to the end with `x[first + i .. last]`",
                     ),
                 );
                 Err(())
@@ -4089,7 +4098,7 @@ impl<'a> Parser<'a> {
                         "`last` is used only inside an index or a view's start",
                     )
                     .with_help(
-                        "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.capacity() - 1`",
+                        "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1__count_i]`; elsewhere, the last position is `x.capacity() - 1`",
                     ),
                 );
                 Err(())
@@ -4102,7 +4111,7 @@ impl<'a> Parser<'a> {
     /// number). One beyond is L0106 when checking, as a binary or hex one
     /// is (LN-994), never a stop when the program runs; it is read as `0`
     /// so nothing else reports it.
-    fn whole_literal(&mut self, digits: String, negated: bool, span: Span) -> String {
+    fn whole_literal(&mut self, digits: Num, negated: bool, span: Span) -> Num {
         const LEAST: u128 = 1 << 63;
         let plain = digits.replace('_', "");
         // Not digits alone (`1f`): the lexer has reported it already.
@@ -4129,13 +4138,16 @@ impl<'a> Parser<'a> {
                 "whole numbers are 64-bit: -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 (LN-1343); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
             ),
         );
-        "0".to_string()
+        Num {
+            digits: "0".to_string(),
+            unit: digits.unit,
+        }
     }
 
     /// (Split out of `primary_base`, so a nested expression costs the
     /// recursion a small frame in a debug build.)
     #[inline(never)]
-    fn float_literal(&mut self, start: Span, mut s: String) -> PResult<Expr> {
+    fn float_literal(&mut self, start: Span, mut s: Num) -> PResult<Expr> {
         self.bump();
         if crate::floats::literal(&s).is_none() {
             self.diags.push(
@@ -4146,7 +4158,7 @@ impl<'a> Parser<'a> {
                 )
                 .with_help("a float is at most about 1.8 * 10^308 in size, and the smallest that isn't zero is about 4.9 * 10^-324"),
             );
-            s = "0.0".to_string();
+            s.digits = "0.0".to_string();
         }
         Ok(Expr {
             id: crate::ast::NodeId::NONE,
@@ -4409,7 +4421,25 @@ fn no_increment(at: Span, sign: &str, place: &str) -> Diagnostic {
         at,
         format!("Lane has no `{sign}{sign}`: a change is an assignment (LN-316)"),
     )
-    .with_help(format!("write `{place} := {place} {sign} 1;`"))
+    .with_help(format!(
+        "write `{place} := {place} {sign} 1__{};`",
+        one_unit(place)
+    ))
+}
+
+/// The unit and letter a `1` added to `place` carries (LN-1144): the
+/// place's own, `count_i` where its name says none, `count_i` for a
+/// position (it moves by a count, LN-1013).
+fn one_unit(place: &str) -> String {
+    let base = place.split('[').next().unwrap_or(place);
+    let name = base.rsplit('.').next().unwrap_or(base);
+    let norm = name.to_ascii_lowercase();
+    let unit = crate::names::unit(&norm).unwrap_or("");
+    let plain = unit.strip_suffix("_n").unwrap_or(unit);
+    match crate::names::number_unit(plain) {
+        Some("index") | None => "count_i".to_string(),
+        Some(_) => plain.to_string(),
+    }
 }
 
 /// Dimension names for fix-its, when the program gives none (R56).

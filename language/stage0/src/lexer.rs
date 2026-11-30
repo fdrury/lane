@@ -62,7 +62,7 @@ pub enum Kw {
     // Outcomes (R38).
     Outcome,
     Gives,
-    // Ranges of whole numbers (R22, R98): `range 0 .. 9`, `range ?`.
+    // Ranges of whole numbers (R22, R98): `range 0 .. 9__count_i`, `range ?`.
     Range,
     To,
     // A set's sort order (R103): `order (count__count_i descending,
@@ -288,7 +288,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     proof("from", Kw::From),
     current("all", KeywordKind::Other, Kw::All),
     // Anchors of an index or a view's start (R99): `x[first + i]` and
-    // `x[last - 1]`. After `.` they are a collection's methods,
+    // `x[last - 1__count_i]`. After `.` they are a collection's methods,
     // `q.first()` and `q.last()` (R92).
     current("first", KeywordKind::Other, Kw::First),
     current("last", KeywordKind::Other, Kw::Last),
@@ -341,11 +341,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
     current("gives", KeywordKind::Declaration, Kw::Gives),
     // A whole number's range (R22, R98), after its name and any sizes:
-    // `variable floor__count_i range -10_000 .. 10_000 := 0;`, or
+    // `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, or
     // `range ?` for a local whose range the compiler calculates.
     current("range", KeywordKind::Declaration, Kw::Range),
     current("to", KeywordKind::Declaration, Kw::To),
-    // A fixed-point value's step (LN-108): `range 0.0 .. 120.0 delta 0.01`.
+    // A fixed-point value's step (LN-108): `range 0.0 .. 120.0__count_q delta 0.01`.
     current("delta", KeywordKind::Declaration, Kw::Delta),
     // A set's sort order (R103), after its name and capacity:
     // `variable common__letter_count_set[26] order (count__count_i
@@ -432,15 +432,120 @@ pub fn keywords_json() -> String {
     format!("{{\n  \"keywords\": [\n{}\n  ]\n}}\n", items.join(",\n"))
 }
 
+/// A number as the lexer reads it: its digits without `_` (a float's
+/// without its `f`), and, for a named number (LN-317, LN-1144), the unit
+/// and representation letter written after `__`: `metres_i` in
+/// `5__metres_i`, `volts_f` in `2.5__volts_f`. A bare number has none;
+/// only `0` is written bare (L0311). It reads as its digits wherever only
+/// the value matters.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct Num {
+    pub digits: String,
+    pub unit: Option<String>,
+}
+
+impl Num {
+    /// A named number: `digits` in `unit` (`metres_i`).
+    pub fn named(digits: impl Into<String>, unit: impl Into<String>) -> Num {
+        Num {
+            digits: digits.into(),
+            unit: Some(unit.into()),
+        }
+    }
+
+    /// The number as written, its name too: `5__metres_i`, `2.5__volts_f`
+    /// (a bare float keeps its `f`: `0.5f`).
+    pub fn written(&self, float: bool) -> String {
+        let shown = show_int(&self.digits);
+        match (&self.unit, float) {
+            (Some(u), _) => format!("{shown}__{u}"),
+            (None, true) => format!("{shown}f"),
+            (None, false) => shown,
+        }
+    }
+}
+
+impl From<String> for Num {
+    fn from(digits: String) -> Num {
+        Num { digits, unit: None }
+    }
+}
+
+impl From<&str> for Num {
+    fn from(digits: &str) -> Num {
+        Num::from(digits.to_string())
+    }
+}
+
+impl std::ops::Deref for Num {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.digits
+    }
+}
+
+impl PartialEq<str> for Num {
+    fn eq(&self, other: &str) -> bool {
+        self.digits == other
+    }
+}
+
+impl PartialEq<&str> for Num {
+    fn eq(&self, other: &&str) -> bool {
+        self.digits == *other
+    }
+}
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.digits)
+    }
+}
+
+/// What may follow `__` in a named number: a number's unit and its letter,
+/// `metres_i`, `volts_q`, `count_f`. The letter says the form: `_i` a
+/// whole number, `_q` fixed point (with or without a fraction), `_f` a
+/// float (its fraction always shown, an exponent allowed). `Err` says what
+/// is wrong.
+pub fn number_name(name: &str) -> Result<(&str, char), String> {
+    let Some((unit, letter)) = name.rsplit_once('_') else {
+        return Err(format!(
+            "`{name}` is not a number's unit and letter, such as `count_i`"
+        ));
+    };
+    let ok_unit = !unit.is_empty()
+        && unit
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && unit.as_bytes()[0].is_ascii_lowercase()
+        && !unit.contains("__")
+        && !unit.ends_with('_');
+    match letter {
+        "i" | "q" | "f" if ok_unit => Ok((unit, letter.as_bytes()[0] as char)),
+        "r" if ok_unit => Err("a bounded fraction (`_r`) is not built yet (LN-066)".to_string()),
+        "n" => Err(
+            "a number is never null, so its name has no `_n`: `5__metres_i`".to_string(),
+        ),
+        _ => Err(format!(
+            "`{name}` is not a number's unit and letter: a named number ends in its unit and `_i`, `_q`, or `_f`, such as `5__metres_i`"
+        )),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tok {
     Ident(String),
     Keyword(Kw),
-    Int(String),
-    Decimal(String),
+    /// A whole number, bare (`0`) or named (`5__metres_i`, LN-317); a
+    /// binary or hex one named as a whole number (`0xFFF__kilopascals_i`)
+    /// is one too, its digits in decimal.
+    Int(Num),
+    /// A decimal number: fixed point (`2.5__volts_q`, LN-108).
+    Decimal(Num),
     /// A float literal (R59, R60): a decimal number followed by `f`,
-    /// `0.5f`. The text is the digits without `_` or the `f`.
-    Float(String),
+    /// `0.5f`, or named, `0.5__count_f`. The text is the digits without
+    /// `_` or the `f`.
+    Float(Num),
     Str(String),
     /// A text literal with at least one hole (LN-253).
     Holes(Vec<LexPart>),
@@ -891,15 +996,93 @@ fn lex_in(
             c.bump();
             c.bump();
             let start = c.pos;
+            // `__` and a letter after the digits start a name (LN-1144).
+            let name_at = |c: &Cursor| {
+                c.peek() == Some(b'_')
+                    && c.peek2() == Some(b'_')
+                    && source
+                        .as_bytes()
+                        .get(c.pos + 2)
+                        .is_some_and(|b| b.is_ascii_alphabetic())
+            };
             while c
                 .peek()
                 .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && !name_at(&c)
             {
                 c.bump();
             }
             let written = &source[start..c.pos];
             let digits = written.replace('_', "");
             let radix = if hex { 16 } else { 2 };
+            // A whole number written in binary or hex carries its name
+            // (`0b1111_1111_1111__kilopascals_i`, LN-994, LN-1144): a raw
+            // code, a whole number of its unit. A bare one is a bit
+            // pattern.
+            if name_at(&c) {
+                c.bump();
+                c.bump();
+                let from = c.pos;
+                while c
+                    .peek()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    c.bump();
+                }
+                let name = source[from..c.pos].to_ascii_lowercase();
+                let t = make(&c, Tok::Int("0".into()));
+                let value = u64::from_str_radix(&digits, radix)
+                    .ok()
+                    .filter(|v| *v <= i64::MAX as u64 && !digits.is_empty());
+                let wanted = grouped(&digits, 4);
+                if value.is_some() && written != wanted {
+                    let prefix = &source[begin..start];
+                    diags.push(grouping(
+                        t.span,
+                        &format!("{prefix}{written}"),
+                        &format!("{prefix}{wanted}"),
+                        "a hex or binary number of more than four digits groups them by fours from the right, with `_` between (R105)",
+                    ));
+                }
+                let tok = match (number_name(&name), value) {
+                    (Ok((_, 'i')), Some(v)) => Tok::Int(Num::named(v.to_string(), name)),
+                    (Ok((_, 'i')), None) => {
+                        diags.push(
+                            Diagnostic::error(
+                                "L0106",
+                                t.span,
+                                format!("`{}` is beyond the largest whole number", &source[begin..c.pos]),
+                            )
+                            .with_help("a whole number written in binary or hex is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`), as one in decimal is (LN-1343)"),
+                        );
+                        Tok::Int("0".into())
+                    }
+                    (Ok(_), _) => {
+                        diags.push(
+                            Diagnostic::error(
+                                "L0312",
+                                t.span,
+                                format!("`{}` is written in binary or hex, so it is a whole number: `__{}`", &source[begin..c.pos], name.rsplit_once('_').map_or(name.as_str(), |(u, _)| u).to_string() + "_i"),
+                            )
+                            .with_help("a raw code in binary or hex is a whole number of its unit (LN-994): `0b1111_1111_1111__kilopascals_i`"),
+                        );
+                        Tok::Int("0".into())
+                    }
+                    (Err(why), _) => {
+                        diags.push(
+                            Diagnostic::error(
+                                "L0312",
+                                t.span,
+                                format!("`{}` is not a named number: {why}", &source[begin..c.pos]),
+                            )
+                            .with_help("a raw code in binary or hex is a whole number of its unit (LN-994): `0b1111_1111_1111__kilopascals_i`"),
+                        );
+                        Tok::Int("0".into())
+                    }
+                };
+                out.push(make(&c, tok));
+                continue;
+            }
             let valid = !written.starts_with('_')
                 && !written.ends_with('_')
                 && !written.contains("__")
@@ -992,7 +1175,18 @@ fn lex_in(
                 let written_exp = source[from..c.pos].to_string();
                 if sign.is_none() {
                     let t = make(&c, Tok::Int("0".into()));
-                    let tail = if c.peek() == Some(b'f') { "f" } else { "" };
+                    // What follows the digits: `f`, or the number's name.
+                    let rest = &source[c.pos..];
+                    let tail = if rest.starts_with('f') {
+                        "f"
+                    } else if rest.starts_with("__") {
+                        let n = rest[2..]
+                            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                            .map_or(rest.len(), |k| k + 2);
+                        &rest[..n]
+                    } else {
+                        ""
+                    };
                     let mantissa = &source[start..mantissa_end];
                     diags.push(
                         Diagnostic::error(
@@ -1017,17 +1211,89 @@ fn lex_in(
                     .as_bytes()
                     .get(float_end)
                     .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-            if let (Some(e), false) = (&exponent, is_float) {
+            // A named number (LN-317, LN-1144): the number, `__`, and its
+            // unit and letter, `5__metres_i`, `2.5__volts_q`,
+            // `6.022e+23__count_f`. The letter says the form (L0312).
+            let number_end = c.pos;
+            let named = !is_float
+                && c.peek() == Some(b'_')
+                && c.peek2() == Some(b'_')
+                && byte_at(c.pos + 2).is_some_and(|b| b.is_ascii_alphabetic());
+            let mut unit: Option<String> = None;
+            let mut letter = ' ';
+            if named {
+                c.bump();
+                c.bump();
+                let from = c.pos;
+                while c
+                    .peek()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    c.bump();
+                }
+                let name = &source[from..c.pos];
+                let number = &source[start..number_end];
                 let t = make(&c, Tok::Int("0".into()));
-                let mantissa = &source[start..mantissa_end];
-                diags.push(
-                    Diagnostic::error(
-                        "L0106",
-                        t.span,
-                        format!("only a float literal has an exponent: `{mantissa}{e}f` (LN-621)"),
-                    )
-                    .with_help("an exponent is written on a float, after its fraction and before its `f`: `6.022e+23f`; a whole number or a fixed-point value writes every digit"),
-                );
+                match number_name(&name.to_ascii_lowercase()) {
+                    Ok((_, l)) => {
+                        let problem = match l {
+                            'i' if is_decimal || exponent.is_some() => Some(format!(
+                                "`{number}__{name}` is a whole number (`_i`), so it has no fraction or exponent"
+                            )),
+                            'q' if exponent.is_some() => Some(format!(
+                                "`{number}__{name}` is fixed point (`_q`), which writes every digit: no exponent"
+                            )),
+                            'f' if !is_decimal => Some(format!(
+                                "`{number}__{name}` is a float (`_f`), which shows its fractional part: `{}.0{}__{name}` (R60)",
+                                &source[start..mantissa_end],
+                                exponent.as_deref().unwrap_or("")
+                            )),
+                            _ => None,
+                        };
+                        match problem {
+                            Some(msg) => {
+                                diags.push(
+                                    Diagnostic::error("L0312", t.span, msg).with_help(
+                                        "the letter after the unit says the form: `5__metres_i` a whole number, `2.5__volts_q` or `5__volts_q` fixed point, `0.5__count_f` or `6.022e+23__count_f` a float (LN-1144)",
+                                    ),
+                                )
+                            }
+                            None => {
+                                unit = Some(name.to_ascii_lowercase());
+                                letter = l;
+                            }
+                        }
+                    }
+                    Err(why) => diags.push(
+                        Diagnostic::error(
+                            "L0312",
+                            t.span,
+                            format!("`{number}__{name}` is not a named number: {why}"),
+                        )
+                        .with_help(
+                            "a named number is the number, `__`, its unit, and the letter of its form: `5__metres_i`, `2.5__volts_q`, `0.5__count_f` (LN-1144)",
+                        ),
+                    ),
+                }
+            }
+            if let (Some(e), false, false) = (&exponent, is_float, letter == 'f') {
+                if !named || unit.is_some() {
+                    let t = make(&c, Tok::Int("0".into()));
+                    let mantissa = &source[start..mantissa_end];
+                    // The float of the same unit: `1.0e+3__metres_f`.
+                    let float = match &unit {
+                        Some(u) => format!("__{}f", &u[..u.len() - 1]),
+                        None => "__count_f".to_string(),
+                    };
+                    diags.push(
+                        Diagnostic::error(
+                            "L0106",
+                            t.span,
+                            format!("only a float literal has an exponent: `{mantissa}{e}{float}` (LN-621)"),
+                        )
+                        .with_help("an exponent is written on a float, after its fraction and before its name: `6.022e+23__count_f`; a whole number or a fixed-point value writes every digit"),
+                    );
+                }
             }
             if is_float && !is_decimal {
                 c.bump();
@@ -1043,47 +1309,16 @@ fn lex_in(
                     .with_help("a float is written with digits on both sides of the point and `f`: `1.0f`, `0.5f`, `6.0e+23f`"),
                 );
             }
-            let suffix_f = is_float && is_decimal;
-            if suffix_f {
+            let suffix_f = (is_float && is_decimal) || letter == 'f';
+            if is_float && is_decimal {
                 c.bump();
             }
-            // A named literal, `1__count_i` (LN-317): decided, not built
-            // (LN-1144). One L0106 that says so, and the number alone as
-            // the token, so nothing else is reported (LN-731).
-            let number_end = c.pos;
-            let named = !is_float
-                && c.peek() == Some(b'_')
-                && c.peek2() == Some(b'_')
-                && byte_at(c.pos + 2).is_some_and(|b| b.is_ascii_alphabetic());
-            if named {
-                while c
-                    .peek()
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    c.bump();
-                }
-                let t = make(&c, Tok::Int("0".into()));
-                let number = &source[start..number_end];
-                let name = &source[number_end..c.pos];
-                diags.push(
-                    Diagnostic::error(
-                        "L0106",
-                        t.span,
-                        format!(
-                            "`{number}{name}` is a named literal, decided but not built yet (LN-317, LN-1144)"
-                        ),
-                    )
-                    .with_help(if matches!(number, "0" | "1") {
-                        format!("write the number alone today: `x{name} + {number}` (R108)")
-                    } else {
-                        let upper = name.trim_start_matches('_').to_ascii_uppercase();
-                        format!(
-                            "name the number today, as every number but `0` and `1` in an expression is (R108): `constant STEP__{upper} := {number};`, then `x{name} + STEP__{upper}`"
-                        )
-                    }),
-                );
-            }
-            // Letters or underscores glued to a number are an error (no suffixes).
+            // Letters or underscores glued to a number are an error (no
+            // suffixes), and nothing more is said of its digits.
+            let glued = !is_float
+                && !named
+                && c.peek()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
             if !is_float
                 && !named
                 && c.peek()
@@ -1114,7 +1349,7 @@ fn lex_in(
             let suffix = c
                 .peek()
                 .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
-            if written != wanted && !suffix {
+            if written != wanted && !suffix && !glued {
                 let t = make(&c, Tok::Int("0".into()));
                 let rule = if wanted.contains('_') {
                     "a number of five or more digits groups them by threes from the right, with `_` between (`4_294_967_295`); a fraction's digits group by threes from the point (R105)"
@@ -1135,12 +1370,14 @@ fn lex_in(
                     text.truncate(at);
                 }
             }
+            let num = Num { digits: text, unit };
+            // A named fixed-point number is a decimal, its point or not.
             let tok = if suffix_f {
-                Tok::Float(text)
-            } else if is_decimal {
-                Tok::Decimal(text)
+                Tok::Float(num)
+            } else if is_decimal || letter == 'q' {
+                Tok::Decimal(num)
             } else {
-                Tok::Int(text)
+                Tok::Int(num)
             };
             out.push(make(&c, tok));
             continue;

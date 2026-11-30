@@ -1,5 +1,6 @@
 //! Abstract syntax tree for the stage 0 subset of Lane.
 
+pub use crate::lexer::Num;
 use crate::span::Span;
 
 /// A node of the tree: an expression or a name. Nodes are numbered by
@@ -114,18 +115,20 @@ pub enum UnOp {
 
 #[derive(Debug, Clone)]
 pub enum ExprKind {
-    Int(String),
+    /// A whole number, bare or named (`5__metres_i`, LN-1144): see
+    /// `lexer::Num`.
+    Int(Num),
     /// A `0x...` / `0b...` bit-pattern literal (R61).
     Bits(u64),
     Bool(bool),
-    Decimal(String),
+    Decimal(Num),
     /// A float literal (R59, R60): `0.5f`, `6.022e+23f` (LN-621), its
     /// digits without `_` or the `f`. It names the float nearest it, ties
     /// to even: the binary64 value (`floats::literal`), or, `single`, the
     /// binary32 value (`floats::literal32`) where the unit checker finds
     /// it in a binary32 place (LN-620), rounded once from its decimal.
     Float {
-        digits: String,
+        digits: Num,
         single: bool,
     },
     Str(String),
@@ -160,7 +163,7 @@ pub enum ExprKind {
     },
     /// The length of dimension `dim` (1 or more) of the array `base`:
     /// `grid__flag.y.capacity()`, and `last` in a later dimension
-    /// (`grid__flag[x: first + 3, y: last]`), written by `dims.rs`. Every
+    /// (`grid__flag[x: first + 3__count_i, y: last]`), written by `dims.rs`. Every
     /// row of a dimension has the same length, so no row is indexed: it is
     /// known even when an earlier dimension is empty (LN-430, LN-433).
     DimLength {
@@ -199,7 +202,7 @@ pub enum ExprKind {
         field: Name,
     },
     /// Indexing anything other than a plain name, such as an array field:
-    /// `cities.names__character[3][0]`. (`name[i]` stays `Index`.)
+    /// `cities.names__character[3__count_i][0]`. (`name[i]` stays `Index`.)
     Element {
         base: Box<Expr>,
         indices: Vec<Expr>,
@@ -234,7 +237,7 @@ pub enum ExprKind {
     Last {
         length: Box<Expr>,
     },
-    /// `line__text[first + 6 .. first + 12]` or `line__text[first + 6 ..
+    /// `line__text[first + 6__count_i .. first + 12__count_i]` or `line__text[first + 6 ..
     /// last]` (`length` is `None`): a read-only window into an array (R84).
     /// The parser turns the end written into the length (`view_ends`,
     /// LN-010). It is read where it is written and never stored, and
@@ -250,7 +253,7 @@ pub enum ExprKind {
         length: Option<Box<Expr>>,
         rest: Vec<ViewPart>,
     },
-    /// `grid__flag[x: first + 3, y: all]`: an index or a view of an array
+    /// `grid__flag[x: first + 3__count_i, y: all]`: an index or a view of an array
     /// whose dimensions are named (R56), one part per dimension, as
     /// written. Only the parser makes it: `dims::resolve` checks the names
     /// against the array's and turns it into `Index`, `Element`, or `View`
@@ -522,8 +525,8 @@ pub struct FieldInit {
 }
 
 /// A bracket of a view after its first range (R84): an index, which drops
-/// that dimension (`grid[all][first + 2]`, a column), or a range,
-/// which keeps it (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`, a block).
+/// that dimension (`grid[all][first + 2__count_i]`, a column), or a range,
+/// which keeps it (`grid[first + 2__count_i .. first + 4__count_i][first + 4__count_i .. first + 8__count_i]`, a block).
 #[derive(Debug, Clone)]
 pub struct ViewPart {
     pub start: Expr,
@@ -554,9 +557,9 @@ pub struct NamedPart {
 /// What a named part does to its dimension (R56, R84).
 #[derive(Debug, Clone)]
 pub enum NamedKind {
-    /// `x: first + 3`: a position, which drops the dimension.
+    /// `x: first + 3__count_i`: a position, which drops the dimension.
     Index(Expr),
-    /// `x: first + 2 for 3` (`Some`) or `x: first + 2 for all` (`None`): a
+    /// `x: first + 2__count_i for 3__count_i` (`Some`) or `x: first + 2__count_i for all` (`None`): a
     /// range, which keeps it.
     Range(Expr, Option<Expr>),
     /// `x: all`: the whole dimension.
@@ -963,7 +966,7 @@ pub struct Param {
     /// The dimensions' names (R56): `grid__flag[x:, y:]`. Empty for one
     /// dimension or none. An argument names the same dimensions, in order.
     pub names: Vec<Name>,
-    /// A whole number's declared range (R22): `x__count_i range 0 .. 100`.
+    /// A whole number's declared range (R22): `x__count_i range 0 .. 100__count_i`.
     pub range: Option<RangeSpec>,
     /// A fixed-point parameter's `delta 0.01` (LN-108).
     pub delta: Option<Delta>,
@@ -1086,7 +1089,7 @@ pub enum StmtKind {
         target: Expr,
         value: Expr,
     },
-    /// `grid := { all := 0 };` or `row := { 1, 2, 3, };`: a whole array (a
+    /// `grid := { all := 0 };` or `row := { 1__count_i, 2__count_i, 3__count_i, };`: a whole array (a
     /// variable, a record's array field, or a row) assigned in the form a
     /// declaration uses (R113). `init` is a fill or a list, never a plain
     /// expression (that is `Assign`).
@@ -1173,7 +1176,7 @@ pub struct Function {
     pub name: Name,
     pub params: Vec<Param>,
     /// A whole-number result's range, after the parameter list (R22):
-    /// `function lights__count_i(grid__flag[][]) range 0 .. 1_000_000`.
+    /// `function lights__count_i(grid__flag[][]) range 0 .. 1_000_000__count_i`.
     pub result_range: Option<RangeSpec>,
     /// A fixed-point result's `delta 0.01` (LN-108), after its range.
     pub result_delta: Option<Delta>,
@@ -1219,7 +1222,7 @@ pub struct FieldDecl {
     pub dims: Vec<Expr>,
     /// The dimensions' names (R56), as a declaration's.
     pub names: Vec<Name>,
-    /// A whole number's range (R22): `speed__count_i range 0 .. 300;`.
+    /// A whole number's range (R22): `speed__count_i range 0 .. 300__count_i;`.
     pub range: Option<RangeSpec>,
     /// A fixed-point field's `delta 0.01` (LN-108).
     pub delta: Option<Delta>,
@@ -1275,7 +1278,7 @@ pub struct EncodingDecl {
     pub of: Name,
     /// Each choice member with its value, as written: `NAME := 0,`.
     pub members: Vec<EncodedMember>,
-    /// The codes that decode to `null`: `null := 3,`.
+    /// The codes that decode to `null`: `null := 3__count_i,`.
     pub nulls: Vec<EncodedNull>,
     /// The lines about the whole frame, in the order written: its shape
     /// (`byte[8]`), byte order, and bit numbering.
@@ -1394,7 +1397,7 @@ pub struct UnitDecl {
 
 /// One member of an outcome: `WIRE__PARSED_LINE gives instruction__instruction,`
 /// carries one payload value; `DATA__READ_RESULT gives (data__byte[65_536],
-/// size__count_i range 1 .. 65_536),` carries two; `MALFORMED__PARSED_LINE,`
+/// size__count_i range 1__count_i .. 65_536__count_i),` carries two; `MALFORMED__PARSED_LINE,`
 /// carries none (R38).
 #[derive(Debug, Clone)]
 pub struct OutcomeMember {

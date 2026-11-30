@@ -25,8 +25,8 @@ pub(crate) fn dims_recipes() -> Vec<Recipe> {
     vec![Recipe {
         file: "dims.recipe".into(),
         source: "record board {
-    cells__count_i[row: 3, column: 4] range 0 .. 99;
-    moves__count_i range 0 .. 99;
+    cells__count_i[row: 3__count_i, column: 4__count_i] range 0 .. 99__count_i;
+    moves__count_i range 0 .. 99__count_i;
 }
 "
         .into(),
@@ -34,26 +34,26 @@ pub(crate) fn dims_recipes() -> Vec<Recipe> {
 }
 
 /// Every form of R56 and LN-343, with its output.
-pub(crate) const NAMED_DIMENSIONS: &str = "constant ROWS__COUNT_I := 3;
-constant COLUMNS__COUNT_I := 4;
-constant LAYERS__COUNT_I := 2;
-constant TWO__COUNT_I := 2;
-constant SEVEN__COUNT_I := 7;
-constant NINE__COUNT_I := 9;
-constant SQUARE__COUNT_I[row: 2, column: 2] := {
+pub(crate) const NAMED_DIMENSIONS: &str = "constant ROWS__COUNT_I := 3__count_i;
+constant COLUMNS__COUNT_I := 4__count_i;
+constant LAYERS__COUNT_I := 2__count_i;
+constant TWO__COUNT_I := 2__count_i;
+constant SEVEN__COUNT_I := 7__count_i;
+constant NINE__COUNT_I := 9__count_i;
+constant SQUARE__COUNT_I[row: 2__count_i, column: 2__count_i] := {
     {
-        1,
-        2,
+        1__count_i,
+        2__count_i,
     },
     {
-        3,
-        4,
+        3__count_i,
+        4__count_i,
     },
 };
 
 // The sum of a block, whatever its lengths.
-function total__count_i(block__count_i[row:, column:] range 0 .. 99) range 0 .. 10_000 {
-    variable sum__count_i range 0 .. 10_000 := 0;
+function total__count_i(block__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 10_000__count_i {
+    variable sum__count_i range 0 .. 10_000__count_i := 0;
     start loop_rows for line__count_i in block__count_i {
         start loop_columns for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
@@ -65,8 +65,8 @@ function total__count_i(block__count_i[row:, column:] range 0 .. 99) range 0 .. 
 }
 
 // The sum of a row or a column: one dimension, so no names.
-function line_total__count_i(line__count_i[] range 0 .. 99) range 0 .. 10_000 {
-    variable sum__count_i range 0 .. 10_000 := 0;
+function line_total__count_i(line__count_i[] range 0 .. 99__count_i) range 0 .. 10_000__count_i {
+    variable sum__count_i range 0 .. 10_000__count_i := 0;
     start loop_cells for cell__count_i in line__count_i {
         sum__count_i := sum__count_i + cell__count_i;
         restart loop_cells;
@@ -76,9 +76,9 @@ function line_total__count_i(line__count_i[] range 0 .. 99) range 0 .. 10_000 {
 
 // A grid whose cell is its row times 10 plus its column; its result's
 // dimensions are named after the array it returns.
-function made_grid__count_i(void) range 0 .. 99 {
-    constant TEN__COUNT_I := 10;
-    variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := { all := 0 };
+function made_grid__count_i(void) range 0 .. 99__count_i {
+    constant TEN__COUNT_I := 10__count_i;
+    variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99__count_i := { all := 0 };
     start loop_rows if loop_rows.restarts() < made__count_i.row.capacity() {
         start loop_columns if loop_columns.restarts() < made__count_i.column.capacity() {
             made__count_i[row: first + loop_rows.restarts(), column: first + loop_columns.restarts()] := (loop_rows.restarts() * TEN__COUNT_I) + loop_columns.restarts();
@@ -94,8 +94,8 @@ procedure main(void) {
     constant REPORT__TEXT :=
             \"rows {ROWS__COUNT_I}, \"
             \"columns {COLUMNS__COUNT_I}\\n\";
-    variable copy__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := GRID__COUNT_I;
-    variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := { all := 1 };
+    variable copy__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99__count_i := GRID__COUNT_I;
+    variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99__count_i := { all := 1__count_i };
     variable names__character[name: ROWS__COUNT_I, letter: COLUMNS__COUNT_I] := { all := \" \" };
     variable board__board := board {
         cells__count_i := GRID__COUNT_I,
@@ -107,15 +107,15 @@ procedure main(void) {
     write_output(\" by \");
     write_output(\"{GRID__COUNT_I.column.capacity()}\");
     write_output(\"\\n\");
-    at__count_i := GRID__COUNT_I[row: first + 1, column: last];
+    at__count_i := GRID__COUNT_I[row: first + 1__count_i, column: last];
     write_output(\"{at__count_i}\\n\");
-    at__count_i := made_grid__count_i()[row: last, column: last - 1];
+    at__count_i := made_grid__count_i()[row: last, column: last - 1__count_i];
     write_output(\"{at__count_i}\\n\");
     at__count_i := line_total__count_i(GRID__COUNT_I[row: first + TWO__COUNT_I, column: all]);
     write_output(\"row {at__count_i}\\n\");
-    at__count_i := line_total__count_i(GRID__COUNT_I[row: all, column: first + 1]);
+    at__count_i := line_total__count_i(GRID__COUNT_I[row: all, column: first + 1__count_i]);
     write_output(\"column {at__count_i}\\n\");
-    at__count_i := total__count_i(GRID__COUNT_I[row: first + 1 .. first + TWO__COUNT_I, column: first + 1 .. first + TWO__COUNT_I]);
+    at__count_i := total__count_i(GRID__COUNT_I[row: first + 1__count_i .. first + TWO__COUNT_I, column: first + 1__count_i .. first + TWO__COUNT_I]);
     write_output(\"block {at__count_i}\\n\");
     at__count_i := total__count_i(SQUARE__COUNT_I);
     write_output(\"square {at__count_i}\\n\");
@@ -123,17 +123,17 @@ procedure main(void) {
     copy__count_i[row: first, column: all] := { all := SEVEN__COUNT_I };
     at__count_i := total__count_i(copy__count_i);
     write_output(\"copy {at__count_i}\\n\");
-    cube__count_i[layer: last, row: all, column: first + 1] := { all := NINE__COUNT_I };
+    cube__count_i[layer: last, row: all, column: first + 1__count_i] := { all := NINE__COUNT_I };
     at__count_i := total__count_i(cube__count_i[layer: last, row: all, column: all]);
     write_output(\"layer {at__count_i}\\n\");
-    names__character[name: first + 1, letter: all] := \"abc \";
+    names__character[name: first + 1__count_i, letter: all] := \"abc \";
     names__character[name: last, letter: first] := \"z\";
-    write_output(names__character[name: first + 1, letter: all]);
+    write_output(names__character[name: first + 1__count_i, letter: all]);
     write_output(\".\\n\");
-    board__board.cells__count_i[row: first, column: first + 1] := NINE__COUNT_I;
+    board__board.cells__count_i[row: first, column: first + 1__count_i] := NINE__COUNT_I;
     at__count_i := total__count_i(board__board.cells__count_i);
     write_output(\"board {at__count_i} \");
-    at__count_i := board__board.cells__count_i[row: first, column: first + 1];
+    at__count_i := board__board.cells__count_i[row: first, column: first + 1__count_i];
     write_output(\"{at__count_i}\\n\");
     start loop_walk if loop_walk.restarts() < GRID__COUNT_I.row.capacity() {
         at__count_i := GRID__COUNT_I[row: first + loop_walk.restarts(), column: first];
@@ -177,7 +177,7 @@ fn errors(body: &str) -> Vec<(&'static str, String, Option<String>)> {
         .collect()
 }
 
-const GRID: &str = "    variable grid__count_i[x: 4, y: 3] range 0 .. 9 := { all := 0 };\n";
+const GRID: &str = "    variable grid__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n";
 
 #[test]
 fn every_dimension_is_named_in_declaration_order() {
@@ -187,7 +187,7 @@ fn every_dimension_is_named_in_declaration_order() {
         e.into_iter().next().unwrap()
     };
     // Missing: the fix-it writes the missing one `all`.
-    let (code, message, help) = one("    grid__count_i[x: first] := 1;\n");
+    let (code, message, help) = one("    grid__count_i[x: first] := 1__count_i;\n");
     assert_eq!(code, "L0633");
     assert_eq!(
         message,
@@ -198,32 +198,33 @@ fn every_dimension_is_named_in_declaration_order() {
         "every dimension is named: `grid__count_i[x: first, y: all]` (`all` is the whole dimension)"
     );
     // Unknown, with the names it has.
-    let (code, message, help) = one("    grid__count_i[x: first, z: first] := 1;\n");
+    let (code, message, help) = one("    grid__count_i[x: first, z: first] := 1__count_i;\n");
     assert_eq!(code, "L0634");
     assert_eq!(message, "`grid__count_i` has no dimension `z` (R56)");
     assert_eq!(help.unwrap(), "its dimensions are `x` and `y`");
     // Repeated.
-    let (code, message, _) = one("    grid__count_i[x: first, x: last] := 1;\n");
+    let (code, message, _) = one("    grid__count_i[x: first, x: last] := 1__count_i;\n");
     assert_eq!(code, "L0635");
     assert_eq!(message, "the dimension `x` is named twice (R56)");
     // Out of order: the fix-it gives the declared order.
-    let (code, _, help) = one("    grid__count_i[y: first + 1, x: last] := 1;\n");
+    let (code, _, help) = one("    grid__count_i[y: first + 1__count_i, x: last] := 1__count_i;\n");
     assert_eq!(code, "L0636");
     assert_eq!(
         help.unwrap(),
-        "write `grid__count_i[x: last, y: first + 1]`: one order, so each element is written one way"
+        "write `grid__count_i[x: last, y: first + 1__count_i]`: one order, so each element is written one way"
     );
     // Positions in brackets of their own, and a row.
-    let (code, _, help) = one("    grid__count_i[first + 1][first] := 1;\n");
+    let (code, _, help) = one("    grid__count_i[first + 1__count_i][first] := 1__count_i;\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `grid__count_i[x: first + 1, y: first]`"));
-    let (code, _, help) = one("    grid__count_i[all][first + 1] := { all := 1 };\n");
+        .starts_with("write `grid__count_i[x: first + 1__count_i, y: first]`"));
+    let (code, _, help) =
+        one("    grid__count_i[all][first + 1__count_i] := { all := 1__count_i };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `grid__count_i[x: all, y: first + 1]`"));
+        .starts_with("write `grid__count_i[x: all, y: first + 1__count_i]`"));
     // A length says whose.
     let (code, _, help) = one("    write_output(\"{grid__count_i.capacity()}\");\n");
     assert_eq!(code, "L0633");
@@ -240,28 +241,30 @@ fn every_dimension_is_named_in_declaration_order() {
     assert_eq!(code, "L0634");
     // A one-dimensional array names nothing.
     let (code, message, help) =
-        one("    variable row__count_i[x: 4] range 0 .. 9 := { all := 0 };\n");
+        one("    variable row__count_i[x: 4__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0638");
     assert_eq!(
         message,
         "`row__count_i` has one dimension, which has no name (R56)"
     );
-    assert!(help.unwrap().starts_with("write `row__count_i[4]`"));
+    assert!(help
+        .unwrap()
+        .starts_with("write `row__count_i[4__count_i]`"));
     let (code, _, help) = one(
-        "    variable row__count_i[4] range 0 .. 9 := { all := 0 };\n    row__count_i[x: first] := 1;\n",
+        "    variable row__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\n    row__count_i[x: first] := 1__count_i;\n",
     );
     assert_eq!(code, "L0638");
     assert!(help.unwrap().starts_with("write `row__count_i[first]`"));
     // A declaration names every dimension, each once, never a keyword.
-    let (code, _, help) = one("    variable old__count_i[4][3] range 0 .. 9 := { all := 0 };\n");
+    let (code, _, help) = one("    variable old__count_i[4__count_i][3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `old__count_i[x: 4, y: 3]`"));
-    let (code, _, _) = one("    variable dup__count_i[x: 4, x: 3] range 0 .. 9 := { all := 0 };\n");
+        .starts_with("write `old__count_i[x: 4__count_i, y: 3__count_i]`"));
+    let (code, _, _) = one("    variable dup__count_i[x: 4__count_i, x: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0635");
     let (code, message, _) =
-        one("    variable kw__count_i[set: 4, y: 3] range 0 .. 9 := { all := 0 };\n");
+        one("    variable kw__count_i[set: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(
         (code, message.as_str()),
         (
@@ -269,7 +272,7 @@ fn every_dimension_is_named_in_declaration_order() {
             "`set` is a keyword, so it can't name a dimension (R56)"
         )
     );
-    let (code, _, _) = one("    variable half__count_i[x: 4, 3] range 0 .. 9 := { all := 0 };\n");
+    let (code, _, _) = one("    variable half__count_i[x: 4__count_i, 3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0633");
     // Every dimension whole is the array itself.
     let (code, _, help) =
@@ -284,7 +287,7 @@ fn every_dimension_is_named_in_declaration_order() {
 fn arguments_name_their_parameters_dimensions() {
     let program = |param: &str, body: &str| {
         format!(
-            "function first__count_i(grid__count_i{param} range 0 .. 9) range 0 .. 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3, x: 4] range 0 .. 9 := {{ all := 0 }};\n    variable n__count_i range 0 .. 9 := 0;\n{body}    return;\n}}\n"
+            "function first__count_i(grid__count_i{param} range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3__count_i, x: 4__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable n__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}}\n"
         )
     };
     assert!(codes(&program(
@@ -361,7 +364,7 @@ fn named_dimensions_have_explanations() {
 #[test]
 fn text_goes_over_several_lines() {
     let src = main_with(
-        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(\"{PLAIN__TEXT.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
+        "    constant N__COUNT_I := 7__count_i;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(\"{PLAIN__TEXT.capacity()}\");\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
     );
     assert_eq!(run(&[], &src), Ok("one 7\ntwo 7\nabc 3\nxy\n".to_string()));
     // Two literals on one line are one literal.
@@ -375,10 +378,10 @@ fn text_goes_over_several_lines() {
 /// passes the array under the parameter's names; another order passes it
 /// turned (a view with its steps swapped, natively). The same output on
 /// every engine.
-pub(crate) const MAPPED_DIMENSIONS: &str = "constant TWO__COUNT_I := 2;
-constant SIX__COUNT_I := 6;
-function total__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 9999 {
-    variable sum__count_i range 0 .. 9999 := 0;
+pub(crate) const MAPPED_DIMENSIONS: &str = "constant TWO__COUNT_I := 2__count_i;
+constant SIX__COUNT_I := 6__count_i;
+function total__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9999__count_i {
+    variable sum__count_i range 0 .. 9999__count_i := 0;
     start loop_rows for line__count_i in grid__count_i {
         start loop_cells for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
@@ -388,17 +391,17 @@ function total__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 9
     } end loop_rows
     return sum__count_i;
 }
-function corner__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 99 {
+function corner__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
     return grid__count_i[row: first, column: last];
 }
-function rows__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 99 {
+function rows__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
     return grid__count_i.row.capacity();
 }
-function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 9999 {
-    return total__count_i(grid__count_i[row: first + 1 .. first + 1, column: all]);
+function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9999__count_i {
+    return total__count_i(grid__count_i[row: first + 1__count_i .. first + 1__count_i, column: all]);
 }
 procedure main(void) {
-    variable g__count_i[x: 2, y: 3] range 0 .. 99 := { all := 1 };
+    variable g__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
     g__count_i[x: first, y: last] := TWO__COUNT_I;
     g__count_i[x: last, y: first] := SIX__COUNT_I;
     write_output(\"{total__count_i(g__count_i[x is row, y is column])}\");
@@ -422,15 +425,15 @@ pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
 /// A view with no columns passed turned: its empty dimension comes
 /// first, and the other keeps its length (3) on every engine (LN-433,
 /// LN-475).
-pub(crate) const TURNED_EMPTY_VIEW: &str = "constant TWO__COUNT_I := 2;
-function second__count_i(g__count_i[a:, b:] range 0 .. 9) range 0 .. 9 {
+pub(crate) const TURNED_EMPTY_VIEW: &str = "constant TWO__COUNT_I := 2__count_i;
+function second__count_i(g__count_i[a:, b:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return g__count_i.b.capacity();
 }
-function turned__count_i(grid__count_i[row:, column:] range 0 .. 9) range 0 .. 9 {
+function turned__count_i(grid__count_i[row:, column:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return second__count_i(grid__count_i[row is b, column is a]);
 }
 procedure main(void) {
-    variable g__count_i[row: 3, column: 2] range 0 .. 9 := { all := 1 };
+    variable g__count_i[row: 3__count_i, column: 2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     write_output(\"{turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I .. last])}\");
     write_output(\"\\n\");
     return;
@@ -454,7 +457,7 @@ fn mapped_dimensions_run_the_same_on_every_engine() {
 fn a_mapping_maps_every_dimension_as_an_argument() {
     let program = |arg: &str| {
         format!(
-            "function first__count_i(grid__count_i[row:, column:] range 0 .. 9) range 0 .. 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable n__count_i range 0 .. 9 := 0;\n    n__count_i := first__count_i({arg});\n    return;\n}}\n"
+            "function first__count_i(grid__count_i[row:, column:] range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable n__count_i range 0 .. 9__count_i := 0;\n    n__count_i := first__count_i({arg});\n    return;\n}}\n"
         )
     };
     assert!(codes(&program("grid__count_i[x is row, y is column]")).is_empty());
@@ -491,11 +494,11 @@ fn a_mapping_maps_every_dimension_as_an_argument() {
     // Stored, a mapping renames the view (LN-596); only an argument turns
     // the array.
     let stored = main_with(&format!(
-        "{GRID}    variable copy__count_i[row: 4, column: 3] range 0 .. 9 := grid__count_i[x is row, y is column];\n"
+        "{GRID}    variable copy__count_i[row: 4__count_i, column: 3__count_i] range 0 .. 9__count_i := grid__count_i[x is row, y is column];\n"
     ));
     assert!(codes(&stored).is_empty(), "{:?}", codes(&stored));
     let turned = main_with(&format!(
-        "{GRID}    variable copy__count_i[row: 3, column: 4] range 0 .. 9 := grid__count_i[y is row, x is column];\n"
+        "{GRID}    variable copy__count_i[row: 3__count_i, column: 4__count_i] range 0 .. 9__count_i := grid__count_i[y is row, x is column];\n"
     ));
     assert_eq!(codes(&turned), vec!["L0639"]);
 }

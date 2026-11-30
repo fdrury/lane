@@ -251,8 +251,9 @@ fn listings_are_deterministic() {
 /// index and on constant positions, an `on` whose last branch is tested
 /// and followed by a stop, a restart counter nobody reads, and `last` of
 /// a call's result calling the function again.
-const DEAD_CODE: &str = "function squares__count_i(n__count_i range 0 .. 10) range 0 .. 1000 {
-    variable out__count_i[4] range ? := { all := 0 };
+const DEAD_CODE: &str =
+    "function squares__count_i(n__count_i range 0 .. 10__count_i) range 0 .. 1000__count_i {
+    variable out__count_i[4__count_i] range ? := { all := 0 };
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
@@ -273,17 +274,17 @@ function turned__heading(facing__heading) {
 }
 
 procedure main(void) {
-    constant WALK_STEPS__COUNT_I := 5;
-    constant COUNTED__COUNT_I := 3;
-    constant LARGER_SIDE__COUNT_I := 3;
-    constant SMALLER_SIDE__COUNT_I := 2;
+    constant WALK_STEPS__COUNT_I := 5__count_i;
+    constant COUNTED__COUNT_I := 3__count_i;
+    constant LARGER_SIDE__COUNT_I := 3__count_i;
+    constant SMALLER_SIDE__COUNT_I := 2__count_i;
     variable steps__count_i[heading] range ? := { all := 0 };
     variable facing__heading := NORTH__HEADING;
-    variable total__count_i range 0 .. 10 := 0;
+    variable total__count_i range 0 .. 10__count_i := 0;
     start loop_walk if total__count_i < WALK_STEPS__COUNT_I {
         facing__heading := turned__heading(facing__heading);
-        steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1;
-        total__count_i := total__count_i + 1;
+        steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1__count_i;
+        total__count_i := total__count_i + 1__count_i;
         restart loop_walk;
     } end loop_walk
     start loop_count if loop_count.restarts() < COUNTED__COUNT_I {
@@ -439,16 +440,16 @@ fn dead_code_program_matches_the_vm() {
 
 /// Views whose brackets constants or ranges prove inside their arrays,
 /// and one they don't (R84, R100).
-const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10;
-constant NEAR__COUNT_I := 3;
-constant STARTS__COUNT_I := 8;
-constant COLUMN__COUNT_I := 2;
-function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100 {
-    variable lit__count_i range 0 .. 100 := 0;
+const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10__count_i;
+constant NEAR__COUNT_I := 3__count_i;
+constant STARTS__COUNT_I := 8__count_i;
+constant COLUMN__COUNT_I := 2__count_i;
+function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
+    variable lit__count_i range 0 .. 100__count_i := 0;
     start loop_rows for row__flag in block__flag {
         start loop_lights for light__flag in row__flag {
             start context_lit if light__flag {
-                lit__count_i := lit__count_i + 1;
+                lit__count_i := lit__count_i + 1__count_i;
                 leave context_lit;
             } end context_lit
             restart loop_lights;
@@ -457,13 +458,13 @@ function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100 {
     } end loop_rows
     return lit__count_i;
 }
-function corner__count_i(block__flag[x:, y:]) range 0 .. 100 {
-    return lit_in__count_i(block__flag[x: first + 1 .. first + NEAR__COUNT_I, y: first .. first + (NEAR__COUNT_I - 1)]);
+function corner__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
+    return lit_in__count_i(block__flag[x: first + 1__count_i .. first + NEAR__COUNT_I, y: first .. first + (NEAR__COUNT_I - 1__count_i)]);
 }
 procedure main(void) {
     variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
     start loop_rows if loop_rows.restarts() < STARTS__COUNT_I {
-        write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I])}\");
+        write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1__count_i), y: first + 1__count_i .. first + NEAR__COUNT_I])}\");
         write_output(\"\\n\");
         restart loop_rows;
     } end loop_rows
@@ -472,11 +473,11 @@ procedure main(void) {
     write_output(\"\\n\");
     return;
 }
-function lit_on__count_i(line__flag[]) range 0 .. 100 {
-    variable lit__count_i range 0 .. 100 := 0;
+function lit_on__count_i(line__flag[]) range 0 .. 100__count_i {
+    variable lit__count_i range 0 .. 100__count_i := 0;
     start loop_lights for light__flag in line__flag {
         start context_lit if light__flag {
-            lit__count_i := lit__count_i + 1;
+            lit__count_i := lit__count_i + 1__count_i;
             leave context_lit;
         } end context_lit
         restart loop_lights;

@@ -9,11 +9,11 @@ use crate::Recipe;
 pub(crate) const PROCEDURE_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
 record tally {
-    seen__count_i range 0 .. 1000;
-    last__count_i range 0 .. 1000;
+    seen__count_i range 0 .. 1000__count_i;
+    last__count_i range 0 .. 1000__count_i;
 }
 outcome taken {
-    TAKEN__TAKEN gives (items__count_i[3] range 0 .. 1000, taken__count_i range 1 .. 3),
+    TAKEN__TAKEN gives (items__count_i[3__count_i] range 0 .. 1000__count_i, taken__count_i range 1__count_i .. 3__count_i),
     EMPTY__TAKEN,
 }
 ";
@@ -30,68 +30,68 @@ pub(crate) fn procedure_types() -> Vec<Recipe> {
 /// number; read as a declaration's, an assignment's, and a `return`'s whole
 /// value, in method form, and discarded with `null :=`. Each prints, so
 /// the order of effects shows.
-pub(crate) const PROCEDURE_RESULTS: &str = "constant LIMIT__COUNT_I := 1000;
-constant SEVEN__COUNT_I := 7;
-constant HALF__METRES_I := 2;
+pub(crate) const PROCEDURE_RESULTS: &str = "constant LIMIT__COUNT_I := 1000__count_i;
+constant SEVEN__COUNT_I := 7__count_i;
+constant HALF__METRES_I := 2__metres_i;
 
 // A distance read from the outside world (printed, as an effect).
-procedure measured__centimetres_i(n__count_i range 0 .. 9) range 0 .. 900 {
+procedure measured__centimetres_i(n__count_i range 0 .. 9__count_i) range 0 .. 900__centimetres_i {
     write_output(\"{n__count_i}\\n\");
     return n__count_i * HALF__METRES_I;
 }
 
 // A procedure gives the result of another as its own.
-procedure doubled__centimetres_i(n__count_i range 0 .. 9) range 0 .. 900 {
+procedure doubled__centimetres_i(n__count_i range 0 .. 9__count_i) range 0 .. 900__centimetres_i {
     return measured__centimetres_i(n__count_i);
 }
 
-procedure counted__tally(tally__tally, n__count_i range 0 .. 1000) {
+procedure counted__tally(tally__tally, n__count_i range 0 .. 1000__count_i) {
     write_output(\"count\\n\");
     return tally {
-        seen__count_i := minimum(tally__tally.seen__count_i + 1, LIMIT__COUNT_I),
+        seen__count_i := minimum(tally__tally.seen__count_i + 1__count_i, LIMIT__COUNT_I),
         last__count_i := n__count_i,
     };
 }
 
-procedure take__taken(n__count_i range 0 .. 3) {
-    variable items__count_i[3] range 0 .. 1000 := { all := 0 };
+procedure take__taken(n__count_i range 0 .. 3__count_i) {
+    variable items__count_i[3__count_i] range 0 .. 1000__count_i := { all := 0 };
     write_output(\"take\\n\");
     return EMPTY__TAKEN if n__count_i == 0;
     items__count_i[first] := SEVEN__COUNT_I;
     return TAKEN__TAKEN(items__count_i, n__count_i);
 }
 
-procedure squares__count_i(n__count_i range 0 .. 9) range 0 .. 81 {
-    variable out__count_i[3] range 0 .. 81 := { all := 0 };
+procedure squares__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 81__count_i {
+    variable out__count_i[3__count_i] range 0 .. 81__count_i := { all := 0 };
     write_output(\"squares\\n\");
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
 }
 
-procedure found__count_i_n(n__count_i range 0 .. 9) range 0 .. 9 {
+procedure found__count_i_n(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     write_output(\"find\\n\");
     return null if n__count_i == 0;
     return n__count_i;
 }
 
 procedure main(void) {
-    constant THREE__COUNT_I := 3;
-    variable length__metres_i range 0 .. 9 := measured__centimetres_i(THREE__COUNT_I).round_toward_zero();
+    constant THREE__COUNT_I := 3__count_i;
+    variable length__metres_i range 0 .. 9__metres_i := measured__centimetres_i(THREE__COUNT_I).round_toward_zero();
     variable tally__tally := tally {
         seen__count_i := 0,
         last__count_i := 0,
     };
     variable got__taken := take__taken(0);
-    variable table__count_i[3] range 0 .. 81 := squares__count_i(THREE__COUNT_I);
-    variable spot__count_i_n range 0 .. 9 := found__count_i_n(0);
+    variable table__count_i[3__count_i] range 0 .. 81__count_i := squares__count_i(THREE__COUNT_I);
+    variable spot__count_i_n range 0 .. 9__count_i := found__count_i_n(0);
     write_output(\"{length__metres_i}\\n\");
     tally__tally := tally__tally.counted__tally(SEVEN__COUNT_I);
     tally__tally := counted__tally(tally__tally, THREE__COUNT_I);
     write_output(\"{tally__tally.seen__count_i}\\n\");
     write_output(\"{tally__tally.last__count_i}\\n\");
-    null := doubled__centimetres_i(1);
-    got__taken := take__taken(1);
+    null := doubled__centimetres_i(1__count_i);
+    got__taken := take__taken(1__count_i);
     start context_taken on got__taken {
         TAKEN__TAKEN {
             write_output(\"{got__taken.items__count_i[first]}\");
@@ -152,21 +152,21 @@ fn procedures_give_results_on_both_engines() {
 fn a_procedure_result_is_a_whole_value() {
     let with = |body: &str| {
         format!(
-            "procedure next__count_i(void) range 0 .. 9 {{
+            "procedure next__count_i(void) range 0 .. 9__count_i {{
     write_output(\"1\\n\");
-    return 1;
+    return 1__count_i;
 }}
 
 procedure quiet(void) {{
     return;
 }}
 
-function twice__count_i(n__count_i range 0 .. 9) range 0 .. 18 {{
+function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {{
     return n__count_i + n__count_i;
 }}
 
 procedure main(void) {{
-    variable n__count_i range 0 .. 99 := 0;
+    variable n__count_i range 0 .. 99__count_i := 0;
 {body}    return;
 }}
 "
@@ -175,7 +175,7 @@ procedure main(void) {{
     // Inside a larger expression, a condition, an argument: one effect per
     // statement, in plain order (L0630).
     for body in [
-        "    n__count_i := next__count_i() + 1;\n",
+        "    n__count_i := next__count_i() + 1__count_i;\n",
         "    start context_x if next__count_i() > 0 {\n        leave context_x;\n    } end context_x\n",
         "    n__count_i := twice__count_i(next__count_i());\n",
         "    write_output(\"{next__count_i()}\");\n",
@@ -195,13 +195,13 @@ procedure main(void) {{
     ))
     .is_empty());
     // A function stays pure: it can't call a procedure (L0622).
-    let pure = "procedure next__count_i(void) range 0 .. 9 {
+    let pure = "procedure next__count_i(void) range 0 .. 9__count_i {
     write_output(\"1\\n\");
-    return 1;
+    return 1__count_i;
 }
 
-function pure__count_i(void) range 0 .. 9 {
-    variable n__count_i range 0 .. 9 := next__count_i();
+function pure__count_i(void) range 0 .. 9__count_i {
+    variable n__count_i range 0 .. 9__count_i := next__count_i();
     return n__count_i;
 }
 ";
@@ -214,23 +214,23 @@ fn procedure_results_keep_units_and_ranges() {
     // its declared range stops (L1020), as for functions.
     let units = "unit metres;
 procedure main(void) {
-    variable n__count_i range 0 .. 9 := far__metres_i();
+    variable n__count_i range 0 .. 9__count_i := far__metres_i();
     write_output(\"{n__count_i}\\n\");
     return;
 }
 
-procedure far__metres_i(void) range 0 .. 9 {
-    return 1;
+procedure far__metres_i(void) range 0 .. 9__metres_i {
+    return 1__metres_i;
 }
 ";
     assert!(codes(units).contains(&"L0713"), "{:?}", codes(units));
     let range = "procedure main(void) {
-    variable n__count_i range 0 .. 9 := small__count_i(argument_count());
+    variable n__count_i range 0 .. 9__count_i := small__count_i(argument_count());
     write_output(\"{n__count_i}\\n\");
     return;
 }
 
-procedure small__count_i(n__count_i range 0 .. 2_147_483_647) range 0 .. 1 {
+procedure small__count_i(n__count_i range 0 .. 2_147_483_647__count_i) range 0 .. 1__count_i {
     return n__count_i;
 }
 ";
@@ -242,7 +242,7 @@ procedure small__count_i(n__count_i range 0 .. 2_147_483_647) range 0 .. 1 {
 fn outcomes_give_several_values() {
     // A member with two payloads takes both, in order (L0830).
     let one = "procedure main(void) {
-    variable t__taken := TAKEN__TAKEN(1);
+    variable t__taken := TAKEN__TAKEN(1__count_i);
     write_output(t__taken == EMPTY__TAKEN);
     return;
 }

@@ -90,7 +90,7 @@ choice task_fault_kind {{
 record task_fault {{
     kind__task_fault_kind;
     source__task_part;
-    at__{clock}_i range 0 .. 9_223_372_036_854_775_807;
+    at__{clock}_i range 0 .. 9_223_372_036_854_775_807__{clock}_i;
 }}
 "
     )

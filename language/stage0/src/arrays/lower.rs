@@ -68,7 +68,7 @@ fn name_ex(n: &Name) -> Expr {
 }
 
 fn int_ex(v: i64, span: Span) -> Expr {
-    ex(ExprKind::Int(v.to_string()), span)
+    ex(ExprKind::Int(v.to_string().into()), span)
 }
 
 fn bool_ex(v: bool, span: Span) -> Expr {

@@ -1126,7 +1126,7 @@ impl<'p> Typer<'p> {
     }
 
     /// `t` (the type a name's unit gives) with the declared sizes `dims`:
-    /// a collection's capacity; text's characters (`__text[20]`); more
+    /// a collection's capacity; text's characters (`__text[20__count_i]`); more
     /// dimensions around a named text's characters; the elements of any
     /// other array. A nullable text's `n` is the whole text's; any other
     /// nullable array holds nullable elements.

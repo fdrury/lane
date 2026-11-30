@@ -259,8 +259,8 @@ mod tests {
             let full = |k: i64| {
                 let shown = crate::fixed::show(k, *den);
                 match shown.strip_prefix('-') {
-                    Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
-                    None => crate::lexer::show_int(&shown),
+                    Some(rest) => format!("-{}__volts_q", crate::lexer::show_int(rest)),
+                    None => format!("{}__volts_q", crate::lexer::show_int(&shown)),
                 }
             };
             let range = format!(
@@ -297,7 +297,7 @@ mod tests {
                     None => crate::lexer::show_int(&shown),
                 };
                 consts.push_str(&format!(
-                    "constant X{d}_{k}__VOLTS_Q delta {delta} := {lit};\n"
+                    "constant X{d}_{k}__VOLTS_Q delta {delta} := {lit}__volts_q;\n"
                 ));
                 calls.push_str(&format!("    round_trip{d}(X{d}_{k}__VOLTS_Q);\n"));
             }
@@ -361,13 +361,13 @@ record frame {
     /// compared, returned and used as an index.
     pub(crate) const NULLABLE_CHOICES: &str = r#"variable last__gear_state_n := null;
 
-function gear_code__count_i(g__gear_state) range 0 .. 9 {
+function gear_code__count_i(g__gear_state) range 0 .. 9__count_i {
     start context_c on g__gear_state {
         PARK__GEAR_STATE {
             return 0;
         }
         DRIVE__GEAR_STATE, REVERSE__GEAR_STATE {
-            return 1;
+            return 1__count_i;
         }
     } end context_c
 }
@@ -378,7 +378,7 @@ function present__gear_state(g__gear_state_n) {
 }
 
 procedure show(f__frame) {
-    variable tally__count_i[gear_state] range 0 .. 9 := { all := 0 };
+    variable tally__count_i[gear_state] range 0 .. 9__count_i := { all := 0 };
     start context_gear on f__frame.gear__gear_state_n {
         null {
             write_output("null");
@@ -445,7 +445,7 @@ procedure guarded(g__gear_state_n) {
 }
 
 procedure main(void) {
-    constant FRAMES__FRAME[4] := {
+    constant FRAMES__FRAME[4__count_i] := {
         frame {
             gear__gear_state_n := DRIVE__GEAR_STATE,
         },
@@ -534,7 +534,7 @@ procedure show(s__run_status) {
 }
 
 procedure main(void) {
-    variable steps__run_status[4] := {
+    variable steps__run_status[4__count_i] := {
         SUCCESS__RUN_STATUS,
         WARNING__RUN_STATUS,
         SUCCESS__RUN_STATUS,
@@ -583,15 +583,15 @@ procedure main(void) {
     fn holes_hold_calls_elements_and_fields() {
         let recipes = vec![crate::Recipe {
             file: "spot.recipe".into(),
-            source: "record spot {\n    x__count_i range 0 .. 9;\n    marks__count_i[2] range 0 .. 9;\n}\n".into(),
+            source: "record spot {\n    x__count_i range 0 .. 9__count_i;\n    marks__count_i[2__count_i] range 0 .. 9__count_i;\n}\n".into(),
         }];
-        let src = r#"constant SIX__COUNT_I := 6;
+        let src = r#"constant SIX__COUNT_I := 6__count_i;
 
-function total__count_i(xs__count_i[] range 0 .. 9) range 0 .. 900 {
+function total__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 900__count_i {
     return xs__count_i.sum();
 }
 
-function spot__spot(x__count_i range 0 .. 9) {
+function spot__spot(x__count_i range 0 .. 9__count_i) {
     return spot {
         x__count_i := x__count_i,
         marks__count_i := { all := x__count_i },
@@ -599,10 +599,10 @@ function spot__spot(x__count_i range 0 .. 9) {
 }
 
 procedure main(void) {
-    variable xs__count_i[3] range 0 .. 9 := { all := 1 };
-    variable word__text[4] := "lane";
-    variable k__count_i range 0 .. 2 := 1;
-    variable line__text[40] := " ";
+    variable xs__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    variable word__text[4__count_i] := "lane";
+    variable k__count_i range 0 .. 2__count_i := 1__count_i;
+    variable line__text[40__count_i] := " ";
     xs__count_i[last] := SIX__COUNT_I;
     write_output("{total__count_i(xs__count_i)} {xs__count_i[first + k__count_i]} {xs__count_i[last]} {word__text[last - k__count_i]}\n");
     write_output("{spot__spot(xs__count_i[last]).x__count_i} {spot__spot(k__count_i).marks__count_i[first]} {xs__count_i.sum()}\n");
@@ -656,7 +656,7 @@ procedure main(void) {
         assert!(diags(ok).is_empty(), "{:#?}", diags(ok));
         let record = vec![crate::Recipe {
             file: "types.recipe".into(),
-            source: "ordered record pair {\n    a__count_i range 0 .. 9;\n}\n".into(),
+            source: "ordered record pair {\n    a__count_i range 0 .. 9__count_i;\n}\n".into(),
         }];
         let src = "procedure main(void) {\n    return;\n}\n";
         let codes: Vec<_> = crate::front_end_with(src, &record)
@@ -718,7 +718,7 @@ procedure main(void) {
     fn nullable_values_known_present_are_values() {
         let recipe = vec![crate::Recipe {
             file: "page.recipe".into(),
-            source: "record page {\n    length__count_i range 0 .. 99;\n}\n".into(),
+            source: "record page {\n    length__count_i range 0 .. 99__count_i;\n}\n".into(),
         }];
         let src = r#"procedure main(void) {
     constant LINE__TEXT := "2";
@@ -727,20 +727,20 @@ procedure main(void) {
     variable page__page := page {
         length__count_i := 0,
     };
-    variable spare__count_i[3] range 0 .. 99 := { all := 0 };
-    variable word__text[4] := "";
+    variable spare__count_i[3__count_i] range 0 .. 99__count_i := { all := 0 };
+    variable word__text[4__count_i] := "";
     start context_at on AT__COUNT_I_N {
         null {
             leave context_at;
         }
         not null {
-            variable list__count_i[2] range 0 .. 99 := {
+            variable list__count_i[2__count_i] range 0 .. 99__count_i := {
                 AT__COUNT_I_N,
                 AT__COUNT_I_N,
             };
-            variable fill__count_i[2] range 0 .. 99 := { all := AT__COUNT_I_N };
+            variable fill__count_i[2__count_i] range 0 .. 99__count_i := { all := AT__COUNT_I_N };
             page__page.length__count_i := AT__COUNT_I_N;
-            spare__count_i[first + 1] := AT__COUNT_I_N;
+            spare__count_i[first + 1__count_i] := AT__COUNT_I_N;
             spare__count_i := { all := AT__COUNT_I_N };
             write_output("{list__count_i.sum()}");
             write_output("{fill__count_i.sum()}");
@@ -766,7 +766,7 @@ procedure main(void) {
     /// view; a bit-pattern literal argument takes its parameter's width.
     #[test]
     fn changed_views_and_bit_literal_arguments_run_natively() {
-        let src = r#"constant TWO__COUNT_I := 2;
+        let src = r#"constant TWO__COUNT_I := 2__count_i;
 constant MASK__BITS8 := 0x0F;
 
 function low__bits8(b__bits8) {
@@ -774,16 +774,16 @@ function low__bits8(b__bits8) {
 }
 
 procedure main(void) {
-    variable xs__count_i[5] range 0 .. 99 := { all := 1 };
-    variable grid__count_i[row: 2, col: 3] range 0 .. 99 := { all := 1 };
-    variable n__count_i range 0 .. 5 := TWO__COUNT_I;
+    variable xs__count_i[5__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable n__count_i range 0 .. 5__count_i := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
-    start loop_each for x__count_i in xs__count_i[first + 1 .. first + n__count_i] {
-        xs__count_i[first + 1] := xs__count_i[first + 1] + x__count_i;
+    start loop_each for x__count_i in xs__count_i[first + 1__count_i .. first + n__count_i] {
+        xs__count_i[first + 1__count_i] := xs__count_i[first + 1__count_i] + x__count_i;
         write_output("{x__count_i}");
         restart loop_each;
     } end loop_each
-    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1), col: last] {
+    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i), col: last] {
         grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
         write_output("{g__count_i}");
         restart loop_column;
@@ -825,7 +825,7 @@ procedure show_wide(b__bits16) {
 
 procedure main(void) {
     variable b__bits8 := 0x0;
-    variable many__bits16[2] := { all := 0x0 };
+    variable many__bits16[2__count_i] := { all := 0x0 };
     show(0x1);
     show(one__bits8());
     b__bits8 := 0x1;
@@ -876,15 +876,15 @@ procedure show_bits(b__bits8_n) {
 procedure main(void) {
     variable mask__bits8_n := null;
     constant LOWER__BITS8_N := low__bits8_n(NONE__BITS8);
-    variable many__bits8_n[3] := { all := null };
+    variable many__bits8_n[3__count_i] := { all := null };
     show_bits(mask__bits8_n);
     mask__bits8_n := FULL__BITS8;
     show_bits(mask__bits8_n);
     show_bits(LOWER__BITS8_N);
     show_bits(low__bits8_n(FULL__BITS8));
-    many__bits8_n[first + 1] := MASK__BITS8;
+    many__bits8_n[first + 1__count_i] := MASK__BITS8;
     show_bits(many__bits8_n[first]);
-    show_bits(many__bits8_n[first + 1]);
+    show_bits(many__bits8_n[first + 1__count_i]);
     show_bits(last__bits8_n);
     return;
 }
@@ -930,29 +930,29 @@ procedure main(void) {
         let src = r#"constant A__TEXT := "abcd";
 constant B__TEXT := "abcdefghijk";
 constant C__TEXT := "xyz";
-constant TWO__COUNT_I := 2;
+constant TWO__COUNT_I := 2__count_i;
 
 function names__text(sized__flag) {
     return B__TEXT if sized__flag;
     return A__TEXT;
 }
 
-function either__text(k__count_i range 0 .. 2) {
+function either__text(k__count_i range 0 .. 2__count_i) {
     return C__TEXT if k__count_i == 0;
-    return names__text(k__count_i == 1);
+    return names__text(k__count_i == 1__count_i);
 }
 
-function pick__byte(k__count_i range 0 .. 9) {
+function pick__byte(k__count_i range 0 .. 9__count_i) {
     return 0x00 if k__count_i == 0;
     return to_byte(k__count_i);
 }
 
 procedure main(void) {
-    variable small__text[5] := "";
-    variable long__text[20] := names__text(true);
+    variable small__text[5__count_i] := "";
+    variable long__text[20__count_i] := names__text(true);
     write_output("{long__text}|\n");
     write_output("{either__text(0).used()}");
-    write_output("{either__text(1).used()}");
+    write_output("{either__text(1__count_i).used()}");
     write_output("{either__text(TWO__COUNT_I).used()}");
     write_output(" ");
     write_output("{to_count(pick__byte(0))}");

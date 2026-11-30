@@ -862,13 +862,13 @@ mod tests {
     #[test]
     fn straight_code_and_branches_take_the_longest_path() {
         let w = wcets(
-            "constant TWO__COUNT_I := 2;
+            "constant TWO__COUNT_I := 2__count_i;
 
-function twice__count_i(x__count_i range 0 .. 100) range 0 .. 200 {
+function twice__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return x__count_i * TWO__COUNT_I;
 }
 
-function larger__count_i(a__count_i range 0 .. 100, b__count_i range 0 .. 100) range 0 .. 200 {
+function larger__count_i(a__count_i range 0 .. 100__count_i, b__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return twice__count_i(a__count_i) if a__count_i > b__count_i;
     return b__count_i;
 }
@@ -883,11 +883,11 @@ function larger__count_i(a__count_i range 0 .. 100, b__count_i range 0 .. 100) r
     #[test]
     fn loops_cost_their_passes() {
         let w = wcets(
-            "constant N__COUNT_I := 10;
+            "constant N__COUNT_I := 10__count_i;
 
-function sum__count_i(void) range 0 .. 1000 {
-    variable values__count_i[N__COUNT_I] range 0 .. 100 := { all := 1 };
-    variable total__count_i range 0 .. 1000 := 0;
+function sum__count_i(void) range 0 .. 1000__count_i {
+    variable values__count_i[N__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
+    variable total__count_i range 0 .. 1000__count_i := 0;
     start loop_sum for value__count_i in values__count_i {
         total__count_i := total__count_i + value__count_i;
         restart loop_sum;
@@ -895,19 +895,19 @@ function sum__count_i(void) range 0 .. 1000 {
     return total__count_i;
 }
 
-function count__count_i(void) range 0 .. 10 {
-    variable k__count_i range 0 .. 10 := 0;
+function count__count_i(void) range 0 .. 10__count_i {
+    variable k__count_i range 0 .. 10__count_i := 0;
     start loop_count if loop_count.restarts() < N__COUNT_I {
-        k__count_i := k__count_i + 1;
+        k__count_i := k__count_i + 1__count_i;
         restart loop_count;
     } end loop_count
     return k__count_i;
 }
 
-function spin__count_i(x__count_i range 0 .. 100) range 0 .. 100 {
-    variable y__count_i range 0 .. 100 := x__count_i;
+function spin__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 100__count_i {
+    variable y__count_i range 0 .. 100__count_i := x__count_i;
     start loop_spin if y__count_i > 0 {
-        y__count_i := y__count_i - 1;
+        y__count_i := y__count_i - 1__count_i;
         restart loop_spin;
     } end loop_spin
     return y__count_i;
@@ -926,11 +926,11 @@ function spin__count_i(x__count_i range 0 .. 100) range 0 .. 100 {
     #[test]
     fn a_loop_with_no_bound_is_named() {
         let w = wcets(
-            "constant TEN__COUNT_I := 10;
-constant SEVEN__COUNT_I := 7;
+            "constant TEN__COUNT_I := 10__count_i;
+constant SEVEN__COUNT_I := 7__count_i;
 
-function digits__count_i(x__count_i range 0 .. 1_000_000) range 0 .. 1_000_000 {
-    variable y__count_i range 0 .. 1_000_000 := x__count_i;
+function digits__count_i(x__count_i range 0 .. 1_000_000__count_i) range 0 .. 1_000_000__count_i {
+    variable y__count_i range 0 .. 1_000_000__count_i := x__count_i;
     start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
         restart loop_digits;

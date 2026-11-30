@@ -16,7 +16,9 @@
 //! ```
 //!
 //! KIND and TEXT: `keyword WORD` (lowercase), `name TEXT`, `int DIGITS`,
-//! `decimal DIGITS`, `float DIGITS` (no `_`, no `f`), `text "VALUE"`,
+//! `decimal DIGITS`, `float DIGITS` (no `_`, no `f`), each followed by a
+//! space and its unit and letter when it is a named number (`int 5
+//! metres_i`, a binary or hex one's digits in decimal), `text "VALUE"`,
 //! `holes PART...`, `bits 0xHEX` (lowercase, no leading zeros), `symbol
 //! SPELLING` (the token's kind, so `=` alone is `:=`), `proof`, `error`,
 //! `eof`. A VALUE shows printable ASCII as it is, `\\` and `\"`, and every
@@ -142,6 +144,15 @@ fn symbol(tok: &Tok) -> Option<&'static str> {
     })
 }
 
+/// A named number's unit and letter after its digits (LN-1144): `int 5
+/// metres_i`; nothing for a bare one.
+fn named(n: &lexer::Num) -> String {
+    match &n.unit {
+        Some(u) => format!(" {u}"),
+        None => String::new(),
+    }
+}
+
 fn describe(tok: &Tok) -> String {
     if let Some(s) = symbol(tok) {
         return format!("symbol {s}");
@@ -149,9 +160,9 @@ fn describe(tok: &Tok) -> String {
     match tok {
         Tok::Ident(s) => format!("name {s}"),
         Tok::Keyword(k) => format!("keyword {}", keyword(*k)),
-        Tok::Int(s) => format!("int {s}"),
-        Tok::Decimal(s) => format!("decimal {s}"),
-        Tok::Float(s) => format!("float {s}"),
+        Tok::Int(s) => format!("int {s}{}", named(s)),
+        Tok::Decimal(s) => format!("decimal {s}{}", named(s)),
+        Tok::Float(s) => format!("float {s}{}", named(s)),
         Tok::Str(s) => format!("text {}", quoted(s)),
         Tok::Holes(parts) => {
             let mut out = String::from("holes");

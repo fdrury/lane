@@ -140,11 +140,11 @@ fn and_needs_three_vectors() {
     assert_eq!(t.statements, tally(7, 7));
 }
 
-const WARN: &str = "constant LIMIT__COUNT_I := 160;
-constant FAST__COUNT_I := 170;
-constant SLOW__COUNT_I := 100;
+const WARN: &str = "constant LIMIT__COUNT_I := 160__count_i;
+constant FAST__COUNT_I := 170__count_i;
+constant SLOW__COUNT_I := 100__count_i;
 
-function warn__flag(speed__count_i range 0 .. 400, flaps__flag, slats__flag) {
+function warn__flag(speed__count_i range 0 .. 400__count_i, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
 }
 
@@ -253,18 +253,18 @@ fn masking_allows_a_masked_condition_to_differ() {
     assert_eq!(r[1], Independence::NotShown(Suggestion::Impossible));
 }
 
-const BAND: &str = "constant SLOW_LIMIT__COUNT_I := 100;
-constant FAST_LIMIT__COUNT_I := 160;
-constant FAST_BAND__COUNT_I := 2;
-constant CRAWL__COUNT_I := 50;
-constant CRUISE__COUNT_I := 120;
-constant RACE__COUNT_I := 170;
+const BAND: &str = "constant SLOW_LIMIT__COUNT_I := 100__count_i;
+constant FAST_LIMIT__COUNT_I := 160__count_i;
+constant FAST_BAND__COUNT_I := 2__count_i;
+constant CRAWL__COUNT_I := 50__count_i;
+constant CRUISE__COUNT_I := 120__count_i;
+constant RACE__COUNT_I := 170__count_i;
 
-function band__count_i(speed__count_i range 0 .. 400) range 0 .. 2 {
+function band__count_i(speed__count_i range 0 .. 400__count_i) range 0 .. 2__count_i {
     start context_band if speed__count_i < SLOW_LIMIT__COUNT_I {
         return 0;
     } else if speed__count_i < FAST_LIMIT__COUNT_I {
-        return 1;
+        return 1__count_i;
     } else {
         return FAST_BAND__COUNT_I;
     } end context_band
@@ -317,10 +317,10 @@ fn else_if_chain() {
     assert_eq!(t.mcdc, tally(2, 2));
 }
 
-const GUARD: &str = "constant SAMPLE__COUNT_I := 5;
+const GUARD: &str = "constant SAMPLE__COUNT_I := 5__count_i;
 
-function scan__count_i(values__count_i[] range 0 .. 100, done__flag) range 0 .. 1000 {
-    variable total__count_i range 0 .. 1000 := 0;
+function scan__count_i(values__count_i[] range 0 .. 100__count_i, done__flag) range 0 .. 1000__count_i {
+    variable total__count_i range 0 .. 1000__count_i := 0;
     start loop_scan for value__count_i in values__count_i {
         leave loop_scan if (value__count_i == 0) or done__flag;
         total__count_i := total__count_i + value__count_i;
@@ -330,9 +330,9 @@ function scan__count_i(values__count_i[] range 0 .. 100, done__flag) range 0 .. 
 }
 
 procedure zero(void) {
-    variable values__count_i[2] range 0 .. 100 := {
+    variable values__count_i[2__count_i] range 0 .. 100__count_i := {
         0,
-        1,
+        1__count_i,
     };
     write_output(\"{scan__count_i(values__count_i, false)}\");
     write_output(\"\\n\");
@@ -340,7 +340,7 @@ procedure zero(void) {
 }
 
 procedure stays(void) {
-    variable values__count_i[1] range 0 .. 100 := {
+    variable values__count_i[1__count_i] range 0 .. 100__count_i := {
         SAMPLE__COUNT_I,
     };
     write_output(\"{scan__count_i(values__count_i, false)}\");
@@ -349,7 +349,7 @@ procedure stays(void) {
 }
 
 procedure done(void) {
-    variable values__count_i[1] range 0 .. 100 := {
+    variable values__count_i[1__count_i] range 0 .. 100__count_i := {
         SAMPLE__COUNT_I,
     };
     write_output(\"{scan__count_i(values__count_i, true)}\");
@@ -464,12 +464,12 @@ fn on_branches_and_members() {
 
 #[test]
 fn values_contracts_bits_and_flag_equality() {
-    let src = "constant RAW__COUNT_I := 200;
+    let src = "constant RAW__COUNT_I := 200__count_i;
 constant LOW_NIBBLE__BITS8 := 0x0F;
-constant OTHER__COUNT_I := 2;
-constant SAME__COUNT_I := 3;
+constant OTHER__COUNT_I := 2__count_i;
+constant SAME__COUNT_I := 3__count_i;
 
-function f__flag(a__count_i range 0 .. 9, b__count_i range 0 .. 9)
+function f__flag(a__count_i range 0 .. 9__count_i, b__count_i range 0 .. 9__count_i)
 -- requires (a__count_i > 0) and (b__count_i > 0);
 {
     return a__count_i == b__count_i;
@@ -481,7 +481,7 @@ function same__flag(a__flag, b__flag) {
 
 procedure main(void) {
     variable low__bits8 := to_bits8(RAW__COUNT_I) and LOW_NIBBLE__BITS8;
-    variable gate__flag := f__flag(1, OTHER__COUNT_I) or f__flag(SAME__COUNT_I, SAME__COUNT_I);
+    variable gate__flag := f__flag(1__count_i, OTHER__COUNT_I) or f__flag(SAME__COUNT_I, SAME__COUNT_I);
     variable k__flag := same__flag(true, false);
     start context_x if gate__flag {
         write_output(\"{to_count(low__bits8)}\");
@@ -518,10 +518,10 @@ procedure main(void) {
 #[test]
 fn inserted_checks_count_and_fail() {
     let src = "procedure main(void) {
-    variable a__count_i[2] range 0 .. 9 := { all := 0 };
-    variable k__count_i range 0 .. 9 := 1;
+    variable a__count_i[2__count_i] range 0 .. 9__count_i := { all := 0 };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
     write_output(\"{a__count_i[first + k__count_i]}\");
-    k__count_i := k__count_i + 1;
+    k__count_i := k__count_i + 1__count_i;
     write_output(\"{a__count_i[first + k__count_i]}\");
     return;
 }

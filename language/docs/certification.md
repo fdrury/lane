@@ -440,7 +440,7 @@ add, and what stays with the project.
 - Test doubles replace whole bodies at the `.liner` boundary through the
   bakery (R43), so code is never edited to be tested.
 - Anchored positions (R99, L0827) make each index's proof obligation
-  local and readable: `x[last - 1]` states its own bound.
+  local and readable: `x[last - 1__count_i]` states its own bound.
 - No dead code (R100): once the prover exists, code that can never run
   is rejected, so every statement left is one a test can reach.
 
@@ -603,7 +603,7 @@ its function that calls `fail` or `fail_bounds`:
 
 | Check | Code | Inserted at |
 |---|---|---|
-| index and view bounds | L1001 | every index and view whose position isn't known when compiling; none on a choice index (R102) or a constant position inside a declared array (`x[first]`, `x[last - 1]`, a constant view), which can never fail (4.6) |
+| index and view bounds | L1001 | every index and view whose position isn't known when compiling; none on a choice index (R102) or a constant position inside a declared array (`x[first]`, `x[last - 1__count_i]`, a constant view), which can never fail (4.6) |
 | division by zero | L1002 | `/`, `rem`, `mod` |
 | overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count` |
 | length mismatch | L1011 | row copies, text fitted to a named text type |
@@ -808,7 +808,7 @@ scans the listing of a sample program for each, so they don't come back:
   member count is the dimension, records are zeroed, and nothing
   computes a choice);
 - bounds checks on constant positions inside a declared array
-  (`x[first]`, `x[last]`, `x[last - 1]`), and on a view whose start and
+  (`x[first]`, `x[last]`, `x[last - 1__count_i]`), and on a view whose start and
   length are constant and inside;
 - the L1005 trap after `on`, and the compare on `on`'s last branch,
   which is the fall-through: the checker makes `on` exhaustive (L0811),

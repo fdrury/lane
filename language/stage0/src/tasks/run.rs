@@ -436,7 +436,7 @@ pub fn scenario<'p>(
 /// A starting value as the VM holds it.
 fn value_of(vm: &Vm, v: &Initial) -> Value {
     match v {
-        Initial::Number(n) => Value::Int(*n as i64),
+        Initial::Number(n, _) => Value::Int(*n as i64),
         Initial::Flag(f) => Value::Bool(*f),
         Initial::Name(c) => {
             if let Some(v) = vm.global(c) {

@@ -9,13 +9,13 @@
 // Run: lane run tokens.lane -- FILE.lane
 
 use local lexer { SOURCE_LIMIT__COUNT_I, START__LEXER_STATE, KEYWORDS__KEYWORD_WORD, scanned__scan, text_step__text_step,
-        format_colon__count_i };
+        format_colon__count_i, NAMED_NUMBER__COUNT_I, REFUSED_CODE__COUNT_I };
 
 // The most tokens and comments one file may hold. numfmt.lane, the
 // largest file in the repository, has about 30_000 tokens.
-constant TOKEN_LIMIT__COUNT_I := 262_144;
-constant COMMENT_LIMIT__COUNT_I := 65_536;
-constant LINE_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 1;
+constant TOKEN_LIMIT__COUNT_I := 262_144__count_i;
+constant COMMENT_LIMIT__COUNT_I := 65_536__count_i;
+constant LINE_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 1__count_i;
 
 // What fills the token array before the lexer does.
 constant BLANK__TOKEN := token {
@@ -28,14 +28,20 @@ constant BLANK__TOKEN := token {
 
 // A bit pattern's value is written in hex, a nibble at a time from the
 // top: 16 of them, 4 bits each.
-constant TOP_NIBBLE_SHIFT__COUNT_I := 60;
-constant NIBBLE_BITS__COUNT_I := 4;
+constant TOP_NIBBLE_SHIFT__COUNT_I := 60__count_i;
+constant NIBBLE_BITS__COUNT_I := 4__count_i;
 constant NIBBLE_MASK__BITS64 := 0xF;
 constant HEX_DIGITS__TEXT := "0123456789abcdef";
 
+// A capital's code and its small letter's are this far apart.
+constant CASE_SHIFT__COUNT_I := 32__count_i;
+
+// The `__` between a named number and its name (LN-1144).
+constant NAME_MARK_LENGTH__COUNT_I := 2__count_i;
+
 // The printable ASCII codes, space to `~`: other bytes are written
 // `\xHH`.
-constant LAST_PRINTABLE_CODE__COUNT_I := 126;
+constant LAST_PRINTABLE_CODE__COUNT_I := 126__count_i;
 
 // What the listing writes for each symbol's kind: its spelling.
 constant SPELLINGS__SPELLING[token_kind] := {
@@ -89,7 +95,7 @@ constant SPELLINGS__SPELLING[token_kind] := {
 
 // One byte of a text's value, as the listing shows it: printable ASCII
 // as it is, `\\` and `\"`, and any other byte as `\xHH`.
-procedure write_value_byte(code__count_i range 0 .. 255) {
+procedure write_value_byte(code__count_i range 0 .. 255__count_i) {
     start context_byte if code__count_i == character_code("\\") {
         write_output("\\\\");
         leave context_byte;
@@ -113,39 +119,75 @@ function letter__flag(byte__byte) {
             or ((CODE__COUNT_I >= character_code("A")) and (CODE__COUNT_I <= character_code("Z")));
 }
 
-// How much of a number token is its number: up to a named literal's
-// name, `__` and a letter (`1__count_i` is 1, after L0106, LN-731), as
+// How much of a number token is its number: up to a named number's
+// name, `__` and a letter (`1__count_i` is 1, then its name, LN-1144), as
 // stage 0 lists it; otherwise all `length__count_i` bytes. The first `__`
 // decides, since a number's own `_` is always between digits.
 function number_length__count_i(source__byte[], start__count_i range 0 .. SOURCE_LIMIT__COUNT_I,
-        length__count_i range 1 .. SOURCE_LIMIT__COUNT_I) range 1 .. SOURCE_LIMIT__COUNT_I {
-    start loop_bytes for byte__byte in source__byte[first + start__count_i .. first + start__count_i + (length__count_i - 1)] {
+        length__count_i range 1__count_i .. SOURCE_LIMIT__COUNT_I) range 1__count_i .. SOURCE_LIMIT__COUNT_I {
+    start loop_bytes for byte__byte in source__byte[first + start__count_i .. first + start__count_i + (length__count_i - 1__count_i)] {
         constant AT__COUNT_I := loop_bytes.restarts();
-        constant NEXT__COUNT_I := AT__COUNT_I + 1;
+        constant NEXT__COUNT_I := AT__COUNT_I + 1__count_i;
         restart loop_bytes if (byte__byte != to_byte("_")) or (NEXT__COUNT_I >= length__count_i);
         restart loop_bytes if source__byte[first + start__count_i + NEXT__COUNT_I] != to_byte("_");
-        return length__count_i if (NEXT__COUNT_I + 1) >= length__count_i;
-        return AT__COUNT_I if letter__flag(source__byte[first + start__count_i + NEXT__COUNT_I + 1]);
+        return length__count_i if (NEXT__COUNT_I + 1__count_i) >= length__count_i;
+        return AT__COUNT_I if letter__flag(source__byte[first + start__count_i + NEXT__COUNT_I + 1__count_i]);
         return length__count_i;
     } end loop_bytes
     return length__count_i;
 }
 
+// A name's bytes in small letters.
+procedure write_small(name__byte[]) {
+    start loop_bytes for byte__byte in name__byte {
+        constant CODE__COUNT_I := to_count(byte__byte);
+        start context_capital if letter__flag(byte__byte) and (CODE__COUNT_I <= character_code("Z")) {
+            write_output(to_byte(CODE__COUNT_I + CASE_SHIFT__COUNT_I));
+            restart loop_bytes;
+        } end context_capital
+        write_output(byte__byte);
+        restart loop_bytes;
+    } end loop_bytes
+    return;
+}
+
+// A whole number written in binary or hex and named (LN-994, LN-1144):
+// its value in decimal, then its name, as stage 0 lists it; one stage 0
+// refuses (L0106, L0312) is 0.
+procedure write_code(source__byte[], token__token) {
+    constant START__COUNT_I := token__token.start__cursor.at__count_i;
+    constant LENGTH__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    constant DIGITS__COUNT_I := number_length__count_i(source__byte, START__COUNT_I, LENGTH__COUNT_I);
+    constant VALUE__COUNT_I := to_count(token__token.value__bits64);
+    start context_refused if token__token.keyword__count_i == REFUSED_CODE__COUNT_I {
+        write_output("0\n");
+        return;
+    } end context_refused
+    write_output("{VALUE__COUNT_I} ");
+    write_small(source__byte[first + START__COUNT_I + DIGITS__COUNT_I + NAME_MARK_LENGTH__COUNT_I
+            .. first + START__COUNT_I + (LENGTH__COUNT_I - 1__count_i)]);
+    write_output("\n");
+    return;
+}
+
 // A number's digits, without `_`, and without a float's `f`. A float's
 // exponent shows its sign, `+` where none is written (`1.0e300f` is
-// 1.0e+300, after L0106), as stage 0 lists it (LN-621, LN-1163).
+// 1.0e+300, after L0106), as stage 0 lists it (LN-621, LN-1163). A named
+// number's name follows, after a space (LN-1144).
 procedure write_digits(source__byte[], token__token) {
     constant START__COUNT_I := token__token.start__cursor.at__count_i;
-    variable length__count_i range 0 .. SOURCE_LIMIT__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    constant WHOLE__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    constant NAMED__FLAG := token__token.keyword__count_i == NAMED_NUMBER__COUNT_I;
+    variable length__count_i range 0 .. SOURCE_LIMIT__COUNT_I := WHOLE__COUNT_I;
     variable after_e__flag := false;
-    start context_float if token__token.kind__token_kind == FLOAT__TOKEN_KIND {
-        length__count_i := length__count_i - 1;
+    start context_float if (token__token.kind__token_kind == FLOAT__TOKEN_KIND) and (not NAMED__FLAG) {
+        length__count_i := length__count_i - 1__count_i;
         leave context_float;
     } else {
         length__count_i := number_length__count_i(source__byte, START__COUNT_I, length__count_i);
         leave context_float;
     } end context_float
-    start loop_digits for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (length__count_i - 1)] {
+    start loop_digits for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (length__count_i - 1__count_i)] {
         restart loop_digits if byte__byte == to_byte("_");
         // Stage 0 drops a glued suffix from its first `e`, where an
         // exponent would start (`1.0e` is 1.0); only a float keeps one
@@ -160,13 +202,19 @@ procedure write_digits(source__byte[], token__token) {
         write_output(byte__byte);
         restart loop_digits;
     } end loop_digits
+    start context_name if NAMED__FLAG {
+        write_output(" ");
+        write_small(source__byte[first + START__COUNT_I + length__count_i + NAME_MARK_LENGTH__COUNT_I
+                .. first + START__COUNT_I + (WHOLE__COUNT_I - 1__count_i)]);
+        leave context_name;
+    } end context_name
     write_output("\n");
     return;
 }
 
 // A bit pattern's value in hex, small letters, with no leading zeros.
 procedure write_bits(value__bits64) {
-    variable shift__count_i range -4 .. TOP_NIBBLE_SHIFT__COUNT_I := TOP_NIBBLE_SHIFT__COUNT_I;
+    variable shift__count_i range -4__count_i .. TOP_NIBBLE_SHIFT__COUNT_I := TOP_NIBBLE_SHIFT__COUNT_I;
     variable started__flag := false;
     write_output("0x");
     start loop_nibbles if shift__count_i >= 0 {
@@ -192,14 +240,14 @@ procedure write_value_hole(source__byte[], piece__text_step) {
     constant COLUMN__COUNT_I := INNER__CURSOR.column__count_i;
     constant START__COUNT_I := INNER__CURSOR.at__count_i;
     constant END__COUNT_I := piece__text_step.inner_end__count_i;
-    constant COLON__COUNT_I := format_colon__count_i(source__byte[first + START__COUNT_I .. first + (END__COUNT_I - 1)]);
-    constant FORMAT_COLUMN__COUNT_I := COLUMN__COUNT_I + COLON__COUNT_I + 1;
+    constant COLON__COUNT_I := format_colon__count_i(source__byte[first + START__COUNT_I .. first + (END__COUNT_I - 1__count_i)]);
+    constant FORMAT_COLUMN__COUNT_I := COLUMN__COUNT_I + COLON__COUNT_I + 1__count_i;
     write_output(" {{=");
-    write_output(source__byte[first + START__COUNT_I .. first + START__COUNT_I + (COLON__COUNT_I - 1)]);
+    write_output(source__byte[first + START__COUNT_I .. first + START__COUNT_I + (COLON__COUNT_I - 1__count_i)]);
     write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
     start context_format if (START__COUNT_I + COLON__COUNT_I) < END__COUNT_I {
         write_output(":");
-        write_output(source__byte[first + START__COUNT_I + COLON__COUNT_I + 1 .. first + (END__COUNT_I - 1)]);
+        write_output(source__byte[first + START__COUNT_I + COLON__COUNT_I + 1__count_i .. first + (END__COUNT_I - 1__count_i)]);
         write_output("@{LINE__COUNT_I}:{FORMAT_COLUMN__COUNT_I}");
         leave context_format;
     } end context_format
@@ -224,7 +272,7 @@ procedure write_hole(source__byte[], piece__text_step) {
     constant END__COUNT_I := piece__text_step.inner_end__count_i;
     variable part__count_i range 0 .. SOURCE_LIMIT__COUNT_I := INNER__CURSOR.at__count_i;
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := INNER__CURSOR.at__count_i;
-    start context_value if bracketed__flag(source__byte[first + INNER__CURSOR.at__count_i .. first + (END__COUNT_I - 1)]) {
+    start context_value if bracketed__flag(source__byte[first + INNER__CURSOR.at__count_i .. first + (END__COUNT_I - 1__count_i)]) {
         write_value_hole(source__byte, piece__text_step);
         return;
     } end context_value
@@ -232,20 +280,20 @@ procedure write_hole(source__byte[], piece__text_step) {
     start loop_bytes if at__count_i <= END__COUNT_I {
         constant COLUMN__COUNT_I := INNER__CURSOR.column__count_i + (part__count_i - INNER__CURSOR.at__count_i);
         start context_part if at__count_i == END__COUNT_I {
-            write_output(source__byte[first + part__count_i .. first + (at__count_i - 1)]);
+            write_output(source__byte[first + part__count_i .. first + (at__count_i - 1__count_i)]);
             write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
             leave loop_bytes;
         } else if (source__byte[first + at__count_i] == to_byte(".")) or (source__byte[first + at__count_i] == to_byte(":")) {
-            write_output(source__byte[first + part__count_i .. first + (at__count_i - 1)]);
+            write_output(source__byte[first + part__count_i .. first + (at__count_i - 1__count_i)]);
             write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
             write_output(source__byte[first + at__count_i]);
-            part__count_i := at__count_i + 1;
+            part__count_i := at__count_i + 1__count_i;
             leave context_part;
         } else {
             // A byte of a name: it is written with its name.
             leave context_part;
         } end context_part
-        at__count_i := at__count_i + 1;
+        at__count_i := at__count_i + 1__count_i;
         restart loop_bytes;
     } end loop_bytes
     write_output("}}");
@@ -257,9 +305,9 @@ procedure write_hole(source__byte[], piece__text_step) {
 procedure write_text(source__byte[], token__token, holes__flag) {
     constant START__CURSOR := token__token.start__cursor;
     variable cursor__cursor := cursor {
-        at__count_i := START__CURSOR.at__count_i + 1,
+        at__count_i := START__CURSOR.at__count_i + 1__count_i,
         line__count_i := START__CURSOR.line__count_i,
-        column__count_i := START__CURSOR.column__count_i + 1,
+        column__count_i := START__CURSOR.column__count_i + 1__count_i,
     };
     variable quoted__flag := not holes__flag;
     start context_quote if quoted__flag {
@@ -281,7 +329,7 @@ procedure write_text(source__byte[], token__token, holes__flag) {
                 start context_open_hole if PIECE__TEXT_STEP.piece__text_piece == OPEN_HOLE__TEXT_PIECE {
                     write_value_byte(character_code("{{"));
                     start loop_inner for byte__byte in source__byte[first + INNER__COUNT_I
-                            .. first + (PIECE__TEXT_STEP.inner_end__count_i - 1)] {
+                            .. first + (PIECE__TEXT_STEP.inner_end__count_i - 1__count_i)] {
                         write_value_byte(to_count(byte__byte));
                         restart loop_inner;
                     } end loop_inner
@@ -333,12 +381,16 @@ procedure write_token(source__byte[], token__token) {
         NAME__TOKEN_KIND {
             write_output("name ");
             write_output(source__byte[first + START__CURSOR.at__count_i
-                    .. first + (END__CURSOR.at__count_i - 1)]);
+                    .. first + (END__CURSOR.at__count_i - 1__count_i)]);
             write_output("\n");
             leave context_kind;
         }
         INTEGER__TOKEN_KIND {
             write_output("int ");
+            start context_code if token__token.keyword__count_i > NAMED_NUMBER__COUNT_I {
+                write_code(source__byte, token__token);
+                leave context_kind;
+            } end context_code
             write_digits(source__byte, token__token);
             leave context_kind;
         }
@@ -415,7 +467,7 @@ procedure lexed__tokens_status(source__byte[]) {
                     return TOO_LARGE__TOKENS_STATUS;
                 } end context_full
                 tokens__token[first + token_count__count_i] := SCAN__SCAN.token__token;
-                token_count__count_i := token_count__count_i + 1;
+                token_count__count_i := token_count__count_i + 1__count_i;
                 leave loop_lex if SCAN__SCAN.token__token.kind__token_kind == END_OF_FILE__TOKEN_KIND;
                 restart loop_lex;
             }
@@ -425,7 +477,7 @@ procedure lexed__tokens_status(source__byte[]) {
                     return TOO_LARGE__TOKENS_STATUS;
                 } end context_full
                 comments__count_i[first + comment_count__count_i] := SCAN__SCAN.token__token.start__cursor.line__count_i;
-                comment_count__count_i := comment_count__count_i + 1;
+                comment_count__count_i := comment_count__count_i + 1__count_i;
                 restart loop_lex;
             }
             NOTHING__SCAN_KIND {
@@ -433,11 +485,11 @@ procedure lexed__tokens_status(source__byte[]) {
             }
         } end context_kind
     } end loop_lex
-    start loop_tokens for token__token in tokens__token[first .. first + (token_count__count_i - 1)] {
+    start loop_tokens for token__token in tokens__token[first .. first + (token_count__count_i - 1__count_i)] {
         write_token(source__byte, token__token);
         restart loop_tokens;
     } end loop_tokens
-    start loop_comments for line__count_i in comments__count_i[first .. first + (comment_count__count_i - 1)] {
+    start loop_comments for line__count_i in comments__count_i[first .. first + (comment_count__count_i - 1__count_i)] {
         write_output("comment {line__count_i}\n");
         restart loop_comments;
     } end loop_comments
@@ -460,8 +512,8 @@ procedure from_file__tokens_status(name__byte[]) {
                         close_file(OPEN__OPEN_RESULT.file__count_i);
                         return TOO_LARGE__TOKENS_STATUS;
                     } end context_full
-                    source__byte[first + size__count_i .. first + size__count_i + (read__read_result.size__count_i - 1)] :=
-                            read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1)];
+                    source__byte[first + size__count_i .. first + size__count_i + (read__read_result.size__count_i - 1__count_i)] :=
+                            read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1__count_i)];
                     size__count_i := size__count_i + read__read_result.size__count_i;
                     read__read_result := read_chunk(OPEN__OPEN_RESULT.file__count_i);
                     restart loop_read;
@@ -483,11 +535,11 @@ procedure from_file__tokens_status(name__byte[]) {
             return UNREADABLE__TOKENS_STATUS;
         }
     } end context_open
-    return lexed__tokens_status(source__byte[first .. first + (size__count_i - 1)]);
+    return lexed__tokens_status(source__byte[first .. first + (size__count_i - 1__count_i)]);
 }
 
 procedure tokens__tokens_status(void) {
-    start context_usage if argument_count() != 1 {
+    start context_usage if argument_count() != 1__count_i {
         write_error("usage: lane run tokens.lane -- FILE.lane\n");
         return USAGE__TOKENS_STATUS;
     } end context_usage

@@ -1129,16 +1129,16 @@ mod tests {
         (ir, text, cert)
     }
 
-    const SRC: &str = "constant LIMIT__COUNT_I := 10;
+    const SRC: &str = "constant LIMIT__COUNT_I := 10__count_i;
 
-function scaled__count_i(x__count_i range 0 .. 100) range 0 .. 1000 {
+function scaled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 1000__count_i {
     return x__count_i * LIMIT__COUNT_I;
 }
 
 procedure main(void) {
-    variable xs__count_i[4] range 0 .. 9 := { all := 0 };
-    variable i__count_i range 0 .. 3 := 0;
-    xs__count_i[first + i__count_i] := LIMIT__COUNT_I - 1;
+    variable xs__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };
+    variable i__count_i range 0 .. 3__count_i := 0;
+    xs__count_i[first + i__count_i] := LIMIT__COUNT_I - 1__count_i;
     write_output(\"{scaled__count_i(xs__count_i[first + i__count_i])}\");
     return;
 }
@@ -1171,16 +1171,16 @@ procedure main(void) {
         // `range ?` grows by a loop the checker's domain can't bound: the
         // calculated range is dropped, and what rests on it isn't
         // re-verified, but the certificate stands.
-        let src = "constant LIMIT__COUNT_I := 10;
+        let src = "constant LIMIT__COUNT_I := 10__count_i;
 
 procedure main(void) {
     variable n__count_i range ? := 0;
     start loop_n if loop_n.restarts() < LIMIT__COUNT_I {
-        n__count_i := n__count_i + 1;
+        n__count_i := n__count_i + 1__count_i;
         restart loop_n;
     } end loop_n
     start context_written_1 {
-        constant SHOWN_1__COUNT_I := n__count_i + 1;
+        constant SHOWN_1__COUNT_I := n__count_i + 1__count_i;
         write_output(\"{SHOWN_1__COUNT_I}\");
         leave context_written_1;
     } end context_written_1

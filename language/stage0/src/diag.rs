@@ -304,16 +304,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       after its fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; \
       `1.0e300f` is this error, so a lost `-` shows, and only a float has one (`1.0e+3` \
       is this error). C, Rust and Fortran write `6.022e23` with the sign optional; Ada \
-      writes `6.022E+23` and allows `E23` too. A named literal, `1__count_i` (LN-317), \
-      is decided but not built (LN-1144), so it is this error too: write `1` alone \
-      where `0` or `1` may stand, and name any other number with a constant (R108). A \
-      whole number written in binary or hex, as the whole value of its constant or \
-      variable (LN-994), is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`): \
-      `constant ALL_ONES__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF;` is this error, and a 64-bit \
+      writes `6.022E+23` and allows `E23` too. A named number carries its name after \
+      the digits, `0.5__count_f`, `6.022e+23__count_f`, with no `f` (LN-1144; its form is \
+      L0312). A whole number written in binary or hex and named (LN-994, LN-1144) is at \
+      most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF__count_i`): \
+      `constant ALL_ONES__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF__count_i;` is this error, and a 64-bit \
       raw code belongs in a bit pattern (`ALL_ONES__BITS64`). A whole number written in \
       decimal is a 64-bit one too (LN-1343): at most `9_223_372_036_854_775_807`, and \
       `9_223_372_036_854_775_808` only straight after a `-`, the least whole number; \
-      `constant BIG__COUNT_I := 9_999_999_999_999_999_999;` is this error when checking, \
+      `constant BIG__COUNT_I := 9_999_999_999_999_999_999__count_i;` is this error when checking, \
       never a stop when the program runs.",
     ),
     (
@@ -340,7 +339,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0109",
         "Expected `:=`",
         "A lone `:` is not an operator. Assignment is written `:=`. (A `:` is written only \
-      between a dimension's name and its size or position, `grid__flag[x: 140, y: 140]`, R56.)",
+      between a dimension's name and its size or position, `grid__flag[x: 140__count_i, y: 140__count_i]`, R56.)",
     ),
     (
         "L0117",
@@ -492,10 +491,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0230",
         "A range is written `LOW .. HIGH`",
         "A whole number's or a fixed-point value's range is written with `..` between its \
-      bounds, both included (LN-010): `variable floor__count_i range -10_000 .. 10_000 := \
+      bounds, both included (LN-010): `variable floor__count_i range -10_000__count_i .. 10_000__count_i := \
       0;`, `range 0.0 .. 60.0 delta 0.001`. Views are written with the same `..` (L0231), \
-      so a range has one spelling everywhere. The form before, `range 0 to 120`, used `to`, \
-      which now belongs to `narrow(raw to dest)` alone (K9). Ada writes `range 0 .. 120` \
+      so a range has one spelling everywhere. The form before, `range 0 to 120__count_i`, used `to`, \
+      which now belongs to `narrow(raw to dest)` alone (K9). Ada writes `range 0 .. 120__count_i` \
       too; Rust's `0..=120` includes its end only with `=`, and Pascal writes `0..120`. \
       Fix: write `..` for `to`.",
     ),
@@ -504,10 +503,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view is written `[start .. end]`",
         "A view (R84) and a run of bits in an encoding (R23) are written from their first \
       position to their last, both included and both counted from an anchor (R99, \
-      LN-010): `line__text[first + 6 .. first + 12]` is 7 characters, `line__text[first + \
-      6 .. last]` runs to the end, and `bits[first + 3 .. first + 14]` is 12 bits. A view \
-      of `n` from `first + i` ends at `first + i + (n - 1)`; an empty one ends one before \
-      it starts. The form before, `[first + 6 for 7]` and `[first + 6 for all]`, wrote a \
+      LN-010): `line__text[first + 6__count_i .. first + 12__count_i]` is 7 characters, `line__text[first + \
+      6__count_i .. last]` runs to the end, and `bits[first + 3 .. first + 14]` is 12 bits. A view \
+      of `n` from `first + i` ends at `first + i + (n - 1__count_i)`; an empty one ends one before \
+      it starts. The form before, `[first + 6__count_i for 7__count_i]` and `[first + 6__count_i for all]`, wrote a \
       length after `for`. The help gives the end to write. Ada slices are `S (7 .. 13)`, \
       the end included; Rust's `&s[6..13]` leaves it out; Python's `s[6:13]` too.",
     ),
@@ -516,7 +515,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view's end before its start",
         "A view's end is its last position, included (LN-010), so a view of one element \
       ends where it starts, `x[first + i .. first + i]`, and an empty view ends one before \
-      it starts, `x[first + i .. first + i - 1]` written `x[first + i .. first + (i - 1)]`. \
+      it starts, `x[first + i .. first + i - 1__count_i]` written `x[first + i .. first + (i - 1__count_i)]`. \
       An end further back than that, known when compiling, is this error; one known only \
       when the program runs stops it (L1001). Fix: write the end from the same anchor as \
       the start, at or after one before it.",
@@ -524,9 +523,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0233",
         "A fill is written `{ all := value }`",
-        "A fill gives every element of an array one value: `variable grid__flag[x: 140, y: \
-      140] := { all := false };`, and `grid__flag := { all := false };` refills it (R113). \
-      `all` is a key, like a choice member in `{ NORTH__HEADING := 1, ... }` (R102), so a \
+        "A fill gives every element of an array one value: `variable grid__flag[x: 140__count_i, y: \
+      140__count_i] := { all := false };`, and `grid__flag := { all := false };` refills it (R113). \
+      `all` is a key, like a choice member in `{ NORTH__HEADING := 1__count_i, ... }` (R102), so a \
       fill is written as a keyed list with one key (LN-482). The form before, `{ all false \
       }`, had no `:=`. Ada writes `(others => False)`; C fills with `{0}` or `memset`; Rust \
       with `[false; 140]`. Fix: write `:=` after `all`.",
@@ -536,7 +535,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`all` comes first, and alone has no comma",
         "In an array indexed by a choice, a list may start with `all := value,` and then name \
       only the members that differ, one per line (LN-482): `{ all := 0, NORTH__HEADING := \
-      5, }` gives every member 0 but `NORTH__HEADING`. `all` comes first, so the default \
+      5__count_i, }` gives every member 0 but `NORTH__HEADING`. `all` comes first, so the default \
       reads before the exceptions; a member named twice is L0828. A fill with nothing after \
       it is written without a comma, `{ all := 0 }`, so each array has one spelling. Ada's \
       aggregates put `others` last, `(North => 5, others => 0)`; Lane puts it first, as \
@@ -563,7 +562,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       written one way, with any text around it in the same call (LN-292). A hole holds \
       a name, a field, an element, or a call (LN-1240): `write_output(\"{total__count_i(xs__count_i)}\\n\");`. \
       A number computed with an operator is named first (L0115): `constant \
-      NEXT__COUNT_I := count__count_i + 1;`, then `write_output(\"{NEXT__COUNT_I}\\n\");`. \
+      NEXT__COUNT_I := count__count_i + 1__count_i;`, then `write_output(\"{NEXT__COUNT_I}\\n\");`. \
       C's `printf(\"%d\", n)` and Rust's `print!(\"{n}\")` also format a number through \
       text; Ada's `Put` of an `Integer` is the form dropped. Fix: write the number in a \
       hole, as the help shows.",
@@ -607,33 +606,33 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0243",
         "Text has one size",
-        "Text's one size, in brackets, is its capacity: `line__text[80]` (LN-231). Two \
+        "Text's one size, in brackets, is its capacity: `line__text[80__count_i]` (LN-231). Two \
       sizes would read two ways, as an array of texts or as a grid of characters, so \
       neither is written that way. An array of texts names a text type from a recipe \
-      (`type room_name is text[80];`, then `rooms__room_name[100]`), so each text's \
+      (`type room_name is text[80];`, then `rooms__room_name[100__count_i]`), so each text's \
       capacity is declared once; a grid of characters is a character array with named \
-      dimensions (`keypad__character[row: 5, column: 5]`). Compared: Ada declares the \
+      dimensions (`keypad__character[row: 5__count_i, column: 5__count_i]`). Compared: Ada declares the \
       bounded string type first and an array of it after, as Lane does; C writes `char \
       names[100][80]`, which is either.",
     ),
     (
         "L0244",
         "A literal fills a character array only at its exact length",
-        "A character array (`row__character[5]`) is a plain array, fully initialized, and \
+        "A character array (`row__character[5__count_i]`) is a plain array, fully initialized, and \
       none of its characters is padding (LN-195), so a literal fills it only when it has \
-      exactly as many characters: `variable row__character[5] := \"12345\";`. A shorter \
+      exactly as many characters: `variable row__character[5__count_i] := \"12345\";`. A shorter \
       literal is not padded, since a space is a character like any other. Fix: write \
       every character, fill it with one (`{ all := \" \" }`), or declare text \
-      (`row__text[5]`), which holds up to 5 characters and knows how many it holds.",
+      (`row__text[5__count_i]`), which holds up to 5 characters and knows how many it holds.",
     ),
     (
         "L0245",
         "Text isn't filled",
         "Text holds the characters it is given, and knows how many (LN-195): it starts \
-      from text, empty (`variable line__text[80] := \"\";`) or from a literal or another \
+      from text, empty (`variable line__text[80__count_i] := \"\";`) or from a literal or another \
       text. A fill, `{ all := \" \" }`, made padded text before LN-195 and would now make \
       80 spaces of data. Fix: start it from `\"\"`; for a row of characters that are all \
-      data, declare a character array (`row__character[80] := { all := \" \" }`).",
+      data, declare a character array (`row__character[80__count_i] := { all := \" \" }`).",
     ),
     (
         "L0246",
@@ -769,7 +768,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       characters, text, and bit patterns (`__flag`, `__character`, `__text`, `__bits32`) are \
       not numbers and take no letter. A value that may be missing (R82) ends in one more \
       part, `_n`, always last: `best__position_i_n`, `found__flag_n`; on an array it marks \
-      the elements (`signals__count_i_n[729]`). The older spelling with `n` before the \
+      the elements (`signals__count_i_n[729__count_i]`). The older spelling with `n` before the \
       letter (`best__position_ni`) is refused, and the help gives the new name (LN-005).",
     ),
     (
@@ -817,9 +816,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0907",
         "Counting back from the end by hand (warning)",
-        "`x[first + (x.capacity() - 1)]` and `x[first + (x.capacity() - k)]` count back from the \
+        "`x[first + (x.capacity() - 1__count_i)]` and `x[first + (x.capacity() - k)]` count back from the \
       end by hand, naming the array twice; a different array, or `.used()` for `.capacity()`, \
-      is an easy slip. Write `x[last]` and `x[last - (k - 1)]` instead (R99): `last` is \
+      is an easy slip. Write `x[last]` and `x[last - (k - 1__count_i)]` instead (R99): `last` is \
       the last position of exactly what is indexed. (Without `first +`, `x[x.capacity() - k]` \
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
@@ -830,15 +829,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       arrays at the same position, single values, and the operators that work on arrays \
       is one array operation (LN-590, LN-597): `start loop_add if \
       loop_add.restarts() < N__COUNT_I { c__count_i[first + loop_add.restarts()] := \
-      a__count_i[first + loop_add.restarts()] + 1; restart loop_add; } end \
-      loop_add` is `c__count_i[first .. first + (N__COUNT_I - 1)] := a__count_i[first for \
-      N__COUNT_I] + 1;`. The array form has no counter, no bound to prove, and one \
+      a__count_i[first + loop_add.restarts()] + 1__count_i; restart loop_add; } end \
+      loop_add` is `c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first for \
+      N__COUNT_I] + 1__count_i;`. The array form has no counter, no bound to prove, and one \
       statement to cover. A warning, never an error, on in every build; it flags only \
       loops whose array form gives the same results (no early exit, no condition on an \
       element, no element read at another position, the counter used only as a \
       position), so there is nothing to silence. A loop with a condition, a call, an early \
       exit, or a dependence between elements stays a loop. Loops counted by a variable \
-      (`i := i + 1;`) are not read yet (LN-683).\n\
+      (`i := i + 1__count_i;`) are not read yet (LN-683).\n\
       Fix: write the replacement the help gives.",
     ),
     (
@@ -865,8 +864,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0111",
         "No `++` or `--`",
         "Lane has no `++` or `--`, in any position (LN-316): a change is an assignment, \
-      `x := x + 1;` and `x := x - 1;`. One way to write each thing: `x++`, `x += 1`, and \
-      `x := x + 1` were three spellings of one change, and the `1` of `++` hid which unit \
+      `x := x + 1__count_i;` and `x := x - 1__count_i;`. One way to write each thing: `x++`, `x += 1`, and \
+      `x := x + 1__count_i` were three spellings of one change, and the `1` of `++` hid which unit \
       it adds (LN-317). C, Java, and JavaScript have `++` and `--`; Python, Rust, Swift \
       (since 3), Ada, and Go's expressions have none (Go keeps `x++` as a statement).",
     ),
@@ -927,7 +926,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A fixed-point value needs its delta, and only it takes one",
         "A fixed-point (`_q`) value is a stored whole number times its delta, the step \
       between its values (LN-108), so every `_q` declaration states it: after the range \
-      (`variable speed__metres_per_second_q range 0.0 .. 60.0 delta 0.001 := 0;`), or \
+      (`variable speed__metres_per_second_q range 0.0 .. 60.0__metres_per_second_q delta 0.001 := 0;`), or \
       after a constant's name (`constant GAIN__COUNT_Q delta 1/256 := 1.5;`), on \
       parameters, results, record fields, and payloads too. Nothing else has a delta.\n\
       Fix: add `delta 0.01` (or the step you need) to the `_q` declaration, or remove \
@@ -1181,7 +1180,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fixes, in order of preference:\n\
       - move it up: an initializer can call functions, including ones that return \
       arrays, records, or collections, so the computation usually goes with it \
-      (`variable input__text[20_000] := read_file(\"input.txt\");`);\n\
+      (`variable input__text[20_000__count_i] := read_file(\"input.txt\");`);\n\
       - if its value needs the statements above it, start a nested context there and \
       declare it first inside: `start context_x { constant TOTAL__COUNT_I := ...; ... \
       leave context_x; } end context_x`;\n\
@@ -1198,7 +1197,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       assigned on every path before anything reads it. The compiler follows the \
       statements in order:\n\
       - only `x := ...;` (or `x := { ... };`, R113) assigns `x`; writing an element or a \
-      field (`x[first] := 1;`) needs `x` assigned whole first, as reading it does;\n\
+      field (`x[first] := 1__count_i;`) needs `x` assigned whole first, as reading it does;\n\
       - every other use is a read, conditions and indices included;\n\
       - after a context, `x` is assigned only if every way out of it assigned it: each \
       `leave`, the way past it when no `if` arm is taken (no `else`), and a for-each \
@@ -1215,7 +1214,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0629",
         "Needs its value",
         "A constant is its value, so it is always declared with one: `constant \
-      LIMIT__COUNT_I := 10;`. A module-level variable needs one too: any procedure may \
+      LIMIT__COUNT_I := 10__count_i;`. A module-level variable needs one too: any procedure may \
       read it, so no path in statement order can show it assigned first. Only a \
       variable in a block may be declared with no value (`variable space__count_i_n;`, \
       R112) and assigned later.",
@@ -1278,8 +1277,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       positive. A size is constant arithmetic, worked out when checking: integer literals, \
       constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` (exact, or \
       rounded as written, R104), `rem`, `mod`, negation, and parentheses, e.g. \
-      `ways__count_i[CAPACITY__LITRES_I + 1]` or `constant SIZE__COUNT_I := \
-      CAPACITY__LITRES_I + 1;`. Variables, calls, and `.capacity()` are not constant. A \
+      `ways__count_i[CAPACITY__LITRES_I + 1__litres_i]` or `constant SIZE__COUNT_I := \
+      CAPACITY__LITRES_I + 1__count_i;`. Variables, calls, and `.capacity()` are not constant. A \
       constant declared later in the file can't be used yet.",
     ),
     (
@@ -1323,7 +1322,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Text longer than where it is stored",
         "Text is never cut (LN-232). A literal, or any text whose length is known when \
       compiling, with more characters than the capacity it is stored in is this error: \
-      `variable code__text[2] := \"abc\";`. Text whose length is known only when the \
+      `variable code__text[2__count_i] := \"abc\";`. Text whose length is known only when the \
       program runs is checked then (L1011) in a development build, and a proven build \
       (`--proven`) refuses to build until it is proved to fit. Fix: declare a larger \
       capacity, or store a shorter view.",
@@ -1508,7 +1507,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       A division needs no method only when the proof is one a reader can repeat: its \
       divisor is the constant 1 (or -1), or both sides are constants (literals, or \
       constants whose value is constant arithmetic) and the divisor divides the dividend: \
-      `constant HALF__COUNT_I := GRID__COUNT_I / 2;` with an even `GRID__COUNT_I`. \
+      `constant HALF__COUNT_I := GRID__COUNT_I / 2__count_i;` with an even `GRID__COUNT_I`. \
       Declared ranges don't prove a division exact, so a range declared elsewhere never \
       decides whether a method is needed. `rem` and `mod` need no method: they give the \
       remainder, exactly.",
@@ -1537,12 +1536,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0720",
         "Missing range",
         "A whole number (`_i`, or nullable `_i_n`) declares the values it can hold (R22), \
-      written after its name and any sizes: `variable floor__count_i range -10_000 .. 10_000 \
-      := 0;`, `variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };` (each \
-      element), `variable q__count_i_queue[64] range 0 .. 99 := {};` (every whole number a \
-      collection holds: items, keys, and values). Parameters (`x__count_i range 0 .. 100`), \
+      written after its name and any sizes: `variable floor__count_i range -10_000__count_i .. 10_000__count_i \
+      := 0;`, `variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };` (each \
+      element), `variable q__count_i_queue[64__count_i] range 0 .. 99__count_i := {};` (every whole number a \
+      collection holds: items, keys, and values). Parameters (`x__count_i range 0 .. 100__count_i`), \
       function results (after the parameter list: `function lights__count_i(grid__flag[x:, y:]) range 0 .. \
-      1_000_000`), record fields and outcome payloads (`speed__count_i range 0 .. 300;`), \
+      1_000_000__count_i`), record fields and outcome payloads (`speed__count_i range 0 .. 300__count_i;`), \
       and module-level variables declare an explicit range: they are boundaries. A local \
       variable declares one or `range ?`, which the compiler calculates from everything \
       stored in it (R98). A constant declares none: its value is its range. The width a \
@@ -1563,7 +1562,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bad range",
         "A range is written `range LOW .. HIGH`, after the name and any array sizes, with \
       bounds that are constant expressions: numbers, constants, and arithmetic on them \
-      (`range 0 .. GRID_SIZE__COUNT_I - 1`), folded when compiling. The lower bound comes \
+      (`range 0 .. GRID_SIZE__COUNT_I - 1__count_i`), folded when compiling. The lower bound comes \
       first, and both fit 64 bits.",
     ),
     (
@@ -1593,7 +1592,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "View always past its array",
         "A view's start, length, or index (R84) lies outside a dimension whose size is known \
       whatever the program does, so making the view would always stop the program (L1001): \
-      `xs__count_i[first .. first + (LONG__COUNT_I - 1)]` of a 2-element array, with `LONG__COUNT_I` \
+      `xs__count_i[first .. first + (LONG__COUNT_I - 1__count_i)]` of a 2-element array, with `LONG__COUNT_I` \
       larger than 2 (LN-431). It is the view's form of L0724. GNAT compiles Ada's \
       `X (1 .. 10)` of a 5-element array with a warning that `Constraint_Error` will be \
       raised; Rust refuses `a[10]` of a 5-element array (the `unconditional_panic` lint) but \
@@ -1606,7 +1605,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An array or collection stored as a whole (assigned, passed, returned, or used as an \
       initializer) is not checked item by item, so its range must lie inside the \
       destination's (R22). Declare the source with the destination's range (`variable \
-      out__count_i[3] range 0 .. 9 := ...;`), so each element is checked where it is stored, \
+      out__count_i[3__count_i] range 0 .. 9__count_i := ...;`), so each element is checked where it is stored, \
       or copy it item by item.",
     ),
     (
@@ -1630,7 +1629,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Module-level value used before it is initialized",
         "Module-level constants and variables are initialized once, in the order they are \
       declared, before the main procedure runs. An initializer may call functions \
-      (`constant SIX__COUNT_I := twice__count_i(3);`), but it may use only values declared \
+      (`constant SIX__COUNT_I := twice__count_i(3__count_i);`), but it may use only values declared \
       above it, directly or through the functions it calls, since the later ones hold \
       nothing yet. Move the declaration it needs above it.",
     ),
@@ -1639,7 +1638,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Index out of bounds (run time)",
         "An array index was outside the array (\"index 3 is outside 0..2\", or \"index 0 \
       is outside an empty array\" for an array or view with no elements), or a view \
-      (`line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`, R84) reached past its end: a view needs `first` <= \
+      (`line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, R84) reached past its end: a view needs `first` <= \
       start and start + length <= the array's length. The prover will rule this out at \
       compile time; stage 0 checks it while running.",
     ),
@@ -2093,7 +2092,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "No method statement",
         "There is no statement form `x.f(args);` (R37, R85): it would change `x` on a line \
       that shows no assignment. A change is always an assignment, written out: \
-      `x := x.f(args);`, as in `wheel__wheel_state := wheel__wheel_state.braked__wheel_state(4);` \
+      `x := x.f(args);`, as in `wheel__wheel_state := wheel__wheel_state.braked__wheel_state(4__count_i);` \
       or `todo__point_queue := todo__point_queue.add(next__point);`. A procedure is \
       called directly: `f(x, args);`.",
     ),
@@ -2171,7 +2170,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (null neither equals nor differs from 3). Test it first, in one line: `(x is not \
       null) and (x == 3)` runs the comparison only when `x` is present (R106); for `!=` \
       say what null means, `(x is null) or (x != 3)` if null counts as different.\n\
-      An array of nullable values (`starts__count_i_n[8]`) is never null itself, and \
+      An array of nullable values (`starts__count_i_n[8__count_i]`) is never null itself, and \
       neither is a view of it: both are read whole, by `for` or as an argument, and each \
       element is checked where it is used. They go only to a parameter whose elements \
       are nullable too (`xs__count_i_n[]`).",
@@ -2187,7 +2186,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0630",
         "A procedure's result inside an expression",
         "A procedure may have effects (R37), so its result is read only as the whole value of \
-      a declaration, an assignment, or a `return`: `variable word__text[16] := \
+      a declaration, an assignment, or a `return`: `variable word__text[16__count_i] := \
       read_word__text(file__count_i);`, `return copied__cat_status(file__count_i);`. It \
       is never part of a larger expression, a condition, or an argument, so each statement \
       has at most one effect and their order is plain. Store the result first, then use \
@@ -2215,12 +2214,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0633",
         "Name every dimension",
         "An array of two or more dimensions names them (R56), so rows and columns can't be \
-      mixed up: `variable grid__flag[x: 140, y: 140] := { all := false };`, a record field \
-      `cells__count_i[x: 10, y: 10];`, a parameter `grid__flag[x:, y:]` (any length, R75). \
+      mixed up: `variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };`, a record field \
+      `cells__count_i[x: 10__count_i, y: 10__count_i];`, a parameter `grid__flag[x:, y:]` (any length, R75). \
       Every index and view names every dimension, in one bracket: \
-      `grid__flag[x: first + 3, y: first + 5]` is an element, `grid__flag[x: all, y: \
-      first + 2]` a column, `grid__flag[x: first + 2, y: all]` a row, and \
-      `grid__flag[x: first + 2 .. first + 4, y: all]` three rows (`all` is a whole dimension). A \
+      `grid__flag[x: first + 3__count_i, y: first + 5__count_i]` is an element, `grid__flag[x: all, y: \
+      first + 2__count_i]` a column, `grid__flag[x: first + 2__count_i, y: all]` a row, and \
+      `grid__flag[x: first + 2__count_i .. first + 4__count_i, y: all]` three rows (`all` is a whole dimension). A \
       length names its dimension, `grid__flag.x.capacity()`. This error is a missing name: an \
       unnamed size or parameter of a multi-dimensional array, a dimension left out of an \
       index or a view, positions in brackets of their own (`grid[i][j]`), or a `.capacity()` \
@@ -2232,7 +2231,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0634",
         "Unknown dimension",
         "A dimension written in an index, a view, or a `.capacity()` is one the array declares \
-      (R56): `grid__flag[x: 140, y: 140]` has `x` and `y`, so `grid__flag[z: first]` and \
+      (R56): `grid__flag[x: 140__count_i, y: 140__count_i]` has `x` and `y`, so `grid__flag[z: first]` and \
       `grid__flag.z.capacity()` are errors, and the message lists the names it has. A \
       dimension's name is a plain word, such as `x`, `row`, or `column`, not a value's name \
       with a unit, and a dimension has only a length: `grid__flag.x` alone is not a value. \
@@ -2242,7 +2241,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0635",
         "Dimension named twice",
-        "Each dimension has its own name, once (R56): `grid__flag[x: 10, x: 10]` declares \
+        "Each dimension has its own name, once (R56): `grid__flag[x: 10__count_i, x: 10__count_i]` declares \
       two dimensions with one name, and `grid__flag[x: first, x: last]` writes one \
       dimension twice and the other not at all. Name each dimension once, in a declaration \
       and in every index.",
@@ -2251,8 +2250,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0636",
         "Dimensions in declaration order",
         "An index or view writes the dimensions in the order the array declares them (R56): \
-      for `grid__flag[x: 140, y: 140]`, `grid__flag[x: first + 3, y: first + 5]`, never \
-      `grid__flag[y: first + 5, x: first + 3]`. The names catch a swapped pair; the one \
+      for `grid__flag[x: 140__count_i, y: 140__count_i]`, `grid__flag[x: first + 3__count_i, y: first + 5__count_i]`, never \
+      `grid__flag[y: first + 5__count_i, x: first + 3__count_i]`. The names catch a swapped pair; the one \
       order means each element is written one way, so a search finds every use and the \
       brackets read as the declaration, the nested list of its starting value (the outer \
       list is the first dimension), and a for-each (which visits the first dimension) do. \
@@ -2270,7 +2269,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `[row: 3, column: 5]` passed there is an error even though both have two dimensions: \
       the names say which is which, and a `[y, x]` array passed as `[x, y]` would be turned \
       without a word. A view keeps the names of the dimensions it keeps \
-      (`grid__flag[x: first + 1 .. first + 2, y: all]` is `x` by `y`); a view of one dimension \
+      (`grid__flag[x: first + 1__count_i .. first + 2__count_i, y: all]` is `x` by `y`); a view of one dimension \
       (a row or a column) has no names, and passes to a `name[]` parameter. To pass an \
       array to a parameter whose dimensions have other names, map them in the call \
       (LN-475): `total__count_i(grid__flag[x is row, y is column])`, or \
@@ -2297,10 +2296,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0638",
         "One dimension has no name",
-        "An array of one dimension doesn't name it (R56): `line__text[80]`, \
+        "An array of one dimension doesn't name it (R56): `line__text[80__count_i]`, \
       `row__count_i[]`, `samples__volts_q[first + i]`. With one dimension there is nothing \
       to confuse, so a name would only be noise; arrays of two or more dimensions name \
-      every one. A row or column taken from a named array (`grid__flag[x: first + 2, y: \
+      every one. A row or column taken from a named array (`grid__flag[x: first + 2__count_i, y: \
       all]`) is one-dimensional too, and is indexed and passed without names.",
     ),
     (
@@ -2516,7 +2515,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0820",
         "Collection declaration",
         "A collection is an ordinary variable whose name ends with its kind (R92): \
-      `variable todo__point_queue[256] := {};`. The one number in brackets is its \
+      `variable todo__point_queue[256__count_i] := {};`. The one number in brackets is its \
       capacity, a positive constant: all memory is static (R5). It starts empty (`{}`), \
       with its items one per line (a queue or set), or as a copy of another collection of \
       the same kind. A map starts empty; add entries with `m[key] := value;`. A \
@@ -2556,18 +2555,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0823",
         "View misuse",
-        "A view (R84) is a window into an array: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]` is the \
+        "A view (R84) is a window into an array: `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]` is the \
       `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i .. last]` runs to the end. \
       An array of more dimensions names each one (R56), in declaration order: a position drops its dimension, a \
-      range keeps it, and `all` keeps it whole: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8]` is a 3 by 5 \
-      block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 2, y: all]` a row (`x: first for all` is \
+      range keeps it, and `all` keeps it whole: `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 \
+      block, `grid[x: all, y: first + 2__count_i]` a column, `grid[x: first + 2__count_i, y: all]` a row (`x: first for all` is \
       never written, and naming every dimension `all` is the array itself). On a one-dimensional array, \
       `x[all]` adds nothing and is refused: the array is `x`. A view is read where it is written: passed to a \
       parameter with as many dimensions (`b[x:, y:]` for a block, with the same names) or a text method, looped \
       over with `for` (row by row: each item is a row of the view, or an element of a one-dimensional view), \
       compared with `==` / `!=` (same lengths), or copied into an array of its shape on the right of `:=` (text \
       is padded). A view of a variable's array may be the place of `:=`, which writes the array's elements in \
-      place: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8] := { all := 0 };`, an array or view of the same shape, \
+      place: `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first + 8__count_i] := { all := 0 };`, an array or view of the same shape, \
       or a list when its lengths are constants. A constant in a block may hold a view for the rest \
       of the block (LN-1103): `constant LINE__TEXT := input__text[first + at__count_i .. last];` has the \
       view's shape and lengths, its brackets worked out and checked once, and it is the view as it was when \
@@ -2612,8 +2611,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0826",
         "`first` or `last` outside an index",
         "`first` and `last` are the first and last positions of what is indexed (R99): \
-      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[x: first + i, y: last]` (each \
-      dimension its own), and a view's start, `line__text[last - (WIDTH__COUNT_I - 1) .. last]`. `last` is the \
+      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1__count_i]`, `grid[x: first + i, y: last]` (each \
+      dimension its own), and a view's start, `line__text[last - (WIDTH__COUNT_I - 1__count_i) .. last]`. `last` is the \
       length minus one, so on padded text it is the last slot, as `.capacity()` is the \
       capacity; `.used()` is the used part. They are written only inside the brackets \
       they belong to: they are positions, so neither is a view's length (`x[first + i for \
@@ -2623,7 +2622,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       negative indices.\n\
       They are written once, as the anchor: the count after it is a count, so it holds \
       neither (`x[first + (first + w)]` counts from `first` twice, and `x[last - (first + \
-      1)]` mixes two anchors). Write the count alone: `x[first + w]`, `x[last - 1]`. A \
+      1__count_i)]` mixes two anchors). Write the count alone: `x[first + w]`, `x[last - 1__count_i]`. A \
       position inside another index is that index's own (`x[first + y[first]]`).",
     ),
     (
@@ -2633,22 +2632,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       there is no 0-or-1 question and the reader sees where counting starts:\n\
       - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i, y: \
       first + j]` (each dimension its own, R56);\n\
-      - `last`, the last position: `x[last]`, `x[last - 1]`;\n\
+      - `last`, the last position: `x[last]`, `x[last - 1__count_i]`;\n\
       - `name.used()` of an array or text, the end of its used part: \
       `line__text[line__text.used()]`.\n\
       A context's pass number is a count, not an anchor (LN-316): `x[first + \
-      loop_walk.restarts()]`, `x[first + loop_walk.restarts() + 1]`, never \
+      loop_walk.restarts()]`, `x[first + loop_walk.restarts() + 1__count_i]`, never \
       `x[loop_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
       After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
-      an operator of its own (R14): `x[first + (i - 1)]`; a chain of `+` needs none: \
-      `x[first + y + 1]`. The anchor is written once: `x[first + w - 1]` is \
-      `x[first + (w - 1)]`, never `x[first + ((first + w) - 1)]` (L0826). A bare number \
+      an operator of its own (R14): `x[first + (i - 1__count_i)]`; a chain of `+` needs none: \
+      `x[first + y + 1__count_i]`. The anchor is written once: `x[first + w - 1__count_i]` is \
+      `x[first + (w - 1__count_i)]`, never `x[first + ((first + w) - 1__count_i)]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
-      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`, but its length is a count. \
+      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
       a key, so neither has an anchor. Positions that `find` and `index_of` give are \
-      `index` values (LN-1013), their own anchor: `line__text[COMMA__INDEX_I + 1 .. last]`, \
+      `index` values (LN-1013), their own anchor: `line__text[COMMA__INDEX_I + 1__count_i .. last]`, \
       never `line__text[first + COMMA__INDEX_I]`, which adds two positions (L0716).",
     ),
     (
@@ -2674,7 +2673,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       trailing comma, members named like a choice's (`NAME__OUTCOME`, L0804). A member gives \
       no value, one named like a record field, or several in parentheses. A payload may be a \
       collection, with its capacity in brackets as a declared collection has (LN-1105): \
-      `RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000],` gives a parsing function's \
+      `RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000__count_i],` gives a parsing function's \
       result, or `MALFORMED__PARSED_RANGES`; building the member copies the collection in, \
       and `on` reads it in its member's branch like any payload. A payload can't be plain \
       `text` (declare a named text type, `type wire_name is text[2];`), and each member's \
@@ -2756,7 +2755,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       it never takes (`to_count(c__character)`, or a flag to `write_output`), a bit-pattern literal too wide for \
       its name, a binary or hex literal stored in a whole number anywhere but as the whole \
       value of its constant's or variable's declaration (`x__count_i := 0xFF;`; `constant \
-      MASK__COUNT_I := 0xFF;` is a whole number, LN-994), or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
+      MASK__COUNT_I := 0xFF;` is a whole number, LN-994), or a single value as an array's starting value (`variable g__count_i[x: 2__count_i, y: 2__count_i] \
       range ? := ZERO__COUNT_I;`: write `{ all := ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \
       when checking (R100: no code that can never run). The types come from the names' units \
@@ -2851,10 +2850,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `limits` (`nesting`, `operators`, `dimensions`), `lints` (`cyclomatic`, \
       `statements`, `parameters`, `context_depth`), and for a program with tasks (whose \
       `program` block names its `clock` instead of a `main`) `task` (`step`, `initial`, \
-      `every__<unit>` and `offset__<unit>`, or `on` and `separation__<unit>`, then \
-      `deadline__<unit>` and `budget__<unit>`), `interrupt` (`step`, `initial`, `vector`, \
-      `separation__<unit>`, `deadline__<unit>`, `budget__<unit>`), `shared` (`initial`, \
-      `outside`), and `channel` (`capacity`, `outside`); a time names its unit in its key \
+      `every` and `offset`, or `on` and `separation`, then `deadline` and `budget`), \
+      `interrupt` (`step`, `initial`, `vector`, `separation`, `deadline`, `budget`), \
+      `shared` (`initial`, `outside`), and `channel` (`capacity`, `outside`); a time is a \
+      named number, `every: 10__milliseconds_i,` (LN-1260) \
       (LN-500 to LN-512). The scheduling words name no block (LN-512), and there is no \
       priority to write (LN-506). `limits` and `lints` have no name. A \
       value is text in quotes, a whole number, `true` or `false`, or a name. There are no \
@@ -3020,7 +3019,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A task's times",
         "Each program with tasks names its clock, a unit the recipes declare, usually \
       a reading of a unit of time (`unit release_microseconds is reading of microseconds;`, \
-      R101, LN-509). Each time in a task names its unit in its key (`every__milliseconds: 5,`) \
+      R101, LN-509). Each time in a task names its unit in its key (`every: 5__milliseconds_i,`) \
       and converts exactly to the clock's. A deadline is at most the period or separation, \
       and a budget at most the deadline. Priorities are computed from deadlines, the shorter \
       first, ties in bakery order, every interrupt above every task (LN-506): there is no \
@@ -3169,23 +3168,73 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0851",
-        "A number in an expression",
-        "Numbers are named (R108). A number literal may be written only where a number is \
-      named or sized: a constant's initializer (`constant LETTERS__COUNT_I := 26;`, list \
-      items and record fields included), a range's bounds (`range 0 .. 255`), the size or \
-      capacity of an array, text, or collection (`[1000]`, in declarations, parameters, and \
-      record fields), and recipes (unit factors and offsets). Anywhere else in an expression \
-      only `0` and `1` are written, so `-1` too. That includes `requires` and `ensures` (a \
-      bound there restates a limit, so it names it), an index's offset (`x[first + 2]`), a \
-      view's start and length (`line__text[first + 6 .. first + 12]`), a loop's bound \
-      (`loop_x.restarts() < 10`), and bit-pattern literals other than 0 and 1 (`0xFF` is a \
-      mask: name what it selects, `LOW_BYTE__BITS32`). Characters and text are not numbers \
-      and are written anywhere.\n\
-      Fix: declare a constant named for what the number means, with the unit its place needs \
-      (`STEP__METRES_I` beside `x__metres_i`; a `count` scales any unit in `*` and `/`), at \
-      the top of the file or of the block (R97), and use its name. Name it for its meaning, \
-      never its value (`LETTERS__COUNT_I`, not `TWENTY_SIX__COUNT_I`); one meaning, one \
-      constant.",
+        "A bit pattern in an expression",
+        "A bit pattern (`bits8` to `bits64`, a `byte`) has no unit, so it can't carry a name \
+      as a number does (LN-1144): its meaning is what its constant's name says (R108). It \
+      is written as a constant's value, `constant LOW_BYTE__BITS32 := 0xFF;`, and in an \
+      expression only `0x0` and `0x1` (or `0b0` and `0b1`) are written. A number is \
+      another matter: it carries its name (`2__count_i`, L0311).\n\
+      Fix: declare a constant named for what the pattern selects, at the top of the file \
+      or of the block (R97), and use its name: `x__bits32 and LOW_BYTE__BITS32`.",
+    ),
+    (
+        "L0311",
+        "A number without its name",
+        "Every number but `0` carries its name (LN-317, LN-1144): its unit and \
+      representation letter after `__`, as a value's name does. `1__count_i`, \
+      `5__metres_i`, `2.5__volts_q`, `0.5__count_f`, and a raw code in binary or hex, \
+      `0b1111_1111_1111__kilopascals_i`. So a number can't silently change meaning: \
+      `d__metres_i + 1` added one of whatever `d` was, and renaming `d` to feet changed \
+      the 1 with it (Kennedy). Named, `d__feet_i + 1__metres_i` is an error, never a \
+      different program. A named number stands anywhere a number does, without a \
+      constant: an expression (`offset__count_i + 3__count_i`), a constant's or \
+      variable's value, a range's bounds (`range 0 .. 120__metres_i`), a size \
+      (`[80__count_i]`), an index (`x[first + 2__count_i]`), a contract, a proof line, \
+      and a recursion's depth. Written bare: `0` (in any form, `0.0`, `0.0f`), a \
+      fixed-point `delta` (`delta 0.01`, part of the type), a recipe's unit declarations \
+      and encodings, and bit patterns (L0851). F# writes `1.0<m>` the same way; Ada and \
+      C let a bare literal take any type.\n\
+      Fix: write the number with the unit and letter of where it stands; the help names it \
+      (`5` beside `d__metres_i` is `5__metres_i`; a factor in `*` or `/` is `__count_i`).",
+    ),
+    (
+        "L0312",
+        "A named number's form",
+        "A named number (LN-1144) is the number, `__`, and a number's unit and letter, and \
+      the letter says its form: `_i` a whole number, no fraction or exponent \
+      (`5__metres_i`); `_q` fixed point, with or without a fraction and no exponent \
+      (`2.5__volts_q`, `5__volts_q`); `_f` a float, its fraction always shown and an \
+      exponent allowed (`0.5__count_f`, `6.022e+23__count_f`; the name replaces the `f`). \
+      A number is never null (no `_n`), `_r` is not built (LN-066), and a binary or hex \
+      number is a whole number (`0xFFF__kilopascals_i`). A fixed-point `delta` is part \
+      of a value's type and is written bare (`delta 0.01`).\n\
+      Fix: write the digits in the letter's form, or the letter of the form written.",
+    ),
+    (
+        "L0313",
+        "A named number of another unit",
+        "A named number's unit is where it stands (LN-1144): a range's bounds are numbers of \
+      the value's own unit (`x__metres_i range 0 .. 120__feet_i` is this error), a \
+      fixed-point number takes the unit as it takes the delta of what it meets or where it \
+      is stored, and in a product it is a `count`, which scales. A whole number or a float \
+      named in another unit is the unit checker's L0712 or L0713, as a constant of that \
+      unit would be, and converts where a value of its unit would (`2__kilometres_i` \
+      stored into metres is 2000). A number never names a record, choice, or text type.\n\
+      Fix: rename the number with the value (a value renamed into a new unit leaves its \
+      numbers in the old one, which is why this is an error), or convert it by hand.",
+    ),
+    (
+        "L0314",
+        "A bakery time is a named number",
+        "A time in the bakery is a named number of a unit the recipes declare (LN-1260): \
+      `every: 10__milliseconds_i,`, `offset: 5__milliseconds_i,`, `separation: \
+      500__microseconds_i,`, `deadline: 10__milliseconds_i,`, `budget: \
+      50__microseconds_i,`, converted exactly to the program's clock (L0863). The key \
+      names only what the time is; the form before, with the unit in the key \
+      (`every__milliseconds: 10,`), and a bare number are this error, and so is a name \
+      that isn't a whole number's (`_i`). A core's speed is not a time: it stays \
+      `cycles_per__microseconds: 100,`, cycles in one unit of time.\n\
+      Fix: move the unit from the key into the number: `every: 10__milliseconds_i,`.",
     ),
     (
         "L0852",
@@ -3198,7 +3247,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whose `return`s all give arrays of one size known when compiling. It is known only when \
       the program runs for a parameter written `[]`, `read_file` and other built-ins that \
       give text, a view `for all`, and a function returning one of those; the message says \
-      which. Fix: write the size, `constant HASH__TEXT[32] := ...;` (the most it holds), or \
+      which. Fix: write the size, `constant HASH__TEXT[32__count_i] := ...;` (the most it holds), or \
       return an array declared with a size from the function.",
     ),
     (
@@ -3467,7 +3516,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       characters, each whole number's longest decimal form from its declared range or its \
       constant value (20 characters, the widest 64-bit number, with no range), 1 for a \
       character, and each text's capacity. `constant LINE__TEXT := \"Flew \
-      {distance__kilometres_i} km\";` with `range 0 .. 40_000` is text of capacity 13, \
+      {distance__kilometres_i} km\";` with `range 0 .. 40_000__kilometres_i` is text of capacity 13, \
       holding as many characters as the value takes. Stored in text of a smaller \
       capacity, it is checked when the program runs (LN-232), so a line is built with \
       `line__text := \"{line__text}{word__text} \";` (LN-234).\n\
@@ -3553,7 +3602,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the same array at another offset, an element would be read after it was written, or \
       before, depending on the order the elements are visited, which a reader can't see \
       (LN-595). A source may be the target itself (`grid__count_i := grid__count_i + \
-      1;`, each element read and written in the same step), or a view the constants keep \
+      1__count_i;`, each element read and written in the same step), or a view the constants keep \
       apart from it, in some dimension. Fortran gives the result as if the sources were \
       copied first, which needs a hidden copy; Lane refuses instead (R5).\n\
       Fix: to shift elements along an array, write the loop, which shows the order; or \
@@ -3634,7 +3683,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0901",
         "Constant casing",
         "Every constant is written in UPPER_SNAKE_CASE (R31, LN-003), whether its value is \
-      known when compiling (`constant LIMIT__COUNT_I := 10;`) or worked out while running \
+      known when compiling (`constant LIMIT__COUNT_I := 10__count_i;`) or worked out while running \
       (`constant TOTAL__COUNT_I := f(x__count_i);`); the compiler tells the two apart. Names \
       are case-insensitive, so this is a style rule the formatter enforces.",
     ),

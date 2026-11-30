@@ -264,6 +264,42 @@ fn index_u() -> U {
     }
 }
 
+/// A number written with its name, `5__metres_i`, or negated, `-5__metres_i`
+/// (LN-1144).
+fn named_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(n) | ExprKind::Decimal(n) | ExprKind::Float { digits: n, .. } => {
+            n.unit.is_some()
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => named_literal(operand),
+        _ => false,
+    }
+}
+
+/// Whether two units are one: the same dimension, scale, and zero.
+fn same_unit(a: &U, b: &U) -> bool {
+    match (a, b) {
+        (
+            U::Dim {
+                dim: da,
+                scale: sa,
+                zero: za,
+                ..
+            },
+            U::Dim {
+                dim: db,
+                scale: sb,
+                zero: zb,
+                ..
+            },
+        ) => da == db && sa == sb && za == zb,
+        _ => true,
+    }
+}
+
 /// Whether `e` holds `first` or `last` anywhere.
 fn has_anchor(e: &Expr) -> bool {
     match &e.kind {
@@ -491,6 +527,30 @@ pub struct Report {
     /// its rounding and the N of the destination's delta.
     fixed_floats: Vec<(usize, u64)>,
     floats_fixed: Vec<(usize, Rounding, u64)>,
+    /// LN-1144: each bare number's named form, as the unit of where it
+    /// stands gives it: the recipe it is in (`None` for the program), its
+    /// place, and its unit and letter (`metres_i`).
+    pub named: Vec<(Option<String>, Span, String)>,
+}
+
+/// L0311's help (LN-1144): each bare number named in the unit of where it
+/// stands, as the unit checker found it, `5` beside metres `5__metres_i`.
+pub fn name_bare(diags: &mut [Diagnostic], report: &Report) {
+    let named: HashMap<(Option<String>, Span), &str> = report
+        .named
+        .iter()
+        .map(|(f, s, n)| ((f.clone(), *s), n.as_str()))
+        .collect();
+    for d in diags.iter_mut().filter(|d| d.code == "L0311") {
+        let Some(name) = named.get(&(d.file.clone(), d.span)).copied() else {
+            continue;
+        };
+        let shown = d.message.split('`').nth(1).unwrap_or("").to_string();
+        let digits = shown.strip_suffix('f').unwrap_or(&shown);
+        d.help = Some(format!(
+            "write `{digits}__{name}`, the number with the unit and letter of where it stands; only `0` is written bare (LN-1144)"
+        ));
+    }
 }
 
 impl Report {
@@ -545,6 +605,14 @@ struct UnitChecker {
     local_deltas: HashMap<String, u64>,
     /// In a routine's body (its locals are its own).
     in_routine: bool,
+    /// LN-1144: the recipe being checked (`None` for the program), each
+    /// bare number's named form (`Report::named`), and each named
+    /// fixed-point number by address with its unit: it takes its delta
+    /// from where it stands, as a bare decimal does, and its unit must be
+    /// the one there (L0313).
+    file: Option<String>,
+    named: Vec<(Option<String>, Span, String)>,
+    named_q: HashMap<usize, U>,
     /// Quotients by fixed-point values not yet stored (L0309), and decimal
     /// literals not yet stored or compared (L0305), by address.
     quotients: HashMap<usize, Quotient>,
@@ -652,6 +720,9 @@ impl UnitChecker {
             deltas: HashMap::new(),
             local_deltas: HashMap::new(),
             in_routine: false,
+            file: None,
+            named: Vec::new(),
+            named_q: HashMap::new(),
             quotients: HashMap::new(),
             decimals: HashMap::new(),
             literals: Vec::new(),
@@ -726,12 +797,27 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         match item {
             Item::Record(r) => {
                 let start = c.diags.len();
+                c.file.clone_from(&r.file);
                 for f in &r.fields {
                     c.declared_name(&f.name);
                     c.fixed_decl(&f.name, f.delta.as_ref(), f.range.as_ref());
+                    for dim in &f.dims {
+                        c.index(dim, "an array size");
+                    }
+                    c.bounds(&f.name, f.range.as_ref());
                 }
+                c.file = None;
                 for d in &mut c.diags[start..] {
                     d.file.clone_from(&r.file);
+                }
+            }
+            Item::TextType(t) => {
+                let start = c.diags.len();
+                c.file.clone_from(&t.file);
+                c.index(&t.size, "a text type's capacity");
+                c.file = None;
+                for d in &mut c.diags[start..] {
+                    d.file.clone_from(&t.file);
                 }
             }
             Item::Decl(d) => c.decl(d),
@@ -836,6 +922,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         single_at: c.single,
         fixed_floats: c.fixed_floats,
         floats_fixed: c.floats_fixed,
+        named: c.named,
     };
     (c.diags, report)
 }
@@ -943,7 +1030,7 @@ fn fixed_bounds(range: &mut Option<RangeSpec>, delta: &Option<Delta>) {
 
 /// The whole number `k` as a literal: digits, negated if below zero.
 fn whole_literal(k: i64, span: Span) -> Expr {
-    let digits = Expr::new(ExprKind::Int(k.unsigned_abs().to_string()), span);
+    let digits = Expr::new(ExprKind::Int(k.unsigned_abs().to_string().into()), span);
     if k < 0 {
         Expr::new(
             ExprKind::Unary {
@@ -1913,6 +2000,33 @@ impl UnitChecker {
     // ----- units of names ---------------------------------------------------
 
     /// The unit of a number unit such as `metres_i` (not a collection).
+    /// The unit of a named number, `5__metres_i` (LN-1144): its name's,
+    /// which a recipe declares (L0710) and which measures something (a
+    /// record or a choice has no numbers, L0313).
+    fn named_number(&mut self, e: &Expr, n: &Num) -> U {
+        let unit = n.unit.as_deref().unwrap_or("");
+        let written = n.written(false);
+        let name = Name {
+            text: written.clone(),
+            norm: written.to_ascii_lowercase(),
+            span: e.span,
+            id: NodeId::NONE,
+        };
+        self.declared_name(&name);
+        let u = self.number_u(unit);
+        let word = names::number_unit(unit).unwrap_or(unit);
+        if self.types.contains(word) {
+            self.err(
+                "L0313",
+                e.span,
+                format!("`{written}` names `{word}`, a type, not a unit"),
+                "a number carries the unit it measures, `5__metres_i`, `1__count_i`; a record, choice, or text type has no numbers (LN-1144)".into(),
+            );
+            return U::Skip;
+        }
+        u
+    }
+
     fn number_u(&self, unit: &str) -> U {
         let Some(word) = names::number_unit(unit) else {
             return U::Skip;
@@ -2320,6 +2434,10 @@ impl UnitChecker {
         // A range check (R22) is around the conversion, once applied.
         if let ExprKind::RangeCheck { value: inner, .. } = &value.kind {
             return self.store(want, got, inner, dest, target, kind);
+        }
+        // A bare number takes the unit it is stored in (LN-1144).
+        if matches!(got, U::Flex) {
+            self.settle(value, want);
         }
         // LN-620: a float's width where it is stored.
         let Some(width) = self.store_width(want, got, value, dest, target, kind) else {
@@ -3201,10 +3319,12 @@ impl UnitChecker {
         match (l.1, r.1) {
             (U::Skip, _) | (_, U::Skip) => U::Skip,
             (U::Flex, x) => {
+                self.settle(l.0, &x);
                 self.flex_meets(l.0, &x, whole);
                 x
             }
             (x, U::Flex) => {
+                self.settle(r.0, &x);
                 self.flex_meets(r.0, &x, whole);
                 not_null(x)
             }
@@ -3348,9 +3468,10 @@ impl UnitChecker {
             }
             (true, false) => self.shift(whole, l, r),
             (false, true) if add => self.shift(whole, r, l),
-            // `100 - t__celsius_i`: the literal is a reading too, so this is
+            // `100__celsius_i - t__celsius_i`: the literal is a reading too, so this is
             // a difference.
             (false, true) if matches!(l.1, U::Flex) => {
+                self.settle(l.0, &r.1);
                 self.flex_meets(l.0, &r.1, whole);
                 match r.1 {
                     U::Dim {
@@ -3418,6 +3539,16 @@ impl UnitChecker {
             } => (dim, scale, how, null, den),
             // A literal is a difference here.
             _ => {
+                let difference = U::Dim {
+                    dim: dim.clone(),
+                    scale,
+                    zero: None,
+                    how: how.clone(),
+                    null: false,
+                    den,
+                    fw: Fw::No,
+                };
+                self.settle(by.0, &difference);
                 if den > 0 {
                     let at = U::Dim {
                         dim: dim.clone(),
@@ -3691,7 +3822,148 @@ impl UnitChecker {
         self.index_of_u(e, u, what);
     }
 
+    /// A whole number's range bounds (R22) are in its unit (LN-1144): a
+    /// bare number there is named in it, and a named number in another
+    /// unit is L0313. A bound named by a constant is the constant's.
+    fn bounds(&mut self, name: &Name, range: Option<&RangeSpec>) {
+        let Some(RangeSpec::Bounds { low, high, .. }) = range else {
+            return;
+        };
+        let unit = names::unit(&name.norm).unwrap_or("");
+        // A collection's range is each whole number's in it.
+        let item = match names::collection(unit) {
+            Some((CollKind::Map, inner)) => names::map_parts(inner).map_or(inner, |(_, v)| v),
+            Some((_, inner)) => inner,
+            None => unit,
+        };
+        let want = not_null(self.number_u(item));
+        if !matches!(want, U::Dim { .. }) {
+            return;
+        }
+        // A fixed-point range's bounds are read at its delta by
+        // `fixed_decl`; here only their names are checked.
+        if names::letter(item) == Some('q') {
+            let want = want.with_den(1);
+            for b in [low, high] {
+                let mut lit = b;
+                while let ExprKind::Unary { operand, .. } = &lit.kind {
+                    lit = operand;
+                }
+                match &lit.kind {
+                    ExprKind::Int(n) | ExprKind::Decimal(n) if n.unit.is_some() => {
+                        let got = self.named_number(lit, n);
+                        if !same_unit(&got, &want) {
+                            let (g, w) = (self.unit_text(&got), self.unit_text(&want));
+                            self.err(
+                                "L0313",
+                                b.span,
+                                format!(
+                                    "the bound `{}` is in {g}, but `{}` is in {w}",
+                                    show(b),
+                                    name.text
+                                ),
+                                "a range's bounds are numbers of the value's own unit (LN-1144): rename the number with the value, or convert it by hand".into(),
+                            );
+                        }
+                    }
+                    ExprKind::Int(_) | ExprKind::Decimal(_) => self.settle(lit, &want),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        for b in [low, high] {
+            let got = self.expr(b);
+            match got {
+                U::Flex => self.settle(b, &want),
+                U::Dim { .. } if named_literal(b) => {
+                    if !same_unit(&got, &want) {
+                        let (g, w) = (self.unit_text(&got), self.unit_text(&want));
+                        self.err(
+                            "L0313",
+                            b.span,
+                            format!(
+                                "the bound `{}` is in {g}, but `{}` is in {w}",
+                                show(b),
+                                name.text
+                            ),
+                            "a range's bounds are numbers of the value's own unit (LN-1144): rename the number with the value, or convert it by hand".into(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// LN-1144: a bare number (or `-number`, or numbers joined by operators)
+    /// standing where the unit is `u`: each bare number's named form is
+    /// recorded for L0311's help, and a named fixed-point number's unit
+    /// must be `u` (L0313). In a product one factor takes the unit and the
+    /// others are `count`, which scales.
+    fn settle(&mut self, e: &Expr, u: &U) {
+        match &e.kind {
+            ExprKind::Int(n) | ExprKind::Decimal(n) | ExprKind::Float { digits: n, .. } => {
+                let float = matches!(e.kind, ExprKind::Float { .. });
+                if n.unit.is_none() {
+                    if crate::literals::is_zero(n) {
+                        return;
+                    }
+                    let letter = if float {
+                        'f'
+                    } else if matches!(e.kind, ExprKind::Decimal(_)) || u.den() > 0 {
+                        'q'
+                    } else {
+                        'i'
+                    };
+                    if let U::Dim {
+                        dim, scale, zero, ..
+                    } = u
+                    {
+                        if let Some(word) = self.unit_named(dim, *scale, *zero) {
+                            self.named.push((
+                                self.file.clone(),
+                                e.span,
+                                format!("{word}_{letter}"),
+                            ));
+                        }
+                    }
+                    return;
+                }
+                let at = e as *const Expr as usize;
+                if let Some(mine) = self.named_q.remove(&at) {
+                    if matches!(u, U::Dim { .. }) && !same_unit(&mine, u) {
+                        let (g, w) = (self.unit_text(&mine), self.unit_text(u));
+                        self.err(
+                            "L0313",
+                            e.span,
+                            format!("`{}` is in {g}, but it stands where {w} is wanted", show(e)),
+                            "a named number is in the unit of where it stands (LN-1144); a fixed-point number in a product scales, so it is `count` there: name a constant for a value of another unit".into(),
+                        );
+                    }
+                }
+            }
+            ExprKind::Unary { operand, .. } => self.settle(operand, u),
+            ExprKind::Binary {
+                op: BinOp::Mul | BinOp::Div(_),
+                lhs,
+                rhs,
+            } => {
+                self.settle(lhs, u);
+                self.settle(rhs, &count_u());
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.settle(lhs, u);
+                self.settle(rhs, u);
+            }
+            _ => {}
+        }
+    }
+
     fn index_of_u(&mut self, e: &Expr, u: U, what: &str) {
+        if matches!(u, U::Flex) {
+            self.settle(e, &count_u());
+        }
         if let U::Dim {
             dim,
             scale,
@@ -3793,7 +4065,7 @@ impl UnitChecker {
                     "fixed-point `{}` needs its delta, the step between its values",
                     name.text
                 ),
-                "write it after the range (a constant's after its name): `range 0.0 .. 120.0 delta 0.01`, or `delta 1/256` for binary steps (LN-108)".into(),
+                "write it after the range (a constant's after its name): `range 0.0 .. 120.0__count_q delta 0.01`, or `delta 1/256` for binary steps (LN-108)".into(),
             );
             return None;
         };
@@ -3871,6 +4143,7 @@ impl UnitChecker {
                 self.local_deltas.insert(d.name.norm.clone(), den);
             }
         }
+        self.bounds(&d.name, d.range.as_ref());
         let collection = self.collection(&d.name.norm);
         for dim in &d.dims {
             let what = if collection.is_some() {
@@ -3910,6 +4183,7 @@ impl UnitChecker {
         if f.result.is_some() {
             self.declared_name(&f.name);
             self.fixed_decl(&f.name, f.result_delta.as_ref(), f.result_range.as_ref());
+            self.bounds(&f.name, f.result_range.as_ref());
         } else if let Some(d) = &f.result_delta {
             self.err(
                 "L0303",
@@ -3926,6 +4200,7 @@ impl UnitChecker {
             if let Some(den) = self.fixed_decl(&p.name, p.delta.as_ref(), p.range.as_ref()) {
                 self.local_deltas.insert(p.name.norm.clone(), den);
             }
+            self.bounds(&p.name, p.range.as_ref());
             for dim in p.dims.iter().flatten() {
                 self.index(dim, "an array size");
             }
@@ -3939,6 +4214,10 @@ impl UnitChecker {
             .map(|_| (self.name_u(&f.name.norm), f.name.text.clone()));
         for e in f.entry_proofs().chain(&f.ensures) {
             self.expr(e);
+        }
+        // A recursion's depth is how many calls deep (LN-550).
+        if let Some(depth) = &f.recursion {
+            self.index(depth, "a recursion's depth");
         }
         self.block(&f.body);
         self.result = None;
@@ -4164,9 +4443,22 @@ impl UnitChecker {
             ExprKind::Transposed { base, .. } => self.expr(base),
             // A decimal number is fixed point: it needs a delta from where it
             // is stored or what it meets (LN-108, L0305 if nothing gives one).
-            ExprKind::Decimal(_) => {
+            ExprKind::Decimal(n) => {
                 self.decimals.insert(e as *const Expr as usize, e.span);
+                if n.unit.is_some() {
+                    // A named fixed-point number takes its delta from
+                    // where it stands, and checks its unit there (LN-1144).
+                    let u = self.named_number(e, n);
+                    self.named_q.insert(e as *const Expr as usize, u);
+                }
                 U::Flex
+            }
+            // A named whole number or float is a value of its unit, as a
+            // constant of that name is (LN-1144); a float's width is the
+            // one it meets, as a bare literal's is.
+            ExprKind::Int(n) if n.unit.is_some() => self.named_number(e, n),
+            ExprKind::Float { digits: n, .. } if n.unit.is_some() => {
+                self.named_number(e, n).with_fw(Fw::Any)
             }
             ExprKind::Int(_) | ExprKind::Float { .. } => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
@@ -4306,7 +4598,9 @@ impl UnitChecker {
                 operand,
             } => {
                 let u = self.expr(operand);
-                if u.reading() {
+                // `-40__celsius_i` is a number below a reading's zero, not
+                // a reading negated (LN-1144).
+                if u.reading() && !named_literal(operand) {
                     self.reading_operand(e, ("negates", "negated"), &u);
                     return U::Skip;
                 }
@@ -4557,8 +4851,14 @@ impl UnitChecker {
                 match (l, r) {
                     (U::Skip, _) | (_, U::Skip) => U::Skip,
                     (U::Flex, U::Flex) => U::Flex,
-                    (x @ U::Dim { .. }, U::Flex) => not_null(x),
-                    (U::Flex, x @ U::Dim { .. }) if sign == 1 => not_null(x),
+                    (x @ U::Dim { .. }, U::Flex) => {
+                        self.settle(rhs, &count_u());
+                        not_null(x)
+                    }
+                    (U::Flex, x @ U::Dim { .. }) if sign == 1 => {
+                        self.settle(lhs, &count_u());
+                        not_null(x)
+                    }
                     (
                         U::Flex,
                         U::Dim {
@@ -4568,18 +4868,21 @@ impl UnitChecker {
                             den,
                             ..
                         },
-                    ) => U::Dim {
-                        dim: combine(&Dim::new(), &dim, -1),
-                        scale: Ratio {
-                            num: scale.den,
-                            den: scale.num,
-                        },
-                        zero: None,
-                        how: format!("count / {}", group(&how)),
-                        null: false,
-                        den: quotient(self, 0, den),
-                        fw: Fw::No,
-                    },
+                    ) => {
+                        self.settle(lhs, &count_u());
+                        U::Dim {
+                            dim: combine(&Dim::new(), &dim, -1),
+                            scale: Ratio {
+                                num: scale.den,
+                                den: scale.num,
+                            },
+                            zero: None,
+                            how: format!("count / {}", group(&how)),
+                            null: false,
+                            den: quotient(self, 0, den),
+                            fw: Fw::No,
+                        }
+                    }
                     (
                         U::Dim {
                             dim: a,
@@ -4626,10 +4929,12 @@ impl UnitChecker {
                 (U::Skip, _) | (_, U::Skip) => U::Skip,
                 // A literal takes a fixed-point side's delta (LN-108).
                 (l, U::Flex) => {
+                    self.settle(rhs, &l);
                     self.flex_meets(rhs, &l, whole);
                     l
                 }
                 (U::Flex, r) => {
+                    self.settle(lhs, &r);
                     self.flex_meets(lhs, &r, whole);
                     r
                 }
@@ -4693,7 +4998,17 @@ impl UnitChecker {
             | BinOp::RotateRight
             | BinOp::WrapAdd
             | BinOp::WrapSub
-            | BinOp::WrapMul => U::Skip,
+            | BinOp::WrapMul => {
+                // A shift or rotation moves by a count of bits (LN-1144).
+                let shift = matches!(
+                    op,
+                    BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+                );
+                if shift && matches!(r, U::Flex) {
+                    self.settle(rhs, &count_u());
+                }
+                U::Skip
+            }
         }
     }
 
@@ -4859,7 +5174,21 @@ impl UnitChecker {
                     .push((args[0] as *const Expr as usize, arg(0).den()));
                 U::Skip
             }
-            "file_length" | "character_code" => count_u(),
+            "file_length" | "character_code" | "argument_count" => count_u(),
+            // The argument's number is how many come before it.
+            "argument" => {
+                if let Some(a) = args.first() {
+                    self.store(
+                        &count_u(),
+                        &arg(0),
+                        a,
+                        "the argument's number",
+                        None,
+                        Dest::Fixed,
+                    );
+                }
+                U::Skip
+            }
             "character_from_code"
             | "to_bits8"
             | "to_bits16"
@@ -5386,8 +5715,8 @@ pub fn show(e: &Expr) -> String {
         }
     }
     match &e.kind {
-        ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
-        ExprKind::Float { digits, .. } => format!("{}f", crate::lexer::show_int(digits)),
+        ExprKind::Int(s) | ExprKind::Decimal(s) => s.written(false),
+        ExprKind::Float { digits, .. } => digits.written(true),
         ExprKind::Stop { .. } => "stop".into(),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
         ExprKind::Bits(v) => crate::lexer::show_hex(*v),

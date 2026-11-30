@@ -52,22 +52,22 @@ const BAKERY: (&str, &str) = ("lane.bakery", "// The project root.\n");
 const TYPES: (&str, &str) = (
     "types.recipe",
     "record point {
-    x__count_i range -1_000_000_000 .. 1_000_000_000;
-    y__count_i range -1_000_000_000 .. 1_000_000_000;
+    x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    y__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i;
 }
 outcome parsed_point {
     POINT__PARSED_POINT gives point__point,
     EMPTY__PARSED_POINT,
-    BAD__PARSED_POINT gives column__count_i range -1_000_000_000 .. 1_000_000_000,
+    BAD__PARSED_POINT gives column__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i,
 }
 ",
 );
 
 const SPEC: (&str, &str) = (
     "common/parsing.liner",
-    "constant DIGIT_LIMIT__COUNT_I := 10;
-constant ZERO_CODE__COUNT_I := 48;
-function digit_value__count_i(symbol__character) range -1_000_000_000 .. 1_000_000_000
+    "constant DIGIT_LIMIT__COUNT_I := 10__count_i;
+constant ZERO_CODE__COUNT_I := 48__count_i;
+function digit_value__count_i(symbol__character) range -1_000_000_000__count_i .. 1_000_000_000__count_i
 -- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 procedure greet(void);
 function point_of__parsed_point(line__text[]);
@@ -77,11 +77,11 @@ function point_of__parsed_point(line__text[]);
 const BODY: (&str, &str) = (
     "common/parsing.lane",
     "// Private: the program has its own `helper__count_i`.
-function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i - ZERO_CODE__COUNT_I;
 }
 
-function digit_value__count_i(symbol__character) range -1_000_000_000 .. 1_000_000_000
+function digit_value__count_i(symbol__character) range -1_000_000_000__count_i .. 1_000_000_000__count_i
 -- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 {
     return helper__count_i(character_code(symbol__character));
@@ -97,11 +97,11 @@ function point_of__parsed_point(line__text[]) {
     return EMPTY__PARSED_POINT if line__text.used() == 0;
     return BAD__PARSED_POINT(0) if COMMA__INDEX_I_N is null;
     return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
-    return BAD__PARSED_POINT((COMMA__INDEX_I_N - first) + 1)
-            if character_code(line__text[COMMA__INDEX_I_N + 1]) < ZERO_CODE__COUNT_I;
+    return BAD__PARSED_POINT((COMMA__INDEX_I_N - first) + 1__count_i)
+            if character_code(line__text[COMMA__INDEX_I_N + 1__count_i]) < ZERO_CODE__COUNT_I;
     return POINT__PARSED_POINT(point {
         x__count_i := digit_value__count_i(line__text[first]),
-        y__count_i := digit_value__count_i(line__text[COMMA__INDEX_I_N + 1]),
+        y__count_i := digit_value__count_i(line__text[COMMA__INDEX_I_N + 1__count_i]),
     });
 }
 ",
@@ -109,9 +109,9 @@ function point_of__parsed_point(line__text[]) {
 
 const MAIN: &str = "use local common::parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
 
-constant PROGRAM_OFFSET__COUNT_I := 1000;
+constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;
 
-function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
+function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i + PROGRAM_OFFSET__COUNT_I;
 }
 
@@ -140,7 +140,7 @@ procedure main(void) {
     constant DIGIT__COUNT_I := digit_value__count_i(\"7\");
     greet();
     write_output(\"{DIGIT__COUNT_I}\\n\");
-    write_output(\"{helper__count_i(1)}\\n\");
+    write_output(\"{helper__count_i(1__count_i)}\\n\");
     write_output(\"{limit__count_i.capacity()}\\n\");
     show(\"3,4\");
     show(\"\");
@@ -237,7 +237,7 @@ fn use_lines_are_written_one_way() {
     assert!(project("wildcard", &wildcard)
         .check("app")
         .contains("[L0840]"));
-    let late = format!("constant X__COUNT_I := 1;\n{MAIN}");
+    let late = format!("constant X__COUNT_I := 1__count_i;\n{MAIN}");
     assert!(project("late", &late).check("app").contains("[L0840]"));
     // `use lib` names a dependency the bakery pins (LN-521).
     let lib = MAIN.replace("use local", "use lib");
@@ -311,8 +311,8 @@ fn unused_imports_and_clashes_are_errors() {
         "{err}"
     );
     let clash = MAIN.replace(
-        "function helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {",
-        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {",
+        "function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {",
+        "constant DIGIT_limit__count_i := 3__count_i;\nfunction helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {",
     );
     assert!(project("clash", &clash).check("app").contains("[L0846]"));
 }
@@ -321,19 +321,19 @@ fn unused_imports_and_clashes_are_errors() {
 fn import_cycles_are_named() {
     let a = (
         "a/one.lane",
-        "use local a::two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return two__count_i();\n}\n",
+        "use local a::two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return two__count_i();\n}\n",
     );
     let a_spec = (
         "a/one.liner",
-        "function one__count_i(void) range -1_000_000_000 .. 1_000_000_000;\n",
+        "function one__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n",
     );
     let b = (
         "a/two.lane",
-        "use local a::one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return one__count_i();\n}\n",
+        "use local a::one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return one__count_i();\n}\n",
     );
     let b_spec = (
         "a/two.liner",
-        "function two__count_i(void) range -1_000_000_000 .. 1_000_000_000;\n",
+        "function two__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i;\n",
     );
     let main = (
         "main.lane",
@@ -353,27 +353,27 @@ fn import_cycles_are_named() {
 /// them exactly (L0848).
 #[test]
 fn shared_constants_and_named_dimensions_cross_a_boundary() {
-    let spec = "constant SIDE__COUNT_I := 2;
-constant SQUARE__COUNT_I[x: 2, y: 2] := {
+    let spec = "constant SIDE__COUNT_I := 2__count_i;
+constant SQUARE__COUNT_I[x: 2__count_i, y: 2__count_i] := {
     {
-        1,
-        2,
+        1__count_i,
+        2__count_i,
     },
     {
-        3,
-        4,
+        3__count_i,
+        4__count_i,
     },
 };
-function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9;
+function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i;
 ";
-    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9 {
+    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return grid__count_i[x: last, y: first];
 }
 ";
     let main = "use local common::grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
 
 procedure main(void) {
-    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9 := SQUARE__COUNT_I;
+    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9__count_i := SQUARE__COUNT_I;
     write_output(\"{SIDE__COUNT_I} \");
     write_output(\"{corner__count_i(grid__count_i)}\");
     write_output(\" \");
@@ -448,7 +448,9 @@ fn the_body_matches_its_spec() {
     let err = p.check("app");
     assert!(err.contains("[L0848]") && err.contains("requires"), "{err}");
     // The spec repeats each range exactly (R22).
-    let ranged = SPEC.1.replace("range -1_000_000_000 ..", "range 0 ..");
+    let ranged = SPEC
+        .1
+        .replace("range -1_000_000_000__count_i ..", "range 0 ..");
     let p2 = Project::new(
         "spec_ranges_differ",
         &[
@@ -494,11 +496,11 @@ fn types_crossing_a_boundary_are_seen_by_both_sides() {
 
 #[test]
 fn recipes_apply_to_the_folders_below() {
-    let main = "constant HEIGHT__COUNT_I := 2;
+    let main = "constant HEIGHT__COUNT_I := 2__count_i;
 
 procedure main(void) {
     variable p__point := point {
-        x__count_i := 1,
+        x__count_i := 1__count_i,
         y__count_i := HEIGHT__COUNT_I,
     };
     write_output(\"{p__point.y__count_i}\\n\");
@@ -514,8 +516,10 @@ procedure main(void) {
 /// `.liner` repeats it, and an importer passes a set with the same order.
 #[test]
 fn set_orders_cross_a_module_boundary() {
-    let spec = "procedure show_largest(values__count_i_set range 0 .. 9 order (descending));\n";
-    let body = "procedure show_largest(values__count_i_set range 0 .. 9 order (descending)) {
+    let spec =
+        "procedure show_largest(values__count_i_set range 0 .. 9__count_i order (descending));\n";
+    let body =
+        "procedure show_largest(values__count_i_set range 0 .. 9__count_i order (descending)) {
     constant LARGEST__COUNT_I_N := values__count_i_set.first();
     return if LARGEST__COUNT_I_N is null;
     write_output(\"{LARGEST__COUNT_I_N}\\n\");
@@ -524,11 +528,11 @@ fn set_orders_cross_a_module_boundary() {
 ";
     let main = "use local common::sets { show_largest };
 
-constant SMALL__COUNT_I := 3;
-constant LARGE__COUNT_I := 7;
+constant SMALL__COUNT_I := 3__count_i;
+constant LARGE__COUNT_I := 7__count_i;
 
 procedure main(void) {
-    variable values__count_i_set[4] range 0 .. 9 order (descending) := {
+    variable values__count_i_set[4__count_i] range 0 .. 9__count_i order (descending) := {
         SMALL__COUNT_I,
         LARGE__COUNT_I,
     };
@@ -567,7 +571,7 @@ procedure main(void) {
             BAKERY,
             (
                 "common/sets.liner",
-                "procedure show_largest(values__count_i_set range 0 .. 9);\n",
+                "procedure show_largest(values__count_i_set range 0 .. 9__count_i);\n",
             ),
             ("common/sets.lane", body),
             ("app/main.lane", main),
@@ -594,9 +598,9 @@ fn a_choice_indexed_constant_crosses_a_boundary() {
 
 constant STEP_X__COUNT_I[heading] := {
     NORTH__HEADING := 0,
-    EAST__HEADING := 1,
+    EAST__HEADING := 1__count_i,
     SOUTH__HEADING := 0,
-    WEST__HEADING := -1,
+    WEST__HEADING := -1__count_i,
 };
 
 function turned_right__heading(facing__heading);
@@ -677,17 +681,17 @@ fn an_imported_item_may_be_renamed_with_as() {
         .replace("digit_value__count_i(\"7\")", "value_of__count_i(\"7\")")
         .replace(
             "greet();",
-            "hello();\n    write_output(\"{twice__count_i(4)}\\n\");",
+            "hello();\n    write_output(\"{twice__count_i(4__count_i)}\\n\");",
         )
         .replace("[DIGIT_LIMIT__COUNT_I]", "[MAX_DIGITS__COUNT_I]");
     let twice = [
         (
             "common/twice.liner",
-            "function twice__count_i(x__count_i range 0 .. 9) range 0 .. 99;\n",
+            "function twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 99__count_i;\n",
         ),
         (
             "common/twice.lane",
-            "use local common::parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9) range 0 .. 99 {\n    return x__count_i * TEN__COUNT_I;\n}\n",
+            "use local common::parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 99__count_i {\n    return x__count_i * TEN__COUNT_I;\n}\n",
         ),
     ];
     let files = |main: &str, name: &str| {
@@ -721,8 +725,8 @@ fn an_imported_item_may_be_renamed_with_as() {
     // The old name is no name in the file, so the file may declare its own.
     let own = main
         .replace(
-            "constant PROGRAM_OFFSET__COUNT_I := 1000;",
-            "constant PROGRAM_OFFSET__COUNT_I := 1000;\nconstant DIGIT_LIMIT__COUNT_I := 3;",
+            "constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;",
+            "constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;\nconstant DIGIT_LIMIT__COUNT_I := 3__count_i;",
         )
         .replace(
             "write_output(\"{limit__count_i.capacity()}\\n\");",
@@ -782,7 +786,7 @@ fn an_imported_item_may_be_renamed_with_as() {
             BODY,
             (
                 "common/shapes.liner",
-                "record shape {\n    sides__count_i range 0 .. 9;\n}\n",
+                "record shape {\n    sides__count_i range 0 .. 9__count_i;\n}\n",
             ),
             ("common/shapes.lane", "// Only the type.\n"),
             ("app/main.lane", &typed),
@@ -909,17 +913,17 @@ procedure check__verdict(void) {
 #[test]
 fn a_collection_payload_crosses_a_module_boundary() {
     let spec = "outcome parsed_numbers {
-    NUMBERS__PARSED_NUMBERS gives numbers__count_i_set[8] range 0 .. 9,
+    NUMBERS__PARSED_NUMBERS gives numbers__count_i_set[8__count_i] range 0 .. 9__count_i,
     MALFORMED__PARSED_NUMBERS,
 }
 
 function numbers_of__parsed_numbers(line__text[]);
 ";
-    let body = "constant ZERO_CODE__COUNT_I := 48;
-constant NINE_CODE__COUNT_I := 57;
+    let body = "constant ZERO_CODE__COUNT_I := 48__count_i;
+constant NINE_CODE__COUNT_I := 57__count_i;
 
 function numbers_of__parsed_numbers(line__text[]) {
-    variable found__count_i_set[16] range 0 .. 9 := {};
+    variable found__count_i_set[16__count_i] range 0 .. 9__count_i := {};
     start loop_each for c__character in line__text {
         start context_digit if character_code(c__character) < ZERO_CODE__COUNT_I {
             return MALFORMED__PARSED_NUMBERS;

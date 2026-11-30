@@ -1852,7 +1852,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         });
                     }
                 }
-                // Anything else linear in terms (`first + 2 + 1 < length`)
+                // Anything else linear in terms (`first + 2__count_i + 1__count_i < length`)
                 // is a relation (`relations.rs`); and what isn't, a
                 // condition for the decision procedure (a call, a field, a
                 // product, a character).
@@ -4876,7 +4876,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// this routine's, in order: the first smaller, or equal and the next
     /// smaller, and so on, as SPARK's `Subprogram_Variant` and Dafny's
     /// `decreases` compare a list. Each difference is written as a sum of
-    /// terms, so equal terms cancel (`n__count_i` against `n__count_i - 1`
+    /// terms, so equal terms cancel (`n__count_i` against `n__count_i - 1__count_i`
     /// leaves 1, `m__count_i` against itself 0), and the rest is bounded by
     /// the intervals known at the call. The list is smaller where the
     /// first difference that is at least 1 comes after differences that
@@ -5994,7 +5994,7 @@ impl Validator<'_> {
                 self,
                 at,
                 format!("a range bound must be a constant: `{}` isn't", show(if l.is_none() { low } else { high })),
-                "write numbers, constants, and arithmetic on them: `range 0 .. GRID_SIZE__COUNT_I - 1`",
+                "write numbers, constants, and arithmetic on them: `range 0 .. GRID_SIZE__COUNT_I - 1__count_i`",
             );
             return None;
         };
@@ -7270,7 +7270,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     let consts = constants(program);
     let number = |e: &mut Expr| {
         if let Some(v) = fold(e, &|n: &Name| consts.get(&n.norm).copied()) {
-            e.kind = ExprKind::Int(v.to_string());
+            e.kind = ExprKind::Int(v.to_string().into());
         }
     };
     let fold_spec = |spec: &mut Option<RangeSpec>| {
@@ -7294,7 +7294,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             if let ExprKind::Name(n) = &e.kind {
                 if !self.own.contains(&n.norm) {
                     if let Some(v) = self.consts.get(&n.norm) {
-                        e.kind = ExprKind::Int(v.to_string());
+                        e.kind = ExprKind::Int(v.to_string().into());
                         return;
                     }
                 }

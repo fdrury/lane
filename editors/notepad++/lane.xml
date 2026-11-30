@@ -10,6 +10,8 @@
   inside it (nesting). A UDL can't keep a keyword list to one delimiter,
   so Keywords4, the proof-line words, are coloured outside proof lines
   too, where they are names (K11). The bakery's words are in no list.
+  A named number (LN-1144), `5__metres_i`, is coloured whole as a number:
+  Numbers, extras2 lets its `__`, unit, and letter follow its digits.
 -->
 <NotepadPlus>
     <UserLang name="Lane" ext="lane" udlVersion="2.1">
@@ -22,7 +24,7 @@
             <Keywords name="Numbers, prefix1">0x 0b</Keywords>
             <Keywords name="Numbers, prefix2"></Keywords>
             <Keywords name="Numbers, extras1">A B C D E F a b c d e f</Keywords>
-            <Keywords name="Numbers, extras2">_</Keywords>
+            <Keywords name="Numbers, extras2">_ a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z</Keywords>
             <Keywords name="Numbers, suffix1"></Keywords>
             <Keywords name="Numbers, suffix2"></Keywords>
             <Keywords name="Numbers, range"></Keywords>

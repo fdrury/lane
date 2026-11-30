@@ -5,7 +5,7 @@
 //! The rule is Java's and C#'s "definitely assigned", with Rust's
 //! treatment of partial writes:
 //! - Only `x := ...;` (or `x := { ... };`, R113) assigns `x`. Writing an
-//!   element or a field (`x[first] := 1;`, `x.f := 1;`) needs `x` already
+//!   element or a field (`x[first] := 1__count_i;`, `x.f := 1__count_i;`) needs `x` already
 //!   assigned, as reading it does, so a variable is never half assigned.
 //! - Every use of the name is a read: in an expression, a condition, an
 //!   index, `.capacity()`, or the right side of its own assignment.

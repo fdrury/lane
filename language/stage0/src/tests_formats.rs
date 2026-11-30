@@ -200,20 +200,20 @@ fn run(src: &str) -> String {
     out
 }
 
-const WHOLE: &str = r#"constant TOTAL__CENTS_I := 123_456_789;
-constant SMALL__CENTS_I := -5;
-constant EVEN__CENTS_I := -1234;
-constant RUN__METRES_I := 255;
-constant HALF__METRES_I := 381;
-constant MASK__COUNT_I := 255;
-constant NEGATIVE__COUNT_I := -255;
-constant LOWEST__COUNT_I := -9_223_372_036_854_775_807;
-constant BIG__COUNT_I := 1_234_567;
-constant FOUR__COUNT_I := 1234;
-constant SEVEN__COUNT_I := 7;
+const WHOLE: &str = r#"constant TOTAL__CENTS_I := 123_456_789__cents_i;
+constant SMALL__CENTS_I := -5__cents_i;
+constant EVEN__CENTS_I := -1234__cents_i;
+constant RUN__METRES_I := 255__metres_i;
+constant HALF__METRES_I := 381__metres_i;
+constant MASK__COUNT_I := 255__count_i;
+constant NEGATIVE__COUNT_I := -255__count_i;
+constant LOWEST__COUNT_I := -9_223_372_036_854_775_807__count_i;
+constant BIG__COUNT_I := 1_234_567__count_i;
+constant FOUR__COUNT_I := 1234__count_i;
+constant SEVEN__COUNT_I := 7__count_i;
 constant FREEZING__CELSIUS_I := 0;
-constant BOILING__CELSIUS_I := 100;
-constant COLD__CELSIUS_I := -40;
+constant BOILING__CELSIUS_I := 100__celsius_i;
+constant COLD__CELSIUS_I := -40__celsius_i;
 
 procedure main(void) {
     write_output("{TOTAL__CENTS_I:money} {SMALL__CENTS_I:money} {EVEN__CENTS_I:money} {SMALL__CENTS_I:dimes} {EVEN__CENTS_I:dimes}\n");
@@ -239,16 +239,16 @@ fn whole_numbers_in_every_layout() {
     );
 }
 
-const FLOATS: &str = r#"constant HALF__COUNT_F := 0.125f;
-constant ODD_HALF__COUNT_F := 0.375f;
-constant NEAR__COUNT_F := 2.675f;
-constant TENTH__COUNT_F := 0.1f;
-constant NINES__COUNT_F := 9.999f;
-constant TINY__COUNT_F := -0.001f;
-constant NEGATIVE_HALF__COUNT_F := -2.5f;
+const FLOATS: &str = r#"constant HALF__COUNT_F := 0.125__count_f;
+constant ODD_HALF__COUNT_F := 0.375__count_f;
+constant NEAR__COUNT_F := 2.675__count_f;
+constant TENTH__COUNT_F := 0.1__count_f;
+constant NINES__COUNT_F := 9.999__count_f;
+constant TINY__COUNT_F := -0.001__count_f;
+constant NEGATIVE_HALF__COUNT_F := -2.5__count_f;
 constant BIG__COUNT_F := BIG_LITERAL;
 constant SMALLEST__COUNT_F := SMALLEST_LITERAL;
-constant EXACT__COUNT_F := 2_251_799_813_685_248.5f;
+constant EXACT__COUNT_F := 2_251_799_813_685_248.5__count_f;
 constant MINUS_ZERO__COUNT_F := -0.0f;
 
 procedure main(void) {
@@ -267,14 +267,14 @@ fn floats_round_exactly_by_the_named_method() {
     let big = format!("{:.2}", 1.0e300_f64);
     // 10^300 and 4.9 * 10^-324 written out, grouped (R105): Lane's float
     // literals have no exponent.
-    let big_literal = format!("1{}.0f", "_000".repeat(100));
+    let big_literal = format!("1{}.0__count_f", "_000".repeat(100));
     let digits = format!("{}49", "0".repeat(323));
     let groups: Vec<&str> = digits
         .as_bytes()
         .chunks(3)
         .map(|c| std::str::from_utf8(c).unwrap())
         .collect();
-    let smallest_literal = format!("0.{}f", groups.join("_"));
+    let smallest_literal = format!("0.{}__count_f", groups.join("_"));
     let src = FLOATS
         .replace("BIG_LITERAL", &big_literal)
         .replace("SMALLEST_LITERAL", &smallest_literal);
@@ -291,12 +291,12 @@ fn floats_round_exactly_by_the_named_method() {
     );
 }
 
-const SEPARATED: &str = r#"constant TOTAL__CENTS_I := 123_456_789;
-constant BIG__COUNT_I := 1_234_567;
-constant FOUR__COUNT_I := 1234;
-constant LOWEST__COUNT_I := -9_223_372_036_854_775_807;
-constant SMALL__COUNT_I := 42;
-constant PI__COUNT_F := 31_415.926_535f;
+const SEPARATED: &str = r#"constant TOTAL__CENTS_I := 123_456_789__cents_i;
+constant BIG__COUNT_I := 1_234_567__count_i;
+constant FOUR__COUNT_I := 1234__count_i;
+constant LOWEST__COUNT_I := -9_223_372_036_854_775_807__count_i;
+constant SMALL__COUNT_I := 42__count_i;
+constant PI__COUNT_F := 31_415.926_535__count_f;
 
 procedure main(void) {
     write_output("{BIG__COUNT_I:report} {FOUR__COUNT_I:report} {LOWEST__COUNT_I:report} {TOTAL__CENTS_I:report_money}\n");
@@ -321,7 +321,7 @@ constant BRACE__CHARACTER := "{{";
 
 procedure main(void) {
     variable letter__character := "q";
-    variable padded__text[10] := "ab";
+    variable padded__text[10__count_i] := "ab";
     write_output("[{NAME__TEXT:column}] [{NAME__TEXT:left}] [{NAME__TEXT:right_text}] [{letter__character:column}] [{padded__text:right_text}] [{BRACE__CHARACTER:left}]\n");
     return;
 }
@@ -335,10 +335,10 @@ fn characters_and_text_take_a_width() {
     );
 }
 
-const VALUES: &str = r#"constant TOTAL__CENTS_I := 123_456_789;
-constant SMALL__CENTS_I := -5;
-constant MOST__CENTS_I := 99_999;
-constant NEAR__COUNT_F := 2.675f;
+const VALUES: &str = r#"constant TOTAL__CENTS_I := 123_456_789__cents_i;
+constant SMALL__CENTS_I := -5__cents_i;
+constant MOST__CENTS_I := 99_999__cents_i;
+constant NEAR__COUNT_F := 2.675__count_f;
 constant NAME__TEXT := "Lane";
 
 procedure tell(line__text[]) {
@@ -347,10 +347,10 @@ procedure tell(line__text[]) {
 }
 
 procedure main(void) {
-    variable amount__cents_i range -100_000 .. 100_000 := SMALL__CENTS_I;
+    variable amount__cents_i range -100_000__cents_i .. 100_000__cents_i := SMALL__CENTS_I;
     variable letter__character := "q";
     constant LINE__TEXT := "<{TOTAL__CENTS_I:money}|{NEAR__COUNT_F:even}|{NAME__TEXT:column}|{letter__character:left}>";
-    variable short__text[12] := "{amount__cents_i:money}";
+    variable short__text[12__count_i] := "{amount__cents_i:money}";
     write_output("{LINE__TEXT}\n");
     write_output("[{short__text}]\n");
     amount__cents_i := MOST__CENTS_I;
@@ -373,17 +373,17 @@ fn formatted_holes_used_as_values() {
 fn a_formatted_literal_is_as_long_as_its_longest_text() {
     // A converted number counts its range converted: 1_000_000.00 is 12.
     // Longer than where it is stored, it is checked when it runs (LN-232).
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000 := 1;\n    variable t__text[11] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000__cents_i := 1__cents_i;\n    variable t__text[11__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
-    let fits = src.replace("t__text[11]", "t__text[13]");
+    let fits = src.replace("t__text[11__count_i]", "t__text[13__count_i]");
     assert!(codes(&fits).is_empty(), "{:#?}", diags(&fits));
     // With no range, 39 digits (LN-964).
-    let src = "procedure main(void) {\n    variable n__cents_i range ? := 1;\n    variable t__text[40] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range ? := 1__cents_i;\n    variable t__text[40__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     // Text keeps its capacity, or the width if wider.
-    let src = "procedure main(void) {\n    variable n__text[3] := \"ab\";\n    variable t__text[8] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[8__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
-    let src = "procedure main(void) {\n    variable n__text[3] := \"ab\";\n    variable t__text[7] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[7__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
 }
 
@@ -400,19 +400,19 @@ fn one(decl: &str, hole: &str) -> Diagnostic {
 #[test]
 fn a_hole_names_a_format_the_bakery_declares() {
     let d = one(
-        "    variable n__count_i range 0 .. 9 := 1;\n",
+        "    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n",
         "{n__count_i:monye}",
     );
     assert_eq!(d.code, "L0340");
     assert!(d.message.contains("no format `monye`"), "{}", d.message);
     assert_eq!(d.help.as_deref(), Some("did you mean `money`?"));
     let d = one(
-        "    variable n__count_i range 0 .. 9 := 1;\n",
+        "    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n",
         "{n__count_i:zzz}",
     );
     assert!(d.help.unwrap().contains("declares `money`"));
     // No bakery at all.
-    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 1;\n    write_output(\"{n__count_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n    write_output(\"{n__count_i:money}\");\n    return;\n}\n";
     let d = crate::front_end_with(src, &[]).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(d[0].help.as_deref().unwrap().contains("lane.bakery"));
@@ -423,16 +423,19 @@ fn a_hole_names_a_format_the_bakery_declares() {
         "{n__count_i: money}",
         "{:money}",
     ] {
-        let d = one("    variable n__count_i range 0 .. 9 := 1;\n", bad);
+        let d = one(
+            "    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n",
+            bad,
+        );
         assert_eq!(d.code, "L0115", "{bad}");
     }
 }
 
 #[test]
 fn a_format_suits_the_kind_of_its_value() {
-    let int = "    variable n__count_i range 0 .. 9 := 1;\n";
-    let float = "    variable x__count_f := 1.0f;\n";
-    let text = "    variable t__text[4] := \"ab\";\n";
+    let int = "    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n";
+    let float = "    variable x__count_f := 1.0__count_f;\n";
+    let text = "    variable t__text[4__count_i] := \"ab\";\n";
     for (decl, hole, code, why) in [
         (int, "{n__count_i:even}", "L0341", "`places`"),
         (float, "{x__count_f:hex8}", "L0341", "`base: 16`"),
@@ -453,19 +456,19 @@ fn a_format_suits_the_kind_of_its_value() {
         ),
         (float, "{x__count_f:money}", "L0343", "float"),
         (
-            "    variable m__kilograms_i range 0 .. 9 := 1;\n",
+            "    variable m__kilograms_i range 0 .. 9__kilograms_i := 1__kilograms_i;\n",
             "{m__kilograms_i:feet}",
             "L0343",
             "of another dimension",
         ),
         (
-            "    variable t__kelvin_i range 0 .. 9 := 1;\n",
+            "    variable t__kelvin_i range 0 .. 9__kelvin_i := 1__kelvin_i;\n",
             "{t__kelvin_i:fahrenheit}",
             "L0343",
             "readings",
         ),
         (
-            "    variable c__metres_i range 0 .. 9 := 1;\n",
+            "    variable c__metres_i range 0 .. 9__metres_i := 1__metres_i;\n",
             "{c__metres_i:money}",
             "L0343",
             "",
@@ -494,12 +497,15 @@ fn digits_are_never_cut_without_a_rounding() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        check("    variable x__count_f := 1.0f;\n", "{x__count_f:two}"),
+        check(
+            "    variable x__count_f := 1.0__count_f;\n",
+            "{x__count_f:two}"
+        ),
         vec!["L0342"]
     );
-    let metres = "    variable d__metres_i range 0 .. 9 := 1;\n";
+    let metres = "    variable d__metres_i range 0 .. 9__metres_i := 1__metres_i;\n";
     assert_eq!(check(metres, "{d__metres_i:feet}"), vec!["L0342"]);
-    let cents = "    variable c__cents_i range 0 .. 9 := 1;\n";
+    let cents = "    variable c__cents_i range 0 .. 9__cents_i := 1__cents_i;\n";
     assert_eq!(check(cents, "{c__cents_i:dimes}"), vec!["L0342"]);
     // Exact at its places: no rounding needed.
     assert!(check(cents, "{c__cents_i:cents}").is_empty());
@@ -507,7 +513,7 @@ fn digits_are_never_cut_without_a_rounding() {
 
 #[test]
 fn lane_ir_names_the_format() {
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 9 := 1;\n    write_output(\"{n__cents_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 9__cents_i := 1__cents_i;\n    write_output(\"{n__cents_i:money}\");\n    return;\n}\n";
     let (program, d) = crate::front_end_formats(src, &recipes(), &formats());
     assert!(d.is_empty(), "{d:#?}");
     let ir = crate::ir::lower(&program);

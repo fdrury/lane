@@ -187,13 +187,22 @@ reserved_word = "map" | "queue" | "set" .
 
 (* A whole number. Up to four digits have no `_`; five or more are
    grouped by threes from the right (R105): `9999`, `10_000`,
-   `4_294_967_295`. Other grouping is L0107. A letter or `_` straight
-   after a number is L0106: there are no suffixes. Checked: outside a
-   constant's value, a range, and a size, only 0 and 1 may be written
-   (R108, L0851); and it is a 64-bit whole number, at most
+   `4_294_967_295`. Other grouping is L0107. Every whole number but `0`
+   carries its name, `5__metres_i` (LN-1144, L0311), or is written in
+   binary or hex with its name, a raw code (`0xFFF__kilopascals_i`,
+   LN-994). Any other letter or `_` straight after a number is L0106:
+   there are no other suffixes. Checked: the name's unit is one the
+   recipes declare (L0710) and the one where the number stands (L0712,
+   L0713, L0313); and it is a 64-bit whole number, at most
    9_223_372_036_854_775_807, or 9_223_372_036_854_775_808 straight after
    a unary `-` (LN-1343, L0106). *)
-whole_number = short_digits | grouped_digits .
+whole_number = ( short_digits | grouped_digits ) [ "__" number_name "_i" ]
+             | bit_pattern "__" number_name "_i" .
+
+(* A named number's unit (LN-1144): a letter, then letters, digits, and
+   single `_`. The letter after it says the number's form (L0312): `_i`
+   a whole number, `_q` fixed point, `_f` a float. *)
+number_name = letter { letter | digit | "_" letter | "_" digit } .
 
 (* One to four digits. *)
 short_digits = digit [ digit [ digit [ digit ] ] ] .
@@ -208,21 +217,26 @@ three_digits = digit digit digit .
 (* A decimal number: digits on both sides of the point (`1.` is L0106).
    The fraction groups by threes from the point (R105): `0.000_25`. A
    point followed by a second point ends the number: `1..5` is `1`, `..`,
-   `5` (LN-010, LN-1127). *)
-decimal_number = whole_number "." fraction .
+   `5` (LN-010, LN-1127). A fixed-point number (`_q`, LN-108) carries
+   its name (LN-1144): `2.5__volts_q`, or with no fraction `5__volts_q`;
+   bare, it is `0.0` only (L0311). *)
+decimal_number = short_digits "." fraction [ "__" number_name "_q" ]
+               | grouped_digits "." fraction [ "__" number_name "_q" ]
+               | ( short_digits | grouped_digits ) "__" number_name "_q" .
 
-(* A float (R59, R60): a decimal number and `f`, so its fractional part is
-   always shown: `0.5f`, `1.0f`, never `1f` or `1.f` (L0106). An exponent
-   may follow the fraction, its sign always written (LN-621): `6.022e+23f`,
-   `1.0e-300f`; `1.0e300f` is L0106, and so is an exponent on anything but
-   a float. The decimal part groups as any decimal number does (R105).
-   Checked: it names the float nearest its exact value, ties to even (one
+(* A float (R59, R60): a decimal number and its name, `_f` (LN-1144),
+   or bare `f` for zero, so its fractional part is always shown:
+   `0.5__count_f`, `0.0f`, never `1__count_f` (L0312) or `1.f` (L0106).
+   An exponent may follow the fraction, its sign always written (LN-621):
+   `6.022e+23__count_f`, `1.0e-300__count_f`; `1.0e300__count_f` is
+   L0106, and so is an exponent on anything but a float. The decimal part
+   groups as any decimal number does (R105). Checked: a bare float is 0
+   (L0311); it names the float nearest its exact value, ties to even (one
    rounding): binary64, or binary32 where its unit's recipe says `float
    32` or what it meets is binary32 (LN-620); it must have one, neither
-   too large nor so near zero that it would be 0 (L0106); outside a
-   constant's value, a range, and a size, only `0.0f` and `1.0f` may be
-   written (R108, L0851). *)
-float_number = decimal_number [ exponent ] "f" .
+   too large nor so near zero that it would be 0 (L0106). *)
+float_number = ( short_digits | grouped_digits ) "." fraction [ exponent ]
+               ( "f" | "__" number_name "_f" ) .
 
 (* A float's exponent: `e`, a sign, and its digits (four or fewer, so no
    `_`). *)
@@ -237,10 +251,9 @@ fraction = short_digits
 
 (* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
    64 bits (L0106). More than four digits are grouped by fours from the
-   right (R105, L0107): `0xFFFF_FFFF`. As the whole value of a
-   whole-number (`_i`) constant's or variable's declaration it is that
-   whole number, a raw code, at most 2^63 - 1 (LN-994, L0106):
-   `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`. *)
+   right (R105, L0107): `0xFFFF_FFFF`. A bit pattern has no unit, so no
+   name; with a name it is a whole number, a raw code, at most 2^63 - 1
+   (`0b1111_1111_1111__kilopascals_i`, LN-994, LN-1144, L0106). *)
 bit_pattern = "0x" hex_digits | "0b" binary_digits .
 
 (* Hex digits, grouped by fours. *)
@@ -671,7 +684,7 @@ states this directly, so `a + b - c` is not a sentence of Lane (the
 parser reports it as L0301, and `a - b - c` as L0302).
 
 The operators take arrays and views as operands as well as single
-values (LN-590): `c__count_i := a__count_i + 1;` is the same syntax as
+values (LN-590): `c__count_i := a__count_i + 1__count_i;` is the same syntax as
 on numbers. Where an array operation may stand, the shapes of its
 arrays, and their elements are checked, not syntax (L0920-L0924).
 
@@ -781,8 +794,9 @@ HeaderAtom = name [ Arguments ] | CommonAtom .
    (L0826); `first` anywhere. *)
 CommonAtom = Literal | "(" Expression ")" | "first" | "last" .
 
-(* A literal. Checked: whole, decimal and float numbers only where R108
-   allows them (L0851). *)
+(* A literal. Checked: every number but `0` carries its name (R108,
+   L0311), and a bit pattern other than 0 and 1 is a constant's value
+   (L0851). *)
 Literal = whole_number | decimal_number | float_number | bit_pattern | TextLiteral
         | "true" | "false" | "null" .
 
@@ -1042,18 +1056,19 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    that releases an event task). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
-   `unit`. A time names its unit after `__`, as `memory__mebibytes`
-   does: `every__milliseconds`, `offset__`, `separation__`,
-   `deadline__`, and `budget__` (LN-1260). A `target`'s timing model
-   (LN-1306) is `cycles_per__<unit>`, its core's cycles in one unit of
-   time, and `cost_<opcode>`, an IR opcode's cycles, any opcode `lane
-   ir` names (L0883 for another). *)
-BakeryKey = name | "unit" | "on" .
+   `unit`. A time is a named whole number, `every: 10__milliseconds_i,`:
+   `every`, `offset` (the keyword), `separation`, `deadline`, and `budget`
+   (LN-1260, L0314). A `target`'s timing model (LN-1306) is
+   `cycles_per__<unit>`, its core's cycles in one unit of time (a speed,
+   not a time, so its key names the unit), and `cost_<opcode>`, an IR
+   opcode's cycles, any opcode `lane ir` names (L0883 for another). *)
+BakeryKey = name | "unit" | "on" | "offset" .
 
 (* A value: text, a whole number, a flag, or a name; a program's path
-   where a value names a program (`program: ecus::brake,`, LN-1261).
-   Nothing is computed: no expressions and no constants, so the bakery
-   can't become a build script (R34). *)
+   where a value names a program (`program: ecus::brake,`, LN-1261). A
+   time, and a starting value other than 0, is a named whole number
+   (`10__milliseconds_i`, LN-1144). Nothing is computed: no expressions
+   and no constants, so the bakery can't become a build script (R34). *)
 BakeryValue = text_literal | whole_number | "true" | "false"
             | name { ":" ":" name } .
 ```
@@ -1122,10 +1137,10 @@ task brake_control {
     program: brake_unit,
     step: controlled__brake_state,
     initial: BRAKE_START__BRAKE_STATE,
-    every__milliseconds: 5,
-    offset__milliseconds: 1,
-    deadline__milliseconds: 5,
-    budget__microseconds: 400,
+    every: 5__milliseconds_i,
+    offset: 1__milliseconds_i,
+    deadline: 5__milliseconds_i,
+    budget: 400__microseconds_i,
 }
 
 task fault_logger {
@@ -1133,9 +1148,9 @@ task fault_logger {
     step: logged__fault_log,
     initial: EMPTY__FAULT_LOG,
     on: faults__fault_event_channel,
-    separation__milliseconds: 2,
-    deadline__milliseconds: 2,
-    budget__microseconds: 100,
+    separation: 2__milliseconds_i,
+    deadline: 2__milliseconds_i,
+    budget: 100__microseconds_i,
 }
 
 interrupt wheel_edge {
@@ -1143,9 +1158,9 @@ interrupt wheel_edge {
     step: counted__count_i,
     initial: 0,
     vector: exti3,
-    separation__microseconds: 200,
-    deadline__microseconds: 200,
-    budget__microseconds: 2,
+    separation: 200__microseconds_i,
+    deadline: 200__microseconds_i,
+    budget: 2__microseconds_i,
 }
 
 health monitor {
@@ -1153,9 +1168,9 @@ health monitor {
     step: handled__health_log,
     initial: HEALTHY__HEALTH_LOG,
     capacity: 4,
-    separation__milliseconds: 1,
-    deadline__milliseconds: 1,
-    budget__microseconds: 20,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 20__microseconds_i,
 }
 
 program brake_unit_test {

@@ -7,14 +7,25 @@
 
 // The most source bytes one file may hold: 1 MiB. The largest file in
 // the repository, coreutils' numfmt.lane, is 135_232 bytes.
-constant SOURCE_LIMIT__COUNT_I := 1_048_576;
+constant SOURCE_LIMIT__COUNT_I := 1_048_576__count_i;
+
+// What a number token's `keyword__count_i` says (LN-1144): 0 for a bare
+// number; NAMED_NUMBER__COUNT_I for a named one, whose unit and letter
+// follow its digits and `__` (`5__metres_i`); NAMED_CODE__COUNT_I for a
+// whole number written in binary or hex and named, whose value is the
+// token's `value__bits64` (`0xFFF__kilopascals_i`); and
+// REFUSED_CODE__COUNT_I for one of those stage 0 refuses (L0106, L0312),
+// which it lists as 0.
+constant NAMED_NUMBER__COUNT_I := 1__count_i;
+constant NAMED_CODE__COUNT_I := 2__count_i;
+constant REFUSED_CODE__COUNT_I := 3__count_i;
 
 // The state before the first token: line 1, column 1, no proof line.
 constant START__LEXER_STATE := lexer_state {
     cursor__cursor := cursor {
         at__count_i := 0,
-        line__count_i := 1,
-        column__count_i := 1,
+        line__count_i := 1__count_i,
+        column__count_i := 1__count_i,
     },
     proof_open__flag := false,
     proof_line__count_i := 0,
@@ -27,7 +38,7 @@ constant START__LEXER_STATE := lexer_state {
 // token's `keyword__count_i` counts from it.
 // Each keyword is reserved in any case (`If` is `if`, R28), the
 // proof-line words only inside a proof line (R93, K11).
-constant KEYWORDS__KEYWORD_WORD[62] := {
+constant KEYWORDS__KEYWORD_WORD[62__count_i] := {
     "constant",
     "variable",
     "function",

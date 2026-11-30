@@ -1,7 +1,7 @@
-// A whole number written in binary or hex as its constant's or
-// variable's value (LN-994): the same tokens as any bit pattern, read
-// as a whole number by the parser.
-constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;
-constant SPEED_NOT_AVAILABLE__COUNT_I := 0xFFFF;
-constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF;
-variable zero__count_i range 0 .. 4095 := 0b0;
+// A whole number written in binary or hex as a named number (LN-994,
+// LN-1144): the number, `__`, and its unit and `_i`, one token, read as
+// a whole number; written bare, `0b0` is a bit pattern.
+constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;
+constant SPEED_NOT_AVAILABLE__COUNT_I := 0xFFFF__count_i;
+constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF__count_i;
+variable zero__count_i range 0 .. 4095__count_i := 0b0;

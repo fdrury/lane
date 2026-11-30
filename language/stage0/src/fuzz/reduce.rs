@@ -177,7 +177,7 @@ fn simpler(e: &E) -> Vec<E> {
             out.push(c.clone());
         }
     }
-    for s in ["0", "1", "false", "true"] {
+    for s in ["0", "1__count_i", "false", "true"] {
         out.push(E::raw(s));
     }
     out.retain(|c| c != e && c.render().len() < e.render().len().max(2) + 1);
@@ -415,10 +415,11 @@ fn replace_shown(e: &mut E, shown: &str, nth: &mut usize, bounds: Option<&(E, E)
                 // an array a function is only ever passed empty has no
                 // element to view (seed 1604).
                 for p in parts.iter_mut().filter(|p| p.pos != Pos::All) {
-                    let one = p.pos == Pos::First(None) && p.len.as_deref() == Some(&E::raw("1"));
+                    let one = p.pos == Pos::First(None)
+                        && p.len.as_deref() == Some(&E::raw("1__count_i"));
                     p.pos = Pos::First(None);
                     if p.len.is_some() {
-                        p.len = Some(Box::new(E::raw(if one { "0" } else { "1" })));
+                        p.len = Some(Box::new(E::raw(if one { "0" } else { "1__count_i" })));
                     }
                 }
             }

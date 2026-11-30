@@ -159,7 +159,7 @@ Each value's machine type is fixed when compiling:
 | a record (`__wheel_state`) | its fields in memory (below) |
 | nullable (`_i_n`, `_n`) | the value, then a presence byte (below) |
 | a collection (`__point_queue`, R92) | a block of memory: a header, then its items (below) |
-| a view (`line__text[first + 6 .. first + 12]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2 .. first + 4][first + 4 .. first + 8]`, `grid[all][first + 2]`) has a step per dimension too (`codegen/views.rs`) |
+| a view (`line__text[first + 6__count_i .. first + 12__count_i]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2__count_i .. first + 4__count_i][first + 4__count_i .. first + 8__count_i]`, `grid[all][first + 2__count_i]`) has a step per dimension too (`codegen/views.rs`) |
 
 A declaration's type is its initializer's type, as in the VM; the name
 must agree with it (a mismatch is a build error, L0701), and `__bitsN`
@@ -173,7 +173,7 @@ function gives the length, LN-452), or the record or nullable type
 its name gives. A fixed-point (`_q`) value is its stored whole number
 (LN-108), and a fraction (`_r`) is held as a whole number, as the VM
 holds it until bounded fractions are built (LN-066). Nullable plain
-text (`__text_n[16]`) is compiled as a variable (text and a presence
+text (`__text_n[16__count_i]`) is compiled as a variable (text and a presence
 byte) but not as a parameter, a field, or a result (L0701, LN-1205); a
 nullable bit pattern (`__bits8_n`) is a bit pattern and a presence
 byte, and a nullable named text type (`__wire_name_n`) is text and a
@@ -196,7 +196,7 @@ register:
   whole numbers, 4 for choices, 1 for flags and characters, the width
   for bit patterns, and the largest field's for a record); the size is
   rounded up to the record's alignment. Array fields are laid out in
-  place (`names__character[city: 10, letter: 16]` is 160 bytes). There is no
+  place (`names__character[city: 10__count_i, letter: 16__count_i]` is 160 bytes). There is no
   reordering (R24 allows it; this keeps the layout readable from the
   recipe). Records are laid out when first used, so a recipe record the
   program doesn't use can't stop a build.
@@ -256,7 +256,7 @@ register:
 `codegen/coll.rs` compiles them with the semantics of
 `crate::collections`, which the VM uses.
 
-- **Text** (LN-195, `line__text[80]`, a named text type, R95): its
+- **Text** (LN-195, `line__text[80__count_i]`, a named text type, R95): its
   length, then its characters, the rest of its capacity 0, so equal
   texts have equal bytes and a record of texts compares byte for byte.
   It is read as an array of its characters in use (`text_ref`: for one
@@ -295,7 +295,7 @@ register:
   a function's result (whose size is always known when compiling, so
   the function isn't called again for its length, as the VM does), the
   length slot of a parameter or view.
-- **Positions known when compiling** (`first`, `last`, `last - 1`,
+- **Positions known when compiling** (`first`, `last`, `last - 1__count_i`,
   constants) inside a declared array, and a choice index (R102), have
   no bounds check: it could never fail (R100). Nor does a view whose
   start and length are constant and inside.

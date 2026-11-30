@@ -6,10 +6,10 @@
 // and 61 is the last position in its KEYWORDS__KEYWORD_WORD.
 
 // A keyword's spelling, padded with spaces: `descending` is the longest.
-type keyword_word is text[10];
+type keyword_word is text[10__count_i];
 
 // A symbol's spelling, padded with spaces: `<<%` is the longest.
-type spelling is text[3];
+type spelling is text[3__count_i];
 
 // What a token is: the same kinds as stage 0's `Tok` (lexer.rs), with
 // each symbol its own kind, as a parser wants them.
@@ -65,9 +65,9 @@ choice token_kind {
 // A place in the source: the offset of a byte from the start, and its
 // line and column, both from 1. A column counts bytes, as stage 0's do.
 record cursor {
-    at__count_i range 0 .. 1_048_576;
-    line__count_i range 1 .. 1_048_577;
-    column__count_i range 1 .. 1_048_577;
+    at__count_i range 0 .. 1_048_576__count_i;
+    line__count_i range 1__count_i .. 1_048_577__count_i;
+    column__count_i range 1__count_i .. 1_048_577__count_i;
 }
 
 // One token: its kind, where it starts, and where it ends (the place just
@@ -79,7 +79,7 @@ record cursor {
 // for any other kind, and for a bit pattern stage 0 refuses, L0106).
 record token {
     kind__token_kind;
-    keyword__count_i range 0 .. 61;
+    keyword__count_i range 0 .. 61__count_i;
     value__bits64;
     start__cursor;
     end__cursor;
@@ -92,8 +92,8 @@ record token {
 record lexer_state {
     cursor__cursor;
     proof_open__flag;
-    proof_line__count_i range 0 .. 1_048_577;
-    last_line__count_i range 0 .. 1_048_577;
+    proof_line__count_i range 0 .. 1_048_577__count_i;
+    last_line__count_i range 0 .. 1_048_577__count_i;
 }
 
 // What one step of the lexer found: a token; a `//` comment, whose line
@@ -133,9 +133,9 @@ choice text_piece {
 
 record text_step {
     piece__text_piece;
-    code__count_i range 0 .. 255;
+    code__count_i range 0 .. 255__count_i;
     inner__cursor;
-    inner_end__count_i range 0 .. 1_048_576;
+    inner_end__count_i range 0 .. 1_048_576__count_i;
     after__cursor;
 }
 

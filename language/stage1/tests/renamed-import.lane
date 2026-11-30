@@ -1,4 +1,4 @@
 // An imported item renamed on its `use` line (R119, LN-668): `as` is a
 // source keyword, reserved everywhere (K11).
 use local common::parsing { line_length__count_i as width__count_i, LIMIT__COUNT_I as MAX__COUNT_I };
-constant AS_WELL__COUNT_I := 1;
+constant AS_WELL__COUNT_I := 1__count_i;

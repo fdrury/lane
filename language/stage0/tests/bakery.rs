@@ -112,15 +112,16 @@ fn a_program_block_gives_the_main_procedure() {
 }
 
 const GEODESY_SPEC: &str =
-    "function doubled__count_i(x__count_i range 0 .. 1000) range 0 .. 2000;\n";
-const GEODESY_BODY: &str = "function doubled__count_i(x__count_i range 0 .. 1000) range 0 .. 2000 {
+    "function doubled__count_i(x__count_i range 0 .. 1000__count_i) range 0 .. 2000__count_i;\n";
+const GEODESY_BODY: &str =
+    "function doubled__count_i(x__count_i range 0 .. 1000__count_i) range 0 .. 2000__count_i {
     return x__count_i + x__count_i;
 }
 ";
 
 const APP: &str = "use lib geodesy::distance { doubled__count_i };
 
-constant LEG__COUNT_I := 21;
+constant LEG__COUNT_I := 21__count_i;
 
 procedure main(void) {
     write_output(\"{doubled__count_i(LEG__COUNT_I)}\\n\");
@@ -208,28 +209,28 @@ fn dependencies_are_fetched_hashed_and_imported() {
 const NAUTICAL_SPEC: &str = "unit nautical_miles;
 
 record fix {
-    north__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
-    east__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
+    north__nautical_miles_q range 0.0 .. 1000.0__nautical_miles_q delta 0.1;
+    east__nautical_miles_q range 0.0 .. 1000.0__nautical_miles_q delta 0.1;
 }
 
-function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0 delta 0.1;
-function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta 0.1)
-        range 0.0 .. 2000.0 delta 0.1;
+function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0__nautical_miles_q delta 0.1;
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0__nautical_miles_q delta 0.1)
+        range 0.0 .. 2000.0__nautical_miles_q delta 0.1;
 ";
 const NAUTICAL_BODY: &str =
-    "function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0 delta 0.1 {
+    "function north_of__nautical_miles_q(at__fix) range 0.0 .. 1000.0__nautical_miles_q delta 0.1 {
     return at__fix.north__nautical_miles_q;
 }
 
-function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta 0.1)
-        range 0.0 .. 2000.0 delta 0.1 {
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0__nautical_miles_q delta 0.1)
+        range 0.0 .. 2000.0__nautical_miles_q delta 0.1 {
     return d__nautical_miles_q + d__nautical_miles_q;
 }
 ";
 const NAUTICAL_APP: &str = "use lib geodesy::distance { fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
 
-constant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;
-constant EAST__NAUTICAL_MILES_Q delta 0.1 := 3.0;
+constant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5__nautical_miles_q;
+constant EAST__NAUTICAL_MILES_Q delta 0.1 := 3.0__nautical_miles_q;
 
 procedure main(void) {
     constant HOME__FIX := fix {
@@ -300,7 +301,7 @@ fn a_packages_liner_declares_the_types_it_exports() {
     // A listed type nothing uses is an unused import (L0845).
     f.write(
         "app/unused.lane",
-        "use lib geodesy::distance { fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
+        "use lib geodesy::distance { fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5__nautical_miles_q;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane("app", &["check", "unused.lane"]);
     assert_eq!(code, 65);
@@ -313,8 +314,8 @@ fn a_packages_liner_declares_the_types_it_exports() {
 }
 
 /// A dependency that shows a number with its own bakery's `wide` format.
-const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 .. 1000);\n";
-const SHOWN_BODY: &str = "procedure show(x__count_i range 0 .. 1000) {
+const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 .. 1000__count_i);\n";
+const SHOWN_BODY: &str = "procedure show(x__count_i range 0 .. 1000__count_i) {
     write_output(\"[{x__count_i:wide}]\\n\");
     return;
 }
@@ -337,7 +338,7 @@ fn formats_belong_to_their_project() {
     );
     f.write(
         "app/main.lane",
-        "use lib shown::shown { show };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    show(LEG__COUNT_I);\n    write_output(\"[{LEG__COUNT_I:wide}]\\n\");\n    return;\n}\n",
+        "use lib shown::shown { show };\n\nconstant LEG__COUNT_I := 21__count_i;\n\nprocedure main(void) {\n    show(LEG__COUNT_I);\n    write_output(\"[{LEG__COUNT_I:wide}]\\n\");\n    return;\n}\n",
     );
     let (out, err, code) = f.lane("app", &["fetch"]);
     assert_eq!(code, 0, "{out}{err}");
@@ -359,7 +360,7 @@ fn formats_belong_to_their_project() {
     // The importer can't name the dependency's formats.
     f.write(
         "app/other.lane",
-        "constant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    write_output(\"[{LEG__COUNT_I:only_theirs}]\\n\");\n    return;\n}\n",
+        "constant LEG__COUNT_I := 21__count_i;\n\nprocedure main(void) {\n    write_output(\"[{LEG__COUNT_I:only_theirs}]\\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane("app", &["check", "other.lane"]);
     assert_eq!(code, 65);
@@ -433,7 +434,7 @@ fn one_version_of_each_package() {
     // A copy may be edited: its hash is its own.
     f.write(
         "vendor/geodesy_1_9/distance.liner",
-        "function doubled_old__count_i(x__count_i range 0 .. 1000) range 0 .. 2000;\n",
+        "function doubled_old__count_i(x__count_i range 0 .. 1000__count_i) range 0 .. 2000__count_i;\n",
     );
     f.write(
         "vendor/geodesy_1_9/distance.lane",
@@ -441,7 +442,7 @@ fn one_version_of_each_package() {
     );
     f.write(
         "compare.lane",
-        "use lib geodesy::distance { doubled__count_i };\nuse lib geodesy_1_9::distance { doubled_old__count_i };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    write_output(doubled__count_i(LEG__COUNT_I) - doubled_old__count_i(LEG__COUNT_I));\n    write_output(\"\\n\");\n    return;\n}\n",
+        "use lib geodesy::distance { doubled__count_i };\nuse lib geodesy_1_9::distance { doubled_old__count_i };\n\nconstant LEG__COUNT_I := 21__count_i;\n\nprocedure main(void) {\n    write_output(doubled__count_i(LEG__COUNT_I) - doubled_old__count_i(LEG__COUNT_I));\n    write_output(\"\\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane(".", &["fetch"]);
     assert_eq!(code, 0, "{err}");
@@ -459,7 +460,7 @@ fn one_version_of_each_package() {
     );
 }
 
-const BIG: &str = "constant N__COUNT_I := 200_000;
+const BIG: &str = "constant N__COUNT_I := 200_000__count_i;
 
 procedure main(void) {
     variable g__count_i[N__COUNT_I] range ? := { all := 0 };
@@ -541,7 +542,7 @@ fn limits_come_from_the_bakery() {
         )],
     );
     let program = |value: &str| {
-        format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {value};\n    write_output(\"{{y__count_i}}\");\n    return;\n}}\n")
+        format!("procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {value};\n    write_output(\"{{y__count_i}}\");\n    return;\n}}\n")
     };
     f.write("deep.lane", &program("((((x__count_i))))"));
     let (_, err, _) = f.lane(".", &["check", "deep.lane"]);
@@ -557,7 +558,7 @@ fn limits_come_from_the_bakery() {
     );
     f.write(
         "cube.lane",
-        "procedure main(void) {\n    variable g__count_i[a: 2, b: 2, c: 2] range ? := { all := 0 };\n    write_output(\"{g__count_i.a.capacity()}\");\n    return;\n}\n",
+        "procedure main(void) {\n    variable g__count_i[a: 2__count_i, b: 2__count_i, c: 2__count_i] range ? := { all := 0 };\n    write_output(\"{g__count_i.a.capacity()}\");\n    return;\n}\n",
     );
     let (_, err, _) = f.lane(".", &["check", "cube.lane"]);
     assert!(
@@ -637,7 +638,7 @@ fn limits_up_to_the_ceilings_hold() {
     let chain = vec!["x__count_i"; 99_990].join(" + ");
     f.write(
         "deep.lane",
-        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {parens};\n    write_output(\"{{y__count_i}}\");\n    write_output(\"\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {chain};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n    return;\n}}\n"),
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {parens};\n    write_output(\"{{y__count_i}}\");\n    write_output(\"\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {chain};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n    return;\n}}\n"),
     );
     let (out, err, code) = f.lane(".", &["run", "deep.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("1\n99990\n", 0), "{err}");

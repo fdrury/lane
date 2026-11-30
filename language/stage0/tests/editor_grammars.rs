@@ -440,6 +440,14 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         ":==keyword.operator.assignment 0b1010_0101=constant.numeric.binary \
          ;=punctuation.terminator.statement",
     ),
+    // A named number (LN-1144): coloured as a name's parts are.
+    (
+        "x := 5__metres_i + 0.0f;",
+        ":==keyword.operator.assignment 5=constant.numeric.named __=comment.separator.unit \
+         metres=entity.name.type.unit _=comment.separator.representation \
+         i=storage.type.representation +=keyword.operator.arithmetic \
+         0.0f=constant.numeric.float ;=punctuation.terminator.statement",
+    ),
     (
         "x := 12_345.678_9;",
         ":==keyword.operator.assignment 12_345.678_9=constant.numeric.decimal \
