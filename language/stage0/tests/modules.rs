@@ -706,8 +706,8 @@ fn an_imported_item_may_be_renamed_with_as() {
             "constant PROGRAM_OFFSET__COUNT_I := 1000;\nconstant DIGIT_LIMIT__COUNT_I := 3;",
         )
         .replace(
-            "write_output(\"{limit__count_i.length}\\n\");",
-            "write_output(\"{limit__count_i.length} {DIGIT_LIMIT__COUNT_I}\\n\");",
+            "write_output(\"{limit__count_i.capacity()}\\n\");",
+            "write_output(\"{limit__count_i.capacity()} {DIGIT_LIMIT__COUNT_I}\\n\");",
         );
     let vm = files(&own, "renamed_own").lane("app", &["run", "main.lane", "--main", "main"]);
     assert!(vm.0.contains("\n10 3\n"), "{}{}", vm.0, vm.1);
