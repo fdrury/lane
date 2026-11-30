@@ -54,12 +54,12 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1319 | 97 | 13 | 77 | 174 | 7 | 1 | 2 | 371 |
-| Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 6 | 19 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-580 | 15 | 0 | 0 | 17 | 0 | 0 | 0 | 32 |
+| Language design | 001-1347 | 97 | 17 | 76 | 175 | 7 | 1 | 2 | 375 |
+| Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 5 | 20 | 0 | 0 | 0 | 35 |
+| Compiler and checker | 079-1343 | 17 | 0 | 0 | 17 | 0 | 0 | 0 | 34 |
 | Engines and native | 106-1182 | 19 | 0 | 1 | 11 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
-| Tooling | 140-672 | 6 | 1 | 2 | 7 | 0 | 0 | 0 | 16 |
+| Tooling | 140-672 | 5 | 1 | 2 | 8 | 0 | 0 | 0 | 16 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 29 | 0 | 7 | 10 | 0 | 0 | 0 | 46 |
 | Random programs | 430-653 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 6 |
@@ -69,13 +69,13 @@ sits in the section where it was registered, whatever its ID):
 | Reference card | 730-895 | 2 | 0 | 1 | 8 | 0 | 0 | 0 | 11 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 0 | 0 | 12 |
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
-| Bounded recursion | 770-990 | 6 | 1 | 1 | 2 | 0 | 0 | 0 | 10 |
+| Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
-| Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
+| Fixed point | 920-1346 | 10 | 1 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1335 | 13 | 3 | 2 | 5 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1318 | 11 | 9 | 9 | 2 | 0 | 0 | 0 | 31 |
-| **Total** | | **264** | **29** | **118** | **295** | **8** | **1** | **2** | **717** |
+| **Total** | | **265** | **34** | **114** | **301** | **8** | **1** | **2** | **725** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4072,7 +4072,7 @@ with no member makes decoding the frame fail, as an outcome; (c) drop
 it: read such a field as a whole number and convert it by hand.
 
 #### LN-994: A reserved raw code can't be a whole number written in binary
-- Status: decided (owner, 2026-11-29): (a), widened: a whole-number constant or variable may take a binary or hex literal (`constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`), and the compare with a field is plain
+- Status: fixed (77832ef); decided (owner, 2026-11-29): (a), widened: a whole-number constant or variable may take a binary or hex literal (`constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`), and the compare with a field is plain. Built: the parser reads a binary or hex literal as a whole number where it is the whole value of an `_i` constant's or variable's declaration (beyond 2^63 - 1 is L0106); elsewhere it stays a bit pattern (L0834, whose help says where a whole number takes one), and a bit pattern is still never decimal (LN-985); L0892's help, the design notes, card, grammar, `lane help` and a stage 1 lexer test follow. Where else it may stand is LN-1344
 - Source: building LN-647, 2026-11-28
 - Rules: R61, R105; related LN-647, LN-985
 
@@ -4158,6 +4158,74 @@ within a major version. A safety argument for (b): two versions of one
 library in one image need two reviews and can disagree. Recommended:
 (b) now, (a) only if a real need appears.
 
+
+#### LN-1340: Renaming a type with `as`
+- Status: decision needed (built as: refused, L0260)
+- Source: building LN-668, 2026-11-30
+- Rules: R119, R31; LN-1011, LN-1317, LN-470
+
+LN-1011's example renames a type (`{ text_span as span }`), but a type's
+name is in the name of every value of it (`first__text_span`), every
+routine that gives one (`parsed__text_span`), and every member of a
+choice (`PARK__GEAR_STATE`). Renaming one in a file would rename all of
+those there, and the merged program would need the two names mapped
+back to one type. Stage 0 renames functions, procedures and constants,
+and refuses a type with L0260. Options: (a) keep refusing: a type is
+imported by its own name; (b) rename it, and with it every name in the
+importing file whose unit is the type (`x__span`, `parsed__span` after
+`parsed__text_span as parsed__span`, choice members), each mapped back
+to the type's own name before the program is merged; (c) allow it only
+for a record or text type, never a choice, whose members carry the name.
+Rust renames a type freely (`use a::Text_Span as Span;`), since its
+names don't carry types; Ada renames with a subtype (`subtype Span is
+Parsing.Text_Span;`). Recommended: (a) for now, (b) once LN-1317's lower
+case type names are built, if a clash between two packages' type names
+appears.
+
+#### LN-1344: Where a whole number may be written in binary or hex
+- Status: decision needed (built as: the whole value of a single constant's or variable's declaration)
+- Source: building LN-994, 2026-11-30
+- Rules: R61, R105, R108; LN-994, LN-985
+
+LN-994 lets "a whole-number constant or variable" take a binary or hex
+literal. Built as the safest reading: the literal is the whole value of
+the declaration of one `_i` constant or variable
+(`constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`). A
+variable's value other than 0 or 1 is still named by a constant (R108,
+L0851, shown as written). Not built: an assignment (`x__count_i :=
+0x1;`), an array's items (`constant CODES__COUNT_I[2] := { 0b01, 0b10,
+};`), a range's bounds (`range 0 .. 0xFFF`), and an operand; each stays
+a bit pattern (L0834). Options: (a) as built; (b) also a constant
+array's items, for a table of raw codes; (c) anywhere a whole number is
+written. C, Rust and Ada write any integer in any base, so the base says
+nothing there. Recommended: (a), and (b) when a table of codes appears.
+
+#### LN-1345: Where `as` is a keyword
+- Status: decision needed (built as: a source keyword, reserved everywhere)
+- Source: building LN-668, 2026-11-30
+- Rules: R93, K11; LN-668
+
+K11 reserves a word everywhere in its own kind of text. `as` is used
+only on a `use` line, which isn't a kind of text of its own, so it was
+built as a source keyword, reserved in every `.lane`, `.liner`,
+`.recipe` and bakery file, in both lexers and the editor grammars. No
+tracked program used it as a name. Options: (a) as built; (b) a new
+scope, the `use` line, where it is a keyword and a name elsewhere.
+Recommended: (a): one more reserved word costs nothing, and a scope of
+one line would be the only one smaller than a file.
+
+#### LN-1347: What a new name on a `use` line may be
+- Status: decision needed (built as: the unit and the case kept, L0260)
+- Source: building LN-668, 2026-11-30
+- Rules: R3, R119, R31; LN-668
+
+Lane's names carry their units, so `as` could rename a value into a
+wrong unit: `distance__metres_i as distance__feet_i` would let a file
+read metres as feet. Built: a new name keeps the part after `__` (a
+procedure with no result has none), keeps a constant's capitals and a
+routine's lower case, and differs from the old (each L0260). Options:
+(a) as built; (b) any name, the unit checked where it is used.
+Recommended: (a): the unit is the item's, not the importer's choice.
 
 ## Consistency audit, 2026-11-29
 
@@ -4425,7 +4493,7 @@ the card, `lane help` and the lexer's comment; `out` in `KEYWORDS`; K10
 (`main`), which belongs to the naming work; LN-301's status.
 
 #### LN-1011: Whether `as` exists: R119 renames imports with it, LN-248 refused the word
-- Status: decided (owner, 2026-11-30): (a) an imported item may be renamed with `as` on its `use` line (`use local common::parsing { text_span as span };`); LN-248 refused `as` only in holes. Two versions of one package are already settled by LN-470: refused, or a second copy under its own name via `copy_of`; `as` resolves a name the two copies share
+- Status: fixed (69ec387), built as LN-668 (functions, procedures and constants; a type is LN-1340); decided (owner, 2026-11-30): (a) an imported item may be renamed with `as` on its `use` line (`use local common::parsing { text_span as span };`); LN-248 refused `as` only in holes. Two versions of one package are already settled by LN-470: refused, or a second copy under its own name via `copy_of`; `as` resolves a name the two copies share
 - Source: consistency audit, 2026-11-29
 - Rules: R27, R119; LN-200, LN-248, LN-668, K15
 
@@ -5299,6 +5367,31 @@ use constant indices to reach the run-time check move to variables.
 
 ---
 
+#### LN-1342: A whole-number built-in the ranges don't list keeps no range check where it is stored
+- Status: open
+- Source: building LN-923, 2026-11-30
+- Rules: R22, R100; LN-923
+
+The range checker's interval of a built-in's result (`ranges.rs`,
+`call_iv`) lists each whole-number built-in; one it doesn't list falls
+to `fn_result`, which gives no interval, and a store of a value with no
+interval keeps no range check. Building LN-923, `to_fixed(y)` of a
+float stored `51.00` into a name of range `-50.0 .. 50.0` until it was
+given the whole 64-bit interval. Every built-in today is listed, so no
+program is wrong, but a new one stores unchecked unless someone
+remembers. Fix: a built-in that gives a whole number and isn't listed
+gets the whole 64-bit interval, and a test walks `builtins::ALL`.
+
+#### LN-1343: A decimal literal beyond a whole number checks clean and stops when run
+- Status: open
+- Source: building LN-994, 2026-11-30
+- Rules: R100; L0106, L1009
+
+`constant BIG__COUNT_I := 9_999_999_999_999_999_999;` passes `lane
+check`, and `lane run` stops with L1009 every time. A binary or hex
+whole number beyond 2^63 - 1 is L0106 when checking (LN-994). Fix: the
+same check for a decimal one, which can never be a value.
+
 ## Engines and native
 
 #### LN-106: Widths don't follow ranges yet
@@ -5834,7 +5927,7 @@ module-level data is not summed. The stack is checked against
 its type, as the native back end does, and sum the module-level arrays.
 
 #### LN-668: Renaming an imported item with `as`
-- Status: open
+- Status: fixed (69ec387), decided as LN-1011 (a): `use local common.parsing { line_length__count_i as width__count_i };` gives an imported function, procedure, or constant its only name in the importing file, in modules too, on the VM and natively; the old name is undeclared there (L0605 says what it is imported as); a new name keeps the unit and the case and renames something (L0260, LN-1347); a type is refused (L0260, LN-1340); `as` is a source keyword in both lexers, `lane keywords` and the editor grammars
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R119; related LN-470, L0846
 
@@ -7613,7 +7706,7 @@ argument (a bound the bakery would state), or a copy into the caller's
 storage.
 
 #### LN-989: What depth a list of measures proves
-- Status: decided (owner, 2026-11-30): (a) the compiler works out the depth bound from the measure's ranges
+- Status: fixed (781f5c7); decided (owner, 2026-11-30): (a) the compiler works out the depth bound from the measure's ranges. Built: a proven build shows a cycle's stated depth covers `(H1 + 1) * ... * (Hk + 1) - 1`, each `Hk` the largest value the ranges give item k at the entry of any routine of the cycle (4 * 1001 - 1 = 4,003 for Ackermann's `(m, n)`); a smaller depth, an item with no upper bound, or lists of different lengths stay L0917
 - Source: building LN-773, 2026-11-28
 - Rules: R5, R110; related LN-773, LN-774
 
@@ -7805,7 +7898,7 @@ its physical value directly, the offset as a reading's (R101). Today an
 encoding's fields are whole numbers, so a program scales them by hand.
 
 #### LN-923: No conversion between fixed point and floats
-- Status: decided (owner, 2026-11-30): option A of the proposal, `to_float(v__volts_q)` and `to_fixed(model__volts_f).round_nearest_even()`; a `to_fixed` without its rounding named is an error
+- Status: fixed (b668985); decided (owner, 2026-11-30): option A of the proposal, `to_float(v__volts_q)` and `to_fixed(model__volts_f).round_nearest_even()`; a `to_fixed` without its rounding named is an error. Built: `to_float(x)` of a `_q` value is the exact `k / N` rounded once to nearest even (binary32 in a binary32 unit); `to_fixed(y).round_x()` of a float is `y * N` rounded once by the method, worked out exactly in whole numbers on the VM and natively (`floats::fixed_to_float`, `floats::to_fixed`, tested against `y`'s exact decimal); no method is L0715, a call that isn't the whole value stored in a `_q` name is L0261, a change of unit in the same step L0262, a result past 64 bits L1009 and past the destination's range L1020; tests on every engine (`tests_fixed`, `native/agree.rs`), and the random programs convert both ways. Choices left: LN-1346
 - Source: building LN-108
 - Rules: R59, R116; related LN-622
 
@@ -7898,6 +7991,31 @@ a ratio (`formats::raw_ratio`), so a delta 1/N could join it as one more
 factor, and the literal's length would count the delta's places.
 
 ---
+
+#### LN-1341: A hole holding `to_float(x)` named no float format
+- Status: fixed (b668985)
+- Source: building LN-923, 2026-11-30
+- Rules: LN-1240, LN-960
+
+A hole may hold a call (LN-1240), and a float names a format (LN-960),
+but `"{to_float(x__volts_q):exact}"` was L0341, "a format doesn't suit
+the value": the checker gave a built-in's result no unit, so it wasn't
+known to be a float. `to_float(x)` is now a float in its argument's
+unit, so a hole of it takes a float's format.
+
+#### LN-1346: `lane units` doesn't list conversions between fixed point and floats
+- Status: decision needed (built as: not listed)
+- Source: building LN-923, 2026-11-30
+- Rules: R25; LN-923
+
+The proposal (question 2) suggested `lane units` list which conversions
+between fixed point and floats are exact, as it lists unit conversions.
+Built as: not listed; `to_count` stays the only deliberate conversion
+it lists. Options: (a) as built; (b) list each `to_float(x)` (exact when
+the delta is binary and the steps fit 53 bits, else rounded to nearest
+even) and each `to_fixed(y)` (with its method and the destination's
+delta). Recommended: (b), a small change to the listing, so a reviewer
+finds every place a float meets fixed point.
 
 ## Advent of Code starter kit
 
