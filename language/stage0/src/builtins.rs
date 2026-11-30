@@ -171,11 +171,51 @@ pub const ALL: &[Builtin] = &[
     // Fixed point (LN-108, `fixed.rs`): a whole number as a fixed-point
     // value of delta 1, exact, converted to its destination's delta where
     // it is stored. The unit checker removes the call (the stored whole
-    // number is the number itself), so no engine sees it.
+    // number is the number itself), so no engine sees it. Of a float
+    // (LN-923), it is renamed below.
     Builtin {
         name: "to_fixed",
         is_procedure: false,
         arity: 1,
+    },
+    // LN-923: `to_float(x)` of a fixed-point value and `to_fixed(y)` of a
+    // float, as the unit checker renames them, each with the N of the
+    // delta 1/N as a second argument (`floats::FIXED_TO_FLOAT`,
+    // `floats::TO_FIXED`); no program can write the names.
+    Builtin {
+        name: crate::floats::FIXED_TO_FLOAT,
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::FIXED_TO_FLOAT32,
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::TO_FIXED[0],
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::TO_FIXED[1],
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::TO_FIXED[2],
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::TO_FIXED[3],
+        is_procedure: false,
+        arity: 2,
+    },
+    Builtin {
+        name: crate::floats::TO_FIXED[4],
+        is_procedure: false,
+        arity: 2,
     },
     // `on compare(a, b)` (R20): only that head writes it, since `compare`
     // is a keyword.
@@ -454,6 +494,15 @@ pub enum Id {
     /// `x.round_toward_zero()` and the other methods on a float: a whole
     /// number (R25, LN-202). Never written as a call.
     ToWhole(crate::ast::Rounding),
+    /// `to_float(x)` of a fixed-point value (LN-923): its stored whole
+    /// number and the N of its delta, as the nearest binary64 or, in a
+    /// binary32 place, binary32 (`floats::fixed_to_float`). Never written.
+    FixedToFloat,
+    FixedToFloat32,
+    /// `to_fixed(y).round_x()` of a float (LN-923): `y` and the N of the
+    /// destination's delta, as its stored whole number, rounded as written
+    /// (`floats::to_fixed`). Never written.
+    FloatToFixed(crate::ast::Rounding),
     /// A process built-in: its position in `process::NAMES`.
     Process(u8),
     /// A concurrency built-in (LN-502, LN-509): its position in
@@ -480,6 +529,11 @@ impl Id {
             "absolute_value" => Id::AbsoluteValue,
             "to_float" => Id::ToFloat,
             crate::floats::TO_FLOAT32 => Id::ToFloat32,
+            crate::floats::FIXED_TO_FLOAT => Id::FixedToFloat,
+            crate::floats::FIXED_TO_FLOAT32 => Id::FixedToFloat32,
+            _ if crate::floats::to_fixed_rounding(name).is_some() => {
+                Id::FloatToFixed(crate::floats::to_fixed_rounding(name)?)
+            }
             "square_root" => Id::SquareRoot,
             "compare" => Id::Compare,
             _ if TASK_BUILTINS.contains(&name) => {
@@ -613,6 +667,33 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
         Id::ToFloat32 => {
             let n = int(next())?;
             Ok(Some(Value::Float32(crate::floats::from_whole32(n))))
+        }
+        Id::FixedToFloat | Id::FixedToFloat32 => {
+            let k = int(next())?;
+            let den = int(next())?;
+            Ok(Some(if id == Id::FixedToFloat {
+                Value::Float(crate::floats::fixed_to_float(k, den))
+            } else {
+                Value::Float32(crate::floats::fixed_to_float32(k, den))
+            }))
+        }
+        Id::FloatToFixed(rounding) => {
+            let y = match next() {
+                // Every binary32 value is a binary64 value (LN-620).
+                Value::Float32(x) => f64::from(x),
+                Value::Float(x) => x,
+                v => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("expected a float, found a {}", v.kind()),
+                    ))
+                }
+            };
+            let den = int(next())?;
+            crate::floats::to_fixed(y, den, rounding)
+                .map(|v| Some(Value::Int(v)))
+                .map_err(|f| rt(f.code(), span, f.message()))
         }
         Id::SquareRoot => match next() {
             Value::Float(x) => crate::floats::square_root(x)

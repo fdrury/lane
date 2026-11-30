@@ -1115,6 +1115,20 @@ impl Checker {
                     unit: self.clock.as_ref().map(|c| format!("{c}_i")),
                 }
             }
+            // A float in its argument's unit (LN-923, LN-1341): a hole that
+            // holds `to_float(x)` names a float's format.
+            ExprKind::Call { callee, args } if callee.norm == "to_float" && args.len() == 1 => {
+                let unit = self.ty_of(&args[0], proofs).unit;
+                Ty {
+                    kind: Kind::Scalar(Type::Float),
+                    nullable: false,
+                    dims: Some(0),
+                    unit: unit
+                        .as_deref()
+                        .and_then(names::number_unit)
+                        .map(|u| format!("{u}_f")),
+                }
+            }
             // An argument's bytes, exactly as long as it is: an array of
             // `byte` whose length is known only when the program runs.
             ExprKind::Call { callee, .. } if callee.norm == "argument" => Ty {

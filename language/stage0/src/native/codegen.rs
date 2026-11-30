@@ -4709,6 +4709,41 @@ impl<'p> Cg<'p> {
                 }
                 a => Err(expected("a number", a)),
             },
+            // LN-923: fixed point to a float, and a float to fixed point,
+            // each with the N of the delta.
+            "fixed_to_float" | "fixed_to_float (binary32)" => match (&vals[0], &vals[1]) {
+                (Arg::S(k, tk), Arg::S(n, tn)) if k.sc == Sc::Int && n.sc == Sc::Int => {
+                    let (tk, tn) = (*tk, *tn);
+                    let single = name.ends_with("(binary32)");
+                    self.a.load(W64, Rax, tk.mem(0));
+                    self.a.load(W64, R8, tn.mem(0));
+                    self.fixed_to_float(single);
+                    Ok(Val::of(if single { Sc::Float32 } else { Sc::Float }))
+                }
+                (a, _) => Err(expected("a number", a)),
+            },
+            n if n
+                .strip_prefix("to_fixed ")
+                .and_then(Rounding::from_method)
+                .is_some() =>
+            {
+                let r = n
+                    .strip_prefix("to_fixed ")
+                    .and_then(Rounding::from_method)
+                    .expect("checked");
+                match (&vals[0], &vals[1]) {
+                    (Arg::S(y, ty), Arg::S(d, td))
+                        if matches!(y.sc, Sc::Float | Sc::Float32) && d.sc == Sc::Int =>
+                    {
+                        let (ty, td) = (*ty, *td);
+                        self.a.load(W64, Rax, ty.mem(0));
+                        self.a.load(W64, R8, td.mem(0));
+                        self.float_to_fixed(r, span);
+                        Ok(Val::of(Sc::Int))
+                    }
+                    (a, _) => Err(expected("a float", a)),
+                }
+            }
             "square_root" => match &vals[0] {
                 Arg::S(v, t) if matches!(v.sc, Sc::Float | Sc::Float32) => {
                     let sc = v.sc;

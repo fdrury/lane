@@ -450,6 +450,12 @@ pub struct Report {
     /// Float literals and `to_float` calls in binary32 places (LN-620), by
     /// address: each is read at binary32.
     single_at: Vec<usize>,
+    /// LN-923: `to_float(x)` of a fixed-point value, by address, with the
+    /// N of its delta 1/N; and `to_fixed(y).round_x()` of a float stored at
+    /// a fixed-point destination, by the address of the stored value, with
+    /// its rounding and the N of the destination's delta.
+    fixed_floats: Vec<(usize, u64)>,
+    floats_fixed: Vec<(usize, Rounding, u64)>,
 }
 
 impl Report {
@@ -515,6 +521,13 @@ struct UnitChecker {
     erased: Vec<usize>,
     stores: Vec<(usize, u64)>,
     single: Vec<usize>,
+    /// LN-923: `to_fixed(y)` calls of a float not yet stored at a
+    /// fixed-point destination (L0261), by address; then the conversions
+    /// between fixed point and floats (`Report::fixed_floats`,
+    /// `Report::floats_fixed`).
+    to_fixed_floats: HashMap<usize, (Span, U)>,
+    fixed_floats: Vec<(usize, u64)>,
+    floats_fixed: Vec<(usize, Rounding, u64)>,
     /// The bakery's clock unit (LN-509), if it names one.
     clock: Option<String>,
 }
@@ -613,6 +626,9 @@ impl UnitChecker {
             erased: Vec::new(),
             stores: Vec::new(),
             single: Vec::new(),
+            to_fixed_floats: HashMap::new(),
+            fixed_floats: Vec::new(),
+            floats_fixed: Vec::new(),
             clock: None,
         }
     }
@@ -700,6 +716,23 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             "store the quotient first, as the whole value of a declaration, assignment, argument, or result: `variable rate__metres_per_second_q range ? delta 0.001 := (d__metres_q / t__seconds_q).round_nearest_even();` (LN-108)".into(),
         );
     }
+    // LN-923: a float made fixed point where no destination gives the
+    // delta.
+    let mut unstored: Vec<Span> = c.to_fixed_floats.drain().map(|(_, (s, _))| s).collect();
+    unstored.sort_by_key(|s| (s.line, s.col));
+    for span in unstored {
+        // Its rounding method is reported with it.
+        c.pending.retain(|p| {
+            !((p.span.line, p.span.col) <= (span.line, span.col)
+                && (p.span.end_line, p.span.end_col) >= (span.end_line, span.end_col))
+        });
+        c.err(
+            "L0261",
+            span,
+            "a float made fixed point takes its delta from where it is stored, and it is stored nowhere here".into(),
+            "store it as the whole value of a declaration, assignment, argument, or result with a fixed-point (`_q`) name, with its rounding: `v__volts_q := to_fixed(model__volts_f).round_nearest_even();` (LN-923)".into(),
+        );
+    }
     let mut decimals: Vec<Span> = c.decimals.drain().map(|(_, s)| s).collect();
     decimals.sort_by_key(|s| (s.line, s.col));
     for span in decimals {
@@ -766,6 +799,8 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         erased: c.erased,
         stores: c.stores,
         single_at: c.single,
+        fixed_floats: c.fixed_floats,
+        floats_fixed: c.floats_fixed,
     };
     (c.diags, report)
 }
@@ -796,6 +831,12 @@ pub fn apply(program: &mut Program, report: &Report) {
         written: report.written.iter().copied().collect(),
         erased: report.erased.iter().copied().collect(),
         single: report.single_at.iter().copied().collect(),
+        fixed_floats: report.fixed_floats.iter().copied().collect(),
+        floats_fixed: report
+            .floats_fixed
+            .iter()
+            .map(|&(at, r, den)| (at, (r, den)))
+            .collect(),
     };
     for item in &mut program.items {
         // LN-108: a fixed-point range's bounds are its stored whole numbers
@@ -845,6 +886,8 @@ struct Rewrites<'r> {
     written: HashMap<usize, u64>,
     erased: HashSet<usize>,
     single: HashSet<usize>,
+    fixed_floats: HashMap<usize, u64>,
+    floats_fixed: HashMap<usize, (Rounding, u64)>,
 }
 
 /// A fixed-point declaration's literal range bounds as its stored whole
@@ -1076,6 +1119,35 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
             }
             _ => {}
         }
+    }
+    // LN-923: `to_float(x)` of a fixed-point value is its stored whole
+    // number over N, rounded once to the nearest float (binary32 in a
+    // binary32 place); `to_fixed(y).round_x()` of a float is `y` times N,
+    // rounded once as written, both worked out exactly by every engine
+    // (`floats::fixed_to_float`, `floats::to_fixed`).
+    if let Some(&den) = at.fixed_floats.get(&addr) {
+        if let ExprKind::Call { callee, args } = &mut e.kind {
+            callee.norm = if callee.norm == crate::floats::TO_FLOAT32 {
+                crate::floats::FIXED_TO_FLOAT32
+            } else {
+                crate::floats::FIXED_TO_FLOAT
+            }
+            .into();
+            args.push(whole_literal(den as i64, span));
+        }
+    }
+    if let Some(&(rounding, den)) = at.floats_fixed.get(&addr) {
+        let mut value = std::mem::replace(e, Expr::new(ExprKind::Null, span));
+        let mut call = match std::mem::replace(&mut value.kind, ExprKind::Null) {
+            ExprKind::MethodCall { receiver, .. } => *receiver,
+            kind => Expr::new(kind, span),
+        };
+        if let ExprKind::Call { callee, args } = &mut call.kind {
+            callee.norm = crate::floats::to_fixed_name(rounding).into();
+            args.push(whole_literal(den as i64, span));
+        }
+        call.span = span;
+        *e = call;
     }
     // `to_fixed(n)` is `n`: the stored whole number at delta 1.
     if at.erased.contains(&addr) {
@@ -2481,6 +2553,15 @@ impl UnitChecker {
     ) -> bool {
         let shown_at = shown as *const Expr as usize;
         let wden = want.den();
+        // LN-923: a float made fixed point here, at this delta.
+        if let Some((_, float)) = self.to_fixed_floats.remove(&shown_at) {
+            self.float_to_fixed(want, &float, (value, shown), rounding, dest, kind);
+            return true;
+        }
+        // LN-923: fixed point made a float keeps its unit.
+        if self.fixed_floats.iter().any(|(a, _)| *a == shown_at) {
+            return self.fixed_to_float_store(want, got, shown, dest);
+        }
         if matches!(got, U::Flex) && literal_number(shown) {
             self.forget_decimal(shown);
             if wden > 0 && rounding.is_none() {
@@ -2551,6 +2632,123 @@ impl UnitChecker {
             }
         }
         false
+    }
+
+    /// `to_fixed(y).round_x()` of a float stored (LN-923): the destination
+    /// is fixed point in `y`'s own unit, the value is the whole value
+    /// stored, and the rounding method says how `y` rounds at the
+    /// destination's delta (L0715 without one).
+    #[allow(clippy::too_many_arguments)]
+    fn float_to_fixed(
+        &mut self,
+        want: &U,
+        got: &U,
+        (value, shown): (&Expr, &Expr),
+        rounding: Option<Rounding>,
+        dest: &str,
+        kind: Dest,
+    ) {
+        let wden = want.den();
+        if kind != Dest::Converts || wden == 0 {
+            let why = if kind != Dest::Converts {
+                "a float made fixed point is the whole value stored, where the destination gives its delta"
+                    .to_string()
+            } else {
+                format!("{dest} isn't fixed point")
+            };
+            self.err(
+                "L0261",
+                shown.span,
+                format!("`{}` makes fixed point, but {why}", show(shown)),
+                "store it in a fixed-point (`_q`) name, which gives the delta: `v__volts_q := to_fixed(model__volts_f).round_nearest_even();`; a float becomes a whole number by a rounding method alone, `model__volts_f.round_toward_zero()` (LN-923)".into(),
+            );
+            return;
+        }
+        if let (
+            U::Dim {
+                dim: w,
+                scale: ws,
+                zero: wz,
+                ..
+            },
+            U::Dim {
+                dim: g,
+                scale: gs,
+                zero: gz,
+                ..
+            },
+        ) = (want, got)
+        {
+            if w != g || ws != gs || wz != gz {
+                let (from, to) = (self.name_of(g, *gs, *gz), self.name_of(w, *ws, *wz));
+                self.unit_change(shown, &from, &to, dest);
+                return;
+            }
+        }
+        let Some(r) = rounding else {
+            let x = show(shown);
+            self.err(
+                "L0715",
+                shown.span,
+                format!(
+                    "`{x}` rounds a float at {dest}'s delta, {}; say how: `{}`, {}",
+                    crate::fixed::delta_text(wden),
+                    rounded_text(shown, Rounding::TowardNegative.method()),
+                    Rounding::others_text(Rounding::TowardNegative)
+                ),
+                format!(
+                    "a float is almost never a whole number of steps of a delta, so the program names how it rounds, where it is stored: at delta 0.01, 12.345 is 12.34 toward zero and 12.35 away from zero; `{}` rounds to the nearest step, ties to even (LN-923)",
+                    rounded_text(shown, Rounding::NearestEven.method())
+                ),
+            );
+            return;
+        };
+        self.floats_fixed
+            .push((value as *const Expr as usize, r, wden));
+    }
+
+    /// `to_float(x)` of a fixed-point value stored (LN-923): a float of
+    /// `x`'s own unit, so a destination in another unit of the dimension
+    /// is L0262. `true` when reported.
+    fn fixed_to_float_store(&mut self, want: &U, got: &U, shown: &Expr, dest: &str) -> bool {
+        if let (
+            U::Dim {
+                dim: w,
+                scale: ws,
+                zero: wz,
+                ..
+            },
+            U::Dim {
+                dim: g,
+                scale: gs,
+                zero: gz,
+                ..
+            },
+        ) = (want, got)
+        {
+            if w == g && (ws != gs || wz != gz) {
+                let (from, to) = (self.name_of(g, *gs, *gz), self.name_of(w, *ws, *wz));
+                self.unit_change(shown, &from, &to, dest);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// L0262: a conversion between fixed point and a float that would
+    /// change the unit too (LN-923).
+    fn unit_change(&mut self, shown: &Expr, from: &str, to: &str, dest: &str) {
+        self.err(
+            "L0262",
+            shown.span,
+            format!(
+                "`{}` is in {from}, but {dest} is in {to}: fixed point and floats convert in one unit",
+                show(shown)
+            ),
+            format!(
+                "convert the unit on its own line first, where it is exact or says how it rounds, then change the kind of number: two conversions on one line would hide which one rounded (LN-923)"
+            ),
+        );
     }
 
     /// A quotient by a fixed-point value stored (LN-108): computed as
@@ -4404,6 +4602,21 @@ impl UnitChecker {
                 None => U::Skip,
             };
         }
+        // LN-923: fixed point to a float, in its unit, rounded once to
+        // nearest even (a float's one rounding, so none is written).
+        if name == "to_float" && arg(0).den() > 0 {
+            self.fixed_floats
+                .push((call as *const Expr as usize, arg(0).den()));
+            return arg(0).with_den(0).with_fw(Fw::Any);
+        }
+        // LN-923: a float to fixed point, at its destination's delta, by
+        // the rounding method written there (`fixed_store`).
+        if name == "to_fixed" && matches!(arg(0), U::Dim { fw, .. } if fw != Fw::No) {
+            self.to_fixed_floats
+                .insert(call as *const Expr as usize, (call.span, arg(0)));
+            // No delta until it is stored, so nothing it meets is checked.
+            return U::Skip;
+        }
         // LN-108: these take whole numbers, so a fixed-point value would be
         // read as its stored steps.
         let takes_whole = [
@@ -4451,10 +4664,10 @@ impl UnitChecker {
                             "L0308",
                             args[0].span,
                             format!(
-                                "`{}` takes a whole number with a unit, not a literal",
+                                "`{}` takes a whole number or a float with a unit, not a literal",
                                 show(call)
                             ),
-                            "write the literal as a fixed-point constant: `constant ONE__VOLTS_Q delta 0.01 := 1.0;` (LN-108)".into(),
+                            "write the literal as a fixed-point constant: `constant ONE__VOLTS_Q delta 0.01 := 1.0;` (LN-108, LN-923)".into(),
                         );
                         U::Skip
                     }

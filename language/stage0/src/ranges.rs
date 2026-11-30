@@ -3916,6 +3916,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             "latest" | "received" => args.first().and_then(|a| self.eval(a, facts)),
             // Times from the program's start, which is 0 (LN-509).
             "release_time" | "clock_time" => Some(Iv::new(0, i128::from(semantics::MAX))),
+            // LN-923: a float made fixed point, its stored whole number;
+            // floats have no ranges yet (LN-623), so any whole number, and
+            // its destination's range is checked.
+            _ if crate::floats::to_fixed_rounding(callee).is_some() => Some(Iv::i64_full()),
             "to_count" => {
                 if let Some(v) = arg(0) {
                     return Some(v);

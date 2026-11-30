@@ -844,8 +844,35 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       floats need `to_float` (LN-108). So a whole \
       number, or a number parsed from text, stored into a `_q` name is an error, and so \
       is a fixed-point value given to what takes a whole number: an index, `to_count`, \
-      `to_float`, `to_bits8` to `to_bits64`, `to_byte`, or `character_from_code`.\n\
+      `to_bits8` to `to_bits64`, `to_byte`, or `character_from_code`. `to_float(x)` of a \
+      fixed-point value is a float (LN-923), and `to_fixed` takes a whole number or a \
+      float with a unit, never a literal: write a literal as a fixed-point constant.\n\
       Fix: write `to_fixed(n)`, or round the fixed-point value into a `_i` name first.",
+    ),
+    (
+        "L0261",
+        "A float made fixed point where nothing gives its delta",
+        "`to_fixed(y)` of a float (LN-923) rounds `y` at the delta of the fixed-point name \
+      it is stored in, by the method written after it: `v__volts_q := \
+      to_fixed(model__volts_f).round_nearest_even();`. So it is the whole value of a \
+      declaration, assignment, argument, or result into a `_q` name. Inside an operation \
+      (`to_fixed(y).round_toward_zero() + x__volts_q`) it has no delta yet, as a quotient \
+      by a fixed-point value has none (L0309), and stored into a whole number (`_i`) there \
+      is no delta at all: a float becomes a whole number by a rounding method alone \
+      (`model__volts_f.round_toward_zero()`). Fix: store it first in a `_q` name, then use \
+      that name.",
+    ),
+    (
+        "L0262",
+        "Fixed point and floats convert in one unit",
+        "`to_float(x)` gives a float in `x`'s own unit, and `to_fixed(y).round_x()` fixed \
+      point in `y`'s (LN-923). A destination in another unit of the same dimension would \
+      add a unit conversion to the same step, and two conversions on one line hide which \
+      one rounded: `x__kilovolts_f := to_float(v__volts_q);` is this error. Fix: convert \
+      the unit on its own line, where it is exact or names its rounding (a fixed-point \
+      value at another delta or unit, R25; a float, implicitly, LN-900), then change the \
+      kind of number. Ada's `Float (X)` changes the kind of number only; the unit is a \
+      separate type conversion there too.",
     ),
     (
         "L0309",
@@ -1280,7 +1307,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       number (`_i`) always names its method, even when the conversion is exact (LN-929), \
       as a float does. With `x__kilovolts_q` at delta 0.001, \
       `variable n__volts_i range ? := x__kilovolts_q.round_toward_zero();` (each method \
-      gives the same value there), so a reader sees where fixed point is left. `lane units` lists every conversion as exact or with its \
+      gives the same value there), so a reader sees where fixed point is left. A float made \
+      fixed point names its method too, `v__volts_q := \
+      to_fixed(model__volts_f).round_nearest_even();` (LN-923): a float is almost never \
+      a whole number of steps, and at delta 0.01 12.345 is 12.34 toward zero and 12.35 \
+      away from zero. `lane units` lists every conversion as exact or with its \
       rounding. Whole-number division `/` says how it rounds with the same methods \
       (L0717).",
     ),

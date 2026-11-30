@@ -1,9 +1,14 @@
 # Proposal: converting between fixed point and floats
 
-Status: **for the owner to choose** (LN-923). Nothing here is built.
-Today a fixed-point value (`_q`) and a float (`_f`) never meet: `to_float`
-and `to_count` take whole numbers only (L0308), so a `_q` value reaches a
-float only through a whole number, which throws its fraction away.
+Status: **decided and built** (LN-923): option A, `to_float(v__volts_q)`
+with no method, and `to_fixed(model__volts_f).round_nearest_even()` with
+the method required (L0715); a call that isn't the whole value stored in
+a `_q` name is L0261, and a change of unit in the same step L0262. The
+design notes (5.1) describe it as built; this file keeps the reasoning
+and the options compared. Before it, a fixed-point value (`_q`) and a
+float (`_f`) never met: `to_float` and `to_count` took whole numbers only
+(L0308), so a `_q` value reached a float only through a whole number,
+which threw its fraction away.
 
 The owner's direction: "there should be a way to do this but needs to be
 deliberate". So the conversion is never implicit. A reader sees, on the

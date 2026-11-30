@@ -3195,8 +3195,9 @@ impl Gen {
     /// A context of fixed point (LN-108): named constants at one delta, a
     /// variable computed from them, its exact decimal written, products and
     /// quotients rounded once where they are stored by each method, a
-    /// conversion to another delta and to a whole number, `to_fixed`, and
-    /// `on compare`. Division by zero (L1002) and overflow (L1009) stop it
+    /// conversion to another delta and to a whole number, `to_fixed`, a
+    /// float made from it and one made fixed point again at another delta
+    /// by each method (LN-923), and `on compare`. Division by zero (L1002) and overflow (L1009) stop it
     /// as they stop whole numbers, on every engine.
     fn fixed_ctx(&mut self) -> S {
         const DELTAS: &[(&str, u64)] = &[
@@ -3363,6 +3364,28 @@ impl Gen {
                     }
                 }
             }
+        }
+        // LN-923: as a float, rounded once from its exact value, and made
+        // fixed point again at the other delta when that is no finer (so
+        // it rarely passes 64 bits), by a method chosen from the context's
+        // number: no random draw, so every seed's program is otherwise the
+        // one it was.
+        let word = WORDS[n as usize % WORDS.len()];
+        b.stmts.push(S::Write {
+            id: self.id(),
+            value: E::raw(format!("\"{word}={{to_float({x}):exact}}\\n\"")),
+        });
+        if den2 <= den {
+            let method = ROUNDINGS[n as usize % ROUNDINGS.len()];
+            b.stmts.push(S::Assign {
+                id: self.id(),
+                place: E::raw(y.clone()),
+                value: Init::E(E::raw(format!("to_fixed(to_float({x})).{method}()"))),
+            });
+            b.stmts.push(S::Write {
+                id: self.id(),
+                value: E::raw(format!("\"{word}={{{y}}}\\n\"")),
+            });
         }
         // Compared with a constant of its delta, with three outcomes.
         let other = self.rng.pick(&pool).clone();

@@ -463,3 +463,295 @@ fn random_fixed_point_agrees_on_every_engine() {
     let (src, want) = random_fixed_program();
     assert_eq!(run(&src).unwrap(), want);
 }
+
+// ----- fixed point and floats (LN-923) ----------------------------------
+
+fn float_units() -> Vec<crate::Recipe> {
+    vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit volts;
+unit kilovolts equals 1000 * volts;
+unit amperes float 32;
+"
+        .into(),
+    }]
+}
+
+fn float_codes(src: &str) -> Vec<&'static str> {
+    crate::front_end_formats(src, &float_units(), &crate::tests::exact_format())
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+fn float_diags(src: &str) -> Vec<crate::diag::Diagnostic> {
+    crate::front_end_formats(src, &float_units(), &crate::tests::exact_format()).1
+}
+
+fn float_run(src: &str) -> Result<String, Vec<&'static str>> {
+    crate::tests::run_in_formats(&float_units(), &crate::tests::exact_format(), src)
+}
+
+/// A fixed-point literal of `k` steps at delta 1/`den`, as a program
+/// writes it (grouped, R105).
+fn grouped_literal(k: i64, den: u64) -> String {
+    let shown = crate::fixed::show(k, den);
+    match shown.strip_prefix('-') {
+        Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
+        None => crate::lexer::show_int(&shown),
+    }
+}
+
+/// The deltas the programs below convert at: decimal, binary, mixed, and
+/// the finest, 10^-18.
+const DELTAS: [(&str, u64); 5] = [
+    ("0.01", 100),
+    ("1/256", 256),
+    ("0.05", 20),
+    ("0.000_001", 1_000_000),
+    ("0.000_000_000_000_000_001", 1_000_000_000_000_000_000),
+];
+
+/// The five methods' names, in R25's order.
+const METHODS: [&str; 5] = [
+    "round_toward_negative",
+    "round_toward_positive",
+    "round_toward_zero",
+    "round_away_from_zero",
+    "round_nearest_even",
+];
+
+/// LN-923: `to_fixed(y).round_x()` of a float, passed in so nothing is
+/// folded, at five deltas by every method, on the VM and natively (to
+/// the byte, `native/agree.rs`), each the stored whole number nearest
+/// `y * N` in the method's direction (`floats::to_fixed`, whose own test
+/// checks it against `y`'s exact decimal); and `to_float(x)` of each
+/// result back, rounded once.
+#[test]
+fn floats_and_fixed_point_convert_on_every_engine() {
+    let floats: [(&str, f64); 12] = [
+        ("2.345f", 2.345),
+        ("-2.345f", -2.345),
+        ("0.005f", 0.005),
+        ("-0.015f", -0.015),
+        ("0.1f", 0.1),
+        ("0.0f", 0.0),
+        ("-0.0f", -0.0),
+        ("0.003_906_25f", 0.003_906_25),
+        ("1.0e-300f", 1.0e-300),
+        ("5.0e-324f", 5.0e-324),
+        ("9.123_456_789f", 9.123_456_789),
+        ("1.5e-18f", 1.5e-18),
+    ];
+    let mut consts = String::new();
+    let mut calls = String::new();
+    for (k, (lit, _)) in floats.iter().enumerate() {
+        consts.push_str(&format!("constant Y{k}__VOLTS_F := {lit};\n"));
+        calls.push_str(&format!("    show(Y{k}__VOLTS_F);\n"));
+    }
+    let mut body = String::new();
+    let mut decls = String::new();
+    for (d, (delta, den)) in DELTAS.iter().enumerate() {
+        decls.push_str(&format!(
+            "    variable v{d}__volts_q range {} .. {} delta {delta} := 0;\n",
+            grouped_literal(i64::MIN, *den),
+            grouped_literal(i64::MAX, *den)
+        ));
+        for m in METHODS {
+            body.push_str(&format!(
+                "    v{d}__volts_q := to_fixed(y__volts_f).{m}();\n    write_output(\"{{v{d}__volts_q}} {{to_float(v{d}__volts_q):exact}}\\n\");\n"
+            ));
+        }
+    }
+    let src = format!(
+        "{consts}\nprocedure show(y__volts_f) {{\n{decls}{body}    return;\n}}\n\nprocedure main(void) {{\n{calls}    return;\n}}\n"
+    );
+    let mut want = String::new();
+    for (_, y) in floats {
+        for (_, den) in DELTAS {
+            for r in Rounding::METHODS {
+                let k = crate::floats::to_fixed(y, den as i64, r).unwrap();
+                let back = crate::floats::fixed_to_float(k, den as i64);
+                want.push_str(&format!(
+                    "{} {}\n",
+                    crate::fixed::show(k, den),
+                    crate::floats::show(back)
+                ));
+            }
+        }
+    }
+    assert_eq!(float_codes(&src), Vec::<&str>::new());
+    assert_eq!(float_run(&src).unwrap(), want);
+}
+
+/// LN-923: `to_float(x)` of fixed-point values whose steps pass 2^53,
+/// where a float of the steps over a float of N would round twice, at
+/// binary64 and, in a binary32 unit, at binary32 directly.
+#[test]
+fn fixed_point_to_a_float_rounds_once_on_every_engine() {
+    let steps: [i64; 8] = [
+        (1 << 53) + 1,
+        (1 << 53) + 3,
+        i64::MAX,
+        i64::MIN,
+        -1,
+        1,
+        1234,
+        -987_654_321_987_654_321,
+    ];
+    let mut src = String::new();
+    let mut want = String::new();
+    for (d, (delta, den)) in DELTAS.iter().enumerate() {
+        src.push_str(&format!(
+            "procedure show{d}(x__volts_q range {} .. {} delta {delta}, a__amperes_q range {} .. {} delta {delta}) {{\n    constant F__VOLTS_F := to_float(x__volts_q);\n    constant G__AMPERES_F := to_float(a__amperes_q);\n    write_output(\"{{F__VOLTS_F:exact}} {{G__AMPERES_F:exact}}\\n\");\n    return;\n}}\n\n",
+            grouped_literal(i64::MIN, *den),
+            grouped_literal(i64::MAX, *den),
+            grouped_literal(i64::MIN, *den),
+            grouped_literal(i64::MAX, *den)
+        ));
+    }
+    let mut consts = String::new();
+    let mut calls = String::new();
+    for (d, (delta, den)) in DELTAS.iter().enumerate() {
+        for (k, s) in steps.iter().enumerate() {
+            consts.push_str(&format!(
+                "constant X{d}_{k}__VOLTS_Q delta {delta} := {};\nconstant A{d}_{k}__AMPERES_Q delta {delta} := {};\n",
+                grouped_literal(*s, *den),
+                grouped_literal(*s, *den)
+            ));
+            calls.push_str(&format!(
+                "    show{d}(X{d}_{k}__VOLTS_Q, A{d}_{k}__AMPERES_Q);\n"
+            ));
+            want.push_str(&format!(
+                "{} {}\n",
+                crate::floats::show(crate::floats::fixed_to_float(*s, *den as i64)),
+                crate::floats::show(f64::from(crate::floats::fixed_to_float32(*s, *den as i64)))
+            ));
+        }
+    }
+    let src = format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}}\n");
+    assert_eq!(float_codes(&src), Vec::<&str>::new());
+    assert_eq!(float_run(&src).unwrap(), want);
+}
+
+/// LN-923: a float made fixed point past a whole number stops with
+/// L1009 on every engine, as a float rounded to a whole number does; one
+/// past the destination's range is its range check (L1020).
+#[test]
+fn a_float_too_large_for_fixed_point_stops() {
+    let program = |y: &str, delta: &str, range: &str| {
+        format!(
+            "constant INPUT__VOLTS_F := {y};\n\nprocedure store_it(y__volts_f) {{\n    variable v__volts_q range {range} delta {delta} := 0;\n    v__volts_q := to_fixed(y__volts_f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n    return;\n}}\n\nprocedure main(void) {{\n    store_it(INPUT__VOLTS_F);\n    return;\n}}\n"
+        )
+    };
+    let full = |den: u64| {
+        format!(
+            "{} .. {}",
+            grouped_literal(i64::MIN, den),
+            grouped_literal(i64::MAX, den)
+        )
+    };
+    for y in [
+        "1.0e+17f",
+        "-1.0e+300f",
+        "92_233_720_368_547_758.0f",
+        "-92_233_720_368_547_758.08f",
+    ] {
+        assert_eq!(
+            float_run(&program(y, "0.01", &full(100))),
+            Err(vec!["L1009"]),
+            "{y}"
+        );
+    }
+    // -2^55 at delta 1/256 is -2^63 steps, the least whole number; 2^55
+    // is one step past the greatest.
+    assert_eq!(
+        float_run(&program("-36_028_797_018_963_968.0f", "1/256", &full(256))).unwrap(),
+        "-36028797018963968.000000000000000000000000000000000000000000000000000000000\n".replace(
+            "-36028797018963968.000000000000000000000000000000000000000000000000000000000",
+            &crate::fixed::show(i64::MIN, 256)
+        )
+    );
+    assert_eq!(
+        float_run(&program("36_028_797_018_963_968.0f", "1/256", &full(256))),
+        Err(vec!["L1009"])
+    );
+    assert_eq!(
+        float_run(&program("51.0f", "0.01", "-50.0 .. 50.0")).unwrap_err(),
+        vec!["L1020"]
+    );
+}
+
+/// LN-923's rules: the rounding is named (L0715), the call is the whole
+/// value stored in a fixed-point name (L0261), the unit is the same on
+/// both sides (L0262), and a literal is written as fixed point.
+#[test]
+fn converting_between_fixed_point_and_floats_is_deliberate() {
+    let program = |body: &str| {
+        format!(
+            "constant Y__VOLTS_F := 2.5f;\nconstant HIGH__KILOVOLTS_F := 2.5f;\nconstant START__VOLTS_Q delta 0.01 := 1.25;\n\n{}",
+            main_with(body)
+        )
+    };
+    let fixed = "    variable v__volts_q range -50.0 .. 50.0 delta 0.01 := 0;\n";
+    // No rounding named: the help says what each method gives.
+    let d = float_diags(&program(&format!(
+        "{fixed}    v__volts_q := to_fixed(Y__VOLTS_F);\n    write_output(\"{{v__volts_q}}\\n\");\n"
+    )));
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0715"]);
+    assert!(
+        d[0].message
+            .contains("rounds a float at `v__volts_q`'s delta, 0.01; say how"),
+        "{}",
+        d[0].message
+    );
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap_or_default()
+            .contains("12.345 is 12.34 toward zero"),
+        "{:?}",
+        d[0].help
+    );
+    // Not the whole value stored.
+    assert_eq!(
+        float_codes(&program(&format!(
+            "{fixed}    v__volts_q := to_fixed(Y__VOLTS_F).round_toward_zero() + START__VOLTS_Q;\n    write_output(\"{{v__volts_q}}\\n\");\n"
+        ))),
+        vec!["L0261"]
+    );
+    // Stored in a whole number.
+    assert_eq!(
+        float_codes(&program(
+            "    variable n__volts_i range -50 .. 50 := 0;\n    n__volts_i := to_fixed(Y__VOLTS_F).round_toward_zero();\n    write_output(\"{n__volts_i}\\n\");\n"
+        )),
+        vec!["L0261"]
+    );
+    // Another unit in the same step, either way.
+    assert_eq!(
+        float_codes(&program(&format!(
+            "{fixed}    v__volts_q := to_fixed(HIGH__KILOVOLTS_F).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n"
+        ))),
+        vec!["L0262"]
+    );
+    assert_eq!(
+        float_codes(&program(
+            "    variable k__kilovolts_f := 0.0f;\n    k__kilovolts_f := to_float(START__VOLTS_Q);\n    write_output(\"{k__kilovolts_f:exact}\\n\");\n"
+        )),
+        vec!["L0262"]
+    );
+    // A literal is written as the fixed-point value it is.
+    assert!(float_codes(&program(&format!(
+        "{fixed}    v__volts_q := to_fixed(2.5f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n"
+    )))
+    .contains(&"L0308"));
+    // In range, both directions run and agree on every engine.
+    assert_eq!(
+        float_run(&program(&format!(
+            "{fixed}    variable model__volts_f := to_float(START__VOLTS_Q);\n    v__volts_q := to_fixed(Y__VOLTS_F).round_nearest_even();\n    write_output(\"{{v__volts_q}} {{model__volts_f:exact}}\\n\");\n"
+        )))
+        .unwrap(),
+        "2.50 1.25\n"
+    );
+}

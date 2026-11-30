@@ -671,7 +671,9 @@ pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         Op::CallBuiltin(b, _) => match b {
             Builtin::CharacterFromCode => CheckKind::CharacterCode,
             Builtin::ToBits(_) => CheckKind::BitsRange,
-            Builtin::AbsoluteValue | Builtin::ToWhole(_) => CheckKind::Overflow,
+            Builtin::AbsoluteValue | Builtin::ToWhole(_) | Builtin::FloatToFixed(_) => {
+                CheckKind::Overflow
+            }
             Builtin::SquareRoot => CheckKind::SquareRoot,
             Builtin::ReadFile | Builtin::FileLength => CheckKind::File,
             _ => return None,

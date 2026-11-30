@@ -289,7 +289,9 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1000.0 delta 0.01,
   destination's delta (L0309). Another delta or unit converts where stored, naming its
   rounding if it can round. `to_fixed(n)` makes one from a whole number; a rounding
   method stored into `_i` makes a whole number (L0308), always named, even when exact
-  (L0715). Holes show it exactly (`12.50`); no format, collection, or encoding takes one
+  (L0715). Floats, in one unit (L0262): `model__volts_f := to_float(v__volts_q);` rounds
+  once to nearest; `v__volts_q := to_fixed(model__volts_f).round_nearest_even();` names
+  its rounding (L0715) and is the whole value stored in a `_q` name (L0261). Holes show it exactly (`12.50`); no format, collection, or encoding takes one
   yet (L0310).
 
 ## 5. Arrays, views, and array operations

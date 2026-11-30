@@ -270,7 +270,10 @@ pub fn written_float(e: &crate::ast::Expr) -> bool {
         ExprKind::Field { field, .. } => is_float_name(&field.norm),
         ExprKind::Element { base, .. } | ExprKind::View { base, .. } => written_float(base),
         ExprKind::Call { callee, .. } => {
-            matches!(callee.norm.as_str(), "to_float" | TO_FLOAT32) || is_float_name(&callee.norm)
+            matches!(
+                callee.norm.as_str(),
+                "to_float" | TO_FLOAT32 | FIXED_TO_FLOAT | FIXED_TO_FLOAT32
+            ) || is_float_name(&callee.norm)
         }
         ExprKind::Unary {
             op: UnOp::Neg,
@@ -313,6 +316,114 @@ pub fn binary(op: BinOp, a: f64, b: f64) -> Option<Result<f64, Fault>> {
 /// in a binary32 place (LN-620): `n` rounded once, straight to binary32.
 /// A program can't write it (no name starts with `#`).
 pub const TO_FLOAT32: &str = "#to_float32";
+
+/// The names the unit checker gives `to_float(x)` of a fixed-point value
+/// (LN-923), with the N of its delta as a second argument: `x`'s stored
+/// whole number over N, rounded once to binary64 or binary32
+/// (`fixed_to_float`). No program can write them.
+pub const FIXED_TO_FLOAT: &str = "#fixed_to_float";
+pub const FIXED_TO_FLOAT32: &str = "#fixed_to_float32";
+
+/// The names the unit checker gives `to_fixed(y).round_x()` of a float
+/// stored at a fixed-point destination (LN-923), one per rounding, with
+/// the N of the destination's delta as a second argument (`to_fixed`).
+pub const TO_FIXED: [&str; 5] = [
+    "#to_fixed_toward_negative",
+    "#to_fixed_toward_positive",
+    "#to_fixed_toward_zero",
+    "#to_fixed_away_from_zero",
+    "#to_fixed_nearest_even",
+];
+
+/// The name of `to_fixed(y)` of a float rounded by `r` (LN-923).
+pub fn to_fixed_name(r: Rounding) -> &'static str {
+    match r {
+        Rounding::TowardNegative => TO_FIXED[0],
+        Rounding::TowardPositive => TO_FIXED[1],
+        Rounding::TowardZero | Rounding::Exact => TO_FIXED[2],
+        Rounding::AwayFromZero => TO_FIXED[3],
+        Rounding::NearestEven => TO_FIXED[4],
+    }
+}
+
+/// The rounding of a `to_fixed` name (`to_fixed_name`), if it is one.
+pub fn to_fixed_rounding(name: &str) -> Option<Rounding> {
+    let k = TO_FIXED.iter().position(|n| *n == name)?;
+    Some(Rounding::METHODS[k])
+}
+
+/// `to_float(x)` of a fixed-point value (LN-923): its stored whole number
+/// `k` over `den`, the N of its delta 1/N, rounded once from the exact
+/// quotient to the nearest binary64, ties to even, as `ratio` rounds a
+/// conversion's factor. Natively a run-time routine does the same steps
+/// in whole-number instructions (`native/runtime.rs`, `fixed_to_float`).
+pub fn fixed_to_float(k: i64, den: i64) -> f64 {
+    ratio(k, den)
+}
+
+/// `fixed_to_float` in a binary32 place: rounded once, straight to the
+/// nearest binary32 (LN-620).
+pub fn fixed_to_float32(k: i64, den: i64) -> f32 {
+    ratio32(k, den)
+}
+
+/// `to_fixed(y).round_x()` of a float stored at a delta 1/N (LN-923): the
+/// stored whole number nearest `y * N` in the direction `rounding` says,
+/// worked out exactly. A float is `m * 2^e` with `m` below 2^53, and N is
+/// at most 10^18, below 2^60, so `m * N` is exact in 128 bits: shifted
+/// left by `e` it is the whole value; shifted right, the bits shifted out
+/// say which way it rounds (the first of them, the half, and whether any
+/// other is set). A result beyond a whole number is L1009, as `y` rounded
+/// to a whole number is; the destination's range is checked after
+/// (L1020). Natively a run-time routine does the same steps
+/// (`native/runtime.rs`, `float_to_fixed`).
+pub fn to_fixed(y: f64, den: i64, rounding: Rounding) -> Result<i64, Fault> {
+    let bits = y.to_bits();
+    let negative = bits >> 63 == 1;
+    let exponent = ((bits >> 52) & 0x7FF) as i32;
+    let fraction = bits & ((1 << 52) - 1);
+    let (m, e) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | 1 << 52, exponent - 1075)
+    };
+    if m == 0 {
+        return Ok(0);
+    }
+    let p = u128::from(m) * u128::from(den.unsigned_abs());
+    // The magnitude, and the bits shifted out: the first of them (`half`)
+    // and whether any after it is set (`rest`).
+    let (magnitude, half, rest) = if e >= 0 {
+        if e >= 64 || p.leading_zeros() < e as u32 + 64 {
+            return Err(Fault::Overflow);
+        }
+        (p << e, false, false)
+    } else {
+        let s = (-e) as u32;
+        if s > 120 {
+            (0, false, true)
+        } else {
+            let half = (p >> (s - 1)) & 1 == 1;
+            let rest = p & ((1u128 << (s - 1)) - 1) != 0;
+            (p >> s, half, rest)
+        }
+    };
+    let inexact = half || rest;
+    let up = match rounding {
+        Rounding::Exact | Rounding::TowardZero => false,
+        Rounding::AwayFromZero => inexact,
+        Rounding::TowardNegative => negative && inexact,
+        Rounding::TowardPositive => !negative && inexact,
+        Rounding::NearestEven => half && (rest || magnitude & 1 == 1),
+    };
+    let magnitude = magnitude + u128::from(up);
+    let limit = 1u128 << 63;
+    match (negative, magnitude) {
+        (false, v) if v < limit => Ok(v as i64),
+        (true, v) if v <= limit => Ok((v as i64).wrapping_neg()),
+        _ => Err(Fault::Overflow),
+    }
+}
 
 /// `|num / den|` rounded to `p` bits, ties to even, as `(negative, m,
 /// e)`: the value is `m * 2^e` with `m` below `2^p`. `num` is not 0.
@@ -941,5 +1052,158 @@ mod tests {
         assert_eq!(narrow(0.1), Ok(0.1_f32));
         assert_eq!(convert32(2.0, 1, 0, 100), Ok(0.02_f32));
         assert_eq!(convert32(f32::MAX, 2, 0, 1), Err(Fault::Overflow));
+    }
+
+    /// `y * n` rounded by `r`, from `y`'s exact decimal (`show`) times `n`
+    /// in decimal digits: a reference for `to_fixed` that shares none of
+    /// its steps (LN-923).
+    fn to_fixed_by_decimals(y: f64, n: u64, r: Rounding) -> Option<i64> {
+        let shown = show(y);
+        let negative = shown.starts_with('-');
+        let digits = shown.trim_start_matches('-');
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let mut all: Vec<u32> = whole
+            .chars()
+            .chain(fraction.chars())
+            .map(|c| c.to_digit(10).unwrap())
+            .collect();
+        // Times n, from the last digit.
+        let mut carry: u128 = 0;
+        for d in all.iter_mut().rev() {
+            let v = u128::from(*d) * u128::from(n) + carry;
+            *d = (v % 10) as u32;
+            carry = v / 10;
+        }
+        while carry > 0 {
+            all.insert(0, (carry % 10) as u32);
+            carry /= 10;
+        }
+        let (int, frac) = all.split_at(all.len() - fraction.len());
+        let mut magnitude: u128 = 0;
+        for d in int {
+            magnitude = magnitude.checked_mul(10)?.checked_add(u128::from(*d))?;
+        }
+        let first = frac.first().copied().unwrap_or(0);
+        let others = frac.iter().skip(1).any(|d| *d != 0);
+        let inexact = first != 0 || others;
+        let up = match r {
+            Rounding::Exact | Rounding::TowardZero => false,
+            Rounding::AwayFromZero => inexact,
+            Rounding::TowardNegative => negative && inexact,
+            Rounding::TowardPositive => !negative && inexact,
+            Rounding::NearestEven => first > 5 || (first == 5 && (others || magnitude % 2 == 1)),
+        };
+        let magnitude = magnitude + u128::from(up);
+        if negative {
+            (magnitude <= 1 << 63).then(|| (magnitude as i64).wrapping_neg())
+        } else {
+            i64::try_from(magnitude).ok()
+        }
+    }
+
+    /// LN-923: a float made fixed point is `y * N` rounded once, exactly,
+    /// by each method, at deltas binary and decimal, small and as fine as
+    /// 10^-18; past a whole number it overflows.
+    #[test]
+    fn a_float_to_fixed_point_is_rounded_once_exactly() {
+        let dens: [u64; 10] = [
+            2,
+            10,
+            100,
+            256,
+            1000,
+            1024 * 3125,
+            1 << 59,
+            298_023_223_876_953_125,
+            1_000_000_000_000_000,
+            MAX_DEN_FOR_TESTS,
+        ];
+        let mut values: Vec<f64> = vec![
+            0.0,
+            -0.0,
+            0.1,
+            -0.1,
+            2.345,
+            -2.345,
+            12.345,
+            0.005,
+            -0.005,
+            0.015,
+            0.125,
+            -0.375,
+            1.0,
+            -1.0,
+            9_007_199_254_740_992.0,
+            9_007_199_254_740_993.0,
+            1.0e18,
+            -1.0e18,
+            9.2e18,
+            9.3e18,
+            -9.223_372_036_854_775_808e18,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            5.0e-19,
+            -5.0e-19,
+            1.5e-18,
+        ];
+        // Ties at each delta's half step, and pseudo-random bit patterns.
+        for den in dens {
+            values.push(0.5 / den as f64);
+            values.push(-1.5 / den as f64);
+            values.push(2.5 / den as f64);
+        }
+        let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+        for _ in 0..400 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let y = f64::from_bits(seed);
+            if y.is_finite() {
+                values.push(y);
+            }
+            // Values near the steps that matter, too.
+            values.push((seed % 2_000_000) as f64 / 1024.0 - 1000.0);
+        }
+        for y in values {
+            for den in dens {
+                for r in Rounding::METHODS {
+                    let want = to_fixed_by_decimals(y, den, r).ok_or(Fault::Overflow);
+                    assert_eq!(to_fixed(y, den as i64, r), want, "{y:e} at 1/{den}, {r:?}");
+                }
+            }
+        }
+    }
+
+    /// The finest delta, 10^-18 (`fixed::MAX_DEN`).
+    const MAX_DEN_FOR_TESTS: u64 = crate::fixed::MAX_DEN;
+
+    /// LN-923: fixed point made a float is the stored whole number over N,
+    /// rounded once from the exact quotient (as `ratio`), at binary64 and
+    /// binary32, including steps beyond 2^53 where a float of each side
+    /// would round twice.
+    #[test]
+    fn fixed_point_to_a_float_is_rounded_once() {
+        // 2^53 + 1 steps at delta 1/2: 2^52 + 0.5, a tie, to even.
+        assert_eq!(fixed_to_float((1 << 53) + 1, 2), 4_503_599_627_370_496.0);
+        assert_eq!(fixed_to_float((1 << 53) + 3, 2), 4_503_599_627_370_498.0);
+        // 1234 steps at delta 0.01 is the float nearest 12.34.
+        assert_eq!(fixed_to_float(1234, 100), 12.34);
+        assert_eq!(fixed_to_float(-1234, 100), -12.34);
+        assert_eq!(fixed_to_float(0, 100).to_bits(), 0);
+        assert_eq!(fixed_to_float(i64::MIN, 2), -4_611_686_018_427_387_904.0);
+        // 2^63 - 1 steps of 10^-18: the float nearest 9.223372036854775807.
+        let k = i64::MAX;
+        let n = 1_000_000_000_000_000_000_i64;
+        assert_eq!(fixed_to_float(k, n), 9.223_372_036_854_775_807);
+        assert_eq!(fixed_to_float32(1234, 100), 12.34_f32);
+        assert_eq!(fixed_to_float32(1, 3), 1.0_f32 / 3.0);
+        for k in [1_i64, 7, 1234, -99_999, 1 << 40, i64::MAX, i64::MIN + 1] {
+            for n in [2_i64, 10, 100, 256, 1000, 1 << 59, n] {
+                assert_eq!(fixed_to_float(k, n), ratio(k, n));
+                assert_eq!(fixed_to_float32(k, n), ratio32(k, n));
+            }
+        }
     }
 }

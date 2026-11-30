@@ -280,6 +280,245 @@ impl<'p> Cg<'p> {
         self.a.bind(done);
     }
 
+    /// `to_float(x)` of a fixed-point value (`floats::fixed_to_float`,
+    /// LN-923): the stored whole number in rax over N in r8, rounded once
+    /// to the nearest binary64 (binary32 when `single`, held widened),
+    /// into rax, in whole-number instructions, as `floats::nearest_ratio`
+    /// works it out: the quotient `q` and remainder of `|k| / N`, then `q`
+    /// doubled with the next quotient bit until it has `p + 2` bits, then
+    /// the bits beyond `p` dropped and rounded to nearest even (the
+    /// remainder breaks a tie upward), and the `p`-bit result times 2^e,
+    /// exact (`cvtsi2sd`, `mulsd` by a power of two). Uses rax, rcx, rdx,
+    /// r8 to r11, xmm0 and xmm1.
+    pub(super) fn fixed_to_float(&mut self, single: bool) {
+        let p: u8 = if single { 24 } else { 53 };
+        let (done, positive, grow, grown, kept, count, counted, up, rounded) = (
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+        );
+        // 0 is +0.0, all bits clear.
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, done);
+        self.a.mov_rr(W64, R11, Rax);
+        self.a.jcc(Cond::Ns, positive);
+        self.a.neg(W64, Rax);
+        self.a.bind(positive);
+        // rax := |k| / N, rdx := the remainder; r10 := e, 0.
+        self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        self.a.div(W64, R8);
+        self.a.alu_rr(Alu::Xor, W32, R10, R10);
+        self.imm(R9, 1_i64 << (p + 1));
+        self.a.bind(grow);
+        self.a.cmp_rr(W64, Rax, R9);
+        self.a.jcc(Cond::Ae, grown);
+        self.a.alu_rr(Alu::Add, W64, Rdx, Rdx);
+        self.a.alu_rr(Alu::Add, W64, Rax, Rax);
+        self.a.alu_ri(Alu::Sub, W64, R10, 1);
+        self.a.cmp_rr(W64, Rdx, R8);
+        self.a.jcc(Cond::B, grow);
+        self.a.alu_rr(Alu::Sub, W64, Rdx, R8);
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.a.jmp(grow);
+        self.a.bind(grown);
+        // rcx := the bits beyond p, at least 2.
+        self.a.mov_rr(W64, R9, Rax);
+        self.a.shift_ri(Shift::Shr, W64, R9, p);
+        self.a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
+        self.a.bind(count);
+        self.a.test_rr(W64, R9, R9);
+        self.a.jcc(Cond::E, counted);
+        self.a.shift_ri(Shift::Shr, W64, R9, 1);
+        self.a.alu_ri(Alu::Add, W32, Rcx, 1);
+        self.a.jmp(count);
+        self.a.bind(counted);
+        // r9 := the bits dropped, r8 := half of their place.
+        self.a.mov_ri(W64, R9, 1);
+        self.a.shift_cl(Shift::Shl, W64, R9);
+        self.a.alu_ri(Alu::Sub, W64, R9, 1);
+        self.a.alu_rr(Alu::And, W64, R9, Rax);
+        self.a.mov_ri(W64, R8, 1);
+        self.a.alu_ri(Alu::Sub, W32, Rcx, 1);
+        self.a.shift_cl(Shift::Shl, W64, R8);
+        self.a.alu_ri(Alu::Add, W32, Rcx, 1);
+        self.a.shift_cl(Shift::Shr, W64, Rax);
+        self.a.alu_rr(Alu::Add, W64, R10, Rcx);
+        // Up past half, or at half with a remainder or an odd result.
+        self.a.cmp_rr(W64, R9, R8);
+        self.a.jcc(Cond::A, up);
+        self.a.jcc(Cond::B, rounded);
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::Ne, up);
+        self.a.test_ri(W32, Rax, 1);
+        self.a.jcc(Cond::E, rounded);
+        self.a.bind(up);
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.imm(R9, 1_i64 << p);
+        self.a.cmp_rr(W64, Rax, R9);
+        self.a.jcc(Cond::B, rounded);
+        self.a.shift_ri(Shift::Shr, W64, Rax, 1);
+        self.a.alu_ri(Alu::Add, W64, R10, 1);
+        self.a.bind(rounded);
+        // rax := q * 2^e, exact: q has at most p bits, and 2^e is a normal
+        // binary64 (a quotient of N up to 10^18 is above 2^-60).
+        self.a.cvtsi2sd(X0, Rax);
+        self.a.mov_rr(W64, Rcx, R10);
+        self.a.alu_ri(Alu::Add, W64, Rcx, 1023);
+        self.a.shift_ri(Shift::Shl, W64, Rcx, 52);
+        self.a.movq_to_xmm(X1, Rcx);
+        self.a.sse(Sse::Mul, X0, X1);
+        self.a.movq_from_xmm(Rax, X0);
+        self.a.test_rr(W64, R11, R11);
+        self.a.jcc(Cond::Ns, kept);
+        self.float_negate();
+        self.a.bind(kept);
+        self.a.bind(done);
+    }
+
+    /// `to_fixed(y).round_x()` of a float (`floats::to_fixed`, LN-923): the
+    /// float in rax times N in r8, as a whole number rounded by `rounding`,
+    /// into rax, worked out exactly: `y` is `m * 2^e`, `m * N` is at most
+    /// 113 bits (`imul`, rdx:rax), and it is shifted left by `e`, or right
+    /// one bit at a time keeping the first bit shifted out (r9) and
+    /// whether any other was set (r10), which say how it rounds. A result
+    /// beyond a whole number is L1009. Uses rax, rcx, rdx, r8 to r11.
+    pub(super) fn float_to_fixed(&mut self, rounding: Rounding, span: Span) {
+        let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
+        let l = |cg: &mut Self| cg.a.new_label();
+        let (subnormal, have, zero, right, left, shifted, rloop, rdone, keep) = (
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+            l(self),
+        );
+        let (fits, done, tiny) = (l(self), l(self), l(self));
+        self.a.mov_rr(W64, R11, Rax);
+        self.a.mov_rr(W64, Rcx, Rax);
+        self.a.shift_ri(Shift::Shr, W64, Rcx, 52);
+        self.a.alu_ri(Alu::And, W32, Rcx, 0x7FF);
+        self.imm(R9, (1_i64 << 52) - 1);
+        self.a.alu_rr(Alu::And, W64, Rax, R9);
+        self.a.test_rr(W64, Rcx, Rcx);
+        self.a.jcc(Cond::E, subnormal);
+        self.imm(R9, 1_i64 << 52);
+        self.a.alu_rr(Alu::Or, W64, Rax, R9);
+        self.a.alu_ri(Alu::Sub, W64, Rcx, 1075);
+        self.a.jmp(have);
+        self.a.bind(subnormal);
+        self.a.mov_ri(W64, Rcx, -1074);
+        self.a.bind(have);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, zero);
+        // rdx:rax := m * N, both positive and below 2^63.
+        self.a.imul_wide(W64, R8);
+        self.a.alu_rr(Alu::Xor, W32, R9, R9);
+        self.a.alu_rr(Alu::Xor, W32, R10, R10);
+        self.a.test_rr(W64, Rcx, Rcx);
+        self.a.jcc(Cond::S, right);
+        // e >= 0: a whole number already; shifted left within 64 bits.
+        self.a.cmp_ri(W64, Rcx, 64);
+        self.a.jcc(Cond::Ge, overflow);
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::Ne, overflow);
+        self.a.bind(left);
+        self.a.test_rr(W64, Rcx, Rcx);
+        self.a.jcc(Cond::E, shifted);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::S, overflow);
+        self.a.alu_rr(Alu::Add, W64, Rax, Rax);
+        self.a.alu_ri(Alu::Sub, W64, Rcx, 1);
+        self.a.jmp(left);
+        // e < 0: shift right by -e; past 120 every bit of m * N is gone,
+        // below the half.
+        self.a.bind(right);
+        self.a.neg(W64, Rcx);
+        self.a.cmp_ri(W64, Rcx, 120);
+        self.a.jcc(Cond::A, tiny);
+        self.a.bind(rloop);
+        self.a.test_rr(W64, Rcx, Rcx);
+        self.a.jcc(Cond::E, rdone);
+        self.a.alu_rr(Alu::Or, W64, R10, R9);
+        self.a.mov_rr(W64, R9, Rax);
+        self.a.alu_ri(Alu::And, W32, R9, 1);
+        self.a.shift_ri(Shift::Shr, W64, Rax, 1);
+        self.a.mov_rr(W64, R8, Rdx);
+        self.a.shift_ri(Shift::Shl, W64, R8, 63);
+        self.a.alu_rr(Alu::Or, W64, Rax, R8);
+        self.a.shift_ri(Shift::Shr, W64, Rdx, 1);
+        self.a.alu_ri(Alu::Sub, W64, Rcx, 1);
+        self.a.jmp(rloop);
+        self.a.bind(tiny);
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        self.a.mov_ri(W32, R10, 1);
+        self.a.jmp(shifted);
+        self.a.bind(rdone);
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::Ne, overflow);
+        self.a.bind(shifted);
+        // rax: the magnitude, rounded toward zero; r9: the half; r10: the
+        // rest. Above 2^63 nothing fits, so moving it by one can't wrap.
+        self.imm(R8, i64::MIN);
+        self.a.cmp_rr(W64, Rax, R8);
+        self.a.jcc(Cond::A, overflow);
+        // rdx := 1 if the magnitude moves away from zero.
+        match rounding {
+            Rounding::TowardZero | Rounding::Exact => {
+                self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+            }
+            Rounding::AwayFromZero | Rounding::TowardNegative | Rounding::TowardPositive => {
+                self.a.mov_rr(W64, Rdx, R9);
+                self.a.alu_rr(Alu::Or, W64, Rdx, R10);
+                if rounding != Rounding::AwayFromZero {
+                    // Only on the side the method rounds away from zero.
+                    let moves = self.a.new_label();
+                    self.a.test_rr(W64, R11, R11);
+                    let toward = if rounding == Rounding::TowardNegative {
+                        Cond::S
+                    } else {
+                        Cond::Ns
+                    };
+                    self.a.jcc(toward, moves);
+                    self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+                    self.a.bind(moves);
+                }
+            }
+            Rounding::NearestEven => {
+                // half and (rest or odd).
+                self.a.mov_rr(W64, Rdx, Rax);
+                self.a.alu_ri(Alu::And, W32, Rdx, 1);
+                self.a.alu_rr(Alu::Or, W64, Rdx, R10);
+                self.a.alu_rr(Alu::And, W64, Rdx, R9);
+            }
+        }
+        self.a.alu_rr(Alu::Add, W64, Rax, Rdx);
+        // At most 2^63 - 1, or 2^63 when negative (-2^63).
+        self.a.cmp_rr(W64, Rax, R8);
+        self.a.jcc(Cond::B, fits);
+        self.a.jcc(Cond::A, overflow);
+        self.a.test_rr(W64, R11, R11);
+        self.a.jcc(Cond::Ns, overflow);
+        self.a.bind(fits);
+        self.a.test_rr(W64, R11, R11);
+        self.a.jcc(Cond::Ns, keep);
+        self.a.neg(W64, Rax);
+        self.a.bind(keep);
+        self.a.jmp(done);
+        self.a.bind(zero);
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        self.a.bind(done);
+    }
+
     /// `compare(a, b)` on the values in rax and rcx (`operators::compare`):
     /// rax := 0 above, 1 overlap (equal), 2 below, the positions of
     /// `Compare_Outcome`'s members.

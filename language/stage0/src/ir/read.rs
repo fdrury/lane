@@ -2509,6 +2509,11 @@ fn builtin(w: &str) -> Option<Builtin> {
         "round_toward_zero" => Builtin::ToWhole(Rounding::TowardZero),
         "round_away_from_zero" => Builtin::ToWhole(Rounding::AwayFromZero),
         "round_nearest_even" => Builtin::ToWhole(Rounding::NearestEven),
+        "fixed_to_float" => Builtin::FixedToFloat,
+        "fixed_to_float32" => Builtin::FixedToFloat32,
+        w if w.starts_with("to_fixed_") => {
+            Builtin::FloatToFixed(crate::floats::to_fixed_rounding(&format!("#{w}"))?)
+        }
         crate::floats::TO_FLOAT32 => return None,
         w => Builtin::from_name(w)?,
     })

@@ -678,6 +678,28 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         "absolute_value" => whole(first).map(|_| Operand::Whole),
         "to_float" => whole(first).map(|_| Operand::Float),
         crate::floats::TO_FLOAT32 => whole(first).map(|_| Operand::Float32),
+        // LN-923: a fixed-point value's stored whole number and its
+        // delta's N; a float and the destination's N.
+        crate::floats::FIXED_TO_FLOAT | crate::floats::FIXED_TO_FLOAT32 => {
+            let second = args.get(1).copied().unwrap_or(Operand::Unknown);
+            whole(first).and_then(|_| whole(second)).map(|_| {
+                if name == crate::floats::FIXED_TO_FLOAT {
+                    Operand::Float
+                } else {
+                    Operand::Float32
+                }
+            })
+        }
+        n if crate::floats::to_fixed_rounding(n).is_some() => {
+            let second = args.get(1).copied().unwrap_or(Operand::Unknown);
+            match first {
+                Operand::Float | Operand::Float32 => whole(second).map(|_| Operand::Whole),
+                a => Err(Fault::new(
+                    "L1010",
+                    format!("expected a float, found a {}", a.kind()),
+                )),
+            }
+        }
         "square_root" => match first {
             Operand::Float => Ok(Operand::Float),
             Operand::Float32 => Ok(Operand::Float32),

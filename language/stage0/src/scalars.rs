@@ -737,6 +737,10 @@ impl Pass<'_> {
                     "to_bits64" => T::Bits(64),
                     "to_byte" => T::Byte,
                     "square_root" => T::Float,
+                    // LN-923: fixed point made a float, and a float made
+                    // fixed point (its stored whole number).
+                    crate::floats::FIXED_TO_FLOAT | crate::floats::FIXED_TO_FLOAT32 => T::Float,
+                    n if crate::floats::to_fixed_rounding(n).is_some() => T::Number,
                     "to_float" => {
                         if !matches!(ts.first(), Some(T::Number | T::Unknown)) {
                             let t = ts.first().copied().unwrap_or(T::Unknown);

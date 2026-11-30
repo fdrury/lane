@@ -917,6 +917,12 @@ pub(super) fn builtin_token(b: Builtin) -> String {
         Builtin::ToFloat32 => "to_float32".into(),
         Builtin::ToWhole(Rounding::Exact) => "to_whole_exact".into(),
         Builtin::ToWhole(r) => r.method().into(),
+        // LN-923: one word each.
+        Builtin::FixedToFloat => "fixed_to_float".into(),
+        Builtin::FixedToFloat32 => "fixed_to_float32".into(),
+        Builtin::FloatToFixed(r) => crate::floats::to_fixed_name(r)
+            .trim_start_matches('#')
+            .into(),
         Builtin::ReadFile
         | Builtin::FileLength
         | Builtin::CharacterCode
@@ -951,6 +957,9 @@ pub fn builtin_name(b: super::Builtin) -> String {
         B::AbsoluteValue => "absolute_value".into(),
         B::ToFloat => "to_float".into(),
         B::ToFloat32 => "to_float (binary32)".into(),
+        B::FixedToFloat => "fixed_to_float".into(),
+        B::FixedToFloat32 => "fixed_to_float (binary32)".into(),
+        B::FloatToFixed(r) => format!("to_fixed {}", r.method()),
         B::SquareRoot => "square_root".into(),
         B::Compare => "compare".into(),
         B::ToWhole(r) => r.method().into(),

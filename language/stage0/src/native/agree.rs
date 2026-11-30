@@ -224,6 +224,87 @@ pub(crate) fn native_too_with(recipes: &[crate::Recipe], src: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// LN-923: fixed point made a float and the float made fixed point
+    /// again, by every method, at a decimal and a binary delta, natively
+    /// as on the VM (`floats::fixed_to_float`, `floats::to_fixed`), each
+    /// value passed in so nothing is folded.
+    #[test]
+    fn fixed_point_and_floats_convert_natively() {
+        let recipes = vec![crate::Recipe {
+            file: "units.recipe".into(),
+            source: "unit volts;\n".into(),
+        }];
+        let steps: [i64; 9] = [
+            0,
+            1,
+            -1,
+            12_345,
+            -98_765,
+            (1 << 53) + 1,
+            -((1 << 53) + 3),
+            4_611_686_018_427_387_903,
+            -4_611_686_018_427_387_904,
+        ];
+        let methods = [
+            "round_toward_negative",
+            "round_toward_positive",
+            "round_toward_zero",
+            "round_away_from_zero",
+            "round_nearest_even",
+        ];
+        let mut src = String::new();
+        let mut want = String::new();
+        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1024", 1024)].iter().enumerate() {
+            let full = |k: i64| {
+                let shown = crate::fixed::show(k, *den);
+                match shown.strip_prefix('-') {
+                    Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
+                    None => crate::lexer::show_int(&shown),
+                }
+            };
+            let range = format!(
+                "range {} .. {} delta {delta}",
+                full(i64::MIN),
+                full(i64::MAX)
+            );
+            src.push_str(&format!(
+                "procedure round_trip{d}(x__volts_q {range}) {{\n    constant F__VOLTS_F := to_float(x__volts_q);\n    variable y__volts_q {range} := 0;\n"
+            ));
+            for m in methods {
+                src.push_str(&format!(
+                    "    y__volts_q := to_fixed(F__VOLTS_F).{m}();\n    write_output(\"{{y__volts_q}} \");\n"
+                ));
+            }
+            src.push_str("    write_output(\"\\n\");\n    return;\n}\n\n");
+            for k in steps {
+                let f = crate::floats::fixed_to_float(k, *den as i64);
+                for r in crate::ast::Rounding::METHODS {
+                    let back = crate::floats::to_fixed(f, *den as i64, r).unwrap();
+                    want.push_str(&crate::fixed::show(back, *den));
+                    want.push(' ');
+                }
+                want.push('\n');
+            }
+        }
+        let mut consts = String::new();
+        let mut calls = String::new();
+        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1024", 1024)].iter().enumerate() {
+            for (k, s) in steps.iter().enumerate() {
+                let shown = crate::fixed::show(*s, *den);
+                let lit = match shown.strip_prefix('-') {
+                    Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
+                    None => crate::lexer::show_int(&shown),
+                };
+                consts.push_str(&format!(
+                    "constant X{d}_{k}__VOLTS_Q delta {delta} := {lit};\n"
+                ));
+                calls.push_str(&format!("    round_trip{d}(X{d}_{k}__VOLTS_Q);\n"));
+            }
+        }
+        let src = format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}}\n");
+        assert_eq!(super::native_too_with(&recipes, &src), want);
+    }
     /// Array operations, reductions, `.each`, and renaming views (LN-590
     /// to LN-599) become loops before the engines see them, so native code
     /// runs every one, and agrees with the VM.

@@ -218,7 +218,7 @@ a real name carries its unit (L0406).
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all := 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --main` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
-| R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
+| R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202); float to fixed point only through `to_fixed(y)` and one of the five, fixed point to float through `to_float(x)`, rounded once to nearest even (LN-923). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common.parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340), nor a whole package (LN-1319) |
@@ -913,8 +913,33 @@ Every number's name ends with a letter that says which one it uses
      exact (LN-929, L0715): `x__kilovolts_q` at delta 0.001 is a whole
      number of volts, and still names its method, as a float does, so
      a reader sees on the line where fixed point is left. Within fixed
-     point an exact change of delta stays implicit. Nothing converts to or from a
-     float, and `to_count` and `to_float` take whole numbers (L0308).
+     point an exact change of delta stays implicit. `to_count` takes
+     whole numbers (L0308).
+   - **To and from floats (LN-923, option A of
+     `proposals/fixed-float-conversion.md`).** Always written, never
+     implicit. `to_float(v__volts_q)` is a float in the same unit, the
+     exact value `k / N` rounded once to nearest even (a float's one
+     rounding, so no method is written), at binary32 in a binary32 unit.
+     `to_fixed(model__volts_f).round_nearest_even()` is fixed point at
+     its destination's delta: the float's exact value times N, rounded
+     once by the method written, any of the five (12.345 V at delta 0.01
+     is 12.34 toward zero, 12.35 away from zero); without one it is
+     L0715. It is the whole value of a declaration, assignment,
+     argument, or result into a fixed-point name, which gives the delta
+     (L0261 elsewhere, or into a whole number: a float becomes one by a
+     rounding method alone). The unit is the same on both sides; a
+     change of unit in the same step is L0262, since two conversions on
+     one line would hide which one rounded: convert the unit first,
+     where it is exact or names its rounding. Both are worked out from
+     the exact values in whole-number arithmetic on every engine and
+     natively (`floats::fixed_to_float`, `floats::to_fixed`), never as
+     `k as f64 / N as f64`, which rounds twice. A result beyond a whole
+     number is L1009, and the destination's range is checked (L1020);
+     a Lane float is never NaN or infinite, so neither needs a rule.
+     Ada converts with `Float (X)` and `Volts (F)` but leaves the
+     rounding to the compiler; MATLAB's `fi` names it in a settings
+     object; Embedded C converts implicitly. On the FPGA target a float
+     is refused, so these are too (LN-890).
    - **Shown** in a hole or by `write_output` as its exact decimal, with
      as many places as the delta needs (the larger power of 2 or 5 in
      N): `12.50` at 0.01, `0.00390625` at 1/256, `-0.5` at 0.5; a range
@@ -1019,7 +1044,10 @@ Every number's name ends with a letter that says which one it uses
      `<=`, `>`, `>=`, `minimum` and `maximum` on a float are L0881.
      `-0.0f` and `0.0f` overlap.
    - **Conversions** (R25, LN-202). `to_float(n)` makes a float of a
-     whole number, in its unit, rounded to nearest even beyond 2^53. A
+     whole number, in its unit, rounded to nearest even beyond 2^53, and
+     `to_float(x)` of a fixed-point value, rounded once from its exact
+     value; `to_fixed(y).round_x()` makes a float fixed point (LN-923,
+     5.1 above). A
      float becomes a whole number only by one of the five rounding
      methods, `x__metres_f.round_toward_zero()`, in its unit; after a
      division of floats the method rounds the quotient,
