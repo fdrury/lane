@@ -145,7 +145,7 @@ a real name carries its unit (L0406).
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
-| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
+| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, the types and units they use (LN-664), and the encodings of the choices it declares, which go with the choice (LN-1161); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
@@ -182,7 +182,7 @@ a real name carries its unit (L0406).
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice Gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice: `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice Gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice, or in the `.liner` that declares the choice, which it then goes with (LN-1161): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -224,7 +224,7 @@ a real name carries its unit (L0406).
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common.parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340); a second copy of a package is a `copy_of` dependency (LN-470) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
-| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
+| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, or beside the choice in the `.liner` that declares it (LN-1161), covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 
 ### 3.1 Decided, not yet built
 
@@ -4618,8 +4618,8 @@ use local flight.control.pid { update };
   (LN-370).
 - **Types across the boundary (LN-664, decided).** A package's `.liner`
   may declare the records, choices, outcomes, named text types, and
-  units its public items use, written as in a recipe (encodings stay
-  in recipes). They are public: the body sees them as it sees its
+  units its public items use, written as in a recipe, and the
+  encodings of the choices it declares (below). They are public: the body sees them as it sees its
   recipes', and an importer lists the ones it needs in its `use` line,
   by name, like any other item:
   ```
@@ -4661,6 +4661,36 @@ use local flight.control.pid { update };
   as Lane's `use` line lists them. Shared types in a package of their
   own (LN-664's option c) still work: a package whose `.liner` holds
   only types, and whose body is empty.
+- **A choice's encoding goes with it (LN-1161).** A `.liner` may hold
+  the encoding of a choice it declares, beside the choice:
+  ```
+  // common/answers.liner
+  choice Verdict {
+      PASSED__VERDICT,
+      FAILED__VERDICT,
+  }
+  encoding Verdict exit_code {
+      PASSED__VERDICT := 0,
+      FAILED__VERDICT := 1,
+  }
+  procedure verdict__verdict(passed__flag);
+
+  // a program
+  use local common.answers { verdict__verdict, Verdict };
+  ```
+  An importer that lists the choice gets its encodings with it, so a
+  `check` start that gives `Verdict` exits with its codes, and a
+  program that doesn't import it gets neither (an encoding in a recipe
+  at the project root would name a choice some programs don't have).
+  Only the package that declares the choice encodes it: an importer's
+  recipe that encodes it is L0280, so every program that uses it gets
+  the same codes, and a `.liner` encodes only the choices it declares
+  (L0280). A record's bit encoding (5.9) stays in a recipe. Compared:
+  Ada puts a representation clause in the package specification
+  beside its type, and Rust's `#[repr]` sits on the enum, so both travel
+  with the type, as this does; C has no encoding apart from the type.
+  The Advent of Code project keeps `Verdict` and its exit codes in
+  `common/answers.liner` this way.
 - **Units** come from recipes, or from a `.liner` as above; an imported
   function keeps its units, which are in its names (R66).
 - **Running (stage 0).** The program and every package it imports are

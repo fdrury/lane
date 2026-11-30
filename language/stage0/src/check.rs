@@ -2197,10 +2197,21 @@ impl Checker {
         }
         // Encodings, once every choice is known (R80, R122).
         let mut encoded: HashMap<(String, String), Span> = HashMap::new();
+        let declared_in: HashMap<&str, (&Name, &Option<String>)> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Choice(c) => Some((c.name.norm.as_str(), (&c.name, &c.file))),
+                Item::Record(r) => Some((r.name.norm.as_str(), (&r.name, &r.file))),
+                _ => None,
+            })
+            .collect();
         for item in &program.items {
             if let Item::Encoding(e) = item {
                 let start = self.diags.len();
-                self.check_encoding(e, &mut encoded);
+                if self.encoded_by_owner(e, &declared_in) {
+                    self.check_encoding(e, &mut encoded);
+                }
                 self.tag(start, &e.file);
             }
         }
@@ -2397,6 +2408,57 @@ impl Checker {
     /// may share one; at any other boundary (a bit encoding's, LN-276), a
     /// whole number of 0 or more, every code once, and `null := 3,` lines
     /// for codes that decode to `null`.
+    /// LN-1161: a `.liner` encodes only the choices it declares, and a
+    /// choice declared in a `.liner` is encoded only there, so its
+    /// encoding goes wherever the choice is imported and no importer
+    /// gives it another. A record's bit encoding stays in a recipe.
+    fn encoded_by_owner(
+        &mut self,
+        e: &EncodingDecl,
+        declared_in: &HashMap<&str, (&Name, &Option<String>)>,
+    ) -> bool {
+        let is_liner = |f: &Option<String>| f.as_ref().is_some_and(|f| f.ends_with(".liner"));
+        let Some(&(name, file)) = declared_in.get(e.of.norm.as_str()) else {
+            return true;
+        };
+        let record = self.records.contains_key(&e.of.norm);
+        let (msg, help) = if is_liner(&e.file) && record {
+            (
+                format!(
+                    "`{}` is a record: a `.liner` holds the encodings of its choices only",
+                    name.text
+                ),
+                "put a record's bit encoding in a recipe".to_string(),
+            )
+        } else if is_liner(&e.file) && file != &e.file {
+            (
+                format!(
+                    "`{}` isn't declared in this `.liner`: a `.liner` encodes only the choices it declares",
+                    name.text
+                ),
+                match file {
+                    Some(f) => format!("encode `{}` where it is declared, in `{f}`", name.text),
+                    None => format!("encode `{}` where it is declared", name.text),
+                },
+            )
+        } else if is_liner(file) && file != &e.file {
+            let f = file.as_deref().unwrap_or("its `.liner`");
+            (
+                format!(
+                    "`{}` is declared in `{f}`, and only its module encodes it",
+                    name.text
+                ),
+                format!(
+                    "move this encoding into `{f}`, beside the choice: it comes with the choice to every importer"
+                ),
+            )
+        } else {
+            return true;
+        };
+        self.err_help("L0280", e.of.span, msg, help);
+        false
+    }
+
     fn check_encoding(&mut self, e: &EncodingDecl, encoded: &mut HashMap<(String, String), Span>) {
         let is_record = self.records.contains_key(&e.of.norm);
         let Some(choice) = self.choices.get(&e.of.norm).cloned() else {

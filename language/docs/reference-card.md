@@ -15,7 +15,8 @@ shape only: they are placeholders, and a real name carries its unit (L0406).
 `lane.bakery` marks the project root, where `use local` paths start. A `.recipe` declares
 units, records, choices, outcomes, encodings, and text types for its folder and all below
 it. A `.liner` is a package's public part: constants, signatures, and the types and units
-they use, which importers list (LN-664). A `.lane` file holds
+they use, which importers list (LN-664), with the encodings of its choices, which come with
+the choice; no other file encodes it (LN-1161, L0280). A `.lane` file holds
 `use` lines, then constants, variables, functions, and procedures.
 
 ```bakery

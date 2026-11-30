@@ -968,15 +968,19 @@ Factor = Operand [ "/" Operand ] .
 (* A package's spec (R43): its public constants, with their values, the
    signatures of its public functions and procedures, and the records,
    choices, outcomes, text types, and units they use, which importers
-   list in their `use` lines (LN-664). Encodings go in recipes and
-   bodies in the `.lane` file (L0848). Checked: the body matches each
-   signature exactly (L0848); an importer lists every type or unit an
-   imported item names, unless a recipe it reads declares it (L0849). *)
+   list in their `use` lines (LN-664), with the encodings of the choices
+   it declares, which come with the choice (LN-1161). Bodies go in the
+   `.lane` file (L0848). Checked: the body matches each signature
+   exactly (L0848); an importer lists every type or unit an imported
+   item names, unless a recipe it reads declares it (L0849); a spec
+   encodes only a choice it declares, and a choice declared in a spec is
+   encoded nowhere else (L0280). *)
 Spec = { ConstantDeclaration | Signature | SpecType } .
 
-(* A type or unit a spec declares, written as in a recipe. *)
+(* A type or unit a spec declares, written as in a recipe, or the
+   encoding of a choice it declares. *)
 SpecType = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
-         | TextTypeDeclaration | UnitDeclaration .
+         | TextTypeDeclaration | UnitDeclaration | EncodingDeclaration .
 
 (* A signature ends with `;`, or with its last proof line's `;`. A body
    is L0848. *)

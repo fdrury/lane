@@ -185,8 +185,11 @@ COMMANDS
       with their values, and the signatures of functions and procedures
       with their proof lines (`-- requires`, `-- ensures`, `-- derives`),
       exactly as the body writes them, and the records, choices,
-      outcomes, text types, and units they use, written as in a recipe.
-      Everything else in the body is private. A constant in
+      outcomes, text types, and units they use, written as in a recipe,
+      with the encodings of its choices (`encoding Verdict exit_code {
+      ... }`), which come with the choice to whoever imports it; no other
+      file encodes that choice (L0280). Everything else in the body is
+      private. A constant in
       the spec is shared: importers list it like a function
       (`use local common.parsing { TEXT_LIMIT__COUNT_I };`) and use it in
       sizes and ranges too, and so is a type or unit: list it too

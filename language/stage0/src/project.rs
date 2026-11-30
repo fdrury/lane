@@ -511,7 +511,9 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         ld.match_spec(&spec, &parsed);
         let mut items: Vec<Item> = spec
             .into_iter()
-            .filter(|i| matches!(i, Item::Decl(_)) || declaration_of(i).is_some())
+            .filter(|i| {
+                matches!(i, Item::Decl(_) | Item::Encoding(_)) || declaration_of(i).is_some()
+            })
             .collect();
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
@@ -1251,6 +1253,18 @@ impl Loader {
                     }
                     crossing.push((m.clone(), t.clone(), item.clone(), module.clone()));
                     types.push(t.clone());
+                    // A choice's encodings in its `.liner` come with it
+                    // (LN-1161).
+                    if let Item::Choice(c) = t {
+                        types.extend(
+                            m.types
+                                .iter()
+                                .filter(
+                                    |e| matches!(e, Item::Encoding(e) if e.of.norm == c.name.norm),
+                                )
+                                .cloned(),
+                        );
+                    }
                     continue;
                 }
                 let Some(found) = m
@@ -1502,7 +1516,7 @@ impl Loader {
         // uses them, and importers see them.
         let liner_types: Vec<Item> = spec
             .iter()
-            .filter(|i| declaration_of(i).is_some())
+            .filter(|i| matches!(i, Item::Encoding(_)) || declaration_of(i).is_some())
             .cloned()
             .collect();
         let constants: Vec<Item> = spec
@@ -1591,6 +1605,7 @@ impl Loader {
                 Item::TextType(d) => &mut d.file,
                 Item::Unit(d) => &mut d.file,
                 Item::Outcome(d) => &mut d.file,
+                Item::Encoding(d) => &mut d.file,
                 _ => continue,
             };
             *file = Some(shown.to_string());

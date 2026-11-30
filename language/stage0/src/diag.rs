@@ -675,6 +675,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: rename the task or the channel.",
     ),
     (
+        "L0280",
+        "Only a choice's own module encodes it",
+        "A `.liner` may hold the encoding of a choice it declares (LN-1161): `choice Verdict { \
+      PASSED__VERDICT, FAILED__VERDICT, }` and `encoding Verdict exit_code { PASSED__VERDICT := 0, \
+      FAILED__VERDICT := 1, }` side by side in `common/answers.liner`. The encoding comes with the \
+      choice: a program that lists `Verdict` in its `use` line gets both, and one that doesn't gets \
+      neither, so no recipe has to name a choice some of its programs don't import. A choice declared \
+      in a `.liner` is encoded only there, never by an importer's recipe, so every program that uses \
+      it gets the same codes; and a `.liner` encodes only the choices it declares. A record's bit \
+      encoding stays in a recipe. Ada puts a representation clause in the package spec beside its \
+      type, and Rust's `#[repr]` sits on the enum: both travel with the type, as this does. Fix: move \
+      the encoding into the `.liner` that declares the choice, or declare the choice where it is \
+      encoded.",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
@@ -3074,7 +3089,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `ensures` lines: `function digit_value__count_i(symbol__character);` (a signature \
       without contracts ends with `;`; with contracts, its last contract ends it), and the \
       records, choices, outcomes, text types, and units they use, written as in a recipe \
-      (LN-664). Encodings go in recipes and bodies in the `.lane` file. The body defines \
+      (LN-664), with the encodings of the choices it declares, which come with the choice \
+      (LN-1161, L0280). Bodies go in the `.lane` file. The body defines \
       every function and procedure the `.liner` lists, with the same parameters and \
       contracts; its constants and types are declared in the `.liner` only, and the body uses \
       them.",

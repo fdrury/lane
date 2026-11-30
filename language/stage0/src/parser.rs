@@ -1266,7 +1266,8 @@ impl<'a> Parser<'a> {
     /// ends with `;`; with contracts, the last contract's `;` ends it. It
     /// may also declare the records, choices, outcomes, text types, and
     /// units its signatures use, as a recipe does (LN-664); importers list
-    /// them in their `use` lines.
+    /// them in their `use` lines. A choice it declares may have its
+    /// encoding there too, which goes with the choice (LN-1161).
     pub fn parse_spec(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         while *self.peek() != Tok::Eof {
@@ -1279,16 +1280,17 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 Tok::Keyword(Kw::Unit) => self.unit_decl(),
                 Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
+                Tok::Keyword(Kw::Encoding) => self.encoding_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0848",
                             span,
-                            "a `.liner` holds only public constants, the signatures of public functions and procedures, and the types and units they use",
+                            "a `.liner` holds only public constants, the signatures of public functions and procedures, the types and units they use, and the encodings of its choices",
                         )
                         .with_help(
-                            "e.g. `constant LIMIT__COUNT_I := 64;`, `function digit_value__count_i(symbol__character);`, or `unit nautical_miles;`; encodings go in recipes, and bodies in the `.lane` file",
+                            "e.g. `constant LIMIT__COUNT_I := 64;`, `function digit_value__count_i(symbol__character);`, or `unit nautical_miles;`; bodies go in the `.lane` file",
                         ),
                     );
                     Err(())

@@ -772,6 +772,180 @@ fn an_imported_item_may_be_renamed_with_as() {
     let err = p.check("app");
     assert!(
         err.contains("[L0260]") && err.contains("can't be renamed"),
+/// LN-1161: a `.liner` holds the encoding of a choice it declares, which
+/// comes with the choice to every importer: the program's status takes
+/// its exit codes from it, on the VM and natively. No other file encodes
+/// that choice, and a `.liner` encodes only its own choices (L0280).
+#[test]
+fn a_choices_encoding_in_its_liner_comes_with_it() {
+    let spec = "choice Verdict {
+    PASSED__VERDICT,
+    FAILED__VERDICT,
+}
+
+encoding Verdict exit_code {
+    PASSED__VERDICT := 0,
+    FAILED__VERDICT := 3,
+}
+
+procedure verdict__verdict(passed__flag);
+";
+    let body = "procedure verdict__verdict(passed__flag) {
+    return PASSED__VERDICT if passed__flag;
+    write_output(\"FAILED\\n\");
+    return FAILED__VERDICT;
+}
+";
+    let main = "use local common.answers { verdict__verdict, Verdict };
+
+procedure check__verdict(void) {
+    variable v__verdict := verdict__verdict(false);
+    return v__verdict;
+}
+"
+    .to_string();
+    let files = |main: &str, spec: &str| -> Vec<(String, String)> {
+        vec![
+            (BAKERY.0.to_string(), BAKERY.1.to_string()),
+            ("common/answers.liner".to_string(), spec.to_string()),
+            ("common/answers.lane".to_string(), body.to_string()),
+            ("app/main.lane".to_string(), main.to_string()),
+        ]
+    };
+    let owned = files(&main, spec);
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let p = Project::new("liner_encoding", &refs);
+    let (out, err, code) = p.lane("app", &["run", "main.lane", "--main", "check__verdict"]);
+    assert_eq!((out.as_str(), code), ("FAILED\n", 3), "{err}");
+    let exe = p.0.join("app").join("check.exe");
+    let exe_arg = exe.display().to_string();
+    let (_, err, code) = p.lane(
+        "app",
+        &[
+            "build",
+            "main.lane",
+            "--main",
+            "check__verdict",
+            "-o",
+            &exe_arg,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let ran = Command::new(&exe).output().expect("run the build");
+    assert_eq!(
+        (
+            String::from_utf8_lossy(&ran.stdout).to_string(),
+            ran.status.code()
+        ),
+        ("FAILED\n".to_string(), Some(3))
+    );
+    // An importer's recipe may not encode the module's choice.
+    let mut owned = files(&main, spec);
+    owned.push((
+        "app/status.recipe".to_string(),
+        "encoding Verdict exit_code {\n    PASSED__VERDICT := 0,\n    FAILED__VERDICT := 1,\n}\n"
+            .to_string(),
+    ));
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let p = Project::new("liner_encoding_elsewhere", &refs);
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0280]") && err.contains("only its module encodes it"),
+        "{err}"
+    );
+    // A `.liner` encodes only a choice it declares.
+    let mut owned = files(&main, spec);
+    owned.push((
+        "common/kinds.recipe".to_string(),
+        "choice Kind {\n    A__KIND,\n    B__KIND,\n}\n".to_string(),
+    ));
+    owned[1]
+        .1
+        .push_str("\nencoding Kind exit_code {\n    A__KIND := 0,\n    B__KIND := 1,\n}\n");
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let p = Project::new("liner_encoding_foreign", &refs);
+    let err = p.lane("common", &["check", "answers.lane"]).1;
+    assert!(
+        err.contains("[L0280]") && err.contains("encodes only the choices it declares"),
+        "{err}"
+    );
+}
+
+/// LN-1105: an outcome with a collection payload, declared in a `.liner`,
+/// crosses a module boundary: the module builds it, the importer reads
+/// the collection in its member's branch.
+#[test]
+fn a_collection_payload_crosses_a_module_boundary() {
+    let spec = "outcome Parsed_Numbers {
+    NUMBERS__PARSED_NUMBERS gives numbers__count_i_set[8] range 0 .. 9,
+    MALFORMED__PARSED_NUMBERS,
+}
+
+function numbers_of__parsed_numbers(line__text[]);
+";
+    let body = "constant ZERO_CODE__COUNT_I := 48;
+constant NINE_CODE__COUNT_I := 57;
+
+function numbers_of__parsed_numbers(line__text[]) {
+    variable found__count_i_set[16] range 0 .. 9 := {};
+    start context_each for c__character in line__text {
+        start context_digit if character_code(c__character) < ZERO_CODE__COUNT_I {
+            return MALFORMED__PARSED_NUMBERS;
+        } end context_digit
+        start context_high if character_code(c__character) > NINE_CODE__COUNT_I {
+            return MALFORMED__PARSED_NUMBERS;
+        } end context_high
+        found__count_i_set := found__count_i_set.add(character_code(c__character) - ZERO_CODE__COUNT_I);
+        restart context_each;
+    } end context_each
+    return NUMBERS__PARSED_NUMBERS(found__count_i_set);
+}
+";
+    let main = "use local common.numbers { numbers_of__parsed_numbers, Parsed_Numbers };
+
+procedure show(line__text[]) {
+    variable parsed__parsed_numbers := numbers_of__parsed_numbers(line__text);
+    start context_show on parsed__parsed_numbers {
+        NUMBERS__PARSED_NUMBERS {
+            write_output(\"{parsed__parsed_numbers.numbers__count_i_set.size()} different\\n\");
+            leave context_show;
+        }
+        MALFORMED__PARSED_NUMBERS {
+            write_output(\"malformed\\n\");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure main(void) {
+    show(\"31415\");
+    show(\"3x\");
+    return;
+}
+";
+    let p = Project::new(
+        "payload_module",
+        &[
+            BAKERY,
+            ("common/numbers.liner", spec),
+            ("common/numbers.lane", body),
+            ("app/main.lane", main),
+        ],
+    );
+    let (out, err, code) = p.lane("app", &["run", "main.lane", "--main", "main"]);
+    assert_eq!(
+        (out.as_str(), code),
+        ("4 different\nmalformed\n", 0),
         "{err}"
     );
 }
