@@ -13,6 +13,8 @@ use crate::span::Span;
 /// time in the clock's unit, and priorities computed (LN-506).
 #[derive(Debug, Clone)]
 pub struct System {
+    /// The program's path in the bakery (LN-1261).
+    pub program: String,
     /// The clock unit (LN-509).
     pub clock: String,
     /// The unit times are counted in: the clock's difference unit.
@@ -39,6 +41,8 @@ pub const HEALTH_CHANNEL: &str = "#health__task_fault_channel";
 #[derive(Debug, Clone)]
 pub struct TaskPlan {
     pub name: String,
+    /// Its block's position in the bakery's `tasks`.
+    pub block: usize,
     pub interrupt: bool,
     /// The step's name in the merged program.
     pub step: String,
@@ -236,17 +240,26 @@ impl<'a> Wiring<'a> {
     }
 }
 
-/// Check the program's tasks against its code (section 6 of the
-/// concurrency proposal), and give the system to run. `file` is the
-/// bakery's, for the diagnostics in it.
+/// Check the tasks of the bakery's program `shown` (LN-1261) against its
+/// code (section 6 of the concurrency proposal), and give the system to
+/// run. `file` is the bakery's, for the diagnostics in it.
 pub fn check_wiring(
     b: &Bakery,
     file: &str,
     program: &Program,
+    shown: &str,
 ) -> (Option<System>, Vec<Diagnostic>) {
-    let Some(clock) = b.clock() else {
+    let Some(clock) = b.program(shown).and_then(|p| p.clock.as_ref()) else {
         return (None, Vec::new());
     };
+    // The program's own blocks, each with its place in the bakery.
+    let blocks: Vec<(usize, &bakery::Task)> = b
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.program.value == shown)
+        .collect();
+    let connections: Vec<&bakery::Connection> = b.connections_of(shown).collect();
     let mut w = Wiring {
         program,
         file,
@@ -300,8 +313,7 @@ pub fn check_wiring(
             }
         }
     };
-    let mut conns: Vec<ConnPlan> = b
-        .connections
+    let mut conns: Vec<ConnPlan> = connections
         .iter()
         .map(|c| ConnPlan {
             name: c.name.value.clone(),
@@ -314,7 +326,7 @@ pub fn check_wiring(
         .collect();
     // The health step's fault channel, after the bakery's (LN-508).
     let mut health = None;
-    for t in &b.tasks {
+    for (_, t) in &blocks {
         if let Release::Faults { capacity, .. } = &t.release {
             health = Some(conns.len());
             conns.push(ConnPlan {
@@ -327,14 +339,14 @@ pub fn check_wiring(
             });
         }
     }
-    let conn_index = |name: &str| b.connections.iter().position(|c| c.name.value == name);
+    let conn_index = |name: &str| connections.iter().position(|c| c.name.value == name);
     // The parameter that first names each connection, for its range.
     let mut first_param: Vec<Option<&Param>> = vec![None; conns.len()];
     let mut tasks: Vec<TaskPlan> = Vec::new();
     // Each connection's writers and readers: (task, where).
     let mut writers: Vec<Vec<(usize, Span)>> = vec![Vec::new(); conns.len()];
     let mut readers: Vec<Vec<(usize, Span)>> = vec![Vec::new(); conns.len()];
-    for (k, t) in b.tasks.iter().enumerate() {
+    for (k, &(block, t)) in blocks.iter().enumerate() {
         let deadline = convert(&mut w, &t.deadline);
         let budget = convert(&mut w, &t.budget);
         let spacing = convert(&mut w, t.spacing());
@@ -388,6 +400,7 @@ pub fn check_wiring(
         };
         let mut plan = TaskPlan {
             name: t.name.value.clone(),
+            block,
             interrupt: t.interrupt,
             step: t.step.value.clone(),
             initial: t.initial.as_ref().map(|i| i.value.clone()),
@@ -548,7 +561,7 @@ pub fn check_wiring(
         tasks.push(plan);
     }
     // Ranges and starting values (L0858).
-    for (i, c) in b.connections.iter().enumerate() {
+    for (i, c) in connections.iter().enumerate() {
         conns[i].range = first_param[i].and_then(|p| w.range(&p.range));
         if let Some(init) = &c.initial {
             let unit = names::connection_of(&c.name.value)
@@ -559,9 +572,9 @@ pub fn check_wiring(
         }
     }
     // One writer, and someone reads (L0856, L0857).
-    for (i, c) in b.connections.iter().enumerate() {
+    for (i, c) in connections.iter().enumerate() {
         let name = &c.name.value;
-        let task = |k: usize| b.tasks[k].name.value.clone();
+        let task = |k: usize| blocks[k].1.name.value.clone();
         let distinct = |v: &[(usize, Span)]| {
             let mut out: Vec<(usize, Span)> = Vec::new();
             for &(k, s) in v {
@@ -630,6 +643,7 @@ pub fn check_wiring(
     let writers = writers.iter().map(|v| distinct(v)).collect();
     let readers = readers.iter().map(|v| distinct(v)).collect();
     let system = ok.then(|| System {
+        program: shown.to_string(),
         clock: clock.value.clone(),
         base: times.base.clone(),
         tasks,

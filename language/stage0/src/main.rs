@@ -812,7 +812,7 @@ fn run_tasks(
         _ => return ExitCode::from(diag::exit::COMPILE),
     };
     let Some(script) = script else {
-        eprintln!("lane run: a program with tasks runs in logical time for as long as a script says: `lane run <file.lane> --script <file.script>`, with `run {{ until__milliseconds: 50, }}` in the script (section 7.2 of the concurrency proposal)");
+        eprintln!("lane run: program `{}` has tasks, which run in logical time for as long as a script says: `lane run <file.lane> --script <file.script>`, with `run {{ until__milliseconds: 50, }}` in the script (section 7.2 of the concurrency proposal)", loaded.name.as_deref().unwrap_or("?"));
         return ExitCode::from(diag::exit::USAGE);
     };
     let text = match std::fs::read_to_string(script) {

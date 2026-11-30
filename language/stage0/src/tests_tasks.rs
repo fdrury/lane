@@ -79,15 +79,18 @@ fn run(l: &Loaded, script: &str) -> Result<String, String> {
 }
 
 const PIPE_BAKERY: &str = "shared raw__rpm_i_shared {
+    program: sys,
     initial: 0,
     outside: true,
 }
 
 shared speed__rpm_i_shared {
+    program: sys,
     initial: 0,
 }
 
 task sensor {
+    program: sys,
     step: sensed,
     every__milliseconds: 1,
     deadline__milliseconds: 1,
@@ -95,6 +98,7 @@ task sensor {
 }
 
 task control {
+    program: sys,
     step: controlled__count_i,
     initial: 0,
     every__milliseconds: 2,
@@ -172,10 +176,12 @@ watch speed__rpm_i_shared {
 #[test]
 fn a_full_channel_drops_its_oldest_item_and_counts_it() {
     let bakery = "channel faults__fault_kind_channel {
+    program: sys,
     capacity: 2,
 }
 
 task noisy {
+    program: sys,
     step: noise,
     every__milliseconds: 10,
     deadline__milliseconds: 10,
@@ -183,6 +189,7 @@ task noisy {
 }
 
 task logger {
+    program: sys,
     step: logged,
     on: faults__fault_kind_channel,
     separation__milliseconds: 1,
@@ -228,14 +235,17 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
 }
 
 const HEALTH_BAKERY: &str = "channel faults__fault_kind_channel {
+    program: sys,
     capacity: 1,
 }
 
 shared seen__count_i_shared {
+    program: sys,
     initial: 0,
 }
 
 task counter {
+    program: sys,
     step: counted__count_i,
     initial: 0,
     every__milliseconds: 10,
@@ -244,6 +254,7 @@ task counter {
 }
 
 task reader {
+    program: sys,
     step: read,
     every__milliseconds: 10,
     offset__milliseconds: 5,
@@ -252,6 +263,7 @@ task reader {
 }
 
 task logger {
+    program: sys,
     step: logged,
     on: faults__fault_kind_channel,
     separation__milliseconds: 20,
@@ -260,6 +272,7 @@ task logger {
 }
 
 health monitor {
+    program: sys,
     step: handled__count_i,
     initial: 0,
     capacity: 4,
@@ -368,10 +381,12 @@ procedure handled__count_i(old__count_i range 0 .. 1000, fault__fault_kind) rang
 #[test]
 fn interrupts_come_first_and_keep_their_separation() {
     let bakery = "channel edges__count_i_channel {
+    program: sys,
     capacity: 8,
 }
 
 interrupt edge {
+    program: sys,
     step: counted,
     vector: exti3,
     separation__microseconds: 500,
@@ -380,6 +395,7 @@ interrupt edge {
 }
 
 task logger {
+    program: sys,
     step: logged__count_i,
     initial: 0,
     on: edges__count_i_channel,
@@ -407,13 +423,13 @@ procedure logged__count_i(old__count_i range 0 .. 1000, edge__count_i range 0 ..
     assert!(s.tasks[0].interrupt && s.tasks[0].priority == 0);
     // An edge inside the separation waits for it, as the pending flag
     // holds it (3.7).
-    let script = "run {\n    until__milliseconds: 2,\n}\n\ninterrupt edge {\n    at__microseconds: 10,\n}\n\ninterrupt edge {\n    at__microseconds: 200,\n}\n";
+    let script = "run {\n    until__milliseconds: 2,\n}\n\ninterrupt edge {\n    program: sys,\n    at__microseconds: 10,\n}\n\ninterrupt edge {\n    program: sys,\n    at__microseconds: 200,\n}\n";
     assert_eq!(run(&l, script).unwrap(), "10: edge 0\n510: edge 1\n");
 }
 
 #[test]
 fn connections_are_not_values() {
-    let bakery = "shared s__rpm_i_shared {\n    initial: 0,\n}\n";
+    let bakery = "shared s__rpm_i_shared {\n    program: sys,\n    initial: 0,\n}\n";
     let one = |name: &str, body: &str| {
         let l = load(name, bakery, body);
         let e = errors(&l);
@@ -556,6 +572,7 @@ fn lane_timing_checks_budgets_and_deadlines() {
     // its budget allows on the abstract core, one cycle a microsecond
     // (L0874); `spin`'s loop has no bound (L0875).
     let bakery = "task slow {
+    program: sys,
     step: idle,
     every__milliseconds: 1,
     deadline__milliseconds: 1,
@@ -563,6 +580,7 @@ fn lane_timing_checks_budgets_and_deadlines() {
 }
 
 task late {
+    program: sys,
     step: busy,
     every__milliseconds: 4,
     deadline__milliseconds: 1,
@@ -570,6 +588,7 @@ task late {
 }
 
 task spinner {
+    program: sys,
     step: spin__count_i,
     initial: 0,
     every__milliseconds: 8,
@@ -607,7 +626,7 @@ procedure spin__count_i(old__count_i range 0 .. 1000) range 0 .. 1000 {
     assert_eq!(found, vec!["L0873", "L0874", "L0875"], "{text}\n{diags:#?}");
     assert!(diags.iter().all(|d| d.severity == Severity::Warning));
     assert!(
-        text.contains("the abstract core: 1 cycle per microseconds"),
+        text.contains("program sys: the abstract core: 1 cycle per microseconds"),
         "{text}"
     );
     assert!(
@@ -651,9 +670,87 @@ fn the_idle_speed_example_runs_as_expected() {
     let (text, diags) = timing(&l, true);
     assert!(diags.is_empty(), "{text}\n{diags:#?}");
     assert!(
-        text.starts_with("target ecu (cycles_per__microseconds: 100"),
+        text.starts_with("program idle_speed: target ecu (cycles_per__microseconds: 100"),
         "{text}"
     );
     assert_eq!(text.matches("covered").count(), 6, "{text}");
     assert_eq!(text.matches(" met").count(), 6, "{text}");
+}
+
+#[test]
+fn a_project_holds_several_programs_with_tasks() {
+    // LN-1261: two ECUs' programs in one project. Each block names the
+    // program it belongs to, and each program has names of its own: both
+    // have a task `sensor` and a shared value `speed__rpm_i_shared`.
+    let dir = std::env::temp_dir().join(format!("lane-tasks-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ecus")).unwrap();
+    let blocks = |program: &str, every: u32| {
+        format!(
+            "program {program} {{
+    clock: release_microseconds,
+}}
+
+shared speed__rpm_i_shared {{
+    program: {program},
+    initial: 0,
+    outside: true,
+}}
+
+task sensor {{
+    program: {program},
+    step: sensed,
+    every__milliseconds: {every},
+    deadline__milliseconds: {every},
+    budget__microseconds: 200,
+}}
+"
+        )
+    };
+    let bakery = format!("{}\n{}", blocks("ecus::front", 1), blocks("ecus::rear", 2));
+    std::fs::write(dir.join("lane.bakery"), bakery).unwrap();
+    std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
+    let source = |which: &str| {
+        format!(
+            "procedure sensed(speed__rpm_i_shared range 0 .. 9000) {{
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    write_output(\"{which} {{NOW__RELEASE_MICROSECONDS_I}}: {{SPEED__RPM_I}}\\n\");
+    return;
+}}
+"
+        )
+    };
+    let script = "run {\n    until__milliseconds: 4,\n}\n\npublish speed__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 700,\n}\n";
+    for which in ["front", "rear"] {
+        std::fs::write(
+            dir.join("ecus").join(format!("{which}.lane")),
+            source(which),
+        )
+        .unwrap();
+    }
+    for (which, expected) in [
+        (
+            "front",
+            "front 0: 0\nfront 1000: 700\nfront 2000: 700\nfront 3000: 700\n",
+        ),
+        ("rear", "rear 0: 0\nrear 2000: 700\n"),
+    ] {
+        let path = dir.join("ecus").join(format!("{which}.lane"));
+        let text = source(which);
+        std::fs::write(&path, &text).unwrap();
+        let l = crate::project::load(&path, &text).unwrap();
+        assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+        assert_eq!(l.name.as_deref(), Some(format!("ecus::{which}").as_str()));
+        let system = l.system.as_ref().unwrap();
+        assert_eq!(system.program, format!("ecus::{which}"));
+        assert_eq!(system.tasks.len(), 1);
+        assert_eq!(run(&l, script).unwrap(), expected);
+        let (text, diags) = timing(&l, true);
+        assert!(diags.is_empty(), "{text}\n{diags:#?}");
+        assert!(
+            text.starts_with(&format!("program ecus::{which}: ")),
+            "{text}"
+        );
+    }
 }

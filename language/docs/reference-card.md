@@ -41,15 +41,18 @@ program sensor {
 }
 
 shared raw__rpm_i_shared {
+    program: sensor,
     initial: 0,
     outside: true,
 }
 
 shared speed__rpm_i_shared {
+    program: sensor,
     initial: 0,
 }
 
 task filter {
+    program: sensor,
     step: filtered__rpm_i,
     initial: 0,
     every__milliseconds: 5,
@@ -58,6 +61,7 @@ task filter {
 }
 
 task display {
+    program: sensor,
     step: shown,
     every__milliseconds: 10,
     deadline__milliseconds: 10,
@@ -653,7 +657,9 @@ A task is a step: one procedure that takes the task's old state and gives the ne
 called once per release (LN-500). The bakery declares the tasks, their times (a time
 names its unit in its key, converted exactly to the `clock`), and their connections:
 `shared` values (one writer, the latest value) and `channel`s (a queue, one receiver).
-A step's connections are its parameters, named as the bakery names them.
+Each block names its program (`program: sensor,`), so a project may hold several programs
+with tasks (LN-1261). A step's connections are its parameters, named as the bakery names
+them.
 
 ```recipe
 // sensor.recipe

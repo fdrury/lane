@@ -2390,8 +2390,8 @@ calls (L0626), the same on the VM and natively.
 
 A program starts at its main procedure, which the bakery names
 (`program head {` with `main: head__head_status,`, 13.2, LN-527, K10);
-no procedure is the main one by its name, and packages have none. Embedded programs' entry points are declared tasks
-and interrupt handlers (not built, LN-663). `lane run head.lane` starts
+no procedure is the main one by its name, and packages have none. A program with tasks has no main: its entry points are
+the steps its tasks and interrupt handlers name (11.1). `lane run head.lane` starts
 where the bakery says; `--main solve` chooses another, and runs a file
 the bakery doesn't name (`--start`, its name before K10, is refused
 with the new spelling). A main procedure may give the program's status
@@ -3534,7 +3534,10 @@ listed at the end.
 - **Static tasking**, like Ada's Ravenscar profile: tasks, interrupt
   handlers, shared values, and channels are declared in the bakery, in
   key:value blocks (LN-501, LN-507, 13.2), and exist from start-up. The
-  `.lane` code has no task syntax.
+  `.lane` code has no task syntax. Each block names the program it
+  belongs to (`program: idle_speed,`), so a project holds several
+  programs with tasks, two ECUs' for one vehicle, each with names of its
+  own (LN-1261).
 - **A task is a step** (LN-500): one procedure that takes the old state
   and gives the new, called once per release. Its other parameters are
   its connections, named as the bakery names them. A task with no state
@@ -3569,7 +3572,7 @@ listed at the end.
   once. A full channel drops its oldest item, and `c_channel.dropped()`
   counts the drops for its senders and receiver (LN-504); `send` gives
   nothing.
-- **Time** (LN-509): the bakery's program with tasks names its `clock`,
+- **Time** (LN-509): each program with tasks names its `clock`,
   a unit the recipes declare (a reading, R101), and `release_time()` and
   `clock_time()` give whole numbers in it, counted from start-up. Every
   time in the bakery names its unit in its key and converts exactly to
@@ -3882,7 +3885,7 @@ function on the shared IR (13.11), for one simple core:
 
 ```
 $ lane timing idle_speed.lane
-target ecu (cycles_per__microseconds: 100, the cost table with 1 opcode changed); times in microseconds
+program idle_speed: target ecu (cycles_per__microseconds: 100, the cost table with 1 opcode changed); times in microseconds
 
 steps (WCET in cycles, and in the clock's unit rounded up)
   step                      task               WCET cycles  WCET  budget  verdict
@@ -4245,8 +4248,13 @@ for the owner (LN-833).
   folder.)
 - **Tasks (LN-500 to LN-512, 11.1).** A program with tasks names its
   `clock` in its block instead of a `main` (its entry points are its
-  steps), and a bakery has one such program (LN-1261). `task`,
-  `interrupt`, `shared`, and `channel` blocks are that program's. A time
+  steps). A project may hold several, two ECUs' programs for one
+  vehicle (LN-1261): each `task`, `interrupt`, `health`, `shared`, and
+  `channel` block names the program it belongs to, `program:
+  idle_speed,` (a path, `program: ecus::brake,`, for a program in a
+  folder), and names are each program's own, so two programs may each
+  have a task `sensor`. `lane run`, `lane timing`, and `lane check` take
+  the program whose file they are given. A time
   names its unit in its key, as `memory__mebibytes` does, a unit the
   recipes declare that converts exactly to the clock's (LN-1260, L0863).
   The scheduling words (`task`, `interrupt`, `step`, `initial`,
@@ -4260,17 +4268,20 @@ for the owner (LN-833).
       clock: release_microseconds,
   }
 
-  // Written by the sensor's hardware: on the VM, by the script.
+  // Written by the sensor's hardware: on the VM, by the test program.
   shared raw_speed__rpm_i_shared {
+      program: idle_speed,
       initial: 0,
       outside: true,
   }
 
   channel faults__fault_event_channel {
+      program: idle_speed,
       capacity: 4,
   }
 
   task throttle_actuator {
+      program: idle_speed,
       step: moved__throttle_servo,
       initial: SERVO_START__THROTTLE_SERVO,
       every__milliseconds: 10,
@@ -4280,6 +4291,7 @@ for the owner (LN-833).
   }
 
   task fault_logger {
+      program: idle_speed,
       step: logged__fault_log,
       initial: EMPTY__FAULT_LOG,
       on: faults__fault_event_channel,
@@ -4289,6 +4301,7 @@ for the owner (LN-833).
   }
 
   interrupt overspeed_switch {
+      program: idle_speed,
       step: tripped,
       vector: exti3,
       separation__microseconds: 500,
@@ -4304,12 +4317,13 @@ for the owner (LN-833).
   step has one (a constant of the program, or a whole number or flag),
   a `deadline__<unit>`, and a `budget__<unit>`. A `shared` value has its
   `initial`, a `channel` its `capacity` (1 to 65,536); either may be
-  `outside: true` (LN-1262). A `health` block, at most one, declares the
-  health step: an event task's keys but `on`, and the `capacity` of its
-  fault channel (LN-1300):
+  `outside: true` (LN-1262). A `health` block, at most one per program,
+  declares the health step: an event task's keys but `on`, and the
+  `capacity` of its fault channel (LN-1300):
 
   ```
   health monitor {
+      program: idle_speed,
       step: handled__health_log,
       initial: HEALTHY__HEALTH_LOG,
       capacity: 4,
@@ -4319,8 +4333,23 @@ for the owner (LN-833).
   }
   ```
 
-  The form is L0883, the values L0884, and the wiring against the
-  program L0856 to L0859 and L0863.
+  The form is L0883, the values L0884 (a block naming no program with a
+  `clock`), and the wiring against the program L0856 to L0859 and L0863.
+
+  Others put several ECUs or partitions in one project this way:
+  AUTOSAR configures each ECU apart (its own OS tasks and RTE, from an
+  ECU extract of the system description, whose mapping assigns each
+  software component to an ECU); ARINC 653's configuration nests each
+  partition's processes and ports inside its `Partition` and joins ports
+  of two partitions in a separate connection table; Simulink keeps one
+  model per ECU, referenced from a top model. Lane names the program in
+  each block (nesting the blocks was the other option): the bakery keeps
+  its one shape, `kind name { key: value, }`, and a block's owner is
+  written where the block is, as AUTOSAR's mapping names each
+  component's ECU. A connection one program writes and another reads (a
+  value sent over a bus) is not built: how it is declared is LN-1360.
+  Each program's connections are its own, and one the world outside
+  writes is `outside: true`.
 - **Timing (LN-510, 12.3).** A `target` block may give the timing model
   `lane timing` uses: `cycles_per__<unit>`, its core's cycles in one unit
   of time the recipes declare (L0876 if it isn't one), and
@@ -4346,8 +4375,7 @@ for the owner (LN-833).
   Stage 0 reads them; the lint itself is not built yet (LN-662).
 - **Not in the bakery:** recipes (they apply by folder), encodings and
   commands (recipes), and default formats (a plain `{x}` always means
-  the same). Tasks and interrupts (the concurrency proposal) are not
-  built (LN-663); a `task` block says so.
+  the same).
 - **Migration.** `language/stage0/tools/migrate_bakery.sh` turned the
   comment-only bakeries into this form: it keeps their comments and adds
   a `project` block and, for coreutils, a `program` block per tool. The

@@ -125,11 +125,14 @@ pub struct Loaded {
     /// (R45, K10), if it has one.
     pub main: Option<String>,
     /// The program's tasks, checked against its bakery (LN-500 to LN-512),
-    /// if it is the bakery's program with tasks and they check.
+    /// if it is a program with tasks and they check.
     pub system: Option<crate::tasks::System>,
-    /// Whether the program is the bakery's program with tasks (checked or
-    /// not).
+    /// Whether the program is one of the bakery's programs with tasks
+    /// (checked or not).
     pub has_tasks: bool,
+    /// The bakery `program` block the file is, by its path
+    /// (`tools::compare_routes`), if it has one.
+    pub name: Option<String>,
     /// The project's bakery, read and checked, and its file.
     pub bakery: Option<(Rc<Bakery>, String)>,
 }
@@ -367,6 +370,9 @@ struct Loader {
     stack: Vec<String>,
     /// The module whose `.liner` each `.liner` file is, by the name shown.
     liners: HashMap<String, String>,
+    /// The clock of the program being built, if it has tasks (LN-509):
+    /// every module of the build reads `release_time()` in it.
+    clock: Option<String>,
     diags: Vec<Diagnostic>,
 }
 
@@ -399,6 +405,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         order: Vec::new(),
         stack: Vec::new(),
         liners: HashMap::new(),
+        clock: None,
         diags: Vec::new(),
     };
     ld.find_root(&shown_dir, &dir)?;
@@ -406,15 +413,24 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     ld.limits.memory_mebibytes = target.memory_mebibytes;
     let mut main = None;
     let mut has_tasks = false;
+    let mut name = None;
     if let Some((b, file)) = ld.bakery.clone() {
-        has_tasks = ld.is_clock_program(&b, path);
+        // LN-1261: the program the file is, and its clock if it has tasks.
+        if let Some(p) = ld.program_of(&b, path) {
+            name = Some(p.shown());
+            ld.clock = p.clock.as_ref().map(|c| c.value.clone());
+            has_tasks = ld.clock.is_some();
+        }
         ld.limits.nesting = b.limits.nesting;
         ld.limits.operators = b.limits.operators;
         ld.limits.dimensions = b.limits.dimensions;
         ld.check_lane_version(&b, &file, options.proven);
         ld.check_programs(&b, &file);
         ld.check_dependencies(&b, &file)?;
-        main = ld.main_of(&b, path);
+        main = ld
+            .program_of(&b, path)
+            .and_then(|p| p.main.as_ref())
+            .map(|m| m.value.clone());
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
@@ -468,8 +484,10 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         .iter()
         .chain(&ld.diags)
         .any(|d| d.severity == crate::diag::Severity::Error);
-    if let (true, true, Some((b, file))) = (has_tasks, clean, ld.bakery.clone()) {
-        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program);
+    if let (true, true, Some((b, file)), Some(shown)) =
+        (has_tasks, clean, ld.bakery.clone(), name.as_deref())
+    {
+        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown);
         system = s;
         diags.extend(wiring);
     }
@@ -487,6 +505,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         main,
         system,
         has_tasks,
+        name,
         bakery: ld.bakery.clone(),
     })
 }
@@ -612,11 +631,10 @@ impl Loader {
         }
     }
 
-    /// The root bakery's clock unit (LN-509), which every module of the
-    /// build reads `release_time()` in.
+    /// The clock of the program being built (LN-509), which every module
+    /// of the build reads `release_time()` in.
     fn clock(&self) -> Option<String> {
-        let (b, _) = self.bakery.as_ref()?;
-        b.clock().map(|c| c.value.clone())
+        self.clock.clone()
     }
 
     /// Read and check a bakery (`bakery.rs`), reporting in its file.
@@ -742,25 +760,13 @@ impl Loader {
         }
     }
 
-    /// Whether `path` is the bakery's program with tasks (the one with a
-    /// `clock`).
-    fn is_clock_program(&self, b: &Bakery, path: &Path) -> bool {
-        let (Some((_, root)), Some(p)) = (self.root.as_ref(), b.clock_program()) else {
-            return false;
-        };
-        let me = std::fs::canonicalize(path).ok();
-        me.is_some() && std::fs::canonicalize(root.join(p.file())).ok() == me
-    }
-
-    /// The main procedure of the program in `path`, from its bakery block.
-    fn main_of(&self, b: &Bakery, path: &Path) -> Option<String> {
+    /// The bakery `program` block whose file is `path`, if one is.
+    fn program_of<'b>(&self, b: &'b Bakery, path: &Path) -> Option<&'b bakery::Program> {
         let (_, root) = self.root.as_ref()?;
         let me = std::fs::canonicalize(path).ok()?;
         b.programs
             .iter()
             .find(|p| std::fs::canonicalize(root.join(p.file())).is_ok_and(|c| c == me))
-            .and_then(|p| p.main.as_ref())
-            .map(|s| s.value.clone())
     }
 
     /// The dependencies (LN-521, LN-522, LN-470): each one's folder holds a

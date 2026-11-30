@@ -224,7 +224,10 @@ COMMANDS
       (`clock: release_microseconds,`, a reading from the recipes)
       instead of a `main`. Each task is a step: one procedure that takes
       the task's old state and gives the new one, called once per
-      release. The bakery declares each `task` (`step`, `initial`,
+      release. Each block names the program it belongs to (`program:
+      idle_speed,`), so a project may hold several programs with tasks;
+      `lane run`, `lane timing`, and `lane check` take the program whose
+      file they are given. The bakery declares each `task` (`step`, `initial`,
       `every__milliseconds` or `on` a channel with a
       `separation__milliseconds`, `deadline__...`, `budget__...`; a time
       names its unit in its key), each `interrupt` (with a `vector`),

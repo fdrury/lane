@@ -198,8 +198,8 @@ pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Dia
                     speed = Some((u128::from(*count) * den as u128, num as u128));
                     let _ = writeln!(
                         out,
-                        "{} (cycles_per__{unit}: {count}, {costs}); times in {}",
-                        model.name, s.base
+                        "program {}: {} (cycles_per__{unit}: {count}, {costs}); times in {}",
+                        s.program, model.name, s.base
                     );
                 }
                 None => {
@@ -219,8 +219,8 @@ pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Dia
             speed = Some((1, 1));
             let _ = writeln!(
                 out,
-                "{}: 1 cycle per {} (no `cycles_per__<unit>` given), {costs}; times in {}",
-                model.name, s.base, s.base
+                "program {}: {}: 1 cycle per {} (no `cycles_per__<unit>` given), {costs}; times in {}",
+                s.program, model.name, s.base, s.base
             );
         }
         (None, _) => {
@@ -377,7 +377,7 @@ fn tasks(
     let mut tb = Table::new(&["step", "task", "WCET cycles", "WCET", "budget", "verdict"]);
     for (k, t) in s.tasks.iter().enumerate() {
         let shown = t.step.rsplit(':').next().unwrap_or(&t.step).to_string();
-        let block = &b.tasks[k];
+        let block = &b.tasks[t.block];
         let (cycles, time, verdict) = match &rows[k].wcet {
             Ok((c, tk)) if *tk <= t.budget => {
                 (c.to_string(), tk.to_string(), "covered".to_string())
@@ -426,7 +426,7 @@ fn tasks(
     let mut load: f64 = 0.0;
     for (rank, &k) in order.iter().enumerate() {
         let t = &s.tasks[k];
-        let block = &b.tasks[k];
+        let block = &b.tasks[t.block];
         load += t.budget as f64 / rows[k].period.max(1) as f64;
         let release = match &block.release {
             Release::Every { .. } => {
@@ -536,7 +536,7 @@ fn coupling(
     t.write(out);
     // The steps, and the procedures they call, that read the clock.
     let mut readers: Vec<String> = Vec::new();
-    for (k, task) in s.tasks.iter().enumerate() {
+    for task in &s.tasks {
         let Some(&f) = ir.func_index.get(&task.step) else {
             continue;
         };
@@ -544,7 +544,7 @@ fn coupling(
             readers.push(format!(
                 "  {} (`{}`) reads {what} at {}",
                 task.name,
-                b.tasks[k].step.value,
+                b.tasks[task.block].step.value,
                 place(ir.spans[at as usize])
             ));
         }

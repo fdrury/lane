@@ -991,7 +991,11 @@ Bakery = { BakeryBlock } .
    `interrupt`, `health`, `shared`, and `channel`, LN-501, LN-1300), its
    name, and its pairs. Checked:
    `limits` and `lints` have no name and every other kind has one (L0883);
-   one pair per line, and the closing `}` on its own line (L0603). *)
+   one pair per line, and the closing `}` on its own line (L0603). A
+   `task`, `interrupt`, `health`, `shared`, or `channel` block names the
+   program with tasks it belongs to, `program: brake_unit,`, a `program`
+   block with a `clock` (L0884), so a project may hold several (LN-1261);
+   its name is used once in that program (L0883). *)
 BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
 
 (* A block's name. A program's is its file's path from the project root,
@@ -1025,10 +1029,12 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    ir` names (L0883 for another). *)
 BakeryKey = name | "unit" | "on" .
 
-(* A value: text, a whole number, a flag, or a name. Nothing is computed:
-   no expressions and no constants, so the bakery can't become a build
-   script (R34). *)
-BakeryValue = text_literal | whole_number | "true" | "false" | name .
+(* A value: text, a whole number, a flag, or a name; a program's path
+   where a value names a program (`program: ecus::brake,`, LN-1261).
+   Nothing is computed: no expressions and no constants, so the bakery
+   can't become a build script (R34). *)
+BakeryValue = text_literal | whole_number | "true" | "false"
+            | name { ":" ":" name } .
 ```
 
 A complete bakery, every kind once (the design notes, 13.2, give each
@@ -1082,14 +1088,17 @@ program brake_unit {
 }
 
 shared pedal__pedal_reading_shared {
+    program: brake_unit,
     initial: PEDAL_UNKNOWN__PEDAL_READING,
 }
 
 channel faults__fault_event_channel {
+    program: brake_unit,
     capacity: 8,
 }
 
 task brake_control {
+    program: brake_unit,
     step: controlled__brake_state,
     initial: BRAKE_START__BRAKE_STATE,
     every__milliseconds: 5,
@@ -1099,6 +1108,7 @@ task brake_control {
 }
 
 task fault_logger {
+    program: brake_unit,
     step: logged__fault_log,
     initial: EMPTY__FAULT_LOG,
     on: faults__fault_event_channel,
@@ -1108,6 +1118,7 @@ task fault_logger {
 }
 
 interrupt wheel_edge {
+    program: brake_unit,
     step: counted__count_i,
     initial: 0,
     vector: exti3,
@@ -1117,6 +1128,7 @@ interrupt wheel_edge {
 }
 
 health monitor {
+    program: brake_unit,
     step: handled__health_log,
     initial: HEALTHY__HEALTH_LOG,
     capacity: 4,

@@ -570,6 +570,62 @@ program brake_unit {
 - The `adc_done` step is not shown: it reads an ADC register, and
   registers are not designed yet (LN-035).
 
+**Several programs in one project (LN-1261, built).** A vehicle's
+project may hold two ECUs' programs, each with tasks. As built, the
+blocks don't nest: each `task`, `interrupt`, `health`, `shared`, and
+`channel` block names the program it belongs to, a `program` block with
+a `clock`:
+
+```
+program ecus::brake {
+    clock: release_microseconds,
+}
+
+program ecus::steering {
+    clock: release_microseconds,
+}
+
+task sensor {
+    program: ecus::brake,
+    step: sensed,
+    every__milliseconds: 1,
+    deadline__milliseconds: 1,
+    budget__microseconds: 50,
+}
+```
+
+Names are each program's own: `ecus::steering` may have a task `sensor`
+too. `lane run ecus/brake.lane` and `lane timing ecus/brake.lane` take
+the program whose file they are given. How others hold several:
+- AUTOSAR configures each ECU apart, its own OS tasks and RTE, from an
+  ECU extract of one system description, whose mapping assigns each
+  software component to an ECU;
+- ARINC 653's configuration nests each partition's processes and ports
+  inside its `Partition`, and joins two partitions' ports in a separate
+  connection table;
+- Simulink keeps one model per ECU, referenced from a top model, and
+  System Composer connects their ports in an architecture model.
+
+Nesting, as ARINC 653 does, was the other option. Naming the program
+keeps the bakery's one shape (`kind name { key: value, }`), and says
+where each block belongs in the block itself, as AUTOSAR's mapping names
+each component's ECU.
+
+**A connection between two programs** (a value one ECU sends another
+over a bus) is not built; its form is a decision, LN-1360. Today each
+program's connections are its own: the reading program marks the value
+`outside: true`, as for a sensor, and the writing program can't yet
+declare a value only something outside it reads. The recommendation is
+that the reading end names the program that writes it, `from:
+ecus::brake,`, in place of `outside`; the compiler then checks that the
+writer has a connection of that name, kind, and range, counts the other
+program's reader so the writer's L0857 is met, and a test can run both
+programs together. The bus itself (its frame, latency, and loss) would
+be a block of its own when buses and registers are designed (LN-035),
+as AUTOSAR maps a signal to a frame and ARINC 653's connection table
+names the channel between ports. The bakery refuses `from` and `to`
+until then, naming LN-1360.
+
 Proposed here: the whole block. Bakery words are `task`, `interrupt`,
 `step`, `initial`, `every`, `separation`, `deadline`, `budget`,
 `vector`, `clock`, and `core` (section 3.9), plus `shared` and
@@ -1164,6 +1220,8 @@ end exists.
 
 - several instances of one step in one system (four wheels), with an
   explicit mapping of connections;
+- a connection between two programs of one project, a value one ECU
+  sends another over a bus (LN-1360);
 - stale data: a reader learning that a writer stopped publishing (an
   age, or ARINC 653's freshness check);
 - mode changes (flight phases, limp home), which change the task set's

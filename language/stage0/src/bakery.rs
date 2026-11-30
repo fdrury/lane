@@ -61,14 +61,20 @@ pub struct Bakery {
 }
 
 impl Bakery {
-    /// The program the tasks belong to: the one with a `clock`.
-    pub fn clock_program(&self) -> Option<&Program> {
-        self.programs.iter().find(|p| p.clock.is_some())
+    /// The `program` block named `shown`, its path (`tools::compare_routes`).
+    pub fn program(&self, shown: &str) -> Option<&Program> {
+        self.programs.iter().find(|p| p.shown() == shown)
     }
 
-    /// The bakery's clock unit (LN-509), if a program has one.
-    pub fn clock(&self) -> Option<&Written<String>> {
-        self.clock_program().and_then(|p| p.clock.as_ref())
+    /// The shared values and channels of the program `shown`, in bakery
+    /// order (LN-1261).
+    pub fn connections_of<'a>(
+        &'a self,
+        shown: &'a str,
+    ) -> impl Iterator<Item = &'a Connection> + 'a {
+        self.connections
+            .iter()
+            .filter(move |c| c.program.value == shown)
     }
 }
 
@@ -125,6 +131,9 @@ pub enum Initial {
 #[derive(Debug, Clone)]
 pub struct Task {
     pub name: Written<String>,
+    /// The program it belongs to (LN-1261): a `program` block with a
+    /// `clock`, named by its path.
+    pub program: Written<String>,
     /// An interrupt handler, above every task (LN-506, LN-507).
     pub interrupt: bool,
     /// The step: one procedure, given the old state and giving the new.
@@ -166,6 +175,8 @@ impl Task {
 #[derive(Debug, Clone)]
 pub struct Connection {
     pub name: Written<String>,
+    /// The program it belongs to (LN-1261), as a task's.
+    pub program: Written<String>,
     pub kind: crate::names::ConnKind,
     /// A shared value's starting value, seen before the first publish.
     pub initial: Option<Written<Initial>>,
@@ -714,7 +725,29 @@ impl Reader<'_> {
             },
             Tok::Keyword(Kw::True) => Value::Flag(true),
             Tok::Keyword(Kw::False) => Value::Flag(false),
-            Tok::Ident(s) => Value::Name(s.to_ascii_lowercase()),
+            Tok::Ident(s) => {
+                // A program's path, `program: ecus::brake,` (LN-1261).
+                let mut name = s.to_ascii_lowercase();
+                while self.peek().tok == Tok::Colon {
+                    let a = self.peek().clone();
+                    let b = self.toks.get(self.pos + 1).cloned();
+                    let adjacent = b.as_ref().is_some_and(|b| {
+                        b.tok == Tok::Colon
+                            && b.span.line == a.span.line
+                            && b.span.col == a.span.col + 1
+                    });
+                    let part = self.toks.get(self.pos + 2).and_then(|t| match &t.tok {
+                        Tok::Ident(p) => Some(p.to_ascii_lowercase()),
+                        _ => None,
+                    });
+                    let (true, Some(part)) = (adjacent, part) else {
+                        break;
+                    };
+                    self.pos += 3;
+                    name = format!("{name}::{part}");
+                }
+                Value::Name(name)
+            }
             Tok::Error => {
                 self.skip_pair();
                 return None;
@@ -933,6 +966,7 @@ const KINDS: &[Kind] = &[
         naming: Naming::Name,
         many: true,
         keys: &[
+            required("program", Want::Name),
             required("step", Want::Name),
             key("initial", Want::Initial),
             key("every", Want::Duration(1)),
@@ -948,6 +982,7 @@ const KINDS: &[Kind] = &[
         naming: Naming::Name,
         many: true,
         keys: &[
+            required("program", Want::Name),
             required("step", Want::Name),
             key("initial", Want::Initial),
             required("vector", Want::Name),
@@ -963,8 +998,10 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "health",
         naming: Naming::Name,
-        many: false,
+        // One per program with tasks (checked in `finish`).
+        many: true,
         keys: &[
+            required("program", Want::Name),
             required("step", Want::Name),
             key("initial", Want::Initial),
             required("capacity", Want::Number(1, CHANNEL_MAX)),
@@ -978,6 +1015,7 @@ const KINDS: &[Kind] = &[
         naming: Naming::Name,
         many: true,
         keys: &[
+            required("program", Want::Name),
             required("initial", Want::Initial),
             key("outside", Want::Flag),
         ],
@@ -987,6 +1025,7 @@ const KINDS: &[Kind] = &[
         naming: Naming::Name,
         many: true,
         keys: &[
+            required("program", Want::Name),
             required("capacity", Want::Number(1, CHANNEL_MAX)),
             key("outside", Want::Flag),
         ],
@@ -1253,7 +1292,16 @@ impl Checker {
                 }
             }
             let id = name_text.clone().unwrap_or_default();
-            if let Some((_, _, first)) = seen.iter().find(|(k, n, _)| *k == kind.name && *n == id) {
+            // A task's or connection's name is its program's own: two
+            // programs may each have a `sensor` (checked in `finish`).
+            let per_program = matches!(
+                kind.name,
+                "task" | "interrupt" | "health" | "shared" | "channel"
+            );
+            if let Some((_, _, first)) = seen
+                .iter()
+                .find(|(k, n, _)| !per_program && *k == kind.name && *n == id)
+            {
                 let what = match &name_text {
                     Some(n) => format!("`{} {n}` is written twice", kind.name),
                     None => format!("the `{}` block is written twice", kind.name),
@@ -1311,6 +1359,10 @@ impl Checker {
                     }
                     _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, ties in bakery order, every interrupt above every task (LN-506)".to_string(),
                     _ if p.key.value == "core" => "one core first: multicore, each task on a fixed core, comes after (LN-505)".to_string(),
+                    // A connection written by another program of the
+                    // project (one ECU's value sent to another): a decision
+                    // (LN-1360), not built.
+                    _ if matches!(kind.name, "shared" | "channel") && matches!(p.key.value.as_str(), "from" | "to") => "a connection between two programs of the project is not built yet (LN-1360): each program's connection belongs to it alone, and one the world outside writes is marked `outside: true,`".to_string(),
                     _ if p.key.value.starts_with("period") => {
                         "a periodic task's period is `every__<unit>`: `every__milliseconds: 5,`".to_string()
                     }
@@ -1689,8 +1741,9 @@ impl Checker {
                 );
             }
         }
-        let (Some(release), Some(step), Some(deadline), Some(budget)) = (
+        let (Some(release), Some(program), Some(step), Some(deadline), Some(budget)) = (
             release,
+            v.text("program"),
             v.text("step"),
             v.duration("deadline"),
             v.duration("budget"),
@@ -1699,6 +1752,7 @@ impl Checker {
         };
         self.bakery.tasks.push(Task {
             name,
+            program,
             interrupt,
             step,
             initial: v.initial("initial"),
@@ -1719,17 +1773,27 @@ impl Checker {
                 .unwrap_or_default(),
             span: b.name.as_ref().map_or(b.kind.span, |n| n.span),
         };
-        let (Some(step), Some(separation), Some(deadline), Some(budget), Some(capacity)) = (
+        let (
+            Some(program),
+            Some(step),
+            Some(separation),
+            Some(deadline),
+            Some(budget),
+            Some(capacity),
+        ) = (
+            v.text("program"),
             v.text("step"),
             v.duration("separation"),
             v.duration("deadline"),
             v.duration("budget"),
             v.number("capacity"),
-        ) else {
+        )
+        else {
             return;
         };
         self.bakery.tasks.push(Task {
             name,
+            program,
             interrupt: false,
             step,
             initial: v.initial("initial"),
@@ -1764,8 +1828,12 @@ impl Checker {
             );
             return;
         }
+        let Some(program) = v.text("program") else {
+            return;
+        };
         self.bakery.connections.push(Connection {
             name,
+            program,
             kind,
             initial: v.initial("initial"),
             capacity: v.number("capacity").unwrap_or(1),
@@ -1773,66 +1841,106 @@ impl Checker {
         });
     }
 
-    /// What one block alone can't show: tasks belong to the one program
-    /// with a clock; task and connection names are each used once.
+    /// What one block alone can't show: each task, interrupt, health step,
+    /// shared value, and channel belongs to a program with a clock
+    /// (LN-1261), and within one program each name is used once and there
+    /// is at most one health step.
     fn finish(&mut self) {
-        let clocks: Vec<Span> = self
-            .bakery
-            .programs
-            .iter()
-            .filter_map(|p| p.clock.as_ref().map(|c| c.span))
-            .collect();
-        if clocks.len() > 1 {
-            self.value(
-                clocks[1],
-                "a bakery has one program with tasks".to_string(),
-                format!("the first is on line {}: the tasks, shared values, and channels of a bakery are that program's (stage 0)", clocks[0].line),
-            );
-        }
-        if clocks.is_empty() {
-            let first = self
-                .bakery
-                .tasks
-                .first()
-                .map(|t| (t.name.span, t.kind()))
-                .or_else(|| {
-                    self.bakery.connections.first().map(|c| {
-                        let what = match c.kind {
-                            crate::names::ConnKind::Channel => "channel",
-                            crate::names::ConnKind::Shared => "shared value",
-                        };
-                        (c.name.span, what)
-                    })
-                });
-            if let Some((span, what)) = first {
-                self.value(
-                    span,
-                    format!("this {what} belongs to no program: no `program` block names a `clock`"),
-                    "a program with tasks names the unit of time they run in, a reading from the recipes: `program brake_unit {`, then `    clock: release_microseconds,` (LN-509)",
-                );
+        let mut owners: Vec<(Span, String, String)> = Vec::new();
+        let tasks = self.bakery.tasks.iter().map(|t| {
+            (
+                &t.program,
+                t.name.span,
+                format!("{} `{}`", t.kind(), t.name.value),
+            )
+        });
+        let conns = self.bakery.connections.iter().map(|c| {
+            let what = match c.kind {
+                crate::names::ConnKind::Channel => "channel",
+                crate::names::ConnKind::Shared => "shared value",
+            };
+            (
+                &c.program,
+                c.name.span,
+                format!("{what} `{}`", c.name.value),
+            )
+        });
+        for (program, _, what) in tasks.chain(conns) {
+            match self.bakery.program(&program.value) {
+                None => owners.push((
+                    program.span,
+                    format!("the {what} belongs to `{}`, and no `program` block is named so", program.value),
+                    "a task, interrupt, health step, shared value, or channel names the program with tasks it belongs to, a `program` block with a `clock`: `program: brake_unit,` (LN-1261)".to_string(),
+                )),
+                Some(p) if p.clock.is_none() => owners.push((
+                    program.span,
+                    format!("the {what} belongs to `{}`, which names no `clock`", program.value),
+                    format!("a program with tasks names the unit of time they run in, a reading from the recipes, instead of a main procedure: `program {} {{`, then `    clock: release_microseconds,` (LN-509)", program.value),
+                )),
+                Some(_) => {}
             }
         }
-        let mut twice: Vec<(Span, String, u32)> = Vec::new();
-        let mut seen: Vec<(String, Span)> = Vec::new();
+        for (span, message, help) in owners {
+            self.value(span, message, help);
+        }
+        let mut twice: Vec<(Span, String, u32, String)> = Vec::new();
+        let mut seen: Vec<(String, String, Span)> = Vec::new();
+        let mut health: Vec<(String, Span)> = Vec::new();
+        let mut later: Vec<(Span, String, String)> = Vec::new();
         for t in &self.bakery.tasks {
-            match seen.iter().find(|(n, _)| *n == t.name.value) {
-                Some((_, first)) => twice.push((t.name.span, t.name.value.clone(), first.line)),
-                None => seen.push((t.name.value.clone(), t.name.span)),
+            let program = &t.program.value;
+            match seen
+                .iter()
+                .find(|(p, n, _)| p == program && *n == t.name.value)
+            {
+                Some((_, _, first)) => twice.push((
+                    t.name.span,
+                    t.name.value.clone(),
+                    first.line,
+                    program.clone(),
+                )),
+                None => seen.push((program.clone(), t.name.value.clone(), t.name.span)),
+            }
+            if t.kind() == "health" {
+                match health.iter().find(|(p, _)| p == program) {
+                    Some((_, first)) => {
+                        let line = first.line;
+                        let span = t.name.span;
+                        later.push((
+                            span,
+                            format!("program `{program}` has one `health` block"),
+                            format!("the first is on line {line}: one health step is told of every fault of its program (LN-1300)"),
+                        ));
+                    }
+                    None => health.push((program.clone(), t.name.span)),
+                }
             }
         }
         seen.clear();
         for c in &self.bakery.connections {
-            match seen.iter().find(|(n, _)| *n == c.name.value) {
-                Some((_, first)) => twice.push((c.name.span, c.name.value.clone(), first.line)),
-                None => seen.push((c.name.value.clone(), c.name.span)),
+            let program = &c.program.value;
+            match seen
+                .iter()
+                .find(|(p, n, _)| p == program && *n == c.name.value)
+            {
+                Some((_, _, first)) => twice.push((
+                    c.name.span,
+                    c.name.value.clone(),
+                    first.line,
+                    program.clone(),
+                )),
+                None => seen.push((program.clone(), c.name.value.clone(), c.name.span)),
             }
         }
-        for (span, name, line) in twice {
+        for (span, name, line, program) in twice {
             self.form(
                 span,
-                format!("`{name}` is declared twice"),
-                format!("it is first declared on line {line}: a task and an interrupt, or a shared value and a channel, each have a name of their own"),
+                format!("`{name}` is declared twice in program `{program}`"),
+                format!("it is first declared on line {line}: a task and an interrupt, or a shared value and a channel, of one program each have a name of their own"),
             );
+        }
+        for (span, message, help) in later {
+            self.form(span, message, help);
         }
     }
 
@@ -2016,6 +2124,7 @@ fn example(kind: &str, key: &str) -> String {
         (_, "cycles_per") => "cycles_per__microseconds: 100,",
         (_, "cost") => "cost_div: 40,",
         (_, "clock") => "clock: release_microseconds,",
+        (_, "program") => "program: brake_unit, (the program with tasks it belongs to, LN-1261)",
         _ => "places: 2,",
     };
     format!("write `{e}`")
@@ -2313,19 +2422,23 @@ limits {
 }
 
 shared raw_travel__millimetres_i_shared {
+    program: brake_unit,
     initial: 0,
     outside: true,
 }
 
 shared pedal__pedal_reading_shared {
+    program: brake_unit,
     initial: PEDAL_UNKNOWN__PEDAL_READING,
 }
 
 channel faults__fault_event_channel {
+    program: brake_unit,
     capacity: 8,
 }
 
 interrupt adc_done {
+    program: brake_unit,
     step: converted,
     vector: adc1,
     separation__microseconds: 250,
@@ -2334,6 +2447,7 @@ interrupt adc_done {
 }
 
 task pedal_input {
+    program: brake_unit,
     step: filtered__pedal_filter,
     initial: PEDAL_START__PEDAL_FILTER,
     every__milliseconds: 1,
@@ -2342,6 +2456,7 @@ task pedal_input {
 }
 
 task brake_control {
+    program: brake_unit,
     step: controlled__brake_state,
     initial: BRAKE_START__BRAKE_STATE,
     every__milliseconds: 5,
@@ -2351,6 +2466,7 @@ task brake_control {
 }
 
 task fault_logger {
+    program: brake_unit,
     step: logged__fault_log,
     on: faults__fault_event_channel,
     separation__milliseconds: 2,
@@ -2363,7 +2479,15 @@ task fault_logger {
     fn tasks_and_connections_read() {
         let (b, d) = parse(TASKS);
         assert!(d.is_empty(), "{d:#?}");
-        assert_eq!(b.clock().unwrap().value, "release_microseconds");
+        assert_eq!(
+            b.program("brake_unit")
+                .unwrap()
+                .clock
+                .as_ref()
+                .unwrap()
+                .value,
+            "release_microseconds"
+        );
         assert!(b.programs[0].main.is_none());
         assert_eq!(b.connections.len(), 3);
         assert!(b.connections[0].outside);
@@ -2388,6 +2512,48 @@ task fault_logger {
     }
 
     #[test]
+    fn several_programs_have_tasks() {
+        // LN-1261: two ECUs' programs in one project, each block naming
+        // its program; names are each program's own.
+        let block = |program: &str| {
+            format!(
+                "shared speed__count_i_shared {{
+    program: {program},
+    initial: 0,
+    outside: true,
+}}
+
+task sensor {{
+    program: {program},
+    step: sensed,
+    every__ticks: 5,
+    deadline__ticks: 5,
+    budget__ticks: 1,
+}}
+"
+            )
+        };
+        let src = format!(
+            "program ecus::front {{
+    clock: ticks,
+}}
+
+program ecus::rear {{
+    clock: ticks,
+}}
+
+{}{}",
+            block("ecus::front"),
+            block("ecus::rear")
+        );
+        let (b, d) = parse(&src);
+        assert!(d.is_empty(), "{d:#?}");
+        assert_eq!(b.tasks[1].program.value, "ecus::rear");
+        assert_eq!(b.connections_of("ecus::front").count(), 1);
+        assert!(b.program("ecus::rear").unwrap().clock.is_some());
+    }
+
+    #[test]
     fn task_blocks_are_checked() {
         let one = |src: &str| {
             let d = parse(&format!("program p {{\n    clock: ticks,\n}}\n{src}")).1;
@@ -2399,52 +2565,73 @@ task fault_logger {
             )
         };
         let timed = "    deadline__ticks: 5,\n    budget__ticks: 1,\n";
-        let (c, m, _) = one(&format!("task a {{\n    step: s,\n{timed}}}\n"));
+        let (c, m, _) = one(&format!(
+            "task a {{\n    program: p,\n    step: s,\n{timed}}}\n"
+        ));
         assert_eq!((c, m.as_str()), ("L0884", "task `a` has no release"));
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 5,\n    on: q__count_i_channel,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    on: q__count_i_channel,\n{timed}}}\n"
         ));
         assert!(m.contains("both"), "{m}");
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    on: q__count_i_channel,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    on: q__count_i_channel,\n{timed}}}\n"
         ));
         assert!(m.contains("needs a `separation`"), "{m}");
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 5,\n    separation__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    separation__ticks: 5,\n{timed}}}\n"
         ));
         assert!(m.contains("takes no `separation`"), "{m}");
         let (c, _, h) = one(&format!(
-            "task a {{\n    step: s,\n    every: 5,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every: 5,\n{timed}}}\n"
         ));
         assert_eq!(c, "L0883");
         assert!(h.contains("`every__milliseconds: 5,`"), "{h}");
         let (_, _, h) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 5,\n    priority: 3,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n    priority: 3,\n{timed}}}\n"
         ));
         assert!(h.contains("LN-506"), "{h}");
         let (_, m, _) =
-            one("task a {\n    step: s,\n    every__ticks: 5,\n    budget__ticks: 1,\n}\n");
+            one("task a {\n    program: p,\n    step: s,\n    every__ticks: 5,\n    budget__ticks: 1,\n}\n");
         assert_eq!(m, "this `task` block needs `deadline`");
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 0,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 0,\n{timed}}}\n"
         ));
         assert!(m.contains("at least 1"), "{m}");
-        let (_, m, _) = one("shared speed__count_i {\n    initial: 0,\n}\n");
+        let (_, m, _) = one("shared speed__count_i {\n    program: p,\n    initial: 0,\n}\n");
         assert!(m.contains("not named as a shared"), "{m}");
-        let (_, m, _) = one("channel q__count_i_channel {\n}\n");
+        let (_, m, _) = one("channel q__count_i_channel {\n    program: p,\n}\n");
         assert_eq!(m, "this `channel` block needs `capacity`");
-        let (_, m, _) = one("shared q__count_i_shared {\n    initial: 0,\n}\nchannel q__count_i_shared {\n    capacity: 1,\n}\n");
+        let (_, m, _) = one("shared q__count_i_shared {\n    program: p,\n    initial: 0,\n}\nchannel q__count_i_shared {\n    program: p,\n    capacity: 1,\n}\n");
         assert!(m.contains("not named as a channel"), "{m}");
         let (c, m, _) = one("format deadline {\n    places: 2,\n}\n");
         assert_eq!(c, "L0883");
         assert!(m.contains("a word of the bakery"), "{m}");
         let (_, m, _) = one(&format!(
-            "task a {{\n    step: s,\n    every__ticks: 5,\n{timed}}}\ninterrupt a {{\n    step: t,\n    vector: v,\n    separation__ticks: 5,\n{timed}}}\n"
+            "task a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n{timed}}}\ninterrupt a {{\n    program: p,\n    step: t,\n    vector: v,\n    separation__ticks: 5,\n{timed}}}\n"
         ));
-        assert_eq!(m, "`a` is declared twice");
-        // Tasks belong to the program with a clock, which has no main.
-        let d = parse("task a {\n    step: s,\n    every__ticks: 5,\n    deadline__ticks: 5,\n    budget__ticks: 1,\n}\n").1;
-        assert!(d[0].message.contains("belongs to no program"), "{d:#?}");
+        assert_eq!(m, "`a` is declared twice in program `p`");
+        // Tasks belong to a program with a clock, which has no main
+        // (LN-1261).
+        let (_, m, _) = one(&format!(
+            "task a {{\n    program: q,\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+        ));
+        assert_eq!(
+            m,
+            "the task `a` belongs to `q`, and no `program` block is named so"
+        );
+        let (_, m, _) = one(&format!(
+            "task a {{\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+        ));
+        assert_eq!(m, "this `task` block needs `program`");
+        let d = parse(&format!(
+            "program p {{\n    main: m,\n}}\ntask a {{\n    program: p,\n    step: s,\n    every__ticks: 5,\n{timed}}}\n"
+        ))
+        .1;
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert!(d[0].message.contains("which names no `clock`"), "{d:#?}");
+        // A connection between two programs is a decision (LN-1360).
+        let (_, _, h) = one("channel q__count_i_channel {\n    program: p,\n    capacity: 1,\n    from: other,\n}\n");
+        assert!(h.contains("LN-1360"), "{h}");
         let d = parse("program p {\n    main: m,\n    clock: ticks,\n}\n").1;
         assert_eq!(d[0].message, "a program with tasks has no main procedure");
     }
@@ -2483,8 +2670,8 @@ task fault_logger {
     #[test]
     fn the_health_block_reads() {
         // The health step (LN-508): an event task on the built-in fault
-        // channel, so it has no `on`; one per bakery.
-        let health = "health monitor {\n    step: handled__health_log,\n    initial: HEALTHY__HEALTH_LOG,\n    capacity: 4,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n";
+        // channel, so it has no `on`; one per program.
+        let health = "health monitor {\n    program: p,\n    step: handled__health_log,\n    initial: HEALTHY__HEALTH_LOG,\n    capacity: 4,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n";
         let (b, d) = parse(&format!("program p {{\n    clock: ticks,\n}}\n{health}"));
         assert!(d.is_empty(), "{d:#?}");
         assert_eq!(b.tasks[0].kind(), "health");
@@ -2493,15 +2680,16 @@ task fault_logger {
             Release::Faults { capacity: 4, .. }
         ));
         assert_eq!(b.tasks[0].spacing().count, 10);
+        let other = health.replace("health monitor", "health watcher");
         let d = parse(&format!(
-            "program p {{\n    clock: ticks,\n}}\n{health}{health}"
+            "program p {{\n    clock: ticks,\n}}\n{health}{other}"
         ))
         .1;
         assert_eq!(d.len(), 1, "{d:#?}");
-        assert!(d[0].message.contains("written twice"), "{d:#?}");
-        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    step: s,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        assert_eq!(d[0].message, "program `p` has one `health` block");
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
         assert_eq!(d[0].message, "this `health` block needs `capacity`");
-        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    step: s,\n    on: q__count_i_channel,\n    capacity: 1,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    program: p,\n    step: s,\n    on: q__count_i_channel,\n    capacity: 1,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
         assert_eq!(d[0].message, "a `health` block has no key `on`");
     }
 

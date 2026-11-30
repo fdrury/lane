@@ -2782,7 +2782,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       a `width` and is `left` or `right`; its `sign` is `negative` or `always`; its \
       `digits` are 1 to 64; and its `separator` is `\"_\"`, `\",\"`, `\"'\"`, or `\" \"`, \
       never `\".\"` (the decimal point), needs `grouped: true`, and other than `_` needs \
-      base 10 (LN-961).",
+      base 10 (LN-961). A `task`, `interrupt`, `health`, `shared`, or `channel` block's \
+      `program` names a `program` block with a `clock`, the program with tasks it belongs \
+      to (LN-1261), so one project holds several, each with names of its own.",
     ),
     (
         "L0885",
@@ -2922,7 +2924,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0863",
         "A task's times",
-        "The bakery's program with tasks names its clock, a unit the recipes declare, usually \
+        "Each program with tasks names its clock, a unit the recipes declare, usually \
       a reading of a unit of time (`unit release_microseconds is reading of microseconds;`, \
       R101, LN-509). Each time in a task names its unit in its key (`every__milliseconds: 5,`) \
       and converts exactly to the clock's. A deadline is at most the period or separation, \
