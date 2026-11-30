@@ -237,7 +237,7 @@ pub struct RecordValue {
 /// A record type from a recipe, as the engines need it.
 #[derive(Debug, PartialEq)]
 pub struct RecordInfo {
-    /// As declared (`Wheel_State`).
+    /// As declared (`wheel_state`).
     pub name: String,
     /// Field names, lowercased, in declaration order.
     pub fields: Vec<String>,

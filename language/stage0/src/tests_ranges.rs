@@ -27,7 +27,7 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 
 pub(crate) const RANGE_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
-record Car {
+record car {
     speed__count_i range 0 .. 300;
     gears__count_i[2] range 1 .. 6;
     best__count_i_n range 0 .. 9;
@@ -59,7 +59,7 @@ fn whole_numbers_declare_where_ranges_are_required() {
         vec!["L0720"]
     );
     assert_eq!(codes("variable g__count_i := 0;\n"), vec!["L0720"]);
-    let field = "record Box {\n    size__count_i;\n}\n";
+    let field = "record box {\n    size__count_i;\n}\n";
     let d = crate::front_end_with(
         "",
         &[Recipe {
@@ -307,7 +307,7 @@ procedure main(void) {{
     variable g__count_i[3] range 1 .. 6 := {{ all := 1 }};
     variable m__metres_i range 0 .. 99 := 0;
     variable cm__centimetres_i range 0 .. 250 := 0;
-    variable fast__car := Car {{
+    variable fast__car := car {{
         speed__count_i := CRUISING__COUNT_I,
         gears__count_i := {{ all := 1 }},
         best__count_i_n := null,

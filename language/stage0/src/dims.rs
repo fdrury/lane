@@ -480,7 +480,7 @@ impl Resolver {
                     format!("`{}` is text, and a list makes an array of texts", d.name.text),
                 )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type Word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2, column: 3]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2, column: 3]`) (LN-231)"
                 )),
             );
         }
@@ -550,7 +550,7 @@ impl Resolver {
                     ),
                     )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type Line is text[80];`, then `{base}__line[100]`); a grid of characters is a character array (`{base}__character[row: 5, column: 5]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type line is text[80];`, then `{base}__line[100]`); a grid of characters is a character array (`{base}__character[row: 5, column: 5]`) (LN-231)"
                 )),
             );
         }

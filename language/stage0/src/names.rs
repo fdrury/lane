@@ -49,19 +49,23 @@ pub fn is_context_name(norm: &str) -> bool {
     norm.starts_with(CONTEXT_PREFIX) && norm.len() > CONTEXT_PREFIX.len()
 }
 
-/// `Wheel_State`, `Front__Wheel_State`: every word starts with a capital
-/// and has no other capitals (R79).
-pub fn is_capitalized_words(text: &str) -> bool {
-    text.split('_').filter(|w| !w.is_empty()).all(|w| {
-        let mut chars = w.chars();
-        let first = chars.next().unwrap_or('A');
-        !first.is_ascii_lowercase() && chars.all(|c| !c.is_ascii_uppercase())
-    })
+/// A type's name is lower case, records, choices, outcomes, and named
+/// text types alike (`wheel_state`, R31, LN-1317), as it is where it is a
+/// value's unit (`front__wheel_state`). Names ignore case (R28), so a
+/// capital is a warning (L0906), whose help gives the lower-case name.
+pub fn check_type_case(text: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+    if text.chars().any(|c| c.is_ascii_uppercase()) {
+        diags.push(
+            Diagnostic::warning("L0906", span, format!("type `{text}` should be lower case"))
+                .with_help(format!("write `{}`", text.to_ascii_lowercase())),
+        );
+    }
 }
 
 /// Casing style (R31, LN-003): every constant is UPPER, whether known
 /// when compiling or worked out while running; every other value is
-/// lower, a record value included (`front__wheel_state`, R79). Case has
+/// lower, a record value included (`front__wheel_state`, R79), and so is
+/// every type (`check_type_case`, LN-1317). Case has
 /// no meaning to the compiler; these are warnings until the formatter
 /// exists to fix them automatically.
 pub fn check_case(text: &str, is_constant: bool, span: Span, diags: &mut Vec<Diagnostic>) {
@@ -416,9 +420,15 @@ mod tests {
         assert_eq!(letter("flag_n"), None);
         assert_eq!(nullable_base("flag_n").as_deref(), Some("flag"));
         assert_eq!(nullable_base("count_i"), None);
-        assert!(is_capitalized_words("Front__Wheel_State"));
-        assert!(!is_capitalized_words("front__Wheel_State"));
-        assert!(!is_capitalized_words("WHEEL_STATE"));
+        let mut diags = Vec::new();
+        check_type_case("wheel_state", Span::default(), &mut diags);
+        assert!(diags.is_empty());
+        for capital in ["Wheel_State", "WHEEL_STATE", "wheel_State"] {
+            let mut diags = Vec::new();
+            check_type_case(capital, Span::default(), &mut diags);
+            assert_eq!(diags.len(), 1);
+            assert_eq!(diags[0].help.as_deref(), Some("write `wheel_state`"));
+        }
     }
 
     #[test]

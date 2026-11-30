@@ -671,7 +671,7 @@ impl Pass {
             Init::List { items, keys, .. } => {
                 if !keys.is_empty() {
                     return Shape::Unsized(
-                        "its items name choice members, so write the choice as its size, as in `[Heading]` (R102)".into(),
+                        "its items name choice members, so write the choice as its size, as in `[heading]` (R102)".into(),
                         1,
                     );
                 }

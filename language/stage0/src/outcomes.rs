@@ -2,13 +2,13 @@
 //! choice, so the unit checker, the VM, and the native back end see
 //! only constructs they already run.
 //!
-//! `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
-//! MALFORMED__PARSED_LINE, }` becomes the choice `Parsed_Line member` (its
-//! members are the outcome's members) and the record `Parsed_Line`, whose
+//! `outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction,
+//! MALFORMED__PARSED_LINE, }` becomes the choice `parsed_line member` (its
+//! members are the outcome's members) and the record `parsed_line`, whose
 //! first field, `member__parsed_line member`, holds the member, followed by
 //! one field per payload. Neither name can be written in Lane (they hold a
 //! space), so they never meet a program's own names.
-//! - `WIRE__PARSED_LINE(x)` becomes `Parsed_Line { member := WIRE__PARSED_LINE,
+//! - `WIRE__PARSED_LINE(x)` becomes `parsed_line { member := WIRE__PARSED_LINE,
 //!   instruction__instruction := x }`, and `MALFORMED__PARSED_LINE` the
 //!   literal with the member alone. The other payload fields are left out:
 //!   every engine starts them empty (null, or zero bytes natively), and the

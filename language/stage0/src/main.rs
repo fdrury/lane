@@ -2779,20 +2779,20 @@ procedure main(void) {
     // ----- records, choices, nullable values, `on`, methods (R79-R94) -----
 
     pub(crate) const TYPES: &str = "// Types for the tests.
-record Wheel_State {
+record wheel_state {
     speed__count_i range -1_000_000_000 .. 1_000_000_000;
     slip__count_i range -1_000_000_000 .. 1_000_000_000;
     brake__flag;
 }
 
-record Car {
+record car {
     front__wheel_state;
     history__count_i[3] range -1_000_000_000 .. 1_000_000_000;
     name__text[8];
     best__count_i_n range -1_000_000_000 .. 1_000_000_000;
 }
 
-choice Gate {
+choice gate {
     AND__GATE,
     OR__GATE,
     NOT__GATE,
@@ -2845,7 +2845,7 @@ choice Gate {
         format!("{}{SHOW_COUNT}", main_with(body))
     }
 
-    const WHEEL: &str = "    constant ROLLING__WHEEL_STATE := Wheel_State {
+    const WHEEL: &str = "    constant ROLLING__WHEEL_STATE := wheel_state {
         speed__count_i := 10,
         slip__count_i := 2,
         brake__flag := false,
@@ -2861,7 +2861,7 @@ choice Gate {
     constant LOGGED__COUNT_I := 7;
     constant SLIPPING__COUNT_I := 9;
     constant TOP_SPEED__COUNT_I := 99;
-    write_output(\"Wheel_State {{{{ \");
+    write_output(\"wheel_state {{{{ \");
     write_output(\"speed__count_i := \");
     write_output(\"{{front__wheel_state.speed__count_i}}\");
     write_output(\", slip__count_i := \");
@@ -2882,7 +2882,7 @@ choice Gate {
     // Declarations come first (R97), so the copies of the changed
     // wheel are made in a nested context.
     start context_car {{
-        variable my__car := Car {{
+        variable my__car := car {{
             front__wheel_state := front__wheel_state,
             history__count_i := {{ all := 0 }},
             name__text := \"lane\",
@@ -2949,7 +2949,7 @@ choice Gate {
 {}",
             main_with(&format!(
                 "{WHEEL}    constant HALTED__WHEEL_STATE := stopped__wheel_state(front__wheel_state);
-    write_output(\"Wheel_State {{{{ speed__count_i := {{HALTED__WHEEL_STATE.speed__count_i}}, slip__count_i := {{HALTED__WHEEL_STATE.slip__count_i}}, brake__flag := \");
+    write_output(\"wheel_state {{{{ speed__count_i := {{HALTED__WHEEL_STATE.speed__count_i}}, slip__count_i := {{HALTED__WHEEL_STATE.slip__count_i}}, brake__flag := \");
     start context_brake if HALTED__WHEEL_STATE.brake__flag {{
         write_output(\"true }}}}\\n\");
         leave context_brake;
@@ -2971,12 +2971,12 @@ choice Gate {
         vec![
             (
                 fields,
-                "Wheel_State { speed__count_i := 10, slip__count_i := 2, brake__flag := false }\n\
+                "wheel_state { speed__count_i := 10, slip__count_i := 2, brake__flag := false }\n\
                  11\n{0, 7, 0}\n3\n9\nlane\n99\nfalse\ntrue\nfalse\n",
             ),
             (
                 results,
-                "Wheel_State { speed__count_i := 0, slip__count_i := 2, brake__flag := true }\n\
+                "wheel_state { speed__count_i := 0, slip__count_i := 2, brake__flag := true }\n\
                  true\n",
             ),
         ]
@@ -2993,7 +2993,7 @@ choice Gate {
     fn record_errors() {
         // A record literal names every field once, one per line.
         let missing = main_with(
-            "    variable w__wheel_state := Wheel_State {
+            "    variable w__wheel_state := wheel_state {
         speed__count_i := 1,
         speed__count_i := 0,
         flat__flag := true,
@@ -3003,14 +3003,14 @@ choice Gate {
         let c = typed_codes(&missing);
         assert_eq!(c, vec!["L0806", "L0806", "L0806"], "{c:?}");
         let layout = main_with(
-            "    variable w__wheel_state := Wheel_State { speed__count_i := 1,
+            "    variable w__wheel_state := wheel_state { speed__count_i := 1,
         slip__count_i := 0,
         brake__flag := false };
 ",
         );
         assert!(typed_codes(&layout).contains(&"L0603"));
         let comma = main_with(
-            "    variable w__wheel_state := Wheel_State {
+            "    variable w__wheel_state := wheel_state {
         speed__count_i := 1,
         slip__count_i := 0,
         brake__flag := false
@@ -3396,8 +3396,8 @@ function plus_one__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000)
     variable where__count_i_n range ? := find__count_i_n(values__count_i, PRESENT__COUNT_I);
     variable seen__flag_n := null;
     variable nothing__count_i_n[2] range ? := { all := null };
-    variable my__car := Car {
-        front__wheel_state := Wheel_State {
+    variable my__car := car {
+        front__wheel_state := wheel_state {
             speed__count_i := 1,
             slip__count_i := 0,
             brake__flag := false,
@@ -3808,40 +3808,40 @@ procedure touch(void) {
         assert_eq!(
             codes_for(
                 "",
-                "record Pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"
+                "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"
             ),
             vec!["L0802"]
         );
         // Type names, members, emptiness, and containment.
         assert_eq!(
             codes_for(
-                "record Pair__Thing {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\nchoice Empty {\n}\n",
+                "record pair__thing {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\nchoice empty {\n}\n",
                 ""
             ),
             vec!["L0803", "L0803"]
         );
         assert_eq!(
-            codes_for("record Node {\n    next__node;\n}\n", ""),
+            codes_for("record node {\n    next__node;\n}\n", ""),
             vec!["L0803"]
         );
         assert_eq!(
-            codes_for("choice Gate {\n    AND__GATE,\n    OR__DOOR,\n}\n", ""),
+            codes_for("choice gate {\n    AND__GATE,\n    OR__DOOR,\n}\n", ""),
             vec!["L0804"]
         );
         assert_eq!(
-            codes_for("choice Gate {\n    AND__GATE,\n    and__gate,\n}\n", ""),
+            codes_for("choice gate {\n    AND__GATE,\n    and__gate,\n}\n", ""),
             vec!["L0901", "L0604"]
         );
         assert_eq!(
             codes_for(
-                "record wheel_state {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
+                "record Wheel_State {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
                 ""
             ),
             vec!["L0906"]
         );
         assert_eq!(
             codes_for(
-                "record Pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n    A__COUNT_I range -1_000_000_000 .. 1_000_000_000;\n    b__count;\n}\n",
+                "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n    A__COUNT_I range -1_000_000_000 .. 1_000_000_000;\n    b__count;\n}\n",
                 ""
             ),
             vec!["L0902", "L0604", "L0409"]
@@ -3849,7 +3849,7 @@ procedure touch(void) {
         // Recipe problems name the recipe file.
         let r = vec![super::Recipe {
             file: "bad.recipe".into(),
-            source: "record Pair {\n    a__count;\n}\n".into(),
+            source: "record pair {\n    a__count;\n}\n".into(),
         }];
         let d = super::front_end_with("", &r).1;
         assert_eq!(d[0].file.as_deref(), Some("bad.recipe"));
@@ -3859,7 +3859,7 @@ procedure touch(void) {
         assert!(shown.contains("a__count;"), "{shown}");
         // A record value is lower case like every variable (R79, LN-003):
         // capitalized words are a casing warning.
-        let names = "variable Front__Wheel_State := Wheel_State {
+        let names = "variable Front__Wheel_State := wheel_state {
     speed__count_i := 0,
     slip__count_i := 0,
     brake__flag := false,
@@ -3881,10 +3881,10 @@ variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
         let dir = std::env::temp_dir().join(format!("lane-recipes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("b.recipe"), "choice Gate {\n    AND__GATE,\n}\n").unwrap();
+        std::fs::write(dir.join("b.recipe"), "choice gate {\n    AND__GATE,\n}\n").unwrap();
         std::fs::write(
             dir.join("a.recipe"),
-            "record Pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
+            "record pair {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n",
         )
         .unwrap();
         std::fs::write(dir.join("notes.txt"), "not a recipe").unwrap();
@@ -4027,15 +4027,15 @@ true
     // ----- named text types, collections, views, text helpers -------------
     // (R84, R85, R88, R92, R95)
 
-    const MORE_TYPES: &str = "type Wire_Name is text[2];
+    const MORE_TYPES: &str = "type wire_name is text[2];
 unit volts;
 
-record Point {
+record point {
     x__count_i range -1_000_000_000 .. 1_000_000_000;
     y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
 
-record Link {
+record link {
     from__wire_name;
     to__wire_name_n;
 }
@@ -4081,7 +4081,7 @@ record Link {
         let src = main_with(
             "    variable name__wire_name := \"a\";
     variable names__wire_name[2] := { all := \"b\" };
-    variable link__link := Link {
+    variable link__link := link {
         from__wire_name := \"e\",
         to__wire_name_n := null,
     };
@@ -4118,7 +4118,7 @@ record Link {
     write_output(names__wire_name[first + 1]);
     write_output(\"\\n\");
     link__link.to__wire_name_n := \"fg\";
-    write_output(\"Link {{ from__wire_name := {link__link.from__wire_name}, to__wire_name_n := \");
+    write_output(\"link {{ from__wire_name := {link__link.from__wire_name}, to__wire_name_n := \");
     start context_shown_to on link__link.to__wire_name_n {
         null {
             write_output(\"null\");
@@ -4157,7 +4157,7 @@ record Link {
         (
             src,
             "2\n1\ntrue\nxy\ntrue\ntrue\ncd\n\
-             Link { from__wire_name := e, to__wire_name_n := fg }\ntrue\ntrue\n",
+             link { from__wire_name := e, to__wire_name_n := fg }\ntrue\ntrue\n",
         )
     }
 
@@ -4214,24 +4214,24 @@ record Link {
         );
         // The declaration: from `text`, a positive size, a name that can't
         // be mistaken for a unit, and only in a recipe. Its name is
-        // Capitalized_Words like every type's (LN-003): lower case is a
+        // lower case like every type's (LN-1317): a capital is a
         // warning, as for a record.
-        assert_eq!(recipe_codes("type wire_name is text[2];\n"), vec!["L0906"]);
-        assert!(recipe_codes("type Wire_Name is text[2];\n").is_empty());
+        assert_eq!(recipe_codes("type Wire_Name is text[2];\n"), vec!["L0906"]);
+        assert!(recipe_codes("type wire_name is text[2];\n").is_empty());
         for bad in [
-            "type Count_I is text[2];\n",
-            "type Flag is text[2];\n",
-            "type Point_Set is text[2];\n",
-            "type Tag is count[2];\n",
-            "type Tag is text[0];\n",
+            "type count_i is text[2];\n",
+            "type flag is text[2];\n",
+            "type point_set is text[2];\n",
+            "type tag is count[2];\n",
+            "type tag is text[0];\n",
         ] {
             assert_eq!(recipe_codes(bad), vec!["L0819"], "{bad}");
         }
         assert_eq!(
-            recipe_codes("type Tag is text[2];\nrecord Tag {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"),
+            recipe_codes("type tag is text[2];\nrecord tag {\n    a__count_i range -1_000_000_000 .. 1_000_000_000;\n}\n"),
             vec!["L0604"]
         );
-        assert!(codes("type Tag is text[2];\n").contains(&"L0802"));
+        assert!(codes("type tag is text[2];\n").contains(&"L0802"));
     }
 
     /// Queues, sets, and maps (R92), with their output (natively too).
@@ -4247,15 +4247,15 @@ constant FIRST_SEEN__COUNT_I_SET[8] := {{
     12,
 }};
 constant CORNERS__POINT_SET[4] := {{
-    Point {{
+    point {{
         x__count_i := 2,
         y__count_i := 1,
     }},
-    Point {{
+    point {{
         x__count_i := 1,
         y__count_i := 5,
     }},
-    Point {{
+    point {{
         x__count_i := 1,
         y__count_i := 2,
     }},
@@ -4269,7 +4269,7 @@ constant AB_SIGNAL__COUNT_I := 2;
 constant X_SIGNAL__COUNT_I := 3;
 function with_origin__point_set(points__point_set) {{
     variable result__point_set[4] := points__point_set;
-    result__point_set := result__point_set.add(Point {{
+    result__point_set := result__point_set.add(point {{
         x__count_i := 0,
         y__count_i := 0,
     }});
@@ -4519,7 +4519,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
         );
         assert_eq!(
             recipe_codes(
-                "record Bag {\n    items__count_i_queue[4] range -1_000_000_000 .. 1_000_000_000;\n}\n"
+                "record bag {\n    items__count_i_queue[4] range -1_000_000_000 .. 1_000_000_000;\n}\n"
             ),
             vec!["L0820"]
         );
@@ -4604,7 +4604,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
             vec!["L0618"]
         );
         assert_eq!(
-            with("    q__count_i_queue := q__count_i_queue.add(Point {\n        x__count_i := 1,\n        y__count_i := 0,\n    });\n"),
+            with("    q__count_i_queue := q__count_i_queue.add(point {\n        x__count_i := 1,\n        y__count_i := 0,\n    });\n"),
             vec!["L0818"]
         );
         assert_eq!(
@@ -4895,8 +4895,8 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
     constant WINDOW__COUNT_I := 3;
     variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };
     variable cube__count_i[x: 2, y: 2, z: 3] range ? := { all := CUBE_FILL__COUNT_I };
-    variable my__car := Car {
-        front__wheel_state := Wheel_State {
+    variable my__car := car {
+        front__wheel_state := wheel_state {
             speed__count_i := 1,
             slip__count_i := 0,
             brake__flag := false,
@@ -5930,11 +5930,11 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_60;
     } end context_shown_60
-    points__point_set := points__point_set.add(Point {
+    points__point_set := points__point_set.add(point {
         x__count_i := 1,
         y__count_i := 0,
     });
-    start context_has_right if points__point_set.contains(Point {
+    start context_has_right if points__point_set.contains(point {
         x__count_i := 1,
         y__count_i := 0,
     }) {
@@ -5944,7 +5944,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_has_right;
     } end context_has_right
-    start context_has_up if points__point_set.contains(Point {
+    start context_has_up if points__point_set.contains(point {
         x__count_i := 0,
         y__count_i := 1,
     }) {
@@ -6334,8 +6334,8 @@ procedure main(void) {
     variable xs__count_i[4] range ? := { all := FILL__COUNT_I };
     variable word__text[8] := "abcdef";
     variable k__count_i range ? := 1;
-    variable my__car := Car {
-        front__wheel_state := Wheel_State {
+    variable my__car := car {
+        front__wheel_state := wheel_state {
             speed__count_i := 1,
             slip__count_i := 0,
             brake__flag := false,
@@ -6500,20 +6500,20 @@ procedure main(void) {
     pub(crate) fn choice_array_types() -> Vec<super::Recipe> {
         vec![super::Recipe {
             file: "choices.recipe".into(),
-            source: "choice Heading {
+            source: "choice heading {
     NORTH__HEADING,
     EAST__HEADING,
     SOUTH__HEADING,
     WEST__HEADING,
 }
 
-choice Register {
+choice register {
     A__REGISTER,
     B__REGISTER,
 }
 
-record Machine {
-    registers__count_i[Register] range -1_000_000_000 .. 1_000_000_000;
+record machine {
+    registers__count_i[register] range -1_000_000_000 .. 1_000_000_000;
     position__count_i range -1_000_000_000 .. 1_000_000_000;
 }
 "
@@ -6525,13 +6525,13 @@ record Machine {
     /// out of member order, a fill, a choice before a size, a record
     /// field, a module-level and a local array, a parameter, and a
     /// for-each in member order (natively too).
-    pub(crate) const CHOICE_ARRAYS: &str = r#"constant RIGHT_OF__HEADING[Heading] := {
+    pub(crate) const CHOICE_ARRAYS: &str = r#"constant RIGHT_OF__HEADING[heading] := {
     WEST__HEADING := NORTH__HEADING,
     NORTH__HEADING := EAST__HEADING,
     EAST__HEADING := SOUTH__HEADING,
     SOUTH__HEADING := WEST__HEADING,
 };
-constant START_GRID__COUNT_I[x: Heading, y: 2] := {
+constant START_GRID__COUNT_I[x: heading, y: 2] := {
     NORTH__HEADING := {
         1,
         2,
@@ -6549,7 +6549,7 @@ constant START_GRID__COUNT_I[x: Heading, y: 2] := {
         8,
     },
 };
-constant START_REGISTERS__COUNT_I[Register] := {
+constant START_REGISTERS__COUNT_I[register] := {
     B__REGISTER := 5,
     A__REGISTER := 1,
 };
@@ -6574,9 +6574,9 @@ function stepped__machine(current__machine, register__register) {
 
 procedure main(void) {
     variable facing__heading := NORTH__HEADING;
-    variable steps__count_i[Heading] range ? := { all := 0 };
-    variable grid__count_i[x: Heading, y: 2] range ? := START_GRID__COUNT_I;
-    variable cpu__machine := Machine {
+    variable steps__count_i[heading] range ? := { all := 0 };
+    variable grid__count_i[x: heading, y: 2] range ? := START_GRID__COUNT_I;
+    variable cpu__machine := machine {
         registers__count_i := START_REGISTERS__COUNT_I,
         position__count_i := 0,
     };
@@ -6692,17 +6692,17 @@ procedure main(void) {
         };
         let body = |line: &str| {
             main_with(&format!(
-                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[Heading] range ? := {{ all := 0 }};\n    variable plain__count_i[4] range ? := {{ all := 0 }};\n{line}"
+                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[heading] range ? := {{ all := 0 }};\n    variable plain__count_i[4] range ? := {{ all := 0 }};\n{line}"
             ))
         };
         for (line, says) in [
             (
                 "    steps__count_i[first] := 1;\n",
-                "so its index is a `Heading` value",
+                "so its index is a `heading` value",
             ),
             (
                 "    steps__count_i[A__REGISTER] := 1;\n",
-                "this is a `Register` choice",
+                "this is a `register` choice",
             ),
             (
                 "    plain__count_i[facing__heading] := 1;\n",
@@ -6721,11 +6721,11 @@ procedure main(void) {
         }
         for (decl, says) in [
             (
-                "constant R__HEADING[Heading] := {\n    WEST__HEADING := NORTH__HEADING,\n    NORTH__HEADING := EAST__HEADING,\n    NORTH__HEADING := SOUTH__HEADING,\n};\n",
+                "constant R__HEADING[heading] := {\n    WEST__HEADING := NORTH__HEADING,\n    NORTH__HEADING := EAST__HEADING,\n    NORTH__HEADING := SOUTH__HEADING,\n};\n",
                 "missing `EAST__HEADING`, `SOUTH__HEADING`; listed more than once: `NORTH__HEADING`",
             ),
             (
-                "constant R__HEADING[Heading] := {\n    NORTH__HEADING,\n    EAST__HEADING,\n    SOUTH__HEADING,\n    WEST__HEADING,\n};\n",
+                "constant R__HEADING[heading] := {\n    NORTH__HEADING,\n    EAST__HEADING,\n    SOUTH__HEADING,\n    WEST__HEADING,\n};\n",
                 "so each item names its member",
             ),
             (
@@ -6733,11 +6733,11 @@ procedure main(void) {
                 "is indexed by position, so its items don't name",
             ),
             (
-                "constant R__COUNT_I[Register] := {\n    A__REGISTER := 1,\n    C__REGISTER := 2,\n};\n",
-                "`C__REGISTER` is not a member of `Register`",
+                "constant R__COUNT_I[register] := {\n    A__REGISTER := 1,\n    C__REGISTER := 2,\n};\n",
+                "`C__REGISTER` is not a member of `register`",
             ),
             (
-                "variable q__count_i_queue[Register] range -1_000_000_000 .. 1_000_000_000 := {};\n",
+                "variable q__count_i_queue[register] range -1_000_000_000 .. 1_000_000_000 := {};\n",
                 "a collection's capacity is a number",
             ),
         ] {
@@ -6748,19 +6748,19 @@ procedure main(void) {
             );
         }
         // Mixing named and plain items is a syntax error.
-        let d = codes("constant R__COUNT_I[Register] := {\n    A__REGISTER := 1,\n    2,\n};\n");
+        let d = codes("constant R__COUNT_I[register] := {\n    A__REGISTER := 1,\n    2,\n};\n");
         assert!(d.iter().any(|d| d.0 == "L0828"), "{d:?}");
     }
 
     /// K11: a proof-line word is a name outside proof lines, so a record
-    /// may be called `Invariant`, while the same word opens a proof line.
+    /// may be called `invariant`, while the same word opens a proof line.
     #[test]
     fn a_proof_word_names_a_type_outside_proof_lines() {
         let recipes = vec![super::Recipe {
             file: "words.recipe".into(),
-            source: "record Invariant {\n    from__count_i range 0 .. 9;\n}\n".into(),
+            source: "record invariant {\n    from__count_i range 0 .. 9;\n}\n".into(),
         }];
-        let src = "procedure main(void) {\n    variable x__invariant := Invariant {\n        from__count_i := 1,\n    };\n    -- invariant x__invariant.from__count_i >= 0;\n    write_output(\"{x__invariant.from__count_i}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+        let src = "procedure main(void) {\n    variable x__invariant := invariant {\n        from__count_i := 1,\n    };\n    -- invariant x__invariant.from__count_i >= 0;\n    write_output(\"{x__invariant.from__count_i}\");\n    write_output(\"\\n\");\n    return;\n}\n";
         let (_, diags) = super::front_end_with(src, &recipes);
         let errors: Vec<_> = diags
             .iter()
@@ -6775,7 +6775,7 @@ procedure main(void) {
     pub(crate) const KEYED_FILL: &str = r#"procedure main(void) {
     constant FIVE__COUNT_I := 5;
     constant SEVEN__COUNT_I := 7;
-    variable steps__count_i[Heading] range ? := {
+    variable steps__count_i[heading] range ? := {
         all := 0,
         WEST__HEADING := SEVEN__COUNT_I,
         EAST__HEADING := FIVE__COUNT_I,
@@ -6829,7 +6829,7 @@ procedure main(void) {
         );
         // `all` comes first, and a fill alone has no comma.
         let d = found(
-            "constant R__COUNT_I[Heading] := {\n    NORTH__HEADING := 1,\n    all := 0,\n};\n",
+            "constant R__COUNT_I[heading] := {\n    NORTH__HEADING := 1,\n    all := 0,\n};\n",
         );
         assert!(
             d.iter()
@@ -6840,7 +6840,7 @@ procedure main(void) {
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].0, "L0234");
         // A member named twice, and keys on an array indexed by position.
-        let d = found("constant R__COUNT_I[Heading] := {\n    all := 0,\n    NORTH__HEADING := 1,\n    NORTH__HEADING := 1,\n};\n");
+        let d = found("constant R__COUNT_I[heading] := {\n    all := 0,\n    NORTH__HEADING := 1,\n    NORTH__HEADING := 1,\n};\n");
         assert!(
             d.iter().any(|d| d.0 == "L0828"
                 && d.1.contains("listed more than once: `NORTH__HEADING`")

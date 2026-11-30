@@ -71,7 +71,7 @@ pub enum Kw {
     Ascending,
     Descending,
     // An outside encoding of a choice (R80, R122), the type first (K5):
-    // `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
+    // `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
     Encoding,
     // Bits a record's bit encoding leaves unused (LN-278): `unused :=
     // bits[first + 15 .. last],`, written 0 and ignored when read.
@@ -336,7 +336,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // local common.parsing { line_length__count_i as width__count_i };`.
     // Reserved everywhere in source, as every source word is (K11).
     current("as", KeywordKind::Declaration, Kw::As),
-    // Outcomes (R38), declared in recipes: `outcome Parsed_Line {
+    // Outcomes (R38), declared in recipes: `outcome parsed_line {
     // WIRE__PARSED_LINE gives instruction__instruction, ... }`.
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
     current("gives", KeywordKind::Declaration, Kw::Gives),
@@ -355,7 +355,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("ascending", KeywordKind::Declaration, Kw::Ascending),
     current("descending", KeywordKind::Declaration, Kw::Descending),
     // An outside encoding of a choice, declared in a recipe (R80, R122),
-    // the type first (K5): `encoding Head_Status exit_code {
+    // the type first (K5): `encoding head_status exit_code {
     // SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`.
     current("encoding", KeywordKind::Declaration, Kw::Encoding),
     // Unused bits in a record's bit encoding (LN-278): `unused :=
@@ -365,7 +365,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // below { ... } } end context_x` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
     // A choice whose members are in order (LN-300), before its `choice`:
-    // `ordered choice Gear { ... }` gives it `<`, `minimum` and
+    // `ordered choice gear { ... }` gives it `<`, `minimum` and
     // `maximum`. Reserved only where types are declared, in recipes and
     // `.liner` specs (K11).
     declarations("ordered", Kw::Ordered),
@@ -1720,7 +1720,7 @@ mod tests {
     }
 
     /// K11: a proof-line word is a keyword inside a proof line and a name
-    /// everywhere else, so `Invariant` may name a type.
+    /// everywhere else, so `invariant` may name a type.
     #[test]
     fn proof_words_are_keywords_only_in_proof_lines() {
         for entry in KEYWORDS.iter().filter(|e| e.scope == Scope::Proof) {

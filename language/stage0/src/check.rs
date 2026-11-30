@@ -6,7 +6,7 @@
 //! Types come from names (R1, R3): a value whose unit (after `__`) is a
 //! record or choice from a recipe holds that record or choice, and a unit
 //! that ends in `_n`, after everything else (`_i_n`, `flag_n`), is
-//! nullable (R82, LN-005). Any other value is a single value (`Kind::Scalar`): a
+//! nullable (R82, LN-005). Any other value is a single value (`kind::Scalar`): a
 //! whole number, a flag, a character, a bit pattern, or a byte, with the
 //! type its unit or literal gives (`types.rs`). This checker works on the
 //! program as written, before lowering; the type table of the lowered
@@ -42,21 +42,6 @@ use crate::types::Type;
 mod array_ops;
 
 /// The single-value type a plain unit gives (an element's, for text).
-/// `Wire_Name` for `wire_name` or `WIRE_NAME`: a type name's casing (R79).
-fn capitalized_words(text: &str) -> String {
-    text.split('_')
-        .map(|w| {
-            let lower = w.to_ascii_lowercase();
-            let mut chars = lower.chars();
-            match chars.next() {
-                Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("_")
-}
-
 fn scalar_of_unit(unit: &str) -> Type {
     match unit {
         "flag" => Type::Flag,
@@ -212,7 +197,7 @@ struct Sym {
     nullable: bool,
     unit: Option<String>,
     /// For an array: the choice that indexes each declared dimension
-    /// (`[Heading]`, R102), or `None` for a dimension indexed by position.
+    /// (`[heading]`, R102), or `None` for a dimension indexed by position.
     /// Empty when no dimension is a choice.
     choice_dims: Vec<Option<String>>,
     /// For a declared array: the size of each dimension (a named text
@@ -502,7 +487,7 @@ impl Checker {
 
     /// If `norm` is the name of an outcome or choice member (names ignore
     /// case), the member as declared and what it belongs to:
-    /// ("LENGTH__MEASURED_LENGTH", "the outcome `Measured_Length`").
+    /// ("LENGTH__MEASURED_LENGTH", "the outcome `measured_length`").
     fn member_named(&self, norm: &str) -> Option<(String, String)> {
         let in_outcome = self.outcomes.values().find_map(|t| {
             let m = t.members.iter().find(|m| m.norm == norm)?;
@@ -1284,7 +1269,7 @@ impl Checker {
                     let shown = &name.text[name.text.len() - unit.len()..name.text.len() - 2];
                     self.diags.push(
                         Diagnostic::error("L0409", name.span, msg).with_help(format!(
-                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome Parsed_Ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
+                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome parsed_ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
                             kind.word()
                         )),
                     );
@@ -1387,7 +1372,7 @@ impl Checker {
         }
         if unit == "text" {
             return Some(
-                "text needs a length: declare a named text type in a recipe, `type Wire_Name is text[2];`"
+                "text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
                     .into(),
             );
         }
@@ -1660,7 +1645,7 @@ impl Checker {
         None
     }
 
-    /// The choice a dimension names (`[Heading]`, R102), if it names one.
+    /// The choice a dimension names (`[heading]`, R102), if it names one.
     fn dim_choice(&self, dim: &Expr) -> Option<String> {
         match &dim.kind {
             ExprKind::Name(n) if self.choices.contains_key(&n.norm) => Some(n.norm.clone()),
@@ -2021,20 +2006,11 @@ impl Checker {
                 "L0803",
                 name.span,
                 format!("`{}` is not a type name", name.text),
-                "type names are Capitalized_Words with single underscores, e.g. `Wheel_State`",
+                "type names are lower case words with single underscores, e.g. `wheel_state`",
             );
             return false;
         }
-        if !names::is_capitalized_words(&name.text) {
-            self.diags.push(
-                Diagnostic::warning(
-                    "L0906",
-                    name.span,
-                    format!("type `{}` should be Capitalized_Words", name.text),
-                )
-                .with_help(format!("write `{}`", capitalized_words(&name.text))),
-            );
-        }
+        names::check_type_case(&name.text, name.span, &mut self.diags);
         if self.is_type(&name.norm) {
             self.err(
                 "L0604",
@@ -2049,10 +2025,9 @@ impl Checker {
         true
     }
 
-    /// `type Wire_Name is text[2];` (R95): a type name, Capitalized_Words
-    /// like every type (LN-003, a warning otherwise), that reads as a unit
-    /// in lower case (`name__wire_name`), made from `text` with a positive
-    /// size.
+    /// `type wire_name is text[2];` (R95): a type name, lower case like
+    /// every type (LN-1317, a warning otherwise), that reads as a unit
+    /// (`name__wire_name`), made from `text` with a positive size.
     fn check_text_type(&mut self, t: &TextTypeDecl) {
         if !names::check_shape(&t.name.text, t.name.span, &mut self.diags) {
             return;
@@ -2077,20 +2052,11 @@ impl Checker {
                 "L0819",
                 t.name.span,
                 msg,
-                "e.g. `type Wire_Name is text[2];`, then `name__wire_name`",
+                "e.g. `type wire_name is text[2];`, then `name__wire_name`",
             );
             return;
         }
-        if !names::is_capitalized_words(&t.name.text) {
-            self.diags.push(
-                Diagnostic::warning(
-                    "L0906",
-                    t.name.span,
-                    format!("type `{}` should be Capitalized_Words", t.name.text),
-                )
-                .with_help(format!("write `{}`", capitalized_words(&t.name.text))),
-            );
-        }
+        names::check_type_case(&t.name.text, t.name.span, &mut self.diags);
         if self.is_type(norm) {
             self.err(
                 "L0604",
@@ -2107,7 +2073,7 @@ impl Checker {
                 "L0819",
                 t.base.span,
                 format!("a named type is made from `text`, not `{}`", t.base.text),
-                "named number types with ranges come later; for now write `type Name is text[N];`",
+                "named number types with ranges come later; for now write `type name is text[N];`",
             );
         }
         let size = match &t.size.kind {
@@ -2298,7 +2264,7 @@ impl Checker {
                         "L0615",
                         dim.span,
                         "a field's array size must be a positive whole number or a choice",
-                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`, or the choice that indexes it, `registers__count_i[Register];` (R102)",
+                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`, or the choice that indexes it, `registers__count_i[register];` (R102)",
                     );
                 }
             }
@@ -2400,7 +2366,7 @@ impl Checker {
         }
     }
 
-    /// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`
+    /// `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`
     /// (R80, R122, LN-301): a declared choice or record, one encoding of it
     /// at each boundary. A record's is a bit layout, which `bitpack.rs`
     /// checks. A choice's lists every member exactly once, each with a
@@ -2478,7 +2444,7 @@ impl Checker {
                     "`{}` {what}: an encoding encodes a choice or a record",
                     e.of.text
                 ),
-                "declare the choice in a recipe, `choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`, then its encoding",
+                "declare the choice in a recipe, `choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`, then its encoding",
             );
             return;
         };
@@ -2688,7 +2654,7 @@ impl Checker {
                 "L0836",
                 e.target.span,
                 format!("`exit_code` encodes a choice, and `{}` is a record", e.of.text),
-                "a program's status is a member of a choice (R122); a record's encoding is a bit layout at a boundary of its own, such as `encoding Wheel_Speed chassis_can { ... }`",
+                "a program's status is a member of a choice (R122); a record's encoding is a bit layout at a boundary of its own, such as `encoding wheel_speed chassis_can { ... }`",
             );
             return false;
         }
@@ -2709,7 +2675,7 @@ impl Checker {
         true
     }
 
-    /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+    /// `outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction,
     /// MALFORMED__PARSED_LINE, }` (R38): members named like a choice's, each
     /// with payloads (none, one, or several in parentheses), each a value of
     /// any type a record field may hold, arrays included.
@@ -2806,7 +2772,7 @@ impl Checker {
             ))
         } else if unit == "text" {
             Some(
-                "a payload text needs a length: declare a named text type in a recipe, `type Wire_Name is text[2];`"
+                "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
                     .to_string(),
             )
         } else if before.iter().any(|f| f.name.norm == p.norm) {
@@ -3247,7 +3213,7 @@ impl Checker {
         }
         let mut sizes = Vec::new();
         for dim in &d.dims {
-            // `[Heading]`: as many elements as the choice has members (R102).
+            // `[heading]`: as many elements as the choice has members (R102).
             if let Some(c) = self.dim_choice(dim) {
                 sizes.push(self.choices[&c].members.len().max(1));
                 continue;
@@ -3714,7 +3680,7 @@ impl Checker {
                         format!(
                             "`{what}` is indexed by position, so its items don't name choice members"
                         ),
-                        "list the items one per line in order, or declare the array with the choice as its size: `variable x__count_i[Register] range ? := { A__REGISTER := 0, ... };` (R102)",
+                        "list the items one per line in order, or declare the array with the choice as its size: `variable x__count_i[register] range ? := { A__REGISTER := 0, ... };` (R102)",
                     );
                 } else if items.len() != n {
                     self.diags.push(
@@ -6322,7 +6288,7 @@ impl Checker {
             // Arguments are read where they are written, so views go here.
             self.read(a);
             // LN-1265: `watch` takes a connection, `raise` and `overrun` a
-            // member of `Task_Part` (`tasks.rs` checks which).
+            // member of `task_part` (`tasks.rs` checks which).
             if builtin.is_some_and(|b| matches!(b.name, "watch" | "raise" | "overrun")) {
                 continue;
             }

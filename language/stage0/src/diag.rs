@@ -547,10 +547,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0235",
         "An encoding names its type first",
         "An encoding gives a choice's or a record's values at a boundary, in a recipe, the \
-      type first and then the boundary (K5): `encoding Head_Status exit_code { \
+      type first and then the boundary (K5): `encoding head_status exit_code { \
       SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`, and a record's bit layout \
-      `encoding Wheel_Speed chassis_can { ... }`. The order before K5, `encoding \
-      exit_code of Head_Status`, gave `of` a second meaning beside `reading of`, and each \
+      `encoding wheel_speed chassis_can { ... }`. The order before K5, `encoding \
+      exit_code of head_status`, gave `of` a second meaning beside `reading of`, and each \
       keyword has one meaning (R27). Ada names the type first too, `for Head_Status use \
       (...)`; C and Rust number the enum itself. Fix: swap the two names and leave out \
       `of`.",
@@ -572,7 +572,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0251",
         "Only a choice is `ordered`",
         "`ordered` goes before `choice` in a recipe or a `.liner` spec: `ordered choice \
-      Run_Status { SUCCESS__RUN_STATUS, FAILURE__RUN_STATUS, }` gives the choice's members \
+      run_status { SUCCESS__RUN_STATUS, FAILURE__RUN_STATUS, }` gives the choice's members \
       `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order they are listed (LN-300). \
       A choice without it compares only with `==` and `!=` (L0810), so an order is used only \
       where it was declared on purpose, as Rust orders an enum only where it derives \
@@ -610,7 +610,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Text's one size, in brackets, is its capacity: `line__text[80]` (LN-231). Two \
       sizes would read two ways, as an array of texts or as a grid of characters, so \
       neither is written that way. An array of texts names a text type from a recipe \
-      (`type Room_Name is text[80];`, then `rooms__room_name[100]`), so each text's \
+      (`type room_name is text[80];`, then `rooms__room_name[100]`), so each text's \
       capacity is declared once; a grid of characters is a character array with named \
       dimensions (`keypad__character[row: 5, column: 5]`). Compared: Ada declares the \
       bounded string type first and an array of it after, as Lane does; C writes `char \
@@ -667,11 +667,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0290",
-        "Two parts of a program's system with one name in `Task_Part`",
-        "A program with tasks gets a choice, `Task_Part`, made from its bakery (LN-1301): one \
+        "Two parts of a program's system with one name in `task_part`",
+        "A program with tasks gets a choice, `task_part`, made from its bakery (LN-1301): one \
       member for each task, interrupt, and health step, by its name (`idle_control` is \
       `IDLE_CONTROL__TASK_PART`), and one for each channel, by the description before its \
-      `__` (`faults__fault_event_channel` is `FAULTS__TASK_PART`). A `Task_Fault` names its \
+      `__` (`faults__fault_event_channel` is `FAULTS__TASK_PART`). A `task_fault` names its \
       source by it, and a test program's scenario names an interrupt to raise or a task to \
       overrun by it, so each part needs a member of its own: a task named like a channel's \
       description, two channels with one description, or a task's name with `__` in it \
@@ -681,10 +681,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0280",
         "Only a choice's own module encodes it",
-        "A `.liner` may hold the encoding of a choice it declares (LN-1161): `choice Verdict { \
-      PASSED__VERDICT, FAILED__VERDICT, }` and `encoding Verdict exit_code { PASSED__VERDICT := 0, \
+        "A `.liner` may hold the encoding of a choice it declares (LN-1161): `choice verdict { \
+      PASSED__VERDICT, FAILED__VERDICT, }` and `encoding verdict exit_code { PASSED__VERDICT := 0, \
       FAILED__VERDICT := 1, }` side by side in `common/answers.liner`. The encoding comes with the \
-      choice: a program that lists `Verdict` in its `use` line gets both, and one that doesn't gets \
+      choice: a program that lists `verdict` in its `use` line gets both, and one that doesn't gets \
       neither, so no recipe has to name a choice some of its programs don't import. A choice declared \
       in a `.liner` is encoded only there, never by an importer's recipe, so every program that uses \
       it gets the same codes; and a `.liner` encodes only the choices it declares. A record's bit \
@@ -1192,7 +1192,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A local declaration may not reuse a name from an enclosing scope, including global \
       names and parameters.\n\
       The members of outcomes and choices are global names too, and names ignore case \
-      (R28), so a value can't take a member's name: in an outcome `Measured_Length` with the \
+      (R28), so a value can't take a member's name: in an outcome `measured_length` with the \
       member `LENGTH__MEASURED_LENGTH`, a parameter `length__measured_length` is that \
       member's name. The message names the member and its outcome or choice, and the \
       value's uses in its block are the value's, so nothing else is reported for them.\n\
@@ -1995,7 +1995,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       in each folder above it up to the project root (the folder holding `lane.bakery`; \
       without one, only the file's own folder): a recipe applies to its folder and every \
       folder below it. For now a recipe holds only `record`, `choice`, `outcome`, `encoding`, \
-      named text type (`type Wire_Name is text[2];`), and `unit` declarations; constants, \
+      named text type (`type wire_name is text[2];`), and `unit` declarations; constants, \
       variables, functions, and procedures go in `.lane` files. (Numeric types come later.)",
     ),
     (
@@ -2008,8 +2008,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0803",
         "Malformed type declaration",
-        "A type name is Capitalized_Words with single underscores and no `__` \
-      (`Wheel_State`); `__` belongs to value names, between description and unit. A record \
+        "A type name is lower case words with single underscores and no `__` \
+      (`wheel_state`); `__` belongs to value names, between description and unit. A record \
       has at least one field and a choice at least one member. A record may not contain \
       itself, directly or through other records: all memory is static (R5), so its size \
       would be infinite.",
@@ -2018,13 +2018,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0804",
         "Choice member naming",
         "A choice member is named like a constant, `NAME__CHOICE`, where the part after `__` \
-      is the choice's own name (R80): `choice Gate { AND__GATE, OR__GATE, }`. Members are \
+      is the choice's own name (R80): `choice gate { AND__GATE, OR__GATE, }`. Members are \
       numbered in order and have no manual values.",
     ),
     (
         "L0805",
         "Unknown record type",
-        "A record literal names a declared record: `Wheel_State { ... }`. Records are \
+        "A record literal names a declared record: `wheel_state { ... }`. Records are \
       declared with `record` in a `.recipe` file in the program's folder.",
     ),
     (
@@ -2064,7 +2064,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       no ordering, and no use as an index, since members are names, not numbers. Records \
       compare with `==` and `!=`, field by field, against the same record. Built-ins such \
       as `minimum` work on numbers, characters, and bit patterns only. A choice declared \
-      `ordered choice Run_Status { ... }` in its recipe also takes `<`, `<=`, `>`, `>=`, \
+      `ordered choice run_status { ... }` in its recipe also takes `<`, `<=`, `>`, `>=`, \
       `minimum` and `maximum` between two of its own members, by the order they are listed \
       (LN-300); on any other choice the help of this error says so.",
     ),
@@ -2161,8 +2161,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       no built-in exit-status number: the program declares a choice that says what each \
       status means, and, separately, an encoding that gives each member its exit code at \
       the boundary (R80), both in a recipe:\n\n\
-      choice Head_Status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
-      encoding Head_Status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      choice head_status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
+      encoding head_status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
       The main procedure, `procedure head__head_status(void)`, ends with `return \
       FAILED__HEAD_STATUS;` to fail, and helpers give their status back to it as members of \
@@ -2296,7 +2296,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       line each, written `:=` as in a keyed list (LN-301). The boundary `exit_code` is the \
       status a process exits with, read when the main procedure gives a member of the choice (R122, \
       L0631):\n\n\
-      encoding Head_Status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      encoding head_status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
       The choice (or record, L0890) must be declared; every member is listed exactly once, \
       one per line, each with its code written out (recipes have no constants), in any \
@@ -2305,7 +2305,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       boundary is a bit encoding's (a bus, a register): a code is the raw bits of a choice \
       field, written in binary or hex (L0837), so each code is written once, and `null := \
       0b11,` names a code that decodes to `null` in a nullable field (LN-276):\n\n\
-      encoding Wheel_Direction chassis_can {\n    STANDSTILL__WHEEL_DIRECTION := 0b00,\n    \
+      encoding wheel_direction chassis_can {\n    STANDSTILL__WHEEL_DIRECTION := 0b00,\n    \
       FORWARD__WHEEL_DIRECTION := 0b01,\n    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := \
       0b11,\n}\n\n\
       `is` for `:=` is refused with the fix. Ada's representation clause, `for Head_Status \
@@ -2349,9 +2349,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `MOST_SIGNIFICANT_FIRST__BYTE_ORDER`; and its bit numbering, \
       `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` or \
       `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING` (words of the encoding, spelled as \
-      members of `Byte_Order` and `Bit_Numbering` are). Lane never assumes either, and never takes the \
+      members of `byte_order` and `bit_numbering` are). Lane never assumes either, and never takes the \
       target's (LN-274):\n\n\
-      encoding Wheel_Speed chassis_can {\n    byte[8],\n    \
+      encoding wheel_speed chassis_can {\n    byte[8],\n    \
       LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    \
       braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 .. first + 2],\n    \
       speed__sixteenth_kilometres_per_hour_i := bits[first + 3 .. first + 14],\n    \
@@ -2463,11 +2463,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0819",
         "Named text type",
-        "A recipe may name a text of a fixed length (R95): `type Wire_Name is text[2];`. \
+        "A recipe may name a text of a fixed length (R95): `type wire_name is text[2];`. \
       A value whose unit is `wire_name` (`target__wire_name`) is then text of exactly 2 \
       characters, padded with spaces, and takes no representation letter. The name is \
-      Capitalized_Words like every type (L0906 warns otherwise, LN-003) and is written \
-      in lower case where it is a unit; it can't look like a built-in unit (`text`, `flag`, `bits32`, \
+      lower case like every type (L0906 warns otherwise, LN-1317), as it is where it is \
+      a unit; it can't look like a built-in unit (`text`, `flag`, `bits32`, \
       ...), a representation letter (`_i`, `_n`), or a collection kind (`_queue`, `_set`, \
       `_map`), and the size is a positive whole number. Only text types can be named for \
       now; ranged numeric types come later.",
@@ -2614,9 +2614,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0828",
         "Arrays indexed by a choice",
         "An array's dimension may be a choice instead of a size (R102): \
-      `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` \
-      or `variable registers__count_i[Register] range ? := { all := 0 };`, also a record field's \
-      (`registers__count_i[Register];` in a recipe). It has one element per member. A list \
+      `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` \
+      or `variable registers__count_i[register] range ? := { all := 0 };`, also a record field's \
+      (`registers__count_i[register];` in a recipe). It has one element per member. A list \
       names every member exactly once, one `MEMBER := value,` per line (a missing, \
       repeated, or foreign member is an error that lists them, as with `on`); `{ all := v }` \
       fills it. It is indexed with a value of that choice, `x[kind__gate]`, never with a \
@@ -2628,7 +2628,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0829",
         "Outcome payloads",
-        "An outcome (R38) is declared in a recipe: `outcome Parsed_Line { WIRE__PARSED_LINE \
+        "An outcome (R38) is declared in a recipe: `outcome parsed_line { WIRE__PARSED_LINE \
       gives instruction__instruction, MALFORMED__PARSED_LINE, }`, one member per line with a \
       trailing comma, members named like a choice's (`NAME__OUTCOME`, L0804). A member gives \
       no value, one named like a record field, or several in parentheses. A payload may be a \
@@ -3018,7 +3018,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       again while one waits) is written to the run's output, and told to the health step \
       if the program has a `health` block.\n\
       Fix: write the scenario as a procedure of the test program, taking the connections \
-      it uses, and name an interrupt or task by its member of `Task_Part`.",
+      it uses, and name an interrupt or task by its member of `task_part`.",
     ),
     (
         "L0873",
@@ -3122,9 +3122,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A recipe declares a reading scale with the keyword `reading` (R101): `unit celsius is \
       reading of kelvin offset 27_315/100;`, or `unit timestamp_seconds is reading of seconds;`. \
       The earlier spelling `is point of` is no longer accepted; `point` is not a keyword, so \
-      a record may be called `Point`. `reading`, `of`, and `offset` are keywords, reserved \
-      everywhere and in any case (R93), so a record, unit, or value can't be named `Reading` \
-      or `of`: choose a fuller name (`Compound_Reading`).",
+      a record may be called `point`. `reading`, `of`, and `offset` are keywords, reserved \
+      everywhere and in any case (R93), so a record, unit, or value can't be named `reading` \
+      or `of`: choose a fuller name (`compound_reading`).",
     ),
     (
         "L0851",
@@ -3602,15 +3602,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Name casing",
         "Variables, functions, parameters, and units are written in lower snake_case (R31, \
       LN-003). A value holding a record is a variable like any other: \
-      `front__wheel_state`, never in capitalized words (R79).",
+      `front__wheel_state`, never with capitals (R79).",
     ),
     (
         "L0906",
         "Type name casing",
         "Type names (records, choices, outcomes, and named text types) are written in \
-      Capitalized_Words (R79, LN-003): `Wheel_State`, `Gate`, `Wire_Name`. Where a type is \
-      a value's unit it is lower case like any unit (`front__wheel_state`). Names are \
-      case-insensitive (R28), so this is a style rule the formatter will enforce.",
+      lower case (R31, R79, LN-1317): `wheel_state`, `gate`, `wire_name`, the language's \
+      own `task_fault` and `task_part` included. A type is a unit, and units are lower \
+      case, so the name reads the same where it is declared (`record wheel_state {`) and \
+      where it is a value's unit (`front__wheel_state`). Capitals are for constants and \
+      choice members (`FRONT__WHEEL_STATE`, `AND__GATE`). Names are case-insensitive (R28), \
+      so `wheel_state` is the same name: a capital is a style warning, whose help gives \
+      the lower-case name, and the formatter will enforce it.",
     ),
     (
         "L0904",

@@ -51,11 +51,11 @@ const BAKERY: (&str, &str) = ("lane.bakery", "// The project root.\n");
 
 const TYPES: (&str, &str) = (
     "types.recipe",
-    "record Point {
+    "record point {
     x__count_i range -1_000_000_000 .. 1_000_000_000;
     y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
-outcome Parsed_Point {
+outcome parsed_point {
     POINT__PARSED_POINT gives point__point,
     EMPTY__PARSED_POINT,
     BAD__PARSED_POINT gives column__count_i range -1_000_000_000 .. 1_000_000_000,
@@ -99,7 +99,7 @@ function point_of__parsed_point(line__text[]) {
     return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
     return BAD__PARSED_POINT(COMMA__COUNT_I_N + 1)
             if character_code(line__text[first + COMMA__COUNT_I_N + 1]) < ZERO_CODE__COUNT_I;
-    return POINT__PARSED_POINT(Point {
+    return POINT__PARSED_POINT(point {
         x__count_i := digit_value__count_i(line__text[first]),
         y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_I_N + 1]),
     });
@@ -478,7 +478,7 @@ fn recipes_apply_to_the_folders_below() {
     let main = "constant HEIGHT__COUNT_I := 2;
 
 procedure main(void) {
-    variable p__point := Point {
+    variable p__point := point {
         x__count_i := 1,
         y__count_i := HEIGHT__COUNT_I,
     };
@@ -566,14 +566,14 @@ procedure main(void) {
 /// the choice, on the VM and natively, and must import the choice.
 #[test]
 fn a_choice_indexed_constant_crosses_a_boundary() {
-    let spec = "choice Heading {
+    let spec = "choice heading {
     NORTH__HEADING,
     EAST__HEADING,
     SOUTH__HEADING,
     WEST__HEADING,
 }
 
-constant STEP_X__COUNT_I[Heading] := {
+constant STEP_X__COUNT_I[heading] := {
     NORTH__HEADING := 0,
     EAST__HEADING := 1,
     SOUTH__HEADING := 0,
@@ -582,7 +582,7 @@ constant STEP_X__COUNT_I[Heading] := {
 
 function turned_right__heading(facing__heading);
 ";
-    let body = "constant RIGHT_OF__HEADING[Heading] := {
+    let body = "constant RIGHT_OF__HEADING[heading] := {
     NORTH__HEADING := EAST__HEADING,
     EAST__HEADING := SOUTH__HEADING,
     SOUTH__HEADING := WEST__HEADING,
@@ -593,7 +593,7 @@ function turned_right__heading(facing__heading) {
     return RIGHT_OF__HEADING[facing__heading];
 }
 ";
-    let main = "use local common.turns { Heading, STEP_X__COUNT_I, turned_right__heading };
+    let main = "use local common.turns { heading, STEP_X__COUNT_I, turned_right__heading };
 
 procedure main(void) {
     write_output(\"{STEP_X__COUNT_I[WEST__HEADING]}\");
@@ -636,7 +636,7 @@ procedure main(void) {
     // The importer must see the choice.
     let p = files(
         "choice_table_unseen",
-        &main.replace("{ Heading, ", "{ ").replace(
+        &main.replace("{ heading, ", "{ ").replace(
             "STEP_X__COUNT_I[WEST__HEADING]",
             "STEP_X__COUNT_I.capacity()",
         ),
@@ -752,7 +752,7 @@ fn an_imported_item_may_be_renamed_with_as() {
     // A type is not renamed (L0260, LN-1340).
     let typed = MAIN.replace(
         "point_of__parsed_point };",
-        "point_of__parsed_point };\nuse local common.shapes { Shape as Form };",
+        "point_of__parsed_point };\nuse local common.shapes { shape as Form };",
     );
     let p = Project::new(
         "renamed_type",
@@ -763,7 +763,7 @@ fn an_imported_item_may_be_renamed_with_as() {
             BODY,
             (
                 "common/shapes.liner",
-                "record Shape {\n    sides__count_i range 0 .. 9;\n}\n",
+                "record shape {\n    sides__count_i range 0 .. 9;\n}\n",
             ),
             ("common/shapes.lane", "// Only the type.\n"),
             ("app/main.lane", &typed),
@@ -782,12 +782,12 @@ fn an_imported_item_may_be_renamed_with_as() {
 /// that choice, and a `.liner` encodes only its own choices (L0280).
 #[test]
 fn a_choices_encoding_in_its_liner_comes_with_it() {
-    let spec = "choice Verdict {
+    let spec = "choice verdict {
     PASSED__VERDICT,
     FAILED__VERDICT,
 }
 
-encoding Verdict exit_code {
+encoding verdict exit_code {
     PASSED__VERDICT := 0,
     FAILED__VERDICT := 3,
 }
@@ -800,7 +800,7 @@ procedure verdict__verdict(passed__flag);
     return FAILED__VERDICT;
 }
 ";
-    let main = "use local common.answers { verdict__verdict, Verdict };
+    let main = "use local common.answers { verdict__verdict, verdict };
 
 procedure check__verdict(void) {
     variable v__verdict := verdict__verdict(false);
@@ -850,7 +850,7 @@ procedure check__verdict(void) {
     let mut owned = files(&main, spec);
     owned.push((
         "app/status.recipe".to_string(),
-        "encoding Verdict exit_code {\n    PASSED__VERDICT := 0,\n    FAILED__VERDICT := 1,\n}\n"
+        "encoding verdict exit_code {\n    PASSED__VERDICT := 0,\n    FAILED__VERDICT := 1,\n}\n"
             .to_string(),
     ));
     let refs: Vec<(&str, &str)> = owned
@@ -867,11 +867,11 @@ procedure check__verdict(void) {
     let mut owned = files(&main, spec);
     owned.push((
         "common/kinds.recipe".to_string(),
-        "choice Kind {\n    A__KIND,\n    B__KIND,\n}\n".to_string(),
+        "choice kind {\n    A__KIND,\n    B__KIND,\n}\n".to_string(),
     ));
     owned[1]
         .1
-        .push_str("\nencoding Kind exit_code {\n    A__KIND := 0,\n    B__KIND := 1,\n}\n");
+        .push_str("\nencoding kind exit_code {\n    A__KIND := 0,\n    B__KIND := 1,\n}\n");
     let refs: Vec<(&str, &str)> = owned
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))
@@ -889,7 +889,7 @@ procedure check__verdict(void) {
 /// the collection in its member's branch.
 #[test]
 fn a_collection_payload_crosses_a_module_boundary() {
-    let spec = "outcome Parsed_Numbers {
+    let spec = "outcome parsed_numbers {
     NUMBERS__PARSED_NUMBERS gives numbers__count_i_set[8] range 0 .. 9,
     MALFORMED__PARSED_NUMBERS,
 }
@@ -914,7 +914,7 @@ function numbers_of__parsed_numbers(line__text[]) {
     return NUMBERS__PARSED_NUMBERS(found__count_i_set);
 }
 ";
-    let main = "use local common.numbers { numbers_of__parsed_numbers, Parsed_Numbers };
+    let main = "use local common.numbers { numbers_of__parsed_numbers, parsed_numbers };
 
 procedure show(line__text[]) {
     variable parsed__parsed_numbers := numbers_of__parsed_numbers(line__text);

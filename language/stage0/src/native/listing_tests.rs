@@ -277,7 +277,7 @@ procedure main(void) {
     constant COUNTED__COUNT_I := 3;
     constant LARGER_SIDE__COUNT_I := 3;
     constant SMALLER_SIDE__COUNT_I := 2;
-    variable steps__count_i[Heading] range ? := { all := 0 };
+    variable steps__count_i[heading] range ? := { all := 0 };
     variable facing__heading := NORTH__HEADING;
     variable total__count_i range 0 .. 10 := 0;
     start context_walk if total__count_i < WALK_STEPS__COUNT_I {

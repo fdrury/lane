@@ -43,7 +43,9 @@ syn keyword laneCollection  channel shared
 " items start at the same place, the one defined last wins, so the general
 " items come first.
 syn match laneConstant "\<\u[A-Z0-9_]*\>"
-syn match laneType     "\<\u\l[A-Za-z0-9]*\%(_\u[A-Za-z0-9]*\)*\>"
+" A type's name where it is declared: type names are lower case like
+" units (LN-1317), so nothing else tells one from a variable.
+syn match laneType     "\%(\<\%(record\|choice\|outcome\|type\|encoding\)\s\+\)\@<=\a\w*"
 syn match laneFunction "\<\a\w*\ze\s*("
 
 syn match laneDescription         "\<\a\w\{-}\ze__\a" nextgroup=laneUnitSep

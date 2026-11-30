@@ -521,7 +521,7 @@ pub enum Id {
     ToFloat32,
     /// `square_root(x)`, of a float.
     SquareRoot,
-    /// `compare(a, b)`, giving a `Compare_Outcome`.
+    /// `compare(a, b)`, giving a `compare_outcome`.
     Compare,
     /// `x.round_toward_zero()` and the other methods on a float: a whole
     /// number (R25, LN-202). Never written as a call.

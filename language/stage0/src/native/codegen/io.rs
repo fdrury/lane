@@ -9,7 +9,7 @@
 //! of its own call site, which it is copied into, and its length.
 //! `open_file`, `create_file`, `append_file`, `read_chunk`, `write_file`,
 //! and `current_folder` give an outcome of the language's recipe
-//! (`Open_Result`, `Read_Result`, `Write_Result`, and `Folder_Result`,
+//! (`open_result`, `read_result`, `write_result`, and `folder_result`,
 //! lowered to records): it is zeroed, then filled in place, so its bytes
 //! are canonical (a null payload is zero bytes).
 

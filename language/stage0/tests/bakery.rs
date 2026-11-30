@@ -207,7 +207,7 @@ fn dependencies_are_fetched_hashed_and_imported() {
 /// signatures use (LN-664).
 const NAUTICAL_SPEC: &str = "unit nautical_miles;
 
-record Fix {
+record fix {
     north__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
     east__nautical_miles_q range 0.0 .. 1000.0 delta 0.1;
 }
@@ -226,13 +226,13 @@ function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta
     return d__nautical_miles_q + d__nautical_miles_q;
 }
 ";
-const NAUTICAL_APP: &str = "use lib geodesy.distance { Fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
+const NAUTICAL_APP: &str = "use lib geodesy.distance { fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
 
 constant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;
 constant EAST__NAUTICAL_MILES_Q delta 0.1 := 3.0;
 
 procedure main(void) {
-    constant HOME__FIX := Fix {
+    constant HOME__FIX := fix {
         north__nautical_miles_q := NORTH__NAUTICAL_MILES_Q,
         east__nautical_miles_q := EAST__NAUTICAL_MILES_Q,
     };
@@ -275,7 +275,7 @@ fn a_packages_liner_declares_the_types_it_exports() {
     // A type an imported signature names is listed (L0849).
     f.write(
         "app/unlisted.lane",
-        &NAUTICAL_APP.replace("Fix, nautical_miles, ", "Fix, "),
+        &NAUTICAL_APP.replace("fix, nautical_miles, ", "fix, "),
     );
     let (_, err, code) = f.lane("app", &["check", "unlisted.lane"]);
     assert_eq!(code, 65);
@@ -300,13 +300,13 @@ fn a_packages_liner_declares_the_types_it_exports() {
     // A listed type nothing uses is an unused import (L0845).
     f.write(
         "app/unused.lane",
-        "use lib geodesy.distance { Fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
+        "use lib geodesy.distance { fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane("app", &["check", "unused.lane"]);
     assert_eq!(code, 65);
     assert!(
         err.contains("[L0845]")
-            && err.contains("`Fix` is imported")
+            && err.contains("`fix` is imported")
             && !err.contains("`nautical_miles` is imported"),
         "{err}"
     );

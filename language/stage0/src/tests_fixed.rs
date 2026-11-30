@@ -18,7 +18,7 @@ unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit absolute is reading of kelvin;
 
-record Probe {
+record probe {
     level__metres_q range -10.0 .. 10.0 delta 0.05;
     at__seconds_q range 0.0 .. 100.0 delta 0.001;
 }
@@ -51,7 +51,7 @@ fn values_show_their_exact_decimal_at_their_delta() {
 constant HALF__METRES_Q delta 0.5 := -0.5;
 constant EIGHTH__COUNT_Q delta 1/256 := 0.125;
 constant STEP__COUNT_Q delta 0.05 := 1.1;
-constant FIRST__PROBE := Probe {
+constant FIRST__PROBE := probe {
     level__metres_q := -2.35,
     at__seconds_q := 1.25,
 };",

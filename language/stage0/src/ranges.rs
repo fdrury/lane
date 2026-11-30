@@ -544,7 +544,7 @@ struct GVar {
 
 #[derive(Default)]
 struct Globals {
-    /// Named text types and their sizes (R95): `type Molecule is text[1000];`.
+    /// Named text types and their sizes (R95): `type molecule is text[1000];`.
     text_sizes: HashMap<String, i128>,
     fns: HashMap<String, FnSig>,
     records: HashMap<String, HashMap<String, FieldSig>>,
@@ -649,7 +649,7 @@ pub struct VarEntry {
 #[derive(Debug, Clone)]
 pub struct Section {
     /// `function f__count_i`, `procedure solve`, `module level`, or
-    /// `record Point`.
+    /// `record point`.
     pub title: String,
     pub span: Span,
     pub vars: Vec<VarEntry>,

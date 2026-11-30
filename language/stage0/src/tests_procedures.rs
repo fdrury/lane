@@ -8,11 +8,11 @@ use crate::Recipe;
 
 pub(crate) const PROCEDURE_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
-record Tally {
+record tally {
     seen__count_i range 0 .. 1000;
     last__count_i range 0 .. 1000;
 }
-outcome Taken {
+outcome taken {
     TAKEN__TAKEN gives (items__count_i[3] range 0 .. 1000, taken__count_i range 1 .. 3),
     EMPTY__TAKEN,
 }
@@ -47,7 +47,7 @@ procedure doubled__centimetres_i(n__count_i range 0 .. 9) range 0 .. 900 {
 
 procedure counted__tally(tally__tally, n__count_i range 0 .. 1000) {
     write_output(\"count\\n\");
-    return Tally {
+    return tally {
         seen__count_i := minimum(tally__tally.seen__count_i + 1, LIMIT__COUNT_I),
         last__count_i := n__count_i,
     };
@@ -78,7 +78,7 @@ procedure found__count_i_n(n__count_i range 0 .. 9) range 0 .. 9 {
 procedure main(void) {
     constant THREE__COUNT_I := 3;
     variable length__metres_i range 0 .. 9 := measured__centimetres_i(THREE__COUNT_I).round_toward_zero();
-    variable tally__tally := Tally {
+    variable tally__tally := tally {
         seen__count_i := 0,
         last__count_i := 0,
     };

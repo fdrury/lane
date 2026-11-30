@@ -338,12 +338,12 @@ mod tests {
         }
     }
 
-    pub(crate) const GEARS: &str = "choice Gear_State {
+    pub(crate) const GEARS: &str = "choice gear_state {
     PARK__GEAR_STATE,
     DRIVE__GEAR_STATE,
     REVERSE__GEAR_STATE,
 }
-record Frame {
+record frame {
     gear__gear_state_n;
 }
 ";
@@ -378,7 +378,7 @@ function present__gear_state(g__gear_state_n) {
 }
 
 procedure show(f__frame) {
-    variable tally__count_i[Gear_State] range 0 .. 9 := { all := 0 };
+    variable tally__count_i[gear_state] range 0 .. 9 := { all := 0 };
     start context_gear on f__frame.gear__gear_state_n {
         null {
             write_output("null");
@@ -446,16 +446,16 @@ procedure guarded(g__gear_state_n) {
 
 procedure main(void) {
     constant FRAMES__FRAME[4] := {
-        Frame {
+        frame {
             gear__gear_state_n := DRIVE__GEAR_STATE,
         },
-        Frame {
+        frame {
             gear__gear_state_n := null,
         },
-        Frame {
+        frame {
             gear__gear_state_n := REVERSE__GEAR_STATE,
         },
-        Frame {
+        frame {
             gear__gear_state_n := PARK__GEAR_STATE,
         },
     };
@@ -504,7 +504,7 @@ last park
     /// order with `<`, `<=`, `>` and `>=`, and `minimum` and `maximum`
     /// give one of two, on both engines; a nullable one known present
     /// compares too.
-    pub(crate) const STATUSES: &str = "ordered choice Run_Status {
+    pub(crate) const STATUSES: &str = "ordered choice run_status {
     SUCCESS__RUN_STATUS,
     WARNING__RUN_STATUS,
     FAILURE__RUN_STATUS,
@@ -583,7 +583,7 @@ procedure main(void) {
     fn holes_hold_calls_elements_and_fields() {
         let recipes = vec![crate::Recipe {
             file: "spot.recipe".into(),
-            source: "record Spot {\n    x__count_i range 0 .. 9;\n    marks__count_i[2] range 0 .. 9;\n}\n".into(),
+            source: "record spot {\n    x__count_i range 0 .. 9;\n    marks__count_i[2] range 0 .. 9;\n}\n".into(),
         }];
         let src = r#"constant SIX__COUNT_I := 6;
 
@@ -592,7 +592,7 @@ function total__count_i(xs__count_i[] range 0 .. 9) range 0 .. 900 {
 }
 
 function spot__spot(x__count_i range 0 .. 9) {
-    return Spot {
+    return spot {
         x__count_i := x__count_i,
         marks__count_i := { all := x__count_i },
     };
@@ -641,7 +641,7 @@ procedure main(void) {
                 errors[0]
                     .help
                     .as_deref()
-                    .is_some_and(|h| h.contains("`ordered choice Gear_State { ... }`")),
+                    .is_some_and(|h| h.contains("`ordered choice gear_state { ... }`")),
                 "{d:#?}"
             );
         }
@@ -656,7 +656,7 @@ procedure main(void) {
         assert!(diags(ok).is_empty(), "{:#?}", diags(ok));
         let record = vec![crate::Recipe {
             file: "types.recipe".into(),
-            source: "ordered record Pair {\n    a__count_i range 0 .. 9;\n}\n".into(),
+            source: "ordered record pair {\n    a__count_i range 0 .. 9;\n}\n".into(),
         }];
         let src = "procedure main(void) {\n    return;\n}\n";
         let codes: Vec<_> = crate::front_end_with(src, &record)
@@ -718,13 +718,13 @@ procedure main(void) {
     fn nullable_values_known_present_are_values() {
         let recipe = vec![crate::Recipe {
             file: "page.recipe".into(),
-            source: "record Page {\n    length__count_i range 0 .. 99;\n}\n".into(),
+            source: "record page {\n    length__count_i range 0 .. 99;\n}\n".into(),
         }];
         let src = r#"procedure main(void) {
     constant LINE__TEXT := "ab 12";
     constant AT__COUNT_I_N := LINE__TEXT.find(" ");
     constant LETTER__CHARACTER_N := "x";
-    variable page__page := Page {
+    variable page__page := page {
         length__count_i := 0,
     };
     variable spare__count_i[3] range 0 .. 99 := { all := 0 };

@@ -35,7 +35,7 @@ pub const RECIPE_FILE: &str = "lane.recipe";
 pub const RECIPE: &str = "// The language's own recipe: the types its built-ins give.
 
 // Why a file can't be opened or read (provisional).
-choice File_Error {
+choice file_error {
     NOT_FOUND__FILE_ERROR,
     PERMISSION_DENIED__FILE_ERROR,
     IS_A_DIRECTORY__FILE_ERROR,
@@ -44,27 +44,27 @@ choice File_Error {
     NO_SPACE__FILE_ERROR,
 }
 
-outcome Open_Result {
+outcome open_result {
     OPENED__OPEN_RESULT gives file__count_i range 0 .. 9_223_372_036_854_775_807,
     FAILED__OPEN_RESULT gives open_error__file_error,
 }
 
 // A read: DATA with the bytes, of which the first `size__count_i` were
 // filled, the end, or why it failed.
-outcome Read_Result {
+outcome read_result {
     DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 .. 65_536),
     ENDED__READ_RESULT,
     FAILED__READ_RESULT gives read_error__file_error,
 }
 
-outcome Write_Result {
+outcome write_result {
     WRITTEN__WRITE_RESULT,
     FAILED__WRITE_RESULT gives write_error__file_error,
 }
 
 // The current folder: FOUND with its path, the first
 // `folder_size__count_i` bytes of `folder__byte`, or why it can't be found.
-outcome Folder_Result {
+outcome folder_result {
     FOUND__FOLDER_RESULT gives (folder__byte[4096], folder_size__count_i range 1 .. 4096),
     FAILED__FOLDER_RESULT gives folder_error__file_error,
 }
@@ -72,21 +72,21 @@ outcome Folder_Result {
 // What `on compare(a, b)` acts on (R20): `a` above `b`, the two
 // overlapping (equal, while no error band is declared, R12), or `a`
 // below `b`. Its arms are written `above`, `overlap` and `below`.
-choice Compare_Outcome {
+choice compare_outcome {
     ABOVE__COMPARE_OUTCOME,
     OVERLAP__COMPARE_OUTCOME,
     BELOW__COMPARE_OUTCOME,
 }
 ";
 
-/// The members of `Compare_Outcome`, in order (`floats::compare`).
+/// The members of `compare_outcome`, in order (`floats::compare`).
 pub const COMPARE_OUTCOMES: [&str; 3] = [
     "ABOVE__COMPARE_OUTCOME",
     "OVERLAP__COMPARE_OUTCOME",
     "BELOW__COMPARE_OUTCOME",
 ];
 
-/// The members of `File_Error`, in order.
+/// The members of `file_error`, in order.
 const FILE_ERRORS: [&str; 6] = [
     "NOT_FOUND__FILE_ERROR",
     "PERMISSION_DENIED__FILE_ERROR",
@@ -422,7 +422,7 @@ fn bytes_from(path: &std::path::Path) -> Vec<u8> {
     path.to_string_lossy().into_owned().into_bytes()
 }
 
-/// A `File_Error` member for an I/O error.
+/// A `file_error` member for an I/O error.
 fn file_error(e: &std::io::Error) -> Value {
     use std::io::ErrorKind;
     let k = match e.kind() {

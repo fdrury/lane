@@ -61,7 +61,7 @@ pub use wiring::{check_wiring, System};
 /// The types a program with tasks reads besides the language's own
 /// recipe (`process::RECIPE`): the parts of its system, and what its
 /// health step is told (LN-508, LN-1301). `clock` is the program's clock
-/// unit, which a fault's time is in; `parts` the members of `Task_Part`
+/// unit, which a fault's time is in; `parts` the members of `task_part`
 /// (`parts`), none for a program with no task.
 pub fn recipe(clock: &str, parts: &[String]) -> String {
     if parts.is_empty() {
@@ -74,20 +74,20 @@ pub fn recipe(clock: &str, parts: &[String]) -> String {
 // each task, interrupt, and health step by its name, and each channel by
 // its name's description (`faults` for `faults__fault_event_channel`).
 // Reordering the bakery changes nothing.
-choice Task_Part {{
+choice task_part {{
 {members}}}
 
 // What a program's health step is told (LN-508): the kind of fault, its
 // source, and when. The source is the task, interrupt, or health step of
 // a job stopped at its budget or an interrupt raised again while one
 // waits, and the channel of a first drop.
-choice Task_Fault_Kind {{
+choice task_fault_kind {{
     OVERRUN__TASK_FAULT_KIND,
     DROPPED__TASK_FAULT_KIND,
     EARLY__TASK_FAULT_KIND,
 }}
 
-record Task_Fault {{
+record task_fault {{
     kind__task_fault_kind;
     source__task_part;
     at__{clock}_i range 0 .. 9_223_372_036_854_775_807;
@@ -96,7 +96,7 @@ record Task_Fault {{
     )
 }
 
-/// The member of `Task_Part` a task, interrupt, or health step named
+/// The member of `task_part` a task, interrupt, or health step named
 /// `name` is, or a channel whose name is `name` (LN-1301): its name, or
 /// the channel's description before `__`, in capitals.
 pub fn part_member(name: &str) -> String {
@@ -107,7 +107,7 @@ pub fn part_member(name: &str) -> String {
     format!("{}__TASK_PART", base.to_ascii_uppercase())
 }
 
-/// The members of the program `shown`'s `Task_Part` (LN-1301), sorted so
+/// The members of the program `shown`'s `task_part` (LN-1301), sorted so
 /// the bakery's order changes nothing: its tasks, interrupts, health
 /// step, and channels. A shared value is never a fault's source, so it
 /// has none.
@@ -514,7 +514,7 @@ impl Source {
                     if !member {
                         self.scenario_misuse(
                             a.span,
-                            format!("`{norm}` names the part of the system it acts on: a member of `Task_Part`, written out"),
+                            format!("`{norm}` names the part of the system it acts on: a member of `task_part`, written out"),
                             format!("write the member the bakery's name gives: `{norm}(OVERSPEED_SWITCH__TASK_PART);` for `overspeed_switch` (LN-1301)"),
                         );
                     }

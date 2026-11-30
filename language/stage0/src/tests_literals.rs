@@ -73,14 +73,14 @@ fn the_old_point_form_names_reading() {
 fn reading_of_and_offset_are_reserved_in_any_case() {
     for (source, word) in [
         (
-            "record Reading {\n    x__count_i range 0 .. 9;\n}\n",
+            "record reading {\n    x__count_i range 0 .. 9;\n}\n",
             "reading",
         ),
         (
             "record OFFSET {\n    x__count_i range 0 .. 9;\n}\n",
             "offset",
         ),
-        ("choice Of {\n    A__OF,\n}\n", "of"),
+        ("choice of {\n    A__OF,\n}\n", "of"),
     ] {
         let d = diags_with(&recipe(source), "procedure main(void) {\n    return;\n}\n");
         assert!(
@@ -91,7 +91,7 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
     }
     // `point` is an ordinary name now.
     let d = diags_with(
-        &recipe("record Point {\n    x__count_i range 0 .. 9;\n}\n"),
+        &recipe("record point {\n    x__count_i range 0 .. 9;\n}\n"),
         "procedure main(void) {\n    return;\n}\n",
     );
     assert!(d.is_empty(), "{d:#?}");

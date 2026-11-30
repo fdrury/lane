@@ -425,7 +425,7 @@ procedure transit(void) {
 fn on_branches_and_members() {
     let recipe = crate::Recipe {
         file: "gear.recipe".into(),
-        source: "choice Gear_State {\n    UP__GEAR_STATE,\n    TRANSIT__GEAR_STATE,\n    DOWN__GEAR_STATE,\n}\n".into(),
+        source: "choice gear_state {\n    UP__GEAR_STATE,\n    TRANSIT__GEAR_STATE,\n    DOWN__GEAR_STATE,\n}\n".into(),
     };
     let run = |entries: &[&str]| {
         let (program, diags) = crate::front_end_with(GEAR, std::slice::from_ref(&recipe));

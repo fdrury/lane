@@ -32,12 +32,12 @@ pub struct System {
     /// The tasks that read each connection (`latest`, `received`, or an
     /// event task released by it).
     pub readers: Vec<Vec<usize>>,
-    /// The members of `Task_Part`, sorted (LN-1301).
+    /// The members of `task_part`, sorted (LN-1301).
     pub parts: Vec<String>,
 }
 
 /// The name of the health step's built-in fault channel (LN-508): no
-/// program can write it (`#` is in no name), and it carries `Task_Fault`.
+/// program can write it (`#` is in no name), and it carries `task_fault`.
 pub const HEALTH_CHANNEL: &str = "#health__task_fault_channel";
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ pub struct TaskPlan {
     pub budget: i64,
     /// 0 is the highest (LN-506).
     pub priority: usize,
-    /// Its member of `Task_Part` (LN-1301): a position in `parts`.
+    /// Its member of `task_part` (LN-1301): a position in `parts`.
     pub part: usize,
     /// The connection each of the step's connection parameters names, in
     /// order.
@@ -78,7 +78,7 @@ pub struct ConnPlan {
     pub outside: bool,
     /// The range a whole-number item is declared with, where known.
     pub range: Option<(i128, i128)>,
-    /// A channel's member of `Task_Part` (LN-1301): a position in
+    /// A channel's member of `task_part` (LN-1301): a position in
     /// `parts`.
     pub part: Option<usize>,
 }
@@ -766,7 +766,7 @@ impl<'a> Wiring<'a> {
                             self,
                             n.span,
                             format!("`overrun` makes a task's job overrun, and `{}` is no task, interrupt, or health step of `{shown}`", n.text),
-                            "name the task as `Task_Part` does: `overrun(IDLE_CONTROL__TASK_PART);` for `idle_control` (LN-1301)",
+                            "name the task as `task_part` does: `overrun(IDLE_CONTROL__TASK_PART);` for `idle_control` (LN-1301)",
                         ),
                     }
                 }

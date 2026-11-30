@@ -14,12 +14,12 @@ pub(crate) fn holes_types() -> Vec<Recipe> {
     }]
 }
 
-const HOLES_TYPES: &str = "type Car_Name is text[8];
-record Car {
+const HOLES_TYPES: &str = "type car_name is text[8];
+record car {
     speed__count_i range 0 .. 300;
     name__car_name;
 }
-choice Heading {
+choice heading {
     NORTH__HEADING,
     SOUTH__HEADING,
 }
@@ -58,7 +58,7 @@ procedure main(void) {
     variable letter__character := "q";
     variable name__text[10] := "Lane";
     variable maybe__count_i_n range 0 .. 9 := null;
-    variable car__car := Car {
+    variable car__car := car {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
     };
@@ -205,7 +205,7 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         assert!(d[0].message.contains(why), "{name}: {}", d[0].message);
     }
     let record = diags(&main_with(
-        "    variable c__car := Car {\n        speed__count_i := 1,\n        name__car_name := \"a\",\n    };\n    write_output(\"{c__car}\");\n",
+        "    variable c__car := car {\n        speed__count_i := 1,\n        name__car_name := \"a\",\n    };\n    write_output(\"{c__car}\");\n",
     ));
     assert_eq!(record[0].code, "L0860");
     assert!(

@@ -8,12 +8,21 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#numbers" },
+    { "include": "#type-declaration" },
     { "include": "#keywords" },
     { "include": "#names" },
     { "include": "#operators" },
     { "include": "#punctuation" }
   ],
   "repository": {
+    "type-declaration": {
+      "comment": "A type's name where it is declared, after `record`, `choice`, `outcome`, `type`, or `encoding`. Type names are lower case like units (LN-1317), so nothing else tells one from a variable.",
+      "match": "\\b(record|choice|outcome|type|encoding)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "storage.type.declaration.lane" },
+        "2": { "name": "entity.name.type.lane" }
+      }
+    },
     "proof-lines": {
       "comment": "A proof line (LN-206): `-- ` first on a line, to its `;`; each line it goes on to starts with `-- ` too. It is code, not a comment: its words keep their scopes inside meta.annotation.proof.lane, and the marks are scoped as contract keywords.",
       "name": "meta.annotation.proof.lane",
@@ -108,7 +117,6 @@
         { "include": "#constant-with-unit" },
         { "include": "#function-with-unit" },
         { "include": "#name-with-unit" },
-        { "include": "#type-name" },
         { "include": "#constant-name" },
         { "include": "#function-call" }
       ]
@@ -155,10 +163,6 @@
         "6": { "name": "comment.separator.representation.lane" },
         "7": { "name": "invalid.deprecated.nullable.lane" }
       }
-    },
-    "type-name": {
-      "name": "entity.name.type.lane",
-      "match": "\\b[A-Z][a-z][A-Za-z0-9]*(?:_[A-Z][A-Za-z0-9]*)*\\b"
     },
     "constant-name": {
       "name": "variable.other.constant.lane",

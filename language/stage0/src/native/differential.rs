@@ -919,7 +919,7 @@ fn binary32_floats_in_memory_match_the_vm() {
         },
         Recipe {
             file: "sample.recipe".into(),
-            source: "record Sample {\n    level__volts_f;\n    spare__volts_f_n;\n    tick__count_i range 0 .. 9;\n}\n"
+            source: "record sample {\n    level__volts_f;\n    spare__volts_f_n;\n    tick__count_i range 0 .. 9;\n}\n"
                 .into(),
         },
     ];
@@ -936,7 +936,7 @@ procedure main(void) {
     };
     variable zs__volts_f[3] := { all := TENTH__VOLTS_F };
     variable total__volts_f := 0.0f;
-    variable r__sample := Sample {
+    variable r__sample := sample {
         level__volts_f := THIRD__VOLTS_F,
         spare__volts_f_n := null,
         tick__count_i := 1,
@@ -1007,7 +1007,7 @@ procedure main(void) {
 fn ensures_on_arrays_records_and_collections_match_the_vm() {
     let recipes = vec![Recipe {
         file: "spot.recipe".into(),
-        source: "record Spot {\n    x__count_i range 0 .. 9;\n}\n".into(),
+        source: "record spot {\n    x__count_i range 0 .. 9;\n}\n".into(),
     }];
     let src = r#"constant A__TEXT := "ab";
 constant B__TEXT := "abcd";
@@ -1024,7 +1024,7 @@ function word__text(long__flag)
 function spot__spot(x__count_i range 0 .. 9)
 -- ensures spot__spot.x__count_i < NINE__COUNT_I;
 {
-    return Spot {
+    return spot {
         x__count_i := x__count_i,
     };
 }
@@ -1139,12 +1139,12 @@ fn record_choice_and_nullable_programs_match_the_vm() {
 
 /// Every kind of field, printed, compared, assigned through paths, passed,
 /// returned, and kept at module level.
-const SHAPES: &str = "record Point {
+const SHAPES: &str = "record point {
     x__count_i range -1_000_000_000 .. 1_000_000_000;
     y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
 
-record Cell {
+record cell {
     kind__gate;
     mark__character;
     seen__flag;
@@ -1158,7 +1158,7 @@ record Cell {
     marks__count_i_n[3] range -1_000_000_000 .. 1_000_000_000;
 }
 
-choice Gate {
+choice gate {
     AND__GATE,
     OR__GATE,
     NOT__GATE,
@@ -1166,7 +1166,7 @@ choice Gate {
 ";
 
 const SHAPES_PROGRAM: &str = concat!(
-    r#"constant ORIGIN__POINT := Point {
+    r#"constant ORIGIN__POINT := point {
     x__count_i := 0,
     y__count_i := 0,
 };
@@ -1219,7 +1219,7 @@ procedure visit(at__point) {
 procedure show_point(p__point_n, if_null__point) {
     start context_show on p__point_n {
         null {
-            write_output("Point {{ ");
+            write_output("point {{ ");
             write_output("x__count_i := ");
             write_output("{if_null__point.x__count_i}");
             write_output(", y__count_i := ");
@@ -1229,7 +1229,7 @@ procedure show_point(p__point_n, if_null__point) {
             leave context_show;
         }
         not null {
-            write_output("Point {{ ");
+            write_output("point {{ ");
             write_output("x__count_i := ");
             write_output("{p__point_n.x__count_i}");
             write_output(", y__count_i := ");
@@ -1343,7 +1343,7 @@ function next_gate__gate(kind__gate) {
 }
 
 function cell_at__cell(where__point) {
-    return Cell {
+    return cell {
         kind__gate := AND__GATE,
         mark__character := "m",
         seen__flag := false,
@@ -1364,7 +1364,7 @@ procedure main(void) {
     variable gates__gate_n[3] := { all := null };
     variable flags__flag_n[2] := { all := true };
     drift(home__point);
-    write_output("Point {{ ");
+    write_output("point {{ ");
     write_output("x__count_i := ");
     write_output("{home__point.x__count_i}");
     write_output(", y__count_i := ");
@@ -1389,7 +1389,7 @@ procedure main(void) {
                 write_output(", ");
                 leave context_shown_102;
             } end context_shown_102
-            write_output("Point {{ ");
+            write_output("point {{ ");
             write_output("x__count_i := ");
             write_output("{shown_100__point.x__count_i}");
             write_output(", y__count_i := ");
@@ -1400,7 +1400,7 @@ procedure main(void) {
         write_output("}}");
         write_output("\n");
         corners__point[first] := corners__point[first].same_place__point().moved__point(JUMP__COUNT_I, JUMP__COUNT_I);
-        write_output("Point {{ ");
+        write_output("point {{ ");
         write_output("x__count_i := ");
         write_output("{corners__point[first].x__count_i}, y__count_i := {corners__point[first].y__count_i}");
         write_output(" }}");
@@ -1450,7 +1450,7 @@ procedure main(void) {
                 write_output(", ");
                 leave context_shown_118;
             } end context_shown_118
-            write_output("Point {{ ");
+            write_output("point {{ ");
             write_output("x__count_i := ");
             write_output("{shown_117__point.x__count_i}");
             write_output(", y__count_i := ");
@@ -1484,7 +1484,7 @@ procedure main(void) {
                 leave context_far;
             }
         } end context_far
-        write_output("Point {{ ");
+        write_output("point {{ ");
         write_output("x__count_i := ");
         write_output("{p__point.x__count_i}");
         write_output(", y__count_i := ");
@@ -1535,11 +1535,11 @@ procedure main(void) {
     return;
 }
 procedure show_place(at__point) {
-    write_output("Point {{ x__count_i := {at__point.x__count_i}, y__count_i := {at__point.y__count_i} }}");
+    write_output("point {{ x__count_i := {at__point.x__count_i}, y__count_i := {at__point.y__count_i} }}");
     return;
 }
 procedure show_cell(cell__cell) {
-    write_output("Cell {{ kind__gate := ");
+    write_output("cell {{ kind__gate := ");
     start context_kind on cell__cell.kind__gate {
         AND__GATE {
             write_output("AND__GATE");
@@ -1650,8 +1650,8 @@ fn records_of_every_shape_match_the_vm() {
     assert_eq!(o.exit, 0, "{}", o.stderr);
     assert!(
         o.stdout
-            .starts_with("5\n15\nPoint { x__count_i := 15, y__count_i := 6 }\n")
-            && o.stdout.contains("\nCell { kind__gate := AND__GATE"),
+            .starts_with("5\n15\npoint { x__count_i := 15, y__count_i := 6 }\n")
+            && o.stdout.contains("\ncell { kind__gate := AND__GATE"),
         "{}",
         o.stdout
     );
@@ -1666,7 +1666,7 @@ fn record_errors_match_the_vm() {
     let wheel = shared::main_with(
         "    constant PAST_HISTORY__COUNT_I := 3;
     variable my__car := Car {
-        front__wheel_state := Wheel_State {
+        front__wheel_state := wheel_state {
             speed__count_i := 1,
             slip__count_i := 0,
             brake__flag := false,
@@ -1702,7 +1702,7 @@ function speed__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_00
 }}
 {}",
         shared::main_with(
-            "    variable w__wheel_state := Wheel_State {
+            "    variable w__wheel_state := wheel_state {
         speed__count_i := 1,
         slip__count_i := 0,
         brake__flag := false,
@@ -2106,15 +2106,15 @@ fn text_helpers_match_the_vm() {
 
 /// Types for the programs below: a named text type in a record, beside a
 /// nullable field and an array field, and a choice.
-const EXTRA_TYPES: &str = r#"type Tag is text[3];
+const EXTRA_TYPES: &str = r#"type tag is text[3];
 
-record Entry {
+record entry {
     name__tag;
     rank__count_i_n range -1_000_000_000 .. 1_000_000_000;
     marks__count_i[2] range -1_000_000_000 .. 1_000_000_000;
 }
 
-choice Gate {
+choice gate {
     AND__GATE,
     OR__GATE,
     NOT__GATE,
@@ -2193,7 +2193,7 @@ function total__count_i(items__count_i_queue range -1_000_000_000 .. 1_000_000_0
 }
 
 function entry__entry(name__tag, rank__count_i_n range -1_000_000_000 .. 1_000_000_000, mark__count_i range -1_000_000_000 .. 1_000_000_000) {
-    return Entry {
+    return entry {
         name__tag := name__tag,
         rank__count_i_n := rank__count_i_n,
         marks__count_i := { all := mark__count_i },
@@ -2285,7 +2285,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     start context_entries for e__entry in entries__entry_set {
-        write_output("Entry {{ ");
+        write_output("entry {{ ");
         write_output("name__tag := ");
         write_output("{e__entry.name__tag}");
         write_output(", rank__count_i_n := ");
@@ -2339,7 +2339,7 @@ procedure main(void) {
             leave context_last;
         }
         not null {
-            write_output("Entry {{ ");
+            write_output("entry {{ ");
             write_output("name__tag := ");
             write_output("{last__entry_n.name__tag}");
             write_output(", rank__count_i_n := ");
@@ -2376,7 +2376,7 @@ procedure main(void) {
             write_output(", ");
             leave context_shown_220;
         } end context_shown_220
-        write_output("Entry {{ ");
+        write_output("entry {{ ");
         write_output("name__tag := ");
         write_output("{shown_219__entry.name__tag}");
         write_output(", rank__count_i_n := ");
@@ -2437,7 +2437,7 @@ procedure main(void) {
                 leave context_shown_250;
             }
             not null {
-                write_output("Entry {{ ");
+                write_output("entry {{ ");
                 write_output("name__tag := ");
                 write_output("{SHOWN_VALUE_242__ENTRY_N.name__tag}");
                 write_output(", rank__count_i_n := ");
@@ -2517,7 +2517,7 @@ procedure main(void) {
                 leave context_shown_250;
             }
             not null {
-                write_output("Entry {{ ");
+                write_output("entry {{ ");
                 write_output("name__tag := ");
                 write_output("{SHOWN_VALUE_242__ENTRY_N.name__tag}");
                 write_output(", rank__count_i_n := ");
@@ -3009,22 +3009,22 @@ fn more_collections_match_the_vm() {
 3
 4
 {30, 40, 90}
-Entry { name__tag := al, rank__count_i_n := null, marks__count_i := {1, 1} }
-Entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }
-Entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }
-Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }
-Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
+entry { name__tag := al, rank__count_i_n := null, marks__count_i := {1, 1} }
+entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }
+entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }
+entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }
+entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
 5
 2
 true
 false
-Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
+entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
 bob
-{Entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }, Entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }, Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }}
-{AND__GATE := Entry { name__tag := a, rank__count_i_n := 2, marks__count_i := {2, 2} }, NOT__GATE := Entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
+{entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }, entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }, entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }}
+{AND__GATE := entry { name__tag := a, rank__count_i_n := 2, marks__count_i := {2, 2} }, NOT__GATE := entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
 a
 true
-{NOT__GATE := Entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
+{NOT__GATE := entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
 {false := 2, true := 1}
 {-30 := y, -3 := x, 10 := ten}
 false
@@ -3110,7 +3110,7 @@ fn text_and_collection_errors_match_the_vm() {
         (
             "fit_field",
             format!(
-                "    constant TURN_LENGTH__COUNT_I := 4;\n{line}    variable e__entry := Entry {{\n        \
+                "    constant TURN_LENGTH__COUNT_I := 4;\n{line}    variable e__entry := entry {{\n        \
                  name__tag := line__text[first .. first + (TURN_LENGTH__COUNT_I - 1)],\n        \
                  rank__count_i_n := null,\n        marks__count_i := {{ all := 0 }},\n    }};\n    write_output(\"{{e__entry.name__tag}}\\n\");\n"
             ),
@@ -3806,7 +3806,7 @@ fn process_same_with(
 
 /// The status `ECHO_ARGUMENTS` and the other status programs give (R122):
 /// the members' order differs from their codes', and two share a code.
-const STATUS_RECIPE: &str = "choice Main_Status {
+const STATUS_RECIPE: &str = "choice main_status {
     SUCCESS__MAIN_STATUS,
     DONE__MAIN_STATUS,
     EMPTY__MAIN_STATUS,
@@ -3815,7 +3815,7 @@ const STATUS_RECIPE: &str = "choice Main_Status {
     ALSO_DONE__MAIN_STATUS,
 }
 
-encoding Main_Status exit_code {
+encoding main_status exit_code {
     SUCCESS__MAIN_STATUS := 0,
     EMPTY__MAIN_STATUS := 1,
     DONE_EMPTY__MAIN_STATUS := 2,

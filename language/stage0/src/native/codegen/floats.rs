@@ -521,7 +521,7 @@ impl<'p> Cg<'p> {
 
     /// `compare(a, b)` on the values in rax and rcx (`operators::compare`):
     /// rax := 0 above, 1 overlap (equal), 2 below, the positions of
-    /// `Compare_Outcome`'s members.
+    /// `compare_outcome`'s members.
     pub(super) fn compare_values(&mut self, float: bool) {
         let done = self.a.new_label();
         if float {

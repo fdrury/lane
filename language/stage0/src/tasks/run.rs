@@ -31,7 +31,7 @@
 //! `t`, a reading of the clock, and the scenario then acts at `t`, before
 //! anything else happens at `t`. `raise(PART)` raises an interrupt, and
 //! `overrun(PART)` makes the task's next job, released at or after now,
-//! overrun its budget (both name a member of `Task_Part`). `watch(c)`
+//! overrun its budget (both name a member of `task_part`). `watch(c)`
 //! writes each value a shared value takes when it becomes visible, and
 //! each item sent on a channel, from now on. `latest(x)` reads a shared
 //! value as it is now, so a scenario can check what the system did, and
@@ -61,8 +61,8 @@
 //! while one is waiting (LN-1267) are reported at once. Each fault is
 //! written to the output, and goes to the health step on its built-in
 //! fault channel, if the program has one (`health monitor { ... }`): an
-//! event task whose item is a `Task_Fault` (`tasks::recipe`), naming its
-//! source by a member of `Task_Part` (LN-1301).
+//! event task whose item is a `task_fault` (`tasks::recipe`), naming its
+//! source by a member of `task_part` (LN-1301).
 //!
 //! Native code doesn't run tasks yet (LN-511): Lane's kernel, Oven, isn't
 //! built, so `lane build` refuses a program with tasks (L0701).
@@ -97,10 +97,10 @@ pub struct Live {
     sent: Vec<(usize, Value)>,
     /// The health step's fault channel (LN-508), if the program has one.
     health: Option<usize>,
-    /// `Task_Fault`, as the VM holds a record of it.
+    /// `task_fault`, as the VM holds a record of it.
     fault_info: Option<Rc<RecordInfo>>,
     /// Faults reported since the last were written: (when, kind, its
-    /// source's member of `Task_Part`).
+    /// source's member of `task_part`).
     faults: Vec<(i64, Fault, usize)>,
     /// The system the scenario drives.
     system: Rc<System>,
@@ -131,7 +131,7 @@ pub struct Live {
 }
 
 /// What the runtime tells the health step (LN-508): the members of
-/// `Task_Fault_Kind`, in order (`tasks::recipe`).
+/// `task_fault_kind`, in order (`tasks::recipe`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// A job ran past its budget and was stopped (source: its task).
@@ -145,7 +145,7 @@ pub enum Fault {
 }
 
 impl Fault {
-    /// Its member of `Task_Fault_Kind`.
+    /// Its member of `task_fault_kind`.
     pub fn member(self) -> &'static str {
         match self {
             Fault::Overrun => "OVERRUN__TASK_FAULT_KIND",
@@ -173,7 +173,7 @@ struct ConnState {
     /// How many items a full channel dropped (LN-504).
     dropped: i64,
     watched: bool,
-    /// A channel's member of `Task_Part` (LN-1301).
+    /// A channel's member of `task_part` (LN-1301).
     part: Option<usize>,
 }
 
@@ -198,7 +198,7 @@ impl Live {
         }
     }
 
-    /// The task whose member of `Task_Part` is `v`.
+    /// The task whose member of `task_part` is `v`.
     fn task_of(&self, v: &Value, span: Span) -> R<usize> {
         let part = match v {
             Value::Choice { index, .. } => *index as usize,
@@ -206,7 +206,7 @@ impl Live {
                 return Err(rt(
                     "L1010",
                     span,
-                    format!("expected a member of `Task_Part`, found a {}", v.kind()),
+                    format!("expected a member of `task_part`, found a {}", v.kind()),
                 ))
             }
         };
@@ -311,7 +311,7 @@ impl Live {
 
     /// Report a fault at `at` (LN-508): written to the output, and sent to
     /// the health step, if there is one. `source` is its member of
-    /// `Task_Part` (LN-1301).
+    /// `task_part` (LN-1301).
     fn report(&mut self, at: i64, kind: Fault, source: usize) {
         self.faults.push((at, kind, source));
         let (Some(h), Some(info)) = (self.health, self.fault_info.clone()) else {

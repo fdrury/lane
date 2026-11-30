@@ -210,7 +210,7 @@ pub enum ExprKind {
         method: Name,
         args: Vec<Expr>,
     },
-    /// `Wheel_State { speed__count_i := 0, ... }`: every field, one per line
+    /// `wheel_state { speed__count_i := 0, ... }`: every field, one per line
     /// (R87).
     RecordLit {
         ty: Name,
@@ -862,7 +862,7 @@ pub struct Decl {
     pub is_const: bool,
     pub name: Name,
     /// Sizes, one per dimension. A dimension may name a choice
-    /// (`[Heading]`, R102); after checking it is replaced by the number of
+    /// (`[heading]`, R102); after checking it is replaced by the number of
     /// members.
     pub dims: Vec<Expr>,
     /// The dimensions' names, in declaration order (R56): `grid__flag[x:
@@ -1209,7 +1209,7 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `record Wheel_State { speed__count_i; ... }`, declared in a recipe (R79).
+/// `record wheel_state { speed__count_i; ... }`, declared in a recipe (R79).
 #[derive(Debug, Clone)]
 pub struct RecordDecl {
     pub name: Name,
@@ -1220,7 +1220,7 @@ pub struct RecordDecl {
     pub span: Span,
 }
 
-/// `choice Gate { AND__GATE, OR__GATE, }`, declared in a recipe (R80).
+/// `choice gate { AND__GATE, OR__GATE, }`, declared in a recipe (R80).
 /// Members are numbered in order.
 #[derive(Debug, Clone)]
 pub struct ChoiceDecl {
@@ -1238,13 +1238,13 @@ pub struct ChoiceDecl {
 ///
 /// Of a choice: each member's outside value, and in a bit encoding the
 /// codes that mean `null`:
-/// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
+/// `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
 /// The boundary `exit_code` is the process's exit status, read when the
 /// start gives a member of the choice.
 ///
 /// Of a record: a bit layout (LN-207, LN-273 to LN-279). The frame's shape,
 /// byte order, and bit numbering, then where each field's bits are:
-/// `encoding Wheel_Speed chassis_can { byte[8],
+/// `encoding wheel_speed chassis_can { byte[8],
 /// LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 /// ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
 /// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 .. first + 14],
@@ -1337,7 +1337,7 @@ pub struct BitPlace {
     pub span: Span,
 }
 
-/// `type Wire_Name is text[2];`, declared in a recipe (R95): a value whose
+/// `type wire_name is text[2];`, declared in a recipe (R95): a value whose
 /// unit is `wire_name` is text of exactly that many characters.
 #[derive(Debug, Clone)]
 pub struct TextTypeDecl {
@@ -1400,7 +1400,7 @@ pub struct Payload {
     pub delta: Option<Delta>,
 }
 
-/// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+/// `outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction,
 /// MALFORMED__PARSED_LINE, }`, declared in a recipe (R38): a choice whose
 /// members may carry a value. It is handled only with `on`, and a payload
 /// is readable only inside its member's branch. After checking, it is
@@ -1492,7 +1492,7 @@ pub struct Program {
     /// The clock unit of the program with tasks being built (LN-509):
     /// what `release_time()` and `clock_time()` give.
     pub clock: Option<String>,
-    /// The members of its `Task_Part` choice, sorted (LN-1301): one per
+    /// The members of its `task_part` choice, sorted (LN-1301): one per
     /// task, interrupt, health step, and channel, named from the bakery.
     pub task_parts: Vec<String>,
     /// For a test program (LN-1265), its own file: only that file's

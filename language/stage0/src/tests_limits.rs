@@ -180,7 +180,7 @@ fn arrays_have_at_most_8_dimensions() {
     let recipe = crate::Recipe {
         file: "deep.recipe".into(),
         source: format!(
-            "record Deep {{\n    cells__count_i{} range 0 .. 9;\n}}\n",
+            "record deep {{\n    cells__count_i{} range 0 .. 9;\n}}\n",
             named(9)
         ),
     };

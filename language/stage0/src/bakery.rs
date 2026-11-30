@@ -1961,7 +1961,7 @@ impl Checker {
             }
         }
         // LN-1301: each task, interrupt, health step, and channel of a
-        // program is a member of its `Task_Part`, so no two may give one.
+        // program is a member of its `task_part`, so no two may give one.
         let mut members: Vec<(String, String, String, Span)> = Vec::new();
         let named = self
             .bakery
@@ -1980,8 +1980,8 @@ impl Checker {
             if crate::names::connection_of(&name.value).is_none() && name.value.contains("__") {
                 parts.push((
                     name.span,
-                    format!("`{}` has `__` in it, so it names no member of `Task_Part`", name.value),
-                    "a task's, interrupt's, or health step's name is a description, `speed_input`, which `Task_Part` makes `SPEED_INPUT__TASK_PART` (LN-1301): write it without `__`".to_string(),
+                    format!("`{}` has `__` in it, so it names no member of `task_part`", name.value),
+                    "a task's, interrupt's, or health step's name is a description, `speed_input`, which `task_part` makes `SPEED_INPUT__TASK_PART` (LN-1301): write it without `__`".to_string(),
                 ));
                 continue;
             }
@@ -1990,7 +1990,7 @@ impl Checker {
                 Some((_, _, first, at)) if *first != name.value => parts.push((
                     name.span,
                     format!("`{}` and `{first}` (line {}) are both `{member}`", name.value, at.line),
-                    "a program's `Task_Part` names each task, interrupt, health step, and channel, a channel by the description before its `__` (`faults` for `faults__fault_event_channel`), so a health step's `on` can name each (LN-1301): rename one".to_string(),
+                    "a program's `task_part` names each task, interrupt, health step, and channel, a channel by the description before its `__` (`faults` for `faults__fault_event_channel`), so a health step's `on` can name each (LN-1301): rename one".to_string(),
                 )),
                 Some(_) => {}
                 None => members.push((program.clone(), member, name.value.clone(), name.span)),

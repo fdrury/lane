@@ -6,16 +6,16 @@
 use crate::tests::run_in;
 use crate::Recipe;
 
-pub(crate) const FIXES_TYPES: &str = "record Letter_Count {
+pub(crate) const FIXES_TYPES: &str = "record letter_count {
     count__count_i range 0 .. 100;
     letter__character;
 }
-type Tag is text[3];
-choice Heading {
+type tag is text[3];
+choice heading {
     NORTH__HEADING,
     SOUTH__HEADING,
 }
-outcome Measured_Length {
+outcome measured_length {
     LENGTH__MEASURED_LENGTH gives length__count_i range 0 .. 1000,
     MALFORMED__MEASURED_LENGTH,
 }
@@ -219,7 +219,7 @@ constant SEEN_MIDDLE__COUNT_I := 7;
 constant SEEN_HIGH__COUNT_I := 50;
 
 function counted__letter_count(count__count_i range 0 .. 100, letter__character) {
-    return Letter_Count {
+    return letter_count {
         count__count_i := count__count_i,
         letter__character := letter__character,
     };
@@ -270,7 +270,7 @@ procedure main(void) {
             write_output(", ");
             leave context_shown_54;
         } end context_shown_54
-        write_output("Letter_Count {{ ");
+        write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_53__letter_count.count__count_i}");
         write_output(", letter__character := ");
@@ -286,7 +286,7 @@ procedure main(void) {
             write_output(", ");
             leave context_shown_43;
         } end context_shown_43
-        write_output("Letter_Count {{ ");
+        write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_42__letter_count.count__count_i}");
         write_output(", letter__character := ");
@@ -319,7 +319,7 @@ procedure main(void) {
             write_output(", ");
             leave context_shown_51;
         } end context_shown_51
-        write_output("Letter_Count {{ ");
+        write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_50__letter_count.count__count_i}");
         write_output(", letter__character := ");
@@ -337,7 +337,7 @@ procedure main(void) {
             write_output(", ");
             leave context_shown_54;
         } end context_shown_54
-        write_output("Letter_Count {{ ");
+        write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_53__letter_count.count__count_i}");
         write_output(", letter__character := ");
@@ -413,16 +413,16 @@ procedure main(void) {
 }
 "#;
 
-pub(crate) const SET_ORDERS_OUTPUT: &str = "{Letter_Count { count__count_i := 3, letter__character := a }, Letter_Count { count__count_i := 3, letter__character := b }, Letter_Count { count__count_i := 2, letter__character := c }, Letter_Count { count__count_i := 1, letter__character := z }}
-{Letter_Count { count__count_i := 1, letter__character := z }, Letter_Count { count__count_i := 3, letter__character := b }}
+pub(crate) const SET_ORDERS_OUTPUT: &str = "{letter_count { count__count_i := 3, letter__character := a }, letter_count { count__count_i := 3, letter__character := b }, letter_count { count__count_i := 2, letter__character := c }, letter_count { count__count_i := 1, letter__character := z }}
+{letter_count { count__count_i := 1, letter__character := z }, letter_count { count__count_i := 3, letter__character := b }}
 a
 z
 2
 4
 true
 false
-{Letter_Count { count__count_i := 3, letter__character := a }, Letter_Count { count__count_i := 3, letter__character := b }}
-{Letter_Count { count__count_i := 3, letter__character := b }, Letter_Count { count__count_i := 2, letter__character := c }, Letter_Count { count__count_i := 1, letter__character := z }}
+{letter_count { count__count_i := 3, letter__character := a }, letter_count { count__count_i := 3, letter__character := b }}
+{letter_count { count__count_i := 3, letter__character := b }, letter_count { count__count_i := 2, letter__character := c }, letter_count { count__count_i := 1, letter__character := z }}
 4
 a
 b
@@ -591,7 +591,7 @@ fn a_value_named_like_a_member_is_one_error() {
     assert_eq!(diags[0].code, "L0607");
     assert_eq!(
         diags[0].message,
-        "`length__measured_length` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `Measured_Length` (names ignore case)"
+        "`length__measured_length` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `measured_length` (names ignore case)"
     );
     // A local constant, and a choice member.
     let local = main_with(
@@ -605,8 +605,8 @@ fn a_value_named_like_a_member_is_one_error() {
     assert_eq!(
         messages,
         vec![
-            ("L0607", "`LENGTH__MEASURED_LENGTH` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `Measured_Length` (names ignore case)"),
-            ("L0607", "`north__heading` is the name of `NORTH__HEADING`, a member of the choice `Heading` (names ignore case)"),
+            ("L0607", "`LENGTH__MEASURED_LENGTH` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `measured_length` (names ignore case)"),
+            ("L0607", "`north__heading` is the name of `NORTH__HEADING`, a member of the choice `heading` (names ignore case)"),
         ]
     );
     // A module-level value: L0604, naming the member too.
@@ -616,7 +616,7 @@ fn a_value_named_like_a_member_is_one_error() {
     assert_eq!(diags[0].code, "L0604");
     assert!(diags[0]
         .message
-        .contains("a member of the outcome `Measured_Length`"));
+        .contains("a member of the outcome `measured_length`"));
     // Elsewhere, the member is still the member.
     let elsewhere = format!(
         "{src_fixed}{main}",
@@ -704,7 +704,7 @@ function same__letter_count_set(s__letter_count_set {ordered}) {{
     variable b__letter_count_set[26] := a__letter_count_set;
     variable c__letter_count_set[26] {ordered} := a__letter_count_set;
     b__letter_count_set := a__letter_count_set;
-    c__letter_count_set := a__letter_count_set.add(Letter_Count {{
+    c__letter_count_set := a__letter_count_set.add(letter_count {{
         count__count_i := 1,
         letter__character := \"a\",
     }});

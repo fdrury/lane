@@ -695,7 +695,7 @@ pub fn to_whole(x: f64, rounding: Rounding) -> Result<i64, Fault> {
 
 /// `compare(a, b)` with no declared error band (R20, R12 not yet built):
 /// 0 when `a` is above `b`, 1 when they overlap (are equal), 2 when it is
-/// below: the members of `Compare_Outcome`, in order.
+/// below: the members of `compare_outcome`, in order.
 pub fn compare(a: f64, b: f64) -> u32 {
     if a > b {
         0

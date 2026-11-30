@@ -123,8 +123,8 @@ static memory (UTF-8 from `CommandLineToArgvW` on Windows, `argv` as
 bytes on Linux); a view is read where it is written and nothing
 recurses, so the buffer is free again when the call site runs again.
 The three opens, `read_chunk`, `write_file`, and `current_folder` give an
-outcome of the language's recipe (`Open_Result`, `Read_Result`,
-`Write_Result`, and `Folder_Result`, lowered to records), built in place:
+outcome of the language's recipe (`open_result`, `read_result`,
+`write_result`, and `folder_result`, lowered to records), built in place:
 zeroed (so its bytes are canonical), then filled by the routine: `read`
 and `folder` write straight into `data__byte` or `folder__byte` and store
 the count beside it. `write_output` goes through the output buffer,

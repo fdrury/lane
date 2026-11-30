@@ -376,7 +376,7 @@ struct Loader {
     /// The clock of the program being built, if it has tasks (LN-509):
     /// every module of the build reads `release_time()` in it.
     clock: Option<String>,
-    /// The members of its `Task_Part` (LN-1301).
+    /// The members of its `task_part` (LN-1301).
     parts: Vec<String>,
     diags: Vec<Diagnostic>,
 }
@@ -1965,7 +1965,7 @@ fn depends_on(item: &Item) -> Vec<String> {
         }
         Item::Decl(d) => {
             words.extend(type_words(&d.name.norm));
-            // `[Heading]`: the choice that indexes it (R102, LN-1101).
+            // `[heading]`: the choice that indexes it (R102, LN-1101).
             for dim in &d.dims {
                 if let ExprKind::Name(n) = &dim.kind {
                     words.push(n.norm.clone());
@@ -2000,7 +2000,7 @@ fn depends_on(item: &Item) -> Vec<String> {
 }
 
 /// Each public constant's dimensions that `spec` writes as a choice
-/// (`[Heading]`, R102) and checking replaced with its member count, as
+/// (`[heading]`, R102) and checking replaced with its member count, as
 /// the spec writes them (LN-1101).
 fn restore_choice_dims(public: &mut [Item], spec: &[Item], items: &[Item]) {
     let is_choice = |norm: &str| {

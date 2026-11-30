@@ -755,7 +755,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `type Wire_Name is text[2];` (R95).
+    /// `type wire_name is text[2];` (R95).
     fn text_type_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `type`
         let name = self.name("a type name, such as `wire_name`")?;
@@ -779,7 +779,7 @@ impl<'a> Parser<'a> {
 
     /// An encoding (R80, R122, LN-301), one line each, every line ending
     /// with `,`: the type first, then the boundary (K5). Of a choice:
-    /// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
+    /// `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
     /// and `null := 3,` for a code that decodes to `null`. Of a record, a
     /// bit layout (LN-207): `byte[8],`, the byte order and bit numbering
     /// as bare names, then `speed__count_i := bits[first + 3 .. first +
@@ -788,11 +788,11 @@ impl<'a> Parser<'a> {
     /// (`check.rs`, `bitpack.rs`); the parser only reads them.
     fn encoding_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `encoding`
-        let first = self.name("the choice or record it encodes, such as `Head_Status`")?;
+        let first = self.name("the choice or record it encodes, such as `head_status`")?;
         let (target, of) = if self.at_kw(Kw::Of) {
-            // The order before K5: `encoding exit_code of Head_Status`.
+            // The order before K5: `encoding exit_code of head_status`.
             self.bump();
-            let of = self.name("the choice or record it encodes, such as `Head_Status`")?;
+            let of = self.name("the choice or record it encodes, such as `head_status`")?;
             self.diags.push(
                 Diagnostic::error(
                     "L0235",
@@ -1077,7 +1077,7 @@ impl<'a> Parser<'a> {
 
     /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
     fn type_decl(&mut self) -> PResult<Item> {
-        // `ordered choice Gear { ... }` (LN-300): the members are in order.
+        // `ordered choice gear { ... }` (LN-300): the members are in order.
         let ordered = self.at_kw(Kw::Ordered).then(|| self.bump().span);
         let is_record = self.at_kw(Kw::Record);
         if ordered.is_some() && !is_record && !self.at_kw(Kw::Choice) {
@@ -1092,7 +1092,7 @@ impl<'a> Parser<'a> {
             );
         }
         let start = ordered.unwrap_or(start);
-        let name = self.name("a type name, such as `Wheel_State`")?;
+        let name = self.name("a type name, such as `wheel_state`")?;
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut prev_line = open.line;
         if is_record {
@@ -1311,12 +1311,12 @@ impl<'a> Parser<'a> {
         items
     }
 
-    /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+    /// `outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction,
     /// MALFORMED__PARSED_LINE, }` (R38): one member per line, each with zero
     /// or one payload value, and a trailing comma.
     fn outcome_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `outcome`
-        let name = self.name("an outcome name, such as `Parsed_Line`")?;
+        let name = self.name("an outcome name, such as `parsed_line`")?;
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut prev_line = open.line;
         let mut members = Vec::new();
@@ -4397,7 +4397,7 @@ fn one_dimension_named(array: &Name, dim: &Name, size: &Expr, p: &Parser) -> Dia
 
 /// `use` anywhere but the top of a file (R26).
 /// The arms of `on compare(a, b)`, `above`, `overlap` and `below`, are
-/// the members of the language's `Compare_Outcome` (`process::RECIPE`):
+/// the members of the language's `compare_outcome` (`process::RECIPE`):
 /// each keeps its text as written, for messages, and names its member.
 /// Anything else is left as written, for the checker to report (L0880).
 fn compare_labels(branches: &mut [OnBranch]) {
@@ -4412,7 +4412,7 @@ fn compare_labels(branches: &mut [OnBranch]) {
     }
 }
 
-/// The arms of `on compare(a, b)`, in the order of `Compare_Outcome`.
+/// The arms of `on compare(a, b)`, in the order of `compare_outcome`.
 pub const COMPARE_ARMS: [&str; 3] = ["above", "overlap", "below"];
 
 fn misplaced_use(span: Span) -> Diagnostic {

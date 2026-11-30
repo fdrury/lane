@@ -1,5 +1,5 @@
 //! Bit encodings of records (LN-207, LN-273 to LN-279): `encoding
-//! Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+//! wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 //! ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first +
 //! 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, and the
 //! built-ins `encoded(value, boundary)` and `decoded(frame, boundary)`.
@@ -40,14 +40,14 @@ use crate::parser;
 use crate::span::Span;
 use crate::walk::{self, VisitMut};
 
-/// The byte orders (`Byte_Order`), lowercased: least significant first,
+/// The byte orders (`byte_order`), lowercased: least significant first,
 /// then most significant first.
 pub const BYTE_ORDERS: [&str; 2] = [
     "least_significant_first__byte_order",
     "most_significant_first__byte_order",
 ];
 
-/// The bit numberings (`Bit_Numbering`), lowercased: bit 0 is the least
+/// The bit numberings (`bit_numbering`), lowercased: bit 0 is the least
 /// significant of its byte, then the most significant.
 pub const BIT_NUMBERINGS: [&str; 2] = [
     "zero_is_least_significant__bit_numbering",
@@ -1352,7 +1352,7 @@ impl Rewriter<'_> {
                 .collect();
             known.truncate(8);
             let help = if known.is_empty() {
-                "declare a record's bit encoding in a recipe: `encoding Wheel_Speed chassis_can { byte[8], ... }`".to_string()
+                "declare a record's bit encoding in a recipe: `encoding wheel_speed chassis_can { byte[8], ... }`".to_string()
             } else {
                 format!(
                     "the boundaries with record encodings are {}",

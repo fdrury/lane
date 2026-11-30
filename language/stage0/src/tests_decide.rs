@@ -10,7 +10,7 @@ use crate::Recipe;
 fn shapes() -> Vec<Recipe> {
     vec![Recipe {
         file: "shapes.recipe".into(),
-        source: "choice Shape {\n    SQUARE__SHAPE,\n    WIDE__SHAPE,\n}\n".into(),
+        source: "choice shape {\n    SQUARE__SHAPE,\n    WIDE__SHAPE,\n}\n".into(),
     }]
 }
 
@@ -233,7 +233,7 @@ fn decided_proofs_replay_in_the_certificate_and_a_wrong_one_is_refused() {
 fn a_field_guard_shows_a_requires_by_the_declared_range() {
     let bag = vec![Recipe {
         file: "bag.recipe".into(),
-        source: "record Bag {\n    count__count_i range 0 .. 10;\n}\n".into(),
+        source: "record bag {\n    count__count_i range 0 .. 10;\n}\n".into(),
     }];
     let src = |guard: &str| {
         format!(
@@ -242,7 +242,7 @@ fn a_field_guard_shows_a_requires_by_the_declared_range() {
 function grown__bag(bag__bag)
 -- requires bag__bag.count__count_i < CAP__COUNT_I;
 {{
-    return Bag {{
+    return bag {{
         count__count_i := bag__bag.count__count_i + 1,
     }};
 }}
@@ -253,7 +253,7 @@ function topped__bag(held__bag) {{
 }}
 
 procedure main(void) {{
-    variable b__bag := Bag {{
+    variable b__bag := bag {{
         count__count_i := 0,
     }};
     b__bag := b__bag.topped__bag();

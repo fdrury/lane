@@ -118,7 +118,7 @@ fn fault(f: crate::types::Fault, span: Span) -> crate::diag::Diagnostic {
     }
 }
 
-/// `compare(a, b)` (R20): the member of `Compare_Outcome` it gives, by
+/// `compare(a, b)` (R20): the member of `compare_outcome` it gives, by
 /// position: above, overlap, below. With no declared error band (R12),
 /// overlap means equal.
 pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {

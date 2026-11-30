@@ -14,7 +14,7 @@ unit release_microseconds is reading of microseconds;
 unit rpm;
 unit seconds;
 
-choice Fault_Kind {
+choice fault_kind {
     SLOW__FAULT_KIND,
     FAST__FAULT_KIND,
 }
@@ -744,7 +744,7 @@ procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9000,
     .unwrap();
     std::fs::write(
         dir.join("check.recipe"),
-        "choice Check_Status {\n    PASSED__CHECK_STATUS,\n    FAILED__CHECK_STATUS,\n}\n\nencoding Check_Status exit_code {\n    PASSED__CHECK_STATUS := 0,\n    FAILED__CHECK_STATUS := 3,\n}\n",
+        "choice check_status {\n    PASSED__CHECK_STATUS,\n    FAILED__CHECK_STATUS,\n}\n\nencoding check_status exit_code {\n    PASSED__CHECK_STATUS := 0,\n    FAILED__CHECK_STATUS := 3,\n}\n",
     )
     .unwrap();
     let t = crate::project::load(&dir.join("test.lane"), checked).unwrap();

@@ -4922,7 +4922,7 @@ impl<'p> Cg<'p> {
                 }
                 a => Err(expected("a float", a)),
             },
-            // `on compare(a, b)` (R20): a member of `Compare_Outcome`.
+            // `on compare(a, b)` (R20): a member of `compare_outcome`.
             "compare" => {
                 let operand = |a: &Arg| match a {
                     Arg::S(v, _) => v.sc.operand(v.lit),

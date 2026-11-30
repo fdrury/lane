@@ -7,12 +7,12 @@ use crate::Recipe;
 
 pub(crate) const OUTCOME_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
-type Tag is text[3];
-record Point {
+type tag is text[3];
+record point {
     x__count_i range -1_000_000_000 .. 1_000_000_000;
     y__count_i range -1_000_000_000 .. 1_000_000_000;
 }
-outcome Parsed {
+outcome parsed {
     NUMBER__PARSED gives value__count_i range -1_000_000_000 .. 1_000_000_000,
     WORD__PARSED gives word__tag,
     SPOT__PARSED gives spot__point,
@@ -20,7 +20,7 @@ outcome Parsed {
     MAYBE__PARSED gives best__count_i_n range -1_000_000_000 .. 1_000_000_000,
     NOTHING__PARSED,
 }
-record Line {
+record line {
     number__count_i range -1_000_000_000 .. 1_000_000_000;
     result__parsed;
 }
@@ -42,7 +42,7 @@ constant SPOT_CODE__COUNT_I := 3;
 constant LENGTH_CODE__COUNT_I := 4;
 constant ABSENT_CODE__COUNT_I := 5;
 constant BEST_CODE__COUNT_I := 6;
-constant CORNER__POINT := Point {
+constant CORNER__POINT := point {
     x__count_i := 3,
     y__count_i := 4,
 };
@@ -104,7 +104,7 @@ procedure show(item__parsed) {
 
 procedure main(void) {
     variable all__parsed[8] := { all := NOTHING__PARSED };
-    variable line__line := Line {
+    variable line__line := line {
         number__count_i := LINE_NUMBER__COUNT_I,
         result__parsed := parsed_of__parsed(1),
     };
@@ -188,21 +188,21 @@ fn outcome_declarations_are_checked() {
             .map(|d| d.code)
             .collect::<Vec<_>>()
     };
-    assert!(recipe("outcome Read {\n    GOOD__READING,\n}\n").contains(&"L0804"));
+    assert!(recipe("outcome read {\n    GOOD__READING,\n}\n").contains(&"L0804"));
     assert!(recipe(
-        "outcome Read {\n    A__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n    B__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n}\n"
+        "outcome read {\n    A__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n    B__READ gives x__count_i range -1_000_000_000 .. 1_000_000_000,\n}\n"
     )
     .contains(&"L0829"));
     assert!(recipe(
-        "outcome Read {\n    A__READ gives x__count_i_queue range -1_000_000_000 .. 1_000_000_000,\n}\n"
+        "outcome read {\n    A__READ gives x__count_i_queue range -1_000_000_000 .. 1_000_000_000,\n}\n"
     )
     .contains(&"L0829"));
-    assert!(recipe("outcome Read {\n    A__READ gives x__text,\n}\n").contains(&"L0829"));
-    assert!(recipe("outcome Read {\n}\n").contains(&"L0803"));
-    assert!(recipe("outcome Read {\n    A__READ gives n__read,\n}\n").contains(&"L0803"));
-    assert!(recipe("outcome Read {\n    A__READ\n}\n").contains(&"L0602"));
+    assert!(recipe("outcome read {\n    A__READ gives x__text,\n}\n").contains(&"L0829"));
+    assert!(recipe("outcome read {\n}\n").contains(&"L0803"));
+    assert!(recipe("outcome read {\n    A__READ gives n__read,\n}\n").contains(&"L0803"));
+    assert!(recipe("outcome read {\n    A__READ\n}\n").contains(&"L0602"));
     // An outcome in a `.lane` file belongs in a recipe.
-    let c = crate::front_end_with("outcome Read {\n    A__READ,\n}\n", &[]).1;
+    let c = crate::front_end_with("outcome read {\n    A__READ,\n}\n", &[]).1;
     assert!(c.iter().any(|d| d.code == "L0802"));
 }
 
@@ -314,7 +314,7 @@ fn outcomes_are_handled_only_with_on() {
         ["L0832"]
     );
     // A record holding an outcome isn't compared either.
-    let record = "    variable a__line := Line {
+    let record = "    variable a__line := line {
         number__count_i := 1,
         result__parsed := p__parsed,
     };
@@ -364,28 +364,28 @@ fn outcome_codes_are_explained() {
 /// Outcomes whose payloads are collections, with their capacities fixed
 /// in the declaration (LN-1105): a set, a map beside a whole number, and
 /// a queue; and an outcome held in a record.
-pub(crate) const COLLECTION_PAYLOAD_TYPES: &str = r#"record Ip_Range {
+pub(crate) const COLLECTION_PAYLOAD_TYPES: &str = r#"record ip_range {
     low__count_i range 0 .. 4_294_967_295;
     high__count_i range 0 .. 4_294_967_295;
 }
 
-outcome Parsed_Ranges {
+outcome parsed_ranges {
     RANGES__PARSED_RANGES gives ranges__ip_range_set[8],
     MALFORMED__PARSED_RANGES,
 }
 
-outcome Pair {
+outcome pair {
     TWO__PAIR gives pair__ip_range_set[2],
     NO_PAIR__PAIR,
 }
 
-outcome Counted {
+outcome counted {
     WORDS__COUNTED gives (counts__character_to_count_i_map[4] range 0 .. 100, total__count_i range 0 .. 100),
     QUEUE__COUNTED gives todo__count_i_queue[3] range 0 .. 9,
     NOTHING__COUNTED,
 }
 
-record Line {
+record line {
     number__count_i range 0 .. 100;
     result__counted;
 }
@@ -412,7 +412,7 @@ function ranges_of__parsed_ranges(n__count_i range 0 .. 10) {
         return MALFORMED__PARSED_RANGES;
     } end context_bad
     start context_fill if context_fill.restarts() < n__count_i {
-        found__ip_range_set := found__ip_range_set.add(Ip_Range {
+        found__ip_range_set := found__ip_range_set.add(ip_range {
             low__count_i := context_fill.restarts(),
             high__count_i := context_fill.restarts() + FIVE__COUNT_I,
         });
@@ -480,7 +480,7 @@ malformed
 /// from a set holding more items than its capacity, which stops the
 /// program where it is built (L1018).
 pub(crate) const MORE_PAYLOADS: &str = r#"constant FIVE__COUNT_I := 5;
-constant NONE__LINE := Line {
+constant NONE__LINE := line {
     number__count_i := 0,
     result__counted := NOTHING__COUNTED,
 };
@@ -546,11 +546,11 @@ procedure main(void) {
     constant THREE__COUNT_I := 3;
     variable lines__line[3] := { all := NONE__LINE };
     variable big__ip_range_set[8] := {};
-    lines__line[first] := Line {
+    lines__line[first] := line {
         number__count_i := 1,
         result__counted := counted__counted(THREE__COUNT_I),
     };
-    lines__line[first + 1] := Line {
+    lines__line[first + 1] := line {
         number__count_i := THREE__COUNT_I,
         result__counted := counted__counted(1),
     };
@@ -558,16 +558,16 @@ procedure main(void) {
         show(l__line);
         restart context_all;
     } end context_all
-    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+    big__ip_range_set := big__ip_range_set.add(ip_range {
         low__count_i := 1,
         high__count_i := 1,
     });
-    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+    big__ip_range_set := big__ip_range_set.add(ip_range {
         low__count_i := 0,
         high__count_i := 1,
     });
     show_pair(TWO__PAIR(big__ip_range_set));
-    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+    big__ip_range_set := big__ip_range_set.add(ip_range {
         low__count_i := 0,
         high__count_i := 0,
     });
@@ -627,7 +627,7 @@ fn a_collection_payload_has_its_capacity() {
     };
     assert_eq!(
         recipe(
-            "outcome Read {
+            "outcome read {
     A__READ gives x__count_i_set[8] range 0 .. 9,
     B__READ,
 }
@@ -636,21 +636,21 @@ fn a_collection_payload_has_its_capacity() {
         Vec::<&str>::new()
     );
     assert!(recipe(
-        "outcome Read {
+        "outcome read {
     A__READ gives x__count_i_set range 0 .. 9,
 }
 "
     )
     .contains(&"L0829"));
     assert!(recipe(
-        "outcome Read {
+        "outcome read {
     A__READ gives x__count_i_set[8][2] range 0 .. 9,
 }
 "
     )
     .contains(&"L0829"));
     assert!(recipe(
-        "outcome Read {
+        "outcome read {
     A__READ gives x__count_i_set[0] range 0 .. 9,
 }
 "

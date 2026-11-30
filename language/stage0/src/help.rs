@@ -45,8 +45,8 @@ COMMANDS
       pure, so it can't read or write). If the main procedure gives a
       result, it is a status the program declares, a choice, and its
       recipe gives each member an exit code (R122):
-        choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
-        encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0,
+        choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
+        encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0,
             FAILED__HEAD_STATUS := 1, }
       (one member per line), and `procedure head__head_status(void)`
       ends with `return FAILED__HEAD_STATUS;` to fail. A main procedure
@@ -152,7 +152,7 @@ COMMANDS
       below it. A recipe declares the records (grouped values), choices
       (named alternatives), outcomes (results that may have failed),
       encodings (the value each member of a choice has outside the
-      program, the type first: `encoding Head_Status exit_code { ... }`
+      program, the type first: `encoding head_status exit_code { ... }`
       gives the main procedure's status its exit codes), and units that the
       programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
@@ -186,7 +186,7 @@ COMMANDS
       with their proof lines (`-- requires`, `-- ensures`, `-- derives`),
       exactly as the body writes them, and the records, choices,
       outcomes, text types, and units they use, written as in a recipe,
-      with the encodings of its choices (`encoding Verdict exit_code {
+      with the encodings of its choices (`encoding verdict exit_code {
       ... }`), which come with the choice to whoever imports it; no other
       file encodes that choice (L0280). Everything else in the body is
       private. A constant in
@@ -247,9 +247,9 @@ COMMANDS
       time. Priorities come from deadlines. A `health` block declares
       the health step, released by each fault the runtime reports (a
       job stopped at its budget, a channel's first drop, an interrupt
-      raised again while one waits): its step takes a `Task_Fault`,
+      raised again while one waits): its step takes a `task_fault`,
       whose source names the task or channel by a member of the choice
-      `Task_Part` the compiler makes from the bakery (`IDLE_CONTROL__TASK_PART`).
+      `task_part` the compiler makes from the bakery (`IDLE_CONTROL__TASK_PART`).
       A test program runs them: `program idle_speed_test {` with
       `tests: idle_speed,` and `main: idled,` in the bakery compiles
       its file with the program it tests, and its scenario, a
@@ -366,7 +366,7 @@ COMMANDS
   keywords [--json]
       Lists every keyword with its kind, marked current or planned, and
       where it is reserved (R93, K11): `source` words in all source, in
-      any case, so `reading` or `Of` can't be a name; `proof` words
+      any case, so `reading` or `of` can't be a name; `proof` words
       (`requires`, `invariant`, `from`, ...) only inside a proof line,
       and names elsewhere; `declarations` words (`ordered`) only in
       recipes and `.liner` specs; `bakery` words only in the bakery, where they
@@ -462,6 +462,13 @@ NUMBERS HAVE NAMES
   A constant in a block that holds a view takes the view's lengths,
   even those known only when the program runs (VIEWS below).
 
+CAPITALS
+  Names ignore case (`total__count_i` and `TOTAL__COUNT_I` are one name),
+  but case shows what a name is: constants and choice members are UPPER
+  (`LETTERS__COUNT_I`, `AND__GATE`), and everything else is lower case,
+  types included (`record wheel_state {`, L0906), as a type is where it
+  is a value's unit (`front__wheel_state`).
+
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)
   lists its `constant` and `variable` declarations before any other
@@ -530,7 +537,7 @@ TEXT
   a literal fills it only at its length (`"12345"`, L0244), and a hole
   makes text of it (`"{row__character}"`, L0247). A grid of characters
   is `keypad__character[row: 3, column: 3]`; an array of texts names a
-  text type from a recipe (`type Line is text[80];`, `lines__line[100]`).
+  text type from a recipe (`type line is text[80];`, `lines__line[100]`).
   `.length` and `.size()` are now `.capacity()` and `.used()` (L0240,
   L0241).
 
@@ -566,7 +573,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
   Absence is a nullable value; a failure is an outcome. An outcome,
   declared in a recipe, lists what can happen, and each member may carry
   one value:
-      outcome Parsed_Line {
+      outcome parsed_line {
           WIRE__PARSED_LINE gives instruction__instruction,
           MALFORMED__PARSED_LINE,
       }
@@ -587,7 +594,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
   A member may carry a collection, its capacity in brackets, so a
   parsing function gives "these ranges, or malformed" (a collection is
   never null, so `_set_n` is no name):
-      outcome Parsed_Ranges {
+      outcome parsed_ranges {
           RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
           MALFORMED__PARSED_RANGES,
       }
@@ -678,13 +685,13 @@ ARRAY OPERATIONS
 
 ARRAYS INDEXED BY A CHOICE
   A dimension may be a choice instead of a size, one element per member:
-      constant RIGHT_OF__HEADING[Heading] := {
+      constant RIGHT_OF__HEADING[heading] := {
           NORTH__HEADING := EAST__HEADING,
           EAST__HEADING := SOUTH__HEADING,
           SOUTH__HEADING := WEST__HEADING,
           WEST__HEADING := NORTH__HEADING,
       };
-      variable registers__count_i[Register] := { all := 0 };
+      variable registers__count_i[register] := { all := 0 };
   The list names every member exactly once, or starts with `all := 0,`
   and names only the members that differ. Index it with a value of
   the choice: `RIGHT_OF__HEADING[facing__heading]`. A for-each visits

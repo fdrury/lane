@@ -395,7 +395,14 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         "front__wheel_state",
         "front=variable.other __=comment.separator.unit wheel_state=entity.name.type.unit",
     ),
-    ("Wheel_State", "Wheel_State=entity.name.type"),
+    // A type's name is lower case (LN-1317): it reads as a type where it
+    // is declared, and as a plain name elsewhere.
+    (
+        "record wheel_state {",
+        "record=storage.type.declaration wheel_state=entity.name.type \
+         {=punctuation.section.braces",
+    ),
+    ("wheel_state", ""),
     ("GATE_AND", "GATE_AND=variable.other.constant"),
     (
         "digit_value__count_i(x)",

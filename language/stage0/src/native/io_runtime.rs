@@ -6,7 +6,7 @@
 //!
 //! Every routine follows the runtime's convention (`runtime.rs`): arguments
 //! in rcx, rdx, r8, r9; any register but rsp and rbp may change. A failure
-//! comes back as rax = -1 and rdx = the position of a `File_Error` member
+//! comes back as rax = -1 and rdx = the position of a `file_error` member
 //! (`process::RECIPE`): not found, permission denied, a directory, not a
 //! directory, other, no space left.
 
@@ -23,7 +23,7 @@ use Width::*;
 /// The longest path `open_file` takes, in bytes.
 const PATH_MAX: i32 = 4096;
 
-/// `File_Error` positions.
+/// `file_error` positions.
 const NOT_FOUND: i32 = 0;
 const PERMISSION_DENIED: i32 = 1;
 const IS_A_DIRECTORY: i32 = 2;
@@ -158,7 +158,7 @@ impl IoRuntime {
         a.store8(Mem::Base(R8, 0), Rax);
     }
 
-    /// rdx = the `File_Error` position for the error code in rax (an
+    /// rdx = the `file_error` position for the error code in rax (an
     /// `errno` on Linux, a Windows error code), then rax = -1, and return.
     /// `codes` maps each code to its position; the rest are OTHER.
     fn emit_error(a: &mut Asm, codes: &[(i32, i32)]) {
@@ -178,7 +178,7 @@ impl IoRuntime {
     }
 
     fn emit_linux(&self, a: &mut Asm, argc: Symbol, argv: Symbol, path: Symbol) {
-        // errno -> File_Error, as Rust's `std::io::ErrorKind` sorts them.
+        // errno -> file_error, as Rust's `std::io::ErrorKind` sorts them.
         const ERRNO: &[(i32, i32)] = &[
             (2, NOT_FOUND),          // ENOENT
             (1, PERMISSION_DENIED),  // EPERM
@@ -327,7 +327,7 @@ impl IoRuntime {
     }
 
     fn emit_windows(&self, a: &mut Asm, img: &mut Image, path: Symbol) {
-        // Windows error codes -> File_Error, as Rust sorts them.
+        // Windows error codes -> file_error, as Rust sorts them.
         const CODES: &[(i32, i32)] = &[
             (2, NOT_FOUND),         // ERROR_FILE_NOT_FOUND
             (3, NOT_FOUND),         // ERROR_PATH_NOT_FOUND

@@ -31,7 +31,7 @@ context_walk               context_ | walk
 | Nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `invalid.deprecated.nullable.lane` (stands out) | `laneNullable` (WarningMsg) |
 | Representation letter | `i`, `q`, `r`, `f` after the unit | `storage.type.representation.lane` | `laneRep` (StorageClass) |
 | Constant or choice member | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
-| Type name | `Wheel_State` | `entity.name.type.lane` | `laneType` |
+| Type name, where it is declared (type names are lower case, LN-1317) | `wheel_state` in `record wheel_state {` | `entity.name.type.lane` | `laneType` |
 | Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
 | Context prefix and name | `context_` + `walk` | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
 
@@ -189,7 +189,7 @@ words in all source, so `reading`, `of`, and `offset` (a reading scale,
 `unit celsius is reading of kelvin offset 27_315/100;`) can't be names;
 the proof-line words (scope `proof`: `requires`, `ensures`, `decreases`,
 `invariant`, `recursion`, `derives`, `from`) only inside a proof line,
-so a record may be called `Invariant`. VS Code and Vim colour those only
+so a record may be called `invariant`. VS Code and Vim colour those only
 in proof lines; a Notepad++ UDL can't keep a list to one delimiter, so
 it colours them everywhere. `ordered` (scope `declarations`, LN-300) is
 a keyword only in recipes and `.liner` specs, before `choice`; one

@@ -4596,7 +4596,7 @@ impl UnitChecker {
             };
         }
         // LN-1265: a scenario runs until a time, a reading of the clock;
-        // the others take a connection or a member of `Task_Part`.
+        // the others take a connection or a member of `task_part`.
         if name == "run_until" {
             if let (Some(clock), Some(a)) = (self.clock.clone(), args.first()) {
                 let want = self.number_u(&format!("{clock}_i"));

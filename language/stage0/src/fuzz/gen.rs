@@ -3858,7 +3858,7 @@ impl Gen {
 
     fn recipe(&mut self) -> String {
         let mut out = String::from("// Types for the generated program.\n");
-        let names = ["Shade", "Mode", "Step_Kind"];
+        let names = ["shade", "mode", "step_kind"];
         let words = ["RED", "GREEN", "BLUE", "AMBER", "OFF"];
         for name in names.iter().take(self.rng.below(3) as usize) {
             let name = name.to_string();
@@ -3868,9 +3868,9 @@ impl Gen {
                 .iter()
                 .map(|w| format!("{w}__{unit}"))
                 .collect();
-            // `Shade` and `Step_Kind` are ordered, `Mode` isn't (LN-300);
+            // `shade` and `step_kind` are ordered, `mode` isn't (LN-300);
             // fixed, so the random sequence is the same as without it.
-            let ordered = name != "Mode";
+            let ordered = name != "mode";
             let mark = if ordered { "ordered " } else { "" };
             let _ = writeln!(out, "{mark}choice {name} {{");
             for m in &members {
@@ -3883,7 +3883,7 @@ impl Gen {
                 ordered,
             });
         }
-        let rec_names = ["Pair_State", "Gauge"];
+        let rec_names = ["pair_state", "gauge"];
         for (r, name) in rec_names
             .iter()
             .enumerate()
@@ -3996,7 +3996,7 @@ impl Gen {
         if bytes * 8 > pos {
             lines.push(format!("    unused := bits[{} .. last],", at(pos)));
         }
-        let mut out = String::from("record Frame_Data {\n");
+        let mut out = String::from("record frame_data {\n");
         for (f, t) in &fields {
             match t {
                 Ty::Int(rg) => {
@@ -4009,7 +4009,7 @@ impl Gen {
         }
         let _ = writeln!(
             out,
-            "}}\n\nencoding Frame_Data wire {{\n    byte[{bytes}],\n    {order},\n    {numbering},"
+            "}}\n\nencoding frame_data wire {{\n    byte[{bytes}],\n    {order},\n    {numbering},"
         );
         for l in &lines {
             let _ = writeln!(out, "{l}");
@@ -4017,7 +4017,7 @@ impl Gen {
         out.push_str("}\n\n");
         self.wire = Some(self.recs.len());
         self.recs.push(RecDef {
-            name: "Frame_Data".to_string(),
+            name: "frame_data".to_string(),
             unit: "frame_data".to_string(),
             fields,
         });

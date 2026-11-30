@@ -7,15 +7,15 @@
 use crate::tests::run_in;
 use crate::Recipe;
 
-pub(crate) const ASSIGNMENT_TYPES: &str = "record Plot {
+pub(crate) const ASSIGNMENT_TYPES: &str = "record plot {
     cells__count_i[3] range 0 .. 9;
     label__text[4];
 }
-choice Shade {
+choice shade {
     LIGHT__SHADE,
     DARK__SHADE,
 }
-type Code is text[3];
+type code is text[3];
 ";
 
 pub(crate) fn assignment_types() -> Vec<Recipe> {
@@ -119,7 +119,7 @@ procedure main(void) {
     variable line__text[8];
     variable row__character[8];
     variable masks__bits8[SIZE__COUNT_I];
-    variable by_shade__count_i[Shade] range 0 .. 9;
+    variable by_shade__count_i[shade] range 0 .. 9;
     total__count_i := FIVE__COUNT_I;
     grid__count_i := { all := 0 };
     grid__count_i[x: last, y: all] := {
@@ -127,7 +127,7 @@ procedure main(void) {
         FIVE__COUNT_I,
         NINE__COUNT_I,
     };
-    plot__plot := Plot {
+    plot__plot := plot {
         cells__count_i := { all := 1 },
         label__text := "ab",
     };

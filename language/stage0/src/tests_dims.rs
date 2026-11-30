@@ -24,7 +24,7 @@ fn run(recipes: &[Recipe], src: &str) -> Result<String, Vec<&'static str>> {
 pub(crate) fn dims_recipes() -> Vec<Recipe> {
     vec![Recipe {
         file: "dims.recipe".into(),
-        source: "record Board {
+        source: "record board {
     cells__count_i[row: 3, column: 4] range 0 .. 99;
     moves__count_i range 0 .. 99;
 }
@@ -97,7 +97,7 @@ procedure main(void) {
     variable copy__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := GRID__COUNT_I;
     variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := { all := 1 };
     variable names__character[name: ROWS__COUNT_I, letter: COLUMNS__COUNT_I] := { all := \" \" };
-    variable board__board := Board {
+    variable board__board := board {
         cells__count_i := GRID__COUNT_I,
         moves__count_i := 0,
     };
