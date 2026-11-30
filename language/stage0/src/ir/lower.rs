@@ -2002,7 +2002,7 @@ impl Compiler<'_> {
     }
 
     /// Push a text literal with holes (LN-253): each hole's value, then
-    /// `Op::Holes` formats them, padded to `cap` if given.
+    /// `Op::Holes` formats them, as text of capacity `cap` if given.
     fn holes(&mut self, parts: &[HolePart], cap: Option<usize>, span: Span) {
         let mut texts = Vec::new();
         let mut plans = Vec::new();

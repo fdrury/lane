@@ -69,7 +69,7 @@ pub enum Slot {
 pub struct DeclInfo {
     /// Number of array sizes on the stack below the value (0 or 1).
     pub sizes: u8,
-    /// A text literal padded to the declared size (R21).
+    /// Text whose capacity is the declared size (LN-195).
     pub as_text: bool,
     /// Bit width from a `__bitsN` name.
     pub bits: Option<u8>,
@@ -461,7 +461,7 @@ pub type Conversion = (
 /// 1/N (0: a whole number, LN-108).
 pub type RangeSpec = (i64, i64, String, Option<String>, u64);
 /// Each text literal with holes: its parts (`None` for a hole) and the
-/// length it is padded to as a value (`None`: written exactly), and the N
+/// capacity of the text it gives (`None`: its length, LN-195), and the N
 /// of each hole's fixed-point delta 1/N (0: not fixed point, LN-108).
 pub type HoleSpec = (Vec<Option<String>>, Option<usize>, Vec<u64>);
 

@@ -5088,9 +5088,10 @@ where its body starts, its result, its contracts, which parameters take
 steps) and its slots, each with its declaration's sizes, constant,
 order, range and span; then its instructions. An instruction names its
 slots (`L3`, `G0`), its jump target (`-> 12`), its constant (`const
-"abc"`, `const 0x0f`), and its side-table entries by number
-(`load_path L3 path#2`, `check failure#4`), with a note after its span
-saying in words what they hold. The side tables follow the functions
+"abc"`; text with room past its characters, `const "ab"[8]`; a
+character array, `const ['a','b']`; `const 0x0f`), and its side-table
+entries by number (`load_path L3 path#2`, `check failure#4`), with a
+note after its span saying in words what they hold. The side tables follow the functions
 (`failure#0 L1013 "..." call_site`, `path#2 2 [1] 5:3-5:9 .x@0
 5:3-5:11`, ...), then the statements, blocks, omissions, loops and view
 proofs. A span is `line:col-end_line:end_col`, with `@file` past the
