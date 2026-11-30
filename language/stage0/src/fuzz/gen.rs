@@ -1003,8 +1003,13 @@ impl Gen {
                         }
                     }
                 }
+                // Text (LN-195): its characters in use, and its capacity.
                 Ty::Text(cap) => {
-                    out.push((E::Size(Box::new(E::raw(v.name.clone()))), (0, *cap as i128)))
+                    out.push((E::Size(Box::new(E::raw(v.name.clone()))), (0, *cap as i128)));
+                    out.push((
+                        E::Len(Box::new(E::raw(v.name.clone())), None),
+                        (*cap as i128, *cap as i128),
+                    ));
                 }
                 Ty::Arr(dims, _) => {
                     let base = E::raw(v.name.clone());
@@ -1647,7 +1652,12 @@ impl Gen {
         let mut s = String::new();
         let n = self.rng.below(cap as u64 + 1);
         for _ in 0..n {
-            s.push((b'a' + self.rng.below(26) as u8) as char);
+            // Now and then a space: trailing spaces are data (LN-195).
+            if self.rng.chance(10) {
+                s.push(' ');
+            } else {
+                s.push((b'a' + self.rng.below(26) as u8) as char);
+            }
         }
         E::raw(format!("\"{s}\""))
     }
