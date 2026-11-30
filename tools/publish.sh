@@ -140,6 +140,9 @@ filter_args() {
             # history. Add a line when more puzzle examples move out of the
             # compiler's tests: one per example input or answer, covering
             # days 1 to 10 of 2015 as they were written in `.rs` and `.md`.
+            # The Advent of Code starter kit's old wrapper, tools/new-day.sh,
+            # is dropped from all history too: the lane repository holds the
+            # language only.
             echo --invert-paths \
                 --path projects/advent-of-code/ \
                 --path projects/coreutils/ \
@@ -150,7 +153,9 @@ filter_args() {
                 --path language/stage0/src/native/testdata/aoc2015_day07_records.lane \
                 --path language/stage0/src/native/testdata/aoc2015_day09_flat.lane \
                 --path language/stage0/src/native/testdata/aoc2015_day09_records.lane \
-                --path language/stage0/src/native/testdata/aoc2015_records.recipe                 --path tools/publish-scrub.txt \
+                --path language/stage0/src/native/testdata/aoc2015_records.recipe \
+                --path tools/publish-scrub.txt \
+                --path tools/new-day.sh \
                 --replace-text "$here/tools/publish-scrub.txt"
             ;;
         lane-coreutils)
