@@ -118,7 +118,7 @@ const GEODESY_BODY: &str = "function doubled__count_i(x__count_i range 0 .. 1000
 }
 ";
 
-const APP: &str = "use lib geodesy.distance { doubled__count_i };
+const APP: &str = "use lib geodesy::distance { doubled__count_i };
 
 constant LEG__COUNT_I := 21;
 
@@ -226,7 +226,7 @@ function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 .. 1000.0 delta
     return d__nautical_miles_q + d__nautical_miles_q;
 }
 ";
-const NAUTICAL_APP: &str = "use lib geodesy.distance { fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
+const NAUTICAL_APP: &str = "use lib geodesy::distance { fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
 
 constant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;
 constant EAST__NAUTICAL_MILES_Q delta 0.1 := 3.0;
@@ -282,7 +282,7 @@ fn a_packages_liner_declares_the_types_it_exports() {
     assert!(
         err.contains("[L0849]")
             && err.contains("which `geodesy::distance` declares in its `.liner`")
-            && err.contains("use lib geodesy.distance { ..., nautical_miles }"),
+            && err.contains("use lib geodesy::distance { ..., nautical_miles }"),
         "{err}"
     );
     assert!(!err.contains("[L0710]"), "reported once: {err}");
@@ -300,7 +300,7 @@ fn a_packages_liner_declares_the_types_it_exports() {
     // A listed type nothing uses is an unused import (L0845).
     f.write(
         "app/unused.lane",
-        "use lib geodesy.distance { fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
+        "use lib geodesy::distance { fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane("app", &["check", "unused.lane"]);
     assert_eq!(code, 65);
@@ -337,7 +337,7 @@ fn formats_belong_to_their_project() {
     );
     f.write(
         "app/main.lane",
-        "use lib shown.shown { show };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    show(LEG__COUNT_I);\n    write_output(\"[{LEG__COUNT_I:wide}]\\n\");\n    return;\n}\n",
+        "use lib shown::shown { show };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    show(LEG__COUNT_I);\n    write_output(\"[{LEG__COUNT_I:wide}]\\n\");\n    return;\n}\n",
     );
     let (out, err, code) = f.lane("app", &["fetch"]);
     assert_eq!(code, 0, "{out}{err}");
@@ -441,7 +441,7 @@ fn one_version_of_each_package() {
     );
     f.write(
         "compare.lane",
-        "use lib geodesy.distance { doubled__count_i };\nuse lib geodesy_1_9.distance { doubled_old__count_i };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    write_output(doubled__count_i(LEG__COUNT_I) - doubled_old__count_i(LEG__COUNT_I));\n    write_output(\"\\n\");\n    return;\n}\n",
+        "use lib geodesy::distance { doubled__count_i };\nuse lib geodesy_1_9::distance { doubled_old__count_i };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    write_output(doubled__count_i(LEG__COUNT_I) - doubled_old__count_i(LEG__COUNT_I));\n    write_output(\"\\n\");\n    return;\n}\n",
     );
     let (_, err, code) = f.lane(".", &["fetch"]);
     assert_eq!(code, 0, "{err}");

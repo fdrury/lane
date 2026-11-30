@@ -1440,7 +1440,7 @@ fn grammar_accepts_and_rejects_samples() {
         table.parse(start, &toks, &mut BTreeSet::new())
     };
     let accepted: &[(&str, &str)] = &[
-        ("Program", "use lib maths.trig { sine__turns_q };"),
+        ("Program", "use lib maths::trig { sine__turns_q };"),
         ("Program", "constant RIGHT_OF__HEADING[heading] := {\n    NORTH__HEADING := EAST__HEADING,\n    EAST__HEADING := SOUTH__HEADING,\n};"),
         ("Program", "variable grid__flag[x: 10, y: 10] := { all := false };"),
         ("Program", "procedure p(void) { null := f__count_i(g__count_i[y is row, x is column]); return; }"),
@@ -1490,7 +1490,7 @@ limits {
         ("Program", "procedure p(void) { start context_a if point { x__count_i := 0, } { leave context_a; } end context_a }", "no record literal in a start line"),
         ("Program", "record r { a__flag; }", "records go in recipes"),
         ("Recipe", "choice c {\n    A__C,\n    B__C\n}", "a trailing comma on every member"),
-        ("Program", "use local a.b { c__flag, };", "no trailing comma in a use list"),
+        ("Program", "use local a::b { c__flag, };", "no trailing comma in a use list"),
         ("Program", "procedure p(a__flag,) { return; }", "no trailing comma in parameters (LN-394)"),
         ("Program", "procedure p(void) { f(a__flag,); }", "no trailing comma in arguments (LN-394)"),
         ("Recipe", "unit feet equals 381/1250 metres;", "a `*` between the factor and the units (LN-390)"),

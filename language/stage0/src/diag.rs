@@ -583,7 +583,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0260",
         "A renamed import",
         "An imported function, procedure, or constant may take a new name in the importing \
-      file with `as` on its `use` line (R119, LN-668): `use local common.parsing { \
+      file with `as` on its `use` line (R119, LN-668): `use local common::parsing { \
       line_length__count_i as width__count_i };`. The new name is its only name in the file, \
       so the old one may name something else there. A new name renames only the part \
       before `__`: the unit after it is the item's, so `width__metres_i` for a `count_i` item \
@@ -887,6 +887,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0207",
         "`else` without `if`",
         "`else` must directly follow the closing brace of an `if` or `else if` branch.",
+    ),
+    (
+        "L0300",
+        "A module path is joined with `::`",
+        "A `use` line names its module by its path, the names joined by `::` (R26, LN-006): \
+      `use local common::parsing { line_length__count_i };` reads `common/parsing.lane` \
+      and `common/parsing.liner`, and `use lib geodesy::distance { ... }` the module \
+      `distance` of the dependency `geodesy`. The bakery writes a program's path the same \
+      way (`program tools::compare_routes`), and the two colons are written with no space \
+      between them. `.` stays for fields and methods, so a path never reads like a field \
+      (`common.parsing` was the earlier spelling). Rust writes `use common::parsing`, C++ \
+      `common::parsing`; Ada writes `with Common.Parsing`, where `.` also selects fields.\n\
+      Fix: write `use local common::parsing { ... };` for `use local common::parsing { ... };`; \
+      the help gives the whole line's path.",
     ),
     (
         "L0301",
@@ -2700,7 +2714,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0840",
         "`use` lines",
-        "Imports are written `use local common.parsing { line_length__count_i, \
+        "Imports are written `use local common::parsing { line_length__count_i, \
       digit_value__count_i };` (R26): `local` for a module of this project (`lib` for a \
       library), the module's path from the project root, and every imported item in braces, \
       separated by commas with no trailing comma. There are no wildcards. `use` lines come \
@@ -2733,9 +2747,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0842",
         "Module not found",
-        "`use local common.parsing` reads `common/parsing.lane` (the module's body) and \
+        "`use local common::parsing` reads `common/parsing.lane` (the module's body) and \
       `common/parsing.liner` (its spec, R43) from the project root. Both files must exist. \
-      `use lib geodesy.distance` reads `distance.lane` and `distance.liner` from the folder \
+      `use lib geodesy::distance` reads `distance.lane` and `distance.liner` from the folder \
       of the dependency `geodesy`, which the root bakery pins (`dependency geodesy {`, \
       `dependencies/geodesy/` unless its `directory` says otherwise); the first word is the \
       dependency and the rest the module.",
@@ -2751,7 +2765,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0844",
         "Import cycle",
-        "Modules may not import each other in a circle (`a.b -> c.d -> a.b`), directly or \
+        "Modules may not import each other in a circle (`a::b -> c::d -> a::b`), directly or \
       through other modules. Move what both need into a third module that imports neither.",
     ),
     (
@@ -2788,7 +2802,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and check that it still builds and passes its tests; or, last, vendor a second copy of \
       the third package under another name, a dependency with `copy_of` (`dependency \
       geodesy_1_9 {` with `copy_of: geodesy,` and `directory: \"vendor/geodesy_1_9\",`), and \
-      import that copy by its own name (`use lib geodesy_1_9.distance`), so its types are \
+      import that copy by its own name (`use lib geodesy_1_9::distance`), so its types are \
       visibly not the first copy's and can't be mixed with them. A copy may be edited, so \
       its hash is its own. npm installs both versions silently, side by side; Cargo links \
       both and lets their types clash at compile time; Go modules and Maven pick one version \
@@ -3106,7 +3120,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       signature's parameters and result, a constant, a record's fields, an outcome's \
       payloads, or the units a unit is defined from) must mean the same type on both sides. \
       Declare it in the module's `.liner`, and list it in the importer's `use` line like any \
-      other item (LN-664): `use lib geodesy.distance { great_circle__nautical_miles_q, \
+      other item (LN-664): `use lib geodesy::distance { great_circle__nautical_miles_q, \
       nautical_miles };`. The help names the module whose `.liner` declares it, even when it \
       reaches you through another module. Or declare it in a recipe the importer reads too: \
       recipes apply to their folder and every folder below it, so a recipe in a folder above \

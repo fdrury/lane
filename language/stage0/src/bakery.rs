@@ -201,7 +201,7 @@ pub struct Project {
 /// LN-522), or a second copy of one (`copy_of`, LN-470).
 #[derive(Debug, Clone)]
 pub struct Dependency {
-    /// Its local name: what `use lib geodesy.distance` names.
+    /// Its local name: what `use lib geodesy::distance` names.
     pub name: Written<String>,
     pub version: Option<Written<String>>,
     pub sha256: Option<Written<String>>,

@@ -176,12 +176,13 @@ COMMANDS
 
   MODULES: a program uses code from another file with a `use` line at
       the top:
-          use local common.parsing { line_length__count_i, digit_value__count_i };
+          use local common::parsing { line_length__count_i, digit_value__count_i };
       Lane looks for the project root, the nearest folder at or above the
       program that holds a file named `lane.bakery` (it may be empty;
       create one if `use` asks for it), then reads
       `common/parsing.lane` (the module's body) and `common/parsing.liner`
-      (its spec) from there. The spec lists what is public: constants
+      (its spec) from there. A path joins its names with `::`, as the
+      bakery's program paths do; `.` is for fields (L0300). The spec lists what is public: constants
       with their values, and the signatures of functions and procedures
       with their proof lines (`-- requires`, `-- ensures`, `-- derives`),
       exactly as the body writes them, and the records, choices,
@@ -191,16 +192,16 @@ COMMANDS
       file encodes that choice (L0280). Everything else in the body is
       private. A constant in
       the spec is shared: importers list it like a function
-      (`use local common.parsing { TEXT_LIMIT__COUNT_I };`) and use it in
+      (`use local common::parsing { TEXT_LIMIT__COUNT_I };`) and use it in
       sizes and ranges too, and so is a type or unit: list it too
-      (`use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`)
+      (`use lib geodesy::distance { great_circle__nautical_miles_q, nautical_miles };`)
       when a function you import names it. List every item
       you use, and nothing you don't (an unused import is an error). check,
       run, and build read every module, and build puts them all in one
-      .exe. Errors name the file they are in. `use lib geodesy.distance`
+      .exe. Errors name the file they are in. `use lib geodesy::distance`
       imports from a dependency the bakery pins (see BAKERY).
       `as` gives an item a new name in your file, its only name there:
-          use local common.parsing { line_length__count_i as width__count_i };
+          use local common::parsing { line_length__count_i as width__count_i };
       The new name keeps the unit after `__` and the case (a constant's
       capitals); a type keeps its own name (L0260).
 

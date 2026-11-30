@@ -67,7 +67,7 @@ fn taste_runs_every_aoc_day_exactly_like_run() {
                     && name.ends_with(".lane")
                     && !std::fs::read_to_string(p)
                         .unwrap()
-                        .contains("use local common.md5")
+                        .contains("use local common::md5")
             })
             .collect();
         days.sort();

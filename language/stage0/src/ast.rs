@@ -1435,12 +1435,12 @@ pub enum UseKind {
     Lib,
 }
 
-/// `use local common.parsing { line_length__count_i, digit_value__count_i };`
+/// `use local common::parsing { line_length__count_i, digit_value__count_i };`
 /// (R26): every imported item is listed. `use` lines come first in a file.
 #[derive(Debug, Clone)]
 pub struct Use {
     pub kind: UseKind,
-    /// The module's path from the project root: `common.parsing` is
+    /// The module's path from the project root: `common::parsing` is
     /// `common/parsing.lane` and `common/parsing.liner`.
     pub path: Vec<Name>,
     pub items: Vec<Name>,
@@ -1451,7 +1451,8 @@ pub struct Use {
 }
 
 impl Use {
-    /// `common.parsing`.
+    /// The module's key in the loader, `common.parsing` for the path
+    /// `common::parsing` (`project::shown` gives the path as written).
     pub fn module(&self) -> String {
         self.path
             .iter()

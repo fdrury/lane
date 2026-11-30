@@ -3955,7 +3955,7 @@ variable count__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
     }
 
     /// Run day `day` of AoC 2015 as it is on disk, with its project (its
-    /// recipes and the shared `common.parsing` module), reading its input
+    /// recipes and the shared `common::parsing` module), reading its input
     /// from `dir`, on the VM and natively; they must agree exactly.
     fn run_day(
         day: &str,

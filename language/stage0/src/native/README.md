@@ -17,7 +17,7 @@ this on every stage 0 test program (including those for records,
 choices, outcomes, nullable values, `on`, methods, named text types,
 collections, views, and the text helpers) and on the ten Advent of Code
 2015 days, read from disk with their project (recipes and the shared
-`common.parsing` module); days 6, 7, and 9 also run in their earlier
+`common::parsing` module); days 6, 7, and 9 also run in their earlier
 versions (`testdata/`), as extra coverage. Every program is built for
 both targets; the Linux executable runs through `wsl.exe` when WSL is
 installed (otherwise those runs are skipped, with a note). Beyond those,

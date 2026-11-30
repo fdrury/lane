@@ -3379,7 +3379,7 @@ fn builds_are_deterministic() {
 // the private Advent of Code project (`projects/advent-of-code/testdata`).
 
 /// Run day `day` of 2015 as it is on disk, loaded with its project (its
-/// folder's recipes, the shared `common.parsing` module), on the VM and natively, with `input`
+/// folder's recipes, the shared `common::parsing` module), on the VM and natively, with `input`
 /// as its input file; both must print `stdout` and exit with 0.
 fn aoc_day(day: &str, entry: &str, example: &str, answer: &str) {
     let Some(year) = crate::test_projects::project_dir("advent-of-code/2015") else {

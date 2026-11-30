@@ -15,7 +15,7 @@
 //! - **Recipes** apply to their folder and every folder below it: a file
 //!   reads the recipes of its own folder and of each folder above it up to
 //!   the root (without a root, only its own folder's).
-//! - **Modules.** `use local common.parsing { a, b };` reads
+//! - **Modules.** `use local common::parsing { a, b };` reads
 //!   `<root>/common/parsing.lane` (the body) and `<root>/common/parsing.liner`
 //!   (the spec). The spec holds the public constants and the signatures of
 //!   the public functions and procedures, with their contracts; the body
@@ -25,7 +25,7 @@
 //! - **Rules.** Every imported item is listed and must be public (L0843);
 //!   no cycles (L0844, naming the cycle); no unused imports (L0845); an
 //!   imported name may not clash with a local one, in any case (L0846).
-//! - **Packages.** `use lib geodesy.distance { a };` reads the module
+//! - **Packages.** `use lib geodesy::distance { a };` reads the module
 //!   `distance` of the dependency `geodesy`, from its folder in the project
 //!   (`dependencies/geodesy/distance.lane`). Inside a dependency, `use
 //!   local` reads from the dependency's own root, and `use lib` names the
@@ -35,7 +35,7 @@
 //!   declare the records, choices, outcomes, text types, and units its
 //!   public items use, as a recipe does; they apply to its body as its
 //!   recipes do. An importer lists the ones it needs in its `use` line,
-//!   like any other item (`use lib geodesy.distance { great_circle__nautical_miles_q,
+//!   like any other item (`use lib geodesy::distance { great_circle__nautical_miles_q,
 //!   nautical_miles };`), and must list every one that an item it imports
 //!   names, or else read the recipe that declares it (L0849). A listed
 //!   type may not share a name with one the importer's recipes declare
@@ -234,7 +234,7 @@ pub fn no_root(span: Span) -> Diagnostic {
         format!("`use` needs a project root, and no `{BAKERY}` was found in this folder or above it"),
     )
     .with_help(format!(
-        "create an empty `{BAKERY}` file in the project's top folder; `use local a.b` then reads `a/b.lane` and `a/b.liner` from there"
+        "create an empty `{BAKERY}` file in the project's top folder; `use local a::b` then reads `a/b.lane` and `a/b.liner` from there"
     ))
 }
 
@@ -243,6 +243,7 @@ pub fn no_root(span: Span) -> Diagnostic {
 /// member of a choice, so renaming it would rename all of those too; it
 /// is not built (LN-1340).
 fn renamed_type(original: &Name, alias: &Name, module: &str) -> Diagnostic {
+    let module = shown(module);
     Diagnostic::error(
         "L0260",
         alias.span,
@@ -365,7 +366,7 @@ struct Loader {
     limits: Limits,
     /// The canonical path of each recipe file, by the name shown.
     canonical: HashMap<String, PathBuf>,
-    /// Modules by path (`common.parsing`); `None` if it failed to load.
+    /// Modules by key (`common.parsing` for `common::parsing`); `None` if it failed to load.
     modules: HashMap<String, Option<Rc<Module>>>,
     /// Modules in the order they finished loading.
     order: Vec<String>,
@@ -1155,7 +1156,7 @@ impl Loader {
                                 u.span,
                                 format!("`use lib {pkg}` names a package but no module of it"),
                             )
-                            .with_help(format!("name the module after the package: `use lib {pkg}.distance {{ ... }}` reads `distance.lane` and `distance.liner` from the dependency's folder")),
+                            .with_help(format!("name the module after the package: `use lib {pkg}::distance {{ ... }}` reads `distance.lane` and `distance.liner` from the dependency's folder")),
                         );
                         continue;
                     }
@@ -1209,8 +1210,10 @@ impl Loader {
                         (
                             "L0846",
                             format!(
-                                "`{}` is imported from both `{from}` and `{module}` (names ignore case)",
-                                item.text
+                                "`{}` is imported from both `{}` and `{}` (names ignore case)",
+                                item.text,
+                                shown(from),
+                                shown(&module)
                             ),
                         )
                     };
@@ -1241,8 +1244,9 @@ impl Loader {
                                 "L0846",
                                 item.span,
                                 format!(
-                                    "`{}` is imported from `{module}`, and `{file}` declares its own (names ignore case)",
-                                    item.text
+                                    "`{}` is imported from `{}`, and `{file}` declares its own (names ignore case)",
+                                    item.text,
+                                    shown(&module)
                                 ),
                             )
                             .with_help(format!(
@@ -1286,11 +1290,12 @@ impl Loader {
                         .collect();
                     let msg = if private {
                         format!(
-                            "`{}` is private to `{module}`: its `.liner` doesn't list it",
-                            item.text
+                            "`{}` is private to `{}`: its `.liner` doesn't list it",
+                            item.text,
+                            shown(&module)
                         )
                     } else {
-                        format!("`{module}` has no public `{}`", item.text)
+                        format!("`{}` has no public `{}`", shown(&module), item.text)
                     };
                     let help = if private {
                         "add its signature to the module's `.liner` to make it public".to_string()
@@ -1350,6 +1355,7 @@ impl Loader {
         types: &mut Vec<Item>,
         package: Option<&str>,
     ) {
+        let module = shown(module);
         for w in depends_on(item) {
             let Some(file) = m.declared.get(&w) else {
                 continue;
@@ -1384,8 +1390,9 @@ impl Loader {
                 "L0849",
                 at.span,
                 format!(
-                    "`{}` from `{module}` uses `{w}`, which `{owner}` declares in its `.liner` and this file doesn't import",
-                    at.text
+                    "`{}` from `{module}` uses `{w}`, which `{}` declares in its `.liner` and this file doesn't import",
+                    at.text,
+                    shown(&owner)
                 ),
             )
             .with_help(format!(
@@ -1403,7 +1410,7 @@ impl Loader {
         }
     }
 
-    /// Load, check, and remember the module `path` (`common.parsing`) of
+    /// Load, check, and remember the module `path` (the key `common.parsing`, for `common::parsing`) of
     /// `package` (or the root project), known as `module`
     /// (`geodesy::distance` for a dependency's), imported at `at`. `None`
     /// if it can't be used.
@@ -1433,7 +1440,10 @@ impl Loader {
                 Diagnostic::error(
                     "L0844",
                     at,
-                    format!("import cycle: {}", cycle.join(" -> ")),
+                    format!(
+                        "import cycle: {}",
+                        cycle.iter().map(|m| shown(m)).collect::<Vec<_>>().join(" -> ")
+                    ),
                 )
                 .with_help("modules may not import each other in a circle: move what both need into a third module that imports neither"),
             );
@@ -1472,14 +1482,20 @@ impl Loader {
                 Diagnostic::error(
                     "L0842",
                     at,
-                    format!("module `{module}` is missing {}", missing.join(" and ")),
+                    format!(
+                        "module `{}` is missing {}",
+                        shown(module),
+                        missing.join(" and ")
+                    ),
                 )
                 .with_help(match package {
                     None => format!(
-                        "`use local {module}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the project root, the folder holding `{BAKERY}`"
+                        "`use local {}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the project root, the folder holding `{BAKERY}`",
+                        shown(module)
                     ),
                     Some(p) => format!(
-                        "`use lib {p}.{path}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the dependency's folder"
+                        "`use lib {p}::{}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the dependency's folder",
+                        shown(path)
                     ),
                 }),
             );
@@ -1878,8 +1894,10 @@ impl Loader {
                 "L0849",
                 tname.span,
                 format!(
-                    "`{}` from a recipe of `{module}` is another type than the program's own `{}`",
-                    tname.text, tname.text
+                    "`{}` from a recipe of `{}` is another type than the program's own `{}`",
+                    tname.text,
+                    shown(&module),
+                    tname.text
                 ),
             )
             .with_help("a module's internal types must not share a name with the program's; rename one, or declare it once in a recipe both read");
@@ -2025,13 +2043,23 @@ fn restore_choice_dims(public: &mut [Item], spec: &[Item], items: &[Item]) {
 }
 
 /// How a file of `package` (the root project's for `None`) imports from
-/// `module` (`geodesy::distance`, or `common.parsing`).
+/// the module known as `module` (`geodesy::distance`, or `common.parsing`
+/// for the root project's own).
 fn use_line(module: &str, package: Option<&str>) -> String {
     match module.split_once("::") {
-        Some((p, rest)) if Some(p) == package => format!("use local {rest}"),
-        Some((p, rest)) => format!("use lib {p}.{rest}"),
-        None => format!("use local {module}"),
+        Some((p, rest)) if Some(p) == package => format!("use local {}", shown(rest)),
+        Some((p, rest)) => format!("use lib {p}::{}", shown(rest)),
+        None => format!("use local {}", shown(module)),
     }
+}
+
+/// A module as a program writes it (R26, LN-006): its names joined by
+/// `::`, `common::parsing` for the key `common.parsing` and
+/// `geodesy::distance` for `geodesy::distance`. A module is known inside
+/// the loader by a key whose package, if any, ends at its first `::`, so
+/// a root folder and a dependency of one name stay two modules.
+pub(crate) fn shown(module: &str) -> String {
+    module.replace('.', "::")
 }
 
 /// The types and units `recipes` declare (lowercased), and in which file.
@@ -2125,7 +2153,8 @@ fn unused(program: &Program, resolved: &[Resolved]) -> Vec<Diagnostic> {
                 r.name.span,
                 format!(
                     "`{}` is imported from `{}` but never used",
-                    r.name.text, r.module
+                    r.name.text,
+                    shown(&r.module)
                 ),
             )
             .with_help("remove it from the `use` line (and the line, if it lists nothing else)")

@@ -107,7 +107,7 @@ function point_of__parsed_point(line__text[]) {
 ",
 );
 
-const MAIN: &str = "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
+const MAIN: &str = "use local common::parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
 
 constant PROGRAM_OFFSET__COUNT_I := 1000;
 
@@ -266,15 +266,34 @@ fn use_lines_are_written_one_way() {
 
 #[test]
 fn modules_must_exist_and_items_must_be_public() {
-    let missing = MAIN.replace("common.parsing", "common.missing");
-    assert!(project("missing", &missing)
-        .check("app")
-        .contains("[L0842]"));
+    let missing = MAIN.replace("common::parsing", "common::missing");
+    let err = project("missing", &missing).check("app");
+    assert!(
+        err.contains("[L0842]") && err.contains("`common::missing`"),
+        "{err}"
+    );
     let private = MAIN.replace("greet,", "greet, helper__count_i,");
     let err = project("private", &private).check("app");
     assert!(err.contains("[L0843]") && err.contains("private"), "{err}");
     let twice = MAIN.replace("greet,", "greet, greet,");
     assert!(project("twice", &twice).check("app").contains("[L0843]"));
+}
+
+/// R26, LN-006: a module path joins its names with `::`; the earlier `.`,
+/// and `::` written with a space, are L0300, whose help gives the path.
+#[test]
+fn a_module_path_is_joined_with_two_colons() {
+    let help = "write `use local common::parsing { ... };`";
+    for (name, written) in [("dotted", "common.parsing"), ("spaced", "common: :parsing")] {
+        let err = project(name, &MAIN.replace("common::parsing", written)).check("app");
+        assert!(err.contains("[L0300]") && err.contains(help), "{err}");
+    }
+    let err = project(
+        "path_shown",
+        &MAIN.replace("greet,", "greet, helper__count_i,"),
+    )
+    .check("app");
+    assert!(err.contains("private to `common::parsing`"), "{err}");
 }
 
 #[test]
@@ -302,7 +321,7 @@ fn unused_imports_and_clashes_are_errors() {
 fn import_cycles_are_named() {
     let a = (
         "a/one.lane",
-        "use local a.two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return two__count_i();\n}\n",
+        "use local a::two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return two__count_i();\n}\n",
     );
     let a_spec = (
         "a/one.liner",
@@ -310,7 +329,7 @@ fn import_cycles_are_named() {
     );
     let b = (
         "a/two.lane",
-        "use local a.one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return one__count_i();\n}\n",
+        "use local a::one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 .. 1_000_000_000 {\n    return one__count_i();\n}\n",
     );
     let b_spec = (
         "a/two.liner",
@@ -318,12 +337,12 @@ fn import_cycles_are_named() {
     );
     let main = (
         "main.lane",
-        "use local a.one { one__count_i };\nprocedure main(void) {\n    write_output(one__count_i());\n    write_output(\"\\n\");\n    return;\n}\n",
+        "use local a::one { one__count_i };\nprocedure main(void) {\n    write_output(one__count_i());\n    write_output(\"\\n\");\n    return;\n}\n",
     );
     let p = Project::new("cycle", &[BAKERY, a, a_spec, b, b_spec, main]);
     let err = p.check("");
     assert!(
-        err.contains("[L0844]") && err.contains("a.one -> a.two -> a.one"),
+        err.contains("[L0844]") && err.contains("a::one -> a::two -> a::one"),
         "{err}"
     );
 }
@@ -351,7 +370,7 @@ function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9;
     return grid__count_i[x: last, y: first];
 }
 ";
-    let main = "use local common.grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
+    let main = "use local common::grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
 
 procedure main(void) {
     variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9 := SQUARE__COUNT_I;
@@ -503,7 +522,7 @@ fn set_orders_cross_a_module_boundary() {
     return;
 }
 ";
-    let main = "use local common.sets { show_largest };
+    let main = "use local common::sets { show_largest };
 
 constant SMALL__COUNT_I := 3;
 constant LARGE__COUNT_I := 7;
@@ -593,7 +612,7 @@ function turned_right__heading(facing__heading) {
     return RIGHT_OF__HEADING[facing__heading];
 }
 ";
-    let main = "use local common.turns { heading, STEP_X__COUNT_I, turned_right__heading };
+    let main = "use local common::turns { heading, STEP_X__COUNT_I, turned_right__heading };
 
 procedure main(void) {
     write_output(\"{STEP_X__COUNT_I[WEST__HEADING]}\");
@@ -652,8 +671,8 @@ procedure main(void) {
 fn an_imported_item_may_be_renamed_with_as() {
     let main = MAIN
         .replace(
-            "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };",
-            "use local common.parsing { digit_value__count_i as value_of__count_i, greet as hello, DIGIT_LIMIT__COUNT_I as MAX_DIGITS__COUNT_I, point_of__parsed_point };\nuse local common.twice { twice__count_i };",
+            "use local common::parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };",
+            "use local common::parsing { digit_value__count_i as value_of__count_i, greet as hello, DIGIT_LIMIT__COUNT_I as MAX_DIGITS__COUNT_I, point_of__parsed_point };\nuse local common::twice { twice__count_i };",
         )
         .replace("digit_value__count_i(\"7\")", "value_of__count_i(\"7\")")
         .replace(
@@ -668,7 +687,7 @@ fn an_imported_item_may_be_renamed_with_as() {
         ),
         (
             "common/twice.lane",
-            "use local common.parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9) range 0 .. 99 {\n    return x__count_i * TEN__COUNT_I;\n}\n",
+            "use local common::parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9) range 0 .. 99 {\n    return x__count_i * TEN__COUNT_I;\n}\n",
         ),
     ];
     let files = |main: &str, name: &str| {
@@ -752,7 +771,7 @@ fn an_imported_item_may_be_renamed_with_as() {
     // A type is not renamed (L0260, LN-1340).
     let typed = MAIN.replace(
         "point_of__parsed_point };",
-        "point_of__parsed_point };\nuse local common.shapes { shape as Form };",
+        "point_of__parsed_point };\nuse local common::shapes { shape as Form };",
     );
     let p = Project::new(
         "renamed_type",
@@ -800,7 +819,7 @@ procedure verdict__verdict(passed__flag);
     return FAILED__VERDICT;
 }
 ";
-    let main = "use local common.answers { verdict__verdict, verdict };
+    let main = "use local common::answers { verdict__verdict, verdict };
 
 procedure check__verdict(void) {
     variable v__verdict := verdict__verdict(false);
@@ -914,7 +933,7 @@ function numbers_of__parsed_numbers(line__text[]) {
     return NUMBERS__PARSED_NUMBERS(found__count_i_set);
 }
 ";
-    let main = "use local common.numbers { numbers_of__parsed_numbers, parsed_numbers };
+    let main = "use local common::numbers { numbers_of__parsed_numbers, parsed_numbers };
 
 procedure show(line__text[]) {
     variable parsed__parsed_numbers := numbers_of__parsed_numbers(line__text);

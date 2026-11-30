@@ -1177,7 +1177,7 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    /// `use local common.parsing { line_length__count_i, digit_value__count_i };`
+    /// `use local common::parsing { line_length__count_i, digit_value__count_i };`
     /// (R26). Every item is listed: there are no wildcards.
     fn use_line(&mut self) -> PResult<Use> {
         let start = self.bump().span; // `use`
@@ -1193,13 +1193,54 @@ impl<'a> Parser<'a> {
                     span,
                     "`use` is followed by `local` (a module of this project) or `lib` (a library)",
                 )
-                .with_help("e.g. `use local common.parsing { line_length__count_i };`"),
+                .with_help("e.g. `use local common::parsing { line_length__count_i };`"),
             );
             return Err(());
         };
-        let mut path = vec![self.name("a module path, such as `common.parsing`")?];
-        while self.eat(&Tok::Dot) {
-            path.push(self.name("the next part of the module path")?);
+        let mut path = vec![self.name("a module path, such as `common::parsing`")?];
+        // R26, LN-006: a module path joins its names with `::`, two colons
+        // with no space between them, as the bakery writes a program's
+        // path. `.` was the earlier spelling; it is read on, so the
+        // error's help can give the whole path.
+        let (mut dotted, mut split) = (None, None);
+        loop {
+            if *self.peek() == Tok::Colon && *self.peek_at(1) == Tok::Colon {
+                let (a, b) = (self.span(), self.peek_at_span(1));
+                if b.line != a.line || b.col != a.col + 1 {
+                    split.get_or_insert(a.to(b));
+                }
+                self.bump();
+                self.bump();
+            } else if *self.peek() == Tok::Dot && matches!(self.peek_at(1), Tok::Ident(_)) {
+                dotted.get_or_insert(self.span());
+                self.bump();
+            } else {
+                break;
+            }
+            path.push(self.name("the next name of the module path, after `::`")?);
+        }
+        let written = path
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        let word = match kind {
+            UseKind::Local => "local",
+            UseKind::Lib => "lib",
+        };
+        for (at, msg) in [
+            (dotted, "a module path joins its names with `::`, not `.`"),
+            (
+                split,
+                "the two colons of `::` are written with no space between them",
+            ),
+        ] {
+            if let Some(at) = at {
+                self.diags.push(
+                    Diagnostic::error("L0300", at, msg)
+                        .with_help(format!("write `use {word} {written} {{ ... }};`")),
+                );
+            }
         }
         if *self.peek() != Tok::LBrace {
             let span = self.span();
@@ -1210,7 +1251,7 @@ impl<'a> Parser<'a> {
                     "a `use` line lists every item it imports, in braces",
                 )
                 .with_help(
-                    "there are no wildcards: write `use local common.parsing { line_length__count_i, digit_value__count_i };`",
+                    "there are no wildcards: write `use local common::parsing { line_length__count_i, digit_value__count_i };`",
                 ),
             );
             return Err(());

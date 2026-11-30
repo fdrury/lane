@@ -327,13 +327,13 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
-    // Imports (R26): `use local common.parsing { line_length__count_i };`.
+    // Imports (R26): `use local common::parsing { line_length__count_i };`.
     // `lib` names a library pinned by the bakery (R26).
     current("use", KeywordKind::Declaration, Kw::Use),
     current("local", KeywordKind::Declaration, Kw::Local),
     current("lib", KeywordKind::Declaration, Kw::Lib),
     // An imported item renamed on its `use` line (R119, LN-668): `use
-    // local common.parsing { line_length__count_i as width__count_i };`.
+    // local common::parsing { line_length__count_i as width__count_i };`.
     // Reserved everywhere in source, as every source word is (K11).
     current("as", KeywordKind::Declaration, Kw::As),
     // Outcomes (R38), declared in recipes: `outcome parsed_line {
