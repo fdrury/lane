@@ -216,6 +216,40 @@ pub mod exit {
 /// Registry for `lane explain`: (code, title, explanation).
 pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
+        "L0270",
+        "IR text that can't be read",
+        "`lane run --ir` and `lane build --ir` read the Lane IR text that `lane ir` writes \
+      (LN-1129). A line isn't in the form `lane ir` gives it: an opcode, a built-in, a \
+      method, an error code or a type that doesn't exist, a number or a span that \
+      isn't one, a table entry out of order (`failure#3` before `failure#2`), or text \
+      that isn't Lane IR at all (its `ir 1` line gives the form's version). The \
+      file must be ASCII text: PowerShell's `>` writes UTF-16, so write the IR with \
+      `lane ir file.lane --main head -o file.ir`.",
+    ),
+    (
+        "L0271",
+        "IR that names what isn't there",
+        "The Lane IR text reads, but something it names isn't there: a table entry past \
+      its table (`path#9` of 4 paths), a slot past its function's slots, a function \
+      called by a name no function has, a call with the wrong number of arguments, a \
+      jump out of its function, code that isn't well-formed stack code (an \
+      instruction takes more values than the ones before it give), functions whose \
+      instructions don't follow one another, or a main procedure (`start`) that isn't \
+      a procedure with no parameters. The IR is checked before any of it runs or is \
+      compiled.",
+    ),
+    (
+        "L0272",
+        "IR text not as `lane ir` writes it",
+        "The Lane IR text reads and names only what is there, but `lane ir` writes the \
+      program it describes differently at the line shown: spaces, a note, an \
+      instruction's operands (`%n`), its template, or a statement's comment. The IR \
+      is read only in the one form `lane ir` writes (only `\\r\\n` line ends are \
+      read as `\\n`), so a compiler that writes it (stage 1) is compared with \
+      `lane ir` line by line, and printing a program read back gives the same text. \
+      Write the IR again with the compiler, not by hand.",
+    ),
+    (
         "L0101",
         "Invalid character",
         "Lane source files are 7-bit ASCII. Characters outside ASCII (and most control \

@@ -290,6 +290,88 @@ fn ir_prints_the_lowered_program() {
     assert_eq!(status_of(&["ir", &p.file(), "--main", "nowhere"]), Some(65));
 }
 
+/// `lane ir -o` writes IR text that `lane run --ir` runs and `lane build
+/// --ir` builds as the source runs (LN-1129); text that isn't IR as
+/// `lane ir` writes it is refused with its code.
+#[test]
+fn ir_text_runs_and_builds_like_its_source() {
+    let p = Program::new(
+        "ir_back",
+        "constant LIMIT__COUNT_I := 4;\nprocedure main(void) {\n    variable total__count_i range 0 .. 100 := 1;\n    start context_more if total__count_i < LIMIT__COUNT_I {\n        total__count_i := total__count_i + 1;\n        restart context_more;\n    } end context_more\n    write_output(\"total {total__count_i}\\n\");\n    return;\n}\n",
+    );
+    let lane = env!("CARGO_BIN_EXE_lane");
+    let ir = p.0.join("main.ir");
+    let ir_path = ir.to_string_lossy().to_string();
+    let out = Command::new(lane)
+        .args(["ir", &p.file(), "--main", "main", "-o", &ir_path])
+        .output()
+        .expect("run lane");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let source = Command::new(lane)
+        .args(["run", &p.file(), "--main", "main"])
+        .output()
+        .unwrap();
+    let back = Command::new(lane)
+        .args(["run", "--ir", &ir_path])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&back.stdout), "total 4\n");
+    assert_eq!(back.stdout, source.stdout);
+    assert_eq!(back.status.code(), source.status.code());
+    let exe = p.0.join(if cfg!(windows) { "back.exe" } else { "back" });
+    let built = Command::new(lane)
+        .args(["build", "--ir", &ir_path, "-o", &exe.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let ran = Command::new(&exe).output().unwrap();
+    assert_eq!(ran.stdout, source.stdout);
+    assert_eq!(ran.status.code(), Some(0));
+    // `--keep-checks` writes the IR with every check kept; it runs alike.
+    let kept = p.0.join("kept.ir");
+    let out = Command::new(lane)
+        .args([
+            "ir",
+            &p.file(),
+            "--main",
+            "main",
+            "--keep-checks",
+            "-o",
+            &kept.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = std::fs::read_to_string(&kept).unwrap();
+    assert!(!text.contains(" omitted \""), "{text}");
+    let back = Command::new(lane)
+        .args(["run", "--ir", &kept.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(back.stdout, source.stdout);
+    // Damaged text: refused before anything runs, with a code (65).
+    let text = std::fs::read_to_string(&ir).unwrap();
+    for (damage, code) in [
+        (text.replacen("ir 1", "ir 9", 1), "L0270"),
+        (text.replacen("start main", "start nowhere", 1), "L0271"),
+        (text.replacen("[add/i64]", "[add/f64]", 1), "L0272"),
+    ] {
+        let bad = p.0.join("bad.ir");
+        std::fs::write(&bad, damage).unwrap();
+        for cmd in [&["run", "--ir"][..], &["build", "--ir"][..]] {
+            let out = Command::new(lane).args(cmd).arg(&bad).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(65), "{err}");
+            assert!(err.contains(&format!("[{code}]")), "{err}");
+        }
+    }
+    // `--main` belongs to the source: the IR names its own.
+    assert_eq!(
+        status_of(&["run", "--ir", &ir_path, "--main", "main"]),
+        Some(64)
+    );
+}
+
 /// Run `cmd` with its standard output a pipe whose reader has gone, and
 /// give its exit status and standard error.
 fn into_closed_pipe(cmd: &mut Command) -> (Option<i32>, String) {

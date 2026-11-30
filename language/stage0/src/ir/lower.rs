@@ -144,14 +144,17 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             text_types: Vec::new(),
             stmts: Vec::new(),
             blocks: Vec::new(),
+            // `--keep-checks`: no bracket is left unchecked (LN-1129).
             view_proofs: program
                 .ranges
                 .views
                 .iter()
+                .filter(|_| !crate::ranges::keep_checks())
                 .map(|v| ((v.span, v.bracket), (v.start.clone(), v.length.clone())))
                 .collect(),
             omitted: Vec::new(),
             loops: Vec::new(),
+            widths: crate::floats::Widths::of(&program.items),
         },
         table: &program.typed,
         proofs: &program.ranges,
@@ -424,10 +427,21 @@ impl Compiler<'_> {
     fn sites(&mut self, at: u32, span: Span) {
         let op = &self.ir.code[at as usize];
         let index_spans = std::mem::take(&mut self.index_spans);
+        // `--keep-checks` (LN-1129): every check is kept, whatever the
+        // ranges prove.
+        let keep = crate::ranges::keep_checks();
+        let proofs = self.proofs;
+        let proof = |span: Span, what: Obligation| {
+            if keep {
+                None
+            } else {
+                proofs.proof(span, what)
+            }
+        };
         if let Op::CallBuiltin(Builtin::Process(k), _) = op {
             // `argument(k)` names an argument: `k` is below the count.
             if crate::process::NAMES[*k as usize] == "argument" {
-                let decision = match self.proofs.proof(span, Obligation::Argument) {
+                let decision = match proof(span, Obligation::Argument) {
                     Some(p) => Decision::Omitted(p.to_string()),
                     None => Decision::Kept,
                 };
@@ -443,7 +457,7 @@ impl Compiler<'_> {
         let Some(kind) = site_kind(op, &self.ir.paths) else {
             return;
         };
-        let proved = |what: Obligation, span: Span| match self.proofs.proof(span, what) {
+        let proved = |what: Obligation, span: Span| match proof(span, what) {
             Some(p) => Decision::Omitted(p.to_string()),
             None => Decision::Kept,
         };

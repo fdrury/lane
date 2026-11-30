@@ -827,7 +827,24 @@ pub fn build_files_for(
     // The IR every engine shares; `--audit-checks` audits the VM, and
     // native code leaves out what the ranges proved, audited or not.
     let lowered = ir::lower(program);
-    let ir = &lowered;
+    // Where a program may start, as every engine checks it (R37), and
+    // the exit code of each member of its status (R122).
+    let start = crate::start::find(program, entry)
+        .map(|ef| (ef.name.norm.clone(), crate::start::exit_codes(program, ef)));
+    build_ir(&lowered, start, entry, files, target)
+}
+
+/// Compile the Lane IR `ir` (lowered, or read back from its text,
+/// LN-1129) into an executable for `target` that starts at its main
+/// procedure: `start` is its lowercased name and the exit codes of its
+/// status, or why it can't start there. `entry` is the name as given.
+pub fn build_ir(
+    ir: &Ir,
+    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which isn't built.
     for (at, op) in ir.code.iter().enumerate() {
         let task = match op {
@@ -863,7 +880,7 @@ pub fn build_files_for(
     let listed_files = files.clone();
     let mut cg = Cg {
         cycle_state: HashMap::new(),
-        widths: crate::floats::Widths::of(&program.items),
+        widths: ir.widths.clone(),
         a,
         img,
         rt,
@@ -933,8 +950,8 @@ pub fn build_files_for(
         });
     }
     // Where a program may start, as every engine checks it (R37).
-    let ef = crate::start::find(program, entry)?;
-    let Some(&entry_index) = ir.func_index.get(&ef.name.norm) else {
+    let (start_norm, exit_codes) = start?;
+    let Some(&entry_index) = ir.func_index.get(&start_norm) else {
         return Err(Diagnostic::error(
             "L0623",
             Span::default(),
@@ -943,7 +960,6 @@ pub fn build_files_for(
     };
     // Its result, if it gives one, is a member of its status choice, which
     // leaves the process as that member's exit code (R122).
-    let exit_codes = crate::start::exit_codes(program, ef);
     let unwrap = |r: CR<()>| match r {
         Ok(()) => Ok(()),
         Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),

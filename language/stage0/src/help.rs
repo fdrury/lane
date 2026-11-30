@@ -33,7 +33,8 @@ COMMANDS
                      precondition not shown at its call is an error in
                      every build (L0909).
 
-  run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks]
+  run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [--keep-checks]
+  run --ir <file.ir> [-- arguments...]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
       (`lane build` makes an executable instead, with identical results).
@@ -56,6 +57,16 @@ COMMANDS
                      out because it proved the check can't fail; one
                      that fails is a bug in `lane` (L1090, see
                      `lane explain L1090`).
+      --keep-checks  keeps every run-time check, even one the compiler
+                     proved can't fail (as `ir --keep-checks` records).
+      --ir <file.ir> runs Lane IR text that `lane ir` (or another Lane
+                     compiler, such as stage 1) wrote, instead of a
+                     .lane file: the IR names its main procedure, and
+                     files are read from the IR file's folder. A
+                     run-time error names the source file and line, with
+                     no source line (the IR carries none). A file that
+                     isn't IR as `lane ir` writes it is refused (L0270,
+                     L0271, L0272).
       -- arguments   everything after `--` goes to the program, which
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
@@ -84,7 +95,8 @@ COMMANDS
                        either, or the abstract core: its cost table, one
                        cycle per unit of the clock.
 
-  build <file.lane> [--main <procedure>] [--target <target>] [-o out]
+  build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--keep-checks]
+  build --ir <file.ir> [--target <system>] [-o out]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -118,6 +130,15 @@ COMMANDS
                                A proven build that passes is the
                                same executable.
       --format json            the proven build's report as JSON
+      --keep-checks            keep every run-time check, even one the
+                               compiler proved can't fail
+      --ir <file.ir>           compile Lane IR text that `lane ir` (or
+                               stage 1) wrote, instead of a .lane file:
+                               the same executable the source builds,
+                               but its error reports have no source
+                               line. The IR names its main procedure and
+                               the target whose stack it must fit;
+                               `--target` names another system.
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.
@@ -227,14 +248,24 @@ COMMANDS
       into the project, and writes each dependency's SHA-256 hash into
       the bakery. Fetching over the network is not built yet (LN-661).
 
-  ir <file.lane> --main <procedure>
+  ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]
       Checks the program, then writes the Lane IR it is lowered to: the
       one list of instructions that `run` executes, `build` compiles,
       and `taste` measures. One line per instruction: `%n =` when it
       gives a value (later instructions name it `%n`), the operation and
-      its operands, the value's type, its template (operation/machine
+      what it names (slots, and table entries such as `path#3`), its
+      operands, the value's type, its template (operation/machine
       type), what became of each run-time check it carries (kept, or
-      omitted with the proof), and its line and column.
+      omitted with the proof), its span, and a note saying what its
+      table entries hold. The text is complete: `run --ir` and
+      `build --ir` read it back, and run and build it exactly as the
+      source (stage 1's first target, LN-1129). It is read only as this
+      command writes it.
+      -o <file.ir>   write it to a file (PowerShell's `>` would write
+                     UTF-16, which isn't read)
+      --keep-checks  every run-time check kept, whatever the ranges
+                     prove: the IR a compiler with no range prover
+                     writes
 
   units <file.lane>
       Lists the units the program's recipes declare (readings with their

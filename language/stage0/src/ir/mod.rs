@@ -43,9 +43,13 @@ use crate::value::{RecordInfo, Value};
 mod analysis;
 mod lower;
 mod print;
+pub(crate) mod read;
 
 pub use lower::{lower, lower_covered};
-pub use print::{builtin_name, print};
+#[cfg(test)]
+pub use print::print;
+pub use print::{builtin_name, print_with};
+pub use read::{read, Read};
 
 pub use crate::builtins::Id as Builtin;
 
@@ -528,6 +532,39 @@ pub struct Program {
     /// analysis needs to find its loops (`timing.rs`), in the order the
     /// contexts end.
     pub loops: Vec<LoopMark>,
+    /// The units whose floats are binary32 (LN-620), from the recipes:
+    /// what a float slot's name means to native code.
+    pub widths: crate::floats::Widths,
+}
+
+/// What the IR text says besides the program (`print.rs`, `read.rs`):
+/// where it starts, the exit code of each member of its status, the
+/// source files its spans number, and the target it was checked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    /// The main procedure, as `--main` or the bakery names it (R45).
+    pub start: String,
+    /// The exit code of each member of the main procedure's status, in
+    /// member order (R122); `None` when it gives nothing.
+    pub exit_codes: Option<Vec<u8>>,
+    /// Each source file's path, numbered as spans number them.
+    pub files: Vec<String>,
+    /// The target the program was checked for (LN-524): its name, its
+    /// system, and its stack in KiB (L0888).
+    pub target: Option<(String, crate::native::target::Target, u64)>,
+}
+
+impl Header {
+    /// A header for one file and a start, with no status and no target
+    /// (tests).
+    pub fn simple(file: &str, start: &str) -> Header {
+        Header {
+            start: start.to_string(),
+            exit_codes: None,
+            files: vec![file.to_string()],
+            target: None,
+        }
+    }
 }
 
 /// A context's instructions, for timing analysis (section 4.2 of the
@@ -1080,6 +1117,99 @@ mod tests {
                     covered.get(k)
                 );
             }
+        }
+    }
+
+    /// The header of a project program's IR text: its first procedure
+    /// with no parameters starts it (`None`: a module, with none).
+    fn header_of(path: &std::path::Path, program: &crate::ast::Program) -> Option<super::Header> {
+        let f = program.items.iter().find_map(|i| match i {
+            crate::ast::Item::Function(f)
+                if f.is_procedure
+                    && f.params.is_empty()
+                    && crate::start::find(program, &f.name.text).is_ok() =>
+            {
+                Some(f)
+            }
+            _ => None,
+        })?;
+        Some(super::Header {
+            start: f.name.text.clone(),
+            exit_codes: crate::start::exit_codes(program, f),
+            files: vec![path.display().to_string()],
+            target: Some((
+                "windows-x86-64".into(),
+                crate::native::target::Target::WindowsX64,
+                20416,
+            )),
+        })
+    }
+
+    /// The IR text of every project program reads back as the program
+    /// printed, item for item (LN-1129), and printing it again gives the
+    /// same text.
+    #[test]
+    fn every_project_program_reads_back_from_its_ir_text() {
+        let mut read = 0;
+        for (path, program) in project_programs() {
+            let Some(header) = header_of(&path, &program) else {
+                continue;
+            };
+            let ir = super::lower(&program);
+            let back = super::read::round_trip(&ir, &header);
+            assert_eq!(
+                super::print_with(&back.program, &back.header),
+                super::print_with(&ir, &header),
+                "{}",
+                path.display()
+            );
+            read += 1;
+        }
+        if crate::test_projects::all_present(&crate::test_projects::PROJECTS) {
+            assert!(read > 50, "{read} programs");
+        }
+    }
+
+    /// `--keep-checks` (LN-1129): every run-time check is kept and none
+    /// is audited, no view bracket is proved, and the range checks the
+    /// ranges proved are in the code, kept; the IR still reads back.
+    #[test]
+    fn keep_checks_keeps_every_check() {
+        let (mut kept_more, mut programs) = (0, 0);
+        for (path, program) in project_programs() {
+            let Some(header) = header_of(&path, &program) else {
+                continue;
+            };
+            let plain = super::lower(&program);
+            let source = std::fs::read_to_string(&path).unwrap();
+            crate::ranges::set_keep_checks_here(true);
+            let loaded = crate::project::load(&path, &source).unwrap();
+            let kept = super::lower(&loaded.program);
+            crate::ranges::set_keep_checks_here(false);
+            assert!(
+                kept.sites
+                    .iter()
+                    .all(|s| s.decision == super::Decision::Kept),
+                "{}",
+                path.display()
+            );
+            assert!(kept.ranges.iter().all(|r| r.3.is_none()));
+            assert!(kept.view_proofs.is_empty());
+            let checks = |ir: &super::Program| ir.sites.len();
+            assert!(checks(&kept) >= checks(&plain), "{}", path.display());
+            if plain
+                .sites
+                .iter()
+                .any(|s| s.decision != super::Decision::Kept)
+                || checks(&kept) > checks(&plain)
+            {
+                kept_more += 1;
+            }
+            super::read::round_trip(&kept, &header);
+            programs += 1;
+        }
+        if programs > 0 {
+            assert!(kept_more > 0, "no program had a check left out to keep");
         }
     }
 

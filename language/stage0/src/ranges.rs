@@ -907,6 +907,34 @@ pub fn set_audit_here(on: bool) {
     AUDIT_HERE.with(|a| a.set(on));
 }
 
+static KEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn on `--keep-checks` (LN-1129): every run-time check is kept,
+/// whatever the ranges prove, and recorded as kept in the IR, so the IR
+/// is the one a compiler with no range prover writes (stage 1's first
+/// target, self-hosting.md section 6). The ranges still run: their errors
+/// and the ranges they calculate (`range ?`) are unchanged.
+pub fn set_keep_checks(on: bool) {
+    KEEP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is `--keep-checks` on (by `set_keep_checks`, or on this thread alone,
+/// a test's)?
+pub fn keep_checks() -> bool {
+    KEEP.load(std::sync::atomic::Ordering::Relaxed) || KEEP_HERE.with(|k| k.get())
+}
+
+thread_local! {
+    /// `--keep-checks` for this thread alone (a test's).
+    static KEEP_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keep every run-time check on this thread only (tests).
+#[cfg(test)]
+pub fn set_keep_checks_here(on: bool) {
+    KEEP_HERE.with(|k| k.set(on));
+}
+
 thread_local! {
     /// A precondition not shown is no error on this thread (a test's).
     static UNSHOWN_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -6663,7 +6691,10 @@ fn init_iv(fa: &Fa, init: &Init) -> Option<Iv> {
 /// destination, the N of its delta 1/N (LN-108), so the check's message
 /// shows decimals (`units::Report::fixed_stores`).
 pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
-    let audit = audit();
+    // `--keep-checks` puts the proved checks in too, kept, as if no proof
+    // had been found; otherwise `--audit-checks` puts them in audited.
+    let keep = keep_checks();
+    let audit = audit() || keep;
     if plan.at.is_empty() && !(audit && !plan.proved.is_empty()) {
         return;
     }
@@ -6673,6 +6704,7 @@ pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
         at: &'a HashMap<usize, (i64, i64, String)>,
         proved: Option<&'a HashMap<usize, Proved>>,
         dens: &'a HashMap<usize, u64>,
+        keep: bool,
     }
     impl crate::walk::VisitMut for Wrap<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -6680,6 +6712,9 @@ pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
             crate::walk::walk_expr(self, e);
             let check = match (self.at.get(&addr), self.proved.and_then(|p| p.get(&addr))) {
                 (Some((low, high, dest)), _) => Some((*low, *high, dest.clone(), None)),
+                (None, Some((low, high, dest, _))) if self.keep => {
+                    Some((*low, *high, dest.clone(), None))
+                }
                 (None, Some((low, high, dest, proof))) => {
                     Some((*low, *high, dest.clone(), Some(proof.clone())))
                 }
@@ -6714,6 +6749,7 @@ pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
         at: &plan.at,
         proved: audit.then_some(&plan.proved),
         dens,
+        keep,
     };
     crate::walk::walk_items(&mut w, &mut program.items);
 }

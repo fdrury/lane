@@ -12,6 +12,11 @@
 //! (L1010, L1017: certain from types, so nothing is compiled, R100) must
 //! stop with the error the VM stopped with. `differential.rs` also runs
 //! its programs as Linux executables in WSL.
+//!
+//! Every such program's IR is also printed and read back (LN-1129): the
+//! program read back must be the one printed, item for item, run on the
+//! VM as the program itself does, and build the same executable, byte
+//! for byte.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,6 +60,28 @@ pub(crate) fn vm_and_native(
             panic!("an expression at {at:?} has no type");
         }
     }
+    // LN-1129: the IR as `lane ir` prints it, read back, with what the
+    // VM needs to report a failure as the program itself does.
+    let start = crate::start::find(&program, entry)
+        .ok()
+        .map(|f| (f.name.norm.clone(), crate::start::exit_codes(&program, f)));
+    let read_back = match (checked, &start) {
+        (true, Some((_, exit_codes))) => {
+            let header = crate::ir::Header {
+                start: entry.to_string(),
+                exit_codes: exit_codes.clone(),
+                files: files.iter().map(|(f, _)| f.clone()).collect(),
+                target: None,
+            };
+            let ir = crate::ir::lower(&program);
+            Some((
+                crate::ir::read::round_trip(&ir, &header),
+                program.ranges.clone(),
+            ))
+        }
+        _ => None,
+    };
+    let ir_files = files.clone();
     // Built before the VM runs, so the build sees the program the VM gets.
     let built =
         checked.then(|| super::codegen::build_files_for(&program, entry, files, Target::host()));
@@ -74,7 +101,7 @@ pub(crate) fn vm_and_native(
             exit: i32::from(crate::diag::exit::of_failure(errors)),
         },
     };
-    match built {
+    match &built {
         // Stopped before running (a check error, or no such start): there
         // is nothing to build.
         None => {}
@@ -90,6 +117,41 @@ pub(crate) fn vm_and_native(
         Some(Ok(o)) => {
             let native = run_native(&o.exe, dir);
             assert_eq!(native, vm, "native and VM disagree");
+        }
+    }
+    if let (Some((back, ranges)), Some(start)) = (read_back, start) {
+        // The VM, on the program read back from its IR text.
+        let mut out = Vec::new();
+        let mut process = Process::real(Vec::new());
+        process.exit_codes = back.header.exit_codes.clone().unwrap_or_default();
+        let ran = match crate::run_ir(&back.program, entry, dir.to_path_buf(), &mut out, process) {
+            Ok(status) => Ran {
+                stdout: String::from_utf8(out).unwrap(),
+                stderr: String::new(),
+                exit: i32::from(status),
+            },
+            Err(e) => {
+                let e = crate::ranges::audit_remap(&ranges, e).at_run_time();
+                Ran {
+                    stdout: String::from_utf8(out).unwrap(),
+                    stderr: render(&e),
+                    exit: i32::from(crate::diag::exit::of_failure(&[e])),
+                }
+            }
+        };
+        assert_eq!(
+            ran, vm,
+            "the program read back from its IR runs differently on the VM"
+        );
+        // Native code, from the program read back: the same executable.
+        if let Some(Ok(o)) = &built {
+            let again =
+                super::codegen::build_ir(&back.program, Ok(start), entry, ir_files, Target::host())
+                    .unwrap_or_else(|d| panic!("the IR read back doesn't build: {}", render(&d)));
+            assert!(
+                again.exe == o.exe,
+                "the IR read back builds a different executable"
+            );
         }
     }
     (stdout, r)

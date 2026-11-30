@@ -242,10 +242,13 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
+    if args.first().is_some_and(|a| a == "--ir") {
+        return build_ir_command(&args[1..]);
+    }
     let Some(file) = args.first() else {
         return usage();
     };
@@ -260,6 +263,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
     while k < args.len() {
         if args[k] == "--proven" {
             proven = true;
+            k += 1;
+            continue;
+        }
+        if args[k] == "--keep-checks" {
+            // Every run-time check kept, whatever the ranges prove
+            // (LN-1129).
+            crate::ranges::set_keep_checks(true);
             k += 1;
             continue;
         }
@@ -423,6 +433,108 @@ pub fn build_command(args: &[String]) -> ExitCode {
         } else {
             ""
         },
+        built.exe.len(),
+        built.code_bytes,
+        built.functions,
+        built.stack_bytes / 1024
+    );
+    ExitCode::SUCCESS
+}
+
+/// `lane build --ir <file.ir> [--target <system>] [-o out]` (LN-1129):
+/// compile the Lane IR a compiler wrote (`lane ir`, or stage 1) into an
+/// executable. The IR names its main procedure, its status's exit codes,
+/// and the target it was checked for, whose stack the build must fit
+/// (L0888); `--target` names another system (`windows-x86-64`,
+/// `linux-x86-64`). Its run-time errors name the file and line, with no
+/// source line: the IR carries no source.
+pub fn build_ir_command(args: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        ExitCode::from(crate::diag::exit::USAGE)
+    };
+    let Some(file) = args.first() else {
+        return usage();
+    };
+    let mut output = None;
+    let mut system = None;
+    let mut k = 1;
+    while k < args.len() {
+        match (args[k].as_str(), args.get(k + 1)) {
+            ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
+            ("--target", Some(t)) => match target::Target::parse(t) {
+                Some(t) => system = Some(t),
+                None => {
+                    let names: Vec<&str> = target::ALL.iter().map(|t| t.name()).collect();
+                    eprintln!(
+                        "`{t}` is no system Lane builds for: with `--ir`, `--target` names one of {}",
+                        names.join(", ")
+                    );
+                    return ExitCode::from(crate::diag::exit::USAGE);
+                }
+            },
+            _ => return usage(),
+        }
+        k += 2;
+    }
+    let read = match crate::read_ir_file(file) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let header = &read.header;
+    let (name, default_system, stack_kibibytes) = header.target.clone().unwrap_or_else(|| {
+        let host = target::Target::host();
+        (
+            host.name().to_string(),
+            host,
+            crate::limits::DEFAULT_STACK_KIBIBYTES,
+        )
+    });
+    let system = system.unwrap_or(default_system);
+    let output = output.unwrap_or_else(|| {
+        std::path::Path::new(file).with_extension(system.extension().unwrap_or(""))
+    });
+    let start = header.start.to_ascii_lowercase();
+    // The reader has checked the main procedure (R37).
+    let files = header
+        .files
+        .iter()
+        .map(|f| (f.clone(), String::new()))
+        .collect();
+    let built = match codegen::build_ir(
+        &read.program,
+        Ok((start, header.exit_codes.clone())),
+        &header.start,
+        files,
+        system,
+    ) {
+        Ok(b) => b,
+        Err(d) => {
+            eprint!("{}", crate::render_from_ir(&d, header));
+            return ExitCode::from(crate::diag::exit::COMPILE);
+        }
+    };
+    // LN-525: the computed stack fits in the target's.
+    if built.stack_bytes > stack_kibibytes.saturating_mul(1024) {
+        let d = crate::diag::Diagnostic::error(
+            "L0888",
+            crate::span::Span::default(),
+            format!(
+                "the program needs {} KiB of stack, and target `{name}` has {stack_kibibytes} KiB",
+                built.stack_bytes.div_ceil(1024)
+            ),
+        )
+        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block) and write the IR again, or keep less in each procedure's locals");
+        eprint!("{}", crate::diag::render_human(&d, file, ""));
+        return ExitCode::from(crate::diag::exit::COMPILE);
+    }
+    if let Err(e) = std::fs::write(&output, &built.exe) {
+        eprintln!("error: cannot write {}: {e}", output.display());
+        return ExitCode::from(crate::diag::exit::CANT_CREATE);
+    }
+    eprintln!(
+        "built {} from {file} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
+        output.display(),
         built.exe.len(),
         built.code_bytes,
         built.functions,

@@ -70,7 +70,7 @@ impl Width {
 /// The units whose floats are binary32 (`unit volts float 32;`, LN-620),
 /// as a program's recipes declare them. Every other unit's floats are
 /// binary64.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Widths {
     single: HashSet<String>,
 }
@@ -100,6 +100,21 @@ impl Widths {
         } else {
             Width::B64
         })
+    }
+
+    /// The units whose floats are binary32, lowercased, in order (the IR
+    /// text lists them, `ir/print.rs`).
+    pub fn single_units(&self) -> Vec<&str> {
+        let mut units: Vec<&str> = self.single.iter().map(String::as_str).collect();
+        units.sort_unstable();
+        units
+    }
+
+    /// The widths that make these units' floats binary32 (`ir/read.rs`).
+    pub fn of_single_units(units: impl IntoIterator<Item = String>) -> Widths {
+        Widths {
+            single: units.into_iter().collect(),
+        }
     }
 
     /// The width of a float name (`v__volts_f`); `None` for any other.

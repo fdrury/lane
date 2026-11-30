@@ -550,29 +550,176 @@ pub fn run_process(
     }
     let ir = ir::lower(&program);
     debug_assert_eq!(ir.validate(), Ok(()));
-    let mut machine = vm::Vm::new(&ir, base_dir, out);
-    machine.process = process;
-    match machine.run_entry(entry) {
-        Ok(()) => Ok((diags, machine.process.exit_status)),
+    match run_ir(&ir, entry, base_dir, out, process) {
+        Ok(status) => Ok((diags, status)),
         Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e).at_run_time()]),
+    }
+}
+
+/// Run the Lane IR on the VM from its main procedure `entry`, in
+/// `process` (whose exit codes are its status's): Ok holds the exit
+/// status the program set, Err the run-time error that stopped it (not
+/// yet marked as one).
+pub fn run_ir(
+    ir: &ir::Program,
+    entry: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+    process: process::Process,
+) -> Result<u8, Diagnostic> {
+    let mut machine = vm::Vm::new(ir, base_dir, out);
+    machine.process = process;
+    machine.run_entry(entry)?;
+    Ok(machine.process.exit_status)
+}
+
+/// The IR text's header for a loaded program that starts at `entry`
+/// (`lane ir`, `lane proof`): its status's exit codes, its files, and
+/// the target it was checked for.
+pub fn ir_header(loaded: &project::Loaded, entry: &str) -> ir::Header {
+    let exit_codes = start::find(&loaded.program, entry)
+        .ok()
+        .and_then(|f| start::exit_codes(&loaded.program, f));
+    ir::Header {
+        start: entry.to_string(),
+        exit_codes,
+        files: loaded
+            .sources
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect(),
+        target: Some((
+            loaded.target.name.clone(),
+            loaded.target.system,
+            loaded.target.stack_kibibytes,
+        )),
+    }
+}
+
+/// Read an IR file (`lane run --ir`, `lane build --ir`, LN-1129): the
+/// program and its header, or the exit code after reporting why not.
+pub fn read_ir_file(path: &str) -> Result<ir::Read, ExitCode> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("cannot read `{path}`: {e}");
+            return Err(ExitCode::from(diag::exit::NO_INPUT));
+        }
+    };
+    let fail = |msg: &str| {
+        let d = Diagnostic::error("L0270", span::Span::default(), msg.to_string())
+            .with_help("write the IR with `lane ir <file.lane> --main <procedure> -o <file.ir>`");
+        eprint!("{}", diag::render_human(&d, path, ""));
+        Err(ExitCode::from(diag::exit::COMPILE))
+    };
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return fail(
+            "the file is UTF-16 text (as PowerShell's `>` writes it), and Lane IR text is ASCII",
+        );
+    }
+    // A byte order mark is no part of the text.
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return fail("the file is not UTF-8 text, and Lane IR text is ASCII");
+    };
+    ir::read(text).map_err(|d| {
+        eprint!(
+            "{}",
+            diag::render_human(&d, path, &text.replace("\r\n", "\n"))
+        );
+        ExitCode::from(diag::exit::COMPILE)
+    })
+}
+
+/// How a run-time error of a program read from IR text is shown: its
+/// file and line, from the IR's file table, with no source line (the IR
+/// carries none).
+pub fn render_from_ir(d: &Diagnostic, header: &ir::Header) -> String {
+    let file = header
+        .files
+        .get(d.span.file as usize)
+        .or(header.files.first())
+        .map_or("", String::as_str);
+    diag::render_human(d, file, "")
+}
+
+/// `lane run --ir <file.ir> [-- arguments...]` (LN-1129): run the Lane IR
+/// a compiler wrote (`lane ir`, or stage 1) on the VM.
+fn run_ir_command(args: &[String]) -> ExitCode {
+    let (args, arguments) = match args.iter().position(|a| a == "--") {
+        Some(at) => (&args[..at], &args[at + 1..]),
+        None => (args, &[][..]),
+    };
+    let [file] = args else {
+        eprintln!("usage: lane run --ir <file.ir> [-- arguments...]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        return ExitCode::from(diag::exit::USAGE);
+    };
+    let read = match read_ir_file(file) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let base = std::path::Path::new(file)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    let mut process = process::Process::real(arguments_bytes(arguments));
+    process.exit_codes = read.header.exit_codes.clone().unwrap_or_default();
+    let result = run_ir(&read.program, &read.header.start, base, &mut out, process);
+    let flushed = std::io::Write::flush(&mut out);
+    drop(out);
+    if flushed.is_err() {
+        return ExitCode::from(diag::exit::WRITE_FAILED);
+    }
+    match result {
+        Ok(status) => ExitCode::from(status),
+        Err(e) => {
+            let e = e.at_run_time();
+            eprint!("{}", render_from_ir(&e, &read.header));
+            ExitCode::from(diag::exit::of_failure(&[e]))
+        }
     }
 }
 
 /// `lane ir <file.lane> --main <procedure>`: the Lane IR every engine
 /// runs or compiles, written out (`ir/print.rs`).
 fn ir_command(args: &[String]) -> ExitCode {
-    let (file, entry) = match args {
-        [file, flag, entry] if flag == "--main" => (file, entry),
-        [flag, entry, file] if flag == "--main" => (file, entry),
-        [file] => {
-            let _ = file;
-            eprintln!(
-                "lane ir needs `--main <procedure>`: no procedure is the main one by its name"
-            );
-            return ExitCode::from(diag::exit::USAGE);
+    let mut file = None;
+    let mut entry = None;
+    let mut output = None;
+    let mut target = None;
+    let mut k = 0;
+    while k < args.len() {
+        match (args[k].as_str(), args.get(k + 1)) {
+            ("--main", Some(e)) => entry = Some(e.clone()),
+            ("-o", Some(o)) => output = Some(o.clone()),
+            ("--target", Some(t)) => target = Some(t.clone()),
+            ("--keep-checks", _) => {
+                // Every run-time check kept, as a compiler with no range
+                // prover writes the IR (LN-1129).
+                ranges::set_keep_checks(true);
+                k += 1;
+                continue;
+            }
+            (f, _) if file.is_none() && !f.starts_with('-') => {
+                file = Some(f.to_string());
+                k += 1;
+                continue;
+            }
+            _ => return usage(),
         }
-        _ => return usage(),
+        k += 2;
+    }
+    let Some(file) = file else {
+        return usage();
     };
+    let Some(entry) = entry else {
+        eprintln!("lane ir needs `--main <procedure>`: no procedure is the main one by its name");
+        return ExitCode::from(diag::exit::USAGE);
+    };
+    let (file, entry) = (&file, &entry);
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -580,11 +727,15 @@ fn ir_command(args: &[String]) -> ExitCode {
             return ExitCode::from(diag::exit::NO_INPUT);
         }
     };
-    let loaded = match project::load(std::path::Path::new(file), &source) {
+    let options = project::Options {
+        target,
+        proven: false,
+    };
+    let loaded = match project::load_with(std::path::Path::new(file), &source, &options) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(diag::exit::NO_INPUT);
+            return ExitCode::from(e.exit_code());
         }
     };
     for d in &loaded.diags {
@@ -598,7 +749,26 @@ fn ir_command(args: &[String]) -> ExitCode {
         return ExitCode::from(diag::exit::COMPILE);
     }
     let lowered = ir::lower(&loaded.program);
-    print!("{}", ir::print(&lowered, file, entry));
+    let text = ir::print_with(&lowered, &ir_header(&loaded, entry));
+    match output {
+        Some(path) => {
+            if let Err(e) = std::fs::write(&path, text) {
+                eprintln!("error: cannot write {path}: {e}");
+                return ExitCode::from(diag::exit::CANT_CREATE);
+            }
+        }
+        None => {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            if out
+                .write_all(text.as_bytes())
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                return ExitCode::from(diag::exit::WRITE_FAILED);
+            }
+        }
+    }
     ExitCode::SUCCESS
 }
 
@@ -745,7 +915,7 @@ pub fn no_main(command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -829,6 +999,7 @@ fn command() -> ExitCode {
                 }
             }
         }
+        "run" if args.get(1).is_some_and(|a| a == "--ir") => run_ir_command(&args[2..]),
         "run" => {
             let Some(file) = args.get(1) else {
                 return usage();
@@ -851,6 +1022,13 @@ fn command() -> ExitCode {
                         // Every check the ranges left out is evaluated
                         // anyway; one that fails is a soundness failure.
                         ranges::set_audit(true);
+                        k += 1;
+                        continue;
+                    }
+                    ("--keep-checks", _) => {
+                        // Every check kept, whatever the ranges prove
+                        // (LN-1129).
+                        ranges::set_keep_checks(true);
                         k += 1;
                         continue;
                     }

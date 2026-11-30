@@ -1044,7 +1044,7 @@ pub fn command(args: &[String]) -> std::process::ExitCode {
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
     let ir = crate::ir::lower(&loaded.program);
-    let text = crate::ir::print(&ir, &file, &entry);
+    let text = crate::ir::print_with(&ir, &crate::ir_header(&loaded, &entry));
     let file_of = |s: crate::span::Span| {
         loaded
             .sources
