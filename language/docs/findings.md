@@ -154,7 +154,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (59b01c2, 348443e): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` between package names is not built (LN-1001)
+- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` between package names is not built (LN-1001)
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -1215,7 +1215,7 @@ declarations, ranges and sizes, plus `0` and `1` in expressions;
 character and text literals stay allowed.
 
 #### LN-189: Text as capacity plus stored length, instead of space padding
-- Status: fixed (9462290, 1155855), via LN-230: text keeps its characters in use beside its capacity, so `.used()` reads it and trailing spaces are data
+- Status: fixed (b9c0352, 29a675c), via LN-230: text keeps its characters in use beside its capacity, so `.used()` reads it and trailing spaces are data
 - Source: owner question, 2026-11-20; related LN-113, LN-128
 - Rules: R21, R58
 
@@ -1254,7 +1254,7 @@ When an input file is missing, the two engines report L1008 at different
 columns. The message is otherwise the same. This was already so before.
 
 #### LN-193: `_n` means different things by shape
-- Status: fixed (9462290), via LN-005 and LN-205: `_n` on an array or a collection marks its elements, and text, one value, is nullable as a whole; `codes__character_n[16]` is 16 nullable characters
+- Status: fixed (b9c0352), via LN-005 and LN-205: `_n` on an array or a collection marks its elements, and text, one value, is nullable as a whole; `codes__character_n[16]` is 16 nullable characters
 - Source: rounding build (bc08b3c)
 - Rules: R82
 
@@ -1270,7 +1270,7 @@ Tool output prints `× 100 + 27315` instead of the grouped form the
 language now requires in source.
 
 #### LN-195: Text as its own type with a stored length; character arrays as plain arrays
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): text (`line__text[80]`, a named text type) is its own type with a capacity and its characters in use, on every engine and natively; a character array is a plain array; the forms whose meaning changed are L0242 to L0247
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): text (`line__text[80]`, a named text type) is its own type with a capacity and its characters in use, on every engine and natively; a character array is a plain array; the forms whose meaning changed are L0242 to L0247
 - Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193; stage 1 lexer, 2026-11-29 (a padded text can't hold a literal whose value ends in spaces, `"a "`, so a compiler holds literal values as bytes and a length until the stored length is built)
 - Rules: R5, R21, R58
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 1; decisions LN-230 to LN-234
@@ -1385,7 +1385,7 @@ loop. Element-wise arithmetic on whole arrays (`grid := grid + 1`) is a
 bigger question for the numerics library.
 
 #### LN-205: No collection, array, or text-as-a-whole null
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): text may be nullable as a whole (`label__text_n[16]`, `x__wire_name_n`), keeping its capacity while it holds null; arrays and collections never are; natively a nullable plain text parameter, field, or result is not compiled yet (LN-1205)
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): text may be nullable as a whole (`label__text_n[16]`, `x__wire_name_n`), keeping its capacity while it holds null; arrays and collections never are; natively a nullable plain text parameter, field, or result is not compiled yet (LN-1205)
 - Source: owner, 2026-11-20; resolves LN-193
 - Rules: R82
 
@@ -1427,7 +1427,7 @@ Ada's ordered maps don't; Rust allows `Option` keys. Recommendation: keys
 and set items are never nullable.
 
 #### LN-230: Text as its own type; character arrays as plain arrays
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): option (a), built on every engine and natively (LN-195)
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): option (a), built on every engine and natively (LN-195)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.2; related LN-195, LN-189, LN-113, LN-128
 - Rules: R21, R58
 
@@ -1438,7 +1438,7 @@ Recommended: (a), Ada's split with `heapless`'s layout: `.size()`
 becomes instant and trailing spaces become data.
 
 #### LN-231: How text is declared and indexed
-- Status: fixed (59b01c2, 9462290, 1155855), as decided (owner, 2026-11-25): declared `[80]`, `.capacity()` and `.used()`, positions only inside the used part (`last` is the last character in use, and `x[x.used() - 1]` is L0246), text with one size (L0243), an array of texts through a named text type
+- Status: fixed (b4881d8, b9c0352, 29a675c), as decided (owner, 2026-11-25): declared `[80]`, `.capacity()` and `.used()`, positions only inside the used part (`last` is the last character in use, and `x[x.used() - 1]` is L0246), text with one size (L0243), an array of texts through a named text type
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.3, 1.6, 1.10
 - Rules: R58, R99, R95
 
@@ -1449,7 +1449,7 @@ inside the used part (`last` is the last character in use, so the
 text type; (b) a `capacity N` clause. Recommended: (a).
 
 #### LN-232: Text too long for its destination
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): a literal longer than the text it declares is L0620; any other store is checked when it runs (L1011, never cut) and is a check a proven build lists, unless the stored text's capacity is no larger; a compile error for other lengths known when compiling is LN-1203
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): a literal longer than the text it declares is L0620; any other store is checked when it runs (L1011, never cut) and is a check a proven build lists, unless the stored text's capacity is no larger; a compile error for other lengths known when compiling is LN-1203
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.4, 2.6
 - Rules: R16, R22, R115
 
@@ -1460,7 +1460,7 @@ outcome (its payload would need a generic type); (c) truncate.
 Recommended: (a).
 
 #### LN-233: Comparing text and character arrays
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): text compares by its characters in use (`"ab" == "ab "` is false), character arrays only at equal lengths (L1011 when it runs; when compiling, LN-1208), and text against characters through a window at equal lengths
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): text compares by its characters in use (`"ab" == "ab "` is false), character arrays only at equal lengths (L1011 when it runs; when compiling, LN-1208), and text against characters through a window at equal lengths
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.5
 - Rules: R17, R84
 
@@ -1471,7 +1471,7 @@ different lengths are simply unequal, as in Ada and Rust. Recommended:
 (a).
 
 #### LN-234: Building and converting text
-- Status: fixed (9462290, 1155855), as decided (owner, 2026-11-25): text is built with holes, `line__text := "{line__text}{word__text} ";`, checked against the capacity when it runs; a character array becomes text through a hole (LN-1201) and a literal fills one only at its length (L0244); text isn't filled (L0245)
+- Status: fixed (b9c0352, 29a675c), as decided (owner, 2026-11-25): text is built with holes, `line__text := "{line__text}{word__text} ";`, checked against the capacity when it runs; a character array becomes text through a hole (LN-1201) and a literal fills one only at its length (L0244); text isn't filled (L0245)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.8, 1.9
 - Rules: R85, R92, R113
 
@@ -1865,7 +1865,7 @@ characters and text. Bytes have no default format: a byte in a hole must
 name a bakery format. Other kinds get defaults only if the owner adds them.
 
 #### LN-290: Storing a literal with holes where its longest text may not fit
-- Status: fixed (9462290, 1155855): a literal with holes longer than where it is stored is checked when it runs (L1011) and listed by a proven build (LN-232); one whose length is known only when it runs is LN-1207
+- Status: fixed (b9c0352, 29a675c): a literal with holes longer than where it is stored is checked when it runs (L1011) and listed by a proven build (LN-232); one whose length is known only when it runs is LN-1207
 - Source: LN-253 build
 - Rules: R21, R109; proposal 2.6
 
@@ -4256,7 +4256,7 @@ decision-sheet.md:120 (`speed__metres_i_n`) and
 review-2026-11-19-learnability.md:78 (`best__count_i_n`).
 
 #### LN-1001: `.length`, `.size()` and padded text are stated as current after LN-006 and LN-230 to LN-233
-- Status: open; the owner chose (2026-11-29) `::` in `use` paths too: `use local common::parsing`. The text and the spellings are done (59b01c2, b8ca51a): R21, R58, R75, R99, 10.3, the card, grammar.md and `lane help` say what is built, and the 3.1 row is gone; `::` between package names (R26, R43, grammar.md `ModulePath`) remains, with LN-006
+- Status: open; the owner chose (2026-11-29) `::` in `use` paths too: `use local common::parsing`. The text and the spellings are done (b4881d8, 1416b3e): R21, R58, R75, R99, 10.3, the card, grammar.md and `lane help` say what is built, and the 3.1 row is gone; `::` between package names (R26, R43, grammar.md `ModulePath`) remains, with LN-006
 - Source: consistency audit, 2026-11-29
 - Rules: R21, R26, R43, R58, R75, R99; LN-006, LN-189, LN-195, LN-230 to LN-233
 
@@ -5453,7 +5453,7 @@ read-only references for arguments and results, and an in-place
 `x := f(x)`.
 
 #### LN-113: `.size()` reads the whole text each time
-- Status: fixed (9462290, 1155855): text keeps its length beside its characters (LN-195), so `.used()` reads it, in constant time on every engine
+- Status: fixed (b9c0352, 29a675c): text keeps its length beside its characters (LN-195), so `.used()` reads it, in constant time on every engine
 - Source: AoC 2016 finding 48, pain point 3
 - Rules: R21, R58
 
@@ -5541,7 +5541,7 @@ are allowed only when they keep the tracing to source and are documented
 and verified; the compiler reports other opportunities.
 
 #### LN-270: Text helpers on a column aren't compiled natively
-- Status: fixed (1155855): a column of characters is a character array, not text (LN-195), and the text helpers take text, so there is nothing to compile; the checker refuses a helper on one
+- Status: fixed (29a675c): a column of characters is a character array, not text (LN-195), and the text helpers take text, so there is nothing to compile; the checker refuses a helper on one
 - Source: LN-250 build
 - Rules: R84, R85, R95
 
@@ -5724,7 +5724,7 @@ The shared helpers and MD5 are modules; 29 copies went.
 loops. Proposed: skip leading spaces, or `t.find_not(" ")`.
 
 #### LN-128: `find` drops a pattern's trailing spaces silently
-- Status: fixed (9462290, 1155855): every character in use is data (LN-195), so a pattern's trailing spaces are part of it and `find(" a ")` no longer matches `" and"`
+- Status: fixed (b9c0352, 29a675c): every character in use is data (LN-195), so a pattern's trailing spaces are part of it and `find(" a ")` no longer matches `" and"`
 - Source: AoC 2016 finding 29
 - Rules: R21
 
@@ -9075,7 +9075,7 @@ The choices the decisions left open are recorded here, so the owner can
 revisit each.
 
 #### LN-1200: Text compared with a one-character literal stopped when it ran
-- Status: fixed (1155855)
+- Status: fixed (29a675c)
 - Source: text type build, 2026-11-30
 - Rules: R21; LN-195, LN-233
 
@@ -9087,7 +9087,7 @@ compared with text (`==`, `!=`) is a text of one, as it already is where
 text is stored or passed (`typed.rs`, `ir/lower.rs`).
 
 #### LN-1201: A character array becomes text only through a hole
-- Status: decision needed (built as (a), 9462290)
+- Status: decision needed (built as (a), b9c0352)
 - Source: text type build, 2026-11-30; proposal 1.9
 - Rules: R85; LN-234
 
@@ -9101,7 +9101,7 @@ and into a `name__character[]` parameter, with no word; (b) also
 proposal had them. Built: (a).
 
 #### LN-1202: A call's text result has the largest capacity its `return`s give
-- Status: decision needed (built as (a), 1155855)
+- Status: decision needed (built as (a), 29a675c)
 - Source: text type build, 2026-11-30
 - Rules: R58, R109; LN-195, LN-452
 
@@ -9185,7 +9185,7 @@ and natively a comparison certain to stop is a check error (R100, as
 before); the checker itself doesn't say so yet.
 
 #### LN-1209: Programs read past their text's characters, relying on padding
-- Status: fixed (a272e6f)
+- Status: fixed (dca3679)
 - Source: text type build, 2026-11-30
 - Rules: R21; LN-195
 
