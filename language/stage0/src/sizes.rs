@@ -240,6 +240,12 @@ impl Pass {
         if dims.is_empty() {
             return Shape::Scalar;
         }
+        if dims.iter().any(Expr::is_view_length) {
+            return Shape::Unsized(
+                "it holds a view whose length is known only when the program runs".into(),
+                dims.len(),
+            );
+        }
         let mut out = Vec::new();
         for d in dims {
             match &d.kind {
@@ -554,6 +560,25 @@ impl Pass {
         let Some(init) = &d.init else {
             return;
         };
+        // A local constant whose value is a view holds the view (LN-1103):
+        // one size per dimension it keeps, those known only when the
+        // program runs left as placeholders.
+        if let (
+            Init::Expr(
+                e @ Expr {
+                    kind: ExprKind::View { .. },
+                    ..
+                },
+            ),
+            false,
+        ) = (init, self.scopes.is_empty())
+        {
+            if let Some(dims) = self.view_dims(e) {
+                d.dims = dims;
+                d.holds_view = true;
+                return;
+            }
+        }
         match self.init_shape(init, is_text(&d.name.norm)) {
             Shape::Sized(dims) => d.dims = dims_exprs(&dims, d.name.span),
             Shape::Unsized(why, _) if self.sizing || self.scopes.is_empty() => {
@@ -574,6 +599,70 @@ impl Pass {
             }
             _ => {}
         }
+    }
+
+    /// The sizes of a view a constant holds (LN-1103), one per dimension
+    /// it keeps: a range's constant length, or a dimension it keeps whole
+    /// of an array of known size; otherwise a placeholder, for a length
+    /// known only when the program runs. `None` when what is viewed has
+    /// no shape this pass can see (the checker reports what is wrong).
+    fn view_dims(&mut self, e: &Expr) -> Option<Vec<Expr>> {
+        let ExprKind::View {
+            base,
+            start,
+            length,
+            rest,
+        } = &e.kind
+        else {
+            return None;
+        };
+        let base_dims: Vec<Option<i128>> = match self.shape(base, false) {
+            Shape::Sized(d) => d
+                .iter()
+                .map(|d| match d {
+                    Dim::N(n) => Some(*n),
+                    Dim::Choice(_) => None,
+                })
+                .collect(),
+            Shape::Unsized(_, n) => vec![None; n],
+            Shape::Scalar => match &base.kind {
+                // What is viewed is an array; its rank alone is unknown
+                // here, as for a parameter's row.
+                ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Element { .. } => {
+                    vec![None]
+                }
+                _ => return None,
+            },
+        };
+        let span = e.span;
+        let known = |n: Option<i128>| match n {
+            Some(n) if n > 0 => Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::Int(n.to_string()),
+                span,
+            },
+            _ => Expr::view_length(span),
+        };
+        let whole = |k: usize, start: &Expr| match (&start.kind, base_dims.get(k)) {
+            (ExprKind::First, Some(n)) => *n,
+            _ => None,
+        };
+        let mut dims = Vec::new();
+        dims.push(known(match length {
+            Some(l) => self.int_of(l),
+            None => whole(0, start),
+        }));
+        for (k, part) in rest.iter().enumerate() {
+            match &part.length {
+                None => {}
+                Some(Some(l)) => dims.push(known(self.int_of(l))),
+                Some(None) => dims.push(known(whole(k + 1, &part.start))),
+            }
+        }
+        for n in base_dims.iter().skip(1 + rest.len()) {
+            dims.push(known(*n));
+        }
+        Some(dims)
     }
 
     fn init_shape(&mut self, init: &Init, text: bool) -> Shape {
@@ -690,12 +779,12 @@ impl Pass {
                 Some(l) => match self.int_of(l) {
                     Some(n) if n > 0 => Shape::Sized(vec![Dim::N(n)]),
                     _ => Shape::Unsized(
-                        "the view's length is known only when the program runs".into(),
+                        "the view's length is known only when the program runs; a constant inside a function or procedure may hold it (LN-1103)".into(),
                         1,
                     ),
                 },
                 None => Shape::Unsized(
-                    "a view `for all` runs to the end of its array, which is known only when the program runs".into(),
+                    "a view `.. last` runs to the end of its array, which is known only when the program runs; a constant inside a function or procedure may hold it (LN-1103)".into(),
                     1,
                 ),
             },

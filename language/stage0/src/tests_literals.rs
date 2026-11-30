@@ -272,10 +272,6 @@ fn a_size_known_only_when_running_is_l0852() {
             "`echoed__text` returns an array whose size isn't known when compiling (`word__text` is a parameter written `[]`, so its length comes from the caller)",
         ),
         (
-            "    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n",
-            "a view `for all` runs to the end of its array",
-        ),
-        (
             "    constant INPUT__TEXT := read_file(\"input.txt\");\n",
             "`read_file` gives text whose length is known only when the program runs",
         ),
@@ -291,6 +287,28 @@ fn a_size_known_only_when_running_is_l0852() {
             "{e:#?}"
         );
     }
+}
+
+/// LN-1103: a constant in a block holds a view whose length is known
+/// only when the program runs; a module-level one is still L0852, which
+/// says where it may go.
+#[test]
+fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
+    let src = "constant GREETING__TEXT := \"hello\";\nconstant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n\nprocedure main(void) {\n    return;\n}\n";
+    let d = diags(src);
+    let e = d.iter().find(|d| d.code == "L0852").expect("L0852");
+    assert!(
+        e.message
+            .contains("a view `.. last` runs to the end of its array")
+            && e.message.contains("LN-1103"),
+        "{}",
+        e.message
+    );
+    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.length}\\n\");\n    return;\n}\n";
+    assert_eq!(
+        crate::tests::run_in(&[], src, "main", ".".into()),
+        Ok("ello 4\n".to_string())
+    );
 }
 
 /// LN-731: a named literal (LN-317), decided and not built (LN-1144), is

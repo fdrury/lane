@@ -727,6 +727,12 @@ fn op_text(ir: &Program, op: &Op) -> String {
                 format!("{} {d}", slot(*s))
             }
         }
+        // A constant holding a view (LN-1103): read in place, or copied
+        // into storage of the viewed array's capacity.
+        Op::DeclareView(s, copy) => match copy {
+            Some(n) => format!("{} copied ({n} elements)", slot(*s)),
+            None => format!("{} in place", slot(*s)),
+        },
         Op::LoadIndex(s, n) | Op::StoreIndex(s, n) | Op::LengthOf(s, n, _) => {
             format!("{}[{n}]", slot(*s))
         }

@@ -2382,6 +2382,37 @@ impl Gen {
                     init: Some(Init::E(init)),
                 }
             }
+            66..=75
+                if self.vars().any(|(_, _, v)| matches!(v.ty, Ty::Arr(..)))
+                    && self.rng.chance(50) =>
+            {
+                // A constant holding a view of an array in scope (LN-1103):
+                // copied when the block writes the array later, read in
+                // place otherwise; its lengths may be known only when the
+                // program runs.
+                let arrays: Vec<(String, Vec<Option<u64>>, Iv)> = self
+                    .vars()
+                    .filter_map(|(_, _, v)| match &v.ty {
+                        Ty::Arr(d, r) => Some((v.name.clone(), d.clone(), *r)),
+                        _ => None,
+                    })
+                    .collect();
+                if arrays.is_empty() {
+                    return None;
+                }
+                let (array, dims, range) = self.rng.pick(&arrays).clone();
+                let view = self.view(&E::raw(array), &dims, false);
+                let name = format!("H{n}__COUNT_I");
+                self.add_var(name.clone(), Ty::Arr(vec![None; dims.len()], range), false);
+                S::Decl {
+                    id,
+                    kw: "constant",
+                    name,
+                    shape: String::new(),
+                    range: String::new(),
+                    init: Some(Init::E(view)),
+                }
+            }
             66..=75 => {
                 let range = self.pick_range();
                 let len = 1 + self.rng.below(6);

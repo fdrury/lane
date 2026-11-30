@@ -71,6 +71,7 @@ pub const COSTS: &[(&str, u64)] = &[
     ("store", 1),
     ("set", 1),
     ("declare", 1),
+    ("declare_view", 1),
     ("load_index", 2),
     ("store_index", 2),
     ("length", 1),
@@ -260,7 +261,7 @@ fn overflow(span: Span) -> Why {
 
 /// The most items an array of type `t` holds, when its sizes are known
 /// when compiling.
-fn elements(t: &Type) -> Option<u64> {
+pub(crate) fn elements(t: &Type) -> Option<u64> {
     match t {
         Type::Array(e, dims) => {
             let mut n: u64 = 1;
@@ -762,6 +763,10 @@ impl<'a> Wcet<'a> {
                 method_scale(*m, receiver.as_ref(), &args)
                     .ok_or_else(|| unknown("its method walks a value"))?
             }
+            // A view a constant holds is copied element by element, as
+            // many as the capacity of what it views, unless it is read in
+            // place (LN-1103).
+            Op::DeclareView(_, copy) => copy.unwrap_or(1).max(1),
             Op::Holes(id) => (self.ir.holes[*id as usize]
                 .0
                 .iter()

@@ -186,7 +186,7 @@ a real name carries its unit (L0406).
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 .. first + 12]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6 .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6 for 7]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 .. first + 12]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6 .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6 for 7]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -2717,9 +2717,12 @@ constant LABEL__TEXT := "volts";
   size is written into the declaration before checking, so the checker,
   the engines, and native code see a sized constant. When the value's
   size is known only when the program runs (a parameter `x[]`,
-  `read_file`, a view `.. last`, a function returning one of those, or
-  `return`s of different sizes), L0852 says where the size is lost and
-  asks for it to be written. Variables still write their sizes: a
+  `read_file`, a function returning one, or `return`s of different
+  sizes), L0852 says where the size is lost and asks for it to be
+  written. A constant in a block whose value is a view holds the view
+  (10.4, LN-1103), so it takes the view's lengths even when they are
+  known only when the program runs; at module level such a view is
+  L0852 too. Variables still write their sizes: a
   variable is a place, sized for what it will hold, not for its first
   value. Compared: C sizes `char s[] = "abc";` from its initializer but
   not from a call; Rust's `const` needs its type written, though `let`
@@ -3201,8 +3204,39 @@ dimension, rather than NumPy's views that outlive the expression.
   text compares its characters, LN-233), as an operand of an array
   operation or a
   reduction (10.7). Another number of dimensions is L0823 (L0411
-  for an argument). It can't be stored as a value, returned, or made
-  from a single value (L0823).
+  for an argument). It can't be stored in a variable, a field, or a
+  module-level constant, returned, or made from a single value (L0823).
+- **A constant in a block may hold a view (LN-1103, LN-460):**
+  `constant LINE__TEXT := input__text[first + span.start__count_i ..
+  first + span.start__count_i + (span.length__count_i - 1)];` names the
+  view for the rest of its block, so a view used twice is written once.
+  It has the view's shape: a dimension per range,
+  each of the view's length, known when compiling when the bracket's
+  length is a constant, otherwise when the program runs, as a `name[]`
+  parameter's is; it is read as any read-only array is (indexed,
+  `.length`, `.size()`, viewed again, passed, looped over). Its brackets
+  are worked out and checked once, at the declaration. Its value is a
+  snapshot, as every constant's is: the view as it was when the constant
+  was declared, whatever the block writes to the array afterwards. When
+  the compiler sees that nothing writes the array while the constant is
+  in scope (the rest of the block: no assignment to the variable, and,
+  for a module-level variable, no call of a procedure; a parameter, a
+  constant, a for-each item, or a call's result is never written), it
+  reads the array in place and copies nothing, which no program can
+  tell apart from a copy. Otherwise the view is copied once, at the
+  declaration, into storage as large as the array it views (the
+  capacity, since the length is known only when the program runs), so
+  stack and timing analyses count it: the native frame holds it, and
+  `lane timing` costs the declaration once per element of that
+  capacity. `lane ir` says which: `declare_view L3 in place` or
+  `declare_view L3 copied (20 elements)`. At module level a view isn't
+  held (L0852 says so). Compared: Ada's `Line : String renames Input (A
+  .. B);` names a slice read in place, but follows later writes to
+  `Input`, as Rust's borrowed `&input[a..b]` would if the borrow checker
+  allowed a write meanwhile (it doesn't); C keeps a pointer and a
+  length. Lane keeps a constant's meaning (its value never changes) and
+  leaves the copy out only where it can't be seen, as a for-each's
+  snapshot is.
 - **For-each goes row by row:** a for-each over a view visits its first
   dimension in order, as over an array; each item of a block is a row of
   the block (a view of one fewer dimension), so two nested for-eaches

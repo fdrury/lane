@@ -126,6 +126,13 @@ pub enum Op {
     /// Overwrite a slot without assignment checks (internal temporaries).
     Set(Slot),
     Declare(Slot, DeclInfo),
+    /// Pop a view; the constant in the slot holds it for the rest of its
+    /// block (LN-1103). `Some(n)`: the block may write the viewed array
+    /// while the constant is in scope, so the view is copied, into
+    /// storage of `n` elements, the capacity of what is viewed. `None`:
+    /// nothing writes it, so the view is read in place and nothing is
+    /// copied.
+    DeclareView(Slot, Option<u64>),
     /// Pop `n` indices, push a copy of that element.
     LoadIndex(Slot, u8),
     /// Pop the value, then `n` indices, and store the element.
@@ -635,6 +642,7 @@ impl Program {
             Op::Const(_) | Op::Load(_) => (0, true),
             Op::Store(_) | Op::Set(_) => (1, false),
             Op::Declare(_, info) => (1 + info.sizes as usize, false),
+            Op::DeclareView(..) => (1, false),
             Op::LoadIndex(_, n) => (*n as usize, true),
             Op::StoreIndex(_, n) => (*n as usize + 1, false),
             Op::LengthOf(_, n, _) => (*n as usize, true),
@@ -853,6 +861,7 @@ impl Program {
             Op::Store(_)
             | Op::Set(_)
             | Op::Declare(..)
+            | Op::DeclareView(..)
             | Op::StoreIndex(..)
             | Op::ReturnValue
             | Op::EachStart(..)
@@ -901,6 +910,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::Store(_) => "store",
         Op::Set(_) => "set",
         Op::Declare(..) => "declare",
+        Op::DeclareView(..) => "declare_view",
         Op::LoadIndex(..) => "load_index",
         Op::StoreIndex(..) => "store_index",
         Op::LengthOf(_, _, false) | Op::LengthTop(false) | Op::LengthDim(_) => "length",

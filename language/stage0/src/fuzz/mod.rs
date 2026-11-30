@@ -382,6 +382,40 @@ fn the_generator_writes_bit_literals() {
     assert!(with >= 5, "{with}");
 }
 
+/// Some programs name a view with a constant (LN-1103), some of them
+/// views the block writes to later, which are copied, and some it
+/// doesn't, which are read in place.
+#[test]
+fn the_generator_writes_held_views() {
+    let (mut copied, mut in_place) = (0, 0);
+    for seed in 0..600 {
+        let g = Gen::program(seed);
+        let text = g.render();
+        if !text.contains("constant H") {
+            continue;
+        }
+        let recipes = [crate::Recipe {
+            file: oracle::RECIPE_FILE.into(),
+            source: g.recipe.clone(),
+        }];
+        let (program, diags) = crate::front_end_with(&text, &recipes);
+        if diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error)
+        {
+            continue;
+        }
+        for op in &crate::ir::lower(&program).code {
+            match op {
+                crate::ir::Op::DeclareView(_, Some(_)) => copied += 1,
+                crate::ir::Op::DeclareView(_, None) => in_place += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(copied >= 2 && in_place >= 10, "{copied} {in_place}");
+}
+
 #[test]
 fn the_generator_is_deterministic() {
     for seed in [0, 1, 77, 12_345] {

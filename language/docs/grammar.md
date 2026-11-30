@@ -399,7 +399,9 @@ ModulePath = name { "." name } .
 Item = ConstantDeclaration | ModuleVariable | Routine .
 
 (* A constant always has its value (L0629). Checked: its size may come
-   from its value (R109, L0852). *)
+   from its value (R109, L0852); in a block, a constant whose value is a
+   view holds the view, with its lengths, even those known only when the
+   program runs (LN-1103). *)
 ConstantDeclaration = "constant" DeclaredName ":=" Initializer ";" .
 
 (* A variable at the top of a file has its value where it is declared,

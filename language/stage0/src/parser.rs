@@ -1449,6 +1449,7 @@ impl<'a> Parser<'a> {
             order,
             init,
             no_value: false,
+            holds_view: false,
             span: start.to(end),
         })
     }

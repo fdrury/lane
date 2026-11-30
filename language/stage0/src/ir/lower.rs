@@ -59,6 +59,10 @@ struct Compiler<'p> {
     /// The names and types of the function's local slots so far.
     local_names: Vec<SlotInfo>,
     contexts: Vec<ContextLabel>,
+    /// For the declaration being lowered, when it is a constant holding a
+    /// view (LN-1103): whether it is copied, and into how many elements
+    /// (`Op::DeclareView`), from the rest of its block.
+    view_copy: Option<Option<u64>>,
     /// For `return` in the function being compiled: (result slot, ensures).
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
     /// A proven build: proof lines get no code (LN-150).
@@ -163,6 +167,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         next_local: 0,
         local_names: Vec::new(),
         contexts: Vec::new(),
+        view_copy: None,
         ensures: None,
         proven: program.proven,
         predicates: HashMap::new(),
@@ -986,8 +991,12 @@ impl Compiler<'_> {
         let start = self.here();
         self.loop_proofs(b);
         let mut declared = Vec::new();
-        for s in &b.stmts {
+        for (k, s) in b.stmts.iter().enumerate() {
             if let StmtKind::Decl(d) = &s.kind {
+                self.view_copy = match (d.holds_view, &d.init) {
+                    (true, Some(Init::Expr(e))) => Some(self.view_copy(e, &b.stmts[k + 1..])),
+                    _ => None,
+                };
                 let preds: Vec<Expr> = b.predicates_of(d).map(|p| p.expr.clone()).collect();
                 if !preds.is_empty() && !self.proven {
                     self.predicates
@@ -1174,6 +1183,43 @@ impl Compiler<'_> {
         touches || (sym.global && analysis::calls_procedure(&body.stmts, &procedure))
     }
 
+    /// Whether a constant holding the view `view` (LN-1103) needs a copy:
+    /// the rest of its block, `rest`, may write the array it views (it
+    /// assigns the variable, or the variable is module-level and the rest
+    /// calls a procedure), as for a for-each's array. Then the copy holds
+    /// as many elements as what is viewed (the variable's, when that size
+    /// isn't known here). Parameters, constants and for-each items are
+    /// never written, and a call's result is the view's own.
+    fn view_copy(&self, view: &Expr, rest: &[Stmt]) -> Option<u64> {
+        let base = analysis::root(view)?;
+        let sym = self.table.sym(base)?;
+        if matches!(sym.kind, SymKind::Param | SymKind::Item | SymKind::Constant) {
+            return None;
+        }
+        let procedure = |norm: &str| {
+            self.table.global(norm).is_some_and(|s| {
+                matches!(
+                    self.table.symbol(s).kind,
+                    SymKind::Function { procedure: true }
+                )
+            })
+        };
+        let writes = analysis::assigns(rest, &base.norm)
+            || (sym.global && analysis::calls_procedure(rest, &procedure));
+        if !writes {
+            return None;
+        }
+        let viewed = match &view.kind {
+            ExprKind::View { base: v, .. } => crate::timing::elements(self.table.ty(v)),
+            _ => None,
+        };
+        Some(
+            viewed
+                .or_else(|| crate::timing::elements(&sym.ty))
+                .unwrap_or(u64::MAX),
+        )
+    }
+
     /// The collection a value name holds, with a set's order (R103),
     /// numbered for `MakeCollection`.
     fn spec(&mut self, norm: &str, order: &Option<OrderSpec>) -> Option<u32> {
@@ -1265,6 +1311,15 @@ impl Compiler<'_> {
     }
 
     fn decl(&mut self, d: &Decl, slot: Slot) {
+        // A constant holding a view (LN-1103): the view, made and checked
+        // once, then copied or read in place.
+        if let (Some(copy), Some(Init::Expr(e)), Slot::Local(_)) =
+            (self.view_copy.take(), &d.init, slot)
+        {
+            self.expr(e);
+            self.emit(Op::DeclareView(slot, copy), d.span);
+            return;
+        }
         if let Some(spec) = self.spec(&d.name.norm, &d.order) {
             self.collection_value(spec, &d.dims, d.value(), d.span);
             let ty = self.decl_type(&d.name);

@@ -167,6 +167,7 @@ fn local(name: &Name, init: Expr, constant: bool, span: Span) -> Stmt {
             order: None,
             init: Some(Init::Expr(init)),
             no_value: false,
+            holds_view: false,
             span,
         }),
         span,

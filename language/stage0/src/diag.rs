@@ -2509,9 +2509,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       compared with `==` / `!=` (same lengths), or copied into an array of its shape on the right of `:=` (text \
       is padded). A view of a variable's array may be the place of `:=`, which writes the array's elements in \
       place: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8] := { all := 0 };`, an array or view of the same shape, \
-      or a list when its lengths are constants. It can't \
-      be stored, returned, or made from a single value, and a view of a parameter or a call's result can't be \
-      assigned to. Its bounds are checked when it is made (L1001).",
+      or a list when its lengths are constants. A constant in a block may hold a view for the rest \
+      of the block (LN-1103): `constant LINE__TEXT := input__text[first + at__count_i .. last];` has the \
+      view's shape and lengths, its brackets worked out and checked once, and it is the view as it was when \
+      declared: if the block writes the array later, the constant holds a copy, as large as the array; \
+      otherwise it reads the array in place (`lane ir` shows `declare_view ... in place` or `copied`). A \
+      view can't be stored in a variable, a field, or a module-level constant, returned, or made from a \
+      single value, and a view of a parameter, a constant, or a call's result can't be assigned to. Its \
+      bounds are checked when it is made (L1001).",
     ),
     (
         "L0824",

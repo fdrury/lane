@@ -2187,15 +2187,22 @@ impl<'p, 'g> Fa<'p, 'g> {
         };
         // A size known only when the program runs is fixed when the
         // array is made.
+        // A constant holding a view (LN-1103) has the view's lengths.
+        let held = match (&d.init, d.holds_view) {
+            (Some(Init::Expr(e)), true) => Some(e),
+            _ => None,
+        };
         let lens = match text_cap {
             Some(cap) => vec![Len::Iv(Iv::new(0, cap.unwrap_or(INF))); dims.len()],
             None => d
                 .dims
                 .iter()
                 .zip(&dims)
-                .map(|(x, n)| match n {
-                    Some(n) => Len::Iv(Iv::point(*n)),
-                    None => Len::Of(x, facts.clone()),
+                .enumerate()
+                .map(|(k, (x, n))| match (n, held) {
+                    (Some(n), _) => Len::Iv(Iv::point(*n)),
+                    (None, Some(e)) => Len::DimOf(e, k, facts.clone()),
+                    (None, None) => Len::Of(x, facts.clone()),
                 })
                 .collect(),
         };

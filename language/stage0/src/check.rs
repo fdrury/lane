@@ -3144,6 +3144,18 @@ impl Checker {
             self.check_collection_decl(d, kind);
             return Vec::new();
         }
+        // A constant holding a view whose lengths are known only when the
+        // program runs (LN-1103): read as the view is, its sizes unknown,
+        // as a parameter's `[]` are.
+        if d.view_lengths_unknown() {
+            if let Some(Init::Expr(e)) = &d.init {
+                let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
+                self.read(e);
+                self.view_dims(Some(d.dims.len()), e, &d.name.text);
+                self.check_store(&want, e, &d.name.text, true);
+            }
+            return Vec::new();
+        }
         let mut sizes = Vec::new();
         for dim in &d.dims {
             // `[Heading]`: as many elements as the choice has members (R102).
@@ -3161,7 +3173,10 @@ impl Checker {
         if let Some(n) = self.text_size(&d.name.norm) {
             sizes.push(n);
         }
-        if !self.within_limits(&d.name, &sizes) {
+        // A held view takes no storage of its own beyond its array's
+        // capacity, which its array's declaration has met (LN-1103); a
+        // length past the array stops the view where it is made (L1001).
+        if !d.holds_view && !self.within_limits(&d.name, &sizes) {
             return Vec::new();
         }
         let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
@@ -6691,7 +6706,7 @@ impl Checker {
                     "L0823",
                     e.span,
                     "a view is read where it is written, so it can't be used here",
-                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[first .. first + (WIDTH__COUNT_I - 1)];`",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, name it with a constant in a block (`constant WORD__TEXT := line__text[first .. first + (WIDTH__COUNT_I - 1)];`), or copy it into an array: `variable word__text[8] := line__text[first .. first + (WIDTH__COUNT_I - 1)];`",
                 );
             }
             ExprKind::Index { base, indices } => {

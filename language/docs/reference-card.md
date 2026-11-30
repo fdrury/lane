@@ -335,6 +335,8 @@ procedure arrays(void) {
   `t[first + i .. first + i + (LENGTH__COUNT_I - 1)]`, `t[first + i .. last]` (to the end), or
   a row, `grid[x: all, y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
   declares a range: `row__count_i[] range 0 .. 9`; never `frame__byte[8]`, L0413).
+  A constant in a block may hold one: `constant LINE__TEXT := t[first + i .. last];`, the view
+  as it was when declared, copied only if the block writes `t` later (LN-1103).
 - Operators work element by element on arrays of one shape, a single value spread:
   `grid := grid + 1;`. `==` compares whole arrays. Reductions: `.sum()`, `.count_of(v)`,
   `.all_of(v)`, `.any_of(v)`, `.minimum()`, `.maximum()` (nullable unless the length is

@@ -30,6 +30,7 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
             local(s).map(|k| (k, scalar)).into_iter().collect()
         }
         Op::CounterReset(k, _) | Op::CounterStep(k) => vec![(*k, true)],
+        Op::DeclareView(s, _) => local(s).map(|k| (k, false)).into_iter().collect(),
         Op::Set(s)
         | Op::LoadPath(s, _)
         | Op::StorePath(s, _)
@@ -1093,6 +1094,7 @@ impl<'p> Cg<'p> {
         let span = self.sp(at);
         match *self.op(at) {
             Op::Declare(slot, _) => self.decl(at, slot),
+            Op::DeclareView(slot, copy) => self.decl_view_held(at, slot, copy),
             Op::Store(slot) => self.assign_store(at, slot),
             Op::StoreIndex(slot, n) => self.assign_index(at, slot, n),
             Op::StorePath(..) => self.assign_path(at),
@@ -1442,6 +1444,76 @@ impl<'p> Cg<'p> {
         self.copy_array(&r, &copy, span, StoreMode::Declare)?;
         self.untag(old);
         Ok(copy)
+    }
+
+    /// A constant holding a view (LN-1103): the view's pointer, lengths
+    /// and steps kept in slots of its own, so later changes to what made
+    /// them change nothing; and when the block may write the viewed array
+    /// (`copy`, its capacity in elements), the view's elements copied
+    /// first into frame storage that large, laid out row after row, as a
+    /// for-each's snapshot is.
+    fn decl_view_held(&mut self, at: X, slot: Slot, copy: Option<u64>) -> CR<()> {
+        let view = self.arg(at, 0);
+        let span = self.sp(at);
+        let r = self.arr(view)?;
+        let keep = |cg: &mut Self, d: DimV| match d {
+            DimV::K(n) => DimV::K(n),
+            DimV::At(_) => {
+                let t = cg.temp();
+                cg.dim(Rax, d);
+                cg.a.store(W64, t.mem(0), Rax);
+                DimV::At(t)
+            }
+        };
+        let dims: Vec<DimV> = r.dims.iter().map(|&d| keep(self, d)).collect();
+        let held = match copy {
+            None => {
+                let steps = r
+                    .steps
+                    .clone()
+                    .map(|s| s.into_iter().map(|d| keep(self, d)).collect());
+                let p = self.temp();
+                self.addr_of(Rax, r.base);
+                self.a.store(W64, p.mem(0), Rax);
+                ArrRef {
+                    base: ABase::Via(p),
+                    elem: r.elem,
+                    dims,
+                    steps,
+                }
+            }
+            Some(n) => {
+                let bytes = n.checked_mul(r.elem.size() as u64).ok_or_else(|| {
+                    unsupported(
+                        span,
+                        "a copy of this view is too large for the native back end",
+                    )
+                })?;
+                let was = self.f.is_init;
+                self.f.is_init = false;
+                let buffer = self.alloc(bytes.max(1), 8, span);
+                self.f.is_init = was;
+                let held = ArrRef {
+                    base: ABase::At(buffer?),
+                    elem: r.elem,
+                    dims,
+                    steps: None,
+                };
+                let old = self.tag_item(Ins::Snapshot);
+                self.copy_array(&r, &held, span, StoreMode::Declare)?;
+                self.untag(old);
+                held
+            }
+        };
+        self.declare(
+            slot,
+            VarInfo {
+                var: Var::Array(held),
+                global: false,
+                konst: None,
+            },
+        );
+        Ok(())
     }
 
     /// R76: stop when the items run out (jump to `end`).

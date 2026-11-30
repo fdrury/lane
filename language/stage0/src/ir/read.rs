@@ -1189,6 +1189,19 @@ impl<'t> Reader<'t> {
                 let s = c.slot()?;
                 Op::Declare(s, decl_info(c)?)
             }
+            "declare_view" => {
+                let s = c.slot()?;
+                if c.eat("in") {
+                    c.expect("place")?;
+                    Op::DeclareView(s, None)
+                } else {
+                    c.expect("copied")?;
+                    c.expect("(")?;
+                    let n = c.number_here()?;
+                    c.expect("elements)")?;
+                    Op::DeclareView(s, Some(n))
+                }
+            }
             "load_index" | "store_index" => {
                 let (s, n) = indexed(c)?;
                 if opcode == "load_index" {

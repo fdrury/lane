@@ -884,10 +884,49 @@ pub struct Decl {
     /// Declared with no value (R112): the native back end reserves its
     /// storage without writing it.
     pub no_value: bool,
+    /// A constant written without a size whose value is a view (LN-1103,
+    /// set by `sizes.rs`): it holds the view for the rest of its block, a
+    /// snapshot of it, its lengths evaluated once. `dims` holds one size
+    /// per dimension the view keeps: a constant where the length is known
+    /// when compiling, otherwise a placeholder (`Expr::view_length`) that
+    /// no pass evaluates, as a parameter's `[]` has no size.
+    pub holds_view: bool,
     pub span: Span,
 }
 
+/// The name of the placeholder size of a dimension whose length a view
+/// gives only when the program runs (LN-1103). It can't be written.
+pub const VIEW_LENGTH: &str = "#view";
+
+impl Expr {
+    /// The placeholder size of a dimension a constant's view gives when
+    /// the program runs (LN-1103).
+    pub fn view_length(span: Span) -> Expr {
+        Expr {
+            kind: ExprKind::Name(Name {
+                text: VIEW_LENGTH.to_string(),
+                norm: VIEW_LENGTH.to_string(),
+                span,
+                id: NodeId::NONE,
+            }),
+            span,
+            id: NodeId::NONE,
+        }
+    }
+
+    /// Is this the placeholder size of `Expr::view_length`?
+    pub fn is_view_length(&self) -> bool {
+        matches!(&self.kind, ExprKind::Name(n) if n.norm == VIEW_LENGTH)
+    }
+}
+
 impl Decl {
+    /// Does it hold a view whose lengths are known only when the program
+    /// runs, some or all of them (LN-1103)?
+    pub fn view_lengths_unknown(&self) -> bool {
+        self.holds_view && self.dims.iter().any(Expr::is_view_length)
+    }
+
     /// The starting value, for the engines: every declaration has one
     /// after `definite::lower`.
     pub fn value(&self) -> &Init {

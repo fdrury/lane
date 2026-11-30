@@ -363,6 +363,13 @@ impl<'a> Vm<'a> {
                     let v = self.fit(*info, span)?;
                     *self.slot_mut(*slot) = v;
                 }
+                // The VM keeps the view's window, its own copy, either way
+                // (LN-1103): what later writes to the array change is
+                // theirs, so the constant is the view as it was made.
+                Op::DeclareView(slot, _) => {
+                    let v = self.pop().kept();
+                    *self.slot_mut(*slot) = v;
+                }
                 Op::LoadIndex(slot, n) => {
                     let (idx, k) = self.pop_indices(*n, span)?;
                     let v = value::index_into(self.slot_ref(*slot), &idx[..k], span)?.clone();

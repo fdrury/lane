@@ -875,3 +875,266 @@ fn a_view_is_written_from_its_first_position_to_its_last() {
     // `1..5` is three tokens (LN-1127): a range needs no spaces.
     assert!(found("    variable n__count_i range 1..5 := 1;\n").is_empty());
 }
+
+// ----- LN-1103: a constant holds a view -------------------------------------
+
+/// Constants holding views of every kind: a text view whose length is
+/// known only when the program runs, one to the end, one of constant
+/// length, a column and a block, a view of a module-level array a
+/// procedure writes, a view of a call's result, and a view of a held
+/// view. The arrays are written after the views are taken, so each
+/// constant shows the view as it was: a snapshot (LN-1103).
+pub(crate) const HELD_VIEWS: &str = r#"constant FIVE__COUNT_I := 5;
+constant TWO__COUNT_I := 2;
+constant THREE__COUNT_I := 3;
+constant FIFTY__COUNT_I := 50;
+constant SEVEN__COUNT_I := 7;
+variable shared__count_i[6] range 0 .. 100 := { all := 1 };
+
+procedure bump(void) {
+    shared__count_i[first + 1] := FIFTY__COUNT_I;
+    return;
+}
+
+function total__count_i(xs__count_i[] range 0 .. 100) range 0 .. 10_000 {
+    return xs__count_i.sum();
+}
+
+function greeting__text(void) {
+    return "hey there";
+}
+
+procedure main(void) {
+    variable input__text[20] := "hello world";
+    variable grid__count_i[x: 3, y: 4] range 0 .. 100 := { all := 1 };
+    variable at__count_i range 0 .. 19 := FIVE__COUNT_I + 1;
+    variable n__count_i range 1 .. 14 := FIVE__COUNT_I;
+    constant WORD__TEXT := input__text[first + at__count_i .. first + at__count_i + (n__count_i - 1)];
+    constant REST__TEXT := input__text[first + at__count_i .. last];
+    constant HEAD__TEXT := input__text[first .. first + (FIVE__COUNT_I - 1)];
+    constant COLUMN__COUNT_I := grid__count_i[x: all, y: first + (at__count_i - (TWO__COUNT_I + TWO__COUNT_I))];
+    constant BLOCK__COUNT_I := grid__count_i[x: first + 1 .. last, y: first + 1 .. first + TWO__COUNT_I];
+    constant SOME__COUNT_I := shared__count_i[first + 1 .. first + (at__count_i - THREE__COUNT_I)];
+    constant GREET__TEXT := greeting__text()[first + (TWO__COUNT_I + TWO__COUNT_I) .. last];
+    constant PART__TEXT := REST__TEXT[first + 1 .. last];
+    input__text[first + at__count_i] := "W";
+    input__text[first] := "J";
+    at__count_i := 0;
+    n__count_i := 1;
+    grid__count_i[x: first + 1, y: all] := { all := SEVEN__COUNT_I };
+    bump();
+    write_output("{WORD__TEXT} {WORD__TEXT.length} {WORD__TEXT[first + 1]} {WORD__TEXT[last]}\n");
+    write_output("{REST__TEXT} {REST__TEXT.length} {REST__TEXT.size()} {HEAD__TEXT} {PART__TEXT}\n");
+    write_output("{input__text}\n");
+    write_output("{total__count_i(COLUMN__COUNT_I)} {COLUMN__COUNT_I.length}\n");
+    write_output("{total__count_i(BLOCK__COUNT_I[x: first, y: all])} {BLOCK__COUNT_I.x.length} {BLOCK__COUNT_I.y.length}\n");
+    write_output("{total__count_i(SOME__COUNT_I)} {total__count_i(shared__count_i)}\n");
+    write_output("{GREET__TEXT}\n");
+    start context_same if WORD__TEXT == "world" {
+        write_output("same\n");
+        leave context_same;
+    } end context_same
+    start context_each for c__character in WORD__TEXT[first .. first + 1] {
+        write_output("{c__character}");
+        restart context_each;
+    } end context_each
+    write_output("\n");
+    return;
+}
+"#;
+
+pub(crate) const HELD_VIEWS_OUTPUT: &str =
+    "world 5 o d\nworld 14 5 hello orld\nJello World\n3 3\n2 2 2\n3 55\nthere\nsame\nwo\n";
+
+#[test]
+fn a_constant_holds_a_snapshot_of_a_view() {
+    assert_eq!(
+        run_in(&[], HELD_VIEWS, "main", ".".into()),
+        Ok(HELD_VIEWS_OUTPUT.to_string())
+    );
+}
+
+/// The declarations of constants holding views in `src`'s IR, in order:
+/// `None` where the view is read in place, the copy's elements where it
+/// is copied (LN-1103).
+fn held_views(src: &str) -> Vec<Option<u64>> {
+    let (program, diags) = crate::front_end(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.severity != crate::diag::Severity::Error),
+        "{diags:#?}"
+    );
+    let ir = crate::ir::lower(&program);
+    ir.code
+        .iter()
+        .filter_map(|op| match op {
+            crate::ir::Op::DeclareView(_, copy) => Some(*copy),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `lane ir`'s text of `src`.
+fn ir_text(src: &str) -> String {
+    let (program, _) = crate::front_end(src);
+    crate::ir::print(&crate::ir::lower(&program), "held.lane", "main")
+}
+
+/// A view of an array nothing writes while the constant is in scope is
+/// read in place: no copy, and `lane ir` says so; one the block writes
+/// later is copied, into storage of the viewed array's capacity.
+#[test]
+fn a_held_view_is_copied_only_when_its_array_is_written() {
+    assert_eq!(
+        held_views(HELD_VIEWS),
+        vec![
+            Some(20),
+            Some(20),
+            Some(20),
+            Some(12),
+            Some(12),
+            Some(6),
+            None,
+            None
+        ]
+    );
+    let read_only = "procedure main(void) {
+    variable input__text[20] := \"hello world\";
+    constant WORD__TEXT := input__text[first + 1 .. last];
+    write_output(\"{WORD__TEXT}\\n\");
+    return;
+}
+";
+    assert_eq!(held_views(read_only), vec![None]);
+    let shown = ir_text(read_only);
+    assert!(shown.contains("declare_view L1 in place"), "{shown}");
+    assert_eq!(
+        run_in(&[], read_only, "main", ".".into()),
+        Ok("ello world\n".to_string())
+    );
+    // Written in a nested block, later: copied.
+    let written = read_only.replace(
+        "    write_output(\"{WORD__TEXT}\\n\");\n",
+        "    start context_x if WORD__TEXT.size() > 1 {\n        input__text[first + 1] := \"J\";\n        leave context_x;\n    } end context_x\n    write_output(\"{WORD__TEXT}\\n\");\n",
+    );
+    assert_eq!(held_views(&written), vec![Some(20)]);
+    let shown = ir_text(&written);
+    assert!(
+        shown.contains("declare_view L1 copied (20 elements)"),
+        "{shown}"
+    );
+    assert_eq!(
+        run_in(&[], &written, "main", ".".into()),
+        Ok("ello world\n".to_string())
+    );
+}
+
+/// A held view's brackets are checked once, where it is declared: one
+/// out of bounds stops there, on the VM and natively.
+#[test]
+fn a_held_view_is_checked_where_it_is_declared() {
+    let src = "constant LONG__COUNT_I := 30;
+procedure main(void) {
+    variable input__text[20] := \"hello world\";
+    variable n__count_i range 0 .. 40 := LONG__COUNT_I;
+    constant WORD__TEXT := input__text[first + 1 .. first + n__count_i];
+    write_output(\"{WORD__TEXT}\\n\");
+    return;
+}
+";
+    let e = errors(src);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!((e[0].0, e[0].2), ("L1001", 5));
+}
+
+/// The copy is in the frame, so the stack the native build reports
+/// grows by the viewed array's capacity (the report rounds up to 64 KiB),
+/// and `lane timing` costs the declaration once per element of it; read
+/// in place, neither does.
+#[test]
+fn a_held_views_copy_counts_in_stack_and_timing() {
+    let src = |write: &str| {
+        format!(
+            "procedure held(void) {{
+    variable input__text[200_000] := \"hello world\";
+    constant WORD__TEXT := input__text[first + 1 .. last];
+{write}    write_output(\"{{WORD__TEXT}}\\n\");
+    return;
+}}
+
+procedure main(void) {{
+    held();
+    return;
+}}
+"
+        )
+    };
+    let in_place = src("");
+    let copied = src("    input__text[first] := \"J\";\n");
+    let stack = |s: &str| {
+        let (program, diags) = crate::front_end(s);
+        assert!(
+            diags
+                .iter()
+                .all(|d| d.severity != crate::diag::Severity::Error),
+            "{diags:#?}"
+        );
+        crate::native::codegen::build(&program, "main", "held.lane", s)
+            .unwrap()
+            .stack_bytes
+    };
+    assert!(
+        stack(&copied) + 0x1_0000 >= stack(&in_place) + 200_000,
+        "{} {}",
+        stack(&copied),
+        stack(&in_place)
+    );
+    let wcet = |s: &str| {
+        let (program, _) = crate::front_end(s);
+        let ir = crate::ir::lower(&program);
+        let costs = crate::timing::Costs::defaults();
+        let mut w = crate::timing::Wcet::new(&ir, &costs, &program.ranges);
+        let k = ir.funcs.iter().position(|f| f.name == "held").unwrap();
+        w.of(k as u32).unwrap()
+    };
+    assert!(
+        wcet(&copied) >= wcet(&in_place) + 200_000,
+        "{} {}",
+        wcet(&copied),
+        wcet(&in_place)
+    );
+}
+
+/// A held view is a constant: it can't be assigned to, and reads as any
+/// array does.
+#[test]
+fn a_held_view_is_read_only() {
+    let prog = |line: &str| {
+        format!("procedure main(void) {{\n    variable input__text[20] := \"hello world\";\n    constant WORD__TEXT := input__text[first + 1 .. last];\n{line}    return;\n}}\n")
+    };
+    assert_eq!(
+        codes(&prog("    WORD__TEXT[first] := \"x\";\n")),
+        vec!["L0606"]
+    );
+    assert!(codes(&prog("    write_output(\"{WORD__TEXT}\");\n")).is_empty());
+}
+
+/// An empty view held by a constant, its length a constant 0 (found by
+/// the fuzz generator): a dimension of no elements, not a size of 0.
+#[test]
+fn a_held_view_may_be_empty() {
+    let src = "procedure main(void) {
+    variable xs__count_i[3] range 0 .. 9 := { all := 1 };
+    constant NONE__COUNT_I := xs__count_i[first .. first + (0 - 1)];
+    write_output(\"{NONE__COUNT_I.length} {xs__count_i.sum()}\\n\");
+    xs__count_i[first] := 0;
+    write_output(\"{NONE__COUNT_I.sum()}\\n\");
+    return;
+}
+";
+    assert_eq!(
+        run_in(&[], src, "main", ".".into()),
+        Ok("0 3\n0\n".to_string())
+    );
+}

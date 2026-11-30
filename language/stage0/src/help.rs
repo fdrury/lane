@@ -456,6 +456,8 @@ NUMBERS HAVE NAMES
   compiling, so it needs no size of its own (L0852 says when it isn't):
       constant GREETING__TEXT := "hello";               // [5]
       constant HASH__TEXT := md5_hex__text(input__text); // [32]
+  A constant in a block that holds a view takes the view's lengths,
+  even those known only when the program runs (VIEWS below).
 
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)
@@ -635,8 +637,16 @@ VIEWS: WINDOWS INTO ARRAYS
   of the view), compared with `==`, copied into an array of its shape
   (`variable b__count_i[y: 3, x: 5] := grid[y: ..., x: ...];`), and
   assigned to, which writes the array: `grid[y: first + 2 .. first + 4,
-  x: first + 4 .. first + 8] := { all := 0 };`. It is never stored. Its bounds are checked when it is
-  made (L1001), unless constants or ranges prove them (`lane ranges`).
+  x: first + 4 .. first + 8] := { all := 0 };`. A constant in a block
+  may hold one, so a view used twice is written once (LN-1103):
+      constant LINE__TEXT := input__text[first + at__count_i .. last];
+  It has the view's shape and lengths, its start and length worked out
+  and checked once, and its value is the view as it was declared: when
+  the block writes the array later, it holds a copy (as large as the
+  array); otherwise it reads the array in place and copies nothing
+  (`lane ir` says which). A view is never stored in a variable, a field,
+  or a module-level constant. Its bounds are checked when it is made
+  (L1001), unless constants or ranges prove them (`lane ranges`).
 
 ARRAY OPERATIONS
   The operators work on whole arrays and views, element by element,
