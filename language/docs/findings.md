@@ -995,7 +995,7 @@ another meaning; (b) a Lane description and an outside converter; and
 stays strict.
 
 #### LN-072: Concurrency and timing architecture
-- Status: fixed in part (7ad1d00, bfaa10a, 1b05cab, 43b2bd5, 03837a7): the proposal is written and decided (LN-500 to LN-512); phases 1, 2 and 4 of its section 10 and its section 7.2 are built: tasks on the VM, the health step (LN-1300), WCET of every function, and `lane timing` with response times and the coupling report (LN-1305 to LN-1315); coverage of coupling, the kernel, time tables and multicore remain
+- Status: fixed in part (7ad1d00, bfaa10a, 1b05cab, 79cc311, a9391c1): the proposal is written and decided (LN-500 to LN-512); phases 1, 2 and 4 of its section 10 and its section 7.2 are built: tasks on the VM, the health step (LN-1300), WCET of every function, and `lane timing` with response times and the coupling report (LN-1305 to LN-1315); coverage of coupling, the kernel, time tables and multicore remain
 - Source: notes OQ 23, R53 status, 11.1; decision sheet group 9
 - Rules: R53
 - Proposal: [concurrency-and-timing.md](proposals/concurrency-and-timing.md); decisions LN-500 to LN-512
@@ -1076,7 +1076,7 @@ with the same step code under both. One core first; then multicore with
 each task on a fixed core and no locks between cores. Recommended: (c).
 
 #### LN-506: Priorities
-- Status: fixed (bfaa10a, 03837a7): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, ties in bakery order, interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
+- Status: fixed (bfaa10a, a9391c1): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, ties in bakery order, interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R34
 
@@ -1099,7 +1099,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: fixed in part (43b2bd5, 03837a7): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); still to build: the kernel's budget timer on a target (LN-511)
+- Status: fixed in part (79cc311, a9391c1): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); still to build: the kernel's budget timer on a target (LN-511)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1110,7 +1110,7 @@ other tasks keep their deadlines, every invariant still holds, and the
 health step can still choose (c).
 
 #### LN-509: What time a step reads
-- Status: fixed in part (bfaa10a, 03837a7): decided (owner, 2026-11-26), (b). Built: `release_time()` and `clock_time()`, whole numbers of the bakery's `clock` unit from start-up (LN-1271), on the VM, where `clock_time()` is the release time (LN-1266), and `lane timing` lists each step that reads either, through the procedures it calls (LN-1311); still to build: `clock_time()` on a target (the kernel, LN-511)
+- Status: fixed in part (bfaa10a, a9391c1): decided (owner, 2026-11-26), (b). Built: `release_time()` and `clock_time()`, whole numbers of the bakery's `clock` unit from start-up (LN-1271), on the VM, where `clock_time()` is the release time (LN-1266), and `lane timing` lists each step that reads either, through the procedures it calls (LN-1311); still to build: `clock_time()` on a target (the kernel, LN-511)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R96, R101
 
@@ -1121,7 +1121,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: fixed in part (7ad1d00, 03837a7): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); still to build: enforcing budgets (the kernel, LN-511), and per-function budgets in a target block (LN-1315)
+- Status: fixed in part (7ad1d00, a9391c1): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); still to build: enforcing budgets (the kernel, LN-511), and per-function budgets in a target block (LN-1315)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -8349,7 +8349,7 @@ need no check of their own: wiring is by name, and the name says both.
 An event task's item parameter takes the channel's range too.
 
 #### LN-1264: `send` gives nothing, and a channel's first drop tells no one yet
-- Status: fixed (bfaa10a, 43b2bd5): a channel's first drop is a fault, written to the run's output and told to the health step as `DROPPED__TASK_FAULT_KIND` (LN-1301)
+- Status: fixed (bfaa10a, 79cc311): a channel's first drop is a fault, written to the run's output and told to the health step as `DROPPED__TASK_FAULT_KIND` (LN-1301)
 - Source: concurrency build, 2026-11-29; LN-504's status
 - Rules: R38, R100; LN-504, LN-508
 
@@ -8398,7 +8398,7 @@ note in each run's output when a channel couples tasks of different
 priorities, or a VM mode that gives each job its budget as its time.
 
 #### LN-1267: An interrupt raised twice within its separation is counted once
-- Status: fixed (bfaa10a, 43b2bd5): a raise that finds one waiting is a fault, `EARLY__TASK_FAULT_KIND`, written to the run's output and told to the health step (LN-1301)
+- Status: fixed (bfaa10a, 79cc311): a raise that finds one waiting is a fault, `EARLY__TASK_FAULT_KIND`, written to the run's output and told to the health step (LN-1301)
 - Source: concurrency build, 2026-11-29; proposal 3.7
 - Rules: LN-507, LN-508
 
@@ -8479,7 +8479,7 @@ language, which isn't built; when it is, L0864 becomes part of that
 rule.
 
 #### LN-1300: The health step is a `health` block
-- Status: decision needed (built as (a), 43b2bd5)
+- Status: decision needed (built as (a), 79cc311)
 - Source: concurrency build, 2026-11-29; proposal 4.4 ("a health step declared in the bakery, an event task on a built-in fault channel"); LN-508
 - Rules: R34; LN-501, LN-508, LN-512
 
@@ -8504,7 +8504,7 @@ priority comes from its deadline like any task's (LN-506), and
 have; (c) leaves the step's timing nowhere.
 
 #### LN-1301: What the health step is told: a `Task_Fault`
-- Status: decision needed (built, 43b2bd5)
+- Status: decision needed (built, 79cc311)
 - Source: concurrency build, 2026-11-29; proposal 4.4; LN-508, LN-1264, LN-1267
 - Rules: R80, R96; LN-1300
 
@@ -8524,7 +8524,7 @@ an `on` over the source names each; (c) the name as text. (b) reads
 best but makes the language give a type made from the bakery.
 
 #### LN-1302: On the VM, an `overrun` line stops a job at its end
-- Status: decision needed (built, 43b2bd5)
+- Status: decision needed (built, 79cc311)
 - Source: concurrency build, 2026-11-29; LN-508, LN-1266
 - Rules: R110; LN-1265
 
@@ -8540,7 +8540,7 @@ budget as logical time and stops a job a script lengthens. (a) shows
 the most a stopped job can have done.
 
 #### LN-1303: A program with tasks may have no health step, and every fault is written
-- Status: decision needed (built, 43b2bd5)
+- Status: decision needed (built, 79cc311)
 - Source: concurrency build, 2026-11-29; LN-508
 - Rules: R115; LN-1300
 
@@ -8552,7 +8552,7 @@ health step would be told to no one. Options: (a) optional, as built;
 only (R115), a warning otherwise.
 
 #### LN-1304: The fault channel's own drops are told to no one
-- Status: open (43b2bd5)
+- Status: open (79cc311)
 - Source: concurrency build, 2026-11-29; LN-504, LN-1264
 - Rules: LN-1300
 
@@ -8564,7 +8564,7 @@ its parameter). Expected: the kernel keeps the count, and the next
 fault record says how many were lost before it.
 
 #### LN-1305: The cost model counts each instruction once, and a size only where work grows
-- Status: open (03837a7)
+- Status: open (a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.2
 - Rules: LN-510
 
@@ -8580,7 +8580,7 @@ counted by the value's words, from the layout native code uses, and a
 cost table per real core from measurement or its manual.
 
 #### LN-1306: The timing model is in a `target` block
-- Status: decision needed (built, 03837a7)
+- Status: decision needed (built, a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.2 ("the target file gives each instruction's cost"); LN-510
 - Rules: R34, R96; LN-524, LN-1260
 
@@ -8598,7 +8598,7 @@ as the proposal sketched (`target "cortex_m4_168mhz.target";`), which
 a chip's vendor could ship.
 
 #### LN-1307: With no timing model, one cycle per unit of the clock
-- Status: decision needed (built, 03837a7)
+- Status: decision needed (built, a9391c1)
 - Source: concurrency build, 2026-11-29
 - Rules: LN-1306
 
@@ -8611,7 +8611,7 @@ no timing model, as proposal 4.3 says ("a target with no timing
 model").
 
 #### LN-1308: Where loop bounds come from, and a `-- decreases` measure not proved
-- Status: decision needed (built, 03837a7)
+- Status: decision needed (built, a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.1; LN-012, LN-548
 - Rules: R7, R77
 
@@ -8628,7 +8628,7 @@ counts, as a proven build requires (L0917). A loop with no bound makes
 its function's WCET unbounded, and `lane timing` names the loop.
 
 #### LN-1309: A recursive cycle costs its longest body times its calls to the depth
-- Status: open (03837a7)
+- Status: open (a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.1 ("recursion runs at most its stated depth")
 - Rules: R5; LN-065
 
@@ -8641,7 +8641,7 @@ reported unbounded. Expected: the measures (LN-773) to bound each chain
 more tightly.
 
 #### LN-1310: Timing diagnostics come from `lane timing` only, warnings until `--proven`
-- Status: decision needed (built, 03837a7)
+- Status: decision needed (built, a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.3 ("a proven build refuses a deadline not shown met")
 - Rules: R115
 
@@ -8654,7 +8654,7 @@ which needs a timing model for every check; (c) `lane build --proven`
 runs it and refuses, once the kernel exists.
 
 #### LN-1311: The coupling report is part of `lane timing`
-- Status: decision needed (built, 03837a7)
+- Status: decision needed (built, a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 5.3; LN-509
 - Rules: certification.md 2.2
 
@@ -8669,7 +8669,7 @@ JSON for review tools. Coverage of coupling by tests (Taster counting
 each connection written then read) is not built.
 
 #### LN-1312: Blocking counts one `send`, and the runtime's own time isn't counted yet
-- Status: open (03837a7)
+- Status: open (a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 3.8, 4.3
 - Rules: LN-502, LN-511
 
@@ -8683,7 +8683,7 @@ the kernel's WCET added to each budget, and each channel's copy timed
 by its item's size.
 
 #### LN-1313: WCET is of the development build's code
-- Status: open (03837a7)
+- Status: open (a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.2
 - Rules: R100, R115
 
@@ -8694,7 +8694,7 @@ proves, so its code is no slower. Expected: `lane timing --proven` to
 time the proven build's code.
 
 #### LN-1314: A function with an array parameter is timed per call
-- Status: open (03837a7)
+- Status: open (a9391c1)
 - Source: concurrency build, 2026-11-29; proposal 4.1
 - Rules: R75
 
