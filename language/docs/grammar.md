@@ -881,7 +881,9 @@ OutcomeMember = name [ "gives" Payloads ] "," .
 (* One payload, or several in parentheses. *)
 Payloads = Payload | "(" Payload { "," Payload } ")" .
 
-(* A payload: a name, its sizes, its range, and its delta. *)
+(* A payload: a name, its sizes, its range, and its delta. Checked: a
+   collection's capacity is its one size, `ranges__ip_range_set[1_000]`
+   (LN-1105); plain `text` is refused (L0829). *)
 Payload = name [ Sizes ] [ Range ] [ Delta ] .
 
 (* What a choice or a record is at one boundary (R80, R122, LN-301): the

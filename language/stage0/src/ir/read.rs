@@ -2039,7 +2039,7 @@ fn check_refs(ir: &Program, header: &Header, lines: &[usize]) -> Result<(), Fail
             }
             Op::PathTop(p) => path(*p),
             Op::Load(s) | Op::Store(s) | Op::Set(s) | Op::MapLoad(s) | Op::MapStore(s) => slot(*s),
-            Op::Declare(s, _) => slot(*s),
+            Op::Declare(s, _) | Op::DeclareView(s, _) => slot(*s),
             Op::LoadIndex(s, n) | Op::StoreIndex(s, n) | Op::LengthOf(s, n, _) => {
                 slot(*s)?;
                 indices(*n)

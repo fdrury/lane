@@ -1466,6 +1466,9 @@ impl<'p> Cg<'p> {
             }
         };
         let dims: Vec<DimV> = r.dims.iter().map(|&d| keep(self, d)).collect();
+        // Text (LN-195) keeps its capacity; its length is the first
+        // dimension.
+        let text = r.text.map(|d| keep(self, d));
         let held = match copy {
             None => {
                 let steps = r
@@ -1480,6 +1483,7 @@ impl<'p> Cg<'p> {
                     elem: r.elem,
                     dims,
                     steps,
+                    text,
                 }
             }
             Some(n) => {
@@ -1489,15 +1493,19 @@ impl<'p> Cg<'p> {
                         "a copy of this view is too large for the native back end",
                     )
                 })?;
+                // Text stored keeps its length in the 8 bytes before its
+                // characters (LN-195).
+                let before = if text.is_some() { 8 } else { 0 };
                 let was = self.f.is_init;
                 self.f.is_init = false;
-                let buffer = self.alloc(bytes.max(1), 8, span);
+                let buffer = self.alloc(bytes.max(1) + before, 8, span);
                 self.f.is_init = was;
                 let held = ArrRef {
-                    base: ABase::At(buffer?),
+                    base: ABase::At(buffer?.plus(before as i32)),
                     elem: r.elem,
                     dims,
                     steps: None,
+                    text,
                 };
                 let old = self.tag_item(Ins::Snapshot);
                 self.copy_array(&r, &held, span, StoreMode::Declare)?;

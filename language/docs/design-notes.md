@@ -140,7 +140,7 @@ a real name carries its unit (L0406).
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`; a collection with its capacity, `gives ranges__ip_range_set[1000]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
@@ -184,7 +184,7 @@ a real name carries its unit (L0406).
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice Gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice: `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
-| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
+| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 .. first + 12]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6 .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 .. first + 4, y: first + 4 .. first + 8]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6 for 7]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
@@ -2457,8 +2457,26 @@ One family, each a generalization of the last:
      (`gives (data__byte[65_536], size__count_i range 1 .. 65_536)`, as
      Rust's struct variants and Ada's variant records carry several
      components), each named like a record field, with constant array
-     sizes and a whole number's range; a payload can't be a collection or
-     plain `text`, and each payload has its own name (L0829). A member
+     sizes and a whole number's range; a payload can't be plain `text`,
+     and each payload has its own name (L0829). A payload may be a
+     collection, its capacity fixed in the declaration as a declared
+     collection's is (LN-1105), so a parsing function gives "these
+     ranges, or malformed" as one result:
+     ```
+     outcome Parsed_Ranges {
+         RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
+         MALFORMED__PARSED_RANGES,
+     }
+     ```
+     `RANGES__PARSED_RANGES(found__ip_range_set)` copies the collection
+     into the payload once, as a declaration copies one (more items
+     than the capacity stop the program there, L1018); the outcome is
+     returned with it, and `on` reads it in its member's branch like
+     any payload (`parsed__parsed_ranges.ranges__ip_range_set.size()`,
+     passed on, walked by `for`, or copied into a variable). Compared:
+     Rust's `Result<BTreeSet<Range>, ParseError>` holds a heap-allocated
+     set; Ada's variant record holds a bounded container whose capacity
+     is a discriminant fixed in the declaration, as Lane's is. A member
      with several payloads is built with all of them, in order
      (`DATA__READ_RESULT(bytes, n)`, L0830). A variable names the outcome as its unit:
      `reading__airspeed_reading`. Members are global names and names
@@ -2493,9 +2511,10 @@ One family, each a generalization of the last:
      (L0612; `null :=` doesn't apply), and a built outcome must be stored,
      returned, or passed on (L0832). Functions return outcomes, records
      and arrays hold them.
-   - Size is the tag plus the largest payload, so it is static. Stage 0
+   - Size is the tag plus the largest payload, so it is static (a
+     collection payload's is its capacity's). Stage 0
      lowers an outcome after checking to a record (the member, then every
-     payload) and a choice of its members, which every engine and the
+     payload, a collection one held whole in the record) and a choice of its members, which every engine and the
      native back end already run, so it doesn't overlap the payloads yet.
    - `parse_integer` stays nullable (10.6): "no digits here" (or digits
      past 64 bits) is absence,
@@ -3333,7 +3352,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   (all memory is static); `{}`, the listed items (not for a map), or
   another collection of the same kind (copied; the new one keeps its own
   capacity). A collection is one value: a parameter takes no brackets,
-  since the capacity travels with it. Collections can't be record fields
+  since the capacity travels with it. An outcome's payload may be a collection, with its capacity (LN-1105, 7.4); otherwise collections can't be record fields
   or array elements yet.
 - **Emptying (R121, LN-222).** `q := {};` empties a queue, set, or map,
   which keeps its capacity; it is the one way to, and the one form in

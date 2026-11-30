@@ -2612,10 +2612,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An outcome (R38) is declared in a recipe: `outcome Parsed_Line { WIRE__PARSED_LINE \
       gives instruction__instruction, MALFORMED__PARSED_LINE, }`, one member per line with a \
       trailing comma, members named like a choice's (`NAME__OUTCOME`, L0804). A member gives \
-      at most one value, named like a record field; use a record when it needs more. A \
-      payload can't be a collection or plain `text` (declare a named text type, `type \
-      wire_name is text[2];`), and each member's payload has its own name, since the payload \
-      is read by that name.",
+      no value, one named like a record field, or several in parentheses. A payload may be a \
+      collection, with its capacity in brackets as a declared collection has (LN-1105): \
+      `RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000],` gives a parsing function's \
+      result, or `MALFORMED__PARSED_RANGES`; building the member copies the collection in, \
+      and `on` reads it in its member's branch like any payload. A payload can't be plain \
+      `text` (declare a named text type, `type wire_name is text[2];`), and each member's \
+      payload has its own name, since the payload is read by that name.",
     ),
     (
         "L0830",

@@ -358,3 +358,322 @@ fn outcome_codes_are_explained() {
         assert!(crate::diag::explain(code).is_some(), "{code}");
     }
 }
+
+// ----- LN-1105: a collection as an outcome's payload ------------------------
+
+/// Outcomes whose payloads are collections, with their capacities fixed
+/// in the declaration (LN-1105): a set, a map beside a whole number, and
+/// a queue; and an outcome held in a record.
+pub(crate) const COLLECTION_PAYLOAD_TYPES: &str = r#"record Ip_Range {
+    low__count_i range 0 .. 4_294_967_295;
+    high__count_i range 0 .. 4_294_967_295;
+}
+
+outcome Parsed_Ranges {
+    RANGES__PARSED_RANGES gives ranges__ip_range_set[8],
+    MALFORMED__PARSED_RANGES,
+}
+
+outcome Pair {
+    TWO__PAIR gives pair__ip_range_set[2],
+    NO_PAIR__PAIR,
+}
+
+outcome Counted {
+    WORDS__COUNTED gives (counts__character_to_count_i_map[4] range 0 .. 100, total__count_i range 0 .. 100),
+    QUEUE__COUNTED gives todo__count_i_queue[3] range 0 .. 9,
+    NOTHING__COUNTED,
+}
+
+record Line {
+    number__count_i range 0 .. 100;
+    result__counted;
+}
+"#;
+
+pub(crate) fn collection_payload_types() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "payloads.recipe".into(),
+        source: COLLECTION_PAYLOAD_TYPES.into(),
+    }]
+}
+
+/// A parsing function gives "these ranges, or malformed": the set is
+/// copied into the payload when the member is built, returned with the
+/// outcome, read in its member's branch (its size, passed on, walked by
+/// `for`), and copied out into a variable, which keeps it after the
+/// outcome is assigned again.
+pub(crate) const SET_PAYLOAD: &str = r#"constant FIVE__COUNT_I := 5;
+constant NINE__COUNT_I := 9;
+
+function ranges_of__parsed_ranges(n__count_i range 0 .. 10) {
+    variable found__ip_range_set[4] := {};
+    start context_bad if n__count_i > NINE__COUNT_I {
+        return MALFORMED__PARSED_RANGES;
+    } end context_bad
+    start context_fill if context_fill.restarts() < n__count_i {
+        found__ip_range_set := found__ip_range_set.add(Ip_Range {
+            low__count_i := context_fill.restarts(),
+            high__count_i := context_fill.restarts() + FIVE__COUNT_I,
+        });
+        restart context_fill;
+    } end context_fill
+    return RANGES__PARSED_RANGES(found__ip_range_set);
+}
+
+function total__count_i(ranges__ip_range_set) range 0 .. 1000 {
+    variable sum__count_i range 0 .. 1000 := 0;
+    start context_each for r__ip_range in ranges__ip_range_set {
+        sum__count_i := sum__count_i + (r__ip_range.high__count_i - r__ip_range.low__count_i);
+        restart context_each;
+    } end context_each
+    return sum__count_i;
+}
+
+procedure show(parsed__parsed_ranges) {
+    start context_show on parsed__parsed_ranges {
+        RANGES__PARSED_RANGES {
+            write_output("{parsed__parsed_ranges.ranges__ip_range_set.size()} ranges, total {total__count_i(parsed__parsed_ranges.ranges__ip_range_set)}\n");
+            leave context_show;
+        }
+        MALFORMED__PARSED_RANGES {
+            write_output("malformed\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure main(void) {
+    constant THREE__COUNT_I := 3;
+    constant TEN__COUNT_I := 10;
+    variable kept__ip_range_set[8] := {};
+    variable p__parsed_ranges := ranges_of__parsed_ranges(THREE__COUNT_I);
+    show(p__parsed_ranges);
+    show(ranges_of__parsed_ranges(0));
+    show(ranges_of__parsed_ranges(TEN__COUNT_I));
+    start context_keep on p__parsed_ranges {
+        RANGES__PARSED_RANGES {
+            kept__ip_range_set := p__parsed_ranges.ranges__ip_range_set;
+            leave context_keep;
+        }
+        MALFORMED__PARSED_RANGES {
+            leave context_keep;
+        }
+    } end context_keep
+    p__parsed_ranges := MALFORMED__PARSED_RANGES;
+    show(p__parsed_ranges);
+    write_output("{kept__ip_range_set.size()} kept\n");
+    return;
+}
+"#;
+
+pub(crate) const SET_PAYLOAD_OUTPUT: &str = "3 ranges, total 15
+0 ranges, total 0
+malformed
+malformed
+3 kept
+";
+
+/// A map payload beside a number, a queue payload walked by `for`, an
+/// outcome kept in a record and an array of records; and a payload built
+/// from a set holding more items than its capacity, which stops the
+/// program where it is built (L1018).
+pub(crate) const MORE_PAYLOADS: &str = r#"constant FIVE__COUNT_I := 5;
+constant NONE__LINE := Line {
+    number__count_i := 0,
+    result__counted := NOTHING__COUNTED,
+};
+
+function counted__counted(n__count_i range 0 .. 10) {
+    variable m__character_to_count_i_map[8] range 0 .. 100 := {};
+    variable q__count_i_queue[3] range 0 .. 9 := {};
+    start context_pick if n__count_i == 0 {
+        return NOTHING__COUNTED;
+    } end context_pick
+    start context_q if n__count_i == 1 {
+        q__count_i_queue := q__count_i_queue.add(FIVE__COUNT_I);
+        q__count_i_queue := q__count_i_queue.add(1);
+        return QUEUE__COUNTED(q__count_i_queue);
+    } end context_q
+    m__character_to_count_i_map["a"] := n__count_i;
+    m__character_to_count_i_map["b"] := 1;
+    return WORDS__COUNTED(m__character_to_count_i_map, n__count_i);
+}
+
+procedure show(line__line) {
+    variable has__flag := false;
+    start context_show on line__line.result__counted {
+        WORDS__COUNTED {
+            has__flag := line__line.result__counted.counts__character_to_count_i_map.contains("a");
+            write_output("{line__line.number__count_i}: {line__line.result__counted.counts__character_to_count_i_map.size()} {line__line.result__counted.total__count_i}\n");
+            start context_has if has__flag {
+                write_output("has a");
+                leave context_has;
+            } end context_has
+            leave context_show;
+        }
+        QUEUE__COUNTED {
+            start context_each for x__count_i in line__line.result__counted.todo__count_i_queue {
+                write_output("{x__count_i} ");
+                restart context_each;
+            } end context_each
+            write_output("\n");
+            leave context_show;
+        }
+        NOTHING__COUNTED {
+            write_output("nothing\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure show_pair(p__pair) {
+    start context_s on p__pair {
+        TWO__PAIR {
+            write_output("{p__pair.pair__ip_range_set.size()}\n");
+            leave context_s;
+        }
+        NO_PAIR__PAIR {
+            leave context_s;
+        }
+    } end context_s
+    return;
+}
+
+procedure main(void) {
+    constant THREE__COUNT_I := 3;
+    variable lines__line[3] := { all := NONE__LINE };
+    variable big__ip_range_set[8] := {};
+    lines__line[first] := Line {
+        number__count_i := 1,
+        result__counted := counted__counted(THREE__COUNT_I),
+    };
+    lines__line[first + 1] := Line {
+        number__count_i := THREE__COUNT_I,
+        result__counted := counted__counted(1),
+    };
+    start context_all for l__line in lines__line {
+        show(l__line);
+        restart context_all;
+    } end context_all
+    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+        low__count_i := 1,
+        high__count_i := 1,
+    });
+    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+        low__count_i := 0,
+        high__count_i := 1,
+    });
+    show_pair(TWO__PAIR(big__ip_range_set));
+    big__ip_range_set := big__ip_range_set.add(Ip_Range {
+        low__count_i := 0,
+        high__count_i := 0,
+    });
+    show_pair(TWO__PAIR(big__ip_range_set));
+    return;
+}
+"#;
+
+pub(crate) const MORE_PAYLOADS_OUTPUT: &str = "1: 2 3
+has a5 1 
+nothing
+2
+";
+
+#[test]
+fn a_collection_payload_runs_the_same_on_both_engines() {
+    assert_eq!(
+        run_in(
+            &collection_payload_types(),
+            SET_PAYLOAD,
+            "main",
+            std::path::PathBuf::from(".")
+        ),
+        Ok(SET_PAYLOAD_OUTPUT.to_string())
+    );
+    let (out, r) = crate::tests::run_shown(
+        &collection_payload_types(),
+        MORE_PAYLOADS,
+        "main",
+        std::path::PathBuf::from("."),
+    );
+    assert_eq!(out, MORE_PAYLOADS_OUTPUT);
+    let e = r.expect_err("a payload past its capacity");
+    assert_eq!((e[0].code, e[0].span.line), ("L1018", 93));
+}
+
+/// A collection payload has exactly one capacity, a positive whole
+/// number; a nullable collection's L0409 points to such an outcome.
+#[test]
+fn a_collection_payload_has_its_capacity() {
+    let recipe = |text: &str| {
+        let r = vec![Recipe {
+            file: "bad.recipe".into(),
+            source: text.into(),
+        }];
+        crate::front_end_with(
+            "procedure main(void) {
+    return;
+}
+",
+            &r,
+        )
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        recipe(
+            "outcome Read {
+    A__READ gives x__count_i_set[8] range 0 .. 9,
+    B__READ,
+}
+"
+        ),
+        Vec::<&str>::new()
+    );
+    assert!(recipe(
+        "outcome Read {
+    A__READ gives x__count_i_set range 0 .. 9,
+}
+"
+    )
+    .contains(&"L0829"));
+    assert!(recipe(
+        "outcome Read {
+    A__READ gives x__count_i_set[8][2] range 0 .. 9,
+}
+"
+    )
+    .contains(&"L0829"));
+    assert!(recipe(
+        "outcome Read {
+    A__READ gives x__count_i_set[0] range 0 .. 9,
+}
+"
+    )
+    .contains(&"L0615"));
+    let d = crate::front_end(
+        "function ranges_of__count_i_set_n(n__count_i range 0 .. 9) {
+    return null;
+}
+",
+    )
+    .1;
+    let l = d.iter().find(|d| d.code == "L0409").expect("L0409");
+    assert!(
+        l.message.contains("never null, and its items never are"),
+        "{}",
+        l.message
+    );
+    let help = l.help.as_deref().unwrap_or("");
+    assert!(
+        help.contains("write `ranges_of__count_i_set`")
+            && help.contains("outcome")
+            && help.contains("LN-1105"),
+        "{help}"
+    );
+}

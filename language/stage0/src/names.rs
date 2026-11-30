@@ -338,7 +338,7 @@ pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Opt
     }
     if nullable && collection(unit).is_some() {
         return Some(format!(
-            "a collection is never null, and holds no nullable items, so `__{full}` takes no `_n` (`first()` and `last()` give null when it is empty)"
+            "a collection is never null, and its items never are (R82), so `__{full}` takes no `_n`; on an array, `_n` marks the elements, but a collection holds none that are null (`first()` and `last()` give null when it is empty)"
         ));
     }
     let (base, letter) = match unit.rsplit_once('_') {

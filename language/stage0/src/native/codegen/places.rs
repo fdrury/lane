@@ -18,6 +18,8 @@ pub(super) enum Reached {
     Obj(ObjRef),
     Arr(ArrRef),
     Elem(ABase, Sc),
+    /// A collection field: an outcome's payload (LN-1105).
+    Coll(CollRef),
 }
 
 /// The static type of what a path reaches, without evaluating it.
@@ -25,6 +27,8 @@ pub(super) enum Reached {
 pub(super) enum PathTy {
     One(Sc),
     Arr(Sc, Vec<Dim>),
+    /// A collection field (LN-1105).
+    Coll(CollTy),
     None,
 }
 
@@ -161,7 +165,13 @@ impl<'p> Cg<'p> {
                         .find(|f| f.norm == *norm)
                         .ok_or_else(|| unsupported(at_span, format!("no field `{norm}`")))?;
                     let at = self.offset_base(o.base, f.offset);
-                    if !f.dims.is_empty() {
+                    if let Some((ty, cap)) = f.coll {
+                        Reached::Coll(CollRef {
+                            base: at,
+                            ty,
+                            cap: Some(cap),
+                        })
+                    } else if !f.dims.is_empty() {
                         Reached::Arr(ArrRef {
                             base: at,
                             elem: f.elem,
@@ -192,6 +202,13 @@ impl<'p> Cg<'p> {
             Reached::Obj(o) => Place::Elem(o.base, o.sc),
             Reached::Elem(at, sc) => Place::Elem(at, sc),
             Reached::Arr(r) => Place::Arr(r),
+            // A payload is read-only (L0831): only read, by `coll`.
+            Reached::Coll(_) => {
+                return Err(unsupported(
+                    self.sp(x),
+                    "a collection payload is read, never a place",
+                ))
+            }
         })
     }
 
@@ -283,6 +300,10 @@ impl<'p> Cg<'p> {
                         return Ok(PathTy::None);
                     };
                     match self.fields(rec).into_iter().find(|f| f.norm == *norm) {
+                        Some(FieldInfo {
+                            coll: Some((ct, _)),
+                            ..
+                        }) => PathTy::Coll(ct),
                         Some(f) if f.dims.is_empty() => PathTy::One(f.elem),
                         Some(f) => {
                             PathTy::Arr(f.elem, f.dims.iter().map(|&d| Dim::Fixed(d)).collect())
@@ -302,6 +323,7 @@ impl<'p> Cg<'p> {
             PathTy::Arr(..) => Shape::Array,
             // Text kept as one value is read as its characters (LN-195).
             PathTy::One(sc) if matches!(self.agg_kind(sc), Some(AggKind::Text(_))) => Shape::Array,
+            PathTy::Coll(ct) => Shape::Coll(ct),
             PathTy::One(sc) if sc.is_agg() => Shape::Obj(sc),
             PathTy::One(_) | PathTy::None => Shape::Scalar,
         })

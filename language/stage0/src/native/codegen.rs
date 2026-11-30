@@ -289,6 +289,9 @@ struct FieldInfo {
     /// Text's capacity (LN-195, R95): the field's element is text kept as
     /// one value, and values are fitted to it.
     named: Option<u32>,
+    /// A collection (an outcome's payload, LN-1105), with its capacity:
+    /// its block (`coll.rs`) is the field's words, `dims`.
+    coll: Option<(CollTy, u64)>,
 }
 
 /// A type kept in memory.
@@ -1167,6 +1170,7 @@ impl<'p> Cg<'p> {
             };
             let mut text = None;
             let mut field_dims = field_dims.as_slice();
+            let mut coll = None;
             let elem = match self.implied(name, at)? {
                 Some(Implied::Sc(s)) => s,
                 // Text (LN-195): its one size is its capacity, and it is
@@ -1184,12 +1188,24 @@ impl<'p> Cg<'p> {
                     text = Some(n);
                     self.text_agg(n)
                 }
-                Some(Implied::Coll(_)) => return Err(what("collections can't be fields")),
+                // An outcome's collection payload (LN-1105): its block,
+                // held as whole words, so it is copied with the record.
+                Some(Implied::Coll(ct)) => match field_dims {
+                    [Some(cap)] if *cap > 0 => {
+                        coll = Some((ct, *cap));
+                        Sc::Int
+                    }
+                    _ => return Err(what("a collection field needs its capacity")),
+                },
                 None => return Err(what("its name doesn't say what it holds")),
+            };
+            let field_dims: Vec<Option<u64>> = match coll {
+                Some((ct, cap)) => vec![Some(coll::coll_words(&ct, cap))],
+                None => field_dims.to_vec(),
             };
             let mut dims = Vec::new();
             let mut count = 1u64;
-            for d in field_dims {
+            for d in &field_dims {
                 let n = d
                     .filter(|&n| n > 0)
                     .ok_or_else(|| what("array sizes must be positive numbers"))?;
@@ -1208,6 +1224,7 @@ impl<'p> Cg<'p> {
                 dims,
                 offset: start as u32,
                 named: text,
+                coll,
             });
             offset = end;
             align = align.max(a as u32);
@@ -2359,6 +2376,7 @@ impl<'p> Cg<'p> {
             Op::LoadPath(..) | Op::PathTop(_) => match self.path_ty(e)? {
                 PathTy::Arr(..) => Shape::Array,
                 PathTy::One(sc) => of(sc),
+                PathTy::Coll(ct) => Shape::Coll(ct),
                 PathTy::None => Shape::Scalar,
             },
             Op::MakeRecord(r, _) => {
@@ -3024,9 +3042,29 @@ impl<'p> Cg<'p> {
                 .find(|f| f.norm == *norm)
                 .cloned()
                 .ok_or_else(|| unsupported(fspan, format!("no field `{}`", info.texts[*k])))?;
+            let at = self.offset_base(dst, f.offset);
+            if let Some((ty, cap)) = f.coll {
+                // An outcome's collection payload (LN-1105): copied in,
+                // as a declaration copies one (`CopyCollection`: the
+                // capacity, then the collection).
+                let value = self.arg(fit, 1);
+                if self.shape(value)? != Shape::Coll(ty) {
+                    return Err(unsupported(
+                        fspan,
+                        "a collection payload is built from a collection of the same items",
+                    ));
+                }
+                let src = self.coll(value)?;
+                let field = CollRef {
+                    base: at,
+                    ty,
+                    cap: Some(cap),
+                };
+                self.coll_assign(&src, &field, fspan)?;
+                continue;
+            }
             let init = self.init_of(self.arg(fit, self.argv(fit).len() - 1));
             let name = self.field_name(r, *k);
-            let at = self.offset_base(dst, f.offset);
             if let Some(n) = f.named {
                 // Fitted to its capacity (LN-195, R95).
                 let dims = f.dims.clone();

@@ -42,6 +42,12 @@ pub(super) fn text_bytes(n: u64) -> u64 {
     (8 + n).div_ceil(8) * 8
 }
 
+/// The 8-byte words a collection of `cap` items takes: a collection
+/// field's size (LN-1105).
+pub(super) fn coll_words(ct: &CollTy, cap: u64) -> u64 {
+    coll_bytes(ct, cap).div_ceil(8)
+}
+
 /// The bytes a collection of `cap` items takes.
 fn coll_bytes(ct: &CollTy, cap: u64) -> u64 {
     let items = (cap * ct.item.size() as u64).div_ceil(8) * 8;
@@ -678,6 +684,11 @@ impl<'p> Cg<'p> {
                 Var::Coll(c) => Ok(c),
                 _ => Err(not()),
             },
+            // An outcome's collection payload, read in place (LN-1105).
+            Op::LoadPath(..) | Op::PathTop(_) => match self.walk(e)? {
+                places::Reached::Coll(c) => Ok(c),
+                _ => Err(not()),
+            },
             Op::Call(..) | Op::MethodAt(..) | Op::MethodTop(..) => {
                 match self.user_call(e, None)? {
                     Some(Called::Coll(c)) => Ok(c),
@@ -891,7 +902,7 @@ impl<'p> Cg<'p> {
 
     /// `dst := src;` (VM: `Collection::assign`): L1018 if the items don't
     /// fit in `dst`'s capacity, then a copy.
-    fn coll_assign(&mut self, src: &CollRef, dst: &CollRef, span: Span) -> CR<()> {
+    pub(super) fn coll_assign(&mut self, src: &CollRef, dst: &CollRef, span: Span) -> CR<()> {
         let cap = Self::fixed_cap(dst, span)?;
         let full = self.full_stub(dst.ty.kind, cap, span);
         self.addr_of(Rax, src.base);

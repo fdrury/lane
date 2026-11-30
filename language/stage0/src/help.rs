@@ -581,6 +581,15 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
               leave context_line;
           }
       } end context_line
+  A member may carry a collection, its capacity in brackets, so a
+  parsing function gives "these ranges, or malformed" (a collection is
+  never null, so `_set_n` is no name):
+      outcome Parsed_Ranges {
+          RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
+          MALFORMED__PARSED_RANGES,
+      }
+  `RANGES__PARSED_RANGES(found__ip_range_set)` copies the set in, and
+  the branch reads `parsed__parsed_ranges.ranges__ip_range_set`.
   An outcome can't be compared, written, tested with `is null`, or
   ignored: what happened is always handled.
 

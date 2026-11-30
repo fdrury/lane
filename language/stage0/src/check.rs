@@ -1275,6 +1275,22 @@ impl Checker {
         }
         let problem = names::representation_problem(&name.norm, &|u| self.is_type(u));
         if let Some(msg) = problem {
+            // A nullable collection: "a collection, or nothing" is an
+            // outcome whose member carries the collection (LN-1105).
+            let unit = names::unit(&name.norm).unwrap_or("");
+            if let Some(stripped) = unit.strip_suffix("_n") {
+                if let Some((kind, _)) = names::collection(stripped) {
+                    let (head, _) = name.text.split_once("__").unwrap_or((&name.text, ""));
+                    let shown = &name.text[name.text.len() - unit.len()..name.text.len() - 2];
+                    self.diags.push(
+                        Diagnostic::error("L0409", name.span, msg).with_help(format!(
+                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome Parsed_Ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
+                            kind.word()
+                        )),
+                    );
+                    return;
+                }
+            }
             // The old nullable spelling (`best__position_i_n`) has one fix:
             // the same name with the marker last (LN-005).
             let help = match names::old_nullable_fix(&name.text) {
@@ -2718,8 +2734,14 @@ impl Checker {
             }
         }
         let unit = names::unit(&p.norm).unwrap_or("");
-        let problem = if names::collection(unit).is_some() {
-            Some("a payload can't be a collection".to_string())
+        let collection = names::collection(unit).is_some();
+        let problem = if collection && payload.dims.len() != 1 {
+            // A collection payload's capacity is fixed where the outcome
+            // is declared, as a declaration's is (LN-1105).
+            Some(format!(
+                "a collection payload has one capacity in brackets, as a declared collection has: `{}[1_000]`",
+                p.text
+            ))
         } else if unit == "text" {
             Some(
                 "a payload text needs a length: declare a named text type in a recipe, `type Wire_Name is text[2];`"
@@ -2751,6 +2773,11 @@ impl Checker {
                 _ => 1,
             })
             .collect();
+        if collection {
+            // One value: its capacity is no dimension.
+            self.within_limits(p, &sizes);
+            sizes.clear();
+        }
         if let Some(n) = self.text_size(&p.norm) {
             sizes.push(n);
         }

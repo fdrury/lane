@@ -415,6 +415,8 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
 - `on` over a choice or an outcome names every member exactly once, with no `else`;
   members may share a branch. An outcome is built `FOUND__PARSED_LEG(d)` or
   `MALFORMED__PARSED_LEG`, and its payload is read only in its own member's branch.
+  A payload may be a collection with its capacity, `RANGES__PARSED_RANGES gives
+  ranges__ip_range_set[1000],`: building copies it in (LN-1105).
 
 ## 7. Functions and procedures
 

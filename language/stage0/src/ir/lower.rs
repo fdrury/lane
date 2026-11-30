@@ -591,6 +591,29 @@ impl Compiler<'_> {
 
 /// What a for-each walks: an array as it is, a collection's items (a map's
 /// keys) in order (R92).
+/// The elements an array of type `t` holds, counting text by its capacity
+/// (LN-195), when its sizes are known when compiling: what a copy of a
+/// view of it needs (LN-1103).
+fn capacity_of(t: &Type) -> Option<u64> {
+    match t.present() {
+        Type::Text(crate::types::Dim::Fixed(n)) => Some(*n),
+        Type::Array(e, dims) => {
+            let mut n: u64 = 1;
+            for d in dims {
+                match d {
+                    crate::types::Dim::Fixed(k) => n = n.checked_mul(*k)?,
+                    crate::types::Dim::Dynamic => return None,
+                }
+            }
+            match e.present() {
+                Type::Array(..) | Type::Text(_) => n.checked_mul(capacity_of(e)?),
+                _ => Some(n),
+            }
+        }
+        _ => None,
+    }
+}
+
 fn items_type(t: &Type) -> Type {
     match t.present() {
         Type::Collection(c) => {
@@ -1210,12 +1233,12 @@ impl Compiler<'_> {
             return None;
         }
         let viewed = match &view.kind {
-            ExprKind::View { base: v, .. } => crate::timing::elements(self.table.ty(v)),
+            ExprKind::View { base: v, .. } => capacity_of(self.table.ty(v)),
             _ => None,
         };
         Some(
             viewed
-                .or_else(|| crate::timing::elements(&sym.ty))
+                .or_else(|| capacity_of(&sym.ty))
                 .unwrap_or(u64::MAX),
         )
     }
@@ -1365,6 +1388,12 @@ impl Compiler<'_> {
     /// Push the starting value of record field `norm` (with array sizes
     /// `dims`), fitted as a declaration would be.
     fn field_value(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) {
+        // A collection, an outcome's payload (LN-1105): copied into one of
+        // the payload's own capacity, as a declaration copies one.
+        if let Some(spec) = self.spec(norm, &None) {
+            self.collection_value(spec, dims, init, span);
+            return;
+        }
         let mut info = DeclInfo {
             sizes: 0,
             as_text: false,
