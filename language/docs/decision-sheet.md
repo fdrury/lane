@@ -694,6 +694,35 @@ working now; say "keep" or name another.
   (`format step` is an error), with no keyword token.
 - LN-1271: the clock counts from 0 at start-up.
 
+**LN-1300 to LN-1311. Choices made while building the health step and
+timing.** The health step, WCET, and `lane timing` are built (LN-508,
+LN-510). Each choice works now; say "keep" or name another.
+- LN-1300: the health step is a `health monitor {` block with a task's
+  keys (`step`, `initial`, `separation__`, `deadline__`, `budget__`)
+  and `capacity` for its fault channel, but no `on`.
+- LN-1301: it is told a `Task_Fault`: what went wrong (a job stopped at
+  its budget, a channel's first drop, an interrupt raised again too
+  soon), a number for which task or channel (bakery order, as ARINC 653
+  numbers processes), and when. Other: a choice made of the bakery's
+  names.
+- LN-1302: on the VM, a script's `overrun idle_control {
+  at__milliseconds: 30, }` runs that job, then stops it before it
+  returns: old state kept, publications dropped, sends kept.
+- LN-1303: the `health` block is optional, and every fault is written
+  to the run's output. Other: required, or required in proven builds.
+- LN-1306: a core's timing is in a `target` block:
+  `cycles_per__microseconds: 100,` and `cost_div: 40,`; such a target
+  needs no `system`. Other: a target file a vendor ships.
+- LN-1307: with no speed given, the abstract core runs one cycle per
+  unit of the clock. Other: no times, cycles only.
+- LN-1308: a `-- decreases` measure not yet proved still bounds its
+  loop for timing in a development build, which checks it as it runs.
+- LN-1310: only `lane timing` reports timing problems (L0873 to L0875),
+  as warnings, and as errors with `--proven`.
+- LN-1311: the coupling report (connections, their writers and readers,
+  the steps that read the clock) is part of `lane timing`. Other: a
+  `lane coupling` command.
+
 ### Group 10. Certification process
 
 All six follow the certification notes. `CERT` approves them.
