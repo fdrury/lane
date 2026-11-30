@@ -4181,7 +4181,8 @@ impl<'a> Parser<'a> {
         for piece in pieces {
             parts.push(match piece {
                 LexPart::Text(t) => HolePart::Text(t),
-                // `{xs__count_i.length}` is a length, not a field (LN-1240).
+                // `{xs__count_i.length}` is a length, not a field (LN-1240), in the
+                // spelling before LN-006, which then says so (L0240).
                 LexPart::Hole(segments)
                     if segments
                         .iter()

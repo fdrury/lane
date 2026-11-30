@@ -104,7 +104,7 @@ pub(crate) fn number_hole_help(write: &str, e: &Expr, unit: Option<&str>) -> Str
             | ExprKind::View { .. } => true,
             ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => holds(base),
             ExprKind::MethodCall { receiver, .. } => holds(receiver),
-            // `xs__count_i.length`, `grid__count_i.x.length`, `.size()`.
+            // `xs__count_i.capacity()`, `grid__count_i.x.capacity()`, `.used()`.
             ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => holds(base),
             ExprKind::Restarts(_) => true,
             _ => false,

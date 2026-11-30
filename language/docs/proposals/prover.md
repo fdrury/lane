@@ -496,8 +496,8 @@ constant MAX_ITEM__COUNT_I := 1_000;
 
 function total__count_i(items__count_i[] range 0 .. MAX_ITEM__COUNT_I,
         used__count_i range 0 .. MAX_ITEMS__COUNT_I) range 0 .. 4_096_000
--- requires items__count_i.length <= MAX_ITEMS__COUNT_I;
--- requires used__count_i <= items__count_i.length;
+-- requires items__count_i.capacity() <= MAX_ITEMS__COUNT_I;
+-- requires used__count_i <= items__count_i.capacity();
 -- ensures total__count_i <= MAX_ITEM__COUNT_I * used__count_i;
 {
     variable sum__count_i range 0 .. 4_096_000 := 0;
@@ -510,7 +510,7 @@ function total__count_i(items__count_i[] range 0 .. MAX_ITEM__COUNT_I,
 }
 ```
 - The index is proved by a relation: `restarts() < used__count_i <=
-  items__count_i.length`. Today's intervals can't, since `used` is a
+  items__count_i.capacity()`. Today's intervals can't, since `used` is a
   variable (5.2a, limits). Option (a) does, with no annotation.
 - The store into `sum__count_i` needs the loop invariant: the sum grows
   by at most 1,000 a pass. Octagons can't hold `1000 * r`, so it is
@@ -591,7 +591,7 @@ constant MAX_NESTING__COUNT_I := 32;
 // The value of the bracketed expression that starts at at__count_i.
 function value__count_i(line__text, at__count_i range 0 .. 4_095,
         nesting__count_i range 0 .. MAX_NESTING__COUNT_I) range 0 .. 1_000_000
--- requires line__text.length <= 4_096;
+-- requires line__text.capacity() <= 4_096;
 -- recursion <= MAX_NESTING__COUNT_I;
 -- decreases MAX_NESTING__COUNT_I - nesting__count_i;
 {
@@ -772,7 +772,7 @@ returns an error the caller must handle, as the branches are here.
 quantifier. R69 forbids aggregate forms in code. In proof lines only,
 LN-551 proposes:
 ```
--- ensures for all k in 0 .. (xs__count_i.length - 2__count_i):
+-- ensures for all k in 0 .. (xs__count_i.capacity() - 2__count_i):
 --         xs__count_i[first + k] <= xs__count_i[first + k + 1__count_i];
 ```
 `for` and `all` are already reserved; here they keep the meaning "each
@@ -855,7 +855,7 @@ ir sha256:4be0c7...91c2        ; the `lane ir` text it proves
 rules 1                         ; the proof rules' version (design notes)
 
 ; s: sum__count_i, r: loop_add.restarts(), u: used__count_i,
-; n: items__count_i.length, e: the element read
+; n: items__count_i.capacity(), e: the element read
 
 ; the invariant at the head of loop_add, instruction 40, one line each
 invariant I1 at 40

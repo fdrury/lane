@@ -240,7 +240,7 @@ the procedure that owns the tables, storing each result:
 
 ```
 start context_lex {
-    -- decreases source__byte.length - state__lexer_state.cursor__cursor.at__count_i;
+    -- decreases source__byte.capacity() - state__lexer_state.cursor__cursor.at__count_i;
     constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
     state__lexer_state := SCAN__SCAN.state__lexer_state;
     ... store SCAN__SCAN.token__token in tokens__token ...

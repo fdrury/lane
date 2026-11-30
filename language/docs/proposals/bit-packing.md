@@ -305,7 +305,7 @@ constant ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I := 1;
 ```
 // The wheel speed in a frame from the chassis bus.
 function wheel_speed__wheel_speed(frame__byte[])
-requires frame__byte.length == FRAME_LENGTH__COUNT_I;
+requires frame__byte.capacity() == FRAME_LENGTH__COUNT_I;
 {
     constant DIRECTION__COUNT_I := to_count(frame__byte.bits(CHASSIS__BYTE_ORDER,
             CHASSIS__BIT_NUMBERING)[first + 1 .. first + DIRECTION_WIDTH__COUNT_I]);
@@ -578,7 +578,7 @@ one ordinary value:
 ```
 // Forwards the wheel speed from the chassis bus to the body bus.
 procedure forward_wheel_speed(message__byte[])
-requires message__byte.length == FRAME_LENGTH__COUNT_I;
+requires message__byte.capacity() == FRAME_LENGTH__COUNT_I;
 {
     constant WHEEL__WHEEL_SPEED := decoded(message__byte, chassis_can);
     constant FRAME__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);
