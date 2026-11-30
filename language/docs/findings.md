@@ -54,8 +54,8 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-994 | 96 | 15 | 78 | 169 | 7 | 1 | 1 | 367 |
-| Consistency audit, 2026-11-29 | 987-1144 | 10 | 6 | 0 | 19 | 0 | 0 | 0 | 35 |
+| Language design | 001-994 | 96 | 13 | 80 | 169 | 7 | 1 | 1 | 367 |
+| Consistency audit, 2026-11-29 | 987-1144 | 10 | 3 | 3 | 19 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-1182 | 19 | 0 | 1 | 11 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
@@ -72,10 +72,10 @@ sits in the section where it was registered, whatever its ID):
 | Bounded recursion | 770-990 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
-| Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
+| Advent of Code starter kit | 1100-1108 | 1 | 3 | 1 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1164 | 10 | 3 | 0 | 4 | 0 | 0 | 0 | 17 |
 | Concurrency build | 1260-1273 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 14 |
-| **Total** | | **256** | **38** | **100** | **285** | **8** | **1** | **1** | **689** |
+| **Total** | | **256** | **32** | **106** | **285** | **8** | **1** | **1** | **689** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -153,7 +153,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`)
+- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29)
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -4056,7 +4056,7 @@ are counts and values in the unit, not raw bits, and stay decimal. An
 decimal.
 
 #### LN-986: Whether a choice field keeps `null :=` for a code with no member
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (a) a choice field keeps `null :=`; with L0836 every raw code is a member's code or a `null` code, so decoding never meets a code with no meaning
 - Source: owner, discussing LN-647, 2026-11-28
 - Rules: R23, R82
 
@@ -4072,7 +4072,7 @@ with no member makes decoding the frame fail, as an outcome; (c) drop
 it: read such a field as a whole number and convert it by hand.
 
 #### LN-994: A reserved raw code can't be a whole number written in binary
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (a), widened: a whole-number constant or variable may take a binary or hex literal (`constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`), and the compare with a field is plain
 - Source: building LN-647, 2026-11-28
 - Rules: R61, R105; related LN-647, LN-985
 
@@ -4118,7 +4118,7 @@ decision-sheet.md:120 (`speed__metres_i_n`) and
 review-2026-11-19-learnability.md:78 (`best__count_i_n`).
 
 #### LN-1001: `.length`, `.size()` and padded text are stated as current after LN-006 and LN-230 to LN-233
-- Status: open
+- Status: open; the owner chose (2026-11-29) `::` in `use` paths too: `use local common::parsing`
 - Source: consistency audit, 2026-11-29
 - Rules: R21, R26, R43, R58, R75, R99; LN-006, LN-189, LN-195, LN-230 to LN-233
 
@@ -4373,7 +4373,7 @@ LN-248 was asked about formats, so (b) may mean only "no `as` in
 holes". The register should say which.
 
 #### LN-1012: Whether loops are named `loop_`: R39 requires `context_`, the prover proposal writes `loop_`
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (a) a context that loops is named `loop_` (`loop_find`); a context that doesn't loop keeps `context_`
 - Source: consistency audit, 2026-11-29
 - Rules: R7, R39; LN-311
 
@@ -4395,7 +4395,7 @@ Two readings:
 - decision-sheet.md:266, as `loop_find` with the old `-- variant`.
 
 #### LN-1013: An `index` unit (LN-011) against `count` as the one built-in unitless unit (LN-471)
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (b) two built-in units: `count`, a difference (how many), and `index`, an absolute position; as R101's readings and differences, index minus index gives a count, index plus or minus a count gives an index, and index plus index is an error
 - Source: consistency audit, 2026-11-29
 - Rules: R44, R96, R99; LN-011, LN-471
 
@@ -4832,7 +4832,7 @@ Stage 0 pass (9abf66c). Done: `lane explain L0321` writes the card's
 prose, and the unit spellings in the recipes.
 
 #### LN-987: A binary32 program has no dimensionless binary32 float
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (a) a recipe may give `count` alone a width, `unit count float 32;`, for every file that reads it; to be stated in the docs (design notes 4.3 and 5.1, the card)
 - Source: building LN-620, 2026-11-28
 - Rules: R59, R74, R96; related LN-620, LN-901
 
@@ -4901,7 +4901,7 @@ which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1144: Does a named literal replace only `1`, or let any number into an expression?
-- Status: decision needed
+- Status: decision needed, in part decided (owner, 2026-11-29): `0` is the only bare number, in every use; `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013). Still open: whether a named number may stand in an expression without a constant (the owner leans yes: a number with its unit is less magic), and whether a constant declaration's number carries its name too
 - Source: planning LN-317's build, 2026-11-29
 - Rules: R108; LN-317, LN-1007, LN-1131, LN-731, LN-928
 
@@ -7893,7 +7893,7 @@ Expected: the measure is read like any other, or L0955's help says which
 names a measure may read.
 
 #### LN-1103: A span can't stand for its text, so each use repeats the whole view
-- Status: decision needed
+- Status: decided (owner, 2026-11-29): (a) a constant may hold a view for the rest of its block, read in place as Ada's `renames`; it is never a copy, and (proposed, to confirm) the array it views can't be written while the constant is in scope, so no copy is ever needed
 - Source: AoC starter kit, 2026-11-29
 - Rules: R84; related LN-460
 
