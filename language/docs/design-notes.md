@@ -163,7 +163,7 @@ a real name carries its unit (L0406).
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented; `.capacity()` and `.used()` replace `.length` and `.size()`, decided, not yet built (LN-006, LN-231) |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; implemented in stage 0 on every engine and natively (5.1): binary64, and binary32 where a unit's recipe says `float 32` (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided; implemented (L0106), with an exponent whose sign is always written, `6.022e+23f` (LN-621) |
-| R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
+| R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`), never in decimal (LN-985). A whole number (`_i`) is written in decimal, or in binary or hex where it stands for a raw code, as the whole value of its constant's or variable's declaration: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994). | Decided; implemented in stage 0 (a whole number's binary or hex value beyond 2^63 - 1 is L0106; one anywhere else stays a bit pattern, L0834) |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
@@ -1776,7 +1776,17 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   flag is tested as it is, never against `true` or `false`.
 - Literals are hex or binary (R61). They take the width of where they
   are used and must fit. An encoding's raw codes are written the same
-  way (LN-985, 5.9).
+  way (LN-985, 5.9). A bit pattern is never written in decimal.
+- A whole number is written in decimal, but the whole value of a
+  whole-number constant's or variable's declaration may be binary or hex
+  when it is a raw code a sender reserves (LN-994): `constant
+  OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` is the whole
+  number 4095 in kilopascals, compared with a field as it is. Anywhere
+  else (an assignment, an operand, an array's items) a binary or hex
+  literal is a bit pattern, so storing it in a whole number is L0834,
+  and one beyond 2^63 - 1 (`0xFFFF_FFFF_FFFF_FFFF`) has no whole number
+  (L0106). So the base still says what a number is: decimal is never
+  bits, and binary or hex in a whole number is a code.
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
 - Every shift amount is defined: by the width or more gives 0, and rotations use the amount mod width. Only a negative amount is an error (L1015), since amounts are counts.
@@ -1924,18 +1934,19 @@ value. A nullable number field (`_i_n`) is L0892, whose help writes the
 pattern out for the field:
 ```
 // The record: oil__kilopascals_i range 0 .. 4095;
-constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
+constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;
 
 function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
-    return null if to_count(frame__engine_frame.oil__kilopascals_i)
-            == to_count(OIL_NOT_AVAILABLE__BITS16);
+    return null if frame__engine_frame.oil__kilopascals_i
+            == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
 }
 ```
 So `decoded` never hides a decision about what a code means, and the
 reserved code is written once, in binary, where the program reads it.
-The compare goes through `to_count` because a `0b` literal is a bit
-pattern, never a whole number (LN-994). Compared: DBC files record the
+The constant is a whole number in the field's unit, written in binary,
+as a whole-number constant's value may be (LN-994), so the compare is
+plain. Compared: DBC files record the
 reserved code only in a comment or a value table, and C code compares
 the raw value by hand, as Lane now does. Whether a choice keeps its
 `null :=` line is LN-986.

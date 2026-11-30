@@ -147,7 +147,9 @@ function parsed__parsed_leg(line__log_line);
   literal, `0.5f` a float; a float's exponent always shows its sign, `6.022e+23f`,
   `1.0e-300f` (`1.0e300f` is L0106). Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four
   or fewer never (`1000`). A byte's literal is hex, never decimal: `constant DASH__BYTE :=
-  0x2D;`, or a constant array's items.
+  0x2D;`, or a constant array's items. A bit pattern is never decimal; a whole number is,
+  except that a raw code may be binary or hex as its constant's or variable's whole value:
+  `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994).
 - A pure number is named in `count`: `constant HALF__COUNT_F := 0.5f;`. `count` scales any
   unit (`HALF__COUNT_F * width__metres_f` is metres), and a quotient of one unit is `count`
   (no `ratio`, L0710).
@@ -568,11 +570,13 @@ function reversing__flag(frame__engine_frame) {
 }
 
 // The sender's code for "not available".
-constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
+// A whole number may be written in binary or hex as its constant's
+// whole value (LN-994).
+constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;
 
 function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
-    return null if to_count(frame__engine_frame.oil__kilopascals_i)
-            == to_count(OIL_NOT_AVAILABLE__BITS16);
+    return null if frame__engine_frame.oil__kilopascals_i
+            == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
 }
 ```

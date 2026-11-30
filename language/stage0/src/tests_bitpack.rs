@@ -763,7 +763,7 @@ encoding Oil_Frame engine_can {
     assert_eq!(
         d[0].help.as_deref(),
         Some(
-            "declare `oil__kilopascals_i range 0 .. 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;` and `return null if to_count(frame__oil_frame.oil__kilopascals_i) == to_count(OIL_NOT_AVAILABLE__BITS16);`"
+            "declare `oil__kilopascals_i range 0 .. 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994) and `return null if frame__oil_frame.oil__kilopascals_i == OIL_NOT_AVAILABLE__KILOPASCALS_I;`"
         )
     );
 }

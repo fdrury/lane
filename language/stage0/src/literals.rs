@@ -29,7 +29,10 @@ use crate::diag::Diagnostic;
 /// program's own items (recipes allow numbers throughout, and imported
 /// items were checked in their modules).
 pub fn check(items: &[Item]) -> Vec<Diagnostic> {
-    let mut c = Checker { diags: Vec::new() };
+    let mut c = Checker {
+        diags: Vec::new(),
+        whole_init: false,
+    };
     for item in items {
         match item {
             Item::Decl(d) => c.decl(d),
@@ -43,13 +46,18 @@ pub fn check(items: &[Item]) -> Vec<Diagnostic> {
 /// R108 in one expression: a view's end (LN-010), which the parser reads
 /// and turns into the view's length, so the walk below never sees it.
 pub fn in_expr(e: &Expr) -> Vec<Diagnostic> {
-    let mut c = Checker { diags: Vec::new() };
+    let mut c = Checker {
+        diags: Vec::new(),
+        whole_init: false,
+    };
     c.expr(e, None);
     c.diags
 }
 
 struct Checker {
     diags: Vec<Diagnostic>,
+    /// Inside a whole-number variable's value (LN-994).
+    whole_init: bool,
 }
 
 /// The unit and representation part a suggested constant takes from the
@@ -94,7 +102,14 @@ impl Checker {
         // Sizes and ranges allow numbers; so does a constant's whole
         // initializer, which is where a number gets its name.
         if let (false, Some(init)) = (d.is_const, &d.init) {
-            self.init(init, None);
+            // A whole-number variable's binary or hex value (LN-994) is
+            // named as a whole-number constant of its unit.
+            let name = Expr::new(ExprKind::Name(d.name.clone()), d.name.span);
+            let whole =
+                crate::names::unit(&d.name.norm).and_then(crate::names::letter) == Some('i');
+            self.whole_init = whole;
+            self.init(init, whole.then_some(&name));
+            self.whole_init = false;
         }
     }
 
@@ -183,7 +198,7 @@ impl Checker {
 
     fn literal(&mut self, e: &Expr, shown: String, near: Option<&Expr>) {
         let suffix = suggested_suffix(near);
-        let suffix = if shown.starts_with("0x") && !suffix.starts_with("BITS") {
+        let suffix = if shown.starts_with("0x") && !suffix.starts_with("BITS") && !self.whole_init {
             "BITS32".to_string()
         } else {
             suffix

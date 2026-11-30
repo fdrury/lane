@@ -436,3 +436,71 @@ fn digits_are_grouped_by_threes_and_fours() {
     assert!(d[0].message.contains("`12_345 / 10_000`"), "{d:#?}");
     assert!(crate::diag::explain("L0107").is_some());
 }
+
+/// LN-994: a whole-number constant or variable may take a binary or hex
+/// literal as its whole value, a raw code, compared with a whole number
+/// as it is; anywhere else the literal is a bit pattern.
+#[test]
+fn a_whole_number_may_be_written_in_binary_or_hex_as_its_declared_value() {
+    let src = r#"constant NOT_AVAILABLE__COUNT_I := 0b1111_1111_1111;
+constant MASK__COUNT_I := 0xFF;
+procedure main(void) {
+    variable zero__count_i range 0 .. 4095 := 0x0;
+    variable code__count_i range 0 .. 4095 := NOT_AVAILABLE__COUNT_I;
+    write_output("{NOT_AVAILABLE__COUNT_I} {MASK__COUNT_I} {code__count_i} {zero__count_i}\n");
+    start context_code if code__count_i == NOT_AVAILABLE__COUNT_I {
+        write_output("not available\n");
+        leave context_code;
+    } end context_code
+    return;
+}
+"#;
+    assert_eq!(codes(src), Vec::<&str>::new(), "{:?}", diags(src));
+    assert_eq!(run(src).unwrap(), "4095 255 4095 0\nnot available\n");
+    // The largest whole number fits; one more doesn't (L0106).
+    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF;
+procedure main(void) {
+    write_output("{TOP__COUNT_I}\n");
+    return;
+}
+"#;
+    assert_eq!(run(largest).unwrap(), "9223372036854775807\n");
+    let d = diags("constant TOP__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF;\n");
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0106"]);
+    assert!(
+        d[0].message
+            .contains("`0xFFFF_FFFF_FFFF_FFFF` is beyond the largest whole number"),
+        "{}",
+        d[0].message
+    );
+    // A variable's value other than 0 or 1 is named by a constant (R108),
+    // shown as written, named in the variable's unit.
+    let d = diags(
+        "procedure main(void) {\n    variable code__count_i range ? := 0xFFF;\n    return;\n}\n",
+    );
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0851"]);
+    assert!(d[0].message.starts_with("`0xFFF`"), "{}", d[0].message);
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`constant MEANING__COUNT_I := 0xFFF;`"),
+        "{:?}",
+        d[0].help
+    );
+    // Not in an assignment: there it is a bit pattern (L0834), and the
+    // help says where a whole number may take one.
+    let d = diags(
+        "procedure main(void) {\n    variable x__count_i range ? := 0;\n    x__count_i := 0x1;\n    write_output(\"{x__count_i}\\n\");\n    return;\n}\n",
+    );
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0834"]);
+    assert!(
+        d[0].help.as_deref().unwrap_or_default().contains("LN-994"),
+        "{:?}",
+        d[0].help
+    );
+    // A bit pattern is never decimal, and a fixed-point or float value
+    // never takes binary or hex.
+    assert_eq!(codes("constant M__BITS8 := 5;\n"), vec!["L0834"]);
+    assert!(codes("constant M__COUNT_F := 0x1;\n").contains(&"L0834"));
+}

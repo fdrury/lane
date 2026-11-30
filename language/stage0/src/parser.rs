@@ -1426,6 +1426,10 @@ impl<'a> Parser<'a> {
             Some(self.init()?)
         };
         let end = self.expect(Tok::Semi, "`;`")?;
+        let mut init = init;
+        if dims.is_empty() {
+            self.whole_from_bits(is_const, &name, &mut init);
+        }
         Ok(Decl {
             is_const,
             name,
@@ -1438,6 +1442,50 @@ impl<'a> Parser<'a> {
             no_value: false,
             span: start.to(end),
         })
+    }
+
+    /// LN-994: a whole-number constant or variable (`_i`) may take a
+    /// binary or hex literal as its whole value, a raw code its sender
+    /// reserves: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I :=
+    /// 0b1111_1111_1111;`. The literal is the number its bits are, so
+    /// everything after the parser sees a whole number. Anywhere else a
+    /// binary or hex literal stays a bit pattern (R61), and a bit pattern
+    /// is never written in decimal (LN-985). One beyond 2^63 - 1 has no
+    /// whole number (L0106).
+    fn whole_from_bits(&mut self, is_const: bool, name: &Name, init: &mut Option<Init>) {
+        let Some(Init::Expr(e)) = init else {
+            return;
+        };
+        let ExprKind::Bits(v) = e.kind else {
+            return;
+        };
+        if crate::names::unit(&name.norm).and_then(crate::names::letter) != Some('i') {
+            return;
+        }
+        // A variable's value other than 0 or 1 is named by a constant
+        // (R108, L0851), which reports it as written.
+        if !is_const && v > 1 {
+            return;
+        }
+        match i64::try_from(v) {
+            Ok(n) => e.kind = ExprKind::Int(n.to_string()),
+            Err(_) => self.diags.push(
+                Diagnostic::error(
+                    "L0106",
+                    e.span,
+                    format!(
+                        "`{}` is beyond the largest whole number, so `{}` can't hold it",
+                        crate::lexer::show_hex(v)
+                            .to_uppercase()
+                            .replacen("0X", "0x", 1),
+                        name.text
+                    ),
+                )
+                .with_help(
+                    "a whole number is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`); a 64-bit raw code belongs in a bit pattern (`_bits64`) (LN-994)",
+                ),
+            ),
+        }
     }
 
     /// `order (count__count_i descending, letter__character ascending)` or

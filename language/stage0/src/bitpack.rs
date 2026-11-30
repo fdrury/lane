@@ -1583,13 +1583,10 @@ fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
         .next()
         .unwrap_or("value")
         .to_ascii_uppercase();
-    let bits = [8, 16, 32, 64]
-        .into_iter()
-        .find(|&b| b >= width)
-        .unwrap_or(64);
-    let reserved = format!("{description}_NOT_AVAILABLE__BITS{bits}");
+    let unit = plain.split_once("__").map_or("count_i", |(_, u)| u);
+    let reserved = format!("{description}_NOT_AVAILABLE__{}", unit.to_ascii_uppercase());
     format!(
-        "declare `{plain} range 0 .. {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` and `return null if to_count(frame__{record}.{plain}) == to_count({reserved});`",
+        "declare `{plain} range 0 .. {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` (LN-994) and `return null if frame__{record}.{plain} == {reserved};`",
         literal(pow2(width) - 1)
     )
 }

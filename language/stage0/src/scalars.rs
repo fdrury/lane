@@ -416,7 +416,15 @@ impl Pass<'_> {
             _ => types::store(w, v),
         };
         if let Err(f) = r {
-            if matches!(f.code, "L1010" | "L1017") {
+            if literal && want == T::Number {
+                // LN-994: a raw code is written in binary or hex only as
+                // a whole-number constant's or variable's whole value.
+                self.diags.push(
+                    Diagnostic::error("L0834", e.span, f.message).with_help(
+                        "a binary or hex literal is a bit pattern (R61); a whole number takes one only as the whole value of its constant's or variable's declaration (`constant NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`, LN-994), so name the code as a constant there, or write it in decimal",
+                    ),
+                );
+            } else if matches!(f.code, "L1010" | "L1017") {
                 self.err(e.span, f.message);
             }
         }

@@ -235,7 +235,10 @@ fraction = short_digits
 
 (* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
    64 bits (L0106). More than four digits are grouped by fours from the
-   right (R105, L0107): `0xFFFF_FFFF`. *)
+   right (R105, L0107): `0xFFFF_FFFF`. As the whole value of a
+   whole-number (`_i`) constant's or variable's declaration it is that
+   whole number, a raw code, at most 2^63 - 1 (LN-994, L0106):
+   `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`. *)
 bit_pattern = "0x" hex_digits | "0b" binary_digits .
 
 (* Hex digits, grouped by fours. *)

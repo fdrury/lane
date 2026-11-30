@@ -306,7 +306,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       is this error). C, Rust and Fortran write `6.022e23` with the sign optional; Ada \
       writes `6.022E+23` and allows `E23` too. A named literal, `1__count_i` (LN-317), \
       is decided but not built (LN-1144), so it is this error too: write `1` alone \
-      where `0` or `1` may stand, and name any other number with a constant (R108).",
+      where `0` or `1` may stand, and name any other number with a constant (R108). A \
+      whole number written in binary or hex, as the whole value of its constant or \
+      variable (LN-994), is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`): \
+      `constant ALL_ONES__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF;` is this error, and a 64-bit \
+      raw code belongs in a bit pattern (`ALL_ONES__BITS64`).",
     ),
     (
         "L0107",
@@ -2233,9 +2237,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       range is all its bits hold, and the program compares it with the code where the frame \
       is read and gives its own nullable its value. A nullable number field (`_i_n`) is \
       refused, and the help writes the pattern out for it:\n\n\
-      constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;\n\
-      return null if to_count(frame__engine_frame.oil__kilopascals_i) == \
-      to_count(OIL_NOT_AVAILABLE__BITS16);\n\n\
+      constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;\n\
+      return null if frame__engine_frame.oil__kilopascals_i == \
+      OIL_NOT_AVAILABLE__KILOPASCALS_I;\n\n\
+      The constant is a whole number written in binary, as a whole-number constant's value \
+      may be (LN-994), so the compare is plain.\n\n\
       Fixed-point and other numbers, readings, records, text, arrays, and `bits64` can't be \
       placed yet. Ada and SVD check that a field fits its bits; DBC and C don't check that \
       every raw value means something.",
@@ -2523,7 +2529,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
       (`if 5`), `+` on bit patterns (they use `+%`), a built-in given an argument of a type \
       it never takes (`to_count(c__character)`, or a flag to `write_output`), a bit-pattern literal too wide for \
-      its name, or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
+      its name, a binary or hex literal stored in a whole number anywhere but as the whole \
+      value of its constant's or variable's declaration (`x__count_i := 0xFF;`; `constant \
+      MASK__COUNT_I := 0xFF;` is a whole number, LN-994), or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
       range ? := ZERO__COUNT_I;`: write `{ all := ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \
       when checking (R100: no code that can never run). The types come from the names' units \

@@ -382,7 +382,10 @@ RANGES OF WHOLE NUMBERS
   Long numbers group their digits with `_`, by threes (or by fours in
   hex and binary), so a missing digit shows: 4_294_967_295, 0xFFFF_FFFF.
   Five digits or more must be grouped this way, four or fewer never are
-  (L0107). Division says how it rounds unless it is exact (L0717):
+  (L0107). Hex and binary are bit patterns; a whole number is decimal,
+  except that a raw code may be binary or hex as the whole value of its
+  constant or variable (LN-994):
+      constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111; Division says how it rounds unless it is exact (L0717):
       variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
 
   A float (`_f`) is an IEEE 754 binary64 number (binary32 where its
