@@ -1185,7 +1185,14 @@ fn command() -> ExitCode {
                 // R45: the main procedure is the bakery's for this program,
                 // unless `--main` names another.
                 let start = entry.clone().or(loaded.main.clone());
-                if proven && start.is_none() {
+                // LN-1310: a program with tasks has no main; its steps'
+                // WCET bounds need no timing model, so `lane check` reports
+                // a step with none (L0875), an error in a proven build.
+                if loaded.system.is_some() && entry.is_none() {
+                    let found = timing::report::unbounded_steps(&loaded, proven);
+                    loaded.diags.extend(found);
+                }
+                if proven && start.is_none() && !loaded.has_tasks {
                     eprintln!(
                         "{}: a proven build compiles what the program's main procedure reaches",
                         no_main("lane check --proven")

@@ -965,7 +965,12 @@ utilization 0.19; one stack, 1184 bytes
   editor could show each function's WCET beside it).
 - **A proven build** (R115) refuses a deadline not shown met, a step
   whose WCET exceeds its budget, and a target with no timing model. A
-  development build warns, and the runtime still enforces budgets.
+  development build warns, and the runtime still enforces budgets. As
+  built (LN-1310): `lane timing` gives the full report, L0873 to L0875
+  as warnings or, with `--proven`, errors; `lane check` reports a step
+  with no WCET bound (L0875), which needs no timing model; and `lane
+  build --proven` refuses all three. Programs with tasks can't be built
+  natively yet (L0701), so today it reports them before that refusal.
 
 Budgets are written only in the bakery, per task (option (a) of
 LN-510). A function's WCET is reported, but there is no way to write a

@@ -286,6 +286,45 @@ pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Dia
     (out, diags)
 }
 
+/// L0875: the WCET of the step `shown` of the task `task` has no bound,
+/// `why` (an error; a caller may make it a warning).
+fn no_bound(why: &super::Why, shown: &str, kind: &str, task: &str) -> Diagnostic {
+    Diagnostic::error(
+        "L0875",
+        why.span,
+        format!("the WCET of the step `{shown}` has no bound: {}", why.message),
+    )
+    .with_help(format!("every loop a step runs needs a bound from the source: a for-each, `.restarts() < N`, a counter, or a `-- decreases` line (section 4.1 of the concurrency proposal); {kind} `{task}` names the step"))
+}
+
+/// The steps of a program with tasks whose WCET has no bound (L0875):
+/// what `lane check` reports, since it needs no timing model, only the
+/// loops' bounds (LN-1310). Warnings, or errors in a proven build (R115);
+/// `lane timing` reports this and the rest.
+pub fn unbounded_steps(loaded: &Loaded, proven: bool) -> Vec<Diagnostic> {
+    let (Some(s), Some((b, _))) = (loaded.system.as_ref(), loaded.bakery.as_ref()) else {
+        return Vec::new();
+    };
+    let ir = crate::ir::lower(&loaded.program);
+    let costs = Costs::defaults();
+    let mut w = Wcet::new(&ir, &costs, &loaded.program.ranges);
+    let mut diags = Vec::new();
+    for t in &s.tasks {
+        let Some(&f) = ir.func_index.get(&t.step) else {
+            continue;
+        };
+        if let Err(why) = w.of(f) {
+            let shown = t.step.rsplit(':').next().unwrap_or(&t.step);
+            let mut d = no_bound(&why, shown, b.tasks[t.block].kind(), &t.name);
+            if !proven {
+                d.severity = Severity::Warning;
+            }
+            diags.push(d);
+        }
+    }
+    diags
+}
+
 /// The tasks' tables: steps against budgets, response times against
 /// deadlines, and the connections between them.
 #[allow(clippy::too_many_arguments)]
@@ -398,12 +437,9 @@ fn tasks(
                 (c.to_string(), tk.to_string(), "OVER BUDGET".to_string())
             }
             Err(why) => {
-                diags.push(diag(
-                    "L0875",
-                    why.span,
-                    format!("the WCET of the step `{shown}` has no bound: {}", why.message),
-                    format!("every loop a step runs needs a bound from the source: a for-each, `.restarts() < N`, a counter, or a `-- decreases` line (section 4.1 of the concurrency proposal); {} `{}` names the step", block.kind(), t.name),
-                ));
+                let mut d = no_bound(why, &shown, block.kind(), &t.name);
+                d.severity = diag("L0875", why.span, String::new(), String::new()).severity;
+                diags.push(d);
                 ("-".into(), "-".into(), "UNBOUNDED".to_string())
             }
         };

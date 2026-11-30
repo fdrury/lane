@@ -2983,7 +2983,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       priority job holds a lock the task needs (one `send` on a channel with several \
       senders), and T_j a higher task's period or separation. Priorities come from \
       deadlines, every interrupt first (LN-506). This task's response time may be longer \
-      than its deadline. It is a warning, and an error with `lane timing --proven` (R115).\n\
+      than its deadline (R115). Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
+      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
+      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      that.\n\
       Fix: give the task a longer deadline (at most its period), or the tasks above it \
       smaller budgets or longer periods or separations.",
     ),
@@ -2996,7 +3001,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       bound, each call at the callee's WCET, then the cycles in the clock's unit, rounded up \
       (`cycles_per__microseconds: 100,` in a `target` block). The kernel stops a job that \
       runs past its budget (LN-508), so a step whose WCET is longer may be stopped on its \
-      longest path. A warning, and an error with `--proven`.\n\
+      longest path. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
+      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
+      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      that.\n\
       Fix: give the task a larger budget in the bakery, or make the step do less on its \
       longest path (`lane timing` lists its loops and their bounds).",
     ),
@@ -3010,7 +3020,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       array's length, and an array parameter's length comes from each call. Recursion runs \
       at most its stated depth (R5). A loop with none of these, an array whose size isn't \
       known when compiling, or a jump the analysis can't follow leaves the step's WCET with \
-      no bound, and the message names it. A warning, and an error with `--proven`.\n\
+      no bound, and the message names it. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
+      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
+      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      that.\n\
       Fix: write the loop's measure first in its block, `-- decreases ...;`, or bound it \
       with `.restarts() < N`, or give the array a fixed size.",
     ),

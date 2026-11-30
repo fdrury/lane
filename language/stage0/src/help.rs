@@ -86,7 +86,9 @@ COMMANDS
       writes and reads each), and the steps that read the clock. A step
       with no bound (L0875), a WCET over its budget (L0874), or a
       deadline not shown met (L0873) is a warning, and an error with
-      --proven.
+      --proven. `lane check` reports a step with no bound too, which
+      needs no timing model, and `lane build --proven` refuses all
+      three (LN-1310).
       --target <name>  the bakery `target` block whose core it is:
                        `cycles_per__microseconds: 100,` (its speed, in a
                        unit of time the recipes declare) and `cost_div:

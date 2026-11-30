@@ -692,6 +692,14 @@ procedure spin__count_i(old__count_i range 0 .. 1000) range 0 .. 1000 {
     // A proven build refuses each (R115).
     let (_, diags) = timing(&l, true);
     assert!(diags.iter().all(|d| d.severity == Severity::Error));
+    // `lane check` reports a step with no bound, which needs no timing
+    // model (LN-1310): a warning, and an error in a proven build.
+    let found = crate::timing::report::unbounded_steps(&l, false);
+    let codes: Vec<&str> = found.iter().map(|d| d.code).collect();
+    assert_eq!(codes, vec!["L0875"], "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    let found = crate::timing::report::unbounded_steps(&l, true);
+    assert_eq!(found[0].severity, Severity::Error);
 }
 
 #[test]

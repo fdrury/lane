@@ -306,7 +306,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // and so into one executable, for the target `--target` names (a
     // bakery `target` block, or a system, LN-524).
     let options = crate::project::Options {
-        target: target_name,
+        target: target_name.clone(),
         proven,
     };
     let loaded = match crate::project::load_with(std::path::Path::new(file), &source, &options) {
@@ -317,9 +317,21 @@ pub fn build_command(args: &[String]) -> ExitCode {
         }
     };
     let target = loaded.target.system;
-    // LN-511: there is no kernel to run tasks on yet.
+    // LN-511: there is no kernel to run tasks on yet. A proven build
+    // refuses a deadline not shown met, a step over its budget, and a step
+    // with no WCET bound (L0873 to L0875, LN-1310), so those come first.
     if loaded.has_tasks && entry.is_none() {
         report(&loaded.sources, &loaded.diags, json);
+        if let (true, Some(_)) = (proven, loaded.system.as_ref()) {
+            let bakery = loaded.bakery.as_ref().map(|(b, _)| &**b);
+            match crate::timing::report::model(bakery, target_name.as_deref()) {
+                Ok(model) => {
+                    let (_, diags) = crate::timing::report::analyse(&loaded, &model, true);
+                    report(&loaded.sources, &diags, json);
+                }
+                Err(e) => eprintln!("lane build: {e}"),
+            }
+        }
         eprintln!("error[L0701]: `lane build` doesn't build a program with tasks yet: Lane's own kernel, which runs them on a target, isn't built (LN-511)
   = help: run it on the VM in logical time: `lane run {file} --script <file.script>`");
         return ExitCode::from(crate::diag::exit::COMPILE);

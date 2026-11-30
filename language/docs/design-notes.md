@@ -3892,8 +3892,14 @@ function on the shared IR (13.11), for one simple core:
   each task's worst-case response time is computed by fixed-priority
   analysis from the budgets, with interrupts first and the blocking of a
   channel with several senders (one `send`, LN-1312), and checked against
-  its deadline (L0873). A step with no WCET bound is L0875. Each is a
-  warning, and an error with `--proven` (LN-1310).
+  its deadline (L0873). A step with no WCET bound is L0875. Where each
+  is reported (LN-1310): `lane timing` gives the full report, each a
+  warning, and an error with `--proven`; `lane check` reports L0875
+  alone, since a missing loop bound needs no timing model (a warning,
+  and an error with `lane check --proven`); and a proven build refuses
+  all three. `lane build` refuses every program with tasks until the
+  kernel exists (L0701), so today `lane build --proven` reports L0873 to
+  L0875 first, with the target's model, then that.
 
 ```
 $ lane timing idle_speed.lane
