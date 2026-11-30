@@ -414,7 +414,12 @@ pub fn builtin_range(name: &str) -> Option<BuiltinRange> {
         | "write_file"
         | "current_folder"
         | "publish"
-        | "send" => NotWhole,
+        | "send"
+        // A test program's scenario (LN-1265): procedures giving nothing.
+        | "run_until"
+        | "raise"
+        | "overrun"
+        | "watch" => NotWhole,
         n if n == TO_FLOAT32 || n == FIXED_TO_FLOAT || n == FIXED_TO_FLOAT32 => NotWhole,
         _ => return None,
     })
