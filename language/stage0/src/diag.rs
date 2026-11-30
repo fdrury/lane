@@ -558,6 +558,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `ordered`, or compare the fields one at a time.",
     ),
     (
+        "L0260",
+        "A renamed import",
+        "An imported function, procedure, or constant may take a new name in the importing \
+      file with `as` on its `use` line (R119, LN-668): `use local common.parsing { \
+      line_length__count_i as width__count_i };`. The new name is its only name in the file, \
+      so the old one may name something else there. A new name renames only the part \
+      before `__`: the unit after it is the item's, so `width__metres_i` for a `count_i` item \
+      is this error, since a reader must see each value's unit (R3). It keeps the kind of \
+      name too, a constant's capitals and a routine's lower case, and it renames something \
+      (`x as x` is this error). A type is not renamed: its name is part of every value's \
+      name (`span__text_span`), every routine that gives one, and every member of a choice, \
+      so a new name would rename all of those (LN-1340); import it by its own name. Rust \
+      (`use a::b as c;`) and Python (`from a import b as c`) rename any item; Ada renames \
+      with a declaration (`function C renames A.B;`).",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
@@ -2588,7 +2604,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       one a recipe the file reads declares: a type's name is part of every value of it \
       (`leg__nautical_miles_q`), so it can't be told apart by module as Ada's \
       `Geodesy.Distance` is. If the two mean the same, remove the recipe's declaration and \
-      use the imported one; if they differ, rename one.",
+      use the imported one; if they differ, rename one. An item renamed with `as` (R119, \
+      LN-668) is checked by its new name, its only name in the file, so `use local a { \
+      LIMIT__COUNT_I as MAX__COUNT_I };` beside the file's own `LIMIT__COUNT_I` is no clash.",
     ),
     (
         "L0847",

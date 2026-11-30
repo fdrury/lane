@@ -1405,6 +1405,9 @@ pub struct Use {
     /// `common/parsing.lane` and `common/parsing.liner`.
     pub path: Vec<Name>,
     pub items: Vec<Name>,
+    /// Each item's new name in this file, `{ text_width__count_i as
+    /// width__count_i }` (R119, LN-668), or `None`: one per item.
+    pub aliases: Vec<Option<Name>>,
     pub span: Span,
 }
 

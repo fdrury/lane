@@ -159,7 +159,7 @@ name = word - keyword .
 keyword = source_keyword | proof_keyword | declarations_keyword .
 
 (* The keywords of source text, reserved everywhere. *)
-source_keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
+source_keyword = "all" | "and" | "as" | "ascending" | "choice" | "compare" | "constant"
         | "delta" | "descending" | "else" | "encoding"
         | "end" | "equals" | "false" | "first" | "for"
         | "function" | "gives" | "if" | "in"
@@ -381,7 +381,15 @@ Program = { UseLine } { Item } .
    file's recipes declare too (L0843, L0845, L0846); every type or unit
    an imported item names is listed or read from a recipe (L0849); no
    cycles (L0844). *)
-UseLine = "use" ( "local" | "lib" ) ModulePath "{" name { "," name } "}" ";" .
+UseLine = "use" ( "local" | "lib" ) ModulePath "{" UseItem { "," UseItem } "}" ";" .
+
+(* An imported item, and its new name in this file after `as` (R119,
+   LN-668): `use local common.parsing { line_length__count_i as
+   width__count_i };`. The new name is the item's only name in the file.
+   It renames only the part before `__`, so the unit stays the item's,
+   and keeps a constant's capitals and a routine's lower case; a type is
+   not renamed (L0260). *)
+UseItem = name [ "as" name ] .
 
 (* A package's path from the project root, `common.parsing` for
    `common/parsing.lane` (R26). *)

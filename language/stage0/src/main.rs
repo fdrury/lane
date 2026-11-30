@@ -451,6 +451,26 @@ pub fn check_parsed_in(
         .map(|d| d.span)
         .collect();
     diags.retain(|d| d.code != "L0851" || !named.contains(&d.span));
+    // LN-668: an item renamed on its `use` line has its new name alone in
+    // this file, so its old name is not declared here; say what to write.
+    for u in &program.uses {
+        for (item, alias) in u.items.iter().zip(&u.aliases) {
+            let Some(alias) = alias else { continue };
+            let unknown = format!("`{}` is not declared", item.text);
+            for d in diags.iter_mut().filter(|d| {
+                d.code == "L0605" && d.message.to_ascii_lowercase() == unknown.to_ascii_lowercase()
+            }) {
+                d.message = format!(
+                    "`{}` is imported as `{}`, its only name in this file",
+                    item.text, alias.text
+                );
+                d.help = Some(format!(
+                    "write `{}`, or import it by its own name (R119, LN-668)",
+                    alias.text
+                ));
+            }
+        }
+    }
     // LN-292: a number written without a hole (L0250) whose expression
     // has an error of its own is reported by that error alone: its fix
     // comes first.

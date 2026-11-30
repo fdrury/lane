@@ -232,14 +232,105 @@ pub fn no_root(span: Span) -> Diagnostic {
     ))
 }
 
+/// L0260: a type renamed on a `use` line (LN-668). A type's name is in
+/// the name of every value of it, every routine that gives one, and every
+/// member of a choice, so renaming it would rename all of those too; it
+/// is not built (LN-1340).
+fn renamed_type(original: &Name, alias: &Name, module: &str) -> Diagnostic {
+    Diagnostic::error(
+        "L0260",
+        alias.span,
+        format!(
+            "`{}` is a type from `{module}`, and a type can't be renamed with `as`",
+            original.text
+        ),
+    )
+    .with_help(format!(
+        "import it as `{}`: a type's name is part of every value's name (`x__{}`), so `as` renames functions, procedures and constants only (LN-668, LN-1340)",
+        original.text, original.norm
+    ))
+}
+
+/// L0260: what a new name may be (R119, LN-668). `as` renames only the
+/// part of a name before its unit, so a reader still sees each value's
+/// unit, and keeps the item's kind of name: a constant's in capitals, a
+/// routine's in lower case. `None` if `alias` is a good new name.
+fn bad_alias(found: &Item, original: &Name, alias: &Name) -> Option<Diagnostic> {
+    let unit = |n: &str| names::unit(n).map(str::to_string);
+    let constant = matches!(found, Item::Decl(_));
+    let problem = if alias.norm == original.norm {
+        Some((
+            format!("`{} as {}` renames nothing", original.text, alias.text),
+            format!("write `{}` alone", original.text),
+        ))
+    } else if unit(&alias.norm) != unit(&original.norm) {
+        let wanted = match unit(&original.text) {
+            Some(u) => format!(
+                "a new name that ends in `__{u}`, as `{}` does",
+                original.text
+            ),
+            None => "a new name with no unit, as the procedure has none".to_string(),
+        };
+        Some((
+            format!(
+                "`{}` and `{}` name different units: `as` renames only the part before `__`",
+                original.text, alias.text
+            ),
+            format!("write {wanted}; the unit is the item's, and a reader must see it (R3)"),
+        ))
+    } else if constant && alias.text != alias.text.to_ascii_uppercase() {
+        Some((
+            format!(
+                "`{}` is a constant, so its new name is in capitals",
+                original.text
+            ),
+            format!("write `{}`", alias.text.to_ascii_uppercase()),
+        ))
+    } else if !constant && alias.text != alias.text.to_ascii_lowercase() {
+        Some((
+            format!(
+                "`{}` is a function or procedure, so its new name is in lower case",
+                original.text
+            ),
+            format!("write `{}`", alias.text.to_ascii_lowercase()),
+        ))
+    } else {
+        None
+    };
+    problem.map(|(msg, help)| {
+        Diagnostic::error("L0260", alias.span, msg).with_help(format!("{help} (LN-668)"))
+    })
+}
+
+/// An imported routine or constant as the importer sees it, under its new
+/// name (R119, LN-668): the importer knows it by that name alone.
+fn rename_item(item: &mut Item, alias: &Name) {
+    let named = |name: &mut Name| {
+        name.text.clone_from(&alias.text);
+        name.norm.clone_from(&alias.norm);
+    };
+    match item {
+        Item::Function(f) => {
+            named(&mut f.name);
+            // A result is named as its function (R66).
+            if let Some(r) = &mut f.result {
+                named(r);
+            }
+        }
+        Item::Decl(d) => named(&mut d.name),
+        _ => {}
+    }
+}
+
 /// A module after it was checked.
 struct Module {
     /// Its checked and lowered items, as the module names them.
     program: Program,
     /// Its public items (the spec's functions, procedures, and constants).
     public: Vec<Item>,
-    /// The items it imports: (module, lowercased name).
-    imports: Vec<(String, String)>,
+    /// The items it imports: (module, lowercased name in that module,
+    /// lowercased name here, which differs when renamed with `as`).
+    imports: Vec<(String, String, String)>,
     /// What its recipes and `.liner` declare, and the types it imports
     /// (types and units, lowercased), and in which file.
     declared: HashMap<String, String>,
@@ -358,9 +449,16 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     parsed.program.clock = ld.clock();
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
-    let root_imports: HashSet<(String, String)> = resolved
+    // Each item the program imports, by its module and its name there,
+    // with the name the program knows it by (R119, LN-668).
+    let root_imports: HashMap<(String, String), String> = resolved
         .iter()
-        .map(|r| (r.module.clone(), r.name.norm.clone()))
+        .map(|r| {
+            (
+                (r.module.clone(), r.original.norm.clone()),
+                r.name.text.clone(),
+            )
+        })
         .collect();
     let program = ld.merge(program, &root_imports);
     // LN-500 to LN-512: the bakery's tasks against the program's code,
@@ -475,7 +573,11 @@ fn shown_parent(shown: &Path) -> PathBuf {
 /// An item the importer named in a `use` line, found in its module.
 struct Resolved {
     module: String,
+    /// The item's name in the importer: its new name if the `use` line
+    /// renames it (R119, LN-668), else its own.
     name: Name,
+    /// The item's name in its module.
+    original: Name,
     /// A type or unit from the module's `.liner` (LN-664).
     is_type: bool,
 }
@@ -1008,15 +1110,24 @@ impl Loader {
             let Some(m) = self.module(pkg.as_deref(), &path, &module, u.span)? else {
                 continue;
             };
-            for item in &u.items {
-                if resolved.iter().any(|r| r.name.norm == item.norm) {
+            for (k, original) in u.items.iter().enumerate() {
+                let alias = u.aliases.get(k).cloned().flatten();
+                // The name the importer knows the item by (LN-668).
+                let item = alias.as_ref().unwrap_or(original);
+                if resolved.iter().any(|r| {
+                    r.name.norm == item.norm
+                        || (r.original.norm == original.norm && r.module == module)
+                }) {
                     let from = &resolved
                         .iter()
-                        .find(|r| r.name.norm == item.norm)
+                        .find(|r| {
+                            r.name.norm == item.norm
+                                || (r.original.norm == original.norm && r.module == module)
+                        })
                         .expect("found")
                         .module;
                     let (code, msg) = if *from == module {
-                        ("L0843", format!("`{}` is imported twice", item.text))
+                        ("L0843", format!("`{}` is imported twice", original.text))
                     } else {
                         (
                             "L0846",
@@ -1035,11 +1146,16 @@ impl Loader {
                 if let Some(t) = m
                     .types
                     .iter()
-                    .find(|t| declaration_of(t).is_some_and(|(n, _)| n.norm == item.norm))
+                    .find(|t| declaration_of(t).is_some_and(|(n, _)| n.norm == original.norm))
                 {
+                    if let Some(a) = &alias {
+                        self.diags.push(renamed_type(original, a, &module));
+                    }
+                    let item = original;
                     resolved.push(Resolved {
                         module: module.clone(),
                         name: item.clone(),
+                        original: original.clone(),
                         is_type: true,
                     });
                     if let Some(file) = own.get(&item.norm) {
@@ -1062,7 +1178,12 @@ impl Loader {
                     types.push(t.clone());
                     continue;
                 }
-                let Some(found) = m.public.iter().find(|p| item_norm(p) == Some(&item.norm)) else {
+                let Some(found) = m
+                    .public
+                    .iter()
+                    .find(|p| item_norm(p) == Some(&original.norm))
+                else {
+                    let item = original;
                     let private = m
                         .program
                         .items
@@ -1093,14 +1214,23 @@ impl Loader {
                         .push(Diagnostic::error("L0843", item.span, msg).with_help(help));
                     continue;
                 };
-                crossing.push((m.clone(), found.clone(), item.clone(), module.clone()));
+                crossing.push((m.clone(), found.clone(), original.clone(), module.clone()));
+                let mut seen = found.clone();
+                if let Some(a) = &alias {
+                    if let Some(d) = bad_alias(found, original, a) {
+                        self.diags.push(d);
+                        continue;
+                    }
+                    rename_item(&mut seen, a);
+                }
                 imported.push(Imported {
                     module: module.clone(),
-                    item: found.clone(),
+                    item: seen,
                 });
                 resolved.push(Resolved {
                     module: module.clone(),
                     name: item.clone(),
+                    original: original.clone(),
                     is_type: false,
                 });
             }
@@ -1349,7 +1479,13 @@ impl Loader {
             imports: resolved
                 .iter()
                 .filter(|r| !r.is_type)
-                .map(|r| (r.module.clone(), r.name.norm.clone()))
+                .map(|r| {
+                    (
+                        r.module.clone(),
+                        r.original.norm.clone(),
+                        r.name.norm.clone(),
+                    )
+                })
                 .collect(),
             declared,
             types: liner_types,
@@ -1538,7 +1674,11 @@ impl Loader {
 
     /// One program: every module's items (renamed where the program
     /// doesn't import them), then the program's own.
-    fn merge(&mut self, mut program: Program, root_imports: &HashSet<(String, String)>) -> Program {
+    fn merge(
+        &mut self,
+        mut program: Program,
+        root_imports: &HashMap<(String, String), String>,
+    ) -> Program {
         if self.order.is_empty() {
             return program;
         }
@@ -1554,11 +1694,12 @@ impl Loader {
             })
             .collect();
         // The final name of each module item.
+        // An item the program imports is named as the program names it,
+        // its new name if its `use` line renames it (LN-668).
         let final_name = |module: &str, norm: &str, text: &str| -> String {
-            if root_imports.contains(&(module.to_string(), norm.to_string())) {
-                text.to_string()
-            } else {
-                format!("{module}:{text}")
+            match root_imports.get(&(module.to_string(), norm.to_string())) {
+                Some(local) => local.clone(),
+                None => format!("{module}:{text}"),
             }
         };
         let mut texts: HashMap<(String, String), String> = HashMap::new();
@@ -1593,9 +1734,9 @@ impl Loader {
                     renames.insert(norm.clone(), texts[&(name.clone(), norm)].clone());
                 }
             }
-            for (from, norm) in &m.imports {
+            for (from, norm, local) in &m.imports {
                 if let Some(t) = texts.get(&(from.clone(), norm.clone())) {
-                    renames.insert(norm.clone(), t.clone());
+                    renames.insert(local.clone(), t.clone());
                 }
             }
             for item in &m.program.items {

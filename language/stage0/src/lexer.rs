@@ -54,10 +54,11 @@ pub enum Kw {
     Queue,
     Set,
     Map,
-    // Imports (R26).
+    // Imports (R26), and an imported item's new name (R119, LN-668).
     Use,
     Local,
     Lib,
+    As,
     // Outcomes (R38).
     Outcome,
     Gives,
@@ -331,6 +332,10 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("use", KeywordKind::Declaration, Kw::Use),
     current("local", KeywordKind::Declaration, Kw::Local),
     current("lib", KeywordKind::Declaration, Kw::Lib),
+    // An imported item renamed on its `use` line (R119, LN-668): `use
+    // local common.parsing { line_length__count_i as width__count_i };`.
+    // Reserved everywhere in source, as every source word is (K11).
+    current("as", KeywordKind::Declaration, Kw::As),
     // Outcomes (R38), declared in recipes: `outcome Parsed_Line {
     // WIRE__PARSED_LINE gives instruction__instruction, ... }`.
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
@@ -1534,7 +1539,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 62] = [
+    const ALL_KW: [Kw; 63] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1597,6 +1602,7 @@ mod tests {
         Kw::Narrow,
         Kw::Delta,
         Kw::Ordered,
+        Kw::As,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1663,6 +1669,7 @@ mod tests {
             Kw::Narrow => 59,
             Kw::Delta => 60,
             Kw::Ordered => 61,
+            Kw::As => 62,
         }
     }
 

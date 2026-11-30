@@ -173,7 +173,7 @@ function spells__flag(name__byte[], word__keyword_word) {
 
 // The keyword a name spells: its position in KEYWORDS__KEYWORD_WORD, or
 // null for a name.
-function keyword__count_i_n(name__byte[]) range 0 .. 60 {
+function keyword__count_i_n(name__byte[]) range 0 .. 61 {
     return null if name__byte.length > KEYWORD_LONGEST__COUNT_I;
     start context_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
         restart context_words if word__keyword_word.size() != name__byte.length;
@@ -453,7 +453,7 @@ function text_step__text_step(source__byte[], cursor__cursor) {
 
 // A scan with a token from the state's cursor to `end__cursor`, which
 // is where the state goes on from.
-function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 60, value__bits64,
+function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 61, value__bits64,
         end__cursor) {
     return Scan {
         kind__scan_kind := TOKEN__SCAN_KIND,

@@ -643,3 +643,134 @@ procedure main(void) {
     let err = p.check("app");
     assert!(err.contains("[L0849]") && err.contains("heading"), "{err}");
 }
+
+/// R119, LN-668: an imported routine or constant renamed with `as` on its
+/// `use` line is known by its new name alone in the importing file, on
+/// the VM and natively; a module may rename what it imports too.
+#[test]
+fn an_imported_item_may_be_renamed_with_as() {
+    let main = MAIN
+        .replace(
+            "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };",
+            "use local common.parsing { digit_value__count_i as value_of__count_i, greet as hello, DIGIT_LIMIT__COUNT_I as MAX_DIGITS__COUNT_I, point_of__parsed_point };\nuse local common.twice { twice__count_i };",
+        )
+        .replace("digit_value__count_i(\"7\")", "value_of__count_i(\"7\")")
+        .replace(
+            "greet();",
+            "hello();\n    write_output(\"{twice__count_i(4)}\\n\");",
+        )
+        .replace("[DIGIT_LIMIT__COUNT_I]", "[MAX_DIGITS__COUNT_I]");
+    let twice = [
+        (
+            "common/twice.liner",
+            "function twice__count_i(x__count_i range 0 .. 9) range 0 .. 99;\n",
+        ),
+        (
+            "common/twice.lane",
+            "use local common.parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9) range 0 .. 99 {\n    return x__count_i * TEN__COUNT_I;\n}\n",
+        ),
+    ];
+    let files = |main: &str, name: &str| {
+        Project::new(
+            name,
+            &[
+                BAKERY,
+                TYPES,
+                SPEC,
+                BODY,
+                twice[0],
+                twice[1],
+                ("app/main.lane", main),
+            ],
+        )
+    };
+    let p = files(&main, "renamed");
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
+    assert_eq!(vm.0, "10\n40\n7\n1001\n10\n7\nempty\n0\n", "{}", vm.1);
+    if cfg!(windows) {
+        let built = p.lane(
+            "app",
+            &["build", "main.lane", "--main", "main", "-o", "main.exe"],
+        );
+        assert_eq!(built.2, 0, "{}", built.1);
+        let out = Command::new(p.0.join("app").join("main.exe"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), vm.0);
+    }
+    // The old name is no name in the file, so the file may declare its own.
+    let own = main
+        .replace(
+            "constant PROGRAM_OFFSET__COUNT_I := 1000;",
+            "constant PROGRAM_OFFSET__COUNT_I := 1000;\nconstant DIGIT_LIMIT__COUNT_I := 3;",
+        )
+        .replace(
+            "write_output(\"{limit__count_i.length}\\n\");",
+            "write_output(\"{limit__count_i.length} {DIGIT_LIMIT__COUNT_I}\\n\");",
+        );
+    let vm = files(&own, "renamed_own").lane("app", &["run", "main.lane", "--main", "main"]);
+    assert!(vm.0.contains("\n10 3\n"), "{}{}", vm.0, vm.1);
+    // ... and using it is an unknown name.
+    let old = main.replace("value_of__count_i(\"7\")", "digit_value__count_i(\"7\")");
+    let err = files(&old, "renamed_old").check("app");
+    assert!(
+        err.contains("`digit_value__count_i` is imported as `value_of__count_i`"),
+        "{err}"
+    );
+    // A new name keeps the unit and the kind of name, and renames
+    // something (L0260).
+    for (list, says) in [
+        (
+            "digit_value__count_i as value_of__metres_i, greet, DIGIT_LIMIT__COUNT_I",
+            "name different units",
+        ),
+        (
+            "digit_value__count_i as VALUE__COUNT_I, greet, DIGIT_LIMIT__COUNT_I",
+            "in lower case",
+        ),
+        (
+            "digit_value__count_i as digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I",
+            "renames nothing",
+        ),
+        (
+            "digit_value__count_i, greet as hello__count_i, DIGIT_LIMIT__COUNT_I",
+            "name different units",
+        ),
+        (
+            "digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I as limit__count_i",
+            "in capitals",
+        ),
+    ] {
+        let bad = MAIN.replace("digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I", list);
+        let err = project("bad_alias", &bad).check("app");
+        assert!(
+            err.contains("[L0260]") && err.contains(says),
+            "{list}: {err}"
+        );
+    }
+    // A type is not renamed (L0260, LN-1340).
+    let typed = MAIN.replace(
+        "point_of__parsed_point };",
+        "point_of__parsed_point };\nuse local common.shapes { Shape as Form };",
+    );
+    let p = Project::new(
+        "renamed_type",
+        &[
+            BAKERY,
+            TYPES,
+            SPEC,
+            BODY,
+            (
+                "common/shapes.liner",
+                "record Shape {\n    sides__count_i range 0 .. 9;\n}\n",
+            ),
+            ("common/shapes.lane", "// Only the type.\n"),
+            ("app/main.lane", &typed),
+        ],
+    );
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0260]") && err.contains("can't be renamed"),
+        "{err}"
+    );
+}

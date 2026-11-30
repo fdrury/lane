@@ -144,13 +144,14 @@ this review.
 
 ### Text formatting and commands (proposal section 6, LN-248)
 
-- Decided: no `as` and no format keywords. Option names mean something
-  only inside a format.
+- Decided: no `as` in holes and no format keywords. Option names mean
+  something only inside a format. (`as` renames an import, R119,
+  LN-1011, LN-668; LN-248 refused it only in holes.)
 - Still listed by the proposal and still to confirm (K11):
   `command`, `positional` (decided over "operand", LN-240), `option`,
   `short`, `long`, `obsolete`, `placeholder`, `default`, `invalid`,
   `conflict`, `missing`, `bare`, `help`, `summary`, `usage_status`,
-  `word`. Rejected with `as`: `format`, `hex`, `binary`, `octal`,
+  `word`. Rejected with it: `format`, `hex`, `binary`, `octal`,
   `places`, `grouped`, `signed`, `width`, `left`, `right`, `zeros`,
   `labelled`, `label`.
 
@@ -477,7 +478,7 @@ text[40]`, `NAME is 0`, `0 is bits[...]`. Options:
 
 - (a) keep: it always reads "is" or "stands for".
 - (b) move the dimension mapping to another word (`x as row`: no, `as`
-  was rejected).
+  renames an import, LN-668, and keeps that one meaning).
 - (c) move the null test to `== null`. (`x is null` stays for no other
   test.)
 
@@ -544,7 +545,9 @@ multi-role keyword, which is stale.
 - `global`, `assume`: refused (LN-545, no assume).
 - `within`: refused (LN-510).
 - `register`: replaced by `device` (LN-573).
-- `as` and the format words: refused (LN-248).
+- The format words: refused (LN-248). `as`: refused in holes (LN-248);
+  a source keyword that renames an import on its `use` line (R119,
+  LN-1011, built as LN-668).
 - `otherwise`, `print`: already gone (LN-031, LN-244). Their errors
   remain.
 - `compare`: kept. It is reserved and not built (LN-008); retire it if

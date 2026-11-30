@@ -113,7 +113,10 @@ function parsed__parsed_leg(line__log_line);
   (section 3), types, and units from `legs.liner` (`common.parsing` is
   `common/parsing.liner`): every item used, nothing else, and every type or unit an
   imported item names, unless a recipe the importer reads declares it (L0849). A listed type
-  may not share a name with one the importer's recipes declare (L0846). The body
+  may not share a name with one the importer's recipes declare (L0846). An item may take a
+  new name, its only one in the file: `use local legs { parsed__parsed_leg as
+  leg__parsed_leg };` renames only the part before `__`, keeping the unit and the case
+  (L0260); a type isn't renamed. The body
   `legs.lane` sees the liner's constants and types (don't declare them again) and repeats
   each signature exactly, parameter names too (L0848). A dependency's `.liner` works the
   same way: `use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`.

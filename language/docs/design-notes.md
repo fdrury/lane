@@ -221,7 +221,7 @@ a real name carries its unit (L0406).
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
-| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common.parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340), nor a whole package (LN-1319) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
@@ -4272,6 +4272,25 @@ use local flight.control.pid { update };
 ```
 - `use` lines come first in a file, before everything else (L0840), so
   there are no conditional imports.
+- **Renaming an import (R119, LN-668).** An item may take a new name in
+  the importing file: `use local common.parsing { line_length__count_i
+  as width__count_i, TEXT_LIMIT__COUNT_I as LIMIT__COUNT_I };`. The new
+  name is the item's only name in that file: its old one is not declared
+  there (L0605 says what it is imported as), so the file may use it for
+  something of its own. `as` renames only the part before `__`, so the
+  unit a reader sees is the item's own, and keeps the kind of name, a
+  constant's capitals and a routine's lower case; a new name with
+  another unit, in the wrong case, or the same as the old is L0260. The
+  clash and unused-import rules (L0846, L0845) read the new name. A
+  module may rename what it imports too; in the merged program every
+  call reaches the one item. A type is not renamed: its name is in every
+  value's name, every routine that gives one, and every member of a
+  choice (L0260, LN-1340), and two versions of one package need the
+  package renamed, which the bakery would do (LN-1319). `as` is a source
+  keyword, reserved everywhere (K11). Rust (`use a::b as c;`), Python
+  (`from a import b as c`), and Ada (a renaming declaration, `function
+  C renames A.B;`) rename one item the same way; none of them keeps the
+  unit, which Lane's names carry.
 - `lib` and `local` are distinct namespaces. Paths are root-relative:
   `use local flight.control.pid` reads `<root>/flight/control/pid.lane`
   (the body) and `pid.liner` (the spec) from the project root, the

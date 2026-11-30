@@ -1213,6 +1213,7 @@ impl<'a> Parser<'a> {
         }
         self.bump();
         let mut items = Vec::new();
+        let mut aliases = Vec::new();
         loop {
             if let Tok::Star = self.peek() {
                 let span = self.span();
@@ -1227,6 +1228,13 @@ impl<'a> Parser<'a> {
                 return Err(());
             }
             items.push(self.name("the name of an imported function, procedure, or constant")?);
+            // R119, LN-668: `item as new_name`, the item's only name in
+            // this file.
+            aliases.push(if self.eat_kw(Kw::As) {
+                Some(self.name("the item's new name in this file, after `as`")?)
+            } else {
+                None
+            });
             if self.eat(&Tok::Comma) {
                 if *self.peek() == Tok::RBrace {
                     let span = self.prev_span();
@@ -1247,6 +1255,7 @@ impl<'a> Parser<'a> {
             kind,
             path,
             items,
+            aliases,
             span: start.to(end),
         })
     }

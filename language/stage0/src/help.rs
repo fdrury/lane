@@ -194,6 +194,10 @@ COMMANDS
       run, and build read every module, and build puts them all in one
       .exe. Errors name the file they are in. `use lib geodesy.distance`
       imports from a dependency the bakery pins (see BAKERY).
+      `as` gives an item a new name in your file, its only name there:
+          use local common.parsing { line_length__count_i as width__count_i };
+      The new name keeps the unit after `__` and the case (a constant's
+      capitals); a type keeps its own name (L0260).
 
   BAKERY: `lane.bakery` marks the project root and holds its settings,
       as blocks of `key: value` pairs, one per line, each with a comma:
