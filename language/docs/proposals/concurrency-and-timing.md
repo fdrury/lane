@@ -1,8 +1,9 @@
 # Proposal: concurrency and timing
 
 Status: **decided; phases 1, 2 and 4 of section 10 built, with the
-VM's simulation in logical time (section 7.2), the health step (4.4),
-and the coupling report (5.3).** The owner decided LN-500 to LN-512 on
+VM's simulation in logical time driven by test programs (section 7.2),
+the health step (4.4), the coupling report (5.3), and several programs
+with tasks in one project (3.3).** The owner decided LN-500 to LN-512 on
 2026-11-26 and 2026-11-28; design notes 11.1 and 12.3 give the result
 and what is built. Where the decisions differ from this text, they win:
 a full channel drops its oldest item, so `send` gives no outcome
@@ -1136,15 +1137,106 @@ assembly per target for interrupt entry and the stack reset, generated
 by Lane's own back end (R15). It needs a back end for the target core,
 which stage 0 doesn't have yet (it targets x86-64).
 
-### 7.2 On a host
+### 7.2 On a host: test programs
 
 `lane run` runs a program with tasks on the VM in logical time: it
 releases jobs in time order, runs each to its end in priority order,
-and applies LET. Tests feed channels and shared values from a script,
-and read the others. Under LET the results equal the target's whenever
+and applies LET. Under LET the results equal the target's whenever
 every deadline is met, so a host test is evidence about the target's
-behaviour (not its timing). A test variant of the bakery wires a step
-to test connections, as test doubles replace bodies (R43).
+behaviour (not its timing).
+
+**A test program drives it (LN-1265, built).** The test is Lane, not a
+second notation: a test program is declared in the bakery with the
+program it tests and its scenario, its `main`:
+
+```
+program idle_speed_test {
+    tests: idle_speed,
+    main: idled,
+}
+```
+
+Its file is compiled with the tested program's file as one program, so
+the scenario sees the tested program's constants and types and the
+compiler checks it as it checks any Lane. This is the smallest form of
+R43's build variants that a test needs: one variant of one program,
+which adds a file and changes no body. A variant that swaps a module's
+body for a test double at its `.liner` boundary (R43, LN-068) is not
+built, and a scenario doesn't need it: the scenario stands where the
+world outside does, and the program's own steps run unchanged.
+
+The scenario is a procedure whose parameters are the connections it
+feeds, reads, or watches, named as the bakery names them, as a step's
+are, with the same ranges:
+
+```
+constant SLOW__RPM_I := 650;
+constant FAST__RPM_I := 950;
+constant SPEED_UP__RELEASE_MICROSECONDS_I := 40_000;
+constant TRIPPED__RELEASE_MICROSECONDS_I := 55_250;
+constant END__RELEASE_MICROSECONDS_I := 100_000;
+
+procedure idled(raw_speed__rpm_i_shared range 0 .. 8000,
+        demand__percent_i_shared range 0 .. 100) {
+    watch(demand__percent_i_shared);
+    publish(raw_speed__rpm_i_shared, SLOW__RPM_I);
+    run_until(SPEED_UP__RELEASE_MICROSECONDS_I);
+    publish(raw_speed__rpm_i_shared, FAST__RPM_I);
+    run_until(TRIPPED__RELEASE_MICROSECONDS_I);
+    raise(OVERSPEED_SWITCH__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+```
+
+- The scenario is the world outside the program. What it `publish`es
+  on a connection the bakery marks `outside: true` is seen at once (no
+  deadline: it is not a job), and what it `send`s is delivered at once.
+  It may not write a connection a step writes (each has one writer,
+  LN-502), and it doesn't take a channel's items with `received`.
+- `run_until(t)` runs every instant before `t`, a reading of the clock
+  (`release_microseconds_i`), and the scenario then acts at `t`, before
+  anything else happens at `t`. A `t` before the run's time stops the
+  run (L0291). `release_time()` gives the scenario's time.
+- `raise(OVERSPEED_SWITCH__TASK_PART)` raises an interrupt, and
+  `overrun(IDLE_CONTROL__TASK_PART)` makes the task's next job, released
+  at or after now, overrun its budget (the VM has no real time,
+  LN-1302). Both name a member of `Task_Part` (LN-1301).
+- `watch(c)` writes each value a shared value takes as it becomes
+  visible, and each item sent on a channel, from now on. `latest(x)`
+  reads a shared value as it is now, so a scenario can check what the
+  system did and give a status (R122) that fails the test.
+- When the scenario returns, the run ends; what it did after its last
+  `run_until` is written, and nothing else at that time runs.
+
+The scenario built-ins are written only in the test program's own file
+(L0865): a step of the program it tests never drives the system. A
+project may have several test programs for one program, and one test
+program several scenarios, `lane run idle_speed_test.lane --main
+faulted` running another.
+
+How others script scenarios:
+- **SCADE Test** runs a scenario file (`.sss`) of commands on the
+  model's inputs and outputs, cycle by cycle: set an input, run a number
+  of cycles, check an output against an expected value with a
+  tolerance. It is a notation of its own, beside the model.
+- **Simulink Test** writes a Test Sequence or Test Assessment block: a
+  table of steps, each with actions on the inputs and a transition
+  (`after(2, sec)`, a condition), with `verify` statements, in MATLAB's
+  action language, running in the model's own simulated time.
+- **VectorCAST** sets a unit's inputs and expected outputs in a test
+  case (a table, or a script of `TEST.VALUE` and `TEST.EXPECTED`
+  lines), with stubs for the units around it; compound cases order
+  several calls.
+
+Lane's scenario is a Test Sequence written in the language itself: the
+times, values, and checks are named constants and expressions the
+compiler checks against the program's types, units, and ranges, as it
+checks the program; there is no table format or script grammar to learn.
+Like SCADE's cycles it is deterministic, since logical time and LET fix
+what each job sees. What it gives up against a table: a scenario reads
+in time order only (a `run_until` never goes back), where a script could
+list its feeds in any order and have them sorted.
 
 ### 7.3 AUTOSAR and other kernels
 
@@ -1204,7 +1296,10 @@ recommendation is that they are bakery words only.
 
 Built-in names, not keywords: `latest`, `publish`, `send`, `received`,
 `release_time`, `clock_time`, and the outcome `Send_Result` with
-`SENT__SEND_RESULT` and `FULL__SEND_RESULT`.
+`SENT__SEND_RESULT` and `FULL__SEND_RESULT` (not built: LN-504 dropped
+it). A test program's scenario adds `run_until`, `raise`, `overrun`, and
+`watch` (7.2, LN-1265), built-in names too; `tests` is a key of a
+`program` block, as `main` and `clock` are.
 
 For the keyword review: `shared` could be `latest` or `sampled`
 (ARINC 653's word), and `channel` could be `mailbox`. Neither `shared`
@@ -1221,7 +1316,7 @@ Rough, in agent time and tokens:
 |---|---|---|
 | Bakery tasks, connections, and wiring checks (grammar, checker, diagnostics) | 6 to 10 hours | 15 to 25 million |
 | The four built-ins and `release_time` on every engine | 3 to 5 hours | 8 to 12 million |
-| VM simulation in logical time, with LET and test scripts | 4 to 6 hours | 10 to 15 million |
+| VM simulation in logical time, with LET and test programs | 4 to 6 hours | 10 to 15 million |
 | WCET on the IR for one simple core, and `lane timing` with response times | 8 to 14 hours | 20 to 35 million |
 | Coupling report and Taster coupling coverage | 3 to 5 hours | 8 to 12 million |
 | Oven kernel for one core (needs that core's back end first, not counted) | 10 to 16 hours | 25 to 40 million |

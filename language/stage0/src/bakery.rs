@@ -183,7 +183,7 @@ pub struct Connection {
     /// A channel's capacity: a full channel drops its oldest item (LN-504).
     pub capacity: u64,
     /// Written from outside the program (`outside: true`): a register, or
-    /// on the VM a test script (`lane run --script`), never a step.
+    /// on the VM a test program's scenario (LN-1265), never a step.
     pub outside: bool,
 }
 
@@ -344,6 +344,10 @@ pub struct Program {
     /// `clock_time()` give (LN-509), and that every bakery time converts
     /// to exactly.
     pub clock: Option<Written<String>>,
+    /// A test program names the program with tasks it tests (LN-1265):
+    /// its file is compiled with that program's, and its `main` is a
+    /// scenario that drives it.
+    pub tests: Option<Written<String>>,
 }
 
 impl Program {
@@ -432,20 +436,6 @@ pub(crate) struct Block {
     pub name: Option<Written<Vec<String>>>,
     pub pairs: Vec<Pair>,
     pub close: Span,
-}
-
-/// Read a file of blocks of `key: value` pairs, the bakery's form, with no
-/// checks of kinds or keys: a test script (`tasks::run`) is written so.
-pub(crate) fn read_blocks(source: &str) -> (Vec<Block>, Vec<Diagnostic>) {
-    let mut diags = Vec::new();
-    let toks = lexer::lex(source, &mut diags, &mut Vec::new());
-    let mut r = Reader {
-        toks: &toks,
-        pos: 0,
-        diags,
-    };
-    let blocks = r.blocks();
-    (blocks, r.diags)
 }
 
 struct Reader<'a> {
@@ -931,7 +921,11 @@ const KINDS: &[Kind] = &[
         naming: Naming::Path,
         many: true,
         // `main`, or for a program with tasks `clock` (checked in `fill`).
-        keys: &[key("main", Want::Name), key("clock", Want::Name)],
+        keys: &[
+            key("main", Want::Name),
+            key("clock", Want::Name),
+            key("tests", Want::Name),
+        ],
     },
     Kind {
         name: "limits",
@@ -1618,10 +1612,19 @@ impl Checker {
                     ),
                     _ => {}
                 }
+                let tests = v.text("tests");
+                if let (Some(_), Some(c)) = (&tests, &clock) {
+                    self.form(
+                        c.span,
+                        "a test program has no clock of its own".to_string(),
+                        "it runs in the clock of the program it tests, and its `main` is the scenario that drives it (LN-1265): remove `clock`",
+                    );
+                }
                 self.bakery.programs.push(Program {
                     path: b.name.expect("named"),
                     main,
                     clock,
+                    tests,
                 });
             }
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
@@ -1878,6 +1881,31 @@ impl Checker {
                     format!("a program with tasks names the unit of time they run in, a reading from the recipes, instead of a main procedure: `program {} {{`, then `    clock: release_microseconds,` (LN-509)", program.value),
                 )),
                 Some(_) => {}
+            }
+        }
+        // LN-1265: a test program tests a program with tasks.
+        for p in &self.bakery.programs {
+            let Some(t) = &p.tests else { continue };
+            let problem = match self.bakery.program(&t.value) {
+                None => Some(format!(
+                    "`{}` tests `{}`, and no `program` block is named so",
+                    p.shown(),
+                    t.value
+                )),
+                Some(q) if q.shown() == p.shown() => Some(format!("`{}` tests itself", p.shown())),
+                Some(q) if q.clock.is_none() => Some(format!(
+                    "`{}` tests `{}`, which has no tasks: it names no `clock`",
+                    p.shown(),
+                    t.value
+                )),
+                Some(_) => None,
+            };
+            if let Some(message) = problem {
+                owners.push((
+                    t.span,
+                    message,
+                    "a test program names the program with tasks it drives, `tests: idle_speed,`; a program with no tasks is tested with an ordinary `main` (LN-1265)".to_string(),
+                ));
             }
         }
         for (span, message, help) in owners {
@@ -2591,6 +2619,35 @@ program ecus::rear {{
         assert_eq!(b.tasks[1].program.value, "ecus::rear");
         assert_eq!(b.connections_of("ecus::front").count(), 1);
         assert!(b.program("ecus::rear").unwrap().clock.is_some());
+    }
+
+    #[test]
+    fn a_test_program_names_the_program_it_tests() {
+        // LN-1265: a test program's `tests` names a program with tasks,
+        // and its `main` is its scenario.
+        let head = "program sys {\n    clock: ticks,\n}\n\nprogram plain {\n    main: m,\n}\n\n";
+        let (b, d) = parse(&format!(
+            "{head}program sys_test {{\n    tests: sys,\n    main: fed,\n}}\n"
+        ));
+        assert!(d.is_empty(), "{d:#?}");
+        let t = b.program("sys_test").unwrap();
+        assert_eq!(t.tests.as_ref().unwrap().value, "sys");
+        assert_eq!(t.main.as_ref().unwrap().value, "fed");
+        let one = |block: &str| {
+            let d = parse(&format!("{head}{block}")).1;
+            assert_eq!(d.len(), 1, "{block}\n{d:#?}");
+            (d[0].code, d[0].message.clone())
+        };
+        let (c, m) = one("program t {\n    tests: plain,\n    main: fed,\n}\n");
+        assert_eq!(c, "L0884");
+        assert!(m.contains("has no tasks"), "{m}");
+        let (_, m) = one("program t {\n    tests: nobody,\n    main: fed,\n}\n");
+        assert!(m.contains("no `program` block is named so"), "{m}");
+        let (_, m) = one("program t {\n    tests: t,\n    main: fed,\n}\n");
+        assert!(m.contains("tests itself"), "{m}");
+        let (c, m) = one("program t {\n    tests: sys,\n    clock: ticks,\n}\n");
+        assert_eq!(c, "L0883");
+        assert_eq!(m, "a test program has no clock of its own");
     }
 
     #[test]

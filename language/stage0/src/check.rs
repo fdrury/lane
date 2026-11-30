@@ -6217,6 +6217,11 @@ impl Checker {
             }
             // Arguments are read where they are written, so views go here.
             self.read(a);
+            // LN-1265: `watch` takes a connection, `raise` and `overrun` a
+            // member of `Task_Part` (`tasks.rs` checks which).
+            if builtin.is_some_and(|b| matches!(b.name, "watch" | "raise" | "overrun")) {
+                continue;
+            }
             // LN-502: a connection first (`tasks.rs` checks which kind),
             // then for `publish` and `send` a value stored in what it
             // carries.

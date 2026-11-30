@@ -868,7 +868,7 @@ pub fn build_ir(
                 ir.spans[at],
                 format!("native code doesn't run `{name}`: it belongs to a job of a program with tasks, and Lane's kernel isn't built yet (LN-511)"),
             )
-            .with_help("run the program on the VM in logical time: `lane run <file.lane> --script <file.script>`"));
+            .with_help("run the program on the VM in logical time, driven by a test program (`program x_test { tests: x, main: ..., }` in the bakery, LN-1265)"));
         }
     }
     let mut a = Asm::new();

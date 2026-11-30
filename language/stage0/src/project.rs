@@ -133,6 +133,9 @@ pub struct Loaded {
     /// The bakery `program` block the file is, by its path
     /// (`tools::compare_routes`), if it has one.
     pub name: Option<String>,
+    /// For a test program, the program with tasks it tests (LN-1265):
+    /// `system` is that program's.
+    pub tests: Option<String>,
     /// The project's bakery, read and checked, and its file.
     pub bakery: Option<(Rc<Bakery>, String)>,
 }
@@ -417,14 +420,30 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     let mut main = None;
     let mut has_tasks = false;
     let mut name = None;
+    // The program whose tasks the build has: the file's, or for a test
+    // program the one it tests (LN-1265), and that program's file.
+    let mut tasks_of = None;
+    let mut tested_file = None;
     if let Some((b, file)) = ld.bakery.clone() {
         // LN-1261: the program the file is, and its clock if it has tasks.
         if let Some(p) = ld.program_of(&b, path) {
             name = Some(p.shown());
-            ld.clock = p.clock.as_ref().map(|c| c.value.clone());
-            has_tasks = ld.clock.is_some();
-            if has_tasks {
-                ld.parts = crate::tasks::parts(&b, &p.shown());
+            let owner = match &p.tests {
+                Some(t) => b
+                    .program(&t.value)
+                    .filter(|q| q.clock.is_some() && q.shown() != p.shown()),
+                None => Some(p),
+            };
+            if let (Some(q), Some((_, root))) = (owner, ld.root.as_ref()) {
+                ld.clock = q.clock.as_ref().map(|c| c.value.clone());
+                has_tasks = ld.clock.is_some();
+                if has_tasks {
+                    ld.parts = crate::tasks::parts(&b, &q.shown());
+                    tasks_of = Some(q.shown());
+                }
+                if p.tests.is_some() {
+                    tested_file = Some(root.join(q.file()));
+                }
             }
         }
         ld.limits.nesting = b.limits.nesting;
@@ -440,6 +459,41 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
+    // LN-1265: a test program is compiled with the program it tests, as
+    // one program: its own file is file 0, whose routines alone drive the
+    // system.
+    let tests = tested_file.as_ref().and(tasks_of.clone());
+    if let Some(tested) = &tested_file {
+        let text = std::fs::read_to_string(tested)
+            .map_err(|e| format!("cannot read `{}`: {e}", tested.display()))?;
+        let id = file_id(ld.sources.files.len())?;
+        ld.sources.files.push(SourceFile {
+            path: tested.display().to_string(),
+            source: text.clone(),
+        });
+        let mut other = parse_file_with(&text, id, &ld.limits);
+        parsed.program.items.append(&mut other.program.items);
+        for u in other.program.uses {
+            match parsed
+                .program
+                .uses
+                .iter_mut()
+                .find(|v| v.module() == u.module())
+            {
+                Some(v) => {
+                    for item in u.items {
+                        if !v.items.iter().any(|x| x.norm == item.norm) {
+                            v.items.push(item);
+                        }
+                    }
+                }
+                None => parsed.program.uses.push(u),
+            }
+        }
+        parsed.diags.append(&mut other.diags);
+        parsed.comment_lines.append(&mut other.comment_lines);
+        parsed.program.test_file = Some(0);
+    }
     // A module's body checked on its own (`lane check common/parsing.lane`)
     // is checked with its spec, as its importers see it.
     let spec_path = path.with_extension("liner");
@@ -492,9 +546,16 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         .chain(&ld.diags)
         .any(|d| d.severity == crate::diag::Severity::Error);
     if let (true, true, Some((b, file)), Some(shown)) =
-        (has_tasks, clean, ld.bakery.clone(), name.as_deref())
+        (has_tasks, clean, ld.bakery.clone(), tasks_of.as_deref())
     {
-        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown);
+        let test_file = tests.as_ref().map(|_| 0);
+        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown, test_file);
+        // A test program's scenario, its bakery `main` (LN-1265).
+        if let (Some(s), Some(entry), Some(_)) = (&s, &main, &tests) {
+            if let Err(d) = crate::tasks::run::scenario(&program, s, entry) {
+                diags.push(d);
+            }
+        }
         system = s;
         diags.extend(wiring);
     }
@@ -513,6 +574,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         system,
         has_tasks,
         name,
+        tests,
         bakery: ld.bakery.clone(),
     })
 }

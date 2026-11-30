@@ -67,6 +67,12 @@ task display {
     deadline__milliseconds: 10,
     budget__microseconds: 50,
 }
+
+// Its test program: compiled with it, its main a scenario (section 11).
+program sensor_test {
+    tests: sensor,
+    main: fed,
+}
 ```
 
 ```recipe
@@ -670,7 +676,7 @@ unit rpm;
 ```
 
 ```lane
-// sensor.lane: lane run sensor.lane --script sensor.script
+// sensor.lane: lane run sensor_test.lane runs it
 constant HALVES__COUNT_I := 2;
 
 procedure filtered__rpm_i(old__rpm_i range 0 .. 9000,
@@ -689,6 +695,20 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000) {
 }
 ```
 
+```lane
+// sensor_test.lane: the scenario, the world outside the program
+constant IDLE__RPM_I := 700;
+constant END__RELEASE_MICROSECONDS_I := 20_000;
+
+procedure fed(raw__rpm_i_shared range 0 .. 9000,
+        speed__rpm_i_shared range 0 .. 9000) {
+    watch(speed__rpm_i_shared);
+    publish(raw__rpm_i_shared, IDLE__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+```
+
 - `latest(x_shared)` reads a shared value as it was at the job's release; `publish(x_shared,
   v);` is seen at the job's deadline (LN-503). `send(c_channel, item);` delivers at once; a
   full channel drops its oldest item, and `c_channel.dropped()` counts them (LN-504);
@@ -698,17 +718,24 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000) {
   (L0854). One writer per shared value, one receiver per channel (L0856); nothing read and
   never written, unless `outside: true` (L0857); ranges agree on every step (L0858).
 - Priorities come from deadlines, the shorter first, interrupts above tasks (LN-506).
-  `lane run` runs the tasks in logical time, fed by a script (`run { until__milliseconds:
-  20, }`, `publish raw__rpm_i_shared { at__milliseconds: 0, value: 700, }`); `lane build`
-  refuses a program with tasks until the kernel is built (LN-511).
+  A test program (`tests: sensor,` and `main: fed,`) is compiled with the program it
+  tests, and its scenario drives the tasks in logical time (LN-1265): it publishes or
+  sends at once to `outside` connections only, `run_until(t)` runs every instant before
+  `t` (a reading of the clock), `raise(EDGE__TASK_PART);` raises an interrupt,
+  `overrun(FILTER__TASK_PART);` stops the task's next job at its budget, and
+  `watch(c);` writes each value `c` takes; only the test program's file calls these
+  (L0865). `lane run sensor_test.lane` runs it; `lane build` refuses a program with tasks
+  until the kernel is built (LN-511).
 - A `health monitor {` block (`step`, `initial`, `capacity`, `separation__`, `deadline__`,
   `budget__`) declares the health step, released by each fault: a job stopped at its
   budget, a channel's first drop, an interrupt raised again too soon. Its step takes a
   `Task_Fault` (LN-508), whose `source__task_part` names the task or channel: `FILTER__TASK_PART`
-  (LN-1301). A script's `overrun filter { at__milliseconds: 10, }` stops a job.
+  (LN-1301).
 - `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
   budget (L0874), and each task's response time against its deadline (L0873). A `target`
   block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510).
+  `lane check` reports a step with no WCET bound (L0875), and `lane build --proven`
+  refuses all three (LN-1310).
 
 ## 12. Common mistakes
 

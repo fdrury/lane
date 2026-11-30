@@ -877,7 +877,7 @@ pub fn builtin_gives(b: Builtin) -> bool {
         ),
         Builtin::Task(k) => !matches!(
             crate::builtins::TASK_BUILTINS[k as usize],
-            "publish" | "send"
+            "publish" | "send" | "run_until" | "raise" | "overrun" | "watch"
         ),
         _ => true,
     }

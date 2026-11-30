@@ -1,80 +1,91 @@
 //! Running a program with tasks on the VM, in logical time (section 7.2
-//! of the concurrency proposal).
+//! of the concurrency proposal), driven by a test program's scenario
+//! (LN-1265).
 //!
-//! `lane run brake.lane --script brake.script` releases each job at its
-//! time, in time order, and runs it to its end, in priority order at one
-//! instant (LN-506). Every job takes no logical time. Shared values follow
-//! logical execution time (LN-503): a job reads them as they were at its
-//! release, and what it publishes becomes visible at its deadline; at one
-//! instant, publications come before releases. Channels deliver at once
-//! (LN-503), and a full channel drops its oldest item and counts it
-//! (LN-504). So what each job computes depends only on the release
-//! times, which the bakery fixes, and never on how long anything took: a
-//! run on the host is evidence about the target's results (not its
-//! timing) whenever every deadline is met.
-//!
-//! The script (`read_script`) is written in the bakery's form. It says how
-//! long the run lasts, feeds the connections the bakery marks `outside`,
-//! raises interrupts, and names connections to watch, whose values are
-//! written as they change:
+//! A **test program** is declared in the bakery with the program it tests
+//! and its scenario, `program idle_speed_test { tests: idle_speed, main:
+//! idled, }`: its file is compiled with the tested program's, as one
+//! program, so it sees the tested program's constants and types, and its
+//! own routines may use the scenario built-ins. Its main procedure, the
+//! **scenario**, is a Lane procedure whose parameters are the connections
+//! it feeds, reads, or watches, named as the bakery names them (as a
+//! step's are):
 //!
 //! ```text
-//! run {
-//!     until__milliseconds: 50,
-//! }
-//!
-//! publish raw_speed__rpm_i_shared {
-//!     at__milliseconds: 0,
-//!     value: 800,
-//! }
-//!
-//! interrupt overspeed {
-//!     at__microseconds: 30_500,
-//! }
-//!
-//! overrun speed_input {
-//!     at__milliseconds: 20,
-//! }
-//!
-//! watch throttle__percent_i_shared {
+//! procedure idled(raw_speed__rpm_i_shared range 0 .. 8000,
+//!         demand__percent_i_shared range 0 .. 100) {
+//!     watch(demand__percent_i_shared);
+//!     publish(raw_speed__rpm_i_shared, SLOW__RPM_I);
+//!     run_until(SPEED_UP__RELEASE_MICROSECONDS_I);
+//!     publish(raw_speed__rpm_i_shared, FAST__RPM_I);
+//!     run_until(TRIPPED__RELEASE_MICROSECONDS_I);
+//!     raise(OVERSPEED_SWITCH__TASK_PART);
+//!     run_until(END__RELEASE_MICROSECONDS_I);
+//!     return;
 //! }
 //! ```
 //!
+//! The scenario is the world outside the program: what it publishes on a
+//! connection the bakery marks `outside` is seen at once, and what it
+//! sends is delivered at once. `run_until(t)` runs every instant before
+//! `t`, a reading of the clock, and the scenario then acts at `t`, before
+//! anything else happens at `t`. `raise(PART)` raises an interrupt, and
+//! `overrun(PART)` makes the task's next job, released at or after now,
+//! overrun its budget (both name a member of `Task_Part`). `watch(c)`
+//! writes each value a shared value takes when it becomes visible, and
+//! each item sent on a channel, from now on. `latest(x)` reads a shared
+//! value as it is now, so a scenario can check what the system did, and
+//! `release_time()` gives now. When the scenario returns, the run ends.
+//!
+//! **The run.** Each job is released at its time, in time order, and run
+//! to its end, in priority order at one instant (LN-506). Every job takes
+//! no logical time. Shared values follow logical execution time
+//! (LN-503): a job reads them as they were at its release, and what it
+//! publishes becomes visible at its deadline; at one instant,
+//! publications come before releases. Channels deliver at once (LN-503),
+//! and a full channel drops its oldest item and counts it (LN-504). So
+//! what each job computes depends only on the release times, which the
+//! bakery fixes, and never on how long anything took: a run on the host
+//! is evidence about the target's results (not its timing) whenever
+//! every deadline is met.
+//!
 //! **Faults** (LN-508, section 4.4). The VM has no real time, so a job
-//! overruns only when the script says so (`overrun`): the first job of
-//! that task released at or after the time runs, then is stopped at its
-//! end, before it returns, as the kernel's budget timer would stop it.
-//! Its new state is dropped and the task keeps its old one, nothing it
-//! published becomes visible (under logical execution time a publication
-//! waits for the deadline, which a stopped job never reaches), and what
-//! it sent stays sent (channels deliver at once). The fault is reported
-//! when the budget runs out, at its release plus its budget. A channel's
-//! first drop (LN-504) and an interrupt raised again while one is waiting
-//! (LN-1267) are reported at once. Each fault is written to the output,
-//! and goes to the health step on its built-in fault channel, if the
-//! bakery declares one (`health monitor { ... }`): an event task whose
-//! item is a `Task_Fault` (`tasks::recipe`).
+//! overruns only when the scenario says so (`overrun`): it runs, then is
+//! stopped at its end, before it returns, as the kernel's budget timer
+//! would stop it. Its new state is dropped and the task keeps its old one,
+//! nothing it published becomes visible (under logical execution time a
+//! publication waits for the deadline, which a stopped job never
+//! reaches), and what it sent stays sent (channels deliver at once). The
+//! fault is reported when the budget runs out, at its release plus its
+//! budget. A channel's first drop (LN-504) and an interrupt raised again
+//! while one is waiting (LN-1267) are reported at once. Each fault is
+//! written to the output, and goes to the health step on its built-in
+//! fault channel, if the program has one (`health monitor { ... }`): an
+//! event task whose item is a `Task_Fault` (`tasks::recipe`), naming its
+//! source by a member of `Task_Part` (LN-1301).
 //!
 //! Native code doesn't run tasks yet (LN-511): Lane's kernel, Oven, isn't
 //! built, so `lane build` refuses a program with tasks (L0701).
 
 use std::collections::VecDeque;
 use std::io::Write;
-
-use super::wiring::{by_bakery_name, System, Times};
-use crate::ast::{Item, Program};
-use crate::bakery::{self, Initial};
-use crate::diag::Diagnostic;
-use crate::names::{self, ConnKind};
-use crate::span::Span;
-use crate::value::{rt, RecordInfo, RecordValue, Value, R};
 use std::rc::Rc;
 
-/// The connections of a running system, and the job that runs now: what
-/// the concurrency built-ins see (`builtins::run`).
+use super::wiring::System;
+use crate::ast::{Function, Item, Program};
+use crate::bakery::Initial;
+use crate::diag::Diagnostic;
+use crate::names;
+use crate::span::Span;
+use crate::value::{rt, RecordInfo, RecordValue, Value, R};
+use crate::vm::Vm;
+
+/// The connections of a running system, the job that runs now, and the
+/// simulation the scenario drives: what the concurrency built-ins see
+/// (`builtins::run`).
 pub struct Live {
     conns: Vec<ConnState>,
-    /// The current job's release (LN-509).
+    /// The current job's release, or the scenario's time (LN-509).
     now: i64,
     /// The current job's deadline, from its release.
     deadline: i64,
@@ -84,17 +95,39 @@ pub struct Live {
     seq: u64,
     /// What a watched channel was sent, to write when the job ends.
     sent: Vec<(usize, Value)>,
-    /// The health step's fault channel (LN-508), if the bakery has one.
+    /// The health step's fault channel (LN-508), if the program has one.
     health: Option<usize>,
-    /// Each connection's member of `Task_Part`, a channel's (LN-1301).
-    parts_of_conns: Vec<Option<usize>>,
     /// `Task_Fault`, as the VM holds a record of it.
     fault_info: Option<Rc<RecordInfo>>,
     /// Faults reported since the last were written: (when, kind, its
     /// source's member of `Task_Part`).
     faults: Vec<(i64, Fault, usize)>,
-    /// The members of `Task_Part` (LN-1301).
-    parts: Vec<String>,
+    /// The system the scenario drives.
+    system: Rc<System>,
+    /// Each task's step, by its index in the IR.
+    steps: Vec<u32>,
+    /// Each task's state, if its step has one.
+    states: Vec<Option<Value>>,
+    /// The tasks from highest priority to lowest (LN-506).
+    order: Vec<usize>,
+    /// A periodic task's next release.
+    next_release: Vec<Option<i64>>,
+    /// Each task's last release.
+    last: Vec<Option<i64>>,
+    /// An interrupt raised and not yet handled.
+    raised: Vec<bool>,
+    /// Each task's coming overruns, in time order (LN-508).
+    overruns: Vec<VecDeque<i64>>,
+    /// Jobs stopped at their budget: when the fault is reported, and the
+    /// task.
+    late: Vec<(i64, usize)>,
+    /// The first instant not yet run: everything before it has happened,
+    /// nothing at it but what the scenario did.
+    t: i64,
+    /// A job is running, not the scenario.
+    in_job: bool,
+    /// Lines to write at the next flush, in order.
+    trace: Vec<String>,
 }
 
 /// What the runtime tells the health step (LN-508): the members of
@@ -140,6 +173,17 @@ struct ConnState {
     /// How many items a full channel dropped (LN-504).
     dropped: i64,
     watched: bool,
+    /// A channel's member of `Task_Part` (LN-1301).
+    part: Option<usize>,
+}
+
+/// The built-ins only a test program's scenario calls (LN-1265).
+fn scenario_only(name: &str, span: Span) -> R<Option<Value>> {
+    Err(rt(
+        "L1050",
+        span,
+        format!("`{name}` runs only in a test program's scenario, not in a job"),
+    ))
 }
 
 impl Live {
@@ -154,33 +198,90 @@ impl Live {
         }
     }
 
-    /// Run a concurrency built-in (`builtins::TASK_BUILTINS`).
+    /// The task whose member of `Task_Part` is `v`.
+    fn task_of(&self, v: &Value, span: Span) -> R<usize> {
+        let part = match v {
+            Value::Choice { index, .. } => *index as usize,
+            v => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("expected a member of `Task_Part`, found a {}", v.kind()),
+                ))
+            }
+        };
+        self.system
+            .tasks
+            .iter()
+            .position(|t| t.part == part)
+            .ok_or_else(|| rt("L1010", span, "that part of the system is no task"))
+    }
+
+    /// Run a concurrency built-in (`builtins::TASK_BUILTINS`) but
+    /// `run_until` (`run_until`, which runs jobs).
     pub fn call(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Option<Value>> {
         let mut args = args.into_iter();
+        let mut first = || args.next().unwrap_or(Value::Null);
         match name {
             "release_time" | "clock_time" => Ok(Some(Value::Int(self.now))),
             "latest" => {
-                let i = self.index(&args.next().unwrap_or(Value::Null), span)?;
+                let i = self.index(&first(), span)?;
                 Ok(Some(self.conns[i].value.clone()))
             }
             "received" => {
-                let i = self.index(&args.next().unwrap_or(Value::Null), span)?;
+                let i = self.index(&first(), span)?;
                 Ok(Some(self.conns[i].queue.pop_front().unwrap_or(Value::Null)))
             }
             "publish" => {
-                let i = self.index(&args.next().unwrap_or(Value::Null), span)?;
-                let v = args.next().unwrap_or(Value::Null).kept();
-                self.pending
-                    .push((self.now + self.deadline, self.seq, i, v));
-                self.seq += 1;
+                let i = self.index(&first(), span)?;
+                let v = first().kept();
+                if self.in_job {
+                    self.pending
+                        .push((self.now + self.deadline, self.seq, i, v));
+                    self.seq += 1;
+                } else {
+                    // The world outside writes at once.
+                    if self.conns[i].watched {
+                        self.trace.push(format!(
+                            "{} {}: {} := {}",
+                            self.now,
+                            self.system.base,
+                            self.conns[i].name,
+                            v.display()
+                        ));
+                    }
+                    self.conns[i].value = v;
+                }
                 Ok(None)
             }
             "send" => {
-                let i = self.index(&args.next().unwrap_or(Value::Null), span)?;
-                let v = args.next().unwrap_or(Value::Null).kept();
+                let i = self.index(&first(), span)?;
+                let v = first().kept();
                 self.deliver(i, v);
                 Ok(None)
             }
+            "raise" if !self.in_job => {
+                let k = self.task_of(&first(), span)?;
+                // Raised again while one waits: handled once, so it is a
+                // fault (LN-1267).
+                if self.raised[k] {
+                    let part = self.system.tasks[k].part;
+                    self.report(self.now, Fault::Early, part);
+                }
+                self.raised[k] = true;
+                Ok(None)
+            }
+            "overrun" if !self.in_job => {
+                let k = self.task_of(&first(), span)?;
+                self.overruns[k].push_back(self.now);
+                Ok(None)
+            }
+            "watch" if !self.in_job => {
+                let i = self.index(&first(), span)?;
+                self.conns[i].watched = true;
+                Ok(None)
+            }
+            "raise" | "overrun" | "watch" | "run_until" => scenario_only(name, span),
             other => Err(rt(
                 "L1010",
                 span,
@@ -193,8 +294,7 @@ impl Live {
     /// (LN-504), and its first drop is a fault (LN-1264). The fault
     /// channel's own drops are counted and reported to no one.
     fn deliver(&mut self, i: usize, v: Value) {
-        let c = &mut self.conns[i];
-        if c.watched {
+        if self.conns[i].watched {
             self.sent.push((i, v.clone()));
         }
         let c = &mut self.conns[i];
@@ -203,7 +303,7 @@ impl Live {
             c.queue.pop_front();
             c.dropped += 1;
             if c.dropped == 1 && Some(i) != self.health {
-                let part = self.parts_of_conns[i].unwrap_or(0);
+                let part = c.part.unwrap_or(0);
                 self.report(self.now, Fault::Dropped, part);
             }
         }
@@ -214,10 +314,10 @@ impl Live {
     /// `Task_Part` (LN-1301).
     fn report(&mut self, at: i64, kind: Fault, source: usize) {
         self.faults.push((at, kind, source));
-        let member = self.parts.get(source).cloned().unwrap_or_default();
         let (Some(h), Some(info)) = (self.health, self.fault_info.clone()) else {
             return;
         };
+        let member = self.system.parts.get(source).cloned().unwrap_or_default();
         let fields = info
             .fields
             .iter()
@@ -241,317 +341,100 @@ impl Live {
         let i = self.index(receiver, span)?;
         Ok(Value::Int(self.conns[i].dropped))
     }
+
+    /// The next time anything happens after `t`: a release, a publication
+    /// becoming visible, a stopped job's fault, or a waiting event or
+    /// interrupt whose separation has passed.
+    fn next_event(&self, t: i64) -> Option<i64> {
+        let mut next: Option<i64> = None;
+        let mut consider = |at: i64| {
+            if at > t {
+                next = Some(next.map_or(at, |n: i64| n.min(at)));
+            }
+        };
+        self.next_release
+            .iter()
+            .flatten()
+            .for_each(|&at| consider(at));
+        self.pending.iter().for_each(|p| consider(p.0));
+        self.late.iter().for_each(|f| consider(f.0));
+        for (k, task) in self.system.tasks.iter().enumerate() {
+            let waiting = (task.interrupt && self.raised[k])
+                || task.on.is_some_and(|c| !self.conns[c].queue.is_empty());
+            if waiting {
+                consider(self.last[k].map_or(t + 1, |l| (l + task.separation).max(t + 1)));
+            }
+        }
+        next
+    }
 }
 
-/// What a script does at one time.
-#[derive(Debug, Clone)]
-enum Feed {
-    Publish(usize, Initial),
-    Send(usize, Initial),
-    Interrupt(usize),
-    /// The task's next job overruns its budget (LN-508).
-    Overrun(usize),
-}
-
-/// A test script, checked: how long the run lasts (exclusive), what it
-/// feeds and when, in the clock's unit, and what it watches.
-#[derive(Debug, Clone)]
-pub struct Script {
-    pub until: i64,
-    feeds: Vec<(i64, Feed)>,
-    watched: Vec<usize>,
-}
-
-const SCRIPT_HELP: &str = "a script is blocks of `key: value` pairs, as the bakery is: `run { until__milliseconds: 50, }`, `publish speed__rpm_i_shared { at__milliseconds: 5, value: 800, }`, `send commands__command_channel { at__milliseconds: 9, value: START__COMMAND, }`, `interrupt wheel_edge { at__microseconds: 250, }`, `overrun speed_input { at__milliseconds: 20, }`, and `watch throttle__percent_i_shared { }` (section 7.2 of the concurrency proposal)";
-
-/// Read and check a test script against the system it drives (L0865).
-/// Diagnostics carry no file: the caller names the script's.
-pub fn read_script(
-    source: &str,
+/// The scenario `entry` of a test program, checked against the system it
+/// drives (LN-1265): a procedure, each of whose parameters is one of the
+/// system's connections, giving nothing or a status (R122). Its
+/// connections, in order.
+pub fn scenario<'p>(
+    program: &'p Program,
     system: &System,
-    program: &Program,
-) -> (Option<Script>, Vec<Diagnostic>) {
-    let (blocks, mut diags) = bakery::read_blocks(source);
-    let bad = |diags: &mut Vec<Diagnostic>, span: Span, message: String, help: &str| {
-        diags.push(Diagnostic::error("L0865", span, message).with_help(help));
-    };
-    let Some(times) = Times::new(program, &system.clock) else {
-        return (None, diags);
-    };
-    let mut until = None;
-    let mut feeds = Vec::new();
-    let mut watched = Vec::new();
-    for b in &blocks {
-        let name = b.name.as_ref().map(|n| n.value.join("::"));
-        let time = |key: &str| -> Option<(bakery::Duration, Span)> {
-            b.pairs.iter().find_map(|p| {
-                let unit = p.key.value.strip_prefix(key)?.strip_prefix("__")?;
-                match p.value.value {
-                    bakery::Value::Number(count) => Some((
-                        bakery::Duration {
-                            count,
-                            unit: unit.to_string(),
-                            span: p.key.span.to(p.value.span),
-                        },
-                        p.key.span,
-                    )),
-                    _ => None,
-                }
-            })
-        };
-        let ticks =
-            |diags: &mut Vec<Diagnostic>, key: &str| -> Option<i64> {
-                let Some((d, _)) = time(key) else {
-                    diags.push(
-                        Diagnostic::error(
-                            "L0865",
-                            b.kind.span,
-                            format!("this `{}` block needs `{key}__<unit>`", b.kind.value),
-                        )
-                        .with_help(format!("a time names its unit: `{key}__milliseconds: 5,`")),
-                    );
-                    return None;
-                };
-                match times.ticks(&d) {
-                    Ok(t) => Some(t),
-                    Err(why) => {
-                        diags.push(Diagnostic::error("L0865", d.span, why).with_help(
-                            "a script's times convert exactly to the clock's unit (R25)",
-                        ));
-                        None
-                    }
-                }
-            };
-        let value = |diags: &mut Vec<Diagnostic>| -> Option<Initial> {
-            let p = b.pairs.iter().find(|p| p.key.value == "value");
-            match p.map(|p| &p.value.value) {
-                Some(bakery::Value::Number(n)) => Some(Initial::Number(*n)),
-                Some(bakery::Value::Flag(f)) => Some(Initial::Flag(*f)),
-                Some(bakery::Value::Name(n)) => Some(Initial::Name(n.clone())),
-                _ => {
-                    diags.push(
-                        Diagnostic::error("L0865", b.kind.span, format!("this `{}` block needs a `value`", b.kind.value))
-                            .with_help("a value is a whole number, `true` or `false`, or the name of a constant of the program"),
-                    );
-                    None
-                }
-            }
-        };
-        let conn = |diags: &mut Vec<Diagnostic>, want: ConnKind| -> Option<usize> {
-            let n = name.as_deref().unwrap_or("");
-            let span = b.name.as_ref().map_or(b.kind.span, |n| n.span);
-            match system.conns.iter().position(|c| c.name == n) {
-                Some(i) if system.conns[i].kind != want => {
-                    diags.push(
-                        Diagnostic::error(
-                            "L0865",
-                            span,
-                            format!(
-                                "`{n}` is a {}, and `{}` writes a {}",
-                                system.conns[i].kind.noun(),
-                                b.kind.value,
-                                want.noun()
-                            ),
-                        )
-                        .with_help(SCRIPT_HELP),
-                    );
-                    None
-                }
-                Some(i) if !system.conns[i].outside && b.kind.value != "watch" => {
-                    diags.push(Diagnostic::error("L0865", span, format!("`{n}` is written by a step, so a script can't write it too")).with_help("a script feeds only the connections the bakery marks `outside: true,`: each connection has one writer (LN-502)"));
-                    None
-                }
-                Some(i) => Some(i),
-                None => {
-                    diags.push(
-                        Diagnostic::error(
-                            "L0865",
-                            span,
-                            format!("`{n}` is no shared value or channel of the bakery"),
-                        )
-                        .with_help(SCRIPT_HELP),
-                    );
-                    None
-                }
-            }
-        };
-        match b.kind.value.as_str() {
-            "run" => {
-                if until.is_some() {
-                    bad(
-                        &mut diags,
-                        b.kind.span,
-                        "a script has one `run` block".into(),
-                        SCRIPT_HELP,
-                    );
-                }
-                until = ticks(&mut diags, "until");
-            }
-            "publish" | "send" => {
-                let want = if b.kind.value == "send" {
-                    ConnKind::Channel
-                } else {
-                    ConnKind::Shared
-                };
-                let (Some(i), Some(at), Some(v)) = (
-                    conn(&mut diags, want),
-                    ticks(&mut diags, "at"),
-                    value(&mut diags),
-                ) else {
-                    continue;
-                };
-                if let Some(why) =
-                    value_problem(&v, &system.conns[i].name, system.conns[i].range, program)
-                {
-                    let span = b
-                        .pairs
-                        .iter()
-                        .find(|p| p.key.value == "value")
-                        .map_or(b.kind.span, |p| p.value.span);
-                    bad(&mut diags, span, why, "a value is a constant of the program with the type and unit the connection carries, or a whole number in its range");
-                    continue;
-                }
-                feeds.push((
-                    at,
-                    if want == ConnKind::Shared {
-                        Feed::Publish(i, v)
-                    } else {
-                        Feed::Send(i, v)
-                    },
-                ));
-            }
-            "interrupt" => {
-                let n = name.clone().unwrap_or_default();
-                let Some(k) = system.tasks.iter().position(|t| t.interrupt && t.name == n) else {
-                    let span = b.name.as_ref().map_or(b.kind.span, |n| n.span);
-                    bad(
-                        &mut diags,
-                        span,
-                        format!("`{n}` is no interrupt of the bakery"),
-                        SCRIPT_HELP,
-                    );
-                    continue;
-                };
-                if let Some(at) = ticks(&mut diags, "at") {
-                    feeds.push((at, Feed::Interrupt(k)));
-                }
-            }
-            "overrun" => {
-                let n = name.clone().unwrap_or_default();
-                let Some(k) = system.tasks.iter().position(|t| t.name == n) else {
-                    let span = b.name.as_ref().map_or(b.kind.span, |n| n.span);
-                    bad(
-                        &mut diags,
-                        span,
-                        format!("`{n}` is no task, interrupt, or health step of the bakery"),
-                        SCRIPT_HELP,
-                    );
-                    continue;
-                };
-                if let Some(at) = ticks(&mut diags, "at") {
-                    feeds.push((at, Feed::Overrun(k)));
-                }
-            }
-            "watch" => {
-                let n = name.clone().unwrap_or_default();
-                match system.conns.iter().position(|c| c.name == n) {
-                    Some(i) => watched.push(i),
-                    None => {
-                        let span = b.name.as_ref().map_or(b.kind.span, |n| n.span);
-                        bad(
-                            &mut diags,
-                            span,
-                            format!("`{n}` is no shared value or channel of the bakery"),
-                            SCRIPT_HELP,
-                        );
-                    }
-                }
-            }
-            other => bad(
-                &mut diags,
-                b.kind.span,
-                format!("`{other}` is not a kind of script block"),
-                SCRIPT_HELP,
+    entry: &str,
+) -> Result<(&'p Function, Vec<usize>), Diagnostic> {
+    let norm = entry.to_ascii_lowercase();
+    let f = program
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Function(f) if f.name.norm == norm => Some(f),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            Diagnostic::error(
+                "L0623",
+                Span::default(),
+                format!("no procedure `{entry}` to start at"),
+            )
+        })?;
+    if !f.is_procedure {
+        return Err(Diagnostic::error(
+            "L0623",
+            f.name.span,
+            format!(
+                "`{}` is a function, and a scenario is a procedure",
+                f.name.text
             ),
-        }
+        )
+        .with_help("a scenario acts on the system it tests (R37): write `procedure idled(raw_speed__rpm_i_shared range 0 .. 8000)`"));
     }
-    let Some(until) = until else {
-        if !diags.iter().any(|d| d.message.contains("`run`")) {
-            diags.push(
-                Diagnostic::error("L0865", Span::default(), "the script has no `run` block".to_string())
-                    .with_help("say how long the run lasts: `run {`, then `    until__milliseconds: 50,`, then `}`"),
-            );
-        }
-        return (None, diags);
-    };
-    // Stable: feeds at one time happen in the order written.
-    feeds.sort_by_key(|(at, _)| *at);
-    let ok = diags.is_empty();
-    (
-        ok.then_some(Script {
-            until,
-            feeds,
-            watched,
-        }),
-        diags,
-    )
-}
-
-/// Why a value written in a script doesn't suit the connection `conn`.
-fn value_problem(
-    v: &Initial,
-    conn: &str,
-    range: Option<(i128, i128)>,
-    program: &Program,
-) -> Option<String> {
-    let unit = names::connection_of(conn).map_or("", |(_, u)| u);
-    match v {
-        Initial::Number(n) => {
-            if names::letter(unit) != Some('i') {
-                return Some(format!(
-                    "`{conn}` carries `__{unit}`, and a bare number is only a whole number (`_i`)"
-                ));
-            }
-            match range {
-                Some((lo, hi)) if i128::from(*n) < lo || i128::from(*n) > hi => {
-                    Some(format!("{n} is outside the range {lo} to {hi} of `{conn}`"))
-                }
-                _ => None,
-            }
-        }
-        Initial::Flag(_) => {
-            (unit != "flag").then(|| format!("`{conn}` carries `__{unit}`, not a flag"))
-        }
-        Initial::Name(c) => {
-            let constants: std::collections::HashMap<String, &crate::ast::Decl> = program
-                .items
+    let mut conns = Vec::new();
+    for p in &f.params {
+        let found = names::connection_of(&p.name.norm).and_then(|(kind, _)| {
+            system
+                .conns
                 .iter()
-                .filter_map(|i| match i {
-                    Item::Decl(d) if d.is_const => Some((d.name.norm.clone(), d)),
-                    _ => None,
-                })
-                .collect();
-            match by_bakery_name(&constants, c) {
-                None => Some(format!(
-                    "`{}` is not a constant of the program",
-                    c.to_ascii_uppercase()
-                )),
-                Some((_, d)) => {
-                    let theirs = names::unit(&d.name.norm).unwrap_or("");
-                    (theirs != unit).then(|| {
-                        format!(
-                            "`{}` is `__{theirs}`, and `{conn}` carries `__{unit}`",
-                            d.name.text
-                        )
-                    })
-                }
+                .position(|c| c.name == p.name.norm && c.kind == kind)
+        });
+        match found {
+            Some(i) => conns.push(i),
+            None => {
+                return Err(Diagnostic::error(
+                    "L0865",
+                    p.name.span,
+                    format!(
+                        "the scenario `{}` takes `{}`, which is no shared value or channel of `{}`",
+                        f.name.text, p.name.text, system.program
+                    ),
+                )
+                .with_help("a scenario's parameters are the connections it feeds, reads, or watches, named as the bakery names them, as a step's are (LN-1265)"))
             }
         }
     }
+    if f.result.is_some() {
+        crate::start::exit_codes_of(program, f)?;
+    }
+    Ok((f, conns))
 }
 
 /// A starting value as the VM holds it.
-fn value_of(vm: &crate::vm::Vm, v: &Initial) -> Value {
+fn value_of(vm: &Vm, v: &Initial) -> Value {
     match v {
         Initial::Number(n) => Value::Int(*n as i64),
         Initial::Flag(f) => Value::Bool(*f),
@@ -565,35 +448,46 @@ fn value_of(vm: &crate::vm::Vm, v: &Initial) -> Value {
     }
 }
 
-/// Run `system` on the VM in logical time, fed by `script` (section 7.2).
-/// Watched connections and what the steps write go to `out`.
-pub fn run(
+fn live<'v>(vm: &'v mut Vm) -> &'v mut Live {
+    vm.process.tasks.as_mut().expect("running")
+}
+
+/// Run the test program's scenario `entry` on the VM, driving `system` in
+/// logical time (LN-1265). What the steps and the scenario write, and
+/// what is watched, goes to `out`. The exit status: the scenario's, or 0.
+pub fn run_scenario(
     program: &Program,
     system: &System,
-    script: &Script,
+    entry: &str,
     base_dir: std::path::PathBuf,
     out: &mut dyn Write,
     process: crate::process::Process,
-) -> Result<(), Diagnostic> {
+) -> Result<u8, Diagnostic> {
+    let (f, args) = scenario(program, system, entry)?;
+    let exit_codes = if f.result.is_some() {
+        crate::start::exit_codes(program, f).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let ir = crate::ir::lower(program);
-    let mut trace: Vec<String> = Vec::new();
-    let mut vm = crate::vm::Vm::new(&ir, base_dir, out);
+    let mut vm = Vm::new(&ir, base_dir, out);
     vm.process = process;
+    vm.process.exit_codes = exit_codes;
     vm.init_globals()?;
     let conns: Vec<ConnState> = system
         .conns
         .iter()
-        .enumerate()
-        .map(|(i, c)| ConnState {
+        .map(|c| ConnState {
             name: c.name.clone(),
             value: c.initial.as_ref().map_or(Value::Null, |v| value_of(&vm, v)),
             queue: VecDeque::new(),
             capacity: c.capacity as usize,
             dropped: 0,
-            watched: script.watched.contains(&i),
+            watched: false,
+            part: c.part,
         })
         .collect();
-    let mut states: Vec<Option<Value>> = system
+    let states: Vec<Option<Value>> = system
         .tasks
         .iter()
         .map(|t| t.initial.as_ref().map(|v| value_of(&vm, v)))
@@ -608,6 +502,7 @@ pub fn run(
         .iter()
         .find(|r| r.name.eq_ignore_ascii_case("task_fault"))
         .cloned();
+    let n = system.tasks.len();
     vm.process.tasks = Some(Box::new(Live {
         conns,
         now: 0,
@@ -616,228 +511,223 @@ pub fn run(
         seq: 0,
         sent: Vec::new(),
         health: system.health,
-        parts_of_conns: system.conns.iter().map(|c| c.part).collect(),
         fault_info,
         faults: Vec::new(),
-        parts: system.parts.clone(),
+        system: Rc::new(system.clone()),
+        steps,
+        states,
+        order: system.by_priority(),
+        next_release: system
+            .tasks
+            .iter()
+            .map(|t| t.every.map(|(_, off)| off))
+            .collect(),
+        last: vec![None; n],
+        raised: vec![false; n],
+        overruns: vec![VecDeque::new(); n],
+        late: Vec::new(),
+        t: 0,
+        in_job: false,
+        trace: Vec::new(),
     }));
-    let order = system.by_priority();
-    let n = system.tasks.len();
-    let mut next_release: Vec<Option<i64>> = system
-        .tasks
-        .iter()
-        .map(|t| t.every.map(|(_, off)| off))
-        .collect();
-    let mut last: Vec<Option<i64>> = vec![None; n];
-    let mut raised: Vec<bool> = vec![false; n];
-    // Each task's coming overruns, in time order (LN-508), and the faults
-    // of stopped jobs, reported when their budgets run out.
-    let mut overruns: Vec<VecDeque<i64>> = vec![VecDeque::new(); n];
-    let mut late: Vec<(i64, usize)> = Vec::new();
-    let mut feed = 0;
-    let mut t: i64 = 0;
-    let unit = system.base.clone();
-    fn live<'v>(vm: &'v mut crate::vm::Vm) -> &'v mut Live {
-        vm.process.tasks.as_mut().expect("running")
+    let index = ir.func_index[&f.name.norm];
+    let args = args.into_iter().map(|i| Value::Int(i as i64)).collect();
+    let result = vm.call_step(index, args)?;
+    // What the scenario did after its last `run_until` is written; nothing
+    // else at that time runs.
+    flush(&mut vm)?;
+    if let Some(Value::Choice { index, .. }) = result {
+        vm.process.set_status(index);
     }
-    while t < script.until {
-        // Publications whose deadline has come, before any release now.
-        {
-            let l = live(&mut vm);
-            l.pending.sort_by_key(|(at, seq, _, _)| (*at, *seq));
-            let due: Vec<(i64, u64, usize, Value)> =
-                l.pending.iter().filter(|p| p.0 <= t).cloned().collect();
-            l.pending.retain(|p| p.0 > t);
-            for (_, _, i, v) in due {
-                if l.conns[i].watched {
-                    trace.push(format!(
-                        "{t} {unit}: {} := {}",
-                        l.conns[i].name,
-                        v.display()
-                    ));
-                }
-                l.conns[i].value = v;
+    Ok(vm.process.exit_status)
+}
+
+/// `run_until(t)`, called by the scenario: run every instant from now to
+/// just before `t`, then let the scenario act at `t` (LN-1265).
+pub fn run_until(vm: &mut Vm, args: Vec<Value>, span: Span) -> R<Option<Value>> {
+    let until = match args.first() {
+        Some(Value::Int(t)) => *t,
+        Some(v) => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("expected a time, found a {}", v.kind()),
+            ))
+        }
+        None => return Err(rt("L1010", span, "expected a time")),
+    };
+    let (mut t, in_job) = match vm.process.tasks.as_ref() {
+        Some(l) => (l.t, l.in_job),
+        None => {
+            return Err(rt(
+                "L1050",
+                span,
+                "`run_until` runs only in a test program's scenario",
+            ))
+        }
+    };
+    if in_job {
+        return scenario_only("run_until", span);
+    }
+    if until < t {
+        let unit = live(vm).system.base.clone();
+        return Err(rt(
+            "L0291",
+            span,
+            format!("`run_until` to {until} {unit}, and the run is already at {t}"),
+        ));
+    }
+    while t < until {
+        instant(vm, t)?;
+        t = live(vm).next_event(t).map_or(until, |n| n.min(until));
+    }
+    let l = live(vm);
+    l.t = until;
+    l.now = until;
+    Ok(None)
+}
+
+/// Everything that happens at `t`: publications whose deadline has come,
+/// the faults of jobs stopped at their budgets, and every job released
+/// now, run to its end in priority order.
+fn instant(vm: &mut Vm, t: i64) -> R<()> {
+    {
+        let l = live(vm);
+        let unit = l.system.base.clone();
+        l.pending.sort_by_key(|(at, seq, _, _)| (*at, *seq));
+        let due: Vec<(i64, u64, usize, Value)> =
+            l.pending.iter().filter(|p| p.0 <= t).cloned().collect();
+        l.pending.retain(|p| p.0 > t);
+        for (_, _, i, v) in due {
+            if l.conns[i].watched {
+                l.trace.push(format!(
+                    "{t} {unit}: {} := {}",
+                    l.conns[i].name,
+                    v.display()
+                ));
             }
+            l.conns[i].value = v;
         }
         // Jobs stopped at their budget, reported now (LN-508).
-        {
-            let l = live(&mut vm);
-            l.now = t;
-            late.sort_by_key(|(at, k)| (*at, *k));
-            let due: Vec<usize> = late.iter().filter(|f| f.0 <= t).map(|f| f.1).collect();
-            late.retain(|f| f.0 > t);
-            for k in due {
-                l.report(t, Fault::Overrun, system.tasks[k].part);
-            }
+        l.now = t;
+        l.late.sort_by_key(|(at, k)| (*at, *k));
+        let due: Vec<usize> = l.late.iter().filter(|f| f.0 <= t).map(|f| f.1).collect();
+        l.late.retain(|f| f.0 > t);
+        for k in due {
+            let part = l.system.tasks[k].part;
+            l.report(t, Fault::Overrun, part);
         }
-        // What the script feeds now: from outside, so at once.
-        while feed < script.feeds.len() && script.feeds[feed].0 <= t {
-            match &script.feeds[feed].1 {
-                Feed::Publish(i, v) => {
-                    let v = value_of(&vm, v);
-                    let l = live(&mut vm);
-                    if l.conns[*i].watched {
-                        trace.push(format!(
-                            "{t} {unit}: {} := {}",
-                            l.conns[*i].name,
-                            v.display()
-                        ));
-                    }
-                    l.conns[*i].value = v;
-                }
-                Feed::Send(i, v) => {
-                    let v = value_of(&vm, v);
-                    live(&mut vm).deliver(*i, v);
-                }
-                Feed::Interrupt(k) => {
-                    // Raised again while one waits: handled once, so it is
-                    // a fault (LN-1267).
-                    if raised[*k] {
-                        let l = live(&mut vm);
-                        l.now = t;
-                        l.report(t, Fault::Early, system.tasks[*k].part);
-                    }
-                    raised[*k] = true;
-                }
-                Feed::Overrun(k) => overruns[*k].push_back(script.feeds[feed].0),
-            }
-            feed += 1;
-        }
-        flush(&mut vm, &mut trace, t, &unit, system)?;
-        // Every job released now, run to its end in priority order.
-        let mut ran = vec![false; n];
-        loop {
-            let ready = order.iter().copied().find(|&k| {
+    }
+    flush(vm)?;
+    let system = live(vm).system.clone();
+    let order = live(vm).order.clone();
+    let mut ran = vec![false; system.tasks.len()];
+    loop {
+        let ready = {
+            let l = live(vm);
+            order.iter().copied().find(|&k| {
                 let task = &system.tasks[k];
                 if ran[k] {
                     return false;
                 }
-                let spaced = last[k].is_none_or(|l| l + task.separation <= t);
+                let spaced = l.last[k].is_none_or(|last| last + task.separation <= t);
                 if task.every.is_some() {
-                    next_release[k] == Some(t)
+                    l.next_release[k] == Some(t)
                 } else if task.interrupt {
-                    raised[k] && spaced
+                    l.raised[k] && spaced
                 } else if let Some(c) = task.on {
-                    spaced
-                        && !vm.process.tasks.as_ref().expect("running").conns[c]
-                            .queue
-                            .is_empty()
+                    spaced && !l.conns[c].queue.is_empty()
                 } else {
                     false
                 }
-            });
-            let Some(k) = ready else { break };
-            let task = &system.tasks[k];
-            ran[k] = true;
-            last[k] = Some(t);
-            raised[k] = false;
+            })
+        };
+        let Some(k) = ready else { break };
+        let task = &system.tasks[k];
+        ran[k] = true;
+        let (step, args, stopped, first_seq) = {
+            let l = live(vm);
+            l.last[k] = Some(t);
+            l.raised[k] = false;
             if let Some((period, _)) = task.every {
-                next_release[k] = Some(t + period);
+                l.next_release[k] = Some(t + period);
             }
-            // A job the script makes overrun is stopped at its end
+            // A job the scenario makes overrun is stopped at its end
             // (LN-508): its new state and its publications are dropped.
-            let stopped = overruns[k].front().is_some_and(|&at| at <= t);
+            let stopped = l.overruns[k].front().is_some_and(|&at| at <= t);
             if stopped {
-                overruns[k].pop_front();
+                l.overruns[k].pop_front();
             }
             let mut args: Vec<Value> = Vec::new();
-            if let Some(s) = states[k].clone() {
+            if let Some(s) = l.states[k].clone() {
                 args.push(s);
             }
-            let first_seq = live(&mut vm).seq;
-            {
-                let l = live(&mut vm);
-                l.now = t;
-                l.deadline = task.deadline;
-                if let Some(c) = task.on {
-                    args.push(l.conns[c].queue.pop_front().unwrap_or(Value::Null));
-                }
+            l.now = t;
+            l.deadline = task.deadline;
+            if let Some(c) = task.on {
+                args.push(l.conns[c].queue.pop_front().unwrap_or(Value::Null));
             }
             args.extend(task.args.iter().map(|&i| Value::Int(i as i64)));
-            let result = vm.call_step(steps[k], args)?;
-            if stopped {
-                live(&mut vm).pending.retain(|p| p.1 < first_seq);
-                late.push((t + task.budget, k));
-            } else {
-                states[k] = result;
-            }
-            flush(&mut vm, &mut trace, t, &unit, system)?;
-        }
-        // The next time anything happens.
-        let l = vm.process.tasks.as_ref().expect("running");
-        let mut next: Option<i64> = None;
-        let mut consider = |at: i64| {
-            if at > t {
-                next = Some(next.map_or(at, |n: i64| n.min(at)));
-            }
+            l.in_job = true;
+            (l.steps[k], args, stopped, l.seq)
         };
-        next_release.iter().flatten().for_each(|&at| consider(at));
-        l.pending.iter().for_each(|p| consider(p.0));
-        late.iter().for_each(|f| consider(f.0));
-        if let Some((at, _)) = script.feeds.get(feed) {
-            consider(*at);
+        let result = vm.call_step(step, args);
+        let l = live(vm);
+        l.in_job = false;
+        let result = result?;
+        if stopped {
+            l.pending.retain(|p| p.1 < first_seq);
+            l.late.push((t + task.budget, k));
+        } else {
+            l.states[k] = result;
         }
-        for k in 0..n {
-            let task = &system.tasks[k];
-            let waiting = (task.interrupt && raised[k])
-                || task.on.is_some_and(|c| !l.conns[c].queue.is_empty());
-            if waiting {
-                consider(last[k].map_or(t + 1, |l| (l + task.separation).max(t + 1)));
-            }
-        }
-        match next {
-            Some(at) => t = at,
-            None => break,
-        }
+        flush(vm)?;
     }
-    let _ = trace;
     Ok(())
 }
 
 /// Write the faults reported and what the watched connections did, in
 /// order.
-fn flush(
-    vm: &mut crate::vm::Vm,
-    trace: &mut Vec<String>,
-    t: i64,
-    unit: &str,
-    system: &System,
-) -> Result<(), Diagnostic> {
-    let faults = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").faults);
-    for (at, kind, source) in faults {
-        let task = || {
-            system
-                .tasks
-                .iter()
-                .find(|t| t.part == source)
-                .map_or("", |t| t.name.as_str())
-        };
-        let what = match kind {
-            Fault::Overrun => format!("`{}` overran its budget and was stopped", task()),
-            Fault::Dropped => format!(
-                "`{}` was full and dropped its oldest item, the first time",
+fn flush(vm: &mut Vm) -> R<()> {
+    let lines = {
+        let l = live(vm);
+        let system = l.system.clone();
+        let unit = &system.base;
+        for (at, kind, source) in std::mem::take(&mut l.faults) {
+            let task = || {
                 system
-                    .conns
+                    .tasks
                     .iter()
-                    .find(|c| c.part == Some(source))
-                    .map_or("", |c| c.name.as_str())
-            ),
-            Fault::Early => format!("`{}` was raised again while one was waiting", task()),
-        };
-        trace.push(format!(
-            "{at} {unit}: fault: {what} ({}, {})",
-            kind.member(),
-            system.parts.get(source).map_or("", String::as_str)
-        ));
-    }
-    let sent = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").sent);
-    for (i, v) in sent {
-        let name = vm.process.tasks.as_ref().expect("running").conns[i]
-            .name
-            .clone();
-        trace.push(format!("{t} {unit}: {name} <- {}", v.display()));
-    }
-    for line in trace.drain(..) {
+                    .find(|t| t.part == source)
+                    .map_or("", |t| t.name.as_str())
+            };
+            let what = match kind {
+                Fault::Overrun => format!("`{}` overran its budget and was stopped", task()),
+                Fault::Dropped => format!(
+                    "`{}` was full and dropped its oldest item, the first time",
+                    system
+                        .conns
+                        .iter()
+                        .find(|c| c.part == Some(source))
+                        .map_or("", |c| c.name.as_str())
+                ),
+                Fault::Early => format!("`{}` was raised again while one was waiting", task()),
+            };
+            l.trace.push(format!(
+                "{at} {unit}: fault: {what} ({}, {})",
+                kind.member(),
+                system.parts.get(source).map_or("", String::as_str)
+            ));
+        }
+        let now = l.now;
+        for (i, v) in std::mem::take(&mut l.sent) {
+            let name = l.conns[i].name.clone();
+            l.trace
+                .push(format!("{now} {unit}: {name} <- {}", v.display()));
+        }
+        std::mem::take(&mut l.trace)
+    };
+    for line in lines {
         vm.write_line(&line)?;
     }
     Ok(())

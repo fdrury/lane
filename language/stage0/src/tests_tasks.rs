@@ -1,6 +1,7 @@
 //! Tasks (LN-500 to LN-512): connections in source (L0854, L0855), the
-//! wiring against the bakery (L0856 to L0859, L0863, L0864), scripts
-//! (L0865), and runs in logical time on the VM.
+//! wiring against the bakery (L0856 to L0859, L0863, L0864), test
+//! programs and their scenarios (L0865, LN-1265), and runs in logical time
+//! on the VM.
 
 use std::path::PathBuf;
 
@@ -19,24 +20,44 @@ choice Fault_Kind {
 }
 ";
 
-const PROGRAM: &str = "program sys {\n    clock: release_microseconds,\n}\n";
+/// The program with tasks, `sys.lane`, and its test program, `test.lane`,
+/// whose scenario is `scenario` (LN-1265).
+const PROGRAM: &str = "program sys {\n    clock: release_microseconds,\n}\n\nprogram test {\n    tests: sys,\n    main: scenario,\n}\n";
+
+/// A scenario that only runs the system until 1 ms.
+const RUN_ONLY: &str = "constant END__RELEASE_MICROSECONDS_I := 1000;
+
+procedure scenario(void) {
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
 
 /// A project in a folder of its own: the bakery (after the program
-/// block), the recipe, and `sys.lane`.
-fn project(name: &str, bakery: &str, source: &str) -> PathBuf {
+/// blocks), the recipe, `sys.lane`, and the test program `test.lane`.
+fn project(name: &str, bakery: &str, source: &str, test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lane-tasks-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("lane.bakery"), format!("{PROGRAM}\n{bakery}")).unwrap();
     std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
     std::fs::write(dir.join("sys.lane"), source).unwrap();
+    std::fs::write(dir.join("test.lane"), test).unwrap();
     dir
 }
 
+/// The program with tasks, loaded.
 fn load(name: &str, bakery: &str, source: &str) -> Loaded {
-    let dir = project(name, bakery, source);
+    let dir = project(name, bakery, source, RUN_ONLY);
     let path = dir.join("sys.lane");
     crate::project::load(&path, source).unwrap()
+}
+
+/// Its test program, `test`, loaded (LN-1265).
+fn tested(name: &str, bakery: &str, source: &str, test: &str) -> Loaded {
+    let dir = project(name, bakery, source, test);
+    let path = dir.join("test.lane");
+    crate::project::load(&path, test).unwrap()
 }
 
 fn errors(l: &Loaded) -> Vec<&Diagnostic> {
@@ -50,32 +71,37 @@ fn codes(l: &Loaded) -> Vec<&'static str> {
     errors(l).iter().map(|d| d.code).collect()
 }
 
-/// Run a checked system with `script`: what it wrote, or the error.
-fn run(l: &Loaded, script: &str) -> Result<String, String> {
+/// Run a checked test program's scenario `entry`: what it wrote, or the
+/// error.
+fn run_entry(l: &Loaded, entry: &str) -> Result<String, String> {
+    if !errors(l).is_empty() {
+        return Err(format!("{:#?}", l.diags));
+    }
     let system = l
         .system
         .as_ref()
         .unwrap_or_else(|| panic!("{:#?}", l.diags));
-    let (plan, d) = crate::tasks::run::read_script(script, system, &l.program);
-    let Some(plan) = plan else {
-        return Err(format!("{d:#?}"));
-    };
     let mut out = Vec::new();
     let process = crate::process::Process::new(
         Vec::new(),
         Box::new(std::io::empty()),
         Box::new(std::io::sink()),
     );
-    crate::tasks::run::run(
+    crate::tasks::run::run_scenario(
         &l.program,
         system,
-        &plan,
+        entry,
         std::env::temp_dir(),
         &mut out,
         process,
     )
     .map_err(|e| format!("{e:#?}"))?;
     Ok(String::from_utf8(out).unwrap())
+}
+
+/// Run a test program's bakery scenario, `scenario`.
+fn run(l: &Loaded) -> Result<String, String> {
+    run_entry(l, "scenario")
 }
 
 const PIPE_BAKERY: &str = "shared raw__rpm_i_shared {
@@ -133,28 +159,27 @@ fn shared_values_follow_logical_execution_time() {
     assert_eq!(system.tasks[0].priority, 0);
     assert_eq!(system.tasks[1].priority, 1);
     assert_eq!(system.tasks[1].every, Some((2000, 0)));
-    let script = "run {
-    until__milliseconds: 7,
-}
+    let scenario = "constant LOW__RPM_I := 700;
+constant HIGH__RPM_I := 900;
+constant CHANGE__RELEASE_MICROSECONDS_I := 2500;
+constant END__RELEASE_MICROSECONDS_I := 7000;
 
-publish raw__rpm_i_shared {
-    at__milliseconds: 0,
-    value: 700,
-}
-
-publish raw__rpm_i_shared {
-    at__microseconds: 2500,
-    value: 900,
-}
-
-watch speed__rpm_i_shared {
+procedure scenario(raw__rpm_i_shared range 0 .. 9000,
+        speed__rpm_i_shared range 0 .. 9000) {
+    watch(speed__rpm_i_shared);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, HIGH__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
 }
 ";
-    // The sensor's job at 0 reads 700 at once (the script writes from
+    let t = tested("let-test", PIPE_BAKERY, PIPE, scenario);
+    // The sensor's job at 0 reads 700 at once (the scenario writes from
     // outside); what it publishes is seen at its deadline, 1 ms. The
     // control job at 2 ms sees what the sensor's job at 1 ms published,
     // seen at 2 ms: publications come before releases at one instant.
-    let out = run(&l, script).unwrap();
+    let out = run(&t).unwrap();
     assert_eq!(
         out,
         "0: job 0 sees 0
@@ -170,7 +195,7 @@ watch speed__rpm_i_shared {
 "
     );
     // The same every time: nothing depends on how long a job took.
-    assert_eq!(run(&l, script).unwrap(), out);
+    assert_eq!(run(&t).unwrap(), out);
 }
 
 #[test]
@@ -226,7 +251,9 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
     // The logger takes one item a release, at least 1 ms apart (3.6).
     // The first drop is a fault, written whether or not a health step
     // is told (LN-1264).
-    let out = run(&l, "run {\n    until__milliseconds: 12,\n}\n").unwrap();
+    let until = RUN_ONLY.replace("1000", "12_000");
+    let t = tested("drops-test", bakery, source, &until);
+    let out = run(&t).unwrap();
     assert_eq!(
         out,
         "0 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, FAULTS__TASK_PART)\n\
@@ -346,9 +373,17 @@ fn an_overrunning_job_is_stopped_and_the_health_step_told() {
     // published is never seen (LN-508). What it sent stays sent, so the
     // next job's item fills the channel, and its first drop is told too
     // (LN-1264).
-    let script =
-        "run {\n    until__milliseconds: 30,\n}\noverrun counter {\n    at__milliseconds: 6,\n}\n";
-    let out = run(&l, script).unwrap();
+    let scenario = "constant LATE__RELEASE_MICROSECONDS_I := 6000;
+constant END__RELEASE_MICROSECONDS_I := 30_000;
+
+procedure scenario(void) {
+    run_until(LATE__RELEASE_MICROSECONDS_I);
+    overrun(COUNTER__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+    let out = run(&tested("health-test", HEALTH_BAKERY, HEALTH, scenario)).unwrap();
     assert_eq!(
         out,
         "5000: speed 0\n\
@@ -374,9 +409,14 @@ fn an_overrunning_job_is_stopped_and_the_health_step_told() {
     );
     let blocks: Vec<&str> = HEALTH_BAKERY.split("\n\n").collect();
     let reversed: Vec<&str> = blocks.iter().rev().map(|b| b.trim_end()).collect();
-    let l2 = load("health-reordered", &(reversed.join("\n\n") + "\n"), HEALTH);
+    let l2 = tested(
+        "health-reordered",
+        &(reversed.join("\n\n") + "\n"),
+        HEALTH,
+        scenario,
+    );
     assert!(errors(&l2).is_empty(), "{:#?}", l2.diags);
-    assert_eq!(run(&l2, script).unwrap(), out);
+    assert_eq!(run(&l2).unwrap(), out);
     let missing = HEALTH.replace(
         "        MONITOR__TASK_PART {\n            write_output(\"monitor\\n\");\n            leave context_source;\n        }\n",
         "",
@@ -392,7 +432,7 @@ fn an_overrunning_job_is_stopped_and_the_health_step_told() {
     let l4 = load("health-clash", &clash, HEALTH);
     assert!(codes(&l4).contains(&"L0290"), "{:#?}", l4.diags);
     // The health step takes the runtime's fault record (L0858), and a
-    // script makes only a task of the bakery overrun (L0865).
+    // scenario makes only a task of the bakery overrun (L0865).
     let wrong = "constant MOST__COUNT_I := 1000;
 
 procedure counted__count_i(old__count_i range 0 .. 1000,
@@ -420,12 +460,11 @@ procedure handled__count_i(old__count_i range 0 .. 1000, fault__fault_kind) rang
         codes(&load("health-item", HEALTH_BAKERY, wrong)),
         vec!["L0858"]
     );
-    let bad = run(
-        &l,
-        "run {\n    until__milliseconds: 30,\n}\noverrun nobody {\n    at__milliseconds: 6,\n}\n",
-    );
-    assert!(bad
-        .unwrap_err()
+    let nobody = scenario.replace("COUNTER__TASK_PART", "FAULTS__TASK_PART");
+    let bad = tested("health-nobody", HEALTH_BAKERY, HEALTH, &nobody);
+    assert_eq!(codes(&bad), vec!["L0865"], "{:#?}", bad.diags);
+    assert!(errors(&bad)[0]
+        .message
         .contains("no task, interrupt, or health step"));
 }
 
@@ -474,8 +513,21 @@ procedure logged__count_i(old__count_i range 0 .. 1000, edge__count_i range 0 ..
     assert!(s.tasks[0].interrupt && s.tasks[0].priority == 0);
     // An edge inside the separation waits for it, as the pending flag
     // holds it (3.7).
-    let script = "run {\n    until__milliseconds: 2,\n}\n\ninterrupt edge {\n    program: sys,\n    at__microseconds: 10,\n}\n\ninterrupt edge {\n    program: sys,\n    at__microseconds: 200,\n}\n";
-    assert_eq!(run(&l, script).unwrap(), "10: edge 0\n510: edge 1\n");
+    let scenario = "constant FIRST__RELEASE_MICROSECONDS_I := 10;
+constant SECOND__RELEASE_MICROSECONDS_I := 200;
+constant END__RELEASE_MICROSECONDS_I := 2000;
+
+procedure scenario(void) {
+    run_until(FIRST__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(SECOND__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+    let t = tested("irq-test", bakery, source, scenario);
+    assert_eq!(run(&t).unwrap(), "10: edge 0\n510: edge 1\n");
 }
 
 #[test]
@@ -576,22 +628,142 @@ fn the_wiring_is_checked_against_the_bakery() {
 }
 
 #[test]
-fn scripts_feed_only_what_the_world_outside_writes() {
-    let l = load("script", PIPE_BAKERY, PIPE);
-    let system = l.system.as_ref().unwrap();
-    let bad = |script: &str| {
-        let (plan, d) = crate::tasks::run::read_script(script, system, &l.program);
-        assert!(plan.is_none(), "{script}");
-        assert_eq!(d[0].code, "L0865", "{d:#?}");
-        d[0].message.clone()
+fn a_scenario_writes_only_what_the_world_outside_writes() {
+    // LN-1265: a test program's scenario is the world outside the
+    // program it tests.
+    let bad = |name: &str, scenario: &str| -> Vec<(&'static str, String)> {
+        let t = tested(name, PIPE_BAKERY, PIPE, scenario);
+        errors(&t)
+            .iter()
+            .map(|d| (d.code, d.message.clone()))
+            .collect()
     };
-    assert!(bad("watch speed__rpm_i_shared {\n}\n").contains("no `run` block"));
-    let m = bad("run {\n    until__milliseconds: 5,\n}\npublish speed__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 5,\n}\n");
-    assert!(m.contains("written by a step"), "{m}");
-    let m = bad("run {\n    until__milliseconds: 5,\n}\npublish raw__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 99_999,\n}\n");
-    assert!(m.contains("outside the range"), "{m}");
-    let m = bad("run {\n    until__seconds: 5,\n}\n");
-    assert!(m.contains("convert") || m.contains("seconds"), "{m}");
+    let head = "constant FIVE__RPM_I := 5;
+constant END__RELEASE_MICROSECONDS_I := 5000;
+
+";
+    // A connection a step writes.
+    let e = bad(
+        "scenario-step",
+        &format!("{head}procedure scenario(speed__rpm_i_shared range 0 .. 9000) {{\n    publish(speed__rpm_i_shared, FIVE__RPM_I);\n    run_until(END__RELEASE_MICROSECONDS_I);\n    return;\n}}\n"),
+    );
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!(e[0].0, "L0865");
+    assert!(e[0].1.contains("written by a step"), "{e:#?}");
+    // A connection the program has none of, and a range that differs.
+    let e = bad(
+        "scenario-unknown",
+        &format!(
+            "{head}procedure scenario(torque__rpm_i_shared range 0 .. 9000) {{\n    return;\n}}\n"
+        ),
+    );
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "L0865" && m.contains("names no shared value of `sys`")),
+        "{e:#?}"
+    );
+    let e = bad(
+        "scenario-range",
+        &format!("{head}procedure scenario(raw__rpm_i_shared range 0 .. 10) {{\n    return;\n}}\n"),
+    );
+    assert_eq!(
+        e.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+        vec!["L0858"],
+        "{e:#?}"
+    );
+    // A value outside the connection's range.
+    let e = bad(
+        "scenario-value",
+        "constant HUGE__RPM_I := 99_999;\n\nprocedure scenario(raw__rpm_i_shared range 0 .. 9000) {\n    publish(raw__rpm_i_shared, HUGE__RPM_I);\n    return;\n}\n",
+    );
+    assert!(!e.is_empty(), "a value outside the range");
+    // A time that isn't a reading of the clock.
+    let e = bad(
+        "scenario-time",
+        "constant FIVE__SECONDS_I := 5;\n\nprocedure scenario(void) {\n    run_until(FIVE__SECONDS_I);\n    return;\n}\n",
+    );
+    assert!(!e.is_empty(), "a time in seconds");
+    // `raise` names an interrupt; the pipe has none.
+    let e = bad(
+        "scenario-raise",
+        "procedure scenario(void) {\n    raise(SENSOR__TASK_PART);\n    return;\n}\n",
+    );
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert!(e[0].1.contains("is not one"), "{e:#?}");
+    // A step can't drive the system, and a program with no test can't.
+    let driving = PIPE.replace(
+        "    publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));\n",
+        "    publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));\n    watch(speed__rpm_i_shared);\n",
+    );
+    let l = load("scenario-step-drives", PIPE_BAKERY, &driving);
+    assert!(codes(&l).contains(&"L0865"), "{:#?}", l.diags);
+    let t = tested("scenario-step-drives-test", PIPE_BAKERY, &driving, RUN_ONLY);
+    assert!(codes(&t).contains(&"L0865"), "{:#?}", t.diags);
+    // The scenario's own checks: it takes only connections.
+    let e = bad(
+        "scenario-signature",
+        "procedure scenario(speed__rpm_i range 0 .. 9000) {\n    return;\n}\n",
+    );
+    assert!(e.iter().any(|(c, _)| *c == "L0865"), "{e:#?}");
+    // Running back in time stops the run.
+    let back = "constant LATE__RELEASE_MICROSECONDS_I := 5000;
+constant EARLY__RELEASE_MICROSECONDS_I := 1000;
+
+procedure scenario(void) {
+    run_until(LATE__RELEASE_MICROSECONDS_I);
+    run_until(EARLY__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+    let t = tested("scenario-back", PIPE_BAKERY, PIPE, back);
+    let e = run(&t).unwrap_err();
+    assert!(e.contains("L0291"), "{e}");
+    // A scenario that checks what the system did, with `latest`, and gives
+    // a status (R122).
+    let checked = "constant LOW__RPM_I := 700;
+constant END__RELEASE_MICROSECONDS_I := 2000;
+
+procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9000,
+        speed__rpm_i_shared range 0 .. 9000) {
+    variable status__check_status := FAILED__CHECK_STATUS;
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    start context_seen if latest(speed__rpm_i_shared) == LOW__RPM_I {
+        status__check_status := PASSED__CHECK_STATUS;
+        leave context_seen;
+    } end context_seen
+    return status__check_status;
+}
+";
+    let dir = project("scenario-status", PIPE_BAKERY, PIPE, checked);
+    let bakery = std::fs::read_to_string(dir.join("lane.bakery")).unwrap();
+    std::fs::write(
+        dir.join("lane.bakery"),
+        bakery.replace("main: scenario,", "main: scenario__check_status,"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("check.recipe"),
+        "choice Check_Status {\n    PASSED__CHECK_STATUS,\n    FAILED__CHECK_STATUS,\n}\n\nencoding Check_Status exit_code {\n    PASSED__CHECK_STATUS := 0,\n    FAILED__CHECK_STATUS := 3,\n}\n",
+    )
+    .unwrap();
+    let t = crate::project::load(&dir.join("test.lane"), checked).unwrap();
+    assert!(errors(&t).is_empty(), "{:#?}", t.diags);
+    let system = t.system.as_ref().unwrap();
+    let status = crate::tasks::run::run_scenario(
+        &t.program,
+        system,
+        "scenario__check_status",
+        std::env::temp_dir(),
+        &mut Vec::new(),
+        crate::process::Process::new(
+            Vec::new(),
+            Box::new(std::io::empty()),
+            Box::new(std::io::sink()),
+        ),
+    )
+    .unwrap();
+    assert_eq!(status, 0);
 }
 
 #[test]
@@ -712,18 +884,23 @@ fn the_idle_speed_example_runs_as_expected() {
     let source = std::fs::read_to_string(&path).unwrap();
     let l = crate::project::load(&path, &source).unwrap();
     assert!(l.diags.is_empty(), "{:#?}", l.diags);
-    let script = std::fs::read_to_string(dir.join("idle_speed.script")).unwrap();
+    // Its test program's two scenarios (LN-1265).
+    let test_path = dir.join("idle_speed_test.lane");
+    let test = std::fs::read_to_string(&test_path).unwrap();
+    let t = crate::project::load(&test_path, &test).unwrap();
+    assert!(t.diags.is_empty(), "{:#?}", t.diags);
+    assert_eq!(t.tests.as_deref(), Some("idle_speed"));
+    assert_eq!(t.main.as_deref(), Some("idled"));
     let expected = std::fs::read_to_string(dir.join("idle_speed.expected"))
         .unwrap()
         .replace("\r\n", "\n");
-    assert_eq!(run(&l, &script).unwrap(), expected);
+    assert_eq!(run_entry(&t, "idled").unwrap(), expected);
     // With faults: a stopped job and a bouncing interrupt (LN-508,
     // LN-1267).
-    let script = std::fs::read_to_string(dir.join("idle_speed_faults.script")).unwrap();
     let expected = std::fs::read_to_string(dir.join("idle_speed_faults.expected"))
         .unwrap()
         .replace("\r\n", "\n");
-    assert_eq!(run(&l, &script).unwrap(), expected);
+    assert_eq!(run_entry(&t, "faulted").unwrap(), expected);
     // Its timing: every step within its budget and every deadline met on
     // its target's core (`lane timing`, section 4.3).
     let (text, diags) = timing(&l, true);
@@ -763,6 +940,11 @@ task sensor {{
     deadline__milliseconds: {every},
     budget__microseconds: 200,
 }}
+
+program {program}_test {{
+    tests: {program},
+    main: fed,
+}}
 "
         )
     };
@@ -780,11 +962,27 @@ task sensor {{
 "
         )
     };
-    let script = "run {\n    until__milliseconds: 4,\n}\n\npublish speed__rpm_i_shared {\n    at__milliseconds: 1,\n    value: 700,\n}\n";
+    // Each program's test program, which feeds its own speed.
+    let scenario = "constant FED_SPEED__RPM_I := 700;
+constant FED__RELEASE_MICROSECONDS_I := 1000;
+constant END__RELEASE_MICROSECONDS_I := 4000;
+
+procedure fed(speed__rpm_i_shared range 0 .. 9000) {
+    run_until(FED__RELEASE_MICROSECONDS_I);
+    publish(speed__rpm_i_shared, FED_SPEED__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
     for which in ["front", "rear"] {
         std::fs::write(
             dir.join("ecus").join(format!("{which}.lane")),
             source(which),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ecus").join(format!("{which}_test.lane")),
+            scenario,
         )
         .unwrap();
     }
@@ -804,7 +1002,10 @@ task sensor {{
         let system = l.system.as_ref().unwrap();
         assert_eq!(system.program, format!("ecus::{which}"));
         assert_eq!(system.tasks.len(), 1);
-        assert_eq!(run(&l, script).unwrap(), expected);
+        let test_path = dir.join("ecus").join(format!("{which}_test.lane"));
+        let t = crate::project::load(&test_path, scenario).unwrap();
+        assert_eq!(t.tests.as_deref(), Some(format!("ecus::{which}").as_str()));
+        assert_eq!(run_entry(&t, "fed").unwrap(), expected);
         let (text, diags) = timing(&l, true);
         assert!(diags.is_empty(), "{text}\n{diags:#?}");
         assert!(

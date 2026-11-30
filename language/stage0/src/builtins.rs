@@ -60,7 +60,7 @@ pub const READ_FUNCTIONS: &[&str] = &[
 pub const CONNECTION_BUILTINS: &[&str] = &["latest", "publish", "send", "received"];
 
 /// The concurrency built-ins (LN-502, LN-509), which only a job of a
-/// program with tasks runs.
+/// program with tasks or a test program's scenario runs (LN-1265).
 pub const TASK_BUILTINS: &[&str] = &[
     "latest",
     "publish",
@@ -68,7 +68,17 @@ pub const TASK_BUILTINS: &[&str] = &[
     "received",
     "release_time",
     "clock_time",
+    "run_until",
+    "raise",
+    "overrun",
+    "watch",
 ];
+
+/// The built-ins a test program's scenario drives the system with
+/// (LN-1265), which only its own file's routines call: run until a time,
+/// raise an interrupt, make a task's next job overrun its budget, and
+/// watch a connection.
+pub const SCENARIO_BUILTINS: &[&str] = &["run_until", "raise", "overrun", "watch"];
 
 /// The built-ins whose result is a type the language provides in its own
 /// recipe (`process::RECIPE`): (built-in, type, lowercased).
@@ -316,6 +326,28 @@ pub const ALL: &[Builtin] = &[
         name: "clock_time",
         is_procedure: false,
         arity: 0,
+    },
+    // A test program's scenario (LN-1265): procedures, since they drive
+    // the system.
+    Builtin {
+        name: "run_until",
+        is_procedure: true,
+        arity: 1,
+    },
+    Builtin {
+        name: "raise",
+        is_procedure: true,
+        arity: 1,
+    },
+    Builtin {
+        name: "overrun",
+        is_procedure: true,
+        arity: 1,
+    },
+    Builtin {
+        name: "watch",
+        is_procedure: true,
+        arity: 1,
     },
 ];
 

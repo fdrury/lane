@@ -4595,6 +4595,25 @@ impl UnitChecker {
                 }
             };
         }
+        // LN-1265: a scenario runs until a time, a reading of the clock;
+        // the others take a connection or a member of `Task_Part`.
+        if name == "run_until" {
+            if let (Some(clock), Some(a)) = (self.clock.clone(), args.first()) {
+                let want = self.number_u(&format!("{clock}_i"));
+                self.store(
+                    &want,
+                    &arg(0),
+                    a,
+                    "the time `run_until` runs to",
+                    None,
+                    Dest::Converts,
+                );
+            }
+            return U::Skip;
+        }
+        if matches!(name, "raise" | "overrun" | "watch") {
+            return U::Skip;
+        }
         // LN-509: the time, in the bakery's clock unit.
         if matches!(name, "release_time" | "clock_time") {
             return match &self.clock {

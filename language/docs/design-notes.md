@@ -145,7 +145,7 @@ a real name carries its unit (L0406).
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
-| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
+| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
@@ -3588,16 +3588,53 @@ listed at the end.
   (L0857); what a connection carries, and every starting value, the same
   everywhere (L0858); and no module-level variable in a program with
   tasks (R53, L0864). A connection the world outside writes (a register,
-  or on the VM a test script) is marked `outside: true` (LN-1262).
-- **On the VM**, `lane run prog.lane --script prog.script` releases each
-  job at its time and runs it to its end, in priority order at one
-  instant, each in no logical time, with logical execution time for
-  shared values. The script feeds the `outside` connections, raises
-  interrupts, and watches connections (L0865, LN-1265). An event task
-  takes one item per release, at least its separation apart; an
-  interrupt raised early waits for its separation. Results don't depend
-  on how long a job took, so a host run is evidence about the target's
-  results whenever every deadline is met (LN-1266 for channels).
+  or on the VM a test program's scenario) is marked `outside: true`
+  (LN-1262).
+- **On the VM, driven by a test program** (LN-1265, section 7.2 of the
+  proposal). A program with tasks has no main; a test program drives
+  it. The bakery declares it with the program it tests and its
+  scenario, `program idle_speed_test {` with `tests: idle_speed,` and
+  `main: idled,`, and its file is compiled with the tested program's as
+  one program (the smallest of R43's variants: a file added, no body
+  replaced). The scenario is a procedure whose parameters are the
+  connections it feeds, reads, or watches, named and ranged as the
+  steps' are:
+
+  ```
+  procedure idled(raw_speed__rpm_i_shared range 0 .. 8000,
+          demand__percent_i_shared range 0 .. 100) {
+      watch(demand__percent_i_shared);
+      publish(raw_speed__rpm_i_shared, SLOW__RPM_I);
+      run_until(SPEED_UP__RELEASE_MICROSECONDS_I);
+      publish(raw_speed__rpm_i_shared, FAST__RPM_I);
+      run_until(TRIPPED__RELEASE_MICROSECONDS_I);
+      raise(OVERSPEED_SWITCH__TASK_PART);
+      run_until(END__RELEASE_MICROSECONDS_I);
+      return;
+  }
+  ```
+
+  It is the world outside: it publishes and sends, at once, only to
+  `outside` connections. `run_until(t)` runs every instant before `t`,
+  a reading of the clock, and the scenario then acts at `t` before
+  anything else does (a `t` before now is L0291). `raise(PART)` raises
+  an interrupt and `overrun(PART)` makes a task's next job overrun its
+  budget, both naming a member of `Task_Part`; `watch(c)` writes each
+  value a connection takes from then on; `latest(x)` reads a shared
+  value now, so a scenario can check results and give a status (R122).
+  Only the test program's own file calls these (L0865).
+  `lane run idle_speed_test.lane` runs the bakery's scenario, and
+  `--main faulted` another. Each job is released at its time and run to
+  its end, in priority order at one instant, each in no logical time,
+  with logical execution time for shared values. An event task takes one
+  item per release, at least its separation apart; an interrupt raised
+  early waits for its separation. Results don't depend on how long a job
+  took, so a host run is evidence about the target's results whenever
+  every deadline is met (LN-1266 for channels). SCADE Test scripts a
+  scenario in a notation of its own, Simulink Test in a Test Sequence's
+  table of steps with `verify`, and VectorCAST in test-case tables; a
+  Lane scenario is Lane, checked against the program's types, units, and
+  ranges.
 - **The health step** (LN-508, section 4.4 of the proposal): a
   `health` block declares an event task on the runtime's own fault
   channel (LN-1300), told of each fault as a `Task_Fault`, a record the
@@ -3632,11 +3669,11 @@ listed at the end.
       return new__health_log;
   }
   ```
-- **On the VM**, which has no real time, a script's `overrun task {
-  at__milliseconds: 30, }` makes that task's next job overrun: it runs,
-  then is stopped before it returns, and the fault is reported at its
-  release plus its budget (LN-1302). Every fault is written to the run's
-  output, with or without a health step (LN-1303).
+- **On the VM**, which has no real time, a scenario's
+  `overrun(IDLE_CONTROL__TASK_PART);` makes that task's next job
+  overrun: it runs, then is stopped before it returns, and the fault is
+  reported at its release plus its budget (LN-1302). Every fault is
+  written to the run's output, with or without a health step (LN-1303).
 - **Timing** (12.3): `lane timing` gives each function's WCET, each
   step's against its budget, and each task's response time against its
   deadline, with the connections between tasks and the steps that read
@@ -3854,6 +3891,11 @@ source (LN-510); they are in the bakery, in the same units.
   - **spy:** records calls.
 
   A double can never be linked into a production build. Syntax is open.
+- **Test programs** (built for programs with tasks, 11.1, LN-1265): a
+  `program` block with `tests: <program>` compiles its own file with the
+  program it tests, and its `main` is a scenario that drives the tasks
+  in logical time. It is the one variant built: a file added, no body
+  replaced.
 
 ### 12.3 Timing analysis (built in stage 0 for one abstract core)
 
@@ -4249,7 +4291,11 @@ for the owner (LN-833).
 - **`program`** is named by its file's path from the root, with `::`
   between folders (`program tools::compare_routes` is
   `tools/compare_routes.lane`, LN-527), and names its `main` procedure
-  (R45, K10), or, for a program with tasks, its `clock` (below).
+  (R45, K10), or, for a program with tasks, its `clock` (below). A test
+  program names the program with tasks it `tests` and its scenario as
+  its `main` (`program idle_speed_test {` with `tests: idle_speed,` and
+  `main: idled,`, 11.1, LN-1265); it has no clock of its own (L0883),
+  and what it tests has one (L0884).
   `lane run`, `check --proven`, and `build` start there unless `--main`
   says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
@@ -4400,7 +4446,9 @@ for the owner (LN-833).
   Advent of Code bakery has no program blocks: its folders (`2015`) are
   not names, and each day has several starts (LN-666).
 - Declarative escape hatches, not built yet:
-  - variants, by package substitution at `.liner` boundaries;
+  - variants, by package substitution at `.liner` boundaries (a test
+    program, which adds a file to a program with tasks and replaces no
+    body, is built: `tests:` below, LN-1265);
   - workspaces;
   - target files (memory map, partitions, timing model).
 

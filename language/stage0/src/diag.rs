@@ -651,6 +651,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       with `String::from_utf8`; Lane's hole is the one way to build text.",
     ),
     (
+        "L0291",
+        "A scenario runs back in time (run time)",
+        "A test program's scenario drives the system in logical time (LN-1265): \
+      `run_until(t);` runs every instant from the run's time to just before `t`, and the \
+      scenario then acts at `t`. Time never goes back, so a `t` before the run's time stops \
+      the run: what the system did before it can't be undone. A scenario reads in time \
+      order, as a test of a real system runs.\n\
+      Fix: write the scenario's steps in time order, each `run_until` at or after the last \
+      (`release_time()` gives the run's time).",
+    ),
+    (
         "L0290",
         "Two parts of a program's system with one name in `Task_Part`",
         "A program with tasks gets a choice, `Task_Part`, made from its bakery (LN-1301): one \
@@ -1742,11 +1753,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1050",
         "A job's built-in outside a job (run time)",
         "`latest`, `publish`, `send`, `received`, `release_time()`, `clock_time()`, and a \
-      channel's `.dropped()` act on a running system of tasks (LN-502, LN-509). A program \
-      with tasks runs its steps in logical time (`lane run prog.lane --script prog.script`); \
-      a main procedure given with `--main` runs alone, with no tasks around it, so it stops \
-      here.\n\
-      Fix: run the program with its script, or call the step from a test with no task \
+      channel's `.dropped()` act on a running system of tasks (LN-502, LN-509), and a \
+      scenario's `run_until`, `raise`, `overrun`, and `watch` drive one (LN-1265). A \
+      program with tasks runs its steps in logical time when a test program's scenario \
+      drives it (`lane run idle_speed_test.lane`); a main procedure given with `--main` \
+      runs alone, with no tasks around it, so it stops here, as a scenario's built-in does \
+      in a job.\n\
+      Fix: run the program's test program, or call the step from a test with no task \
       built-ins in its path.",
     ),
     (
@@ -2956,22 +2969,29 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0865",
-        "A test script",
-        "`lane run prog.lane --script prog.script` runs a program with tasks on the VM in \
-      logical time (section 7.2 of the concurrency proposal). The script is written as the \
-      bakery is: `run { until__milliseconds: 100, }` says how long the run lasts; `publish \
-      raw__rpm_i_shared { at__milliseconds: 40, value: 950, }` and `send c_channel { ... }` \
-      feed a connection the bakery marks `outside: true` (a script never writes what a step \
-      writes); `interrupt overspeed_switch { at__microseconds: 55_250, }` raises an \
-      interrupt; `overrun idle_control { at__milliseconds: 30, }` makes the task's first job \
-      released at or after that time overrun its budget (the VM has no real time, LN-508): it \
-      runs, then is stopped before it returns, so its task keeps its old state and its \
-      publications are never seen, and the fault is reported when its budget runs out; \
-      `watch demand__percent_i_shared { }` writes each value a connection takes. A value is \
-      a whole number in range, a flag, or a constant of the program of the type the \
-      connection carries, and each time converts exactly to the clock. Each fault (a stopped \
-      job, a channel's first drop, an interrupt raised again while one waits) is written to \
-      the run's output, and told to the health step if the bakery has a `health` block.",
+        "A test program's scenario",
+        "A program with tasks runs on the VM in logical time when a test program drives it \
+      (section 7.2 of the concurrency proposal, LN-1265). The bakery declares the test \
+      program with the program it tests and its scenario: `program idle_speed_test {`, \
+      then `tests: idle_speed,` and `main: idled,`. Its file is compiled with the tested \
+      program's, as one program. The scenario is a procedure whose parameters are the \
+      connections it feeds, reads, or watches, named as the bakery names them, with the \
+      ranges the steps declare. It is the world outside the program: `publish(x_shared, v);` \
+      and `send(c_channel, item);` act at once, only on a connection the bakery marks \
+      `outside: true` (a step writes the others, and each has one writer), and it never \
+      takes a channel's items with `received`. `run_until(t);` runs every instant before \
+      `t`, a reading of the clock, and the scenario then acts at `t` before anything else \
+      does; `raise(OVERSPEED_SWITCH__TASK_PART);` raises an interrupt, and \
+      `overrun(IDLE_CONTROL__TASK_PART);` makes the task's next job overrun its budget (the \
+      VM has no real time, LN-508): it runs, then is stopped before it returns, so its task \
+      keeps its old state and its publications are never seen; `watch(c);` writes each \
+      value a connection takes from then on; `latest(x_shared)` reads a value now. These \
+      four built-ins are written only in the test program's own file: a step never drives \
+      the system. Each fault (a stopped job, a channel's first drop, an interrupt raised \
+      again while one waits) is written to the run's output, and told to the health step \
+      if the program has a `health` block.\n\
+      Fix: write the scenario as a procedure of the test program, taking the connections \
+      it uses, and name an interrupt or task by its member of `Task_Part`.",
     ),
     (
         "L0873",

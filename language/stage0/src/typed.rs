@@ -1745,7 +1745,7 @@ impl<'p> Typer<'p> {
                 Some(Type::Connection(_, item)) => Type::Nullable(item.clone()),
                 _ => Type::Unknown,
             },
-            "publish" | "send" => Type::Void,
+            "publish" | "send" | "run_until" | "raise" | "overrun" | "watch" => Type::Void,
             "release_time" | "clock_time" => Type::Whole,
             "to_byte" => Type::Byte,
             // Two members of one ordered choice (LN-300): one of them.

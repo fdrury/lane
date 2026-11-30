@@ -85,7 +85,7 @@ pub fn exit_codes(program: &Program, f: &Function) -> Option<Vec<u8>> {
 /// The exit codes of the choice `f` gives, or why its result can't be a
 /// status: it isn't a single member of a choice, or the choice has no
 /// `exit_code` encoding.
-fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic> {
+pub fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic> {
     let stem = f.name.text.split("__").next().unwrap_or(&f.name.text);
     let unit = crate::names::unit(&f.name.norm).unwrap_or("");
     let choice = program.items.iter().find_map(|i| match i {

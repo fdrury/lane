@@ -255,6 +255,7 @@ pub fn check_wiring(
     file: &str,
     program: &Program,
     shown: &str,
+    test_file: Option<u16>,
 ) -> (Option<System>, Vec<Diagnostic>) {
     let Some(clock) = b.program(shown).and_then(|p| p.clock.as_ref()) else {
         return (None, Vec::new());
@@ -578,6 +579,18 @@ pub fn check_wiring(
         w.uses(f, &mapping, k, &mut writers, &mut readers, &mut seen);
         tasks.push(plan);
     }
+    // LN-1265: a test program's own routines name the system's
+    // connections, with their ranges, and write only what the world
+    // outside writes.
+    if let Some(test) = test_file {
+        for item in &program.items {
+            let Item::Function(f) = item else { continue };
+            if f.name.span.file != test {
+                continue;
+            }
+            w.scenario_routine(f, shown, &conns, &first_param, &tasks, &parts);
+        }
+    }
     // Ranges and starting values (L0858).
     for (i, c) in connections.iter().enumerate() {
         conns[i].range = first_param[i].and_then(|p| w.range(&p.range));
@@ -618,7 +631,7 @@ pub fn check_wiring(
         if c.outside && !ws.is_empty() {
             w.diags.push(
                 Diagnostic::error("L0856", ws[0].1, format!("`{name}` is written from outside the program, and `{}` writes it too", task(ws[0].0)))
-                    .with_help("a connection with `outside: true` has one writer, the world outside (a register, or a test script on the VM): remove `outside`, or the step's write"),
+                    .with_help("a connection with `outside: true` has one writer, the world outside (a register, or on the VM a test program's scenario): remove `outside`, or the step's write"),
             );
         }
         if ws.is_empty() && !c.outside && !rs.is_empty() {
@@ -675,6 +688,93 @@ pub fn check_wiring(
 }
 
 impl<'a> Wiring<'a> {
+    /// A test program's routine (LN-1265): each connection it takes is
+    /// one of the system's, with the range the steps declare (L0865,
+    /// L0858); it publishes and sends only to connections the world
+    /// outside writes; it raises only an interrupt, and makes only a task
+    /// overrun.
+    fn scenario_routine(
+        &mut self,
+        f: &Function,
+        shown: &str,
+        conns: &[ConnPlan],
+        first_param: &[Option<&Param>],
+        tasks: &[TaskPlan],
+        parts: &[String],
+    ) {
+        let bad = |w: &mut Wiring, span: Span, message: String, help: &str| {
+            w.diags
+                .push(Diagnostic::error("L0865", span, message).with_help(help));
+        };
+        for p in &f.params {
+            let Some((kind, _)) = names::connection_of(&p.name.norm) else {
+                continue;
+            };
+            match conns.iter().position(|c| c.name == p.name.norm && c.kind == kind) {
+                Some(i) => {
+                    if let Some(q) = first_param[i] {
+                        self.range_differs(p, q, &conns[i].name);
+                    }
+                }
+                None => bad(
+                    self,
+                    p.name.span,
+                    format!("`{}` names no {} of `{shown}`", p.name.text, kind.noun()),
+                    "a test program's routines take the connections of the program it tests, named as its bakery names them (LN-1265)",
+                ),
+            }
+        }
+        let mut calls: Vec<(Vec<&Expr>, Name)> = Vec::new();
+        visit_calls(&f.body, &mut |c| calls.push(c));
+        for (args, callee) in calls {
+            let first = args.first().copied();
+            match (callee.norm.as_str(), first.map(|a| &a.kind)) {
+                ("publish" | "send", Some(ExprKind::Name(n))) => {
+                    let found = conns.iter().find(|c| c.name == n.norm);
+                    if found.is_some_and(|c| !c.outside) {
+                        bad(
+                            self,
+                            n.span,
+                            format!("`{}` is written by a step of `{shown}`, so the scenario can't write it too", n.text),
+                            "a scenario is the world outside: it writes only the connections the bakery marks `outside: true,`, since each connection has one writer (LN-502); `watch` or `latest` reads the others",
+                        );
+                    }
+                }
+                ("raise" | "overrun", Some(ExprKind::Name(n))) => {
+                    let member = n.norm.to_ascii_uppercase();
+                    let part = parts.iter().position(|p| *p == member);
+                    let task = part.and_then(|p| tasks.iter().find(|t| t.part == p));
+                    let interrupts: Vec<String> = tasks
+                        .iter()
+                        .filter(|t| t.interrupt)
+                        .map(|t| format!("`{}`", parts[t.part]))
+                        .collect();
+                    match (callee.norm.as_str(), task) {
+                        ("raise", Some(t)) if t.interrupt => {}
+                        ("overrun", Some(_)) => {}
+                        ("raise", _) => bad(
+                            self,
+                            n.span,
+                            format!("`raise` raises an interrupt of `{shown}`, and `{}` is not one", n.text),
+                            &if interrupts.is_empty() {
+                                format!("`{shown}` has no `interrupt` block")
+                            } else {
+                                format!("its interrupts are {}", interrupts.join(", "))
+                            },
+                        ),
+                        _ => bad(
+                            self,
+                            n.span,
+                            format!("`overrun` makes a task's job overrun, and `{}` is no task, interrupt, or health step of `{shown}`", n.text),
+                            "name the task as `Task_Part` does: `overrun(IDLE_CONTROL__TASK_PART);` for `idle_control` (LN-1301)",
+                        ),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Note each connection `f` writes and reads, `mapping` giving the
     /// connection each of its parameters is, through the procedures it
     /// passes connections on to.

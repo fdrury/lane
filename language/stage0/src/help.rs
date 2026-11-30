@@ -33,7 +33,7 @@ COMMANDS
                      precondition not shown at its call is an error in
                      every build (L0909).
 
-  run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [--keep-checks]
+  run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks]
   run --ir <file.ir> [-- arguments...]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
@@ -70,10 +70,10 @@ COMMANDS
       -- arguments   everything after `--` goes to the program, which
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
-      --script <file.script>
-                     a program with tasks (TASKS below) has no main
-                     procedure: it runs in logical time for as long as
-                     its script says, fed by it.
+      A program with tasks (TASKS below) has no main procedure: its
+      test program runs it, `lane run idle_speed_test.lane`, its
+      scenario driving the tasks in logical time (`--main` picks
+      another scenario).
 
   timing <file.lane> [--target <target>] [--proven]
       Checks the program, then writes each function's worst-case
@@ -247,8 +247,16 @@ COMMANDS
       raised again while one waits): its step takes a `Task_Fault`,
       whose source names the task or channel by a member of the choice
       `Task_Part` the compiler makes from the bakery (`IDLE_CONTROL__TASK_PART`).
-      `lane run prog.lane --script prog.script` runs them in logical
-      time (a script's `overrun` line stops a job at its budget);
+      A test program runs them: `program idle_speed_test {` with
+      `tests: idle_speed,` and `main: idled,` in the bakery compiles
+      its file with the program it tests, and its scenario, a
+      procedure taking the connections it uses, drives the tasks in
+      logical time: it publishes or sends at once to `outside`
+      connections, `run_until(t);` runs every instant before `t`,
+      `raise(OVERSPEED_SWITCH__TASK_PART);` raises an interrupt,
+      `overrun(IDLE_CONTROL__TASK_PART);` stops the task's next job at
+      its budget, `watch(c);` writes each value a connection takes,
+      and `latest(x)` checks one (`lane run idle_speed_test.lane`);
       `lane timing prog.lane` gives each step's WCET and each task's
       response time; `lane build` refuses them until the kernel is
       built. See `lane explain L0854` to `L0859`, `L0863` to `L0865`,

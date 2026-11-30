@@ -333,7 +333,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
             }
         }
         eprintln!("error[L0701]: `lane build` doesn't build a program with tasks yet: Lane's own kernel, which runs them on a target, isn't built (LN-511)
-  = help: run it on the VM in logical time: `lane run {file} --script <file.script>`");
+  = help: run it on the VM in logical time, driven by a test program whose bakery block names it in `tests` (LN-1265)");
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
     // R45: the main procedure is the bakery's for this program, unless

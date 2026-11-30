@@ -994,6 +994,12 @@ impl<'a> Vm<'a> {
     /// Run a built-in whose `argc` arguments are on top of the stack.
     fn builtin(&mut self, b: Builtin, argc: usize, span: Span) -> R<Option<Value>> {
         let args = self.stack.split_off(self.stack.len() - argc);
+        // A scenario's `run_until` runs the system's jobs (LN-1265).
+        if let Builtin::Task(k) = b {
+            if crate::builtins::TASK_BUILTINS[k as usize] == "run_until" {
+                return crate::tasks::run::run_until(self, args, span);
+            }
+        }
         let ir = self.ir;
         let records = |name: &str| {
             ir.records

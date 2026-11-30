@@ -139,6 +139,8 @@ pub fn check_source(program: &Program, clock: Option<&str>) -> Vec<Diagnostic> {
         signatures: HashMap::new(),
         clock: clock.is_some(),
         uses: Vec::new(),
+        test_file: program.test_file,
+        in_test: false,
     };
     let imported = program.imported.iter().map(|i| &i.item);
     for item in program.items.iter().chain(imported) {
@@ -177,12 +179,23 @@ struct Source {
     /// The current routine's uses of its connections: (connection, a
     /// write?, where).
     uses: Vec<(String, bool, Span)>,
+    /// A test program's own file (LN-1265).
+    test_file: Option<u16>,
+    /// The current routine is in it, so it may drive the system.
+    in_test: bool,
 }
 
 impl Source {
     fn not_a_value(&mut self, span: Span, message: String) {
         self.diags
             .push(Diagnostic::error("L0854", span, message).with_help(NOT_A_VALUE));
+    }
+
+    /// L0865: a scenario built-in where only a test program's scenario
+    /// may stand, or written wrong (LN-1265).
+    fn scenario_misuse(&mut self, span: Span, message: String, help: impl Into<String>) {
+        self.diags
+            .push(Diagnostic::error("L0865", span, message).with_help(help));
     }
 
     fn misuse(&mut self, span: Span, message: String, help: impl Into<String>) {
@@ -206,6 +219,7 @@ impl Source {
 
     fn function(&mut self, f: &Function) {
         self.uses.clear();
+        self.in_test = self.test_file == Some(f.name.span.file);
         if let Some(r) = &f.result {
             if names::connection_of(&r.norm).is_some() {
                 self.not_a_value(
@@ -243,8 +257,12 @@ impl Source {
         }
         self.block(&f.body);
         // A step may not both read and write one connection: it has its
-        // state for that (section 3.4).
-        let uses = std::mem::take(&mut self.uses);
+        // state for that (section 3.4). A scenario is the world outside,
+        // which may read back what it wrote.
+        let mut uses = std::mem::take(&mut self.uses);
+        if self.in_test {
+            uses.clear();
+        }
         for (k, (conn, write, span)) in uses.iter().enumerate() {
             if uses[..k].iter().any(|(c, w, _)| c == conn && w != write) {
                 let (what, other) = match names::connection_of(conn) {
@@ -459,6 +477,58 @@ impl Source {
                 span,
                 format!("`{}()` reads the clock, and the bakery names none", callee.text),
                 "a program with tasks names its clock in its bakery block, `clock: release_microseconds,`: the unit, a reading from the recipes, that times are in (LN-509)",
+            );
+        }
+        // LN-1265: the scenario built-ins, only in a test program's own
+        // routines.
+        if builtins::SCENARIO_BUILTINS.contains(&norm) {
+            if !self.in_test {
+                let help = if self.test_file.is_some() {
+                    "only the test program's own file drives the system: a step of the program it tests runs as the bakery says"
+                } else {
+                    "a test program drives a program with tasks: declare it in the bakery, `program idle_speed_test {`, then `    tests: idle_speed,` and `    main: idled,`, and call it from its scenario (LN-1265)"
+                };
+                self.scenario_misuse(
+                    span,
+                    format!(
+                        "`{}` is a test program's: only its scenario drives the system",
+                        callee.text
+                    ),
+                    help,
+                );
+            }
+            match (norm, args.first()) {
+                ("watch", Some(a)) => {
+                    if self.connection_at(a).is_none() {
+                        self.scenario_misuse(
+                            a.span,
+                            "`watch` takes a shared value or channel: a parameter that names one".to_string(),
+                            "name the connection as the bakery does: `watch(demand__percent_i_shared);`",
+                        );
+                        self.expr(a);
+                    }
+                }
+                ("raise" | "overrun", Some(a)) => {
+                    let member =
+                        matches!(&a.kind, ExprKind::Name(n) if n.norm.ends_with("__task_part"));
+                    if !member {
+                        self.scenario_misuse(
+                            a.span,
+                            format!("`{norm}` names the part of the system it acts on: a member of `Task_Part`, written out"),
+                            format!("write the member the bakery's name gives: `{norm}(OVERSPEED_SWITCH__TASK_PART);` for `overspeed_switch` (LN-1301)"),
+                        );
+                    }
+                }
+                (_, Some(a)) => self.expr(a),
+                _ => {}
+            }
+            return;
+        }
+        if norm == "received" && self.in_test {
+            self.scenario_misuse(
+                span,
+                "a scenario doesn't take a channel's items: `received` is its receiver's".to_string(),
+                "watch the channel instead, `watch(faults__fault_event_channel);`, which writes each item sent on it (LN-1265)",
             );
         }
         if builtins::CONNECTION_BUILTINS.contains(&norm) {

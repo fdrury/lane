@@ -1016,7 +1016,9 @@ BakeryWord = name | "true" | "false" .
 BakeryPair = BakeryKey ":" BakeryValue "," .
 
 (* A key: a name, such as `main` (a program's main procedure, R45,
-   K10) or `clock` (a program with tasks' unit of time, LN-509), the
+   K10), `clock` (a program with tasks' unit of time, LN-509), or
+   `tests` (the program with tasks a test program drives, whose `main`
+   is its scenario, LN-1265), the
    keyword `unit` (a format's unit), or the keyword `on` (the channel
    that releases an event task). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
@@ -1135,6 +1137,11 @@ health monitor {
     separation__milliseconds: 1,
     deadline__milliseconds: 1,
     budget__microseconds: 20,
+}
+
+program brake_unit_test {
+    tests: brake_unit,
+    main: braked,
 }
 ```
 

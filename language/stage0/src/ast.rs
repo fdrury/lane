@@ -1456,6 +1456,9 @@ pub struct Program {
     /// The members of its `Task_Part` choice, sorted (LN-1301): one per
     /// task, interrupt, health step, and channel, named from the bakery.
     pub task_parts: Vec<String>,
+    /// For a test program (LN-1265), its own file: only that file's
+    /// routines call the scenario built-ins.
+    pub test_file: Option<u16>,
 }
 
 /// An item imported from a module, with the module's path for messages.
