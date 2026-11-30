@@ -54,8 +54,8 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1241 | 97 | 13 | 76 | 174 | 7 | 1 | 1 | 369 |
-| Consistency audit, 2026-11-29 | 987-1144 | 10 | 3 | 3 | 19 | 0 | 0 | 0 | 35 |
+| Language design | 001-1319 | 97 | 14 | 77 | 174 | 7 | 1 | 1 | 371 |
+| Consistency audit, 2026-11-29 | 987-1144 | 10 | 1 | 5 | 19 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-580 | 15 | 0 | 0 | 17 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-1182 | 19 | 0 | 1 | 11 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
@@ -68,14 +68,14 @@ sits in the section where it was registered, whatever its ID):
 | Native optimisation | 830-835 | 3 | 0 | 0 | 2 | 1 | 0 | 0 | 6 |
 | Reference card | 730-895 | 2 | 0 | 1 | 8 | 0 | 0 | 0 | 11 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 0 | 0 | 12 |
-| Publication | 753-757 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 5 |
-| Bounded recursion | 770-990 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 10 |
+| Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
+| Bounded recursion | 770-990 | 6 | 1 | 1 | 2 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 3 | 1 | 4 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1164 | 10 | 3 | 0 | 4 | 0 | 0 | 0 | 17 |
-| Concurrency build | 1260-1315 | 12 | 16 | 0 | 2 | 0 | 0 | 0 | 30 |
-| **Total** | | **261** | **41** | **101** | **294** | **8** | **1** | **1** | **707** |
+| Stage 1 | 1120-1164 | 10 | 1 | 2 | 4 | 0 | 0 | 0 | 17 |
+| Concurrency build | 1260-1318 | 11 | 14 | 4 | 2 | 0 | 0 | 0 | 31 |
+| **Total** | | **261** | **35** | **111** | **294** | **8** | **1** | **1** | **711** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4123,6 +4123,42 @@ help gives does not check. Expected: the help shows the expression as
 written (from the source text, as L0827's fix-its quote it), or the
 check runs before lowering.
 
+#### LN-1317: Type names are lower case
+- Status: decided (owner, 2026-11-30); not built
+- Source: owner, 2026-11-30, on LN-003
+- Rules: R31, R93; LN-003, L0906
+
+LN-003's option A carried "types keep a capital first letter" inside
+the case rule, so the capital was never asked about on its own. A type
+is a unit, units are lower case, a type already appears in lower case
+in every value's name (`front__wheel_state`), and a declaration stands
+out by its keyword (`record wheel_state {`). Lane ignores case, so
+`Wheel_State` and `wheel_state` were already one name; only L0906
+enforced the capital. Decided: type names are lower case, records,
+choices, outcomes and named text types alike. To build: L0906 warns on
+a capital in a type's name instead, R31, R93, the grammar, the card and
+the design notes say so, and every program is migrated (a mechanical
+rename, run on Haiku). Constants and choice members stay UPPER.
+
+#### LN-1319: Renaming a whole package, for two versions of one package
+- Status: decision needed
+- Source: owner, 2026-11-30, on LN-1011
+- Rules: R119; LN-1011, LN-668
+
+LN-1011 lets a `use` line rename an item (`{ text_span as span }`).
+Using two versions of one package at once needs the package itself to
+have two names, which is the bakery's job, since the bakery pins each
+dependency's version. Cargo does this in `Cargo.toml`
+(`parser_v1 = { package = "parser", version = "1.0.0" }`), and the code
+then says `use parser_v1::...`. Go gives a major version its own path
+(`example.com/parser/v2`). Ada and C have no versions in the language.
+Options: (a) a bakery dependency may give the package a local name, as
+Cargo does; (b) one version of each package per program, as Go does
+within a major version. A safety argument for (b): two versions of one
+library in one image need two reviews and can disagree. Recommended:
+(b) now, (a) only if a real need appears.
+
+
 ## Consistency audit, 2026-11-29
 
 A check of every doc, the compiler's texts, and the programs against
@@ -4389,7 +4425,7 @@ the card, `lane help` and the lexer's comment; `out` in `KEYWORDS`; K10
 (`main`), which belongs to the naming work; LN-301's status.
 
 #### LN-1011: Whether `as` exists: R119 renames imports with it, LN-248 refused the word
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) an imported item may be renamed with `as` on its `use` line (`use local common::parsing { text_span as span };`); LN-248 refused `as` only in holes. Renaming a whole package, which two versions of one package would need, is the bakery's and is LN-1319
 - Source: consistency audit, 2026-11-29
 - Rules: R27, R119; LN-200, LN-248, LN-668, K15
 
@@ -4934,7 +4970,7 @@ which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1144: Does a named literal replace only `1`, or let any number into an expression?
-- Status: decision needed, in part decided (owner, 2026-11-29): `0` is the only bare number, in every use; `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013). Still open: whether a named number may stand in an expression without a constant (the owner leans yes: a number with its unit is less magic), and whether a constant declaration's number carries its name too
+- Status: decided (owner, 2026-11-30; in part 2026-11-29): `0` is the only bare number, in every use, and `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013); a named number may stand in an expression without a constant (`offset__count_i + 3__count_i`), since a number with its unit is no longer magic; and the numbers in declarations carry their names too, range bounds included (`constant LIMIT__METRES_I := 5__metres_i;`, `range 0 .. 120__metres_i`), so renaming a name to a new unit leaves a number in the old unit that the checker refuses, not one that silently changes meaning
 - Source: planning LN-317's build, 2026-11-29
 - Rules: R108; LN-317, LN-1007, LN-1131, LN-731, LN-928
 
@@ -7447,6 +7483,29 @@ Code tests skipped.
 
 ---
 
+#### LN-1316: Help language models learn Lane (the owner's to do)
+- Status: open
+- Source: owner, 2026-11-30
+- Rules: none
+
+Models learn a language from public text crawled before their training
+cutoff, so the lag is months. What helps most, roughly in order:
+1. Plenty of public, idiomatic code under a clear license: the `lane`,
+   `lane-coreutils` and `lane-examples` repos, and the owner's public
+   Advent of Code 2026 repo, each with a README that says what Lane is.
+2. A crawlable documentation site (GitHub Pages is enough) with a short
+   tutorial, the reference card, and an `llms.txt` at its root that
+   points to them.
+3. Lane solutions on rosettacode.org, which is heavily scraped and puts
+   each task beside other languages' solutions.
+4. Posts and discussion: a launch post, Hacker News, the relevant
+   subreddits, a blog post per design idea (units in names, the
+   bakery, tasks).
+5. A Wikipedia article waits for independent coverage (articles,
+   talks, papers by others); one written by the language's author is
+   likely to be deleted.
+
+
 ## Bounded recursion
 
 Found while building bounded recursion (LN-065, LN-550), 2026-11-27.
@@ -7554,7 +7613,7 @@ argument (a bound the bakery would state), or a copy into the caller's
 storage.
 
 #### LN-989: What depth a list of measures proves
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) the compiler works out the depth bound from the measure's ranges
 - Source: building LN-773, 2026-11-28
 - Rules: R5, R110; related LN-773, LN-774
 
@@ -7746,7 +7805,7 @@ its physical value directly, the offset as a reading's (R101). Today an
 encoding's fields are whole numbers, so a program scales them by hand.
 
 #### LN-923: No conversion between fixed point and floats
-- Status: decided 2026-11-28: a conversion both ways, but only by a deliberate, named call, never implicitly; the spelling is proposed in [proposals/fixed-float-conversion.md](proposals/fixed-float-conversion.md) (three options; recommended: `to_float(x__volts_q)` and `to_fixed(y__volts_f).round_nearest_even()`), for the owner to choose before it is built
+- Status: decided (owner, 2026-11-30): option A of the proposal, `to_float(v__volts_q)` and `to_fixed(model__volts_f).round_nearest_even()`; a `to_fixed` without its rounding named is an error
 - Source: building LN-108
 - Rules: R59, R116; related LN-622
 
@@ -8122,7 +8181,7 @@ guard on `x.length` as a fact about a view parameter's length, as SPARK
 does for an index guarded by `I in X'Range`.
 
 #### LN-1125: With no package-level variables, a compiler's tables are one start procedure's locals
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) the start procedure's locals live in static memory, since it runs once and nothing calls it; the tables are still passed explicitly and the stack stays small
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R5, R53; related LN-545, LN-400, LN-1006
 
@@ -8183,7 +8242,7 @@ path. The stage 1 lexer keeps bytes everywhere; the difftest lists
 inside byte by byte, as the rest of the literal is.
 
 #### LN-1129: Stage 0 can print its IR but not read it, which the first stage 1 target needs
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): yes, stage 0 takes both changes: a complete, re-readable IR text read by `lane run --ir` and `lane build --ir`, and a mode that keeps every run-time check
 - Source: stage 1 lexer, 2026-11-29; self-hosting.md, section 6
 - Rules: R15, R52; related LN-322, LN-323
 
@@ -8312,7 +8371,7 @@ sections 4.4, 5.3 and 7.2), 2026-11-29. The choices the proposal and the decisio
 left open are recorded here, so the owner can revisit each.
 
 #### LN-1260: A bakery time names its unit in its key
-- Status: decision needed (built as (a), 7ad1d00)
+- Status: decided (owner, 2026-11-30): when named numbers are built (LN-317, LN-1144) a bakery time becomes `every: 10__milliseconds_i,`; until then the unit stays in the key as built (7ad1d00)
 - Source: concurrency build, 2026-11-29; proposal 3.3
 - Rules: R25, R34, R96; LN-501, LN-317, LN-520
 
@@ -8366,7 +8425,7 @@ write it too (L0856), and only such a connection may be fed by a script
 may replace most uses; the key may then become a register's name.
 
 #### LN-1263: A connection's range is written on each step's parameter
-- Status: decision needed (built, bfaa10a)
+- Status: decided (owner, 2026-11-30): as built (bfaa10a), a connection's range on every step's parameter, checked to be the same
 - Source: concurrency build, 2026-11-29; proposal 3.3, 5.1, section 6 ("types and units agree")
 - Rules: R22, R89, R96; LN-502
 
@@ -8414,7 +8473,7 @@ considered: a script written as Lane steps in a test bakery (proposal
 its own (a second grammar).
 
 #### LN-1266: On the VM every job takes no logical time
-- Status: open (bfaa10a)
+- Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later
 - Source: concurrency build, 2026-11-29; proposal 3.5, 7.2
 - Rules: R110; LN-503, LN-509
 
@@ -8465,7 +8524,7 @@ type. Expected: a recipe type whose name ends in `_Channel` or
 `_Shared` is an error, as the collection kinds' endings should be.
 
 #### LN-1270: The bakery's words are built without a token of their own
-- Status: decision needed (built, 7ad1d00)
+- Status: decided (owner, 2026-11-30): as built (7ad1d00), which is K11's rule for reserved words: each is reserved only in its own kind of text
 - Source: concurrency build, 2026-11-29; LN-512, K11
 - Rules: R93; LN-512, LN-1143
 
@@ -8747,3 +8806,27 @@ library function can be held to a time on one chip. Not built: `lane
 timing` reports every function's WCET, and only tasks have budgets.
 Expected: `budget_<function>__<unit>: N,` in a target block, checked by
 `lane timing` (L0874).
+
+#### LN-1318: Time points and positions in the bakery and the health step's record
+- Status: decision needed
+- Source: owner, 2026-11-30 (are positions and differences named alike in the bakery and in Lane?); LN-1013
+- Rules: R101; LN-1013, LN-1261, LN-1265, LN-1301
+
+LN-1013 makes `index` a position and `count` a difference, as R101's
+readings and differences. The clock follows it: the bakery's `clock:`
+names a reading (`unit release_microseconds is reading of
+microseconds;`), `release_time()` gives one, and `every`, `deadline`
+and `budget` are differences. Three places don't:
+1. `Task_Fault.source__count_i` numbers a task or channel by its
+   position in the bakery, so it is an index, not a count (moot if
+   LN-1301 names them instead).
+2. A test script's `at__milliseconds: 40` is a time point written in a
+   difference unit, read as time since start-up.
+3. A task's `offset__milliseconds: 5` (its first release, a difference
+   from start-up, the word AUTOSAR schedule tables and ARINC 653
+   partition windows use) shares its word with a recipe's `offset`,
+   which moves a reading scale's zero (`unit celsius is reading of
+   kelvin offset 27_315/100;`).
+Options: (1) `source__index_i` once `index` is built; (2) a script's
+times in the clock's reading unit, or keep "since start-up" in a
+difference unit; (3) keep `offset`, or rename it (`first__milliseconds`).
