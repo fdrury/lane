@@ -18,14 +18,14 @@
 // seconds, then the conversion to minutes rounds up again. A leg is at
 // most halfway round the Earth, and an airliner flies at 50 to 300 metres
 // per second.
-function flight_time__minutes_i(distance__metres_i range 0 .. 20_000_000, speed__metres_per_second_i range 50 .. 300) range 0 .. 7000 {
+function flight_time__minutes_i(distance__metres_i range 0 .. 20_000_000__metres_i, speed__metres_per_second_i range 50__metres_per_second_i .. 300__metres_per_second_i) range 0 .. 7000__minutes_i {
     return (distance__metres_i / speed__metres_per_second_i).round_toward_positive().round_toward_positive();
 }
 
 procedure main(void) {
-    constant LEG__NAUTICAL_MILES_I := 120;
-    constant CRUISE__KNOTS_I := 240;
-    constant RUNWAY__FEET_I := 9000;
+    constant LEG__NAUTICAL_MILES_I := 120__nautical_miles_i;
+    constant CRUISE__KNOTS_I := 240__knots_i;
+    constant RUNWAY__FEET_I := 9000__feet_i;
     variable leg__kilometres_i range ? := LEG__NAUTICAL_MILES_I.round_nearest_even();
     variable cruise__metres_per_second_i range ? := CRUISE__KNOTS_I.round_nearest_even();
     // A runway is never longer than it says.

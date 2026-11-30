@@ -14,17 +14,17 @@
 
 // How much warmer it got: the difference of two readings, between the
 // coldest and the hottest air temperatures measured on Earth.
-function warming__kelvin_i(morning__celsius_i range -90 .. 60, noon__celsius_i range -90 .. 60) range -150 .. 150 {
+function warming__kelvin_i(morning__celsius_i range -90__celsius_i .. 60__celsius_i, noon__celsius_i range -90__celsius_i .. 60__celsius_i) range -150__kelvin_i .. 150__kelvin_i {
     return noon__celsius_i - morning__celsius_i;
 }
 
 procedure main(void) {
-    constant MORNING__CELSIUS_I := -3;
-    constant NOON__CELSIUS_I := 12;
+    constant MORNING__CELSIUS_I := -3__celsius_i;
+    constant NOON__CELSIUS_I := 12__celsius_i;
     // A ten o'clock takeoff, as seconds after midnight, and a flight of
     // two and a half hours.
-    constant TEN_OCLOCK__TIMESTAMP_SECONDS_I := 36_000;
-    constant FLIGHT_TIME__SECONDS_I := 9000;
+    constant TEN_OCLOCK__TIMESTAMP_SECONDS_I := 36_000__timestamp_seconds_i;
+    constant FLIGHT_TIME__SECONDS_I := 9000__seconds_i;
     variable rise__kelvin_i range ? := warming__kelvin_i(MORNING__CELSIUS_I, NOON__CELSIUS_I);
     // A difference converts by the scale only: 15 kelvin is 27 rankine.
     variable rise__rankine_i range ? := rise__kelvin_i.round_nearest_even();

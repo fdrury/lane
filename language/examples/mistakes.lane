@@ -1,11 +1,11 @@
 // Deliberately broken: shows what Lane's diagnostics look like.
-constant VNE_AIRSPEED__KNOTS_I := 250;
-constant CRUISE_AIRSPEED__KNOTS_I := 120;
-constant SAFETY_MARGIN__KNOTS_I := 10;
+constant VNE_AIRSPEED__KNOTS_I := 250__knots_i;
+constant CRUISE_AIRSPEED__KNOTS_I := 120__knots_i;
+constant SAFETY_MARGIN__KNOTS_I := 10__knots_i;
 // Gusts can take the airspeed past the margin twice over.
-constant GUST_FACTOR__COUNT_I := 2;
-variable airspeed__knots_i range 0 .. 400 := 0;
-variable margin__knots_i range 0 .. 50 := SAFETY_MARGIN__KNOTS_I;
+constant GUST_FACTOR__COUNT_I := 2__count_i;
+variable airspeed__knots_i range 0 .. 400__knots_i := 0;
+variable margin__knots_i range 0 .. 50__knots_i := SAFETY_MARGIN__KNOTS_I;
 
 procedure check_speed(void) {
     airspeed__knots_i = CRUISE_AIRSPEED__KNOTS_I;
