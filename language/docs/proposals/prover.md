@@ -690,7 +690,7 @@ A relation between fields goes on the record, in its recipe, after the
 fields. It holds for every value of the record, wherever it is stored:
 ```
 // window.recipe
-record Window {
+record window {
     low__millimetres_i range 0 .. 120;
     high__millimetres_i range 0 .. 120;
     -- invariant low__millimetres_i <= high__millimetres_i;
@@ -732,7 +732,7 @@ function pedal__pedal_reading(raw__millimetres_i range -32_768 .. 32_767) {
             leave context_raw;
         }
     } end context_raw
-    return Pedal_Reading {
+    return pedal_reading {
         travel__millimetres_i := travel__millimetres_i,
         valid__flag := valid__flag,
     };

@@ -110,8 +110,8 @@ Lane takes the same two ideas:
   - whole numbers (`_i`) in `count`, with declared ranges and no
     `range ?`; flags; bytes; characters; `bits64` for bit patterns;
   - one-dimensional fixed arrays and their views; text constants;
-  - records (nested), choices, the built-in outcomes (`Open_Result`,
-    `Read_Result`), nullable whole numbers (`_i_n`);
+  - records (nested), choices, the built-in outcomes (`open_result`,
+    `read_result`), nullable whole numbers (`_i_n`);
   - contexts, `for` over arrays, `on`, guards, `-- decreases` lines;
   - functions, procedures, `.liner` packages, one recipe;
   - `write_output`, `write_error` with holes, `open_file`,
@@ -144,7 +144,7 @@ a recursive walk. Stage 1 uses the classic replacements, the ones stage
 A token holds no text. It is a kind and two places in the source:
 
 ```
-record Token {
+record token {
     kind__token_kind;
     keyword__count_i range 0 .. 61;    // which keyword, for a keyword
     value__bits64;                     // a bit pattern's value
@@ -164,7 +164,7 @@ positions in that array. A node points to its first child and its next
 sibling, so any number of children fit in a fixed record:
 
 ```
-record Node {
+record node {
     kind__node_kind;
     token__count_i range 0 .. 262_144;     // where it starts
     child__count_i range 0 .. 524_288;     // first child, 0 for none
@@ -194,7 +194,7 @@ small number. A hash table finds a name's number from its bytes:
 
 ```
 names__byte[2_097_152]           the pool: every name's bytes, end to end
-record Name {                    one per name
+record name {                    one per name
     at__count_i ...;             where its bytes start in the pool
     length__count_i ...;
 }
@@ -284,7 +284,7 @@ where it was passed (LN-1122).
 
 In `language/stage1/`:
 
-- `stage1.recipe`: the token kinds, `Token`, the lexer's state.
+- `stage1.recipe`: the token kinds, `token`, the lexer's state.
 - `lexer.liner`, `lexer.lane`: the lexer, about 670 lines, pure functions.
   Each part names the part of stage 0's `lex` it mirrors.
 - `tokens.lane`: reads a file, lexes it into fixed arrays, and prints

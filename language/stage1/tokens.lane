@@ -18,7 +18,7 @@ constant COMMENT_LIMIT__COUNT_I := 65_536;
 constant LINE_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 1;
 
 // What fills the token array before the lexer does.
-constant BLANK__TOKEN := Token {
+constant BLANK__TOKEN := token {
     kind__token_kind := END_OF_FILE__TOKEN_KIND,
     keyword__count_i := 0,
     value__bits64 := 0x0,
@@ -38,7 +38,7 @@ constant HEX_DIGITS__TEXT := "0123456789abcdef";
 constant LAST_PRINTABLE_CODE__COUNT_I := 126;
 
 // What the listing writes for each symbol's kind: its spelling.
-constant SPELLINGS__SPELLING[Token_Kind] := {
+constant SPELLINGS__SPELLING[token_kind] := {
     KEYWORD__TOKEN_KIND := "",
     NAME__TOKEN_KIND := "",
     INTEGER__TOKEN_KIND := "",
@@ -256,7 +256,7 @@ procedure write_hole(source__byte[], piece__text_step) {
 // characters quoted, and each hole.
 procedure write_text(source__byte[], token__token, holes__flag) {
     constant START__CURSOR := token__token.start__cursor;
-    variable cursor__cursor := Cursor {
+    variable cursor__cursor := cursor {
         at__count_i := START__CURSOR.at__count_i + 1,
         line__count_i := START__CURSOR.line__count_i,
         column__count_i := START__CURSOR.column__count_i + 1,

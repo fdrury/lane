@@ -11,8 +11,8 @@ a full channel drops its oldest item, so `send` gives no outcome
 built in the form of LN-520, so its blocks are `key: value` pairs and a
 time names its unit in its key (`every__milliseconds: 5,`, LN-1260)
 rather than the sketches below. The health step is a `health` block
-(LN-1300), told a `Task_Fault` naming its task or channel by a member of
-the choice `Task_Part` (LN-1301); WCET is computed on the IR for
+(LN-1300), told a `task_fault` naming its task or channel by a member of
+the choice `task_part` (LN-1301); WCET is computed on the IR for
 one abstract core whose speed and costs a `target` block gives
 (`cycles_per__microseconds: 100,`, `cost_div: 40,`, LN-1306), and `lane
 timing` prints the report of section 4.3 with the coupling of 5.3 in it
@@ -318,36 +318,36 @@ unit release_microseconds is reading of microseconds;
 unit millimetres;
 unit newtons;
 
-record Pedal_Filter {
+record pedal_filter {
     travels__millimetres_i[4] range 0 .. 120;
     slot__count_i range 0 .. 3;
 }
 
-record Pedal_Reading {
+record pedal_reading {
     travel__millimetres_i range 0 .. 120;
     valid__flag;
 }
 
-record Brake_State {
+record brake_state {
     force__newtons_i range 0 .. 8000;
     lost__flag;
 }
 
-record Brake_Demand {
+record brake_demand {
     force__newtons_i range 0 .. 8000;
 }
 
-choice Fault_Kind {
+choice fault_kind {
     PEDAL_INVALID__FAULT_KIND,
     DEMAND_LIMITED__FAULT_KIND,
 }
 
-record Fault_Event {
+record fault_event {
     kind__fault_kind;
     at__release_microseconds_i range 0 .. 9_223_372_036_854_775_807;
 }
 
-record Fault_Log {
+record fault_log {
     seen__count_i range 0 .. 65_535;
     last__fault_event_n;
 }
@@ -379,7 +379,7 @@ procedure filtered__pedal_filter(old__pedal_filter,
         high__millimetres_i := maximum(high__millimetres_i, travel__millimetres_i);
         restart loop_sum;
     } end loop_sum
-    publish(pedal__pedal_reading_shared, Pedal_Reading {
+    publish(pedal__pedal_reading_shared, pedal_reading {
         travel__millimetres_i :=
                 (sum__millimetres_i / SAMPLES__COUNT_I).round_toward_zero(),
         valid__flag := (high__millimetres_i - low__millimetres_i) <= SPAN__MILLIMETRES_I,
@@ -411,7 +411,7 @@ procedure controlled__brake_state(old__brake_state,
                 old__brake_state.force__newtons_i);
         leave context_pedal;
     } else {
-        variable sent__send_result := send(faults__fault_event_channel, Fault_Event {
+        variable sent__send_result := send(faults__fault_event_channel, fault_event {
             kind__fault_kind := PEDAL_INVALID__FAULT_KIND,
             at__release_microseconds_i := NOW__RELEASE_MICROSECONDS_I,
         });
@@ -427,7 +427,7 @@ procedure controlled__brake_state(old__brake_state,
         } end context_sent
         leave context_pedal;
     } end context_pedal
-    publish(demand__brake_demand_shared, Brake_Demand {
+    publish(demand__brake_demand_shared, brake_demand {
         force__newtons_i := new__brake_state.force__newtons_i,
     });
     return new__brake_state;
@@ -451,7 +451,7 @@ function limited__newtons_i(goal__newtons_i range 0 .. MAX_FORCE__NEWTONS_I,
     return maximum(goal__newtons_i, was__newtons_i - STEP__NEWTONS_I);
 }
 ```
-Proposed here: `send`, its outcome `Send_Result` (`SENT__SEND_RESULT`,
+Proposed here: `send`, its outcome `send_result` (`SENT__SEND_RESULT`,
 `FULL__SEND_RESULT`), and `release_time()`.
 
 **Why a step, and not a loop.** Ravenscar writes a periodic task as a
@@ -649,7 +649,7 @@ queuing ports) and AUTOSAR (last is best, and queued):
 | Name ending | `_shared` | `_channel` |
 
 The item type comes before the ending, as for collections (R89):
-`faults__fault_event_channel` carries `Fault_Event`.
+`faults__fault_event_channel` carries `fault_event`.
 
 **Connections are not values.** A connection parameter can be passed on
 to a procedure the step calls, and used by the four built-ins. It can't
@@ -998,9 +998,9 @@ When a job is stopped (option (a) of LN-508):
   event task on a built-in fault channel (ARINC 653's health monitor).
   It decides what follows: count and continue, or command the system's
   safe state. As built (LN-1300, LN-1301) it is a `health` block, told a
-  `Task_Fault`: the kind of fault, its source, and when. ARINC 653
+  `task_fault`: the kind of fault, its source, and when. ARINC 653
   reports an error code and a process number; Lane names the source
-  instead, by a member of `Task_Part`, a choice the compiler makes from
+  instead, by a member of `task_part`, a choice the compiler makes from
   the program's bakery (`IDLE_CONTROL__TASK_PART` for the task
   `idle_control`, `FAULTS__TASK_PART` for the channel
   `faults__fault_event_channel`), sorted so that reordering the bakery
@@ -1201,7 +1201,7 @@ procedure idled(raw_speed__rpm_i_shared range 0 .. 8000,
 - `raise(OVERSPEED_SWITCH__TASK_PART)` raises an interrupt, and
   `overrun(IDLE_CONTROL__TASK_PART)` makes the task's next job, released
   at or after now, overrun its budget (the VM has no real time,
-  LN-1302). Both name a member of `Task_Part` (LN-1301).
+  LN-1302). Both name a member of `task_part` (LN-1301).
 - `watch(c)` writes each value a shared value takes as it becomes
   visible, and each item sent on a channel, from now on. `latest(x)`
   reads a shared value as it is now, so a scenario can check what the
@@ -1295,7 +1295,7 @@ reserved in `.lane` source too is for the bakery redesign (LN-249); the
 recommendation is that they are bakery words only.
 
 Built-in names, not keywords: `latest`, `publish`, `send`, `received`,
-`release_time`, `clock_time`, and the outcome `Send_Result` with
+`release_time`, `clock_time`, and the outcome `send_result` with
 `SENT__SEND_RESULT` and `FULL__SEND_RESULT` (not built: LN-504 dropped
 it). A test program's scenario adds `run_until`, `raise`, `overrun`, and
 `watch` (7.2, LN-1265), built-in names too; `tests` is a key of a

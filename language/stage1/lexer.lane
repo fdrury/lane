@@ -80,7 +80,7 @@ function blank__flag(code__count_i range -1 .. 255) {
 
 // The cursor `count__count_i` bytes on, on the same line.
 function moved__cursor(cursor__cursor, count__count_i range 0 .. PEEK_LIMIT__COUNT_I) {
-    return Cursor {
+    return cursor {
         at__count_i := cursor__cursor.at__count_i + count__count_i,
         line__count_i := cursor__cursor.line__count_i,
         column__count_i := cursor__cursor.column__count_i + count__count_i,
@@ -88,10 +88,10 @@ function moved__cursor(cursor__cursor, count__count_i range 0 .. PEEK_LIMIT__COU
 }
 
 // The cursor one byte on, past a newline to the next line's column 1
-// (stage 0's `Cursor::bump`). The cursor is before the end.
+// (stage 0's `cursor::bump`). The cursor is before the end.
 function bumped__cursor(source__byte[], cursor__cursor) {
     start context_newline if source__byte[first + cursor__cursor.at__count_i] == to_byte("\n") {
-        return Cursor {
+        return cursor {
             at__count_i := cursor__cursor.at__count_i + 1,
             line__count_i := cursor__cursor.line__count_i + 1,
             column__count_i := 1,
@@ -356,7 +356,7 @@ function hole_value__flag(inner__byte[]) {
 
 function step__text_step(piece__text_piece, code__count_i range 0 .. 255, inner__cursor,
         inner_end__count_i range 0 .. SOURCE_LIMIT__COUNT_I, after__cursor) {
-    return Text_Step {
+    return text_step {
         piece__text_piece := piece__text_piece,
         code__count_i := code__count_i,
         inner__cursor := inner__cursor,
@@ -455,16 +455,16 @@ function text_step__text_step(source__byte[], cursor__cursor) {
 // is where the state goes on from.
 function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 61, value__bits64,
         end__cursor) {
-    return Scan {
+    return scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
-        token__token := Token {
+        token__token := token {
             kind__token_kind := kind__token_kind,
             keyword__count_i := keyword__count_i,
             value__bits64 := value__bits64,
             start__cursor := state__lexer_state.cursor__cursor,
             end__cursor := end__cursor,
         },
-        state__lexer_state := Lexer_State {
+        state__lexer_state := lexer_state {
             cursor__cursor := end__cursor,
             proof_open__flag := state__lexer_state.proof_open__flag,
             proof_line__count_i := state__lexer_state.proof_line__count_i,
@@ -482,7 +482,7 @@ function plain__scan(state__lexer_state, kind__token_kind, end__cursor) {
 // state's cursor to `end__cursor`.
 function skipped__scan(state__lexer_state, kind__scan_kind, end__cursor) {
     constant BLANK__SCAN := plain__scan(state__lexer_state, END_OF_FILE__TOKEN_KIND, end__cursor);
-    return Scan {
+    return scan {
         kind__scan_kind := kind__scan_kind,
         token__token := BLANK__SCAN.token__token,
         state__lexer_state := BLANK__SCAN.state__lexer_state,
@@ -588,16 +588,16 @@ function text__scan(source__byte[], state__lexer_state) {
 function proof_mark__scan(state__lexer_state) {
     constant CURSOR__CURSOR := state__lexer_state.cursor__cursor;
     constant END__CURSOR := moved__cursor(CURSOR__CURSOR, PROOF_MARK_LENGTH__COUNT_I);
-    return Scan {
+    return scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
-        token__token := Token {
+        token__token := token {
             kind__token_kind := PROOF_MARK__TOKEN_KIND,
             keyword__count_i := 0,
             value__bits64 := NO_BITS__BITS64,
             start__cursor := CURSOR__CURSOR,
             end__cursor := END__CURSOR,
         },
-        state__lexer_state := Lexer_State {
+        state__lexer_state := lexer_state {
             cursor__cursor := END__CURSOR,
             proof_open__flag := true,
             proof_line__count_i := CURSOR__CURSOR.line__count_i,
@@ -610,16 +610,16 @@ function proof_mark__scan(state__lexer_state) {
 function semicolon__scan(state__lexer_state) {
     constant CURSOR__CURSOR := state__lexer_state.cursor__cursor;
     constant END__CURSOR := moved__cursor(CURSOR__CURSOR, 1);
-    return Scan {
+    return scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
-        token__token := Token {
+        token__token := token {
             kind__token_kind := SEMICOLON__TOKEN_KIND,
             keyword__count_i := 0,
             value__bits64 := NO_BITS__BITS64,
             start__cursor := CURSOR__CURSOR,
             end__cursor := END__CURSOR,
         },
-        state__lexer_state := Lexer_State {
+        state__lexer_state := lexer_state {
             cursor__cursor := END__CURSOR,
             proof_open__flag := false,
             proof_line__count_i := state__lexer_state.proof_line__count_i,
@@ -746,7 +746,7 @@ function skipped__lexer_state(source__byte[], state__lexer_state) {
             leave context_skip;
         } end context_byte
     } end context_skip
-    return Lexer_State {
+    return lexer_state {
         cursor__cursor := cursor__cursor,
         proof_open__flag := state__lexer_state.proof_open__flag,
         proof_line__count_i := proof_line__count_i,
@@ -758,7 +758,7 @@ function skipped__lexer_state(source__byte[], state__lexer_state) {
 // later line is closed (L0112), and the token's line is the last line.
 function opened__lexer_state(state__lexer_state) {
     constant LINE__COUNT_I := state__lexer_state.cursor__cursor.line__count_i;
-    return Lexer_State {
+    return lexer_state {
         cursor__cursor := state__lexer_state.cursor__cursor,
         proof_open__flag := state__lexer_state.proof_open__flag
                 and (LINE__COUNT_I <= state__lexer_state.proof_line__count_i),

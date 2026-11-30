@@ -172,7 +172,7 @@ source_keyword = "all" | "and" | "as" | "ascending" | "choice" | "compare" | "co
 
 (* The keywords of proof lines (LN-206), reserved only inside one, from
    its `-- ` to its `;` (K11): outside, `from` or `invariant` is a
-   word like any other, so a type may be called `Invariant`. *)
+   word like any other, so a type may be called `invariant`. *)
 proof_keyword = "decreases" | "derives" | "ensures" | "from" | "invariant"
               | "recursion" | "requires" .
 
@@ -327,9 +327,9 @@ is as much of it as is syntactic; it is not part of the token grammar.
 (* Every name is one of these two shapes. Checked: shape rules, no
    trailing `_`, no `___`, at most one `__` (L0403); every constant UPPER,
    known when compiling or worked out while running; variables (record
-   values too), parameters, functions, and units lower snake case; type
-   names Capitalized_Words (R31, R79, LN-003; warnings L0901, L0902,
-   L0906). *)
+   values too), parameters, functions, units, and type names lower
+   snake case (R31, R79, LN-003, LN-1317; warnings L0901, L0902, and
+   L0906 for a capital in a type's name). *)
 name_structure = value_name | plain_name .
 
 (* A value's name: free description, `__`, then its unit and endings
@@ -425,7 +425,7 @@ LocalDeclaration = ConstantDeclaration | LocalVariable .
 DeclaredName = name [ Sizes ] [ Range ] [ Delta ] [ Order ] .
 
 (* An array's sizes, or a collection's capacity, in one bracket: one
-   size `[64]`, a choice's name `[Heading]` (R102), or every dimension
+   size `[64]`, a choice's name `[heading]` (R102), or every dimension
    named, `[x: 140, y: 140]` (R56). The first dimension's name is read
    as an expression so the grammar stays LL(1) (LN-392). Checked: it is
    a plain word, not a value's name or a keyword (L0634); names are
@@ -669,7 +669,7 @@ arrays, and their elements are checked, not syntax (L0920-L0924).
 
 The expressions after `range`, after `if` and `on` on a start line, and
 after `for ... in` are **header expressions**: the same as an expression
-except that a record literal (`Point { ... }`) may not stand at their
+except that a record literal (`point { ... }`) may not stand at their
 top level, because there `name {` begins the block. Inside parentheses,
 brackets, and arguments it may (section 6, LN-391).
 
@@ -726,7 +726,7 @@ PlainUnary = [ "-" ] Primary .
 (* An atom followed by indexes, views, fields, and method calls. *)
 Primary = Atom { Suffix } .
 
-(* A name, a call `f(x)`, a record literal `Point { ... }` (R87), or a
+(* A name, a call `f(x)`, a record literal `point { ... }` (R87), or a
    common atom. *)
 Atom = name [ Arguments | RecordBody ] | CommonAtom .
 
@@ -858,7 +858,7 @@ Recipe = { RecipeItem } .
 RecipeItem = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
            | EncodingDeclaration | TextTypeDeclaration | UnitDeclaration .
 
-(* A record, `record Wheel_State { ... }` (R79), one field per line. *)
+(* A record, `record wheel_state { ... }` (R79), one field per line. *)
 RecordDeclaration = "record" name "{" { FieldDeclaration } "}" .
 
 (* A field, its sizes, range, and delta. Checked: whole and fixed-point
@@ -890,11 +890,11 @@ Payload = name [ Sizes ] [ Range ] [ Delta ] .
 
 (* What a choice or a record is at one boundary (R80, R122, LN-301): the
    type first, then the boundary (K5), and one line each, every line
-   ending with `,`. `encoding Head_Status exit_code {
+   ending with `,`. `encoding head_status exit_code {
    SUCCESS__HEAD_STATUS := 0, }` gives a choice's members their values;
-   `encoding Wheel_Speed chassis_can { byte[8], ... }` is a record's bit
+   `encoding wheel_speed chassis_can { byte[8], ... }` is a record's bit
    layout (LN-207). The order before K5, `encoding exit_code of
-   Head_Status`, is L0235. Numbers are literals: recipes have no
+   head_status`, is L0235. Numbers are literals: recipes have no
    constants. Checked: a choice's encoding lists every member once, each
    value in 0 to 255 for `exit_code`, and at any other boundary each code
    once, with `null` lines for codes that mean `null` (L0836); a raw code
@@ -941,7 +941,7 @@ BitPlace = name "[" BitPosition [ ".." BitPosition ] "]" .
 (* One end of a run of bits: an anchor, and a number after `+` or `-`. *)
 BitPosition = ( "first" | "last" ) [ ( "+" | "-" ) whole_number ] .
 
-(* A named text type (R95): `type Wire_Name is text[2];`. Checked: the
+(* A named text type (R95): `type wire_name is text[2];`. Checked: the
    base is `text`. *)
 TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
 

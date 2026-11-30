@@ -92,7 +92,7 @@ For the whole frame or register:
   value needs.
 - Units with exact scale factors and reading offsets (R25, R101).
 - Choices with an encoding declared apart from the choice:
-  `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS is 0, ... }`
+  `encoding head_status exit_code { SUCCESS__HEAD_STATUS is 0, ... }`
   (R80, R122). LN-301 records the owner's wish to generalise it to other
   boundaries, each with its own declared range.
 - Views with anchored starts and counted lengths, `[all]`, and a view of
@@ -256,13 +256,13 @@ unit kilometres_per_hour equals 1000/3600 * metres_per_second;
 // The speed signal's step: one count is 1/16 km/h (DBC factor 0.0625).
 unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 
-choice Wheel_Direction {
+choice wheel_direction {
     STANDSTILL__WHEEL_DIRECTION,
     FORWARD__WHEEL_DIRECTION,
     REVERSE__WHEEL_DIRECTION,
 }
 
-choice Timer_Mode {
+choice timer_mode {
     ONE_SHOT__TIMER_MODE,
     PERIODIC__TIMER_MODE,
     CAPTURE__TIMER_MODE,
@@ -326,7 +326,7 @@ requires frame__byte.capacity() == FRAME_LENGTH__COUNT_I;
         direction__wheel_direction_n := null;
         leave context_direction;
     } end context_direction
-    return Wheel_Speed {
+    return wheel_speed {
         braking__flag := frame__byte.bits(CHASSIS__BYTE_ORDER,
                 CHASSIS__BIT_NUMBERING)[first] == 0b1,
         direction__wheel_direction_n := direction__wheel_direction_n,
@@ -396,7 +396,7 @@ an ordinary record: no new kind, no new keyword.
 
 **(a) Intel:**
 ```
-record Wheel_Speed_Frame {
+record wheel_speed_frame {
     byte[8];
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER;
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING;
@@ -409,7 +409,7 @@ record Wheel_Speed_Frame {
 The direction's raw values come from an encoding of the choice, as
 exit codes do (R80); its boundary is the record's name:
 ```
-encoding Wheel_Direction wheel_speed_frame {
+encoding wheel_direction wheel_speed_frame {
     STANDSTILL__WHEEL_DIRECTION is 0,
     FORWARD__WHEEL_DIRECTION is 1,
     REVERSE__WHEEL_DIRECTION is 2,
@@ -431,11 +431,11 @@ as any field, and the compiler may lay it out as it likes (R24). Only
 
 **(b) Motorola:** a second record with the other two lines and the same
 fields. A program that reads one bus and writes the other copies field
-by field between `Wheel_Speed_Frame` and `Wheel_Speed_Body_Frame`.
+by field between `wheel_speed_frame` and `wheel_speed_body_frame`.
 
 **(c) The register:**
 ```
-record Timer_Control {
+record timer_control {
     bits32;
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER;
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING;
@@ -518,14 +518,14 @@ field must have a place (otherwise some bits are guessed).
 ### 3.4 Option C: a bit encoding of a record
 
 The record stays exactly as it is today. A separate encoding, the same
-form as R122's `encoding Head_Status exit_code`, maps it to a frame.
+form as R122's `encoding head_status exit_code`, maps it to a frame.
 Its first lines say the frame's shape, byte order, and numbering; then
 one line per field or fixed value, with `is bits[...]`. A record may
 have one encoding per boundary, as a choice may (L0836).
 
 **The record:**
 ```
-record Wheel_Speed {
+record wheel_speed {
     braking__flag;
     direction__wheel_direction_n;
     speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095;
@@ -534,7 +534,7 @@ record Wheel_Speed {
 
 **(a) Intel**, on the chassis bus:
 ```
-encoding Wheel_Speed chassis_can {
+encoding wheel_speed chassis_can {
     byte[8],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -544,7 +544,7 @@ encoding Wheel_Speed chassis_can {
     0 is bits[first + 15 .. last],
 }
 
-encoding Wheel_Direction chassis_can {
+encoding wheel_direction chassis_can {
     STANDSTILL__WHEEL_DIRECTION is 0,
     FORWARD__WHEEL_DIRECTION is 1,
     REVERSE__WHEEL_DIRECTION is 2,
@@ -560,7 +560,7 @@ choice's encoding at the same boundary.
 lines differ, and the positions are the same, since each counts in its
 own numbering (section 4):
 ```
-encoding Wheel_Speed body_can {
+encoding wheel_speed body_can {
     byte[8],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -570,7 +570,7 @@ encoding Wheel_Speed body_can {
     0 is bits[first + 15 .. last],
 }
 ```
-(plus `encoding Wheel_Direction body_can`, the same codes.)
+(plus `encoding wheel_direction body_can`, the same codes.)
 
 A gateway that forwards the signal from one bus to the other decodes
 with one encoding and encodes with the other. The record in between is
@@ -605,14 +605,14 @@ start context_direction on wheel__wheel_speed.direction__wheel_direction_n {
 
 **(c) The register:**
 ```
-record Timer_Control {
+record timer_control {
     enabled__flag;
     mode__timer_mode_n;
     divider__count_i range 1 .. 256;
     pending__flag;
 }
 
-encoding Timer_Control timer_register {
+encoding timer_control timer_register {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -624,7 +624,7 @@ encoding Timer_Control timer_register {
     pending__flag is bits[last],
 }
 
-encoding Timer_Mode timer_register {
+encoding timer_mode timer_register {
     ONE_SHOT__TIMER_MODE is 0,
     PERIODIC__TIMER_MODE is 1,
     CAPTURE__TIMER_MODE is 2,
@@ -632,8 +632,8 @@ encoding Timer_Mode timer_register {
 }
 ```
 A register declaration (11.3, not designed) would bind an address to
-this encoding, so a read gives a `Timer_Control` and a write takes one,
-each as one 32-bit access. The same `Timer_Control` could also have an
+this encoding, so a read gives a `timer_control` and a write takes one,
+each as one 32-bit access. The same `timer_control` could also have an
 encoding for a test bench or a log, without a second record.
 
 **Arrays and named dimensions.** An array field takes one run, split
@@ -726,14 +726,14 @@ LN-278 asks whether this is enough.
   datasheets)?
 
 Lane answers both on every layout, with the values of two built-in
-choices, declared in the language's recipe like `File_Error` (13.10):
+choices, declared in the language's recipe like `file_error` (13.10):
 ```
-choice Byte_Order {
+choice byte_order {
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
 }
 
-choice Bit_Numbering {
+choice bit_numbering {
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
 }
@@ -772,10 +772,10 @@ documents:
 - an Intel DBC signal's start bit (`3|12@1+` is `bits[first + 3 .. first + 14]`);
 - a datasheet's bit numbers, in either numbering;
 - an RFC diagram's bit numbers. The first word of an IPv4 header, as
-  RFC 791 draws it (the record `Ipv4_Start` gives each field a range
+  RFC 791 draws it (the record `ipv4_start` gives each field a range
   that its bits cover, such as `version__count_i range 0 .. 15`):
   ```
-  encoding Ipv4_Start ipv4 {
+  encoding ipv4_start ipv4 {
       bits32,
       MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
       ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -882,7 +882,7 @@ needed`.
 | ID | Question | Options | Recommended |
 |---|---|---|---|
 | LN-273 | Which syntax | (a) bit views in code; (b) placement on record fields; (c) a bit encoding of a record, one per boundary; and whether bit views come later for layouts that depend on values | (c), views deferred |
-| LN-274 | Spelling and pairing of byte order and numbering | (a) values of built-in choices `Byte_Order` and `Bit_Numbering`, both required per layout, only the two matching pairs allowed; (b) the same with all four pairs; (c) keywords; (d) one word for each pair | (a) |
+| LN-274 | Spelling and pairing of byte order and numbering | (a) values of built-in choices `byte_order` and `bit_numbering`, both required per layout, only the two matching pairs allowed; (b) the same with all four pairs; (c) keywords; (d) one word for each pair | (a) |
 | LN-275 | DBC Motorola start bits and mixed frames | (a) Lane's positions only, an importer converts and `lane layout` shows DBC's; (b) also accept DBC's numbering in an encoding; mixed frames: refuse, or allow a per-field order with its own numbering | (a); refuse mixed frames until a real one needs them |
 | LN-276 | Decoding raw values with no meaning | (a) every raw pattern must decode (a value, a member, or `null` in a nullable field), so decoding never fails; (b) `decoded` gives an outcome; plus how a number's "not available" code is written | (a) |
 | LN-277 | Signedness, scale, and offset | (a) scale only through units, a reading's offset through its unit, `offset` on a field line for a bias, and two's complement named on the line when the range has negatives; (b) `scale` and `offset` clauses on each line, as DBC writes them | (a) |

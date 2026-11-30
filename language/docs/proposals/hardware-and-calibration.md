@@ -375,7 +375,7 @@ Options for the place:
   checked in and reviewed, as R34 asks of generated sources.
 - **(b) The bakery itself.** Every register in the project's bakery.
 - **(c) Address clauses in recipes or `.lane` code**, as Ada does:
-  `record Timer_Control at 0x4000_0000 { … }`.
+  `record timer_control at 0x4000_0000 { … }`.
 
 **Recommended: (a).** A device has hundreds of registers. They belong
 to the chip, not to the project, and one target file serves every
@@ -387,14 +387,14 @@ The layout, in a recipe:
 ```
 // timer.recipe
 
-choice Timer_Mode {
+choice timer_mode {
     ONE_SHOT__TIMER_MODE,
     PERIODIC__TIMER_MODE,
     CAPTURE__TIMER_MODE,
 }
 
 /// The timer's control register, as read.
-record Timer_Control {
+record timer_control {
     enabled__flag;
     mode__timer_mode_n;
     divider__count_i range 1 .. 256;
@@ -402,14 +402,14 @@ record Timer_Control {
 }
 
 /// The timer's control register, as written.
-record Timer_Setting {
+record timer_setting {
     enabled__flag;
     mode__timer_mode_n;
     divider__count_i range 1 .. 256;
     clear_pending__flag;
 }
 
-encoding Timer_Control timer_control {
+encoding timer_control timer_control {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -421,7 +421,7 @@ encoding Timer_Control timer_control {
     pending__flag := bits[last],
 }
 
-encoding Timer_Setting timer_control {
+encoding timer_setting timer_control {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -433,7 +433,7 @@ encoding Timer_Setting timer_control {
     clear_pending__flag := bits[last],
 }
 
-encoding Timer_Mode timer_control {
+encoding timer_mode timer_control {
     ONE_SHOT__TIMER_MODE := 0b00,
     PERIODIC__TIMER_MODE := 0b01,
     CAPTURE__TIMER_MODE := 0b10,
@@ -485,8 +485,8 @@ region sram1 {
 register timer2_control {
     address: 0x4000_0000,
     encoding: timer_control,
-    reads: Timer_Control,
-    writes: Timer_Setting,
+    reads: timer_control,
+    writes: timer_setting,
     reset: 0x0000_0000,
 }
 ```
@@ -531,7 +531,7 @@ nowhere. Options:
 - **(a) A connection parameter**, named with the ending `_register`, as
   shared values end in `_shared` and channels in `_channel`. The type
   part of the name is the register's read record
-  (`control__timer_control_device` reads a `Timer_Control`), or its
+  (`control__timer_control_device` reads a `timer_control`), or its
   write record if it can't be read. Two built-in procedures use it:
   `read_device(r)` and `write_device(r, value)`.
 - **(b) A peripheral as one parameter**: all of a timer's registers in
@@ -572,7 +572,7 @@ procedure ticked__count_i(old__count_i range 0 .. LAST_TICK__COUNT_I,
     constant NEW__COUNT_I := (old__count_i + 1__count_i) mod TICKS__COUNT_I;
     // A spurious interrupt: nothing is pending, so nothing is counted.
     return old__count_i if not NOW__TIMER_CONTROL.pending__flag;
-    write_device(control__timer_control_device, Timer_Setting {
+    write_device(control__timer_control_device, timer_setting {
         enabled__flag := NOW__TIMER_CONTROL.enabled__flag,
         mode__timer_mode_n := NOW__TIMER_CONTROL.mode__timer_mode_n,
         divider__count_i := NOW__TIMER_CONTROL.divider__count_i,
@@ -589,7 +589,7 @@ declared is left for later, section 12):
 // any interrupt left pending from before.
 procedure start_timer(control__timer_control_device,
         divider__count_i range 1 .. 256) {
-    write_device(control__timer_control_device, Timer_Setting {
+    write_device(control__timer_control_device, timer_setting {
         enabled__flag := true,
         mode__timer_mode_n := PERIODIC__TIMER_MODE,
         divider__count_i := divider__count_i,
@@ -645,7 +645,7 @@ Options:
   record a read gives (`reads:`) and the record a write takes
   (`writes:`). They are the same record when every field reads and
   writes alike, as for most configuration registers. Otherwise they
-  differ, as `Timer_Control` and `Timer_Setting` do. Access modes
+  differ, as `timer_control` and `timer_setting` do. Access modes
   follow from which records a field is in:
   - read-write: in both;
   - read-only: only in the read record (`unused` in the write
@@ -933,11 +933,11 @@ unit adc_counts;
 /// One block of 16 samples, written by the ADC's DMA stream. The ADC
 /// gives 12 bits, but the stream copies 16-bit words, so each element
 /// takes any 16-bit value and is checked where it is read.
-record Adc_Block {
+record adc_block {
     raw__adc_counts_i[16] range 0 .. 65_535;
 }
 
-record Adc_Reading {
+record adc_reading {
     mean__adc_counts_i range 0 .. 4095;
     valid__flag;
 }
@@ -959,7 +959,7 @@ procedure average_block(block__adc_block, pedal__adc_reading_shared) {
                 + minimum(sample__adc_counts_i, FULL_SCALE__ADC_COUNTS_I);
         restart loop_samples;
     } end loop_samples
-    publish(pedal__adc_reading_shared, Adc_Reading {
+    publish(pedal__adc_reading_shared, adc_reading {
         mean__adc_counts_i := (sum__adc_counts_i / SAMPLES__COUNT_I).round_toward_zero(),
         valid__flag := valid__flag,
     });
@@ -967,7 +967,7 @@ procedure average_block(block__adc_block, pedal__adc_reading_shared) {
 ```
 Nothing in it is about DMA. It is an ordinary event step whose item
 happens to come from a device. It can be tested by calling it with an
-`Adc_Block`.
+`adc_block`.
 
 The target file adds the data register (its record and encoding are
 not shown) and the stream, whose `width__bits` is the size of each
@@ -976,7 +976,7 @@ transfer:
 register adc1_data {
     address: 0x4001_204C,
     encoding: adc_data,
-    reads: Adc_Data,
+    reads: adc_data,
     read_clears: true,
     owner: runtime,
 }
@@ -1100,7 +1100,7 @@ unit newtons;
 unit millimetres;
 
 /// The brake control law's tuning values.
-record Brake_Tuning {
+record brake_tuning {
     /// The most the force moves in one release.
     step__newtons_i range 50 .. 500;
     /// The pedal travel at each point of the force curve.
@@ -1112,7 +1112,7 @@ record Brake_Tuning {
 The default data set, in a package:
 ```
 // brake_defaults.lane
-constant BRAKE_DEFAULTS__BRAKE_TUNING := Brake_Tuning {
+constant BRAKE_DEFAULTS__BRAKE_TUNING := brake_tuning {
     step__newtons_i := 250,
     travels__millimetres_i := {
         0,
@@ -1173,8 +1173,8 @@ calibration_tool xcp {
 ```
 The step reads it like any shared value and passes the record on to
 pure functions. It is a shorter form of the concurrency proposal's
-brake control step (3.2), whose records `Pedal_Reading`, `Brake_State`,
-and `Brake_Demand` it uses:
+brake control step (3.2), whose records `pedal_reading`, `brake_state`,
+and `brake_demand` it uses:
 ```
 // control.lane
 use local brake.law { force_for__newtons_i, limited__newtons_i };
@@ -1194,7 +1194,7 @@ procedure controlled__brake_state(old__brake_state,
                     TUNING__BRAKE_TUNING),
             old__brake_state.force__newtons_i,
             TUNING__BRAKE_TUNING.step__newtons_i);
-    publish(demand__brake_demand_shared, Brake_Demand {
+    publish(demand__brake_demand_shared, brake_demand {
         force__newtons_i := new__brake_state.force__newtons_i,
     });
     return new__brake_state;

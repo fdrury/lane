@@ -125,7 +125,7 @@ a real name carries its unit (L0406).
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is 7-bit ASCII and its own type: a capacity, declared in brackets (`line__text[80]`), and the characters in use, every one of them data, trailing spaces too. A character array (`row__character[5]`) is a plain array, all of its characters data. Text compares by its characters in use (`"ab" == "ab "` is false); a character array only with one of its length; text against characters through a window as long as the text. Text too long for where it is stored is a compile error when its length is known (L0620), and otherwise checked when it runs (L1011) and refused by a proven build. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented in stage 0, on every engine and natively (LN-195, LN-230 to LN-234; L0242 to L0247); adjacent literals on one line are L0117 |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 .. 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
-| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); `::` between package names is decided, not yet built (LN-006) |
@@ -133,14 +133,14 @@ a real name carries its unit (L0406).
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. Applies to keywords, the standard recipe, and documentation. | Decided |
-| R31 | Every constant is written UPPER_SNAKE_CASE, whether its value is known when compiling or worked out while running (the compiler tells them apart, K2); every variable, parameter, function, and unit is lower snake_case, a record value included; type names are Capitalized_Words (R79). Case has no meaning to the compiler; the formatter enforces it (LN-003). | Decided; implemented as warnings (L0901, L0902, L0906) |
+| R31 | Every constant is written UPPER_SNAKE_CASE, whether its value is known when compiling or worked out while running (the compiler tells them apart, K2); every variable, parameter, function, and unit is lower snake_case, a record value included, and so is every type name (`wheel_state`, R79, LN-1317). Case has no meaning to the compiler; the formatter enforces it (LN-003). | Decided; implemented as warnings (L0901, L0902; L0906 for a capital in a type's name) |
 | R32 | Retired, see R99: positions are written from an anchor, so a bare index (and with it the zero-or-one choice) no longer appears. Counts measured from `first` start at 0. | Retired |
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries (`numerics`, `plotting`) come early. | Decided; design proposed |
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`; a collection with its capacity, `gives ranges__ip_range_set[1000]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`; a collection with its capacity, `gives ranges__ip_range_set[1000]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
@@ -181,8 +181,8 @@ a real name carries its unit (L0406).
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
-| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice Gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice, or in the `.liner` that declares the choice, which it then goes with (LN-1161): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
+| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are lower case (`wheel_state`), records, choices, outcomes, and named text types alike, as a type is where it is a value's unit (L0906, LN-1317). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice, or in the `.liner` that declares the choice, which it then goes with (LN-1161): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -195,16 +195,16 @@ a real name carries its unit (L0406).
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
-| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
+| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members); every other name, a type's included, is lower case (R31, LN-1317). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
-| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type Wire_Name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
+| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor, `first` or `last`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 .. first + 12]`. In text, positions are only inside the used part, and `last` is the last character in use (LN-231); the old third anchor, `x.used()`, is retired (`x[x.used() - 1]` is L0246, whose help gives `x[last]`). A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826, L0246; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); a position in text is always checked, since text's length changes with each store |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
-| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
+| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 | R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
 | R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`), and a fraction's digits by threes from the point (`0.000_25`); hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`); four or fewer digits have no `_` (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
@@ -224,7 +224,7 @@ a real name carries its unit (L0406).
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common.parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340); a second copy of a package is a `copy_of` dependency (LN-470) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
-| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, or beside the choice in the `.liner` that declares it (LN-1161), covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
+| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, or beside the choice in the `.liner` that declares it (LN-1161), covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
 
 ### 3.1 Decided, not yet built
 
@@ -289,9 +289,11 @@ and `line_length` only says what the number is for.
 - Every constant is UPPER_SNAKE_CASE, known when compiling or worked
   out while running (`constant TOTAL__COUNT_I := f(x__count_i);`);
   variables, parameters, functions, and units are lower snake_case, a
-  record value included (`front__wheel_state`); type names are
-  Capitalized_Words (`Wheel_State`, `Wire_Name`) (R31, LN-003). Case
-  carries no meaning, so the `constant` keyword is still required.
+  record value included (`front__wheel_state`), and so are type names
+  (`wheel_state`, `wire_name`) (R31, LN-003, LN-1317): a type is a unit,
+  and reads the same where it is declared and where it ends a value's
+  name. Case carries no meaning, so the `constant` keyword is still
+  required.
 - Canadian spelling: `metre`, `litre`, `colour`; US where Canada doesn't
   specify.
 - Unit names are plural, with one spelling per unit declared in the
@@ -327,8 +329,8 @@ A recipe declares:
 - **Records and choices** (section 8).
 - **Encodings** (R80, R122, LN-301): what a choice or a record is at a
   boundary, apart from the type. A choice's gives each member its value
-  (`encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
-  13.10); a record's is a bit layout (`encoding Wheel_Speed chassis_can {
+  (`encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
+  13.10); a record's is a bit layout (`encoding wheel_speed chassis_can {
   byte[8], ... }`, 5.9). One line each, written `:=` as a
   keyed list is, and one encoding of a type at each boundary.
 
@@ -391,7 +393,7 @@ with the recipe's file name.
   number of either sign, as for factors; absent is 0, as in `unit
   timestamp_seconds is reading of seconds;`). `reading`, `of`, and
   `offset` are source keywords, reserved in all source (R93),
-  so no record, unit, or value is named `Reading` or `of`; the earlier
+  so no record, unit, or value is named `reading` or `of`; the earlier
   spelling `is point of` is L0850, which names `reading`, and `point` is
   an ordinary name. Compared: Ada and SPARK, Rust, and C reserve all
   their keywords everywhere (C# and Kotlin have contextual ones, which
@@ -483,13 +485,13 @@ with the recipe's file name.
   run.
 
 **Named text types (R95, implemented in stage 0, not native):**
-`type Wire_Name is text[2];` names a text of a fixed length. A value
+`type wire_name is text[2];` names a text of a fixed length. A value
 whose unit is `wire_name` (`target__wire_name`, nullable
 `target__wire_name_n`) is text of capacity 2, holding 0 to 2 characters
 (fitted to it when it arrives as a parameter or a map key, LN-195), and
-takes no representation letter. The type name is Capitalized_Words like every
-type (L0906 warns otherwise, LN-003), and lower case where it is a
-unit; it can't look like a built-in unit, a representation letter, or a
+takes no representation letter. The type name is lower case like every
+type (L0906 warns otherwise, LN-1317), as it is where it is a unit; it
+can't look like a built-in unit, a representation letter, or a
 collection kind (L0819). Only text types can be named so
 far; ranged numeric types come with units.
 
@@ -733,7 +735,7 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   one operation: `to_float(n)` and a rounding method convert (L0834).
 - **Character** (`__character`): one character, 0 to 127.
 - **Text** (`__text[n]`): an array of characters; a **named text type**
-  (`type Wire_Name is text[2]`, R95) is text of exactly that length.
+  (`type wire_name is text[2]`, R95) is text of exactly that length.
 - **Flag** (`__flag`): `true` or `false`.
 - **Bit pattern** (`__bits8` to `__bits64`, R61): exactly that many bits.
   A literal (`0x0f`) has no width until it is used.
@@ -795,9 +797,9 @@ with: L1010 for kinds, L1017 for bit widths):
   of a length known when running; `file_length(text)`,
   `argument_count()`, `standard_input()` whole; `argument(whole)` bytes
   known when running; `write_output`, `write_error`, `close_file`
-  nothing; `open_file`, `create_file`, `append_file` give `Open_Result`,
-  `read_chunk` `Read_Result`, `write_file` `Write_Result`,
-  `current_folder` `Folder_Result` (13.10).
+  nothing; `open_file`, `create_file`, `append_file` give `open_result`,
+  `read_chunk` `read_result`, `write_file` `write_result`,
+  `current_folder` `folder_result` (13.10).
 - Methods (R85, R92): `add`, `without_first`, `without_last` give the
   receiver's collection; `first`, `last` a nullable item (a map's value);
   `index_of`, `find`, `find_last`, `parse_integer()` a nullable whole
@@ -1198,8 +1200,8 @@ variable q__count_i_queue[64] range 0 .. 99 := {};          // every whole numbe
 variable total__count_i range ? := 0;                        // calculated
 function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000 {
 procedure visit(x__count_i range 0 .. GRID_SIZE__COUNT_I - 1) {
-record Reindeer { speed__kilometres_per_second_i range 0 .. 999; }
-outcome Parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
+record reindeer { speed__kilometres_per_second_i range 0 .. 999; }
+outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
 ```
 - **Where ranges are required (decided, implemented in stage 0).**
   Parameters, function results, record fields, outcome payloads, and
@@ -1771,7 +1773,7 @@ approximations, as in every finite number system.
   ```
   It compares two whole numbers or two floats of one unit (L0834,
   L0712), and is written nowhere else (`compare` is a keyword). The arms
-  name the members of the language's `Compare_Outcome` choice, so the
+  name the members of the language's `compare_outcome` choice, so the
   rest of `on` applies: no `else`, no code after the arms (R100).
 - The error bands come from declared accuracies (fixed values that
   appear in the compiler report), never from analysis results. Until
@@ -1843,13 +1845,13 @@ Motorola one with one type:
 // in a .recipe file
 unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 
-record Wheel_Speed {
+record wheel_speed {
     braking__flag;
     direction__wheel_direction_n;
     speed__sixteenth_kilometres_per_hour_i range 0 .. 4095;
 }
 
-encoding Wheel_Speed chassis_can {
+encoding wheel_speed chassis_can {
     byte[8],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -1859,7 +1861,7 @@ encoding Wheel_Speed chassis_can {
     unused := bits[first + 15 .. last],
 }
 
-encoding Wheel_Direction chassis_can {
+encoding wheel_direction chassis_can {
     STANDSTILL__WHEEL_DIRECTION := 0b00,
     FORWARD__WHEEL_DIRECTION := 0b01,
     REVERSE__WHEEL_DIRECTION := 0b10,
@@ -1877,7 +1879,7 @@ each once and in this order: its shape, `byte[N]` (1 to 65_536 bytes);
 its byte order; and its bit numbering. Lane never assumes either, never
 takes the target's, and has no project default (LN-274). They are words
 of the encoding, not keywords, spelled as members of the choices
-`Byte_Order` and `Bit_Numbering` are; declaring those choices in the
+`byte_order` and `bit_numbering` are; declaring those choices in the
 language's recipe, so a program can hold the values, is LN-648.
 
 **Positions.** A frame is a run of bits numbered from `first`: position
@@ -2006,7 +2008,7 @@ boundary)` takes its record's type from where its value goes, as every
 value's type comes from a name, so it is the whole value of a
 declaration, an assignment, or a `return`. A frame of another length
 stops the program at the call (L1013, `` `decoded(..., chassis_can)`
-takes a frame of exactly 8 bytes for `Wheel_Speed` ``).
+takes a frame of exactly 8 bytes for `wheel_speed` ``).
 
 **What runs.** The compiler writes each call's conversion as an ordinary
 Lane function (`bitpack.rs`) before anything else checks the program:
@@ -2427,7 +2429,7 @@ One family, each a generalization of the last:
 1. **Choice** (enumeration, R80, implemented):
    ```
    // in a .recipe file
-   choice Engine_State {
+   choice engine_state {
        STOPPED__ENGINE_STATE,
        STARTING__ENGINE_STATE,
        RUNNING__ENGINE_STATE,
@@ -2440,7 +2442,7 @@ One family, each a generalization of the last:
    and `!=` against the same choice are allowed: no arithmetic, no
    ordering, and no arithmetic as an index; arrays may be indexed by a
    choice itself (R102). A choice declared `ordered choice
-   Run_Status { ... }` also takes `<`, `<=`, `>`, `>=`, `minimum` and
+   run_status { ... }` also takes `<`, `<=`, `>`, `>=`, `minimum` and
    `maximum` between two of its members, by the order they are listed
    (LN-300), so a status listed best to worst combines two steps with
    `maximum(a__run_status, b__run_status)`. Any other choice refuses
@@ -2456,7 +2458,7 @@ One family, each a generalization of the last:
    value, for a result that may have failed.
    ```
    // in a .recipe file
-   outcome Airspeed_Reading {
+   outcome airspeed_reading {
        VALID__AIRSPEED_READING gives airspeed__knots_q,
        STALE__AIRSPEED_READING gives age__milliseconds_q,
        FAILED__AIRSPEED_READING,
@@ -2474,7 +2476,7 @@ One family, each a generalization of the last:
      collection's is (LN-1105), so a parsing function gives "these
      ranges, or malformed" as one result:
      ```
-     outcome Parsed_Ranges {
+     outcome parsed_ranges {
          RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
          MALFORMED__PARSED_RANGES,
      }
@@ -2492,7 +2494,7 @@ One family, each a generalization of the last:
      (`DATA__READ_RESULT(bytes, n)`, L0830). A variable names the outcome as its unit:
      `reading__airspeed_reading`. Members are global names and names
      ignore case, so a value can't take a member's name: in `outcome
-     Measured_Length { LENGTH__MEASURED_LENGTH gives ..., }`, a parameter
+     measured_length { LENGTH__MEASURED_LENGTH gives ..., }`, a parameter
      `length__measured_length` is the member's name, and L0607 (L0604 at
      package level) names the member and its outcome (or choice) instead
      of reporting each use.
@@ -2627,14 +2629,14 @@ start context_found on best__position_i_n {
 **Records (R79, R87, implemented):**
 ```
 // in a .recipe file
-record Wheel_State {
+record wheel_state {
     speed__metres_per_second_q range 0.0 .. 100.0 delta 0.01;
     brake_pressure__pascals_q range 0.0 .. 10_000.0 delta 0.5;
     history__count_i[8] range 0 .. 9;
 }
 
 // in code
-variable front_left__wheel_state := Wheel_State {
+variable front_left__wheel_state := wheel_state {
     speed__metres_per_second_q := 0,
     brake_pressure__pascals_q := 0,
     history__count_i := { all := 0 },
@@ -2642,8 +2644,8 @@ variable front_left__wheel_state := Wheel_State {
 front_left__wheel_state.speed__metres_per_second_q := 0;
 front_left__wheel_state := front_left__wheel_state.braked__wheel_state(BRAKE_PRESSURE__PASCALS_Q);
 ```
-- Records are declared in recipes. Type names are Capitalized_Words
-  (L0906 warns otherwise; no `__`, L0803). Fields are value names of any
+- Records are declared in recipes. Type names are lower case
+  (L0906 warns otherwise, LN-1317; no `__`, L0803). Fields are value names of any
   type, including arrays with constant sizes and other records; a record
   may not contain itself (L0803).
 - A literal names every field exactly once, one per line, with a
@@ -2657,8 +2659,8 @@ front_left__wheel_state := front_left__wheel_state.braked__wheel_state(BRAKE_PRE
   stored in arrays, and compared with `==` and `!=` field by field. A
   record or choice goes only where the same type is expected (L0818).
 - A value holding a record is lower case like any variable
-  (`front__wheel_state`, R79, LN-003); capitalized words are the casing
-  warning L0902.
+  (`front__wheel_state`, R79, LN-003); a capital is the casing warning
+  L0902.
 - Private fields are those omitted from the package's `.liner`.
 
 **Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
@@ -2813,9 +2815,9 @@ constant LABEL__TEXT := "volts";
   for its length.
 - **Indexed by a choice (R102).** A dimension may be a choice instead of
   a size, with one element per member:
-  `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };`,
-  `variable registers__count_i[Register] := { all := 0 };`, and in a recipe
-  a record field `registers__count_i[Register];`. A list names every
+  `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };`,
+  `variable registers__count_i[register] := { all := 0 };`, and in a recipe
+  a record field `registers__count_i[register];`. A list names every
   member exactly once, one `MEMBER := value,` per line, in any order; a
   missing, repeated, or foreign member is L0828, which lists them, as
   `on` does (L0811). It is read and written with a value of that choice,
@@ -2975,7 +2977,7 @@ constant LABEL__TEXT := "volts";
   `keypad__character[row: 5, column: 5]`): fully initialized, every
   character data. A literal fills it only at its exact length (L0244);
   `{ all := " " }` fills it. Text has one size, its capacity (L0243): an
-  array of texts names a text type (`type Room_Name is text[80];`,
+  array of texts names a text type (`type room_name is text[80];`,
   `rooms__room_name[100]`).
 - **`.capacity()` and `.used()` (LN-006, LN-231):** a text's capacity,
   and how many characters it holds now, read from where it is kept, so
@@ -3027,7 +3029,7 @@ constant LABEL__TEXT := "volts";
   (`count_of__count_i(line__text, "Y")`), it is a text (or an array) of
   one. So is any other character value, such as `line__text[first +
   3]`. UTF-8 is handled as byte arrays.
-- A named text type (`type Wire_Name is text[2];`, R95, section 4.3)
+- A named text type (`type wire_name is text[2];`, R95, section 4.3)
   fixes a text's capacity once, in the recipe, for keys, fields, and
   arrays of texts. Keys and set items are no longer padded: `"a"` and
   `"a "` are different keys (10.5).
@@ -3684,7 +3686,7 @@ listed at the end.
   a reading of the clock, and the scenario then acts at `t` before
   anything else does (a `t` before now is L0291). `raise(PART)` raises
   an interrupt and `overrun(PART)` makes a task's next job overrun its
-  budget, both naming a member of `Task_Part`; `watch(c)` writes each
+  budget, both naming a member of `task_part`; `watch(c)` writes each
   value a connection takes from then on; `latest(x)` reads a shared
   value now, so a scenario can check results and give a status (R122).
   Only the test program's own file calls these (L0865).
@@ -3702,11 +3704,11 @@ listed at the end.
   ranges.
 - **The health step** (LN-508, section 4.4 of the proposal): a
   `health` block declares an event task on the runtime's own fault
-  channel (LN-1300), told of each fault as a `Task_Fault`, a record the
+  channel (LN-1300), told of each fault as a `task_fault`, a record the
   language gives a program with tasks: what went wrong
   (`OVERRUN__TASK_FAULT_KIND`, `DROPPED__TASK_FAULT_KIND`,
   `EARLY__TASK_FAULT_KIND`), its source, and when, in the clock's unit
-  (LN-1301). The source is a member of `Task_Part`, a choice the
+  (LN-1301). The source is a member of `task_part`, a choice the
   compiler makes from the program's bakery: one member per task,
   interrupt, and health step, by its name (`IDLE_CONTROL__TASK_PART`),
   and per channel, by its name's description (`FAULTS__TASK_PART` for
@@ -4637,7 +4639,7 @@ use local flight.control.pid { update };
   ```
   // dependencies/geodesy/distance.liner
   unit nautical_miles;
-  record Fix {
+  record fix {
       north__nautical_miles_q range 0.0 .. 10_800.0 delta 0.1;
       east__nautical_miles_q range 0.0 .. 21_600.0 delta 0.1;
   }
@@ -4645,7 +4647,7 @@ use local flight.control.pid { update };
           range 0.0 .. 10_800.0 delta 0.1;
 
   // app/route.lane
-  use lib geodesy.distance { great_circle__nautical_miles_q, Fix, nautical_miles };
+  use lib geodesy.distance { great_circle__nautical_miles_q, fix, nautical_miles };
   ```
   An importer then holds the result in its own `leg__nautical_miles_q`
   without reading the package's recipes. It must list every type or
@@ -4677,21 +4679,21 @@ use local flight.control.pid { update };
   the encoding of a choice it declares, beside the choice:
   ```
   // common/answers.liner
-  choice Verdict {
+  choice verdict {
       PASSED__VERDICT,
       FAILED__VERDICT,
   }
-  encoding Verdict exit_code {
+  encoding verdict exit_code {
       PASSED__VERDICT := 0,
       FAILED__VERDICT := 1,
   }
   procedure verdict__verdict(passed__flag);
 
   // a program
-  use local common.answers { verdict__verdict, Verdict };
+  use local common.answers { verdict__verdict, verdict };
   ```
   An importer that lists the choice gets its encodings with it, so a
-  `check` start that gives `Verdict` exits with its codes, and a
+  `check` start that gives `verdict` exits with its codes, and a
   program that doesn't import it gets neither (an encoding in a recipe
   at the project root would name a choice some programs don't have).
   Only the package that declares the choice encodes it: an importer's
@@ -4701,7 +4703,7 @@ use local flight.control.pid { update };
   Ada puts a representation clause in the package specification
   beside its type, and Rust's `#[repr]` sits on the enum, so both travel
   with the type, as this does; C has no encoding apart from the type.
-  The Advent of Code project keeps `Verdict` and its exit codes in
+  The Advent of Code project keeps `verdict` and its exit codes in
   `common/answers.liner` this way.
 - **Units** come from recipes, or from a `.liner` as above; an imported
   function keeps its units, which are in its names (R66).
@@ -5032,12 +5034,12 @@ covers them).
   separate encoding gives each member its exit code (R80), both in a
   recipe:
   ```
-  choice Head_Status {
+  choice head_status {
       SUCCESS__HEAD_STATUS,
       FAILED__HEAD_STATUS,
   }
 
-  encoding Head_Status exit_code {
+  encoding head_status exit_code {
       SUCCESS__HEAD_STATUS := 0,
       FAILED__HEAD_STATUS := 1,
   }
@@ -5072,7 +5074,7 @@ covers them).
   <Type>`, one line per member written `:=` as a keyed list is (`is`, the
   form before, is L0836 with the fix); the same form gives a record its
   bit layout (5.9). Compared: Ada's representation clause (`for
-  Head_Status use (Success => 0, Failed => 1);`) gives an enumeration its
+  head_status use (Success => 0, Failed => 1);`) gives an enumeration its
   outside values in a declaration apart from the type, which is the model
   here (R80); C's `enum { SUCCESS = 0 }` and Rust's `#[repr(u8)] enum
   Status { Success = 0 }` number the type itself, so the numbers become
@@ -5101,7 +5103,7 @@ covers them).
   `unsigned char` as a decimal number, which Lane avoids for raw data;
   Ada's `Stream_Element'Image` is decimal too. Every engine holds a
   byte as an 8-bit pattern, one byte in arrays natively. It replaces the
-  provisional `Byte_Chunk` record. Compared: Rust's `u8`, Go's `byte`,
+  provisional `byte_chunk` record. Compared: Rust's `u8`, Go's `byte`,
   and C#'s `byte` are integers with arithmetic; Ada's
   `Stream_Element` is a modular type; Python's `bytes` items are `int`s.
   Lane keeps a byte as data, with arithmetic only on its `to_count`.
@@ -5154,28 +5156,28 @@ covers them).
   ignored: there is nowhere left to report it.
 - **Input and files (provisional, LN-167, LN-245):** `standard_input()`
   gives the file number of standard input; `open_file(path)` gives an
-  `Open_Result` (`OPENED` with a file number, or `FAILED` with a
-  `File_Error`: not found, permission denied, a directory, not a
+  `open_result` (`OPENED` with a file number, or `FAILED` with a
+  `file_error`: not found, permission denied, a directory, not a
   directory, other, no space left); `read_chunk(file)` gives a
-  `Read_Result` (`DATA` with up to 65_536 bytes and their count, above;
-  `ENDED`; or `FAILED` with a `File_Error`); `close_file(file)` closes it.
+  `read_result` (`DATA` with up to 65_536 bytes and their count, above;
+  `ENDED`; or `FAILED` with a `file_error`); `close_file(file)` closes it.
   Failures are outcomes (R38), never crashes. Paths are bytes or text,
   relative to the current folder (unlike `read_file`, relative to the
   program).
 - **Writing files (provisional, LN-168):** `create_file(path)` empties a
   file, or creates it, and `append_file(path)` opens one to add to its
-  end (creating it if missing); both give an `Open_Result`, as
+  end (creating it if missing); both give an `open_result`, as
   `open_file` does. A created file gets mode 0666 less the umask on
   Linux, as GNU's tools give it. `write_file(file, bytes)` writes bytes,
   text, or a character (not a number: it writes data, not a report) and
-  gives a `Write_Result`: `WRITTEN` once every byte is written, or
-  `FAILED` with a `File_Error` (`NO_SPACE` for a full disk, as
+  gives a `write_result`: `WRITTEN` once every byte is written, or
+  `FAILED` with a `file_error` (`NO_SPACE` for a full disk, as
   `tee /dev/full` meets). On Windows a file to append to is opened as
   Rust's `OpenOptions::append` opens it, so every write goes to the end.
 - **The current folder (provisional, LN-169, LN-178, LN-247):**
-  `current_folder()` gives a `Folder_Result`: `FOUND` with the folder's
+  `current_folder()` gives a `folder_result`: `FOUND` with the folder's
   full path, `gives (folder__byte[4096], folder_size__count_i range 1 ..
-  4096)` (Linux's `PATH_MAX`), or `FAILED` with a `File_Error` (the
+  4096)` (Linux's `PATH_MAX`), or `FAILED` with a `file_error` (the
   folder was removed, or its path is longer). On Linux it is `getcwd`'s
   bytes; on Windows it is `GetCurrentDirectoryW`'s UTF-16, converted to
   UTF-8 by `WideCharToMultiByte`, the form arguments take, so a tool can
@@ -5197,8 +5199,8 @@ covers them).
   sees. Nim's `func` and SPARK's functions draw the same line: a
   function reads only its parameters (SPARK's global inputs are named in
   its contract, which Lane has no need of, having no globals, R53).
-- **The language's recipe:** `File_Error`, `Open_Result`,
-  `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
+- **The language's recipe:** `file_error`, `open_result`,
+  `read_result`, `write_result`, and `folder_result` are declared in Lane
   in a recipe every program reads first (`process::RECIPE` in stage 0),
   so they are ordinary types to the checker and every engine.
 - **Known limits** (LN-167, LN-163, LN-171 to LN-177): a file number is a

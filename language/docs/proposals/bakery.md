@@ -253,7 +253,7 @@ substitution at `.liner` boundaries (R34, R43, LN-068); workspaces
 **Not in the bakery, and why.**
 - **Recipes.** They apply by directory (4.3, 13.2). The bakery doesn't
   list them.
-- **Encodings and boundaries.** `encoding Head_Status exit_code`
+- **Encodings and boundaries.** `encoding head_status exit_code`
   stays in a recipe (LN-301), and `encoded(value, boundary)` names its
   boundary at each use (LN-279).
 - **The command line.** A `command` is declared in a recipe (LN-240).

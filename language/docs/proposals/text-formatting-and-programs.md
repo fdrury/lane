@@ -140,7 +140,7 @@ capacity has three cases:
    with L1011 if it doesn't fit, as today. A certified build
    (`--proven`, R115) refuses to build and lists the store.
 
-Example (a recipe declares `type Wire_Name is text[2];`):
+Example (a recipe declares `type wire_name is text[2];`):
 
 ```
 // The wire named at the start of the line, before its first space, or
@@ -263,7 +263,7 @@ function room_of__room_n(line__text[]) {
     return null if dash__count_i_n is null;
     sector__id_i_n := line__text[first + dash__count_i_n + 1 .. last].parse_integer();
     return null if sector__id_i_n is null;
-    return Room {
+    return room {
         name__room_name := line__text[first .. first + (dash__count_i_n - 1)],
         sector__id_i := sector__id_i_n,
         checksum__checksum := line__text[first + BRACKET__COUNT_I_N + 1 .. first + BRACKET__COUNT_I_N + CHECKSUM_LENGTH__COUNT_I],
@@ -315,7 +315,7 @@ function checksum_of__checksum(name__room_name) {
     } end context_count
     start context_tally for count__count_i in counts__count_i {
         start context_used if count__count_i > 0 {
-            constant TALLY__LETTER_TALLY := Letter_Tally {
+            constant TALLY__LETTER_TALLY := letter_tally {
                 count__count_i := count__count_i,
                 letter__character := character_from_code(character_code("a") + context_tally.restarts()),
             };
@@ -369,7 +369,7 @@ except by length, so neither needs an outcome.
 
 ### 1.10 Named text types
 
-`type Wire_Name is text[2];` now means a text of capacity 2, holding 0
+`type wire_name is text[2];` now means a text of capacity 2, holding 0
 to 2 characters. Everything else stays (R95, 4.3): the type name is the
 unit, it takes no representation letter, it may be a map key, a set
 item, a record field, or an outcome payload.
@@ -1103,13 +1103,13 @@ its one parameter, already parsed, checked, and typed.
 // In a recipe.
 type file_name is bytes[4096];
 
-choice Header_Mode {
+choice header_mode {
     BY_COUNT__HEADER_MODE,
     NEVER__HEADER_MODE,
     ALWAYS__HEADER_MODE,
 }
 
-command Head_Command {
+command head_command {
     summary "Print the first 10 lines of each FILE to standard output.";
     summary "With more than one FILE, precede each with a header giving the file name.";
     usage_status 1;
@@ -1192,7 +1192,7 @@ Static memory (R5): the record's size is known from the declaration. A
 queue of 1024 file names of 4096 bytes is 4 MiB, which the program
 chooses and the layout report lists. An argument longer than its type
 holds is a usage error ("argument too long"), never a crash or a cut.
-That replaces today's 64 KiB `Byte_Chunk` limit (LN-163) with a limit
+That replaces today's 64 KiB `byte_chunk` limit (LN-163) with a limit
 the program declares.
 
 ### 4.3 One record parameter, not many parameters
@@ -1221,7 +1221,7 @@ check R100's validation.
 
 ### 4.4 `head`, complete
 
-The recipe part is the `Head_Command` above. The program:
+The recipe part is the `head_command` above. The program:
 
 ```
 // head: write the first lines of each file named: 10, or N with `-n N`,
@@ -1231,7 +1231,7 @@ The recipe part is the `Head_Command` above. The program:
 // before; `-q` writes none. A file that can't be opened or read is
 // reported on standard error, the others are still written, and the
 // exit status is 1. The arguments are declared in coreutils.recipe
-// (`Head_Command`).
+// (`head_command`).
 
 use local common.bytes { NUMBER_LIMIT__COUNT_I, byte_of__bits8 };
 use local common.report { write_open_failure, write_read_failure };
@@ -1511,7 +1511,7 @@ declared form, using the types it already has:
   the left with what the required ones leave. `seq LAST`, `seq FIRST
   LAST`, and `seq FIRST INCREMENT LAST` are one declaration:
   ```
-  command Seq_Command {
+  command seq_command {
       summary "Print numbers from FIRST to LAST, in steps of INCREMENT.";
       usage_status 1;
       operand first__count_i range -999_999_999_999_999_999 .. 999_999_999_999_999_999 {
@@ -1555,13 +1555,13 @@ type option_value is bytes[4096];
 type one_byte is bytes[1];
 
 // What `cut` cuts, and its list.
-outcome Cut_Selection {
+outcome cut_selection {
     BYTES__CUT_SELECTION gives bytes_list__option_value,
     CHARACTERS__CUT_SELECTION gives characters_list__option_value,
     FIELDS__CUT_SELECTION gives fields_list__option_value,
 }
 
-command Cut_Command {
+command cut_command {
     summary "Print selected parts of lines from each FILE to standard output.";
     usage_status 1;
     option selection__cut_selection {
@@ -1775,7 +1775,7 @@ as GNU's do.
 processing: every argument is an operand, `--` included:
 
 ```
-command Echo_Command {
+command echo_command {
     summary "Echo the STRING(s) to standard output.";
     usage_status 1;
     operand words__option_value_queue[4096] {
@@ -1805,11 +1805,11 @@ Section 13.10 lists the provisional built-ins. Each, with the proposal:
 | `write_output(x)`, `write_error(x)` | **Keep the names**; text, bytes, or a character; no numbers | Holes format numbers |
 | `print(x)` | **Retire**, in favour of `write_output("{x}\n")` | Two ways to write to standard output |
 | `standard_input()` | **Keep**; gives a `File` | |
-| `open_file`, `create_file`, `append_file` | **Keep**, as procedures that give `Open_Result`; the payload is an opaque `File` | A file number can be forged (LN-167) |
+| `open_file`, `create_file`, `append_file` | **Keep**, as procedures that give `open_result`; the payload is an opaque `File` | A file number can be forged (LN-167) |
 | `read_chunk(file)` | **Keep**; `DATA` gives a `chunk` (`bytes[65_536]`) | `.size()` and views replace `[first .. first + (X.size__count_i - 1)]` |
 | `close_file(file)` | **Keep** | |
-| `write_file(file, x)` | **Keep**, as a procedure that gives `Write_Result` | |
-| `Byte_Chunk` record | **Replace** by a built-in `bytes` type | Same layout, general capacity |
+| `write_file(file, x)` | **Keep**, as a procedure that gives `write_result` | |
+| `byte_chunk` record | **Replace** by a built-in `bytes` type | Same layout, general capacity |
 | `current_folder()` | **Keep**, as a procedure; `FOUND` gives a `path` (`bytes[4096]`) | |
 | `read_file(path)`, `file_length(path)` | **Redesign** as procedures (LN-201), paths from the current folder | Functions must not read the world (R37) |
 
@@ -1846,8 +1846,8 @@ private**: a program can't build, copy, or inspect one, only get it from
 `Open`. Rust's `File` is owned and closed when dropped. Zig's `File`
 wraps a handle a program could build.
 
-- **Keep the outcomes** (`Open_Result`, `Read_Result`, `Write_Result`,
-  with `File_Error`): failure is an outcome, never a crash (R38).
+- **Keep the outcomes** (`open_result`, `read_result`, `write_result`,
+  with `file_error`): failure is an outcome, never a crash (R38).
 - **An opaque `File` handle**, as Ada's: a record whose fields are
   private, so a program can't build one, only receive it from
   `open_file`, `create_file`, `append_file`, or `standard_input()`. A
@@ -1875,7 +1875,7 @@ hold any bytes, so a string is not known to be text; Ada streams use
 - **A built-in `bytes` type**, the same shape as text (1.13) but holding
   `bits8`: `type file_name is bytes[4096];`, `variable buffer__bytes[512]
   := "";`. It has a capacity in brackets, `.length`, `.size()`, views,
-  for-each over its used part, `add`, and `==`. It replaces `Byte_Chunk`,
+  for-each over its used part, `add`, and `==`. It replaces `byte_chunk`,
   which is the same thing with a fixed 64 KiB capacity and a hand-written
   size field (LN-165).
 - **Text to bytes is exact**, because ASCII is a subset of bytes. So, as
@@ -1900,7 +1900,7 @@ Elsewhere: C's `getcwd`, Rust's `std::env::current_dir()` (a
 `Ada.Directories.Current_Directory`. All of them say "directory".
 
 - **Keep `current_folder()`**, as a procedure (it reads the world) that
-  gives `Folder_Result`: `FOUND` with a `path` (`bytes[4096]`, Linux's
+  gives `folder_result`: `FOUND` with a `path` (`bytes[4096]`, Linux's
   `PATH_MAX`), or `FAILED`.
 - **One word.** Lane says "folder" in `current_folder` and the design
   notes, and "directory" in `IS_A_DIRECTORY__FILE_ERROR`. Proposed:
@@ -1973,8 +1973,8 @@ needed`.
 | LN-243 | Help, version, and usage errors | (a) generated from the declaration in GNU's words, with `usage_status` and `write_usage_error`; messages that quote the original word keep it beside the value; (b) each program writes its own | (a) |
 | LN-244 | Writing to standard output and error | (a) keep `write_output` and `write_error` for text, bytes, and characters, drop the number form, retire `print`; (b) keep all as today | (a) |
 | LN-245 | Files | (a) keep the outcomes, an opaque `File` handle, procedures only, one path base (the current folder); (b) keep file numbers | (a) |
-| LN-246 | Bytes | (a) a built-in `bytes` type shaped like text, replacing `Byte_Chunk`; text to bytes exact and implicit, bytes to text nullable; (b) keep `Byte_Chunk` | (a) |
-| LN-247 | The current folder | (a) keep `current_folder()` as a procedure giving a `path`, and say "folder" throughout (rename the `File_Error` members); (b) say "directory" throughout, as other languages do | (a) |
+| LN-246 | Bytes | (a) a built-in `bytes` type shaped like text, replacing `byte_chunk`; text to bytes exact and implicit, bytes to text nullable; (b) keep `byte_chunk` | (a) |
+| LN-247 | The current folder | (a) keep `current_folder()` as a procedure giving a `path`, and say "folder" throughout (rename the `file_error` members); (b) say "directory" throughout, as other languages do | (a) |
 | LN-248 | New reserved words | (a) accept the words of section 6, with `as` for holes; (b) another word than `as` (`shown`); (c) record-literal commands instead of command keywords | (a) |
 
 These existing entries are also answered here, with the recommendation

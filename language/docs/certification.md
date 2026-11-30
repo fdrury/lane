@@ -340,7 +340,7 @@ condition. Each is counted where it is written (D6).
 
 **A choice-indexed table (R102):**
 ```
-constant LIGHTS_FOR__COUNT_I[Gear_State] := {
+constant LIGHTS_FOR__COUNT_I[gear_state] := {
     UP__GEAR_STATE := 0,
     TRANSIT__GEAR_STATE := 1,
     DOWN__GEAR_STATE := 3,

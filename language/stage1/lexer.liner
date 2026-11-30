@@ -10,8 +10,8 @@
 constant SOURCE_LIMIT__COUNT_I := 1_048_576;
 
 // The state before the first token: line 1, column 1, no proof line.
-constant START__LEXER_STATE := Lexer_State {
-    cursor__cursor := Cursor {
+constant START__LEXER_STATE := lexer_state {
+    cursor__cursor := cursor {
         at__count_i := 0,
         line__count_i := 1,
         column__count_i := 1,

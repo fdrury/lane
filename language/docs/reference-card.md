@@ -84,19 +84,19 @@ unit centimetres equals 1/100 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
 unit square_metres is metres * metres;
-type Log_Line is text[12];
+type log_line is text[12];
 
-record Point {
+record point {
     x__count_i range 0 .. 99;
     y__count_i range 0 .. 99;
 }
 
-ordered choice Flights_Status {
+ordered choice flights_status {
     OK__FLIGHTS_STATUS,
     BAD_LINE__FLIGHTS_STATUS,
 }
 
-encoding Flights_Status exit_code {
+encoding flights_status exit_code {
     OK__FLIGHTS_STATUS := 0,
     BAD_LINE__FLIGHTS_STATUS := 1,
 }
@@ -107,7 +107,7 @@ encoding Flights_Status exit_code {
 constant LONGEST__KILOMETRES_I := 20_000;
 
 // Public: an importer lists it as it lists a function.
-outcome Parsed_Leg {
+outcome parsed_leg {
     FOUND__PARSED_LEG gives distance__kilometres_i range 0 .. 20_000,
     MALFORMED__PARSED_LEG,
 }
@@ -120,7 +120,7 @@ function parsed__parsed_leg(line__log_line);
   (`is`; parenthesise a chain), a conversion `equals N * unit` whose factor is an exact
   fraction (`1/100 * metres`; `metres / 100` is L0711), or a reading scale
   (`unit celsius is reading of kelvin offset 27_315/100;`).
-- `use local legs { parsed__parsed_leg, Parsed_Leg };` imports functions, constants
+- `use local legs { parsed__parsed_leg, parsed_leg };` imports functions, constants
   (section 3), types, and units from `legs.liner` (`common.parsing` is
   `common/parsing.liner`): every item used, nothing else, and every type or unit an
   imported item names, unless a recipe the importer reads declares it (L0849). A listed type
@@ -134,7 +134,7 @@ function parsed__parsed_leg(line__log_line);
 - The main procedure (bakery `main:`, or `--main`; K10) is a `procedure` with `(void)`, in the file named for its program
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
   `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a
-  status choice its name ends in (`flights__flights_status`). `encoding Flights_Status exit_code` gives
+  status choice its name ends in (`flights__flights_status`). `encoding flights_status exit_code` gives
   each member its code; a failed run-time check exits 70. One program per file (LN-665):
   a second program that shares code is its own file, importing what it shares.
 
@@ -149,7 +149,7 @@ function parsed__parsed_leg(line__log_line);
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
 - Every constant is `UPPER__CASE_I`, known when compiling or worked out while running;
-  variables lower, a record value too (`here__point`); types `Capitalized_Words`; members `NAME__TYPE_NAME`; contexts `context_word`. Names
+  variables lower, a record value too (`here__point`); types lower too (`record point {`, L0906); members `NAME__TYPE_NAME`; contexts `context_word`. Names
   ignore case (`SEED__COUNT_I` and `seed__count_i` clash, L0604), so a value can't take a
   function's or a member's name (L0410, L0607), and a local never reuses an outer one.
 - A function's name carries its result's unit (`area__square_metres_i`, L0405), a
@@ -180,7 +180,7 @@ variable mean__count_f := 0.0f;
 procedure declarations(void) {
     constant LAST__COUNT_I := LETTERS__COUNT_I - 1;
     variable total__count_i range ? := 0;
-    variable here__point := Point {
+    variable here__point := point {
         x__count_i := 0,
         y__count_i := 1,
     };
@@ -207,7 +207,7 @@ procedure declarations(void) {
   or L0723). Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
-- An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[Gear_State]`.
+- An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[gear_state]`.
   Fill it `{ all := v }` or list every item, one per line (`LOG__LOG_LINE`, section 10). An
   array indexed by a choice may start with `all := v,` and list only the members that differ.
   Text has a capacity and the characters in use, all of them data: `line__text[80] := "";`,
@@ -410,7 +410,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
 - A nullable value is used only where it is known present (L0815): in `on`'s `not null`
   branch, in `if x is not null`, or after `return if x is null;` (`legs.lane`), where a
   nullable choice's `on` lists members (section 9). Test `x is null`, never `== null`.
-- A choice compares with `==` and `!=`. One declared `ordered choice` (`Flights_Status`,
+- A choice compares with `==` and `!=`. One declared `ordered choice` (`flights_status`,
   best first) also takes `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order its
   members are listed: `maximum(status__flights_status, BAD_LINE__FLIGHTS_STATUS)` (L0810).
 - `on` over a choice or an outcome names every member exactly once, with no `else`;
@@ -513,7 +513,7 @@ procedure io__flights_status(void) {
 - Only procedures read input (L0622, LN-015): a function takes what was read as a parameter.
   `read_file("f.txt")` (a file next to the program, as text), `file_length(path)`,
   `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
-  `append_file(path)` (an `Open_Result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
+  `append_file(path)` (an `open_result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
   `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.
 - Text: `t.find(x)`, `t.find_last(x)` give a position (`_i_n`), `t.starts_with(x)` a flag,
   `t.parse_integer()` a `_i_n`; `t[first + i]` is a character.
@@ -526,27 +526,27 @@ unit quarter_revolutions_per_minute equals 1/4 * revolutions_per_minute;
 unit celsius_difference;
 unit kilopascals;
 
-choice Gear_State {
+choice gear_state {
     PARK__GEAR_STATE,
     DRIVE__GEAR_STATE,
     REVERSE__GEAR_STATE,
 }
 
-record Engine_Frame {
+record engine_frame {
     speed__quarter_revolutions_per_minute_i range 0 .. 65_535;
     coolant__celsius_difference_i range -88 .. 167;
     gear__gear_state_n;
     oil__kilopascals_i range 0 .. 4095;
 }
 
-encoding Gear_State engine_can {
+encoding gear_state engine_can {
     PARK__GEAR_STATE := 0b00,
     DRIVE__GEAR_STATE := 0b01,
     REVERSE__GEAR_STATE := 0b10,
     null := 0b11,
 }
 
-encoding Engine_Frame engine_can {
+encoding engine_frame engine_can {
     byte[6],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -625,7 +625,7 @@ function parsed__parsed_leg(line__log_line) {
 
 ```lane
 // flights.lane: lane run flights.lane
-use local legs { parsed__parsed_leg, Parsed_Leg };
+use local legs { parsed__parsed_leg, parsed_leg };
 
 constant LOG__LOG_LINE[4] := {
     "LHR 5570",
@@ -734,7 +734,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9000,
 - A `health monitor {` block (`step`, `initial`, `capacity`, `separation__`, `deadline__`,
   `budget__`) declares the health step, released by each fault: a job stopped at its
   budget, a channel's first drop, an interrupt raised again too soon. Its step takes a
-  `Task_Fault` (LN-508), whose `source__task_part` names the task or channel: `FILTER__TASK_PART`
+  `task_fault` (LN-508), whose `source__task_part` names the task or channel: `FILTER__TASK_PART`
   (LN-1301).
 - `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
   budget (L0874), and each task's response time against its deadline (L0873). A `target`
