@@ -54,29 +54,29 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1347 | 96 | 17 | 67 | 185 | 7 | 1 | 2 | 375 |
+| Language design | 001-1352 | 97 | 18 | 67 | 185 | 7 | 1 | 2 | 377 |
 | Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 5 | 20 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-1343 | 17 | 0 | 0 | 17 | 0 | 0 | 0 | 34 |
+| Compiler and checker | 079-1353 | 18 | 0 | 0 | 18 | 0 | 0 | 0 | 36 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
 | Tooling | 140-672 | 5 | 1 | 2 | 8 | 0 | 0 | 0 | 16 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
-| coreutils | 163-1170 | 29 | 0 | 7 | 10 | 0 | 0 | 0 | 46 |
-| Random programs | 430-653 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 6 |
+| coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
+| Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
 | Showcase pack 1 | 700-709 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Showcase comparison | 750-752 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
-| Native optimisation | 830-835 | 3 | 0 | 0 | 2 | 1 | 0 | 0 | 6 |
+| Native optimisation | 830-1354 | 4 | 0 | 0 | 2 | 1 | 0 | 0 | 7 |
 | Reference card | 730-895 | 2 | 0 | 1 | 8 | 0 | 0 | 0 | 11 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 0 | 0 | 12 |
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 10 | 1 | 0 | 3 | 0 | 0 | 0 | 14 |
-| Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1335 | 13 | 3 | 2 | 5 | 0 | 0 | 0 | 23 |
+| Advent of Code starter kit | 1100-1108 | 1 | 2 | 0 | 6 | 0 | 0 | 0 | 9 |
+| Stage 1 | 1120-1335 | 13 | 3 | 1 | 6 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1364 | 12 | 13 | 5 | 6 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **268** | **40** | **101** | **321** | **8** | **1** | **2** | **741** |
+| **Total** | | **270** | **41** | **98** | **327** | **8** | **1** | **2** | **747** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -1200,6 +1200,36 @@ general `\xHH`.
 Undoing steps reads
 `steps[first + ((count__count_i - 1) - context_steps.restarts())]`; a
 `last` anchor doesn't help, since the capacity is past the steps in use.
+
+
+#### LN-1351: An outcome's set payload can't have its own order
+- Status: open
+- Source: LN-1105's fix, 2026-11-30
+- Rules: R38, R103
+
+A set declared or passed with `order (...)` (R103) has the order as part
+of its type, but a payload has no `order` clause: `RANGES__PARSED_RANGES
+gives ranges__ip_range_set[1000]` is a set in the default order (R88),
+so a set in its own order can't be given that way. Options: (a) a
+payload takes `order (...)` after its capacity, as a declaration does;
+(b) leave it until a program needs it. Recommended: (b).
+
+
+#### LN-1352: Where a choice a `.liner` declares may be encoded
+- Status: decision needed
+- Source: LN-1161's fix, 2026-11-30
+- Rules: R43, R80, R122
+
+LN-1161 decided that "only the declaring package may encode it". As
+built, only the `.liner` that declares the choice may: a recipe that
+encodes it is L0280, even one in the package's own folder. A recipe
+applies to its folder and every folder below, not to the package's
+importers, so an encoding there would reach some programs and not
+others (`common/answers.recipe` would reach `common/tests/` but not
+`template/`), which is what LN-1161 set out to avoid. Ada's
+representation clause sits in the package spec; Rust's `#[repr]` on
+the type. Options: (a) only the `.liner`, as built; (b) the `.liner`
+or a recipe in the declaring package's own folder. Recommended: (a).
 
 ---
 
@@ -5366,6 +5396,28 @@ which lowers to an index of a row). Suggested fix: the same error for
 an index certain to be outside its dimension, after the tests that
 use constant indices to reach the run-time check move to variables.
 
+
+#### LN-1350: A collection of nullable items with a range gets L0721 beside L0821
+- Status: open
+- Source: LN-1105's fix, 2026-11-30
+- Rules: R82, R92
+
+`variable s__count_i_n_set[4] range 0 .. 9 := {};` reports L0821 (items
+can't be nullable) and then L0721, "`s__count_i_n_set` isn't a whole
+number, so it takes no range", which is a cascade: the range suits a set
+of whole numbers, and the one mistake is the `_n`. Fix: L0721 says
+nothing when L0821 has already refused the item type.
+
+
+#### LN-1353: L0852's message named a view to the end with `for all`
+- Status: fixed (51882b2): the message says "a view `.. last` runs to the end of its array", and that a constant inside a function or procedure may hold it (LN-1103)
+- Source: LN-1103's fix, 2026-11-30
+- Rules: R84, R109; related LN-010
+
+The message for `constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];`
+said "a view `for all` runs to the end of its array", the spelling LN-010
+replaced with `.. last`.
+
 ---
 
 #### LN-1342: A whole-number built-in the ranges don't list keeps no range check where it is stored
@@ -6631,7 +6683,7 @@ standard-library wide-number module, and built-ins writing a bit
 pattern in decimal or hex.
 
 #### LN-460: A view can't be chosen by a condition
-- Status: open
+- Status: fixed (51882b2, with LN-1103): a constant in a block holds a view, so each arm names its view once and the code after it reads the constant; a conditional view expression is not needed
 - Source: coreutils fourth chunk (`numfmt`)
 - Rules: R84
 
@@ -6804,6 +6856,19 @@ error. Any call or record literal indexed with `last` and holding a
 named index did the same. The same run showed the generator writing a
 record literal as text inside a call, out of reach of its repairs; it
 now encodes variables only.
+
+
+#### LN-1355: The program generator could divide the least whole number by -1 in constants
+- Status: fixed (2de1d72): a division whose dividend may be the least whole number and whose divisor may be -1, both constants, divides by 1 instead
+- Source: LN-1103's fix (the fuzz generator's held views moved its stream), 2026-11-30
+- Rules: R86, R108
+
+Seed 155 wrote `write_output` of `(K52__COUNT_I / (-1)).round_away_from_zero()`
+with `K52__COUNT_I` the least 64-bit whole number. The checker folds
+constant arithmetic and reports the quotient past 64 bits (L0625), so
+the program was rejected instead of run. The generator keeps its other
+constants clear of folding (a local constant is retried until it isn't
+constant arithmetic); a division of two constants wasn't.
 
 ---
 
@@ -7215,6 +7280,21 @@ more of the parser's and the passes' functions so a level costs a small
 frame (one function per arm); grow the stack in chunks as rustc (`stacker`) and Clang
 do, which stage 0, with no dependencies, would write itself; or leave it,
 since only `cargo test` runs a debug build.
+
+
+#### LN-1354: A held view is copied when its block writes any part of its array
+- Status: open
+- Source: LN-1103's fix, 2026-11-30
+- Rules: R84, R100
+
+A constant holding a view (LN-1103) is read in place only when nothing
+in the rest of its block assigns the viewed variable at all (or, for a
+module-level array, calls a procedure). An assignment to elements the
+view doesn't cover, or to a field beside the viewed array, still makes
+the copy, as large as the array. Natively that is frame storage and a
+copy loop nothing needs. Fix, when a program needs it: compare the
+places written with the view's brackets, as the ranges compare indices
+(R100), and leave the copy out when they can't meet.
 
 ---
 
@@ -8104,7 +8184,7 @@ Expected: the measure is read like any other, or L0955's help says which
 names a measure may read.
 
 #### LN-1103: A span can't stand for its text, so each use repeats the whole view
-- Status: decided (owner, 2026-11-30): (a) a constant may hold a view for the rest of its block, and it is a snapshot: its value is that of the source when it is declared, as every constant's is, and later writes to the source don't change it; when the compiler sees that nothing writes the source while the constant is in scope, it reads the source in place and makes no copy (an optimisation that changes nothing a program can observe). The copy's size is the source's capacity, so stack and timing analyses count it unless the copy is left out
+- Status: fixed (51882b2, with 2de1d72 after rebasing onto text as its own type): a constant in a block holds a view for the rest of the block (sizes.rs gives it one size per dimension the view keeps, those known only when running left to the view); its brackets are worked out and checked once, at the declaration, and its value is the view as it was then. The lowering looks at the rest of the block: when nothing writes the viewed array (no assignment to it, and for a module-level one no procedure call) it declares `declare_view L.. in place`, read in place natively through its own pointer and length slots; otherwise `declare_view L.. copied (n elements)`, copied once into frame storage of the viewed array's capacity, which the native stack and `lane timing` (one `declare_view` cost per element) count. L0823 and L0852 say where a view may be held; tests in `tests_views.rs` run on the VM and natively (agree.rs), with a write after the view is taken, an in-place view shown by `lane ir`, and the stack and WCET of a copy; the fuzz generator writes held views; see design notes 10.4
 - Source: AoC starter kit, 2026-11-29
 - Rules: R84; related LN-460
 
@@ -8151,7 +8231,7 @@ one of R16's fixed-capacity building blocks, and the kit's two list
 records and their two `with_...` functions would go.
 
 #### LN-1105: A parsing function can't give "a collection, or malformed"
-- Status: decided (owner, 2026-11-30): both: (a) an outcome's payload may be a collection, its capacity fixed in the outcome's declaration; (b) L0409's help for a nullable collection (its `_ni` advice predated LN-005 and has since been replaced, but it says a collection holds no nullable items, which R82 contradicts)
+- Status: fixed (aa0bdbf, with 2de1d72): (a) an outcome's payload may be a collection, with its one capacity in brackets as a declared collection writes it (`RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],`; the example's `1_000` is L0107, since four digits take no `_`, R105); building the member copies the collection in (L1018 past the capacity), the outcome is returned with it, and `on` reads it in its branch like any payload, on the VM and natively (the lowered record holds the collection's block whole), across a module boundary too; (b) a collection is never null and holds no null items, as the code always had it: L0409 now says so, its help gives the name without `_n` and an outcome for "a collection, or malformed", and R82 says `_n` marks an array's elements only; tests in `tests_outcomes.rs` and `tests/modules.rs`
 - Source: AoC starter kit, 2026-11-29
 - Rules: R82; related LN-205
 
@@ -8422,7 +8502,7 @@ from a written invariant; (b) leave it, and L0917's help says a measure
 over `.restarts()` runs only in a development build.
 
 #### LN-1161: A `.liner` can't hold an encoding, so a module's status choice stays in a recipe
-- Status: decided (owner, 2026-11-30): (a) a `.liner` may hold the encoding of a choice it declares, imported with the choice; only the declaring package may encode it
+- Status: fixed (1559f17, with 2de1d72): (a) a `.liner` may hold the encoding of a choice it declares; it comes with the choice to every importer that lists the choice, a `.liner` encodes only its own choices, and no other file encodes such a choice (L0280); `Verdict` and its exit codes moved from `projects/advent-of-code/answers.recipe`, now removed, into `common/answers.liner`, and the programs that give `Verdict` list it in their `use` lines; `common/tests/run.sh` and `template/demo/run.sh` pass; tests in `tests/modules.rs`
 - Source: LN-1100's fix, 2026-11-29
 - Rules: R43, R122; related LN-664
 
