@@ -54,8 +54,8 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1319 | 97 | 14 | 77 | 174 | 7 | 1 | 1 | 371 |
-| Consistency audit, 2026-11-29 | 987-1144 | 10 | 1 | 5 | 19 | 0 | 0 | 0 | 35 |
+| Language design | 001-1319 | 97 | 13 | 77 | 174 | 7 | 1 | 2 | 371 |
+| Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 6 | 19 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-580 | 15 | 0 | 0 | 17 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-1182 | 19 | 0 | 1 | 11 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
@@ -72,12 +72,12 @@ sits in the section where it was registered, whatever its ID):
 | Bounded recursion | 770-990 | 6 | 1 | 1 | 2 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
-| Advent of Code starter kit | 1100-1108 | 1 | 3 | 1 | 4 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1164 | 10 | 1 | 2 | 4 | 0 | 0 | 0 | 17 |
-| Concurrency build | 1260-1318 | 11 | 14 | 4 | 2 | 0 | 0 | 0 | 31 |
-| **Total** | | **261** | **35** | **111** | **294** | **8** | **1** | **1** | **711** |
+| Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
+| Stage 1 | 1120-1164 | 10 | 0 | 3 | 4 | 0 | 0 | 0 | 17 |
+| Concurrency build | 1260-1318 | 11 | 9 | 9 | 2 | 0 | 0 | 0 | 31 |
+| **Total** | | **261** | **26** | **119** | **294** | **8** | **1** | **2** | **711** |
 
-Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -4141,7 +4141,7 @@ the design notes say so, and every program is migrated (a mechanical
 rename, run on Haiku). Constants and choice members stay UPPER.
 
 #### LN-1319: Renaming a whole package, for two versions of one package
-- Status: decision needed
+- Status: duplicate of LN-470 (owner, 2026-11-21; built c5ed8b8): two versions of one package are refused when the bakery is read (L0847); a second copy is a dependency with `copy_of`, its own name and folder, imported by that name, and `as` (LN-1011) renames a clashing item
 - Source: owner, 2026-11-30, on LN-1011
 - Rules: R119; LN-1011, LN-668
 
@@ -4425,7 +4425,7 @@ the card, `lane help` and the lexer's comment; `out` in `KEYWORDS`; K10
 (`main`), which belongs to the naming work; LN-301's status.
 
 #### LN-1011: Whether `as` exists: R119 renames imports with it, LN-248 refused the word
-- Status: decided (owner, 2026-11-30): (a) an imported item may be renamed with `as` on its `use` line (`use local common::parsing { text_span as span };`); LN-248 refused `as` only in holes. Renaming a whole package, which two versions of one package would need, is the bakery's and is LN-1319
+- Status: decided (owner, 2026-11-30): (a) an imported item may be renamed with `as` on its `use` line (`use local common::parsing { text_span as span };`); LN-248 refused `as` only in holes. Two versions of one package are already settled by LN-470: refused, or a second copy under its own name via `copy_of`; `as` resolves a name the two copies share
 - Source: consistency audit, 2026-11-29
 - Rules: R27, R119; LN-200, LN-248, LN-668, K15
 
@@ -4481,7 +4481,7 @@ R44 (:147) and R99 (:202) still give positions in `count`. `index`
 is L0710 today.
 
 #### LN-1014: R4 requires declared operations, but its tracking entry LN-070 is wontfix
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (b) as built: units are checked by their dimensions automatically, and a result must land in a declared unit; declared operations and quantity kinds are not part of Lane (LN-070), and R4 is rewritten to say so
 - Source: consistency audit, 2026-11-29
 - Rules: R4; LN-070
 
@@ -4970,7 +4970,7 @@ which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1144: Does a named literal replace only `1`, or let any number into an expression?
-- Status: decided (owner, 2026-11-30; in part 2026-11-29): `0` is the only bare number, in every use, and `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013); a named number may stand in an expression without a constant (`offset__count_i + 3__count_i`), since a number with its unit is no longer magic; and the numbers in declarations carry their names too, range bounds included (`constant LIMIT__METRES_I := 5__metres_i;`, `range 0 .. 120__metres_i`), so renaming a name to a new unit leaves a number in the old unit that the checker refuses, not one that silently changes meaning
+- Status: decided (owner, 2026-11-29 and 2026-11-30, confirmed): `0` is the only bare number, in every use, and `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013); a named number may stand in an expression without a constant (`offset__count_i + 3__count_i`), since a number with its unit is no longer magic; and the numbers in declarations carry their names too, range bounds included (`constant LIMIT__METRES_I := 5__metres_i;`, `range 0 .. 120__metres_i`), so renaming a name to a new unit leaves a number in the old unit that the checker refuses, not one that silently changes meaning
 - Source: planning LN-317's build, 2026-11-29
 - Rules: R108; LN-317, LN-1007, LN-1131, LN-731, LN-928
 
@@ -7985,7 +7985,7 @@ Expected: the measure is read like any other, or L0955's help says which
 names a measure may read.
 
 #### LN-1103: A span can't stand for its text, so each use repeats the whole view
-- Status: decided (owner, 2026-11-29): (a) a constant may hold a view for the rest of its block, read in place as Ada's `renames`; it is never a copy, and (proposed, to confirm) the array it views can't be written while the constant is in scope, so no copy is ever needed
+- Status: decided (owner, 2026-11-30): (a) a constant may hold a view for the rest of its block, and it is a snapshot: its value is that of the source when it is declared, as every constant's is, and later writes to the source don't change it; when the compiler sees that nothing writes the source while the constant is in scope, it reads the source in place and makes no copy (an optimisation that changes nothing a program can observe). The copy's size is the source's capacity, so stack and timing analyses count it unless the copy is left out
 - Source: AoC starter kit, 2026-11-29
 - Rules: R84; related LN-460
 
@@ -8032,7 +8032,7 @@ one of R16's fixed-capacity building blocks, and the kit's two list
 records and their two `with_...` functions would go.
 
 #### LN-1105: A parsing function can't give "a collection, or malformed"
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): both: (a) an outcome's payload may be a collection, its capacity fixed in the outcome's declaration; (b) L0409's help for a nullable collection (its `_ni` advice predated LN-005 and has since been replaced, but it says a collection holds no nullable items, which R82 contradicts)
 - Source: AoC starter kit, 2026-11-29
 - Rules: R82; related LN-205
 
@@ -8066,7 +8066,7 @@ kit writes `>=` in every such guard. Expected: a field's declared range is
 a fact, as a local's is.
 
 #### LN-1107: A `check` start that gives a status must be called `check__verdict`
-- Status: decision needed
+- Status: decision needed (owner, 2026-11-30: torn between (a) and (c), where (c) is "the bakery names a program's several starts", which fits Lane better; and (d) `lane test` makes sense for testing)
 - Source: AoC starter kit, 2026-11-29
 - Rules: R45, R122; related LN-666
 
@@ -8303,7 +8303,7 @@ from a written invariant; (b) leave it, and L0917's help says a measure
 over `.restarts()` runs only in a development build.
 
 #### LN-1161: A `.liner` can't hold an encoding, so a module's status choice stays in a recipe
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) a `.liner` may hold the encoding of a choice it declares, imported with the choice; only the declaring package may encode it
 - Source: LN-1100's fix, 2026-11-29
 - Rules: R43, R122; related LN-664
 
@@ -8387,7 +8387,7 @@ no unit written. Built: (a), the form most like the existing bakery;
 (b) can replace it with no change to the steps.
 
 #### LN-1261: The keys of task, interrupt, shared, and channel blocks
-- Status: decision needed (built as described, 7ad1d00)
+- Status: decided in part (owner, 2026-11-30): the keys as built (7ad1d00), but a project must be able to hold several programs with tasks (two ECUs' programs in one project), so each block names its program or the blocks nest; to design and build now rather than later
 - Source: concurrency build, 2026-11-29; proposal 3.3, 3.7
 - Rules: R34, R45; LN-501, LN-507, LN-509
 
@@ -8454,7 +8454,7 @@ health step on the first drop; the health step (LN-508) is built as a
 `health` block (LN-1300), and each channel's first drop is told to it.
 
 #### LN-1265: The test script's form
-- Status: decision needed (built, bfaa10a)
+- Status: decided (owner, 2026-11-30): (b) a test scenario is written as Lane steps in a test program, not in the bakery's form; to design and build (it needs whatever of build variants, R43, it depends on)
 - Source: concurrency build, 2026-11-29; proposal 7.2 ("tests feed channels and shared values from a script, and read the others")
 - Rules: R34, R43; LN-503, LN-520
 
@@ -8539,7 +8539,7 @@ them as keywords in the bakery would need a bakery mode in the lexer,
 and keys such as `every__milliseconds` are whole names anyway.
 
 #### LN-1271: The clock counts from 0 at start-up
-- Status: decision needed (built, bfaa10a)
+- Status: decided (owner, 2026-11-30): as built (bfaa10a), the clock reads 0 at start-up
 - Source: concurrency build, 2026-11-29; proposal 3.8
 - Rules: R22, R101; LN-509
 
@@ -8596,7 +8596,7 @@ priority comes from its deadline like any task's (LN-506), and
 have; (c) leaves the step's timing nowhere.
 
 #### LN-1301: What the health step is told: a `Task_Fault`
-- Status: decision needed (built, 79cc311)
+- Status: decided (owner, 2026-11-30): (b) the fault names its task or channel by a choice the compiler makes from the bakery's names, so reordering the bakery changes nothing and an `on` over it must handle every task; replaces the numbers built in 79cc311
 - Source: concurrency build, 2026-11-29; proposal 4.4; LN-508, LN-1264, LN-1267
 - Rules: R80, R96; LN-1300
 
@@ -8733,7 +8733,7 @@ reported unbounded. Expected: the measures (LN-773) to bound each chain
 more tightly.
 
 #### LN-1310: Timing diagnostics come from `lane timing` only, warnings until `--proven`
-- Status: decision needed (built, a9391c1)
+- Status: decided (owner, 2026-11-30): `lane check` reports a step with no WCET bound (L0875), which needs no timing model; `lane build --proven` refuses all three (L0873 to L0875) once programs with tasks can be built; `lane timing` stays the full report
 - Source: concurrency build, 2026-11-29; proposal 4.3 ("a proven build refuses a deadline not shown met")
 - Rules: R115
 

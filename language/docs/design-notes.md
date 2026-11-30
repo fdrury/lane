@@ -106,7 +106,7 @@ a real name carries its unit (L0406).
 | R1 | A value's type is encoded in its name (see 4.1). | Decided (LN-002): a value's type and unit come from its name, grammar in 4.1 |
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
-| R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
+| R4 | Units are checked by their dimensions. The compiler works out the dimensions of every arithmetic result from its operands' units (`metres / seconds`), and the result must match the declared unit it is stored in, passed as, or compared with; mixing dimensions, or the same dimension at another scale without a conversion, is a compile error. There are no declared operations (`distance / duration gives speed`) and no quantity kinds: two quantities with the same dimensions, such as torque and energy, are told apart by their names (LN-070, LN-1014). | Decided; implemented in stage 0 (4.3), on every engine and natively |
 | R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550); the measure may be a list compared in order, `-- decreases m__count_i, n__count_i;` (LN-773). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941, L0999; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917, a list's depth waiting for LN-989; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented; The one return point after the guards is decided, not yet built (LN-483) |
@@ -4628,9 +4628,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   length; a view of more holds a window of each row it takes, and a
   column the element of each row (10.4, LN-272).
 
-- **Not yet:** quantity kinds and domain types in
-  recipes, bounded fractions (`_r`), and the prover (LN-070, LN-066,
-  LN-080).
+- **Not yet:** bounded fractions (`_r`) and the prover (LN-066,
+  LN-080). Quantity kinds and declared operations are not part of
+  Lane (LN-070, R4).
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
