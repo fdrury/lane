@@ -504,3 +504,60 @@ procedure main(void) {
     assert_eq!(codes("constant M__BITS8 := 5;\n"), vec!["L0834"]);
     assert!(codes("constant M__COUNT_F := 0x1;\n").contains(&"L0834"));
 }
+
+/// LN-1343: a whole number written in decimal is a 64-bit one, so one
+/// beyond is L0106 when checking, as a binary or hex one is (LN-994),
+/// never a stop when the program runs (L1009). 2^63 is written only
+/// straight after a unary `-`: the least whole number.
+#[test]
+fn a_decimal_beyond_a_whole_number_is_an_error_when_checking() {
+    let program = |value: &str| {
+        format!(
+            r#"constant BIG__COUNT_I := {value};
+procedure main(void) {{
+    write_output("{{BIG__COUNT_I}}");
+    return;
+}}
+"#
+        )
+    };
+    assert_eq!(
+        run(&program("9_223_372_036_854_775_807")).unwrap(),
+        "9223372036854775807"
+    );
+    assert_eq!(
+        run(&program("-9_223_372_036_854_775_808")).unwrap(),
+        "-9223372036854775808"
+    );
+    for (value, shown) in [
+        ("9_999_999_999_999_999_999", "9_999_999_999_999_999_999"),
+        ("9_223_372_036_854_775_808", "9_223_372_036_854_775_808"),
+        ("0 - 9_223_372_036_854_775_808", "9_223_372_036_854_775_808"),
+        ("-9_223_372_036_854_775_809", "9_223_372_036_854_775_809"),
+        (
+            "-99_999_999_999_999_999_999_999_999_999_999_999_999_999",
+            "99_999_999_999_999_999_999_999_999_999_999_999_999_999",
+        ),
+    ] {
+        let d = diags(&program(value));
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0106"],
+            "{value}: {d:#?}"
+        );
+        assert_eq!(
+            d[0].message,
+            format!("`{shown}` is beyond the largest whole number"),
+            "{value}"
+        );
+    }
+    // A range's bound too, reported once.
+    let d = diags(
+        "procedure main(void) {\n    variable n__count_i range 0 .. 9_999_999_999_999_999_999 := 0;\n    return;\n}\n",
+    );
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0106"],
+        "{d:#?}"
+    );
+}

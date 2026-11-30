@@ -136,9 +136,10 @@ fn range_bounds_are_constant_and_ordered() {
         ))
     };
     assert_eq!(codes(&src("range 9 .. 0")), vec!["L0722"]);
+    // A bound beyond any whole number is one when it is read (LN-1343).
     assert_eq!(
         codes(&src("range 0 .. 99_999_999_999_999_999_999")),
-        vec!["L0722"]
+        vec!["L0106"]
     );
     let not_constant = "procedure main(void) {\n    constant GUESS__COUNT_I := 3;\n    variable k__count_i range 0 .. 9 := GUESS__COUNT_I;\n    variable n__count_i range 0 .. k__count_i := 0;\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
     assert_eq!(codes(not_constant), vec!["L0722"]);

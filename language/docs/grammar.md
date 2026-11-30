@@ -190,7 +190,9 @@ reserved_word = "map" | "queue" | "set" .
    `4_294_967_295`. Other grouping is L0107. A letter or `_` straight
    after a number is L0106: there are no suffixes. Checked: outside a
    constant's value, a range, and a size, only 0 and 1 may be written
-   (R108, L0851). *)
+   (R108, L0851); and it is a 64-bit whole number, at most
+   9_223_372_036_854_775_807, or 9_223_372_036_854_775_808 straight after
+   a unary `-` (LN-1343, L0106). *)
 whole_number = short_digits | grouped_digits .
 
 (* One to four digits. *)

@@ -310,7 +310,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whole number written in binary or hex, as the whole value of its constant or \
       variable (LN-994), is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`): \
       `constant ALL_ONES__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF;` is this error, and a 64-bit \
-      raw code belongs in a bit pattern (`ALL_ONES__BITS64`).",
+      raw code belongs in a bit pattern (`ALL_ONES__BITS64`). A whole number written in \
+      decimal is a 64-bit one too (LN-1343): at most `9_223_372_036_854_775_807`, and \
+      `9_223_372_036_854_775_808` only straight after a `-`, the least whole number; \
+      `constant BIG__COUNT_I := 9_999_999_999_999_999_999;` is this error when checking, \
+      never a stop when the program runs.",
     ),
     (
         "L0107",

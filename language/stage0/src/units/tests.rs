@@ -700,7 +700,7 @@ fn conversions_run_on_both_engines() {
         Ok(out.to_string())
     );
     // The result must fit (the VM's whole numbers are 128-bit).
-    let big = "    constant VAST__KILOMETRES_I := 1_000_000_000_000_000_000_000_000_000_000_000_000;\n    variable big__kilometres_i range -1_000_000_000 .. 1_000_000_000 := VAST__KILOMETRES_I;\n    variable m__metres_i range ? := 0;\n    m__metres_i := big__kilometres_i;\n    write_output(\"{m__metres_i}\\n\");\n";
+    let big = "    constant VAST__KILOMETRES_I := 1_000_000_000_000_000_000;\n    variable big__kilometres_i range -1_000_000_000 .. 1_000_000_000 := VAST__KILOMETRES_I;\n    variable m__metres_i range ? := 0;\n    m__metres_i := big__kilometres_i;\n    write_output(\"{m__metres_i}\\n\");\n";
     assert_eq!(
         crate::tests::run_in(
             &conversions(),

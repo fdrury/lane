@@ -41,6 +41,9 @@ pub struct Parser<'a> {
     max_nesting: usize,
     max_operators: usize,
     too_deep: bool,
+    /// A unary `-` was just read, so a whole number straight after it may
+    /// be 2^63, the least whole number's magnitude (LN-1343).
+    negating: bool,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -122,6 +125,7 @@ impl<'a> Parser<'a> {
             max_nesting: MAX_NESTING,
             max_operators: MAX_CHAIN,
             too_deep: false,
+            negating: false,
             diags: Vec::new(),
         }
     }
@@ -3004,7 +3008,10 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.bump();
-            let (operand, height) = self.measured(Self::primary)?;
+            self.negating = op == UnOp::Neg;
+            let operand = self.measured(Self::primary);
+            self.negating = false;
+            let (operand, height) = operand?;
             self.reach(self.depth + height + 1)?;
             let span = start.to(operand.span);
             return Ok(Expr {
@@ -3905,6 +3912,7 @@ impl<'a> Parser<'a> {
 
     fn primary_base(&mut self) -> PResult<Expr> {
         let start = self.span();
+        let negated = std::mem::take(&mut self.negating);
         match self.peek().clone() {
             Tok::Keyword(Kw::Null) => {
                 self.bump();
@@ -3916,6 +3924,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Int(s) => {
                 self.bump();
+                let s = self.whole_literal(s, negated, start);
                 Ok(Expr {
                     id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Int(s),
@@ -4049,6 +4058,41 @@ impl<'a> Parser<'a> {
                 Err(())
             }
         }
+    }
+
+    /// LN-1343: a whole number written in decimal is a 64-bit one: at
+    /// most 2^63 - 1, or 2^63 straight after a unary `-` (the least whole
+    /// number). One beyond is L0106 when checking, as a binary or hex one
+    /// is (LN-994), never a stop when the program runs; it is read as `0`
+    /// so nothing else reports it.
+    fn whole_literal(&mut self, digits: String, negated: bool, span: Span) -> String {
+        const LEAST: u128 = 1 << 63;
+        let plain = digits.replace('_', "");
+        // Not digits alone (`1f`): the lexer has reported it already.
+        if !plain.bytes().all(|b| b.is_ascii_digit()) {
+            return digits;
+        }
+        let fits = match plain.parse::<u128>() {
+            Ok(v) => v < LEAST || (negated && v == LEAST),
+            Err(_) => false,
+        };
+        if fits {
+            return digits;
+        }
+        self.diags.push(
+            Diagnostic::error(
+                "L0106",
+                span,
+                format!(
+                    "`{}` is beyond the largest whole number",
+                    crate::lexer::grouped(&digits.replace('_', ""), 3)
+                ),
+            )
+            .with_help(
+                "whole numbers are 64-bit: -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 (LN-1343); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
+            ),
+        );
+        "0".to_string()
     }
 
     /// (Split out of `primary_base`, so a nested expression costs the
