@@ -54,12 +54,12 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1352 | 97 | 18 | 67 | 185 | 7 | 1 | 2 | 377 |
-| Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 5 | 20 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-1370 | 17 | 0 | 0 | 20 | 0 | 0 | 0 | 37 |
+| Language design | 001-1385 | 98 | 21 | 66 | 186 | 7 | 1 | 2 | 381 |
+| Consistency audit, 2026-11-29 | 987-1144 | 9 | 0 | 4 | 22 | 0 | 0 | 0 | 35 |
+| Compiler and checker | 079-1386 | 19 | 0 | 0 | 20 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-672 | 5 | 1 | 2 | 8 | 0 | 0 | 0 | 16 |
+| Tooling | 140-1380 | 6 | 1 | 2 | 8 | 0 | 0 | 0 | 17 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -76,7 +76,7 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1335 | 13 | 3 | 1 | 6 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1364 | 12 | 13 | 5 | 6 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **269** | **41** | **98** | **329** | **8** | **1** | **2** | **748** |
+| **Total** | | **272** | **44** | **96** | **332** | **8** | **1** | **2** | **755** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -122,7 +122,7 @@ it; unit-first naming with an optional type word; or the collection kind
 in the declaration word.
 
 #### LN-003: One case rule
-- Status: fixed (058b8aa), as decided (owner, 2026-11-25; K2, 2026-11-27): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case (a capitalized record value is L0902); types keep a capital first letter, named text types included (L0906)
+- Status: fixed (058b8aa), as decided (owner, 2026-11-25; K2, 2026-11-27): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case (a capitalized record value is L0902); types kept a capital first letter, named text types included, until LN-1317 made them lower case (60ba3b2, 0c2307a): L0906 now warns on a capital in a type's name
 - Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
 - Rules: R28, R31, R79, R93
 
@@ -154,7 +154,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` between package names is not built (LN-1001)
+- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression, `other_module::f(x)`, is not built: an import lists each item, and the item is used by its own name
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -1975,7 +1975,7 @@ its *input* is the tool's own job, separate from Lane's literals.
 Parnas's information hiding and Ada's private types: representation and unit live in every client's identifiers, so changing an integer to fixed point renames every use, two quantities in one unit can't be distinct types, and ranges can't be named (the same 64-bit range repeats across coreutils signatures). Recommendation: named domain types in recipes (unit, range, representation) that names are checked against, and unit variables in signatures (erased, one body, so R16's reasons don't apply). The owner decided names carry the type (LN-002); this asks to revisit.
 
 #### LN-311: Any context can loop; mark loops at the head
-- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names); the variant goes on its own line, and formal-methods lines (variant, and possibly requires and ensures) are set apart by a prefix such as `-- `; the owner leans to a loop body continuing by itself; revisit later
+- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names, built as LN-1012, 3479fe9, 76eb862); the variant goes on its own line, and formal-methods lines (variant, and possibly requires and ensures) are set apart by a prefix such as `-- `; the owner leans to a loop body continuing by itself; revisit later
 - Source: language-design review (literature), 2026-11-20
 - Rules: R7, R27, R46; related LN-012
 
@@ -4155,7 +4155,7 @@ written (from the source text, as L0827's fix-its quote it), or the
 check runs before lowering.
 
 #### LN-1317: Type names are lower case
-- Status: decided (owner, 2026-11-30); not built
+- Status: fixed (60ba3b2, 0c2307a), as decided (owner, 2026-11-30): a capital in a type's name is L0906, a warning whose help gives the lower-case name; the language's own types (`task_fault`, `task_part`, `task_fault_kind`, `file_error`, `open_result`, `compare_outcome`, ...), `lane start`'s suggested status, the fuzz generator's types, and every program, test, `.liner`, recipe and current doc are lower case; R31, R79, R93, LN-003, the grammar, the card, the design notes, `lane help` and `lane explain` say so. Editors colour a type's name where it is declared (LN-1380); a capital where a type is used is not warned (LN-1386)
 - Source: owner, 2026-11-30, on LN-003
 - Rules: R31, R93; LN-003, L0906
 
@@ -4258,6 +4258,60 @@ routine's lower case, and differs from the old (each L0260). Options:
 (a) as built; (b) any name, the unit checked where it is used.
 Recommended: (a): the unit is the item's, not the importer's choice.
 
+#### LN-1381: The hardware proposal names a register's encoding after its record
+- Status: open
+- Source: building LN-1317, 2026-11-30
+- Rules: R28, R80; LN-1317
+
+`proposals/hardware-and-calibration.md` writes `encoding Timer_Control
+timer_control {`: the record and the encoding it is read through had
+one name, since names ignore case, and the capital hid it. With type
+names lower case it reads `encoding timer_control timer_control {`.
+Expected: the encoding names the register or the bus
+(`timer_control_register`), as `chassis_can` does for a bus.
+
+#### LN-1382: `::` in a `use` path is two `:` tokens
+- Status: decision needed
+- Source: building LN-006 and LN-1001, 2026-11-30
+- Rules: R26; LN-006, LN-527
+
+Built: the parser reads `::` in a `use` path as two `:` tokens with no
+space between them, as the bakery already reads a program's path
+(`tools::compare_routes`), so neither lexer changed and stage 1 still
+agrees with stage 0 token for token. `common: :parsing` is L0300.
+Options: (a) as built; (b) a `::` token in both lexers, as Rust and C++
+lex it, so a path is one token stream without a spacing rule, at the
+cost of a new token kind in stage 0, stage 1 and the editors.
+Recommended: (a) until expressions use `::` (`other_module::f(x)`,
+LN-006), then (b).
+
+#### LN-1383: A for-each that never restarts is a `context_`
+- Status: decision needed
+- Source: building LN-1012, 2026-11-30
+- Rules: R39, R76; LN-311, LN-1012
+
+Built: a context loops when a `restart` names it, so a for-each whose
+every path leaves or returns runs at most once (on the first item) and
+is named `context_`. The `for` on its start line says it iterates, but
+it doesn't. Options: (a) as built: the name says whether the block can
+run again; (b) every for-each is `loop_`, whatever its body. Ada's and
+C's `for` is always a loop, and one that always exits is a mistake a
+lint flags. Recommended: (a), and a lint for a for-each that never
+restarts, since it reads one item.
+
+#### LN-1385: A value whose description is `loop` or `context`
+- Status: decision needed
+- Source: building LN-1012, 2026-11-30 (`coreutils/tsort.lane`'s `loop__count_i`)
+- Rules: R39; LN-1012, L0402
+
+The prefixes `loop_` and `context_` are reserved for contexts (L0402).
+`tsort` names a value `loop__count_i`, whose description is the word
+`loop` and whose `__` starts the unit, so it has no prefix `loop_`.
+Built: a name whose prefix word is followed by a second `_` is not a
+context's prefix, `loop__count_i` and `context__count_i` alike (the
+latter was L0402 before). Options: (a) as built; (b) refuse both, and
+rename `tsort`'s value. Recommended: (a).
+
 ## Consistency audit, 2026-11-29
 
 A check of every doc, the compiler's texts, and the programs against
@@ -4286,7 +4340,7 @@ decision-sheet.md:120 (`speed__metres_i_n`) and
 review-2026-11-19-learnability.md:78 (`best__count_i_n`).
 
 #### LN-1001: `.length`, `.size()` and padded text are stated as current after LN-006 and LN-230 to LN-233
-- Status: open; the owner chose (2026-11-29) `::` in `use` paths too: `use local common::parsing`. The text and the spellings are done (b4881d8, 1416b3e): R21, R58, R75, R99, 10.3, the card, grammar.md and `lane help` say what is built, and the 3.1 row is gone; `::` between package names (R26, R43, grammar.md `ModulePath`) remains, with LN-006
+- Status: fixed (b4881d8, 1416b3e, 16bc79d, c99d297): R21, R58, R75, R99, 10.3, the card, grammar.md and `lane help` say what is built, and the 3.1 rows are gone; `::` in `use` paths, as the owner chose (2026-11-29), is built and written in R26, R43, grammar.md `ModulePath`, the card and `lane help`: `use local common::parsing`, with the earlier `.` L0300
 - Source: consistency audit, 2026-11-29
 - Rules: R21, R26, R43, R58, R75, R99; LN-006, LN-189, LN-195, LN-230 to LN-233
 
@@ -4541,7 +4595,7 @@ LN-248 was asked about formats, so (b) may mean only "no `as` in
 holes". The register should say which.
 
 #### LN-1012: Whether loops are named `loop_`: R39 requires `context_`, the prover proposal writes `loop_`
-- Status: decided (owner, 2026-11-29): (a) a context that loops is named `loop_` (`loop_find`); a context that doesn't loop keeps `context_`
+- Status: fixed (3479fe9, 76eb862), as decided (owner, 2026-11-29): (a) a context that loops is named `loop_` (`loop_find`); a context that doesn't loop keeps `context_`. A context loops when a `restart` names it, from any of its arms or from a context inside it, whatever its form (`if`, a plain block, a for-each, `on`); the wrong prefix is L0307, whose help gives the right name, and neither prefix is L0401. R39, R77, 6.1, the grammar, the card, `lane help`, `lane explain`, the editors, and the prover, concurrency, hardware and array-operations proposals say so; every program is migrated. Open choices: LN-1383 (a for-each that never restarts) and LN-1385 (`loop__count_i`); `.restarts()` of a context that doesn't loop is LN-1384
 - Source: consistency audit, 2026-11-29
 - Rules: R7, R39; LN-311
 
@@ -5485,6 +5539,28 @@ none), and every built-in now has an interval. Suggested fix: give `eval` an
 unknown distinct from empty, so a `?` stored from an unknown value is
 L0723.
 
+#### LN-1384: `.restarts()` of a context that doesn't loop is always 0
+- Status: open
+- Source: building LN-1012, 2026-11-30
+- Rules: R77; LN-1012
+
+Every context has `.restarts()`, but one that no `restart` names, a
+`context_`, never restarts, so `context_x.restarts()` is always 0 and
+reads as a mistake: a loop's name copied, or a `restart` left out.
+Expected: a lint where `.restarts()` names a `context_`.
+
+#### LN-1386: A capital where a type is used is not warned
+- Status: open
+- Source: building LN-1317, 2026-11-30
+- Rules: R31; LN-1317, L0906
+
+L0906 warns on a capital in a type's name where it is declared. Where
+a type is used, a record literal `Point { ... }`, a `use` list, an
+`encoding` line or a choice-indexed size `[Heading]`, a capital is the
+same name and is not warned, so a program can keep the old spelling.
+Expected: L0906 on every written type name, until the formatter writes
+each name in its one case (R28).
+
 ## Engines and native
 
 #### LN-106: Widths don't follow ranges yet
@@ -6074,6 +6150,19 @@ Options: (a) as built, as Go and Alire flatten; (b) each dependency
 carries its own `dependencies/` folder, as npm nests. Recommended: (a).
 
 ---
+
+#### LN-1380: Editors tell a type's name only where it is declared
+- Status: open
+- Source: building LN-1317, 2026-11-30
+- Rules: R31; LN-1317
+
+The VS Code and Vim grammars coloured a type by its capitals. With type
+names lower case they colour one after `record`, `choice`, `outcome`,
+`type` and `encoding`; in a record literal (`point { ... }`), a `use`
+list or a choice-indexed size it reads as a plain name, as a unit does
+in a value's name. Notepad++ never coloured types. Expected, if the
+colour matters: the literal's form (`name {` after `:=`) and the `use`
+list, which a regex can see.
 
 ## Certification
 
