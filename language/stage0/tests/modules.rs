@@ -772,6 +772,10 @@ fn an_imported_item_may_be_renamed_with_as() {
     let err = p.check("app");
     assert!(
         err.contains("[L0260]") && err.contains("can't be renamed"),
+        "{err}"
+    );
+}
+
 /// LN-1161: a `.liner` holds the encoding of a choice it declares, which
 /// comes with the choice to every importer: the program's status takes
 /// its exit codes from it, on the VM and natively. No other file encodes
@@ -916,7 +920,7 @@ procedure show(line__text[]) {
     variable parsed__parsed_numbers := numbers_of__parsed_numbers(line__text);
     start context_show on parsed__parsed_numbers {
         NUMBERS__PARSED_NUMBERS {
-            write_output(\"{parsed__parsed_numbers.numbers__count_i_set.size()} different\\n\");
+            write_output(\"{parsed__parsed_numbers.numbers__count_i_set.used()} different\\n\");
             leave context_show;
         }
         MALFORMED__PARSED_NUMBERS {

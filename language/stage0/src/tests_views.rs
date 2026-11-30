@@ -923,11 +923,11 @@ procedure main(void) {
     n__count_i := 1;
     grid__count_i[x: first + 1, y: all] := { all := SEVEN__COUNT_I };
     bump();
-    write_output("{WORD__TEXT} {WORD__TEXT.length} {WORD__TEXT[first + 1]} {WORD__TEXT[last]}\n");
-    write_output("{REST__TEXT} {REST__TEXT.length} {REST__TEXT.size()} {HEAD__TEXT} {PART__TEXT}\n");
+    write_output("{WORD__TEXT} {WORD__TEXT.capacity()} {WORD__TEXT[first + 1]} {WORD__TEXT[last]}\n");
+    write_output("{REST__TEXT} {REST__TEXT.capacity()} {REST__TEXT.used()} {HEAD__TEXT} {PART__TEXT}\n");
     write_output("{input__text}\n");
-    write_output("{total__count_i(COLUMN__COUNT_I)} {COLUMN__COUNT_I.length}\n");
-    write_output("{total__count_i(BLOCK__COUNT_I[x: first, y: all])} {BLOCK__COUNT_I.x.length} {BLOCK__COUNT_I.y.length}\n");
+    write_output("{total__count_i(COLUMN__COUNT_I)} {COLUMN__COUNT_I.capacity()}\n");
+    write_output("{total__count_i(BLOCK__COUNT_I[x: first, y: all])} {BLOCK__COUNT_I.x.capacity()} {BLOCK__COUNT_I.y.capacity()}\n");
     write_output("{total__count_i(SOME__COUNT_I)} {total__count_i(shared__count_i)}\n");
     write_output("{GREET__TEXT}\n");
     start context_same if WORD__TEXT == "world" {
@@ -944,7 +944,7 @@ procedure main(void) {
 "#;
 
 pub(crate) const HELD_VIEWS_OUTPUT: &str =
-    "world 5 o d\nworld 14 5 hello orld\nJello World\n3 3\n2 2 2\n3 55\nthere\nsame\nwo\n";
+    "world 5 o d\nworld 5 5 hello orld\nJello World\n3 3\n2 2 2\n3 55\nthere\nsame\nwo\n";
 
 #[test]
 fn a_constant_holds_a_snapshot_of_a_view() {
@@ -1016,7 +1016,7 @@ fn a_held_view_is_copied_only_when_its_array_is_written() {
     // Written in a nested block, later: copied.
     let written = read_only.replace(
         "    write_output(\"{WORD__TEXT}\\n\");\n",
-        "    start context_x if WORD__TEXT.size() > 1 {\n        input__text[first + 1] := \"J\";\n        leave context_x;\n    } end context_x\n    write_output(\"{WORD__TEXT}\\n\");\n",
+        "    start context_x if WORD__TEXT.used() > 1 {\n        input__text[first + 1] := \"J\";\n        leave context_x;\n    } end context_x\n    write_output(\"{WORD__TEXT}\\n\");\n",
     );
     assert_eq!(held_views(&written), vec![Some(20)]);
     let shown = ir_text(&written);
@@ -1127,7 +1127,7 @@ fn a_held_view_may_be_empty() {
     let src = "procedure main(void) {
     variable xs__count_i[3] range 0 .. 9 := { all := 1 };
     constant NONE__COUNT_I := xs__count_i[first .. first + (0 - 1)];
-    write_output(\"{NONE__COUNT_I.length} {xs__count_i.sum()}\\n\");
+    write_output(\"{NONE__COUNT_I.capacity()} {xs__count_i.sum()}\\n\");
     xs__count_i[first] := 0;
     write_output(\"{NONE__COUNT_I.sum()}\\n\");
     return;

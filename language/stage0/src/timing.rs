@@ -261,7 +261,7 @@ fn overflow(span: Span) -> Why {
 
 /// The most items an array of type `t` holds, when its sizes are known
 /// when compiling.
-pub(crate) fn elements(t: &Type) -> Option<u64> {
+fn elements(t: &Type) -> Option<u64> {
     match t {
         Type::Array(e, dims) => {
             let mut n: u64 = 1;

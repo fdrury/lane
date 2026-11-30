@@ -1236,11 +1236,7 @@ impl Compiler<'_> {
             ExprKind::View { base: v, .. } => capacity_of(self.table.ty(v)),
             _ => None,
         };
-        Some(
-            viewed
-                .or_else(|| capacity_of(&sym.ty))
-                .unwrap_or(u64::MAX),
-        )
+        Some(viewed.or_else(|| capacity_of(&sym.ty)).unwrap_or(u64::MAX))
     }
 
     /// The collection a value name holds, with a set's order (R103),

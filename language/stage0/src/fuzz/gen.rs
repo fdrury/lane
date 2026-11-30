@@ -1094,7 +1094,18 @@ impl Gen {
             }
             45..=52 => {
                 let (a, ai) = self.int_expr(d);
-                let (b, bi) = self.divisor(d);
+                let (mut b, bi) = self.divisor(d);
+                // The one quotient past 64 bits, the least whole number by
+                // -1, is L0625 when both are constants, which the checker
+                // folds (LN-1355): divide by 1 instead.
+                if ai.0 <= i128::from(i64::MIN)
+                    && bi.0 <= -1
+                    && bi.1 >= -1
+                    && self.is_constant(&a)
+                    && self.is_constant(&b)
+                {
+                    b = E::raw("1");
+                }
                 let m = *self.rng.pick(ROUNDINGS);
                 let big = ai.0.abs().max(ai.1.abs());
                 let r = if bi.0 > 0 || bi.1 < 0 {

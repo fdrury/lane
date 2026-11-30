@@ -304,7 +304,7 @@ fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
         "{}",
         e.message
     );
-    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.length}\\n\");\n    return;\n}\n";
+    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1 .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.capacity()}\\n\");\n    return;\n}\n";
     assert_eq!(
         crate::tests::run_in(&[], src, "main", ".".into()),
         Ok("ello 4\n".to_string())

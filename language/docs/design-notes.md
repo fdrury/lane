@@ -2472,7 +2472,7 @@ One family, each a generalization of the last:
      into the payload once, as a declaration copies one (more items
      than the capacity stop the program there, L1018); the outcome is
      returned with it, and `on` reads it in its member's branch like
-     any payload (`parsed__parsed_ranges.ranges__ip_range_set.size()`,
+     any payload (`parsed__parsed_ranges.ranges__ip_range_set.used()`,
      passed on, walked by `for`, or copied into a variable). Compared:
      Rust's `Result<BTreeSet<Range>, ParseError>` holds a heap-allocated
      set; Ada's variant record holds a bounded container whose capacity
@@ -3233,7 +3233,8 @@ dimension, rather than NumPy's views that outlive the expression.
   each of the view's length, known when compiling when the bracket's
   length is a constant, otherwise when the program runs, as a `name[]`
   parameter's is; it is read as any read-only array is (indexed,
-  `.length`, `.size()`, viewed again, passed, looped over). Its brackets
+  `.capacity()`, `.used()`, viewed again, passed, looped over; a held
+  view of text is text as long as the view, LN-195). Its brackets
   are worked out and checked once, at the declaration. Its value is a
   snapshot, as every constant's is: the view as it was when the constant
   was declared, whatever the block writes to the array afterwards. When

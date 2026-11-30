@@ -433,7 +433,7 @@ function total__count_i(ranges__ip_range_set) range 0 .. 1000 {
 procedure show(parsed__parsed_ranges) {
     start context_show on parsed__parsed_ranges {
         RANGES__PARSED_RANGES {
-            write_output("{parsed__parsed_ranges.ranges__ip_range_set.size()} ranges, total {total__count_i(parsed__parsed_ranges.ranges__ip_range_set)}\n");
+            write_output("{parsed__parsed_ranges.ranges__ip_range_set.used()} ranges, total {total__count_i(parsed__parsed_ranges.ranges__ip_range_set)}\n");
             leave context_show;
         }
         MALFORMED__PARSED_RANGES {
@@ -463,7 +463,7 @@ procedure main(void) {
     } end context_keep
     p__parsed_ranges := MALFORMED__PARSED_RANGES;
     show(p__parsed_ranges);
-    write_output("{kept__ip_range_set.size()} kept\n");
+    write_output("{kept__ip_range_set.used()} kept\n");
     return;
 }
 "#;
@@ -506,7 +506,7 @@ procedure show(line__line) {
     start context_show on line__line.result__counted {
         WORDS__COUNTED {
             has__flag := line__line.result__counted.counts__character_to_count_i_map.contains("a");
-            write_output("{line__line.number__count_i}: {line__line.result__counted.counts__character_to_count_i_map.size()} {line__line.result__counted.total__count_i}\n");
+            write_output("{line__line.number__count_i}: {line__line.result__counted.counts__character_to_count_i_map.used()} {line__line.result__counted.total__count_i}\n");
             start context_has if has__flag {
                 write_output("has a");
                 leave context_has;
@@ -532,7 +532,7 @@ procedure show(line__line) {
 procedure show_pair(p__pair) {
     start context_s on p__pair {
         TWO__PAIR {
-            write_output("{p__pair.pair__ip_range_set.size()}\n");
+            write_output("{p__pair.pair__ip_range_set.used()}\n");
             leave context_s;
         }
         NO_PAIR__PAIR {
