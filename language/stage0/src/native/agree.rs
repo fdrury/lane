@@ -951,9 +951,9 @@ procedure main(void) {
     variable small__text[5] := "";
     variable long__text[20] := names__text(true);
     write_output("{long__text}|\n");
-    write_output("{either__text(0).capacity()}");
-    write_output("{either__text(1).capacity()}");
-    write_output("{either__text(TWO__COUNT_I).capacity()}");
+    write_output("{either__text(0).used()}");
+    write_output("{either__text(1).used()}");
+    write_output("{either__text(TWO__COUNT_I).used()}");
     write_output(" ");
     write_output("{to_count(pick__byte(0))}");
     write_output("{to_count(pick__byte(TWO__COUNT_I))}");

@@ -414,7 +414,7 @@ function reversed__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_0
 }
 
 function shout__text(word__text[]) {
-    variable out__text[8] := { all := " " };
+    variable out__text[8] := "";
     out__text := word__text;
     out__text[first] := "!";
     return out__text;
@@ -659,8 +659,11 @@ procedure main(void) {
     fails("negative_shift", shift, &[], "L1015", 5);
     let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all := 0 };\n    variable i__count_i range ? := -1;\n    write_output(\"{grid__count_i[x: first + 1, y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
-    let compare = "procedure main(void) {\n    start context_shown_20 if \"ab\" == \"ab\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20\n    write_output(\"\\n\");\n    write_output(\"ab\" == \"abc\");\n    return;\n}\n";
-    fails("text_compare", compare, &[], "L1011", 10);
+    // Text compares by its characters in use (`"ab" == "abc"` is false);
+    // character arrays compare only at equal lengths (LN-233).
+    let compare = "procedure main(void) {\n    variable a__character[2] := \"ab\";\n    variable b__character[3] := \"abc\";\n    start context_shown_20 if \"ab\" == \"abc\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20\n    write_output(\"\\n\");\n    start context_y if a__character == b__character {\n        leave context_y;\n    } end context_y\n    return;\n}\n";
+    let o = fails("text_compare", compare, &[], "L1011", 12);
+    assert_eq!(o.stdout, "false\n");
     let short = "function first_three__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all := 1 };\n    write_output(\"{first_three__count_i(two__count_i)[first]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
@@ -674,9 +677,9 @@ procedure main(void) {
 }
 
 const READ: &str = "procedure main(void) {
-    variable data__text[32] := { all := \" \" };
+    variable data__text[32] := \"\";
     variable exact__text[5] := read_file(\"data.txt\");
-    variable tiny__text[4] := { all := \" \" };
+    variable tiny__text[4] := \"\";
     data__text := read_file(\"data.txt\");
     write_output(\"{data__text}\\n\");
     write_output(\"{data__text.used()}\");
@@ -696,7 +699,9 @@ const READ: &str = "procedure main(void) {
 fn files_match_the_vm() {
     let o = fails("read", READ, &[("data.txt", b"hello")], "L1011", 15);
     assert_eq!(o.stdout, "hello\n5\n5\nhello\n");
-    assert!(o.stderr.contains("cannot store 5 items into an array of 4"));
+    assert!(o
+        .stderr
+        .contains("text of 5 characters doesn't fit in a text of 4"));
     let bad = fails(
         "not_ascii",
         READ,
@@ -1038,8 +1043,8 @@ function kept__count_i_queue(n__count_i range 0 .. 3) range 0 .. 9
 procedure main(void) {
     constant S__SPOT := spot__spot(TWO__COUNT_I);
     constant Q__COUNT_I_QUEUE[4] := kept__count_i_queue(TWO__COUNT_I);
-    write_output("{word__text(true).capacity()}");
-    write_output("{word__text(false).capacity()}");
+    write_output("{word__text(true).used()}");
+    write_output("{word__text(false).used()}");
     write_output("{S__SPOT.x__count_i}");
     write_output("{Q__COUNT_I_QUEUE.used()}");
     write_output("\n");
@@ -1053,8 +1058,9 @@ procedure main(void) {
     assert!(o.stderr.contains("called from line 40"), "{}", o.stderr);
 }
 
-/// `read_file` into a view laid out as one row (LN-382): padded when the
-/// file is shorter, L1011 when it is longer, as into an array.
+/// `read_file` into a view laid out as one row (LN-382): a view of the
+/// file's length, written in place; another length is L1011, as into an
+/// array (a view's length never changes, LN-195).
 #[test]
 fn read_file_into_a_view_matches_the_vm() {
     let src = "constant TWO__COUNT_I := 2;
@@ -1063,7 +1069,7 @@ constant FIVE__COUNT_I := 5;
 procedure main(void) {
     variable buf__text[10] := \"xxxxxxxxxx\";
     variable n__count_i range 0 .. 8 := FIVE__COUNT_I;
-    buf__text[first + TWO__COUNT_I .. first + (n__count_i + 1)] := read_file(\"short.txt\");
+    buf__text[first + TWO__COUNT_I .. first + (TWO__COUNT_I + 1)] := read_file(\"short.txt\");
     write_output(\"{buf__text}|\\n\");
     buf__text[first .. first + 1] := read_file(\"short.txt\");
     write_output(\"{buf__text}|\\n\");
@@ -1073,7 +1079,7 @@ procedure main(void) {
 ";
     let files: &[(&str, &[u8])] = &[("short.txt", b"hi"), ("long.txt", b"too long")];
     let o = same("read_view", src, "main", files);
-    assert_eq!(o.stdout, "xxhi   xxx|\nhihi   xxx|\n");
+    assert_eq!(o.stdout, "xxhixxxxxx|\nhihixxxxxx|\n");
     assert_eq!(error_at(&o), ("L1011".to_string(), 11), "{}", o.stderr);
 }
 
@@ -1107,7 +1113,8 @@ procedure main(void) {
 
 #[test]
 fn unsupported_programs_fail_to_build() {
-    let src = "procedure main(void) {\n    variable t__text_n[5] := null;\n    t__text_n := \"ab\";\n    return;\n}\n";
+    // A nullable text parameter is not compiled natively yet (LN-1205).
+    let src = "procedure show(t__text_n[]) {\n    return;\n}\nprocedure main(void) {\n    show(\"ab\");\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     let e = build("procedure main(void) {\n    return;\n}\n", "solve").unwrap_err();
@@ -1680,7 +1687,7 @@ fn record_errors_match_the_vm() {
     let o = typed_fails("field_text", &text, "L1011", 14);
     assert!(o
         .stderr
-        .contains("cannot store 11 items into an array of 8"));
+        .contains("text of 11 characters doesn't fit in a text of 8"));
     let read = wheel.replace(
         "my__car.history__count_i[first + i__count_i] := 1;",
         "write_output(\"{my__car.history__count_i[first + i__count_i]}\");",
@@ -2083,15 +2090,8 @@ fn block_views_match_the_vm() {
         "L1020",
         9,
     );
-    // A text helper reads characters side by side: on a column it isn't
-    // compiled natively yet (LN-270), and neither is a parameter that a
-    // column may be passed to.
-    let column = "procedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all := \"a.b\" };\n    start context_dot if lines__text[x: all, y: first + 1].starts_with(\".\") {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
-    let e = build(column, "main").unwrap_err();
-    assert!(e.starts_with("error[L0701]"), "{e}");
-    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all := \"a.b\" };\n    start context_dot if dotted__flag(lines__text[x: all, y: first + 1]) {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
-    let e = build(passed, "main").unwrap_err();
-    assert!(e.starts_with("error[L0701]"), "{e}");
+    // A text helper is a method of text (LN-195): a column of characters
+    // is a character array, which the checker refuses as a receiver.
 }
 
 #[test]
@@ -2912,7 +2912,7 @@ procedure main(void) {
     } end context_shown_names
     write_output("}}");
     write_output("\n");
-    start context_shown_134 if more__tag[first + 1] == "z  " {
+    start context_shown_134 if more__tag[first + 1] == "z" {
         write_output("true\n");
         leave context_shown_134;
     } else {
@@ -2929,7 +2929,7 @@ procedure main(void) {
         write_output("{maybe__tag_n}\n");
         leave context_maybe;
     } end context_maybe
-    start context_shown_143 if shout__tag("q") == "q  " {
+    start context_shown_143 if shout__tag("q") == "q" {
         write_output("true\n");
         leave context_shown_143;
     } else {
@@ -2950,7 +2950,7 @@ procedure main(void) {
     show_count(tags__tag_set.index_of("ab"), -1);
     counts__tag_to_count_i_map["a"] := 1;
     counts__tag_to_count_i_map[line__text[first + WORD_AT__COUNT_I .. first + WORD_AT__COUNT_I]] := A_COUNT__COUNT_I;
-    show_count(counts__tag_to_count_i_map["a  "], 0);
+    show_count(counts__tag_to_count_i_map["a"], 0);
     write_output("{{");
     start context_shown_147 for shown_147__tag in counts__tag_to_count_i_map {
         constant SHOWN_VALUE_147__COUNT_I_N := counts__tag_to_count_i_map[shown_147__tag];
@@ -3132,17 +3132,18 @@ fn text_and_collection_errors_match_the_vm() {
                 "    constant VIEW_LENGTH__COUNT_I := 5;\n{line}    \
                  variable w__text[2] := line__text[first .. first + (VIEW_LENGTH__COUNT_I - 1)];\n    write_output(\"{{w__text}}\\n\");\n"
             ),
-            "L0620",
+            "L1011",
             4,
         ),
         (
             "view_compared",
             format!(
                 "    constant SHORTER__COUNT_I := 2;\n    constant LONGER__COUNT_I := 3;\n{line}    \
-                 write_output(line__text[first .. first + (SHORTER__COUNT_I - 1)] == line__text[first .. first + (LONGER__COUNT_I - 1)]);\n"
+                 variable row__character[4] := \"abcd\";\n    \
+                 write_output(row__character[first .. first + (SHORTER__COUNT_I - 1)] == row__character[first .. first + (LONGER__COUNT_I - 1)]);\n"
             ),
             "L1011",
-            5,
+            6,
         ),
         (
             "from_code_negative",
@@ -4525,7 +4526,7 @@ fn readings_named_numbers_and_constant_sizes_match_the_vm() {
         lit::SIZED_CONSTANTS,
         "main",
         &[],
-        "i\n8\no\nell\n3\n3\nd\n",
+        "i\n8\no\nell\n3\n",
     );
 }
 

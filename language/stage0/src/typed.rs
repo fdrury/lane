@@ -1283,10 +1283,14 @@ impl<'p> Typer<'p> {
                         None => t,
                         // Arrays returned in sizes that differ: a size
                         // known only when it runs (LN-452).
-                        Some(Type::Text(a)) => match t {
-                            Type::Text(b) if a == b => Type::Text(a),
-                            Type::Text(_) => Type::Text(Dim::Dynamic),
-                            _ => Type::Text(a),
+                        // Text returned of different capacities: the
+                        // largest (LN-195).
+                        Some(Type::Text(a)) => match (a, t) {
+                            (Dim::Fixed(x), Type::Text(Dim::Fixed(y))) => {
+                                Type::Text(Dim::Fixed(x.max(y)))
+                            }
+                            (_, Type::Text(_)) => Type::Text(Dim::Dynamic),
+                            (a, _) => Type::Text(a),
                         },
                         Some(Type::Array(e, d)) => match t {
                             Type::Array(te, td) if te == e && td.len() == d.len() => Type::Array(
@@ -1393,7 +1397,18 @@ impl<'p> Typer<'p> {
         let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
             return Type::Unknown;
         };
-        let r = self.expr(rhs);
+        let mut r = self.expr(rhs);
+        let mut l = l;
+        // A one-character literal compared with text is a text of one
+        // (LN-195, as it is where text is stored or passed).
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let one = |e: &Expr| matches!(&e.kind, ExprKind::Str(s) if s.len() == 1);
+            if l.is_text() && one(rhs) {
+                r = self.set_ty(rhs, Type::Text(Dim::Fixed(1)));
+            } else if r.is_text() && one(lhs) {
+                l = self.set_ty(lhs, Type::Text(Dim::Fixed(1)));
+            }
+        }
         // On arrays, element by element, with a single value beside
         // every element (LN-590, LN-591).
         let (le, re) = (elements(&l), elements(&r));

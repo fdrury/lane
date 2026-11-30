@@ -3158,7 +3158,7 @@ impl<'a> Parser<'a> {
                     Diagnostic::error(
                         "L0240",
                         member.span,
-                        "`.capacity()` is now written `.capacity()`",
+                        "`.length` is now written `.capacity()`",
                     )
                     .with_help(format!(
                         "write `{}.capacity()`: the fixed capacity, an array's length (LN-006)",
@@ -3172,7 +3172,7 @@ impl<'a> Parser<'a> {
                     Diagnostic::error(
                         "L0241",
                         member.span,
-                        "`.used()` is now written `.used()`",
+                        "`.size()` is now written `.used()`",
                     )
                     .with_help(format!(
                         "write `{}.used()`: how much is in use, a text's characters or a collection's items (LN-006)",

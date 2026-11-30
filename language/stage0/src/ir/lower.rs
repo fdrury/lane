@@ -23,7 +23,7 @@ use crate::ranges::Obligation;
 use crate::span::Span;
 use crate::taster::CheckKind;
 use crate::typed::{SymKind, SymbolId, Table};
-use crate::types::Type;
+use crate::types::{Dim, Type};
 use crate::value::{bits_width, program_types, RecordInfo, Value};
 
 #[path = "probes.rs"]
@@ -1182,6 +1182,32 @@ impl Compiler<'_> {
         Some((self.ir.specs.len() - 1) as u32)
     }
 
+    /// Text stored where text is held (LN-232): the store checks that it
+    /// fits the capacity, unless the stored text's own capacity is no
+    /// larger, which its type proves. A proven build lists the check
+    /// kept (L0853).
+    fn text_fit_site(&mut self, at: u32, target: &Expr, value: &Expr) {
+        let Type::Text(dest) = self.table.ty(target).present().clone() else {
+            return;
+        };
+        let decision = match (dest, self.table.ty(value).present()) {
+            (Dim::Fixed(d), Type::Text(Dim::Fixed(v))) if *v <= d => Decision::Omitted(format!(
+                "the text stored holds at most {v} characters, and `{}` holds {d}",
+                crate::units::show(target)
+            )),
+            (Dim::Fixed(_), Type::Character) => {
+                Decision::Omitted("a character is a text of one".to_string())
+            }
+            _ => Decision::Kept,
+        };
+        self.ir.sites.push(Site {
+            at,
+            kind: CheckKind::Length,
+            code: "L1011",
+            decision,
+        });
+    }
+
     /// `base.capacity()` (`used` false) or `base.used()`.
     fn length(&mut self, base: &Expr, used: bool, span: Span) {
         match &base.kind {
@@ -1545,7 +1571,8 @@ impl Compiler<'_> {
                     ExprKind::Name(n) => {
                         self.expr_sized(value, bits_width(&n.norm));
                         let slot = self.resolve(n);
-                        self.emit(Op::Store(slot), target.span);
+                        let at = self.emit(Op::Store(slot), target.span);
+                        self.text_fit_site(at as u32, target, value);
                     }
                     ExprKind::View { .. } => {
                         self.expr(value);
@@ -1565,8 +1592,26 @@ impl Compiler<'_> {
                     }
                     _ => {
                         // A field or an element of a field: the value, then
-                        // the path's indices.
-                        self.expr(value);
+                        // the path's indices. A nullable text field that
+                        // holds null keeps its capacity in its type, so the
+                        // text is fitted to it first (LN-205).
+                        match self.table.ty(target) {
+                            Type::Nullable(t) if matches!(**t, Type::Text(Dim::Fixed(_))) => {
+                                let Type::Text(Dim::Fixed(c)) = **t else {
+                                    unreachable!()
+                                };
+                                self.constant(Value::Int(c as i64), value.span);
+                                self.expr(value);
+                                let info = DeclInfo {
+                                    sizes: 1,
+                                    as_text: true,
+                                    bits: None,
+                                    text: None,
+                                };
+                                self.emit(Op::Fit(info), value.span);
+                            }
+                            _ => self.expr(value),
+                        }
                         let mut steps = Vec::new();
                         let slot = self
                             .path_parts(target, &mut steps)
@@ -2091,7 +2136,9 @@ impl Compiler<'_> {
                 self.emit(Op::Fail(id), e.span);
             }
             ExprKind::Str(s) => {
-                let v = if s.len() == 1 {
+                // A one-character literal is a character, except where it
+                // is compared with text (`typed.rs`).
+                let v = if s.len() == 1 && !matches!(self.table.ty(e), Type::Text(_)) {
                     Value::Char(s.as_bytes()[0])
                 } else {
                     Value::text_of(s.as_bytes())

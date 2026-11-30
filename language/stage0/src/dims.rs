@@ -467,6 +467,23 @@ impl Resolver {
 
     fn decl(&mut self, d: &mut Decl, module_level: bool) {
         self.text_sizes(&d.name, d.dims.len());
+        // A list of texts (`constant WORDS__TEXT := { "ab", "c", };`) is
+        // an array of texts, which takes a named text type (LN-231).
+        let unit = crate::names::unit(&d.name.norm).unwrap_or("");
+        if let (true, Some(Init::List { open, .. })) = (matches!(unit, "text" | "text_n"), &d.init)
+        {
+            let base = d.name.text.rsplit_once("__").map_or("name", |(b, _)| b);
+            self.diags.push(
+                Diagnostic::error(
+                    "L0243",
+                    *open,
+                    format!("`{}` is text, and a list makes an array of texts", d.name.text),
+                )
+                .with_help(format!(
+                    "an array of texts names a text type in a recipe (`type Word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2, column: 3]`) (LN-231)"
+                )),
+            );
+        }
         for e in &mut d.dims {
             self.expr(e);
         }

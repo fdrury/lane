@@ -549,6 +549,11 @@ impl<'p> Cg<'p> {
             has_ensures: f.has_ensures,
             result_name: f.result.as_ref().map(|r| r.norm.clone()),
             result_agg,
+            result_text: match &f.ty {
+                crate::types::Type::Text(crate::types::Dim::Fixed(n)) => Some(Some(*n)),
+                crate::types::Type::Text(crate::types::Dim::Dynamic) => Some(None),
+                _ => None,
+            },
             ..self.fn_state(f.entry, f.end, &f.locals)
         };
         let (kind, file) = (
@@ -627,6 +632,14 @@ impl<'p> Cg<'p> {
                         })
                         .collect();
                     word += 1 + params_dims(ty) as i32;
+                    // Text takes its capacity after its length (LN-195).
+                    let text = match self.param_text(idx, k) {
+                        Some(_) => {
+                            word += 1;
+                            Some(DimV::At(at(word - 1)))
+                        }
+                        None => None,
+                    };
                     // A parameter that may be passed a block or a column
                     // takes the step of each dimension too (R84).
                     let steps = if self.takes_steps(&strided, k, ty) {
@@ -643,6 +656,7 @@ impl<'p> Cg<'p> {
                         elem: *e,
                         dims,
                         steps,
+                        text,
                     })
                 }
             };
@@ -1422,6 +1436,7 @@ impl<'p> Cg<'p> {
             elem: r.elem,
             dims,
             steps: None,
+            text: None,
         };
         let old = self.tag_item(Ins::Snapshot);
         self.copy_array(&r, &copy, span, StoreMode::Declare)?;
@@ -1469,12 +1484,7 @@ impl<'p> Cg<'p> {
                 let item = c.ty.item;
                 if let Some(n) = self.text_len(item) {
                     self.a.store(W64, slot.mem(0), Rax);
-                    Var::Array(ArrRef {
-                        base: ABase::Via(slot),
-                        elem: Sc::Char,
-                        dims: vec![DimV::K(n as u64)],
-                        steps: None,
-                    })
+                    Var::Array(self.text_ref(ABase::Via(slot), n as u64))
                 } else if item.is_agg() {
                     self.a.store(W64, slot.mem(0), Rax);
                     Var::Obj(ObjRef {
@@ -1497,7 +1507,12 @@ impl<'p> Cg<'p> {
                 self.addr_of(Rax, arr.base);
                 self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
                 let slot = self.temp();
-                if rest.is_empty() && arr.elem.is_agg() {
+                let text = self.text_len(arr.elem).filter(|_| rest.is_empty());
+                if let Some(n) = text {
+                    // An item of an array of texts (LN-195).
+                    self.a.store(W64, slot.mem(0), Rax);
+                    Var::Array(self.text_ref(ABase::Via(slot), n as u64))
+                } else if rest.is_empty() && arr.elem.is_agg() {
                     self.a.store(W64, slot.mem(0), Rax);
                     Var::Obj(ObjRef {
                         base: ABase::Via(slot),
@@ -1589,6 +1604,9 @@ impl<'p> Cg<'p> {
         if let Shape::Coll(_) = self.shape(e)? {
             return self.ret_coll(e, span);
         }
+        if let Some(cap) = self.f.result_text {
+            return self.ret_text(e, cap, span);
+        }
         // An array result (a nullable named text known present counts,
         // unless the result is nullable too).
         let array_result = match self.shape(e)? {
@@ -1633,6 +1651,7 @@ impl<'p> Cg<'p> {
                 elem: *elem,
                 dims: fixed.iter().map(|&d| DimV::K(d)).collect(),
                 steps: None,
+                text: None,
             };
             if let Op::Call(_, _, false) = self.op(e) {
                 // The callee writes straight into our own result (and a
@@ -1708,6 +1727,60 @@ impl<'p> Cg<'p> {
             return self.ensures_scope(Some(v.sc));
         }
         self.ensures_scope(Some(v.sc))?;
+        self.epilogue();
+        Ok(())
+    }
+
+    /// `return t;` from a function whose result is text (LN-195): the
+    /// characters into the caller's storage, of the result's capacity,
+    /// and their count in rax.
+    fn ret_text(&mut self, e: X, cap: Option<u64>, span: Span) -> CR<()> {
+        let Some(cap) = cap else {
+            return Err(unsupported(
+                self.sp(e),
+                "a text result needs a capacity known when compiling (return a local text)",
+            ));
+        };
+        let hidden = self
+            .f
+            .hidden
+            .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
+        self.set_array_result(Sc::Char, &[cap], true, span)?;
+        let src = self.text_source(e)?;
+        match src {
+            Source::Scalar(v, t) if v.sc == Sc::Char => {
+                self.a.load(W64, Rdi, hidden.mem(0));
+                self.a.load(W64, Rax, t.mem(0));
+                self.a.store8(Mem::Base(Rdi, 0), Rax);
+                self.imm(Rax, 1);
+            }
+            Source::Scalar(..) => return Err(unsupported(self.sp(e), "text is needed here")),
+            Source::Arr(r) => {
+                if r.elem != Sc::Char || r.dims.len() != 1 {
+                    return Err(unsupported(self.sp(e), "text is needed here"));
+                }
+                self.needs_rows(&r, span, "returning text")?;
+                self.addr_of(Rsi, r.base);
+                self.dim(Rcx, r.dims[0]);
+                self.a.load(W64, Rdi, hidden.mem(0));
+                self.a.mov_rr(W64, Rax, Rcx);
+                self.a.rep_movsb();
+            }
+        }
+        if self.f.has_ensures {
+            // The result, under its name, for the `ensures` next; the
+            // `return` after them gives its length back in rax.
+            let slot = self.result_slot();
+            self.a.store(W64, slot.mem(0), Rax);
+            self.name_result(Var::Array(ArrRef {
+                base: ABase::Via(hidden),
+                elem: Sc::Char,
+                dims: vec![DimV::At(slot)],
+                steps: None,
+                text: Some(DimV::K(cap)),
+            }));
+            return Ok(());
+        }
         self.epilogue();
         Ok(())
     }
@@ -1887,10 +1960,16 @@ impl<'p> Cg<'p> {
     /// it is read (R100: no store of a value nobody reads). `false` for a
     /// collection or a named text, which start as their lowered value says.
     fn decl_no_value(&mut self, d: &DeclView<'p>) -> CR<bool> {
+        // Text is declared with its length 0 (`decl_text`), nullable text
+        // as null.
+        if names::unit(&d.name().norm) == Some("text_n") {
+            return Ok(false);
+        }
         let elem = match self.implied(d.name(), d.name().span)? {
-            Some(Implied::Coll(_)) | Some(Implied::Named(_)) => return Ok(false),
+            Some(Implied::Coll(_)) | Some(Implied::Named(_)) | Some(Implied::Text) => {
+                return Ok(false)
+            }
             Some(Implied::Sc(s)) => s,
-            Some(Implied::Text) => Sc::Char,
             None => Sc::Int,
         };
         let var = if d.info.dims.is_empty() {
@@ -1930,13 +2009,51 @@ impl<'p> Cg<'p> {
             _ => None,
         };
         let global = self.f.is_init;
+        // Nullable text (LN-205): one value, of the capacity its size
+        // gives, or null.
+        if names::unit(&d.name().norm) == Some("text_n") && d.info.dims.len() == 1 {
+            let dims = self.const_dims(d.info)?;
+            let n = u32::try_from(dims[0]).map_err(|_| {
+                unsupported(d.span, "this text is too large for the native back end")
+            })?;
+            let agg = self.text_agg(n);
+            let sc = self.nullable(agg);
+            let loc = self.alloc(sc.size() as u64, 8, d.span)?;
+            self.zero(ABase::At(loc), sc.size() as u64);
+            if let (false, IInit::Expr(e)) = (d.info.no_value, d.init.clone()) {
+                self.store_value(ABase::At(loc), sc, e, true, d.span)?;
+            }
+            self.declare(
+                d.slot,
+                VarInfo {
+                    var: Var::Obj(ObjRef {
+                        base: ABase::At(loc),
+                        sc,
+                    }),
+                    global,
+                    konst: None,
+                },
+            );
+            return Ok(());
+        }
         match self.implied(d.name(), d.name().span)? {
             Some(Implied::Coll(ct)) => {
                 let ct = self.with_order(ct, d.name(), &d.info.order);
                 return self.decl_coll(&d, ct);
             }
 
-            Some(Implied::Named(n)) => return self.decl_named_text(&d, n),
+            Some(Implied::Named(n)) => {
+                let dims = self.const_dims(d.info)?;
+                return self.decl_text(&d, n, &dims);
+            }
+            // Text (LN-195): its one size is its capacity.
+            Some(Implied::Text) if d.info.dims.len() == 1 => {
+                let dims = self.const_dims(d.info)?;
+                let n = u32::try_from(dims[0]).map_err(|_| {
+                    unsupported(d.span, "this text is too large for the native back end")
+                })?;
+                return self.decl_text(&d, n, &[]);
+            }
             _ => {}
         }
         if d.info.dims.is_empty() {
@@ -2178,6 +2295,7 @@ impl<'p> Cg<'p> {
                     elem,
                     dims: vec![DimV::K(dims[0])],
                     steps: None,
+                    text: None,
                 };
                 match self.text_const(e) {
                     Some(s) if elem == Sc::Char => {
@@ -2215,7 +2333,8 @@ impl<'p> Cg<'p> {
     }
 
     fn decl_array_expr(&mut self, d: &DeclView<'p>, e: X, dims: &[u64]) -> CR<ArrRef> {
-        // A text literal pads the declared size (R21).
+        // A literal fills a character array only at its exact length
+        // (LN-234; the checker says so first, L0244).
         if let Some(s) = self.text_const(e) {
             if dims.len() != 1 {
                 return Err(unsupported(
@@ -2224,8 +2343,12 @@ impl<'p> Cg<'p> {
                 ));
             }
             self.decl_elem(d.name(), Sc::Char)?;
-            if s.len() as u64 > dims[0] {
-                return Err(trap("L0620", d.span, "text is longer than the array"));
+            if s.len() as u64 != dims[0] {
+                return Err(trap(
+                    "L1011",
+                    d.span,
+                    format!("{} items can't initialize an array of {}", s.len(), dims[0]),
+                ));
             }
             let r = self.alloc_array(Sc::Char, dims, d.span)?;
             let src = self.string(&s);
@@ -2233,37 +2356,14 @@ impl<'p> Cg<'p> {
             self.a.lea(Rsi, Mem::Symbol(src, 0));
             self.imm(Rcx, s.len() as i64);
             self.a.rep_movsb();
-            self.imm(Rcx, (dims[0] - s.len() as u64) as i64);
-            self.a.mov_ri(W32, Rax, b' ' as i32);
-            self.a.rep_stos(1);
             return Ok(r);
         }
         if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(e) {
             self.decl_elem(d.name(), Sc::Char)?;
             let r = self.alloc_array(Sc::Char, dims, d.span)?;
-            // Declared text is padded (R21, R97).
-            let mode = if dims.len() == 1 && names::is_text_unit(&d.name().norm) {
-                StoreMode::DeclareText
-            } else {
-                StoreMode::Declare
-            };
             let path = self.arg(e, 0);
-            self.read_file_into(&r, path, self.sp(e), d.span, mode)?;
+            self.read_file_into(&r, path, self.sp(e), d.span, StoreMode::Declare)?;
             return Ok(r);
-        }
-        // A view of text pads the declared size too (R84), and so does any
-        // text declared as text (R21, R97).
-        let pads = self.is_view(e) || names::is_text_unit(&d.name().norm);
-        if dims.len() == 1 && pads && self.is_array(e)? {
-            if let Ty::A(Sc::Char, sd) = self.array_ty(e)? {
-                if sd.len() == 1 {
-                    self.decl_elem(d.name(), Sc::Char)?;
-                    let r = self.alloc_array(Sc::Char, dims, d.span)?;
-                    let src = self.arr(e)?;
-                    self.copy_array(&src, &r, d.span, StoreMode::DeclareText)?;
-                    return Ok(r);
-                }
-            }
         }
         if !self.is_array(e)? {
             return Err(unsupported(self.sp(e), "an array needs an array value"));
@@ -2329,13 +2429,6 @@ impl<'p> Cg<'p> {
             ),
             _ => None,
         }
-    }
-
-    pub(super) fn is_view(&self, x: X) -> bool {
-        matches!(
-            self.op(x),
-            Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..)
-        )
     }
 
     // ----- assignments ---------------------------------------------------------
@@ -2579,6 +2672,12 @@ impl<'p> Cg<'p> {
     fn assign_path(&mut self, at: X) -> CR<()> {
         let span = self.sp(at);
         let value = self.arg(at, 0);
+        // Text into a nullable text field, fitted to its capacity by the
+        // VM (`Fit`): `store_value` fits it here (LN-205).
+        let value = match self.op(value) {
+            Op::Fit(info) if info.as_text && info.sizes == 1 => self.arg(value, 1),
+            _ => value,
+        };
         if let Op::FillLike | Op::FitLike = self.op(value) {
             return self.assign_list(at, value);
         }
@@ -2613,10 +2712,15 @@ impl<'p> Cg<'p> {
             }
             Shape::Array => {
                 let src = self.text_source(value)?;
-                let Place::Arr(dst) = self.place(at)? else {
-                    return Err(unsupported(span, "an array is needed here"));
-                };
-                self.store_source(src, &dst, span)
+                match self.place(at)? {
+                    Place::Arr(dst) => self.store_source(src, &dst, span),
+                    // A text field or element: its length, then its
+                    // characters (LN-195).
+                    Place::Elem(base, sc) => match self.text_len(sc) {
+                        Some(n) => self.store_text(base, n as u64, src, span),
+                        None => Err(unsupported(span, "an array is needed here")),
+                    },
+                }
             }
             Shape::Null | Shape::Coll(_) => Err(unsupported(span, "this can't be assigned to")),
         }

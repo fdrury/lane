@@ -62,7 +62,7 @@ procedure main(void) {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
     };
-    variable grid__text[x: 3, y: 4] := {
+    variable grid__character[x: 3, y: 3] := {
         "abx",
         "cdy",
         "efz",
@@ -101,8 +101,8 @@ procedure main(void) {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found
-    start context_rows for row__text in grid__text[x: first + 1 .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)] {
-        write_output("({row__text})");
+    start context_rows for row__character in grid__character[x: first + 1 .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)] {
+        write_output("({row__character})");
         restart context_rows;
     } end context_rows
     write_output("\n");
@@ -277,12 +277,23 @@ fn a_nullable_hole_is_known_present() {
 
 #[test]
 fn a_literal_with_holes_is_as_long_as_its_longest_text() {
-    // A whole number with no range is up to 20 characters.
-    let d = diags(&main_with(
-        "    variable n__count_i range ? := 1;\n    variable short__text[8] := \"n={n__count_i}\";\n",
-    ));
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0861"]);
-    assert!(d[0].message.contains("22 characters"), "{d:#?}");
+    // A whole number with no range is up to 20 characters, so its text
+    // may not fit: the store is checked when it runs (LN-232), on both
+    // engines, and the text is never cut.
+    let fits = main_with(
+        "    variable n__count_i range ? := 1;\n    variable short__text[8] := \"n={n__count_i}\";\n    write_output(\"{short__text}\\n\");\n",
+    );
+    assert!(diags(&fits).is_empty(), "{:#?}", diags(&fits));
+    assert_eq!(
+        run_in(&[], &fits, "main", ".".into()),
+        Ok("n=1\n".to_string())
+    );
+    let long = fits.replace(
+        "    variable n__count_i range ? := 1;",
+        "    constant BIG__COUNT_I := 1_234_567;
+    variable n__count_i range ? := BIG__COUNT_I;",
+    );
+    assert_eq!(run_in(&[], &long, "main", ".".into()), Err(vec!["L1011"]));
     // A declared range narrows it.
     assert!(diags(&main_with(
         "    variable n__count_i range 0 .. 99 := 1;\n    variable short__text[4] := \"n={n__count_i}\";\n    write_output(\"{short__text}\\n\");\n",

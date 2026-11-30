@@ -126,7 +126,7 @@ procedure main(void) {
     cube__count_i[layer: last, row: all, column: first + 1] := { all := NINE__COUNT_I };
     at__count_i := total__count_i(cube__count_i[layer: last, row: all, column: all]);
     write_output(\"layer {at__count_i}\\n\");
-    names__character[name: first + 1, letter: all] := \"abc\";
+    names__character[name: first + 1, letter: all] := \"abc \";
     names__character[name: last, letter: first] := \"z\";
     write_output(names__character[name: first + 1, letter: all]);
     write_output(\".\\n\");

@@ -397,6 +397,7 @@ impl<'p> Cg<'p> {
             elem: Sc::Bits(8),
             dims: vec![DimV::At(length)],
             steps: None,
+            text: None,
         })
     }
 }

@@ -1445,7 +1445,7 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "variable grid__flag[x: 10, y: 10] := { all := false };"),
         ("Program", "procedure p(void) { null := f__count_i(g__count_i[y is row, x is column]); return; }"),
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
-        ("Program", "procedure p(a__count_i range 0 .. 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 .. last, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
+        ("Program", "procedure p(a__count_i range 0 .. 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 .. last, y: all].used();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
         ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 .. 4), B__R, }"),
         ("Spec", "function f__count_i(void) range 0 .. 1;\nprocedure p(x__flag)\n-- requires x__flag;"),
         ("Recipe", "encoding G bus {\n    A__G := 0b0,\n    B__G := 0x1,\n}\nencoding G exit_code {\n    A__G := 0,\n    B__G := 1,\n}"),

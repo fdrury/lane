@@ -79,25 +79,6 @@ pub fn encode_record(text: &str) -> Vec<u8> {
 }
 
 /// A placeholder for [`encode_record`]: `kind` is `d`, `x` or `t`.
-/// Jump to `yes` if the text at `text` (of length `len`) has a character
-/// other than a space at position `pos` or after it, else to `no`: is
-/// `pos` data, before the trailing spaces (R21)? Reads only from `pos`
-/// on, so a check near the start of a long text is quick. Uses rax and
-/// `pos`.
-fn jump_if_data(a: &mut Asm, text: Reg, len: Reg, pos: Reg, yes: Label, no: Label) {
-    let top = a.new_label();
-    a.bind(top);
-    a.cmp_rr(W64, pos, len);
-    a.jcc(Cond::Ae, no);
-    a.mov_rr(W64, Rax, text);
-    a.alu_rr(Alu::Add, W64, Rax, pos);
-    a.load_u8(Rax, Mem::Base(Rax, 0));
-    a.cmp_ri(W32, Rax, b' ' as i32);
-    a.jcc(Cond::Ne, yes);
-    a.alu_ri(Alu::Add, W64, pos, 1);
-    a.jmp(top);
-}
-
 /// `fmt_f64(rcx = a float's bits, rdx = destination) -> rax = one past
 /// the last character`, a leaf: the float's exact value in decimal, as
 /// `floats::show` gives it (the VM's), with no rounding at all. A float is
@@ -736,10 +717,9 @@ impl Runtime {
         a.mov_rr(W64, Rax, Rdx);
         a.ret();
 
-        // out_text(rcx = pointer, rdx = length): trim, then continue in out.
+        // out_text(rcx = pointer, rdx = length): text's characters in use,
+        // all of them (LN-195).
         a.bind(rt.out_text);
-        a.call(rt.text_size);
-        a.mov_rr(W64, Rdx, Rax);
         a.jmp(rt.out);
 
         // fail_bounds(rcx = record, rdx = index, r8 = length, r9 = the
@@ -852,11 +832,7 @@ impl Runtime {
         a.cmp_rr(W32, Rax, Rax);
         a.repe_cmpsb();
         a.jcc(Cond::Ne, done);
-        a.test_rr(W64, R9, R9);
-        a.jcc(Cond::E, yes);
-        a.mov_rr(W64, R11, R9);
-        a.alu_ri(Alu::Sub, W64, R11, 1);
-        jump_if_data(a, R10, Rdx, R11, yes, no);
+        a.jmp(yes);
         a.bind(no);
         a.alu_rr(Alu::Xor, W32, Rax, Rax);
         a.ret();
@@ -866,8 +842,8 @@ impl Runtime {
         a.ret();
 
         // text_find(rcx = text, rdx = length, r8 = pattern, r9 = length):
-        // try each position in turn; the first match is the answer if it
-        // ends in data, and otherwise every later match ends in padding.
+        // try each position in turn; the first match is the answer. Every
+        // character in use is data, trailing spaces too (LN-195).
         let (top, found, not_found) = (a.new_label(), a.new_label(), a.new_label());
         let matched = a.new_label();
         a.bind(rt.text_find);
@@ -889,12 +865,6 @@ impl Runtime {
         a.alu_ri(Alu::Add, W64, R11, 1);
         a.jmp(top);
         a.bind(matched);
-        a.test_rr(W64, R9, R9);
-        a.jcc(Cond::E, found);
-        a.mov_rr(W64, R10, R11);
-        a.alu_rr(Alu::Add, W64, R10, R9);
-        a.alu_ri(Alu::Sub, W64, R10, 1);
-        jump_if_data(a, Rbx, Rdx, R10, found, not_found);
         a.bind(found);
         a.mov_rr(W64, Rax, R11);
         a.ret();

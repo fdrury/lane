@@ -365,25 +365,26 @@ procedure main(void) {
 fn formatted_holes_used_as_values() {
     assert_eq!(
         run(VALUES),
-        "<1_234_567.89|2.67|Lane    |q     >\n[-0.05]\n[999.99]\n(+99999q)\n"
+        "<1_234_567.89|2.67|Lane    |q     >\n[-0.05]\n[999.99]\n(+99999q       )\n"
     );
 }
 
 #[test]
 fn a_formatted_literal_is_as_long_as_its_longest_text() {
     // A converted number counts its range converted: 1_000_000.00 is 12.
+    // Longer than where it is stored, it is checked when it runs (LN-232).
     let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000 := 1;\n    variable t__text[11] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
-    assert_eq!(codes(src), vec!["L0861"]);
+    assert!(codes(src).is_empty(), "{:#?}", diags(src));
     let fits = src.replace("t__text[11]", "t__text[13]");
     assert!(codes(&fits).is_empty(), "{:#?}", diags(&fits));
     // With no range, 39 digits (LN-964).
-    let src = "procedure main(n__cents_i range ?) {\n    variable t__text[40] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
-    assert!(codes(src).contains(&"L0861"), "{:#?}", diags(src));
+    let src = "procedure main(void) {\n    variable n__cents_i range ? := 1;\n    variable t__text[40] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    assert!(codes(src).is_empty(), "{:#?}", diags(src));
     // Text keeps its capacity, or the width if wider.
     let src = "procedure main(void) {\n    variable n__text[3] := \"ab\";\n    variable t__text[8] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     let src = "procedure main(void) {\n    variable n__text[3] := \"ab\";\n    variable t__text[7] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
-    assert_eq!(codes(src), vec!["L0861"]);
+    assert!(codes(src).is_empty(), "{:#?}", diags(src));
 }
 
 /// The one diagnostic of a hole in a small program.

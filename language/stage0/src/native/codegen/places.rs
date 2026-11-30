@@ -118,6 +118,16 @@ impl<'p> Cg<'p> {
         };
         let mut k = 0;
         for (step, &at_span) in steps.iter().zip(spans) {
+            // Text kept as one value is indexed as its characters in use
+            // (LN-195).
+            if let (PStep::Index(_), Reached::Obj(o)) = (step, &cur) {
+                if let Some(n) = self
+                    .text_len(o.sc)
+                    .filter(|_| self.nullable_base(o.sc).is_none())
+                {
+                    cur = Reached::Arr(self.text_ref(o.base, n as u64));
+                }
+            }
             cur = match (step, cur) {
                 (PStep::Index(n), Reached::Arr(r)) => {
                     let n = *n;
@@ -157,6 +167,7 @@ impl<'p> Cg<'p> {
                             elem: f.elem,
                             dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
                             steps: None,
+                            text: None,
                         })
                     } else if f.elem.is_agg() {
                         Reached::Obj(ObjRef {
@@ -289,6 +300,8 @@ impl<'p> Cg<'p> {
     pub(super) fn place_shape(&mut self, x: X) -> CR<Shape> {
         Ok(match self.path_ty(x)? {
             PathTy::Arr(..) => Shape::Array,
+            // Text kept as one value is read as its characters (LN-195).
+            PathTy::One(sc) if matches!(self.agg_kind(sc), Some(AggKind::Text(_))) => Shape::Array,
             PathTy::One(sc) if sc.is_agg() => Shape::Obj(sc),
             PathTy::One(_) | PathTy::None => Shape::Scalar,
         })
@@ -338,6 +351,11 @@ impl<'p> Cg<'p> {
             ViewBase::Val(v) => self.arr(v)?,
             ViewBase::Path => match self.walk(x)? {
                 Reached::Arr(r) => r,
+                // A text field or element (LN-195).
+                Reached::Obj(o) if self.text_len(o.sc).is_some() => {
+                    let n = self.text_len(o.sc).expect("text");
+                    self.text_ref(o.base, n as u64)
+                }
                 _ => return Err(unsupported(self.sp(x), "not an array")),
             },
         };
@@ -390,12 +408,7 @@ impl<'p> Cg<'p> {
             Var::Array(r) => Ok(r),
             Var::Obj(o) if self.text_len(o.sc).is_some() => {
                 let len = self.text_len(o.sc).expect("a named text");
-                Ok(ArrRef {
-                    base: o.base,
-                    elem: Sc::Char,
-                    dims: vec![DimV::K(len as u64)],
-                    steps: None,
-                })
+                Ok(self.text_ref(o.base, len as u64))
             }
             Var::Scalar(sc, loc) => {
                 self.load_loc(Rax, loc);
@@ -429,13 +442,10 @@ impl<'p> Cg<'p> {
                 self.needs_rows(&r, span, "a text helper")?;
                 self.addr_of(Rcx, r.base);
                 self.a.store(W64, p.mem(0), Rcx);
+                // Every character in use, trailing spaces too (LN-195).
+                let _ = trim;
                 self.dim(Rdx, r.dims[0]);
-                if trim {
-                    self.a.call(self.rt.text_size);
-                } else {
-                    self.a.mov_rr(W64, Rax, Rdx);
-                }
-                self.a.store(W64, n.mem(0), Rax);
+                self.a.store(W64, n.mem(0), Rdx);
             }
             Err(v) => {
                 if v.sc != Sc::Char {

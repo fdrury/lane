@@ -94,7 +94,7 @@ procedure greet(void) {
 
 function point_of__parsed_point(line__text[]) {
     constant COMMA__COUNT_I_N := line__text.find(\",\");
-    return EMPTY__PARSED_POINT if line__text.size() == 0;
+    return EMPTY__PARSED_POINT if line__text.used() == 0;
     return BAD__PARSED_POINT(0) if COMMA__COUNT_I_N is null;
     return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
     return BAD__PARSED_POINT(COMMA__COUNT_I_N + 1)
@@ -141,7 +141,7 @@ procedure main(void) {
     greet();
     write_output(\"{DIGIT__COUNT_I}\\n\");
     write_output(\"{helper__count_i(1)}\\n\");
-    write_output(\"{limit__count_i.length}\\n\");
+    write_output(\"{limit__count_i.capacity()}\\n\");
     show(\"3,4\");
     show(\"\");
     show(\"34\");
@@ -636,9 +636,10 @@ procedure main(void) {
     // The importer must see the choice.
     let p = files(
         "choice_table_unseen",
-        &main
-            .replace("{ Heading, ", "{ ")
-            .replace("STEP_X__COUNT_I[WEST__HEADING]", "STEP_X__COUNT_I.length"),
+        &main.replace("{ Heading, ", "{ ").replace(
+            "STEP_X__COUNT_I[WEST__HEADING]",
+            "STEP_X__COUNT_I.capacity()",
+        ),
     );
     let err = p.check("app");
     assert!(err.contains("[L0849]") && err.contains("heading"), "{err}");

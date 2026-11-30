@@ -5930,7 +5930,11 @@ impl Checker {
                 ok = false;
             }
         } else if m.is_text() {
-            if !self.is_text(&rty) && !unknown {
+            // A single character is a text of one here too (R21).
+            let character = matches!(rty.kind, Kind::Scalar(_))
+                && rty.dims.is_none_or(|d| d == 0)
+                && rty.unit.as_deref() == Some("character");
+            if !self.is_text(&rty) && !unknown && !character {
                 let desc = self.describe(&rty);
                 self.err_help(
                     "L0824",

@@ -257,15 +257,6 @@ impl<'p> Cg<'p> {
 
     /// A text hole as (slot holding its address, slot holding its length).
     fn hole_text(&mut self, h: X) -> CR<(Loc, Loc)> {
-        if let Shape::Obj(s) = self.shape(h)? {
-            let n = self.text_len(s).expect("checked by hole_is_text");
-            let o = self.obj(h)?;
-            let (p, len) = (self.temp(), self.temp());
-            self.addr_of(Rcx, o.base);
-            self.a.store(W64, p.mem(0), Rcx);
-            self.a.store_imm(W64, len.mem(0), n as i32);
-            return Ok((p, len));
-        }
         let r = self.arr(h)?;
         if r.dims.len() != 1 || r.elem != Sc::Char {
             return Err(unsupported(
@@ -308,9 +299,9 @@ impl<'p> Cg<'p> {
         self.a.call(routine);
     }
 
-    /// A literal with holes as a value: text of `cap` characters, padded
-    /// with spaces. With `used`, also a slot holding how many characters
-    /// the parts filled (for a process built-in, which takes them exactly).
+    /// A literal with holes as a value: text of capacity `cap` holding the
+    /// characters the parts give (LN-195), and the slot holding how many
+    /// that is (for a process built-in, which takes them exactly).
     pub(super) fn holes_value(&mut self, x: X, id: u32) -> CR<(ArrRef, Loc)> {
         let (span, cap) = (self.sp(x), self.ir.holes[id as usize].1);
         let Some(cap) = cap else {
@@ -323,10 +314,6 @@ impl<'p> Cg<'p> {
         // Digits of a whole number are formatted backwards into `digits`.
         let digits = self.temp_array(Sc::Char, &[32], span)?;
         let cursor = self.temp();
-        self.addr_of(Rdi, r.base);
-        self.imm(Rcx, cap as i64);
-        self.a.mov_ri(W32, Rax, b' ' as i32);
-        self.a.rep_stos(1);
         self.addr_of(Rdi, r.base);
         self.a.store(W64, cursor.mem(0), Rdi);
         for part in self.hole_parts(x) {
@@ -345,11 +332,8 @@ impl<'p> Cg<'p> {
                 }
                 HolePart::Value(h, _) if self.hole_is_text(h)? => {
                     let (p, n) = self.hole_text(h)?;
-                    self.a.load(W64, Rcx, p.mem(0));
-                    self.a.load(W64, Rdx, n.mem(0));
-                    self.a.call(self.rt.text_size);
-                    self.a.mov_rr(W64, Rsi, Rcx);
-                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.load(W64, Rsi, p.mem(0));
+                    self.a.load(W64, Rcx, n.mem(0));
                 }
                 // A fixed-point value's exact decimal, written in place.
                 HolePart::Value(h, den) if den > 0 => {
@@ -411,6 +395,15 @@ impl<'p> Cg<'p> {
         self.addr_of(Rcx, r.base);
         self.a.alu_rr(Alu::Sub, W64, Rax, Rcx);
         self.a.store(W64, used.mem(0), Rax);
-        Ok((r, used))
+        // Text of capacity `cap`, holding the characters the parts gave
+        // (LN-195).
+        let text = ArrRef {
+            base: r.base,
+            elem: Sc::Char,
+            dims: vec![DimV::At(used)],
+            steps: None,
+            text: Some(DimV::K(cap as u64)),
+        };
+        Ok((text, used))
     }
 }

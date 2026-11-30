@@ -627,6 +627,14 @@ fn starting(d: &Decl, types: &Types) -> Init {
             close: span,
         };
     }
+    // Text starts empty (LN-195), of the capacity its size gives.
+    if names::is_text_unit(&d.name.norm) && d.dims.len() == 1 {
+        return Init::Expr(Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Str(String::new()),
+            span,
+        });
+    }
     let value = zero(&d.name.norm, span, types);
     if d.dims.is_empty() {
         Init::Expr(value)
@@ -636,8 +644,8 @@ fn starting(d: &Decl, types: &Types) -> Init {
 }
 
 /// The zero of the type a value name gives: `0`, `false`, a space, `0x0`,
-/// the first member of a choice, a record with every field empty, an
-/// empty named text, or `null`.
+/// the first member of a choice, a record with every field empty, empty
+/// text, or `null`.
 fn zero(norm: &str, span: Span, types: &Types) -> Expr {
     let kind = match names::unit(norm) {
         None => ExprKind::Int("0".into()),
@@ -657,7 +665,8 @@ fn zero(norm: &str, span: Span, types: &Types) -> Expr {
             } else {
                 match unit {
                     "flag" => ExprKind::Bool(false),
-                    "character" | "text" => ExprKind::Str(" ".into()),
+                    "character" => ExprKind::Str(" ".into()),
+                    "text" => ExprKind::Str(String::new()),
                     "bits8" | "bits16" | "bits32" | "bits64" | "byte" => ExprKind::Bits(0),
                     // A float's zero is the float `0.0`, never the whole
                     // number `0`: the engines keep the two apart, and a

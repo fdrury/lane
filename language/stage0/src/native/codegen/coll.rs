@@ -36,6 +36,12 @@ pub(super) enum Source {
     Scalar(Val, Loc),
 }
 
+/// The bytes text of capacity `n` takes: its length (8 bytes) and its
+/// characters, rounded up to 8.
+pub(super) fn text_bytes(n: u64) -> u64 {
+    (8 + n).div_ceil(8) * 8
+}
+
 /// The bytes a collection of `cap` items takes.
 fn coll_bytes(ct: &CollTy, cap: u64) -> u64 {
     let items = (cap * ct.item.size() as u64).div_ceil(8) * 8;
@@ -47,9 +53,12 @@ fn coll_bytes(ct: &CollTy, cap: u64) -> u64 {
 }
 
 impl<'p> Cg<'p> {
-    // ----- named text types (R95) -------------------------------------------
+    // ----- text (LN-195) and named text types (R95) ----------------------------
 
-    /// The type of a named text of `n` characters kept as one value.
+    /// The type of text of capacity `n` kept as one value: its length (8
+    /// bytes), then `n` characters, rounded up to 8 bytes. A text
+    /// variable, a record field, an element of an array of texts, a
+    /// collection's item, and what a nullable text holds all have it.
     pub(super) fn text_agg(&mut self, n: u32) -> Sc {
         if let Some(&s) = self.text_aggs.get(&n) {
             return s;
@@ -57,20 +66,52 @@ impl<'p> Cg<'p> {
         let id = self.aggs.len() as u16;
         self.aggs.push(AggInfo {
             kind: AggKind::Text(n),
-            align: 1,
+            align: 8,
         });
-        let s = Sc::Agg(id, n);
+        let s = Sc::Agg(id, text_bytes(n as u64) as u32);
         self.text_aggs.insert(n, s);
         s
     }
 
-    /// The characters in a named text kept as one value, or in what a
-    /// nullable one holds.
+    /// The capacity of text kept as one value, or of what a nullable one
+    /// holds.
     pub(super) fn text_len(&self, sc: Sc) -> Option<u32> {
         let s = self.nullable_base(sc).unwrap_or(sc);
         match self.agg_kind(s)? {
             AggKind::Text(n) => Some(*n),
             _ => None,
+        }
+    }
+
+    /// The text stored at `base` (its length, then its characters), of
+    /// capacity `cap`, read as the array of its characters in use. Where
+    /// the address is known only when the program runs, the address of
+    /// the characters and the length are read into slots first: the
+    /// array is read in the statement that makes it, as a view is.
+    pub(super) fn text_ref(&mut self, base: ABase, cap: u64) -> ArrRef {
+        match base {
+            ABase::At(loc) => ArrRef {
+                base: ABase::At(loc.plus(8)),
+                elem: Sc::Char,
+                dims: vec![DimV::At(loc)],
+                steps: None,
+                text: Some(DimV::K(cap)),
+            },
+            ABase::Via(slot) => {
+                let (p, n) = (self.temp(), self.temp());
+                self.a.load(W64, Rax, slot.mem(0));
+                self.a.load(W64, Rcx, Mem::Base(Rax, 0));
+                self.a.store(W64, n.mem(0), Rcx);
+                self.a.alu_ri(Alu::Add, W64, Rax, 8);
+                self.a.store(W64, p.mem(0), Rax);
+                ArrRef {
+                    base: ABase::Via(p),
+                    elem: Sc::Char,
+                    dims: vec![DimV::At(n)],
+                    steps: None,
+                    text: Some(DimV::K(cap)),
+                }
+            }
         }
     }
 
@@ -89,17 +130,24 @@ impl<'p> Cg<'p> {
     }
 
     /// Store into the array `dst` as `x := value;` does (VM: `store_into`):
-    /// shorter text is padded, and a single character is a text of one.
+    /// text keeps its capacity (`store_text`), and any other array takes
+    /// an array of its length.
     pub(super) fn store_source(&mut self, src: Source, dst: &ArrRef, span: Span) -> CR<()> {
+        if let Some(DimV::K(cap)) = dst.text {
+            // A text's place: its length is the 8 bytes before its
+            // characters.
+            let header = match dst.base {
+                ABase::At(loc) => ABase::At(loc.plus(-8)),
+                ABase::Via(slot) => {
+                    self.a.load(W64, Rax, slot.mem(0));
+                    self.a.alu_ri(Alu::Sub, W64, Rax, 8);
+                    self.rax_base()
+                }
+            };
+            return self.store_text(header, cap, src, span);
+        }
         match src {
             Source::Arr(r) => self.copy_array(&r, dst, span, StoreMode::Assign),
-            Source::Scalar(v, t)
-                if v.sc == Sc::Char && dst.elem == Sc::Char && dst.dims.len() == 1 =>
-            {
-                self.needs_rows(dst, span, "storing a character in text")?;
-                self.char_text(dst.base, dst.dims[0], t);
-                Ok(())
-            }
             Source::Scalar(v, _) => Err(trap(
                 "L1010",
                 span,
@@ -108,93 +156,138 @@ impl<'p> Cg<'p> {
         }
     }
 
-    /// The character in slot `t`, then spaces: `len` bytes at `base`.
-    fn char_text(&mut self, base: ABase, len: DimV, t: Loc) {
-        self.addr_of(Rdi, base);
-        self.a.load(W64, Rax, t.mem(0));
-        self.a.store8(Mem::Base(Rdi, 0), Rax);
-        self.a.alu_ri(Alu::Add, W64, Rdi, 1);
-        self.dim(Rcx, len);
-        self.a.alu_ri(Alu::Sub, W64, Rcx, 1);
-        self.a.mov_ri(W32, Rax, b' ' as i32);
-        self.a.rep_stos(1);
-    }
-
-    /// Fit the value of `e` into `n` characters at `dst` (VM: `fit_text`):
-    /// shorter text is padded with spaces, a single character is a text of
-    /// one, and longer text stops (L1011), never truncated.
-    pub(super) fn fit_text(&mut self, dst: ABase, n: u32, e: X, span: Span) -> CR<()> {
-        let src = self.text_source(e)?;
-        self.fit_source(dst, n, src, span)
-    }
-
-    /// `fit_text` of a value already evaluated.
-    pub(super) fn fit_source(&mut self, dst: ABase, n: u32, src: Source, span: Span) -> CR<()> {
-        let r = match src {
+    /// Store text into the text of capacity `cap` at `dst` (its length,
+    /// then its characters; VM: `value::fit_into_text`): a character is a
+    /// text of one, a character array is not text (L1010, a hole makes
+    /// it text, LN-234), and text with more than `cap` characters stops
+    /// (L1011), never cut (LN-232). The characters the old text had past
+    /// the new length become 0 again, so two equal texts have equal bytes.
+    pub(super) fn store_text(&mut self, dst: ABase, cap: u64, src: Source, span: Span) -> CR<()> {
+        let help = "text longer than where it is stored is never cut (LN-232)";
+        let msg = |m: &str| format!("text of {m} characters doesn't fit in a text of {cap}");
+        match src {
             Source::Scalar(v, t) if v.sc == Sc::Char => {
-                self.char_text(dst, DimV::K(n as u64), t);
-                return Ok(());
+                if cap == 0 {
+                    return Err(type_error(
+                        Diagnostic::error("L1011", span, msg("1")).with_help(help),
+                    ));
+                }
+                self.addr_of(Rdi, dst);
+                self.a.load(W64, R8, Mem::Base(Rdi, 0));
+                self.imm(Rdx, 1);
+                self.a.store(W64, Mem::Base(Rdi, 0), Rdx);
+                self.a.load(W64, Rax, t.mem(0));
+                self.a.store8(Mem::Base(Rdi, 8), Rax);
+                self.a.alu_ri(Alu::Add, W64, Rdi, 9);
             }
             Source::Scalar(v, _) => {
                 return Err(trap(
                     "L1010",
                     span,
-                    format!("expected text, found a {}", v.sc.kind()),
+                    format!("cannot store a {} where a text is held", v.sc.kind()),
                 ))
             }
-            Source::Arr(r) => r,
-        };
-        if r.elem != Sc::Char || r.dims.len() != 1 {
-            return Err(trap("L1010", span, "expected text, found a array"));
-        }
-        self.needs_rows(&r, span, "a named text")?;
-        let help = "text longer than its type is never truncated silently";
-        let msg = |m: &str| format!("text of {m} characters doesn't fit in a text of {n}");
-        match r.dims[0] {
-            DimV::K(m) if m > n as u64 => {
-                return Err(type_error(
-                    Diagnostic::error("L1011", span, msg(&m.to_string())).with_help(help),
-                ))
+            Source::Arr(r) => {
+                if r.elem != Sc::Char || r.dims.len() != 1 {
+                    return Err(trap(
+                        "L1010",
+                        span,
+                        format!("cannot store a {} where a text is held", r.ty().describe()),
+                    ));
+                }
+                if r.text.is_none() {
+                    return Err(type_error(types::text_from_characters().at(span)));
+                }
+                self.needs_rows(&r, span, "text")?;
+                match r.dims[0] {
+                    DimV::K(m) if m > cap => {
+                        return Err(type_error(
+                            Diagnostic::error("L1011", span, msg(&m.to_string())).with_help(help),
+                        ))
+                    }
+                    DimV::K(_) => {}
+                    DimV::At(loc) => {
+                        let d = Diagnostic::error("L1011", span, msg(&ph('d', 0))).with_help(help);
+                        let fail = self.rt.fail;
+                        let stub = self.stub(&d, fail, vec![]);
+                        self.a.load(W64, Rdx, loc.mem(0));
+                        self.cmp_cap(Rdx, cap);
+                        self.a.jcc(Cond::A, stub);
+                    }
+                }
+                self.addr_of(Rsi, r.base);
+                self.dim(Rdx, r.dims[0]);
+                self.addr_of(Rdi, dst);
+                self.a.load(W64, R8, Mem::Base(Rdi, 0));
+                self.a.store(W64, Mem::Base(Rdi, 0), Rdx);
+                self.a.alu_ri(Alu::Add, W64, Rdi, 8);
+                self.a.mov_rr(W64, Rcx, Rdx);
+                self.a.rep_movsb();
             }
-            DimV::K(_) => {}
-            DimV::At(loc) => {
-                let d = Diagnostic::error("L1011", span, msg(&ph('d', 0))).with_help(help);
-                let fail = self.rt.fail;
-                let stub = self.stub(&d, fail, vec![]);
-                self.a.load(W64, Rdx, loc.mem(0));
-                self.a.cmp_ri(W64, Rdx, n as i32);
-                self.a.jcc(Cond::A, stub);
-            }
         }
-        self.addr_of(Rsi, r.base);
-        self.addr_of(Rdi, dst);
-        self.dim(Rcx, r.dims[0]);
-        self.a.mov_rr(W64, R8, Rcx);
-        self.a.rep_movsb();
-        self.imm(Rcx, n as i64);
-        self.a.alu_rr(Alu::Sub, W64, Rcx, R8);
-        self.a.mov_ri(W32, Rax, b' ' as i32);
+        // rdi is just past the new characters, rdx the new length and r8
+        // the old one: clear what the old text had beyond the new.
+        let done = self.a.new_label();
+        self.a.mov_rr(W64, Rcx, R8);
+        self.a.alu_rr(Alu::Sub, W64, Rcx, Rdx);
+        self.a.jcc(Cond::Le, done);
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
         self.a.rep_stos(1);
+        self.a.bind(done);
         Ok(())
     }
 
-    /// `variable name__wire_name := ...;` (or an array of them): an array
-    /// of characters whose last size is the type's.
-    pub(super) fn decl_named_text(&mut self, d: &stmts::DeclView<'p>, n: u32) -> CR<()> {
-        let dims = self.const_dims(d.info)?;
-        let mut full = dims.clone();
-        full.push(n as u64);
-        let r = self.alloc_array(Sc::Char, &full, d.span)?;
-        // Declared with no value (R112): assigned before it is read, so
-        // its storage is not written here.
-        if !d.info.no_value {
-            self.init_named_text(r.base, &dims, n, &d.init, d.span)?;
+    /// Compare `r` with the capacity `cap`, which may not fit an
+    /// immediate (r9 is used then).
+    pub(super) fn cmp_cap(&mut self, r: Reg, cap: u64) {
+        if cap <= i32::MAX as u64 {
+            self.a.cmp_ri(W64, r, cap as i32);
+        } else {
+            self.imm(R9, cap as i64);
+            self.a.cmp_rr(W64, r, R9);
         }
+    }
+
+    /// Fit the value of `e` into the text of capacity `n` at `dst` (VM:
+    /// `fit_text`).
+    pub(super) fn fit_text(&mut self, dst: ABase, n: u32, e: X, span: Span) -> CR<()> {
+        let src = self.text_source(e)?;
+        self.store_text(dst, n as u64, src, span)
+    }
+
+    /// `variable name__text[n] := ...;`, `variable name__wire_name :=
+    /// ...;` (R95), or an array of named texts (`dims`): each text its
+    /// length and its characters, zeroed first, so its bytes are
+    /// canonical.
+    pub(super) fn decl_text(&mut self, d: &stmts::DeclView<'p>, n: u32, dims: &[u64]) -> CR<()> {
+        let agg = self.text_agg(n);
         let global = self.f.is_init;
+        let count: u64 = dims.iter().product();
+        let bytes = agg.size() as u64 * count;
+        let loc = self.alloc(bytes, 8, d.span)?;
+        if !global {
+            self.zero(ABase::At(loc), bytes);
+        }
+        let var = if dims.is_empty() {
+            Var::Array(self.text_ref(ABase::At(loc), n as u64))
+        } else {
+            Var::Array(ArrRef {
+                base: ABase::At(loc),
+                elem: agg,
+                dims: dims.iter().map(|&d| DimV::K(d)).collect(),
+                steps: None,
+                text: None,
+            })
+        };
+        // Declared with no value (R112): assigned before it is read, so
+        // its storage holds an empty text until then.
+        if !d.info.no_value {
+            self.init_texts(ABase::At(loc), dims, n, &d.init, d.span)?;
+        }
         self.declare(
             d.slot,
             VarInfo {
-                var: Var::Array(r),
+                var,
                 global,
                 konst: None,
             },
@@ -202,10 +295,11 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// Initialize named texts of `n` characters at `base` (an array of
-    /// them with sizes `dims`), as a declaration or a record field does:
-    /// each text is fitted (VM: `Fit` with `fit_text_at`).
-    pub(super) fn init_named_text(
+    /// Initialize texts of capacity `n` at `base` (an array of them with
+    /// sizes `dims`, or one), as a declaration or a record field does:
+    /// each text is fitted (VM: `Fit` with `fit_text_at`). The storage is
+    /// zeroed already.
+    pub(super) fn init_texts(
         &mut self,
         base: ABase,
         dims: &[u64],
@@ -213,42 +307,51 @@ impl<'p> Cg<'p> {
         init: &IInit,
         span: Span,
     ) -> CR<()> {
+        let agg = self.text_agg(n);
         match init {
-            IInit::Expr(e) if dims.is_empty() => self.fit_text(base, n, *e, span),
+            IInit::Expr(e) if dims.is_empty() => {
+                if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(*e) {
+                    // Straight into the text (LN-195).
+                    let path = self.arg(*e, 0);
+                    let dst = self.text_ref(base, n as u64);
+                    return self.read_file_into(&dst, path, self.sp(*e), span, StoreMode::Declare);
+                }
+                self.fit_text(base, n, *e, span)
+            }
             IInit::Expr(e) => {
                 let e = *e;
-                // An array of texts of the same sizes.
+                // An array of texts of the same type.
                 if !self.is_array(e)? {
                     return Err(unsupported(self.sp(e), "an array is needed here"));
                 }
                 let src = self.arr(e)?;
-                if !matches!(src.dims.last(), Some(DimV::K(m)) if *m == n as u64) {
+                if src.elem != agg {
                     return Err(unsupported(
                         self.sp(e),
                         "an array of named text starts from texts of the same type",
                     ));
                 }
-                let mut full: Vec<DimV> = dims.iter().map(|&d| DimV::K(d)).collect();
-                full.push(DimV::K(n as u64));
                 let dst = ArrRef {
                     base,
-                    elem: Sc::Char,
-                    dims: full,
+                    elem: agg,
+                    dims: dims.iter().map(|&d| DimV::K(d)).collect(),
                     steps: None,
+                    text: None,
                 };
                 self.copy_array(&src, &dst, span, StoreMode::Declare)
             }
             IInit::Fill { value, .. } => {
                 // Every element is the value, fitted (VM: `MakeFill`).
                 let count: u64 = dims.iter().product();
-                let one = self.temp_array(Sc::Char, &[n as u64], span)?;
-                self.fit_text(one.base, n, *value, span)?;
+                let one = ABase::At(self.temp_obj(agg, span)?);
+                self.zero(one, agg.size() as u64);
+                self.fit_text(one, n, *value, span)?;
                 let top = self.a.new_label();
                 self.addr_of(Rdi, base);
                 self.imm(R8, count as i64);
                 self.a.bind(top);
-                self.addr_of(Rsi, one.base);
-                self.imm(Rcx, n as i64);
+                self.addr_of(Rsi, one);
+                self.imm(Rcx, agg.size() as i64);
                 self.a.rep_movsb();
                 self.a.alu_ri(Alu::Sub, W64, R8, 1);
                 self.a.jcc(Cond::Ne, top);
@@ -284,7 +387,8 @@ impl<'p> Cg<'p> {
                 Ok(())
             }
             IInit::Expr(e) if dims.is_empty() => {
-                let at = self.offset_base(base, (*index * n as u64) as u32);
+                let size = text_bytes(n as u64);
+                let at = self.offset_base(base, (*index * size) as u32);
                 self.fit_text(at, n, *e, span)?;
                 *index += 1;
                 Ok(())
@@ -1430,7 +1534,7 @@ impl<'p> Cg<'p> {
             Sc::Float | Sc::Float32 => unreachable!("a float is never ordered"),
             Sc::Char | Sc::Bool | Sc::Bits(_) | Sc::Choice(_) => self.cmp_loaded(sc, false),
             Sc::Agg(..) => match self.agg_kind(sc).cloned().expect("a type kept in memory") {
-                AggKind::Text(n) => self.cmp_bytes(n as u64),
+                AggKind::Text(n) => self.cmp_text(n as u64),
                 AggKind::Nullable(b) => {
                     // A null value comes first.
                     let (differ, done) = (self.a.new_label(), self.a.new_label());
@@ -1499,6 +1603,30 @@ impl<'p> Cg<'p> {
 
     /// Compare `n` bytes as unsigned numbers, the first that differs
     /// deciding (text, R88).
+    /// Text of capacity `n` (its length, then its characters, the rest 0):
+    /// by its characters, then by its length, so a text that is the start
+    /// of another comes first (R88, LN-195), a 0 character in use too.
+    fn cmp_text(&mut self, n: u64) {
+        let done = self.a.new_label();
+        self.a.push(Rsi);
+        self.a.push(Rdi);
+        self.a.alu_ri(Alu::Add, W64, Rsi, 8);
+        self.a.alu_ri(Alu::Add, W64, Rdi, 8);
+        self.imm(Rcx, n as i64);
+        self.a.cmp_rr(W32, Rax, Rax);
+        self.a.repe_cmpsb();
+        self.sign_of_flags(false);
+        self.a.pop(Rdi);
+        self.a.pop(Rsi);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::Ne, done);
+        self.a.load(W64, Rcx, Mem::Base(Rsi, 0));
+        self.a.load(W64, Rdx, Mem::Base(Rdi, 0));
+        self.a.cmp_rr(W64, Rcx, Rdx);
+        self.sign_of_flags(false);
+        self.a.bind(done);
+    }
+
     fn cmp_bytes(&mut self, n: u64) {
         self.a.push(Rsi);
         self.a.push(Rdi);

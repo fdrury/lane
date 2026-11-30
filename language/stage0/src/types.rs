@@ -593,6 +593,7 @@ pub fn size_bits(v: Operand, width: u8) -> Rule {
         // An array's items are sized one by one: by the type alone, every
         // one fits or none does, and the engines check each.
         Operand::Array => Ok(Operand::Array),
+        Operand::Text => Ok(Operand::Text),
         other => Err(Fault::new(
             "L1010",
             format!(

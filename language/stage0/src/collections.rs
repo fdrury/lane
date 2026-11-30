@@ -775,7 +775,7 @@ pub fn view_write(place: &mut Value, sels: &[Sel], value: Value, span: Span) -> 
                     span,
                     format!("cannot store {} items into an array of {l}", rows.len()),
                 )
-                .with_help("text longer than its array is never truncated silently"));
+                .with_help("an array is stored whole, from an array of its length"));
             }
             let items = items.make_mut();
             for (k, row) in rows.iter().enumerate() {

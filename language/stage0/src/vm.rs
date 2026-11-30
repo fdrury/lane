@@ -542,6 +542,19 @@ impl<'a> Vm<'a> {
                     }
                     let frame = self.frames.pop().expect("frame");
                     self.locals.truncate(frame.base);
+                    // A text result has its function's capacity, the
+                    // largest its `return`s give (LN-195), as natively.
+                    if let (
+                        Op::ReturnValue,
+                        Some(crate::types::Type::Text(crate::types::Dim::Fixed(c))),
+                    ) = (op, self.ir.funcs.get(frame.func as usize).map(|f| &f.ty))
+                    {
+                        if let Some(Value::Array(a)) = self.stack.last_mut() {
+                            if a.is_text() && a.len() <= *c as usize {
+                                *a = a.clone().with_capacity(Some(*c as usize));
+                            }
+                        }
+                    }
                     if let Some((c, measure)) = frame.recursion {
                         let state = &mut self.cycles[c as usize];
                         state.0 -= 1;

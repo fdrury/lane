@@ -88,7 +88,7 @@ function sum_or_none__count_i(a__count_i_n range 0 .. 100, b__count_i_n range 0 
 }
 
 procedure main(void) {
-    variable input__text[CAPACITY__COUNT_I] := { all := " " };
+    variable input__text[CAPACITY__COUNT_I] := "";
     variable start__count_i range 0 .. CAPACITY__COUNT_I + 1 := 0;
     variable lines__count_i range 0 .. CAPACITY__COUNT_I := 0;
     variable letters__count_i range 0 .. CAPACITY__COUNT_I := 0;
@@ -124,7 +124,7 @@ procedure main(void) {
     write_output("\n");
     write_output("{character_code(input__text[first + RETURN_AT__COUNT_I])}");
     write_output("\n");
-    // Trailing spaces are padding, so they never match.
+    // Trailing spaces are data, so they match (LN-128).
     start context_shown_28 if spaced__text.find(" ") is null {
         write_output("true\n");
         leave context_shown_28;
@@ -205,7 +205,7 @@ procedure main(void) {
 }
 "#;
 
-pub(crate) const VIEWS_ESCAPES_AND_GUARDS_OUTPUT: &str = "ab\ncde\n\tfgh\n3\n9\n13\n9\n13\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\nfalse\ntrue\nfalse\n5\n-1\n-1\n";
+pub(crate) const VIEWS_ESCAPES_AND_GUARDS_OUTPUT: &str = "ab\ncde\n\tfgh\n3\n9\n13\n9\n13\nfalse\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\nfalse\ntrue\nfalse\n5\n-1\n-1\n";
 
 /// Sets in their own order (R103): a set of records and sets of single
 /// values (numbers and a named text type), through `add`, `first()`,

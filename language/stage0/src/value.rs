@@ -69,11 +69,6 @@ impl Value {
         Value::text(bytes, bytes.len())
     }
 
-    /// Is this text (not a character array)?
-    pub(crate) fn is_text(&self) -> bool {
-        matches!(self, Value::Array(a) if a.is_text())
-    }
-
     /// The value to keep in a variable, a field, an element, or a
     /// collection: a view's window copied out of its array (R84), so a
     /// kept value never holds a large array alive or makes a later change
@@ -199,15 +194,6 @@ impl Arr {
             *self = Arr::new(self.to_vec()).with_capacity(self.cap);
         }
         Rc::make_mut(&mut self.data).as_mut_slice()
-    }
-
-    /// Pad (or cut) to `n` items of `fill`, copying first as `make_mut`.
-    pub(crate) fn resize(&mut self, n: usize, fill: Value) {
-        if !self.is_whole() {
-            *self = Arr::new(self.to_vec()).with_capacity(self.cap);
-        }
-        Rc::make_mut(&mut self.data).resize(n, fill);
-        self.len = n;
     }
 
     /// The items, taken out without a copy when nothing else shares them.

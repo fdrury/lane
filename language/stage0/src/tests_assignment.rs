@@ -117,6 +117,7 @@ procedure main(void) {
     variable word__code;
     variable maybe__count_i_n range 0 .. 9;
     variable line__text[8];
+    variable row__character[8];
     variable masks__bits8[SIZE__COUNT_I];
     variable by_shade__count_i[Shade] range 0 .. 9;
     total__count_i := FIVE__COUNT_I;
@@ -135,7 +136,7 @@ procedure main(void) {
         0,
         grid__count_i[x: last, y: first + 1],
     };
-    plot__plot.label__text := { all := "z" };
+    plot__plot.label__text := "zzzz";
     shade__shade := flipped__shade(LIGHT__SHADE);
     word__code := "xy";
     maybe__count_i_n := last_even__count_i_n(EVENS__COUNT_I);
@@ -180,9 +181,9 @@ procedure main(void) {
     write_output("\n");
     write_output("{sign__count_i(0)}");
     write_output("\n");
-    line__text := { all := "-" };
-    write_output("{line__text}\n");
-    line__text := {
+    row__character := { all := "-" };
+    write_output("{row__character}\n");
+    row__character := {
         "a",
         "b",
         "c",
@@ -192,7 +193,7 @@ procedure main(void) {
         "g",
         "h",
     };
-    write_output("{line__text}\n");
+    write_output("{row__character}\n");
     write_output("{character_code(CONTROLS__TEXT[first])}");
     write_output("\n");
     write_output("{character_code(CONTROLS__TEXT[first + 1])}");

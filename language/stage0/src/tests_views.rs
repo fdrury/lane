@@ -80,10 +80,10 @@ procedure main(void) {
     variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100 := { all := 0 };
     variable block__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 .. 100;
     variable column__count_i[HEIGHT__COUNT_I] range 0 .. 100;
-    variable lines__text[x: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] := {
-        "abc",
-        "def",
-        "ghi",
+    variable lines__character[x: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] := {
+        "abc ",
+        "def ",
+        "ghi ",
     };
     variable cube__count_i[x: DEPTH__COUNT_I, w: LINES__COUNT_I, y: LINE_LENGTH__COUNT_I] range 0 .. 100 := { all := 1 };
     start context_y if context_y.restarts() < HEIGHT__COUNT_I {
@@ -318,12 +318,12 @@ procedure main(void) {
     } end context_shown_142
     write_output("}}");
     write_output("\n");
-    start context_column for column_letter__character in lines__text[x: all, y: first + 1] {
+    start context_column for column_letter__character in lines__character[x: all, y: first + 1] {
         write_output(column_letter__character);
         restart context_column;
     } end context_column
     write_output("\n");
-    start context_shown_146 if lines__text[x: all, y: first + 1] == "beh" {
+    start context_shown_146 if lines__character[x: all, y: first + 1] == "beh" {
         write_output("true\n");
         leave context_shown_146;
     } else {
@@ -331,17 +331,17 @@ procedure main(void) {
         leave context_shown_146;
     } end context_shown_146
     write_output("{{");
-    start context_shown_147 for shown_147__text in lines__text[x: first + 1 .. first + ROWS__COUNT_I, y: first + 1 .. first + ROWS__COUNT_I] {
+    start context_shown_147 for shown_147__character in lines__character[x: first + 1 .. first + ROWS__COUNT_I, y: first + 1 .. first + ROWS__COUNT_I] {
         start context_shown_148 if context_shown_147.restarts() > 0 {
             write_output(", ");
             leave context_shown_148;
         } end context_shown_148
-        write_output("{shown_147__text}");
+        write_output("{shown_147__character}");
         restart context_shown_147;
     } end context_shown_147
     write_output("}}");
     write_output("\n");
-    start context_last_column for symbol__character in lines__text[x: all, y: last] {
+    start context_last_column for symbol__character in lines__character[x: all, y: last] {
         start context_letter if symbol__character != " " {
             write_output(symbol__character);
             leave context_letter;
@@ -349,7 +349,7 @@ procedure main(void) {
         restart context_last_column;
     } end context_last_column
     write_output("\n");
-    start context_letters for letter__character in lines__text[x: all, y: last - 1] {
+    start context_letters for letter__character in lines__character[x: all, y: last - 1] {
         write_output("{letter__character}\n");
         restart context_letters;
     } end context_letters

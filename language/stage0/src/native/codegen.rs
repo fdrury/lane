@@ -286,8 +286,8 @@ struct FieldInfo {
     dims: Vec<u64>,
     /// Bytes from the start of the record.
     offset: u32,
-    /// A named text type's size: `dims` ends with it, and values are
-    /// fitted to it (R95).
+    /// Text's capacity (LN-195, R95): the field's element is text kept as
+    /// one value, and values are fitted to it.
     named: Option<u32>,
 }
 
@@ -396,6 +396,10 @@ struct ArrRef {
     /// where a dimension's step is the product of the dimensions after it
     /// times the element's size.
     steps: Option<Vec<DimV>>,
+    /// Text (LN-195): its capacity. Its characters in use are the array
+    /// (the first dimension is the length), and, where it is stored, its
+    /// length is the 8 bytes before its characters. `None`: a plain array.
+    text: Option<DimV>,
 }
 
 impl ArrRef {
@@ -407,6 +411,7 @@ impl ArrRef {
             elem: self.elem,
             dims: self.dims[n..].to_vec(),
             steps: self.steps.as_ref().map(|s| s[n..].to_vec()),
+            text: None,
         }
     }
 
@@ -643,6 +648,10 @@ struct FnState<'p> {
     result_local: Option<u32>,
     /// A record or nullable result, from the function's name.
     result_agg: Option<Sc>,
+    /// A text result's capacity (LN-195): its characters go to the
+    /// caller's storage and their count comes back in rax, as an array
+    /// whose `return`s differ in length does (LN-452).
+    result_text: Option<Option<u64>>,
     result_slot: Option<Loc>,
     /// Slot holding the destination address of an array, record, or
     /// nullable result.
@@ -710,12 +719,10 @@ impl Arg {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StoreMode {
-    /// `x := value;` (text pads, R21).
+    /// `x := value;` (exact length).
     Assign,
     /// `variable x[n] := value;` (exact length).
     Declare,
-    /// `variable x__text[n] := text;` (padded; longer is L0620).
-    DeclareText,
 }
 
 struct Cg<'p> {
@@ -1159,13 +1166,23 @@ impl<'p> Cg<'p> {
                 )
             };
             let mut text = None;
+            let mut field_dims = field_dims.as_slice();
             let elem = match self.implied(name, at)? {
                 Some(Implied::Sc(s)) => s,
-                Some(Implied::Text) if !field_dims.is_empty() => Sc::Char,
-                Some(Implied::Text) => return Err(what("text needs a size")),
+                // Text (LN-195): its one size is its capacity, and it is
+                // kept as one value (its length, then its characters).
+                Some(Implied::Text) if field_dims.len() == 1 => {
+                    let n = field_dims[0]
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| what("text's capacity must be a number"))?;
+                    field_dims = &[];
+                    text = Some(n);
+                    self.text_agg(n)
+                }
+                Some(Implied::Text) => return Err(what("text has one size, its capacity")),
                 Some(Implied::Named(n)) => {
                     text = Some(n);
-                    Sc::Char
+                    self.text_agg(n)
                 }
                 Some(Implied::Coll(_)) => return Err(what("collections can't be fields")),
                 None => return Err(what("its name doesn't say what it holds")),
@@ -1178,10 +1195,6 @@ impl<'p> Cg<'p> {
                     .ok_or_else(|| what("array sizes must be positive numbers"))?;
                 count = count.saturating_mul(n);
                 dims.push(n);
-            }
-            if let Some(n) = text {
-                count = count.saturating_mul(n as u64);
-                dims.push(n as u64);
             }
             let a = self.align_of(elem) as u64;
             let start = offset.div_ceil(a) * a;
@@ -1304,12 +1317,13 @@ impl<'p> Cg<'p> {
                 let c = self.with_order(c, &p.name, &p.order);
                 return Ok(Ty::C(c, None));
             }
-            Some(Implied::Named(n)) => {
-                // Text of exactly `n` characters: the caller fits it.
-                let mut dims = vec![Dim::Dynamic; p.dims.len()];
-                dims.push(Dim::Fixed(n as u64));
-                return Ok(Ty::A(Sc::Char, dims));
+            // Text (LN-195): its characters in use, passed as an array
+            // with its capacity after its length (`param_text`).
+            Some(Implied::Named(_)) if p.dims.is_empty() => {
+                return Ok(Ty::A(Sc::Char, vec![Dim::Dynamic]));
             }
+            // An array of named texts: of texts kept as one value each.
+            Some(Implied::Named(n)) => self.text_agg(n),
             Some(Implied::Sc(s)) => s,
             Some(Implied::Text) if !p.dims.is_empty() => Sc::Char,
             Some(Implied::Text) => {
@@ -1328,6 +1342,18 @@ impl<'p> Cg<'p> {
         } else {
             Ty::A(elem, vec![Dim::Dynamic; p.dims.len()])
         })
+    }
+
+    /// Whether parameter `k` of function `idx` is text (LN-195), and its
+    /// capacity if its type gives one (a named text type, R95): it takes
+    /// its characters' address, their count, and its capacity.
+    pub(super) fn param_text(&self, idx: usize, k: usize) -> Option<Option<u64>> {
+        let p = &self.funcs[idx].info.locals[k];
+        match &p.ty {
+            Type::Text(types::Dim::Fixed(n)) => Some(Some(*n)),
+            Type::Text(types::Dim::Dynamic) => Some(None),
+            _ => None,
+        }
     }
 
     /// The record or nullable type a function's name gives its result.
@@ -1645,6 +1671,7 @@ impl<'p> Cg<'p> {
             elem,
             dims: dims.iter().map(|&d| DimV::K(d)).collect(),
             steps: None,
+            text: None,
         })
     }
 
@@ -1745,7 +1772,9 @@ impl<'p> Cg<'p> {
                 ),
             ));
         }
-        let is_text = mode != StoreMode::Declare && dst.dims.len() == 1 && dst.elem == Sc::Char;
+        // An array is stored whole, from an array of its length (text is
+        // stored by `store_text`).
+        let is_text = false;
         let msg = match mode {
             StoreMode::Assign => format!(
                 "cannot store {} items into an array of {}",
@@ -1757,16 +1786,10 @@ impl<'p> Cg<'p> {
                 ph('d', 0),
                 ph('d', 1)
             ),
-            StoreMode::DeclareText => "text is longer than the array".to_string(),
         };
-        let code = if mode == StoreMode::DeclareText {
-            "L0620"
-        } else {
-            "L1011"
-        };
-        let mut d = Diagnostic::error(code, span, msg);
+        let mut d = Diagnostic::error("L1011", span, msg);
         if mode == StoreMode::Assign {
-            d = d.with_help("text longer than its array is never truncated silently");
+            d = d.with_help("an array is stored whole, from an array of its length");
         }
         let fail = self.rt.fail;
         for k in 0..dst.dims.len() {
@@ -1808,13 +1831,6 @@ impl<'p> Cg<'p> {
         self.dim(Rcx, src.dims[0]);
         self.a.imul_rr(W64, Rcx, R10);
         self.a.rep_movsb();
-        if is_text {
-            self.dim(Rcx, dst.dims[0]);
-            self.dim(R10, src.dims[0]);
-            self.a.alu_rr(Alu::Sub, W64, Rcx, R10);
-            self.a.mov_ri(W32, Rax, b' ' as i32);
-            self.a.rep_stos(1);
-        }
         Ok(())
     }
 
@@ -1834,12 +1850,40 @@ impl<'p> Cg<'p> {
             ));
         }
         let (p, n) = self.text_arg(path)?;
+        // Text (LN-195) takes as many characters as the file has, up to
+        // its capacity; any other array exactly its length.
+        let room = dst.text.unwrap_or(dst.dims[0]);
         self.addr_of(R8, dst.base);
-        self.dim(R9, dst.dims[0]);
+        self.dim(R9, room);
         self.a.load(W64, Rcx, p.mem(0));
         self.a.load(W64, Rdx, n.mem(0));
         self.a.call(self.rt.read_file);
         self.file_checks(p, n, call);
+        let fail = self.rt.fail;
+        if let Some(DimV::K(cap)) = dst.text {
+            let d = Diagnostic::error(
+                "L1011",
+                span,
+                format!(
+                    "text of {} characters doesn't fit in a text of {cap}",
+                    ph('d', 0)
+                ),
+            )
+            .with_help("text longer than where it is stored is never cut (LN-232)");
+            let stub = self.stub(&d, fail, vec![]);
+            self.a.mov_rr(W64, Rdx, Rax);
+            self.cmp_cap(Rdx, cap);
+            self.a.jcc(Cond::A, stub);
+            // Its length, and 0 in the rest of its capacity.
+            self.addr_of(Rdi, dst.base);
+            self.a.store(W64, Mem::Base(Rdi, -8), Rdx);
+            self.a.alu_rr(Alu::Add, W64, Rdi, Rdx);
+            self.imm(Rcx, cap as i64);
+            self.a.alu_rr(Alu::Sub, W64, Rcx, Rdx);
+            self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+            self.a.rep_stos(1);
+            return Ok(());
+        }
         let msg = match mode {
             StoreMode::Assign => format!(
                 "cannot store {} items into an array of {}",
@@ -1851,34 +1895,16 @@ impl<'p> Cg<'p> {
                 ph('d', 0),
                 ph('d', 1)
             ),
-            StoreMode::DeclareText => "text is longer than the array".to_string(),
         };
-        let code = if mode == StoreMode::DeclareText {
-            "L0620"
-        } else {
-            "L1011"
-        };
-        let mut d = Diagnostic::error(code, span, msg);
+        let mut d = Diagnostic::error("L1011", span, msg);
         if mode == StoreMode::Assign {
-            d = d.with_help("text longer than its array is never truncated silently");
+            d = d.with_help("an array is stored whole, from an array of its length");
         }
-        let fail = self.rt.fail;
         let stub = self.stub(&d, fail, vec![]);
         self.a.mov_rr(W64, Rdx, Rax);
         self.dim(R8, dst.dims[0]);
         self.a.cmp_rr(W64, Rdx, R8);
-        match mode {
-            StoreMode::Assign | StoreMode::DeclareText => {
-                self.a.jcc(Cond::A, stub);
-                self.addr_of(Rdi, dst.base);
-                self.a.alu_rr(Alu::Add, W64, Rdi, Rdx);
-                self.a.mov_rr(W64, Rcx, R8);
-                self.a.alu_rr(Alu::Sub, W64, Rcx, Rdx);
-                self.a.mov_ri(W32, Rax, b' ' as i32);
-                self.a.rep_stos(1);
-            }
-            StoreMode::Declare => self.a.jcc(Cond::Ne, stub),
-        }
+        self.a.jcc(Cond::Ne, stub);
         Ok(())
     }
 
@@ -2237,10 +2263,7 @@ impl<'p> Cg<'p> {
                 Some(sc) => Shape::Obj(sc),
                 None => held,
             },
-            Type::Array(..) | Type::Text(_) => match held {
-                Shape::Obj(s) if self.text_len(s).is_some() => held,
-                _ => Shape::Array,
-            },
+            Type::Array(..) | Type::Text(_) => Shape::Array,
             Type::Nullable(_)
             | Type::Collection(_)
             | Type::Connection(..)
@@ -2263,6 +2286,15 @@ impl<'p> Cg<'p> {
     /// places the type doesn't settle, and checked against the IR's in a
     /// test build.
     fn derived_shape(&mut self, e: X) -> CR<Shape> {
+        // Text kept as one value is read as the array of its characters in
+        // use (LN-195).
+        Ok(match self.derived_shape_held(e)? {
+            Shape::Obj(s) if matches!(self.agg_kind(s), Some(AggKind::Text(_))) => Shape::Array,
+            other => other,
+        })
+    }
+
+    fn derived_shape_held(&mut self, e: X) -> CR<Shape> {
         let of = |sc: Sc| {
             if sc.is_agg() {
                 Shape::Obj(sc)
@@ -2387,9 +2419,20 @@ impl<'p> Cg<'p> {
     /// `array_ty` as worked out before native code read the IR's types
     /// (LN-443): from the slots, the views' brackets, and the callees.
     fn derived_array_ty(&mut self, e: X) -> CR<Ty> {
-        if let Shape::Obj(s) = self.shape(e)? {
-            if let Some(n) = self.text_len(s) {
-                return Ok(Ty::A(Sc::Char, vec![Dim::Fixed(n as u64)]));
+        // Text (LN-195): its characters in use, as many as it holds when
+        // the program runs (a literal's, and a view's of constant length,
+        // are known).
+        if let Type::Text(_) = self.ir.ty(e) {
+            let views = matches!(
+                self.op(e),
+                Op::Const(_)
+                    | Op::ViewAt(..)
+                    | Op::ViewTop(_)
+                    | Op::ViewPath(..)
+                    | Op::ViewPathTop(..)
+            );
+            if !views {
+                return Ok(Ty::A(Sc::Char, vec![Dim::Dynamic]));
             }
         }
         let span = self.sp(e);
@@ -2485,14 +2528,9 @@ impl<'p> Cg<'p> {
     pub(super) fn arr(&mut self, e: X) -> CR<ArrRef> {
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
-                // A named text kept as one value: its characters.
+                // Text kept as one value: its characters in use.
                 let o = self.obj(e)?;
-                return Ok(ArrRef {
-                    base: o.base,
-                    elem: Sc::Char,
-                    dims: vec![DimV::K(n as u64)],
-                    steps: None,
-                });
+                return Ok(self.text_ref(o.base, n as u64));
             }
         }
         let span = self.sp(e);
@@ -2511,6 +2549,7 @@ impl<'p> Cg<'p> {
                     elem: r.elem,
                     dims: order.iter().map(|&k| r.dims[k as usize]).collect(),
                     steps: Some(order.iter().map(|&k| steps[k as usize]).collect()),
+                    text: None,
                 })
             }
             Op::Load(slot) => match self.var(slot)?.var {
@@ -2530,6 +2569,12 @@ impl<'p> Cg<'p> {
                 self.index_addr(&r, &idx, e);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
+                // An element of an array of texts: a text.
+                if args.len() == r.dims.len() {
+                    if let Some(n) = self.text_len(r.elem) {
+                        return Ok(self.text_ref(ABase::Via(slot), n as u64));
+                    }
+                }
                 Ok(r.rows(args.len(), ABase::Via(slot)))
             }
             Op::Const(k) => match &self.ir.consts[k as usize] {
@@ -2537,11 +2582,14 @@ impl<'p> Cg<'p> {
                     let elem = const_elem(items);
                     let s = const_bytes(items);
                     let sym = self.string(&s);
+                    let n = s.len() as u64;
                     Ok(ArrRef {
                         base: ABase::At(Loc::Sym(sym, 0)),
                         elem,
-                        dims: vec![DimV::K(s.len() as u64)],
+                        dims: vec![DimV::K(n)],
                         steps: None,
+                        // A text literal is text as long as it is (LN-195).
+                        text: items.is_text().then_some(DimV::K(n)),
                     })
                 }
                 _ => Err(unsupported(span, "not an array")),
@@ -2561,7 +2609,10 @@ impl<'p> Cg<'p> {
             },
             Op::LoadPath(..) | Op::PathTop(_) => match self.place(e)? {
                 Place::Arr(r) => Ok(r),
-                Place::Elem(..) => Err(unsupported(span, "not an array")),
+                Place::Elem(base, sc) => match self.text_len(sc) {
+                    Some(n) => Ok(self.text_ref(base, n as u64)),
+                    None => Err(unsupported(span, "not an array")),
+                },
             },
             _ => Err(unsupported(span, "not an array")),
         }
@@ -2578,6 +2629,34 @@ impl<'p> Cg<'p> {
                     r.ty().describe()
                 ),
             ));
+        }
+        // Text against text compares the characters in use: different
+        // lengths are unequal (LN-233).
+        if l.text.is_some() && r.text.is_some() && l.dims.len() == 1 {
+            if let (DimV::K(a), DimV::K(b)) = (l.dims[0], r.dims[0]) {
+                if a != b {
+                    self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                    return Ok(());
+                }
+            }
+            self.needs_rows(l, span, "comparing text")?;
+            self.needs_rows(r, span, "comparing text")?;
+            let (unequal, done) = (self.a.new_label(), self.a.new_label());
+            self.addr_of(Rsi, l.base);
+            self.addr_of(Rdi, r.base);
+            self.dim(Rcx, l.dims[0]);
+            self.dim(Rdx, r.dims[0]);
+            self.a.cmp_rr(W64, Rcx, Rdx);
+            self.a.jcc(Cond::Ne, unequal);
+            self.a.cmp_rr(W32, Rax, Rax);
+            self.a.repe_cmpsb();
+            self.a.setcc(Cond::E, Rax);
+            self.a.movzx_r8(W32, Rax, Rax);
+            self.a.jmp(done);
+            self.a.bind(unequal);
+            self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+            self.a.bind(done);
+            return Ok(());
         }
         let msg = format!(
             "cannot compare arrays of different lengths ({} and {})",
@@ -2810,7 +2889,11 @@ impl<'p> Cg<'p> {
     /// value in place; otherwise the value is built apart and copied.
     fn store_value(&mut self, dst: ABase, want: Sc, e: X, fresh: bool, span: Span) -> CR<()> {
         if let Some(AggKind::Text(n)) = self.agg_kind(want).cloned() {
-            // A named text kept as one value (R95).
+            // Text kept as one value (LN-195, R95): fresh storage holds no
+            // text yet, so it is emptied first.
+            if fresh {
+                self.zero(dst, want.size() as u64);
+            }
             return self.fit_text(dst, n, e, span);
         }
         if !want.is_agg() {
@@ -2851,7 +2934,10 @@ impl<'p> Cg<'p> {
         }
         // A value, which is then present.
         if let Some(AggKind::Text(n)) = self.agg_kind(base).cloned() {
-            // Named text: fitted to its size (R95).
+            // Text: fitted to its capacity (LN-195, R95).
+            if fresh {
+                self.zero(dst, want.size() as u64);
+            }
             self.fit_text(dst, n, e, span)?;
         } else if base.is_agg() {
             let same = match shape {
@@ -2942,9 +3028,9 @@ impl<'p> Cg<'p> {
             let name = self.field_name(r, *k);
             let at = self.offset_base(dst, f.offset);
             if let Some(n) = f.named {
-                // Fitted to the named text type (R95).
-                let declared = f.dims[..f.dims.len() - 1].to_vec();
-                self.init_named_text(at, &declared, n, &init, fspan)?;
+                // Fitted to its capacity (LN-195, R95).
+                let dims = f.dims.clone();
+                self.init_texts(at, &dims, n, &init, fspan)?;
             } else if f.dims.is_empty() {
                 let IInit::Expr(e) = init else {
                     return Err(unsupported(
@@ -2959,6 +3045,7 @@ impl<'p> Cg<'p> {
                     elem: f.elem,
                     dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
                     steps: None,
+                    text: None,
                 };
                 self.init_array(&name, &init, &r, fspan)?;
             }
@@ -3198,26 +3285,6 @@ impl<'p> Cg<'p> {
                     self.a.store(W64, t.mem(0), Rax);
                     words.push(Word::Slot(t));
                 }
-                Ty::A(Sc::Char, pdims) if matches!(pdims[..], [Dim::Fixed(_)]) => {
-                    // A named text type (R95): text of exactly `n`
-                    // characters, fitted once every argument is known.
-                    let Dim::Fixed(n) = pdims[0] else {
-                        unreachable!()
-                    };
-                    let src = self.text_source(arg)?;
-                    let t = self.temp();
-                    let exact = matches!(&src, Source::Arr(r)
-                        if r.elem == Sc::Char && matches!(r.dims[..], [DimV::K(m)] if m == n));
-                    if exact && !(is_procedure && self.arg_is_global(arg)) {
-                        let Source::Arr(r) = &src else { unreachable!() };
-                        self.addr_of(Rax, r.base);
-                        self.a.store(W64, t.mem(0), Rax);
-                    } else {
-                        fits.push((t, src, n as u32));
-                    }
-                    words.push(Word::Slot(t));
-                    words.push(Word::K(n as i64));
-                }
                 Ty::A(Sc::Char, pdims) if pdims.len() == 1 && !self.is_array(arg)? => {
                     // A single character passed as text is a text of one
                     // (VM: `CharAsText`, R21).
@@ -3238,6 +3305,24 @@ impl<'p> Cg<'p> {
                     self.a.store(W64, t.mem(0), Rdi);
                     words.push(Word::Slot(t));
                     words.push(Word::K(1));
+                    match self.param_text(idx, k) {
+                        Some(Some(n)) => {
+                            if n == 0 {
+                                let d = Diagnostic::error(
+                                    "L1011",
+                                    span,
+                                    "text of 1 characters doesn't fit in a text of 0",
+                                )
+                                .with_help(
+                                    "text longer than where it is stored is never cut (LN-232)",
+                                );
+                                return Err(type_error(d));
+                            }
+                            words.push(Word::K(n as i64));
+                        }
+                        Some(None) => words.push(Word::K(1)),
+                        None => {}
+                    }
                 }
                 Ty::A(pe, pdims) => {
                     if !self.is_array(arg)? {
@@ -3291,6 +3376,36 @@ impl<'p> Cg<'p> {
                             DimV::At(loc) => Word::Slot(loc),
                         });
                     }
+                    // Text's capacity (LN-195): a named text type's own,
+                    // its length checked against it once every argument
+                    // is known (VM: `FitText`); otherwise the argument's.
+                    match self.param_text(idx, k) {
+                        Some(Some(n)) => {
+                            match r.dims[0] {
+                                DimV::K(m) if m > n => {
+                                    let d = Diagnostic::error(
+                                        "L1011",
+                                        span,
+                                        format!(
+                                            "text of {m} characters doesn't fit in a text of {n}"
+                                        ),
+                                    )
+                                    .with_help(
+                                        "text longer than where it is stored is never cut (LN-232)",
+                                    );
+                                    return Err(type_error(d));
+                                }
+                                DimV::K(_) => {}
+                                DimV::At(loc) => fits.push((loc, n)),
+                            }
+                            words.push(Word::K(n as i64));
+                        }
+                        Some(None) => words.push(match r.text.unwrap_or(r.dims[0]) {
+                            DimV::K(n) => Word::K(n as i64),
+                            DimV::At(loc) => Word::Slot(loc),
+                        }),
+                        None => {}
+                    }
                     let strided = self.funcs[idx].strided.clone();
                     if self.takes_steps(&strided, k, pty) {
                         for d in self.steps_of(&r) {
@@ -3311,13 +3426,23 @@ impl<'p> Cg<'p> {
                 }
             }
         }
-        for (t, src, n) in fits {
+        for (len, n) in fits {
             // VM: each named text parameter is fitted on entry, with the
             // call's position.
-            let buf = self.temp_array(Sc::Char, &[n as u64], span)?;
-            self.fit_source(buf.base, n, src, span)?;
-            self.addr_of(Rax, buf.base);
-            self.a.store(W64, t.mem(0), Rax);
+            let d = Diagnostic::error(
+                "L1011",
+                span,
+                format!(
+                    "text of {} characters doesn't fit in a text of {n}",
+                    ph('d', 0)
+                ),
+            )
+            .with_help("text longer than where it is stored is never cut (LN-232)");
+            let fail = self.rt.fail;
+            let stub = self.stub(&d, fail, vec![]);
+            self.a.load(W64, Rdx, len.mem(0));
+            self.cmp_cap(Rdx, n);
+            self.a.jcc(Cond::A, stub);
         }
         let mut out = None;
         let mut varlen = None;
@@ -3351,11 +3476,18 @@ impl<'p> Cg<'p> {
                 self.a.store(W64, t.mem(0), Rax);
                 words.push(Word::Slot(t));
                 let length = self.temp();
+                // A text result (LN-195): text of the longest `return`'s
+                // capacity.
+                let text = match self.funcs[idx].info.ty {
+                    Type::Text(_) => Some(DimV::K(cap)),
+                    _ => None,
+                };
                 out = Some(Called::Array(ArrRef {
                     base,
                     elem: *elem,
                     dims: vec![DimV::At(length)],
                     steps: None,
+                    text,
                 }));
                 varlen = Some(length);
             }
@@ -3380,6 +3512,7 @@ impl<'p> Cg<'p> {
                     elem: *elem,
                     dims: fixed.iter().map(|&d| DimV::K(d)).collect(),
                     steps: None,
+                    text: None,
                 }));
             }
             Some(Ty::S(s)) if s.is_agg() => {
@@ -3795,12 +3928,7 @@ impl<'p> Cg<'p> {
                 Var::Array(r) => r,
                 Var::Obj(o) => {
                     let n = self.text_len(o.sc).expect("a named text");
-                    ArrRef {
-                        base: o.base,
-                        elem: Sc::Char,
-                        dims: vec![DimV::K(n as u64)],
-                        steps: None,
-                    }
+                    self.text_ref(o.base, n as u64)
                 }
                 _ => unreachable!("an array"),
             },
@@ -3820,24 +3948,23 @@ impl<'p> Cg<'p> {
                 self.index_addr(&r, &idx, x);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
-                r.rows(args.len(), ABase::Via(slot))
+                match self.text_len(r.elem) {
+                    // An element of an array of texts.
+                    Some(n) if args.len() == r.dims.len() => {
+                        self.text_ref(ABase::Via(slot), n as u64)
+                    }
+                    _ => r.rows(args.len(), ABase::Via(slot)),
+                }
             }
         };
-        if !used {
-            self.dim(Rax, r.dims[0]);
-            return Ok(Val::of(Sc::Int));
-        }
-        if r.elem != Sc::Char || r.dims.len() != 1 {
-            return Err(trap(
-                "L1010",
-                span,
-                "`.used()` is for text and collections; an array's length is `.capacity()`",
-            ));
-        }
-        self.needs_rows(&r, span, "`.used()`")?;
-        self.addr_of(Rcx, r.base);
-        self.dim(Rdx, r.dims[0]);
-        self.a.call(self.rt.text_size);
+        // R58, LN-006: text's capacity, or its characters in use (the
+        // array it is read as); an array's length either way (the checker
+        // allows only `.capacity()` of one, L0242).
+        let d = match (used, r.text) {
+            (false, Some(cap)) => cap,
+            _ => r.dims[0],
+        };
+        self.dim(Rax, d);
         Ok(Val::of(Sc::Int))
     }
 

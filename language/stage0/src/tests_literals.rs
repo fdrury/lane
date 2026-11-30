@@ -220,14 +220,11 @@ fn the_fix_suggests_a_constant_in_the_neighbours_unit() {
 
 // ----- R109: a constant takes its size from its value -----------------
 
-/// Constants without written sizes, sized from a text literal, a list of
-/// text, a call, another constant, a row, and a view of constant length.
+/// Constants without written sizes, sized from a text literal, a call,
+/// another constant, and a view of constant length. (A list of texts is
+/// an array of texts, which names a text type, L0243.)
 pub(crate) const SIZED_CONSTANTS: &str = "constant WIDTH__COUNT_I := 8;
 constant GREETING__TEXT := \"hello\";
-constant ROWS__TEXT := {
-    \"abc\",
-    \"de\",
-};
 constant PART__COUNT_I := 3;
 
 function padded__text(word__text[]) {
@@ -243,7 +240,7 @@ procedure main(void) {
     constant LOUD__TEXT := shouted__text(\"hi\");
     constant ALSO__TEXT := GREETING__TEXT;
     constant PART__TEXT := GREETING__TEXT[first + 1 .. first + PART__COUNT_I];
-    constant ROW__TEXT := ROWS__TEXT[first + 1];
+
     write_output(LOUD__TEXT[first + 1]);
     write_output(\"\\n\");
     write_output(\"{LOUD__TEXT.capacity()}\");
@@ -252,10 +249,6 @@ procedure main(void) {
     write_output(\"\\n\");
     write_output(\"{PART__TEXT}\\n\");
     write_output(\"{PART__TEXT.capacity()}\");
-    write_output(\"\\n\");
-    write_output(\"{ROW__TEXT.capacity()}\");
-    write_output(\"\\n\");
-    write_output(ROWS__TEXT[last][first]);
     write_output(\"\\n\");
     return;
 }
@@ -267,7 +260,7 @@ fn a_constant_takes_its_size_from_its_value() {
     assert!(d.is_empty(), "{d:#?}");
     assert_eq!(
         run_in(&[], SIZED_CONSTANTS, "main", ".".into()),
-        Ok("i\n8\no\nell\n3\n3\nd\n".to_string())
+        Ok("i\n8\no\nell\n3\n".to_string())
     );
 }
 

@@ -280,11 +280,14 @@ impl<'p> Cg<'p> {
             kept.push(steps[k]);
         }
         let natural = brackets.len() == 1 && b.steps.is_none();
+        // A view of text is text, as long as the view (LN-195).
+        let text = b.text.map(|_| dims[0]);
         Ok(ArrRef {
             base: ABase::Via(ptr),
             elem: b.elem,
             dims,
             steps: if natural { None } else { Some(kept) },
+            text,
         })
     }
 
@@ -496,7 +499,10 @@ impl<'p> Cg<'p> {
         if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(value) {
             // Into a view laid out as one row, as into an array (LN-382).
             let path = self.argv(value)[0];
-            let dst = self.view_place(at)?;
+            // A view's place is written as an array of its length, even a
+            // view of text.
+            let mut dst = self.view_place(at)?;
+            dst.text = None;
             self.needs_rows(&dst, span, "`read_file` into a view")?;
             return self.read_file_into(&dst, path, self.sp(value), span, StoreMode::Assign);
         }
@@ -526,13 +532,17 @@ impl<'p> Cg<'p> {
                 elem: r.elem,
                 dims: r.dims.clone(),
                 steps: None,
+                text: None,
             };
             let old = self.tag_item(Ins::Snapshot);
             self.copy_array(&r, &apart, span, StoreMode::Declare)?;
             self.untag(old);
             src = Source::Arr(apart);
         }
-        let dst = self.view_place(at)?;
+        // A view's place is written as an array of its length, in
+        // place, even a view of text (its length doesn't change).
+        let mut dst = self.view_place(at)?;
+        dst.text = None;
         self.store_source(src, &dst, span)
     }
 
