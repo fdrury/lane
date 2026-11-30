@@ -157,11 +157,11 @@ fn types_with(source: &str) -> Vec<Recipe> {
 
 /// Writes a frame's bytes on one line.
 const SHOW: &str = "procedure show(frame__byte[]) {
-    start context_bytes for byte__byte in frame__byte {
+    start loop_bytes for byte__byte in frame__byte {
         write_output(\"{to_count(byte__byte)}\");
         write_output(\" \");
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     write_output(\"\\n\");
     return;
 }
@@ -327,20 +327,20 @@ procedure main(void) {
     constant LOWEST__COUNT_I := -32_768;
     constant ANGLES__COUNT_I := 9363;
     variable failures__count_i range 0 .. 20_000 := 0;
-    start context_speed if context_speed.restarts() < SPEEDS__COUNT_I {
-        start context_check if not wheel_round_trips__flag(context_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
+    start loop_speed if loop_speed.restarts() < SPEEDS__COUNT_I {
+        start context_check if not wheel_round_trips__flag(loop_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
             failures__count_i := failures__count_i + 1;
             leave context_check;
         } end context_check
-        restart context_speed;
-    } end context_speed
-    start context_angle if context_angle.restarts() < ANGLES__COUNT_I {
-        start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (context_angle.restarts() * ANGLE_STEP__COUNT_I)) {
+        restart loop_speed;
+    } end loop_speed
+    start loop_angle if loop_angle.restarts() < ANGLES__COUNT_I {
+        start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
             failures__count_i := failures__count_i + 1;
             leave context_check;
         } end context_check
-        restart context_angle;
-    } end context_angle
+        restart loop_angle;
+    } end loop_angle
     write_output(\"{failures__count_i}\\n\");
     return;
 }

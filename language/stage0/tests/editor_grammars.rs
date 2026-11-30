@@ -392,6 +392,10 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         "context_=keyword.control.context walk=entity.name.tag.context",
     ),
     (
+        "loop_walk",
+        "loop_=keyword.control.context walk=entity.name.tag.context",
+    ),
+    (
         "front__wheel_state",
         "front=variable.other __=comment.separator.unit wheel_state=entity.name.type.unit",
     ),
@@ -704,7 +708,10 @@ fn notepad_keywords_match_shared_list() {
             "Notepad++ {group}"
         );
     }
-    assert_eq!(list("Keywords8"), vec!["context_".to_string()]);
+    assert_eq!(
+        list("Keywords8"),
+        vec!["context_".to_string(), "loop_".to_string()]
+    );
 }
 
 /// Every opened element is closed in order (comments and the declaration

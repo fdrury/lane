@@ -101,10 +101,10 @@ procedure main(void) {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found
-    start context_rows for row__character in grid__character[x: first + 1 .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)] {
+    start loop_rows for row__character in grid__character[x: first + 1 .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1)] {
         write_output("({row__character})");
-        restart context_rows;
-    } end context_rows
+        restart loop_rows;
+    } end loop_rows
     write_output("\n");
     return;
 }

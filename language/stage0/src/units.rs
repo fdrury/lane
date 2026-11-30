@@ -1431,7 +1431,7 @@ impl UnitChecker {
             return false;
         }
         let norm = name.norm.as_str();
-        let problem = if norm.contains("__") || norm.starts_with(names::CONTEXT_PREFIX) {
+        let problem = if norm.contains("__") || names::context_prefix(norm).is_some() {
             Some(format!(
                 "`{}` is not a unit name: a unit is lower-case words joined by single `_`",
                 name.text

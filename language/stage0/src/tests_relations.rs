@@ -48,21 +48,21 @@ function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
 function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) range 0 .. CAP__COUNT_I {
     variable found__count_i range 0 .. CAP__COUNT_I := 0;
     variable index__count_i range ? := 0;
-    start context_scan if index__count_i < length__count_i {
+    start loop_scan if index__count_i < length__count_i {
         start context_x if line__text[first + index__count_i] == \"x\" {
             found__count_i := found__count_i + 1;
             leave context_x;
         } end context_x
         index__count_i := index__count_i + 1;
-        restart context_scan;
-    } end context_scan
+        restart loop_scan;
+    } end loop_scan
     return found__count_i;
 }
 
 procedure main(void) {
     variable input__text[8] := \"axbx\\nxx\\n\";
     variable start__count_i range 0 .. 9 := 0;
-    start context_lines if start__count_i < input__text.used() {
+    start loop_lines if start__count_i < input__text.used() {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         start context_long if LENGTH__COUNT_I > CAP__COUNT_I {
             return;
@@ -70,8 +70,8 @@ procedure main(void) {
         write_output(\"{xs__count_i(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1)], LENGTH__COUNT_I)}\");
         write_output(\"\\n\");
         start__count_i := start__count_i + LENGTH__COUNT_I + 1;
-        restart context_lines;
-    } end context_lines
+        restart loop_lines;
+    } end loop_lines
     return;
 }
 ";
@@ -136,23 +136,23 @@ constant THREE__COUNT_I := 3;
 function down__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
     variable left__count_i range 0 .. LIMIT__COUNT_I := n__count_i;
     variable steps__count_i range 0 .. LIMIT__COUNT_I := 0;
-    start context_down if left__count_i > 0 {
+    start loop_down if left__count_i > 0 {
         -- decreases left__count_i;
         left__count_i := left__count_i - 1;
         steps__count_i := minimum(steps__count_i + 1, LIMIT__COUNT_I);
-        restart context_down;
-    } end context_down
+        restart loop_down;
+    } end loop_down
     return steps__count_i;
 }
 
 function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
     variable left__count_i range 0 .. LIMIT__COUNT_I := n__count_i;
     variable digits__count_i range 0 .. LIMIT__COUNT_I := 0;
-    start context_bits if left__count_i > 0 {
+    start loop_bits if left__count_i > 0 {
         left__count_i := (left__count_i / THREE__COUNT_I).round_toward_zero();
         digits__count_i := minimum(digits__count_i + 1, LIMIT__COUNT_I);
-        restart context_bits;
-    } end context_bits
+        restart loop_bits;
+    } end loop_bits
     return digits__count_i;
 }
 
@@ -167,7 +167,7 @@ procedure main(void) {
 #[test]
 fn loops_not_bounded_by_construction_need_a_measure() {
     assert_eq!(run(MEASURES).unwrap(), "62");
-    // `context_bits` has no bound the ranges find and no measure (LN-548).
+    // `loop_bits` has no bound the ranges find and no measure (LN-548).
     assert_eq!(codes(MEASURES), vec!["L0955"]);
     let l = listing(MEASURES);
     assert!(
@@ -176,7 +176,7 @@ fn loops_not_bounded_by_construction_need_a_measure() {
     );
     assert!(l.contains("at most 11 passes"), "{l}");
     assert!(
-        l.contains("no measure  main.lane:19:11  `context_bits`"),
+        l.contains("no measure  main.lane:19:11  `loop_bits`"),
         "{l}"
     );
 }

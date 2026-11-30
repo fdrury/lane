@@ -109,14 +109,14 @@ procedure main(void) {
         result__parsed := parsed_of__parsed(1),
     };
     variable retries__parsed := parsed_of__parsed(1);
-    start context_fill if context_fill.restarts() < all__parsed.capacity() {
-        all__parsed[first + context_fill.restarts()] := parsed_of__parsed(context_fill.restarts());
-        restart context_fill;
-    } end context_fill
-    start context_each for item__parsed in all__parsed {
+    start loop_fill if loop_fill.restarts() < all__parsed.capacity() {
+        all__parsed[first + loop_fill.restarts()] := parsed_of__parsed(loop_fill.restarts());
+        restart loop_fill;
+    } end loop_fill
+    start loop_each for item__parsed in all__parsed {
         show(item__parsed);
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     show(line__line.result__parsed);
     line__line.result__parsed := WORD__PARSED(\"xyz\");
     start context_line on line__line.result__parsed {
@@ -129,21 +129,21 @@ procedure main(void) {
         }
     } end context_line
     // `restart` evaluates the value again.
-    start context_retry on retries__parsed {
+    start loop_retry on retries__parsed {
         NUMBER__PARSED {
             retries__parsed := parsed_of__parsed(WORD_CODE__COUNT_I);
-            restart context_retry;
+            restart loop_retry;
         }
         WORD__PARSED {
             write_output(\"{retries__parsed.word__tag}\\n\");
-            write_output(\"{context_retry.restarts()}\");
+            write_output(\"{loop_retry.restarts()}\");
             write_output(\"\\n\");
-            leave context_retry;
+            leave loop_retry;
         }
         SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
-            leave context_retry;
+            leave loop_retry;
         }
-    } end context_retry
+    } end loop_retry
     return;
 }
 ";
@@ -411,22 +411,22 @@ function ranges_of__parsed_ranges(n__count_i range 0 .. 10) {
     start context_bad if n__count_i > NINE__COUNT_I {
         return MALFORMED__PARSED_RANGES;
     } end context_bad
-    start context_fill if context_fill.restarts() < n__count_i {
+    start loop_fill if loop_fill.restarts() < n__count_i {
         found__ip_range_set := found__ip_range_set.add(ip_range {
-            low__count_i := context_fill.restarts(),
-            high__count_i := context_fill.restarts() + FIVE__COUNT_I,
+            low__count_i := loop_fill.restarts(),
+            high__count_i := loop_fill.restarts() + FIVE__COUNT_I,
         });
-        restart context_fill;
-    } end context_fill
+        restart loop_fill;
+    } end loop_fill
     return RANGES__PARSED_RANGES(found__ip_range_set);
 }
 
 function total__count_i(ranges__ip_range_set) range 0 .. 1000 {
     variable sum__count_i range 0 .. 1000 := 0;
-    start context_each for r__ip_range in ranges__ip_range_set {
+    start loop_each for r__ip_range in ranges__ip_range_set {
         sum__count_i := sum__count_i + (r__ip_range.high__count_i - r__ip_range.low__count_i);
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     return sum__count_i;
 }
 
@@ -514,10 +514,10 @@ procedure show(line__line) {
             leave context_show;
         }
         QUEUE__COUNTED {
-            start context_each for x__count_i in line__line.result__counted.todo__count_i_queue {
+            start loop_each for x__count_i in line__line.result__counted.todo__count_i_queue {
                 write_output("{x__count_i} ");
-                restart context_each;
-            } end context_each
+                restart loop_each;
+            } end loop_each
             write_output("\n");
             leave context_show;
         }
@@ -554,10 +554,10 @@ procedure main(void) {
         number__count_i := THREE__COUNT_I,
         result__counted := counted__counted(1),
     };
-    start context_all for l__line in lines__line {
+    start loop_all for l__line in lines__line {
         show(l__line);
-        restart context_all;
-    } end context_all
+        restart loop_all;
+    } end loop_all
     big__ip_range_set := big__ip_range_set.add(ip_range {
         low__count_i := 1,
         high__count_i := 1,

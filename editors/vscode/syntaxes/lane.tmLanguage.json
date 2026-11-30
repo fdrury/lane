@@ -122,7 +122,7 @@
       ]
     },
     "context-name": {
-      "match": "\\b(context_)([A-Za-z0-9_]+)\\b",
+      "match": "\\b(context_|loop_)([A-Za-z0-9_]+)\\b",
       "captures": {
         "1": { "name": "keyword.control.context.lane" },
         "2": { "name": "entity.name.tag.context.lane" }

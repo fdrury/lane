@@ -21,7 +21,7 @@
 //! `+ - * / rem mod`, `minimum`, `maximum`, `absolute_value`, conversions
 //! (R25), `.capacity()` and `.used()` (from declared sizes and capacities),
 //! `character_code` (0 to 127), `find`, `find_last`, and `index_of` (0 to
-//! the length minus 1), `context_x.restarts()` (from the context's pass
+//! the length minus 1), `loop_x.restarts()` (from the context's pass
 //! bound), and `parse_integer()` (any 64-bit number: a value from outside
 //! is validated where it is stored, R100). Inside an arm, the arm's
 //! condition narrows the variables it compares (`if i < 10` gives `i <=
@@ -36,7 +36,7 @@
 //! can run is bounded: the product, over the restarting contexts around it
 //! (inside the variable's block), of each context's pass bound. A context's
 //! passes are bounded by a for-each over something of known length or
-//! capacity, by `context_x.restarts() < N` (or `<= N - 1`) on its arm or a
+//! capacity, by `loop_x.restarts() < N` (or `<= N - 1`) on its arm or a
 //! guard, or by a counter: an arm condition or guard `i < LIMIT` where
 //! every store of `i` in the context adds at least 1 and every `restart`
 //! comes after one (the decreasing mirror image too). The range is then the
@@ -4519,7 +4519,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     ),
                     format!(
                         "declare a range, `variable {name} range LOW .. HIGH := ...;` (checked where it is stored), or bound the loop: `start {c} if {c}.restarts() < N`, a for-each over an array, or a counter compared with a limit on the start line (`if i__count_i < LIMIT__COUNT_I`) and stepped on every pass",
-                        c = culprit.map_or("context_x".to_string(), |c| self.ctxs[c].name.text.clone())
+                        c = culprit.map_or("loop_x".to_string(), |c| self.ctxs[c].name.text.clone())
                     ),
                 )
             }

@@ -529,27 +529,27 @@ fn loops_that_are_array_operations_are_flagged() {
     };
     let flagged = [
         (
-            "    start context_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart context_add;\n    } end context_add\n",
+            "    start loop_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart loop_add;\n    } end loop_add\n",
             "L0928",
             "total__count_i := total__count_i + a__count_i.sum();",
         ),
         (
-            "    start context_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1;\n            leave context_lit;\n        } end context_lit\n        restart context_on;\n    } end context_on\n",
+            "    start loop_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1;\n            leave context_lit;\n        } end context_lit\n        restart loop_on;\n    } end loop_on\n",
             "L0928",
             "on__count_i := on__count_i + f__flag.count_of(true);",
         ),
         (
-            "    start context_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more\n        restart context_top;\n    } end context_top\n",
+            "    start loop_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more\n        restart loop_top;\n    } end loop_top\n",
             "L0928",
             "best__count_i := maximum(best__count_i, a__count_i.maximum())",
         ),
         (
-            "    start context_add if context_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + context_add.restarts()];\n        restart context_add;\n    } end context_add\n",
+            "    start loop_add if loop_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + loop_add.restarts()];\n        restart loop_add;\n    } end loop_add\n",
             "L0928",
             "total__count_i := total__count_i + a__count_i[first .. first + (N__COUNT_I - 1)].sum();",
         ),
         (
-            "    start context_copy if context_copy.restarts() < N__COUNT_I {\n        c__count_i[first + context_copy.restarts()] := a__count_i[first + context_copy.restarts()] + 1;\n        restart context_copy;\n    } end context_copy\n",
+            "    start loop_copy if loop_copy.restarts() < N__COUNT_I {\n        c__count_i[first + loop_copy.restarts()] := a__count_i[first + loop_copy.restarts()] + 1;\n        restart loop_copy;\n    } end loop_copy\n",
             "L0927",
             "c__count_i[first .. first + (N__COUNT_I - 1)] := a__count_i[first .. first + (N__COUNT_I - 1)] + 1;",
         ),
@@ -562,13 +562,13 @@ fn loops_that_are_array_operations_are_flagged() {
     }
     let kept = [
         // A condition on each element: a masked update stays a loop (LN-594).
-        "    start context_dim if context_dim.restarts() < N__COUNT_I {\n        start context_low if a__count_i[first + context_dim.restarts()] > 0 {\n            c__count_i[first + context_dim.restarts()] := 1;\n            leave context_low;\n        } end context_low\n        restart context_dim;\n    } end context_dim\n",
+        "    start loop_dim if loop_dim.restarts() < N__COUNT_I {\n        start context_low if a__count_i[first + loop_dim.restarts()] > 0 {\n            c__count_i[first + loop_dim.restarts()] := 1;\n            leave context_low;\n        } end context_low\n        restart loop_dim;\n    } end loop_dim\n",
         // A dependence between elements: a running total.
-        "    start context_run if context_run.restarts() < THREE__COUNT_I {\n        c__count_i[first + context_run.restarts() + 1] := c__count_i[first + context_run.restarts()] + 1;\n        restart context_run;\n    } end context_run\n",
+        "    start loop_run if loop_run.restarts() < THREE__COUNT_I {\n        c__count_i[first + loop_run.restarts() + 1] := c__count_i[first + loop_run.restarts()] + 1;\n        restart loop_run;\n    } end loop_run\n",
         // The counter used as a value.
-        "    start context_count if context_count.restarts() < N__COUNT_I {\n        c__count_i[first + context_count.restarts()] := context_count.restarts();\n        restart context_count;\n    } end context_count\n",
+        "    start loop_count if loop_count.restarts() < N__COUNT_I {\n        c__count_i[first + loop_count.restarts()] := loop_count.restarts();\n        restart loop_count;\n    } end loop_count\n",
         // An early exit: a search.
-        "    start context_find for x__count_i in a__count_i {\n        leave context_find if x__count_i > 1;\n        total__count_i := total__count_i + x__count_i;\n        restart context_find;\n    } end context_find\n",
+        "    start loop_find for x__count_i in a__count_i {\n        leave loop_find if x__count_i > 1;\n        total__count_i := total__count_i + x__count_i;\n        restart loop_find;\n    } end loop_find\n",
     ];
     for lines in kept {
         assert!(lints(&with(lines)).is_empty(), "{lines}");

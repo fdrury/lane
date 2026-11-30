@@ -172,28 +172,28 @@ function score__count_i(cells__count_i[] range 0 .. 9) range 0 .. 1000 {
     variable capped__count_i range ? := 0;
     variable down__count_i range ? := COUNTDOWN__COUNT_I;
     variable grid__count_i[x: ROWS__COUNT_I, y: 3] range ? := { all := 1 };
-    start context_passes if context_passes.restarts() < PASSES__COUNT_I {
+    start loop_passes if loop_passes.restarts() < PASSES__COUNT_I {
         steps__count_i := steps__count_i + STEP__COUNT_I;
-        restart context_passes;
-    } end context_passes
-    start context_rows if row__count_i < ROWS__COUNT_I {
-        start context_cells for cell__count_i in grid__count_i[x: first + row__count_i, y: all] {
+        restart loop_passes;
+    } end loop_passes
+    start loop_rows if row__count_i < ROWS__COUNT_I {
+        start loop_cells for cell__count_i in grid__count_i[x: first + row__count_i, y: all] {
             lit__count_i := lit__count_i + cell__count_i;
-            restart context_cells;
-        } end context_cells
+            restart loop_cells;
+        } end loop_cells
         row__count_i := row__count_i + 1;
-        restart context_rows;
-    } end context_rows
-    start context_cap {
-        leave context_cap if capped__count_i >= CAP__COUNT_I;
+        restart loop_rows;
+    } end loop_rows
+    start loop_cap {
+        leave loop_cap if capped__count_i >= CAP__COUNT_I;
         capped__count_i := minimum(capped__count_i + cells__count_i[first], CAP__COUNT_I);
-        restart context_cap;
-    } end context_cap
-    start context_down if down__count_i > 0 {
+        restart loop_cap;
+    } end loop_cap
+    start loop_down if down__count_i > 0 {
         down__count_i := down__count_i - 1;
         best__count_i := maximum(best__count_i, down__count_i);
-        restart context_down;
-    } end context_down
+        restart loop_down;
+    } end loop_down
     return steps__count_i + lit__count_i + capped__count_i + best__count_i;
 }
 
@@ -208,7 +208,7 @@ procedure main(void) {
 #[test]
 fn ranges_are_calculated_from_every_store() {
     // The for-each that totals a row is one reduction (L0928, LN-598), and
-    // `context_cap` has no bound and no measure (L0955, LN-548).
+    // `loop_cap` has no bound and no measure (L0955, LN-548).
     assert_eq!(
         codes(CALCULATED),
         vec!["L0928", "L0955"],
@@ -234,7 +234,7 @@ fn ranges_are_calculated_from_every_store() {
     }
     // Where each `?` came from, and the width it implies.
     assert!(
-        l.contains("from `steps__count_i + STEP__COUNT_I` (line 20): a step of 2 to 2, at most 5 times (passes of context_passes)"),
+        l.contains("from `steps__count_i + STEP__COUNT_I` (line 20): a step of 2 to 2, at most 5 times (passes of loop_passes)"),
         "{l}"
     );
     assert!(l.contains("unsigned 8"), "{l}");
@@ -244,7 +244,7 @@ fn ranges_are_calculated_from_every_store() {
 
 #[test]
 fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
-    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9) range 0 .. 1000 {\n    variable sum__count_i range ? := 0;\n    start context_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart context_each;\n    } end context_each\n    return sum__count_i;\n}\n";
+    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9) range 0 .. 1000 {\n    variable sum__count_i range ? := 0;\n    start loop_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart loop_each;\n    } end loop_each\n    return sum__count_i;\n}\n";
     // The loop is a sum (L0928, LN-598), whose range is calculated.
     let d: Vec<_> = crate::front_end_with(unbounded, &types())
         .1
@@ -255,15 +255,15 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
     assert_eq!(d[0].code, "L0723");
     assert_eq!(
         d[0].message,
-        "the range of `sum__count_i` can't be calculated: `sum__count_i + v__count_i` (line 4) moves it on every pass of `context_each`, and nothing bounds how many passes there are"
+        "the range of `sum__count_i` can't be calculated: `sum__count_i + v__count_i` (line 4) moves it on every pass of `loop_each`, and nothing bounds how many passes there are"
     );
     let help = d[0].help.clone().unwrap();
     assert!(
         help.contains("variable sum__count_i range LOW .. HIGH"),
         "{help}"
     );
-    assert!(help.contains("context_each.restarts() < N"), "{help}");
-    let growth = main_with("    constant ROUNDS__COUNT_I := 3;\n    constant GROWTH__COUNT_I := 10;\n    variable n__count_i range ? := 1;\n    start context_grow if context_grow.restarts() < ROUNDS__COUNT_I {\n        n__count_i := n__count_i * GROWTH__COUNT_I;\n        restart context_grow;\n    } end context_grow\n    write_output(\"{n__count_i}\\n\");\n");
+    assert!(help.contains("loop_each.restarts() < N"), "{help}");
+    let growth = main_with("    constant ROUNDS__COUNT_I := 3;\n    constant GROWTH__COUNT_I := 10;\n    variable n__count_i range ? := 1;\n    start loop_grow if loop_grow.restarts() < ROUNDS__COUNT_I {\n        n__count_i := n__count_i * GROWTH__COUNT_I;\n        restart loop_grow;\n    } end loop_grow\n    write_output(\"{n__count_i}\\n\");\n");
     let m = messages(&growth);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
@@ -385,13 +385,13 @@ fn stores_out_of_range_stop_with_the_value_the_range_and_where() {
 
 #[test]
 fn checks_are_omitted_where_the_range_is_proved() {
-    let src = main_with("    constant START__COUNT_I := 3;\n    constant PASSES__COUNT_I := 5;\n    variable n__count_i range 0 .. 10 := START__COUNT_I;\n    variable m__count_i range 0 .. 20 := 0;\n    start context_add if context_add.restarts() < PASSES__COUNT_I {\n        m__count_i := n__count_i + context_add.restarts();\n        restart context_add;\n    } end context_add\n    n__count_i := m__count_i;\n    write_output(\"{n__count_i}\\n\");\n");
+    let src = main_with("    constant START__COUNT_I := 3;\n    constant PASSES__COUNT_I := 5;\n    variable n__count_i range 0 .. 10 := START__COUNT_I;\n    variable m__count_i range 0 .. 20 := 0;\n    start loop_add if loop_add.restarts() < PASSES__COUNT_I {\n        m__count_i := n__count_i + loop_add.restarts();\n        restart loop_add;\n    } end loop_add\n    n__count_i := m__count_i;\n    write_output(\"{n__count_i}\\n\");\n");
     let l = listing(&src);
     assert!(
         l.contains("omitted  main.lane:4:42  `START__COUNT_I` into `n__count_i` (0 to 10): 3 to 3"),
         "{l}"
     );
-    assert!(l.contains("omitted  main.lane:7:23  `n__count_i + context_add.restarts()` into `m__count_i` (0 to 20): 0 to 14"), "{l}");
+    assert!(l.contains("omitted  main.lane:7:23  `n__count_i + loop_add.restarts()` into `m__count_i` (0 to 20): 0 to 14"), "{l}");
     assert!(
         l.contains("kept     main.lane:10:19  `m__count_i` into `n__count_i` (0 to 10): 0 to 20"),
         "{l}"

@@ -888,28 +888,28 @@ function larger__count_i(a__count_i range 0 .. 100, b__count_i range 0 .. 100) r
 function sum__count_i(void) range 0 .. 1000 {
     variable values__count_i[N__COUNT_I] range 0 .. 100 := { all := 1 };
     variable total__count_i range 0 .. 1000 := 0;
-    start context_sum for value__count_i in values__count_i {
+    start loop_sum for value__count_i in values__count_i {
         total__count_i := total__count_i + value__count_i;
-        restart context_sum;
-    } end context_sum
+        restart loop_sum;
+    } end loop_sum
     return total__count_i;
 }
 
 function count__count_i(void) range 0 .. 10 {
     variable k__count_i range 0 .. 10 := 0;
-    start context_count if context_count.restarts() < N__COUNT_I {
+    start loop_count if loop_count.restarts() < N__COUNT_I {
         k__count_i := k__count_i + 1;
-        restart context_count;
-    } end context_count
+        restart loop_count;
+    } end loop_count
     return k__count_i;
 }
 
 function spin__count_i(x__count_i range 0 .. 100) range 0 .. 100 {
     variable y__count_i range 0 .. 100 := x__count_i;
-    start context_spin if y__count_i > 0 {
+    start loop_spin if y__count_i > 0 {
         y__count_i := y__count_i - 1;
-        restart context_spin;
-    } end context_spin
+        restart loop_spin;
+    } end loop_spin
     return y__count_i;
 }
 ",
@@ -931,17 +931,17 @@ constant SEVEN__COUNT_I := 7;
 
 function digits__count_i(x__count_i range 0 .. 1_000_000) range 0 .. 1_000_000 {
     variable y__count_i range 0 .. 1_000_000 := x__count_i;
-    start context_digits if y__count_i != SEVEN__COUNT_I {
+    start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     return y__count_i;
 }
 ",
         );
         let why = w["digits__count_i"].clone().unwrap_err();
         assert!(
-            why.message.contains("loop `context_digits` has no bound"),
+            why.message.contains("loop `loop_digits` has no bound"),
             "{why:?}"
         );
     }

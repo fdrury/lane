@@ -69,7 +69,7 @@ impl Rng {
 /// An expression. Rendering adds the parentheses R14 needs.
 #[derive(Clone, Debug, PartialEq)]
 pub enum E {
-    /// A name, a literal, `first`, `context_x.restarts()`, ...
+    /// A name, a literal, `first`, `loop_x.restarts()`, ...
     Raw(String),
     /// `-x` or `not x`.
     Un(&'static str, Box<E>),
@@ -545,6 +545,39 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
     }
 }
 
+/// A context that loops, one a `restart` names, is named `loop_`, and any
+/// other `context_` (LN-1012, L0307). The generator names each context
+/// `context_` when it starts it and learns only later whether a `restart`
+/// names it, so the names are settled on the text: every context's name
+/// is unique in a program, and a `restart` always starts its line.
+fn name_loops(text: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let loops: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("restart context_"))
+        .map(|rest| rest.chars().take_while(|c| word(*c)).collect())
+        .collect();
+    if loops.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("context_") {
+        let starts_word = !rest[..at].chars().next_back().is_some_and(word);
+        let tail: String = rest[at + 8..].chars().take_while(|c| word(*c)).collect();
+        out.push_str(&rest[..at]);
+        if starts_word && loops.contains(&tail) {
+            out.push_str("loop_");
+        } else {
+            out.push_str("context_");
+        }
+        out.push_str(&tail);
+        rest = &rest[at + 8 + tail.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 impl Prog {
     /// The program's text, and the statement id of each line (index 0 is
     /// line 1).
@@ -577,7 +610,7 @@ impl Prog {
             render_block(&mut out, 1, &r.body);
             out.line(0, "}", 0);
         }
-        (out.text, out.ids)
+        (name_loops(&out.text), out.ids)
     }
 
     pub fn render(&self) -> String {
@@ -2792,8 +2825,9 @@ impl Gen {
         }
     }
 
-    /// A loop: `if context_x.restarts() < N` on the start line, or a
-    /// block ending `restart context_x if context_x.restarts() < N;`.
+    /// A loop: `if loop_x.restarts() < N` on the start line, or a
+    /// block ending `restart loop_x if loop_x.restarts() < N;`; named
+    /// `loop_` when rendered (`name_loops`).
     fn loop_ctx(&mut self) -> S {
         let id = self.id();
         let name = format!("context_c{}", self.fresh());

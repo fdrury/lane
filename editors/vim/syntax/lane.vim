@@ -59,8 +59,9 @@ syn match laneRep      "[iqrfIQRF]\ze\%(_[nN]\)\=\>" contained nextgroup=laneNul
 syn match laneNullSep  "_\ze[nN]\>" contained nextgroup=laneNullable
 syn match laneNullable "[nN]\>" contained
 
-" Context names: start context_walk ... end context_walk
-syn match laneContextPrefix "\<context_\ze\w" nextgroup=laneContextName
+" Context names: start context_walk ... end context_walk, and a loop's,
+" start loop_walk ... end loop_walk (LN-1012)
+syn match laneContextPrefix "\<\%(context\|loop\)_\ze\w" nextgroup=laneContextName
 syn match laneContextName   "\w\+" contained
 
 " --- Literals --------------------------------------------------------------

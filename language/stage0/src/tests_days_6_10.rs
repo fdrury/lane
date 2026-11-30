@@ -95,7 +95,7 @@ procedure main(void) {
     variable spaced__text[8] := "a b  ";
     input__text := "ab\r\ncde\n\tfgh\r\n";
     // A loop over the lines, each a view to the end of the text.
-    start context_lines if start__count_i < input__text.used() {
+    start loop_lines if start__count_i < input__text.used() {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         lines__count_i := lines__count_i + 1;
         letters__count_i := letters__count_i + LENGTH__COUNT_I;
@@ -106,8 +106,8 @@ procedure main(void) {
             start__count_i := start__count_i + 1;
             leave context_crlf;
         } end context_crlf
-        restart context_lines;
-    } end context_lines
+        restart loop_lines;
+    } end loop_lines
     write_output("{lines__count_i}\n");
     write_output("{letters__count_i}\n");
     start context_written_1 {
@@ -228,11 +228,11 @@ function counted__letter_count(count__count_i range 0 .. 100, letter__character)
 // The first two items of a set, in the same order.
 function top__letter_count_set(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) order (count__count_i descending, letter__character ascending) {
     variable best__letter_count_set[4] order (count__count_i descending, letter__character ascending) := {};
-    start context_take for tally__letter_count in tallies__letter_count_set {
-        leave context_take if best__letter_count_set.used() == TOP__COUNT_I;
+    start loop_take for tally__letter_count in tallies__letter_count_set {
+        leave loop_take if best__letter_count_set.used() == TOP__COUNT_I;
         best__letter_count_set := best__letter_count_set.add(tally__letter_count);
-        restart context_take;
-    } end context_take
+        restart loop_take;
+    } end loop_take
     return best__letter_count_set;
 }
 
@@ -265,8 +265,8 @@ procedure main(void) {
     plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(1, "z"));
     plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "b"));
     write_output("{{");
-    start context_shown_53 for shown_53__letter_count in common__letter_count_set {
-        start context_shown_54 if context_shown_53.restarts() > 0 {
+    start loop_shown_53 for shown_53__letter_count in common__letter_count_set {
+        start context_shown_54 if loop_shown_53.restarts() > 0 {
             write_output(", ");
             leave context_shown_54;
         } end context_shown_54
@@ -276,13 +276,13 @@ procedure main(void) {
         write_output(", letter__character := ");
         write_output("{shown_53__letter_count.letter__character}");
         write_output(" }}");
-        restart context_shown_53;
-    } end context_shown_53
+        restart loop_shown_53;
+    } end loop_shown_53
     write_output("}}");
     write_output("\n");
     write_output("{{");
-    start context_shown_42 for shown_42__letter_count in plain__letter_count_set {
-        start context_shown_43 if context_shown_42.restarts() > 0 {
+    start loop_shown_42 for shown_42__letter_count in plain__letter_count_set {
+        start context_shown_43 if loop_shown_42.restarts() > 0 {
             write_output(", ");
             leave context_shown_43;
         } end context_shown_43
@@ -292,8 +292,8 @@ procedure main(void) {
         write_output(", letter__character := ");
         write_output("{shown_42__letter_count.letter__character}");
         write_output(" }}");
-        restart context_shown_42;
-    } end context_shown_42
+        restart loop_shown_42;
+    } end loop_shown_42
     write_output("}}");
     write_output("\n");
     ends(common__letter_count_set);
@@ -314,8 +314,8 @@ procedure main(void) {
         leave context_shown_49;
     } end context_shown_49
     write_output("{{");
-    start context_shown_50 for shown_50__letter_count in top__letter_count_set(common__letter_count_set) {
-        start context_shown_51 if context_shown_50.restarts() > 0 {
+    start loop_shown_50 for shown_50__letter_count in top__letter_count_set(common__letter_count_set) {
+        start context_shown_51 if loop_shown_50.restarts() > 0 {
             write_output(", ");
             leave context_shown_51;
         } end context_shown_51
@@ -325,15 +325,15 @@ procedure main(void) {
         write_output(", letter__character := ");
         write_output("{shown_50__letter_count.letter__character}");
         write_output(" }}");
-        restart context_shown_50;
-    } end context_shown_50
+        restart loop_shown_50;
+    } end loop_shown_50
     write_output("}}");
     write_output("\n");
     copy__letter_count_set := common__letter_count_set;
     common__letter_count_set := common__letter_count_set.without_first();
     write_output("{{");
-    start context_shown_53 for shown_53__letter_count in common__letter_count_set {
-        start context_shown_54 if context_shown_53.restarts() > 0 {
+    start loop_shown_53 for shown_53__letter_count in common__letter_count_set {
+        start context_shown_54 if loop_shown_53.restarts() > 0 {
             write_output(", ");
             leave context_shown_54;
         } end context_shown_54
@@ -343,63 +343,63 @@ procedure main(void) {
         write_output(", letter__character := ");
         write_output("{shown_53__letter_count.letter__character}");
         write_output(" }}");
-        restart context_shown_53;
-    } end context_shown_53
+        restart loop_shown_53;
+    } end loop_shown_53
     write_output("}}");
     write_output("\n");
     write_output("{copy__letter_count_set.used()}");
     write_output("\n");
     // A priority queue, most common first.
-    start context_drain if copy__letter_count_set.used() > 0 {
+    start loop_drain if copy__letter_count_set.used() > 0 {
         constant NEXT__LETTER_COUNT_N := copy__letter_count_set.first();
         copy__letter_count_set := copy__letter_count_set.without_first();
-        leave context_drain if NEXT__LETTER_COUNT_N is null;
+        leave loop_drain if NEXT__LETTER_COUNT_N is null;
         write_output("{NEXT__LETTER_COUNT_N.letter__character}\n");
         kept__count_i := kept__count_i + 1;
-        restart context_drain;
-    } end context_drain
+        restart loop_drain;
+    } end loop_drain
     write_output("{kept__count_i}\n");
     seen__count_i_set := seen__count_i_set.add(SEEN_MIDDLE__COUNT_I);
     seen__count_i_set := seen__count_i_set.add(SEEN_HIGH__COUNT_I);
     write_output("{{");
-    start context_shown_63 for shown_63__count_i in seen__count_i_set {
-        start context_shown_64 if context_shown_63.restarts() > 0 {
+    start loop_shown_63 for shown_63__count_i in seen__count_i_set {
+        start context_shown_64 if loop_shown_63.restarts() > 0 {
             write_output(", ");
             leave context_shown_64;
         } end context_shown_64
         write_output("{shown_63__count_i}");
-        restart context_shown_63;
-    } end context_shown_63
+        restart loop_shown_63;
+    } end loop_shown_63
     write_output("}}");
     write_output("\n");
-    start context_each for seen__count_i in seen__count_i_set {
+    start loop_each for seen__count_i in seen__count_i_set {
         write_output("{seen__count_i}\n");
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     seen__count_i_set := seen__count_i_set.without_last();
     write_output("{{");
-    start context_shown_63 for shown_63__count_i in seen__count_i_set {
-        start context_shown_64 if context_shown_63.restarts() > 0 {
+    start loop_shown_63 for shown_63__count_i in seen__count_i_set {
+        start context_shown_64 if loop_shown_63.restarts() > 0 {
             write_output(", ");
             leave context_shown_64;
         } end context_shown_64
         write_output("{shown_63__count_i}");
-        restart context_shown_63;
-    } end context_shown_63
+        restart loop_shown_63;
+    } end loop_shown_63
     write_output("}}");
     write_output("\n");
     tags__tag_set := tags__tag_set.add("ab");
     tags__tag_set := tags__tag_set.add("abc");
     tags__tag_set := tags__tag_set.add("b");
     write_output("{{");
-    start context_shown_tags for shown_tag__tag in tags__tag_set {
-        start context_shown_tags_comma if context_shown_tags.restarts() > 0 {
+    start loop_shown_tags for shown_tag__tag in tags__tag_set {
+        start context_shown_tags_comma if loop_shown_tags.restarts() > 0 {
             write_output(", ");
             leave context_shown_tags_comma;
         } end context_shown_tags_comma
         write_output("{shown_tag__tag}");
-        restart context_shown_tags;
-    } end context_shown_tags
+        restart loop_shown_tags;
+    } end loop_shown_tags
     write_output("}}");
     write_output("\n");
     start context_shown_70 if tags__tag_set.contains("ab") {
@@ -509,13 +509,13 @@ fn a_context_that_always_returns_is_a_guard() {
     // Paths that return, restart the context (which tests the condition
     // again), or leave an enclosing context.
     let nested = "    start context_outer {
-        start context_missing if a__count_i_n is null {
+        start loop_missing if a__count_i_n is null {
             start context_which if seen__count_i == 0 {
                 seen__count_i := 1;
-                restart context_missing;
+                restart loop_missing;
             } end context_which
             return 0;
-        } end context_missing
+        } end loop_missing
         start context_other if b__count_i_n is null {
             leave context_outer;
         } end context_other
@@ -529,7 +529,7 @@ fn a_context_that_always_returns_is_a_guard() {
 {nested}}}
 "
     ));
-    // Only that `context_missing`, which restarts, has no bound and no
+    // Only that `loop_missing`, which restarts, has no bound and no
     // measure (L0955, LN-548).
     assert_eq!(nested_codes, vec!["L0955"], "{nested_codes:?}");
     // Not a guard: a path leaves the context itself, there is an `else`,

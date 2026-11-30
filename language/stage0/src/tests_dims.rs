@@ -54,23 +54,23 @@ constant SQUARE__COUNT_I[row: 2, column: 2] := {
 // The sum of a block, whatever its lengths.
 function total__count_i(block__count_i[row:, column:] range 0 .. 99) range 0 .. 10_000 {
     variable sum__count_i range 0 .. 10_000 := 0;
-    start context_rows for line__count_i in block__count_i {
-        start context_columns for cell__count_i in line__count_i {
+    start loop_rows for line__count_i in block__count_i {
+        start loop_columns for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
-            restart context_columns;
-        } end context_columns
-        restart context_rows;
-    } end context_rows
+            restart loop_columns;
+        } end loop_columns
+        restart loop_rows;
+    } end loop_rows
     return sum__count_i;
 }
 
 // The sum of a row or a column: one dimension, so no names.
 function line_total__count_i(line__count_i[] range 0 .. 99) range 0 .. 10_000 {
     variable sum__count_i range 0 .. 10_000 := 0;
-    start context_cells for cell__count_i in line__count_i {
+    start loop_cells for cell__count_i in line__count_i {
         sum__count_i := sum__count_i + cell__count_i;
-        restart context_cells;
-    } end context_cells
+        restart loop_cells;
+    } end loop_cells
     return sum__count_i;
 }
 
@@ -79,13 +79,13 @@ function line_total__count_i(line__count_i[] range 0 .. 99) range 0 .. 10_000 {
 function made_grid__count_i(void) range 0 .. 99 {
     constant TEN__COUNT_I := 10;
     variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 .. 99 := { all := 0 };
-    start context_rows if context_rows.restarts() < made__count_i.row.capacity() {
-        start context_columns if context_columns.restarts() < made__count_i.column.capacity() {
-            made__count_i[row: first + context_rows.restarts(), column: first + context_columns.restarts()] := (context_rows.restarts() * TEN__COUNT_I) + context_columns.restarts();
-            restart context_columns;
-        } end context_columns
-        restart context_rows;
-    } end context_rows
+    start loop_rows if loop_rows.restarts() < made__count_i.row.capacity() {
+        start loop_columns if loop_columns.restarts() < made__count_i.column.capacity() {
+            made__count_i[row: first + loop_rows.restarts(), column: first + loop_columns.restarts()] := (loop_rows.restarts() * TEN__COUNT_I) + loop_columns.restarts();
+            restart loop_columns;
+        } end loop_columns
+        restart loop_rows;
+    } end loop_rows
     return made__count_i;
 }
 
@@ -135,11 +135,11 @@ procedure main(void) {
     write_output(\"board {at__count_i} \");
     at__count_i := board__board.cells__count_i[row: first, column: first + 1];
     write_output(\"{at__count_i}\\n\");
-    start context_walk if context_walk.restarts() < GRID__COUNT_I.row.capacity() {
-        at__count_i := GRID__COUNT_I[row: first + context_walk.restarts(), column: first];
+    start loop_walk if loop_walk.restarts() < GRID__COUNT_I.row.capacity() {
+        at__count_i := GRID__COUNT_I[row: first + loop_walk.restarts(), column: first];
         write_output(\"{at__count_i} \");
-        restart context_walk;
-    } end context_walk
+        restart loop_walk;
+    } end loop_walk
     write_output(\"\\n\");
     return;
 }
@@ -379,13 +379,13 @@ pub(crate) const MAPPED_DIMENSIONS: &str = "constant TWO__COUNT_I := 2;
 constant SIX__COUNT_I := 6;
 function total__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 9999 {
     variable sum__count_i range 0 .. 9999 := 0;
-    start context_rows for line__count_i in grid__count_i {
-        start context_cells for cell__count_i in line__count_i {
+    start loop_rows for line__count_i in grid__count_i {
+        start loop_cells for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
-            restart context_cells;
-        } end context_cells
-        restart context_rows;
-    } end context_rows
+            restart loop_cells;
+        } end loop_cells
+        restart loop_rows;
+    } end loop_rows
     return sum__count_i;
 }
 function corner__count_i(grid__count_i[row:, column:] range 0 .. 99) range 0 .. 99 {

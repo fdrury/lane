@@ -60,7 +60,7 @@ constant LEGS__COUNT_I := 3;
 constant SPAN__COUNT_I := 2;
 
 procedure show(xs__count_i_n[] range 0 .. 9) {
-    start context_each for x__count_i_n in xs__count_i_n {
+    start loop_each for x__count_i_n in xs__count_i_n {
         start context_x on x__count_i_n {
             null {
                 write_output(\"null\\n\");
@@ -71,15 +71,15 @@ procedure show(xs__count_i_n[] range 0 .. 9) {
                 leave context_x;
             }
         } end context_x
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     return;
 }
 
 procedure main(void) {
     variable starts__count_i_n[4] range 0 .. 9 := LEG_STARTS__COUNT_I_N;
     variable n__count_i range 0 .. 4 := LEGS__COUNT_I;
-    start context_legs for start__count_i_n in starts__count_i_n[first .. first + (n__count_i - 1)] {
+    start loop_legs for start__count_i_n in starts__count_i_n[first .. first + (n__count_i - 1)] {
         start context_shown_12 if start__count_i_n is null {
             write_output(\"true\\n\");
             leave context_shown_12;
@@ -87,8 +87,8 @@ procedure main(void) {
             write_output(\"false\\n\");
             leave context_shown_12;
         } end context_shown_12
-        restart context_legs;
-    } end context_legs
+        restart loop_legs;
+    } end loop_legs
     show(starts__count_i_n[first + 1 .. first + SPAN__COUNT_I]);
     show(starts__count_i_n[last .. last]);
     return;

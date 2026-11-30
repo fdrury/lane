@@ -214,13 +214,13 @@ procedure main(void) {
     variable n__count_i range 0 .. 10 := 0;
     -- invariant n__count_i <= LIMIT__COUNT_I;
     variable total__count_i range 0 .. 1000 := 0;
-    start context_count if n__count_i < LIMIT__COUNT_I {
+    start loop_count if n__count_i < LIMIT__COUNT_I {
         -- decreases LIMIT__COUNT_I - n__count_i;
         -- invariant total__count_i <= (n__count_i * LIMIT__COUNT_I);
         total__count_i := total__count_i + capped__count_i(n__count_i, LIMIT__COUNT_I);
         n__count_i := n__count_i + 1;
-        restart context_count;
-    } end context_count
+        restart loop_count;
+    } end loop_count
     write_output(\"{total__count_i}\\n\");
     return;
 }
@@ -267,14 +267,14 @@ fn a_loop_line_needs_the_one_block_of_a_loop() {
     let src = "procedure main(void) {\n    start context_once {\n        -- invariant true;\n        leave context_once;\n    } end context_once\n    return;\n}\n";
     assert_eq!(codes(src), vec!["L0910"]);
     // A loop with two arms.
-    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < 1 {\n        -- invariant true;\n        n__count_i := n__count_i + 1;\n        restart context_n;\n    } else {\n        // done\n        leave context_n;\n    } end context_n\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < 1 {\n        -- invariant true;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } else {\n        // done\n        leave loop_n;\n    } end loop_n\n    return;\n}\n";
     assert_eq!(codes(src), vec!["L0910"]);
 }
 
 #[test]
 fn proof_line_types_and_effects_are_checked() {
     // A measure is a whole number.
-    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < 1 {\n        -- decreases true;\n        n__count_i := n__count_i + 1;\n        restart context_n;\n    } end context_n\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < 1 {\n        -- decreases true;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return;\n}\n";
     assert!(codes(src).contains(&"L0908"), "{:?}", codes(src));
     // A condition is a flag.
     let src = "procedure p(x__count_i range 0 .. 9)\n-- requires x__count_i;\n{\n    return;\n}\n";
@@ -298,20 +298,20 @@ fn recursion_lines_on_a_routine_that_never_recurses() {
 
 #[test]
 fn a_false_loop_invariant_stops_the_program() {
-    let src = "constant THREE__COUNT_I := 3;\nconstant TWO__COUNT_I := 2;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < THREE__COUNT_I {\n        -- invariant n__count_i < TWO__COUNT_I;\n        n__count_i := n__count_i + 1;\n        restart context_n;\n    } end context_n\n    return;\n}\n";
+    let src = "constant THREE__COUNT_I := 3;\nconstant TWO__COUNT_I := 2;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < THREE__COUNT_I {\n        -- invariant n__count_i < TWO__COUNT_I;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return;\n}\n";
     assert_eq!(run(src), Err(vec!["L1023"]));
 }
 
 #[test]
 fn a_measure_that_doesnt_shrink_stops_the_program() {
     // Not smaller at the `restart`.
-    let src = "constant TEN__COUNT_I := 10;\nconstant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < THREE__COUNT_I {\n        -- decreases TEN__COUNT_I - (n__count_i * 0);\n        n__count_i := n__count_i + 1;\n        restart context_n;\n    } end context_n\n    return;\n}\n";
+    let src = "constant TEN__COUNT_I := 10;\nconstant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < THREE__COUNT_I {\n        -- decreases TEN__COUNT_I - (n__count_i * 0);\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return;\n}\n";
     assert_eq!(run(src), Err(vec!["L1024"]));
     // Below 0 as a pass starts.
-    let src = "constant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < THREE__COUNT_I {\n        -- decreases 1 - n__count_i;\n        n__count_i := n__count_i + 1;\n        restart context_n if n__count_i < THREE__COUNT_I;\n        leave context_n;\n    } end context_n\n    return;\n}\n";
+    let src = "constant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < THREE__COUNT_I {\n        -- decreases 1 - n__count_i;\n        n__count_i := n__count_i + 1;\n        restart loop_n if n__count_i < THREE__COUNT_I;\n        leave loop_n;\n    } end loop_n\n    return;\n}\n";
     assert_eq!(run(src), Err(vec!["L1024"]));
     // A guarded restart that shrinks it runs.
-    let src = "constant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start context_n if n__count_i < THREE__COUNT_I {\n        -- decreases THREE__COUNT_I - n__count_i;\n        n__count_i := n__count_i + 1;\n        restart context_n if n__count_i < THREE__COUNT_I;\n        leave context_n;\n    } end context_n\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
+    let src = "constant THREE__COUNT_I := 3;\n\nprocedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    start loop_n if n__count_i < THREE__COUNT_I {\n        -- decreases THREE__COUNT_I - n__count_i;\n        n__count_i := n__count_i + 1;\n        restart loop_n if n__count_i < THREE__COUNT_I;\n        leave loop_n;\n    } end loop_n\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
     assert_eq!(run(src).unwrap(), "3\n");
 }
 
@@ -326,10 +326,10 @@ fn a_proof_line_may_read_restarts() {
     // LN-1102: a measure or invariant reading `.restarts()`, with no
     // statement of the loop reading it, gave the counter no slot, and
     // the VM and native code read slot `u32::MAX`.
-    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 .. LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start context_loop {\n        -- decreases LIMIT__COUNT_I - context_loop.restarts();\n        -- invariant (context_loop.restarts() + left__count_i) == LIMIT__COUNT_I;\n        leave context_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart context_loop;\n    } end context_loop\n    write_output(\"{left__count_i}\\n\");\n    return;\n}\n";
+    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 .. LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start loop_loop {\n        -- decreases LIMIT__COUNT_I - loop_loop.restarts();\n        -- invariant (loop_loop.restarts() + left__count_i) == LIMIT__COUNT_I;\n        leave loop_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart loop_loop;\n    } end loop_loop\n    write_output(\"{left__count_i}\\n\");\n    return;\n}\n";
     assert_eq!(codes(src), Vec::<&str>::new());
     assert_eq!(run(src).unwrap(), "0\n");
     // A measure that doesn't shrink still stops the program.
-    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 .. LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start context_loop {\n        -- decreases LIMIT__COUNT_I + context_loop.restarts();\n        leave context_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart context_loop;\n    } end context_loop\n    return;\n}\n";
+    let src = "constant LIMIT__COUNT_I := 10;\n\nprocedure main(void) {\n    variable left__count_i range 0 .. LIMIT__COUNT_I := LIMIT__COUNT_I;\n    start loop_loop {\n        -- decreases LIMIT__COUNT_I + loop_loop.restarts();\n        leave loop_loop if left__count_i == 0;\n        left__count_i := left__count_i - 1;\n        restart loop_loop;\n    } end loop_loop\n    return;\n}\n";
     assert_eq!(run(src), Err(vec!["L1024"]));
 }

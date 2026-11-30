@@ -454,11 +454,11 @@ procedure main(void) {
     // A loop's measure is one whole number.
     let looped = "procedure main(void) {
     variable n__count_i range 0 .. 9 := 9;
-    start context_down if n__count_i > 0 {
+    start loop_down if n__count_i > 0 {
         -- decreases n__count_i, n__count_i;
         n__count_i := n__count_i - 1;
-        restart context_down;
-    } end context_down
+        restart loop_down;
+    } end loop_down
     return;
 }
 ";

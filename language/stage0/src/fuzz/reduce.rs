@@ -142,7 +142,7 @@ fn stmt_exprs(s: &mut S) -> Vec<&mut E> {
 /// pre-order); false when there are fewer.
 fn with_expr(p: &mut Prog, k: usize, f: &mut dyn FnMut(&mut E)) -> bool {
     fn walk(e: &mut E, k: &mut usize, f: &mut dyn FnMut(&mut E)) -> bool {
-        // A loop's bound, `context_x.restarts() < N`, is left alone: made
+        // A loop's bound, `loop_x.restarts() < N`, is left alone: made
         // `true`, or `0 < N`, the loop would never end.
         if let E::Bin("<" | "<=", a, _) = e {
             if matches!(a.as_ref(), E::Raw(s) if s.ends_with(".restarts()")) {
@@ -348,7 +348,12 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
             .map(|k| lines[k].matches(shown).count())
             .sum();
         before += line[..a].matches(shown).count();
-        fixes.push((id, shown.to_string(), before, range));
+        // The text names a loop `loop_c7`; the program, which names its
+        // contexts before it knows which loop, `context_c7` (`name_loops`).
+        let unnamed = shown
+            .replace("loop_c", "context_c")
+            .replace("loop_w", "context_w");
+        fixes.push((id, unnamed, before, range));
     }
     let mut done = 0;
     for (id, shown, nth, range) in fixes {

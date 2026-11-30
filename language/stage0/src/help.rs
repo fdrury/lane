@@ -396,7 +396,7 @@ RANGES OF WHOLE NUMBERS
       variable total__count_i range ? := 0;
   That works when every store is bounded: a running total needs a loop
   whose number of passes is known (a for-each over an array,
-  `if context_x.restarts() < N`, or a counter `if i__count_i < LIMIT`
+  `if loop_x.restarts() < N`, or a counter `if i__count_i < LIMIT`
   stepped on every pass). Otherwise Lane says which store is unbounded
   (L0723), and you declare the range. Constants need none. Until the
   prover exists, every store the compiler can't prove in range is checked
@@ -451,7 +451,7 @@ NUMBERS HAVE NAMES
   recipes. In every other expression only `0` and `1` appear (and so
   `-1`); any other number is a constant named for what it means (L0851):
       constant LETTERS__COUNT_I := 26;
-      start context_letters if context_letters.restarts() < LETTERS__COUNT_I {
+      start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
   That holds in contracts, indices (`x[first + HEADER__COUNT_I]`), view
   lengths, loop bounds, and masks (`LOW_BYTE__BITS32 := 0xFF`).
   Characters and text are not numbers, and are written anywhere.
@@ -469,6 +469,11 @@ CAPITALS
   (`LETTERS__COUNT_I`, `AND__GATE`), and everything else is lower case,
   types included (`record wheel_state {`, L0906), as a type is where it
   is a value's unit (`front__wheel_state`).
+
+  A context's name says whether it loops: a context a `restart` names
+  is `loop_` (`start loop_items for item__count_i in items__count_i {`),
+  and any other `context_` (`start context_found on comma__count_i_n {`),
+  so the start line shows whether the block can run again (L0307).
 
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)
@@ -562,7 +567,7 @@ VALUES THAT MAY BE MISSING
       } end context_found
   When absence means the input is malformed or the work is done, guard
   it; after the guard the value is known present:
-      leave context_lines if COMMA__COUNT_I_N is null;
+      leave loop_lines if COMMA__COUNT_I_N is null;
       return null if COMMA__COUNT_I_N is null;   (in a function)
   A guard that needs statements first is a context that always returns:
       start context_missing if COMMA__COUNT_I_N is null {
@@ -611,14 +616,14 @@ POSITIONS: ANCHORED INDICES
       x[first + i]        i positions after it (`first + y + 1` chains)
       x[last]             the last position; `x[last - 1]` before it
       line__text[line__text.used()]      just after the used text
-      x[first + context_walk.restarts()] the pass number of a context
+      x[first + loop_walk.restarts()]    the pass number of a loop
       line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]
                                          a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
   has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
   dimension has its own anchor: `grid[x: first + i, y: first + j]`. A
   bare number or name, `x[0]` or `x[i]`, is an error (L0827) that says
-  what to write; so is `x[context_walk.restarts()]`, since a pass
+  what to write; so is `x[loop_walk.restarts()]`, since a pass
   number is a count, not an anchor.
 
 NAMED DIMENSIONS

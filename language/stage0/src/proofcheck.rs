@@ -1175,10 +1175,10 @@ procedure main(void) {
 
 procedure main(void) {
     variable n__count_i range ? := 0;
-    start context_n if context_n.restarts() < LIMIT__COUNT_I {
+    start loop_n if loop_n.restarts() < LIMIT__COUNT_I {
         n__count_i := n__count_i + 1;
-        restart context_n;
-    } end context_n
+        restart loop_n;
+    } end loop_n
     start context_written_1 {
         constant SHOWN_1__COUNT_I := n__count_i + 1;
         write_output(\"{SHOWN_1__COUNT_I}\");

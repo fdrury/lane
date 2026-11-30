@@ -19,6 +19,11 @@ use crate::span::Span;
 
 pub const CONTEXT_PREFIX: &str = "context_";
 
+/// A context that loops, one a `restart` names, is named `loop_x`; any
+/// other `context_x` (R39, LN-311, LN-1012). Both prefixes are reserved
+/// for contexts.
+pub const LOOP_PREFIX: &str = "loop_";
+
 /// Check basic shape rules shared by every kind of name.
 pub fn check_shape(text: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool {
     let bad = |msg: &str, diags: &mut Vec<Diagnostic>| {
@@ -47,6 +52,19 @@ pub fn check_shape(text: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool 
 
 pub fn is_context_name(norm: &str) -> bool {
     norm.starts_with(CONTEXT_PREFIX) && norm.len() > CONTEXT_PREFIX.len()
+}
+
+pub fn is_loop_name(norm: &str) -> bool {
+    norm.starts_with(LOOP_PREFIX) && norm.len() > LOOP_PREFIX.len()
+}
+
+/// The prefix of a name reserved for contexts, `context_` or `loop_`, if
+/// it starts with one. A value whose description is the word itself,
+/// `loop__count_i`, has `__` there, not the prefix.
+pub fn context_prefix(norm: &str) -> Option<&'static str> {
+    [CONTEXT_PREFIX, LOOP_PREFIX]
+        .into_iter()
+        .find(|p| norm.starts_with(p) && !norm[p.len()..].starts_with('_'))
 }
 
 /// A type's name is lower case, records, choices, outcomes, and named

@@ -126,10 +126,10 @@ procedure main(void) {
     variable word__text[LETTERS__COUNT_I] := \"abc\";
     variable total__count_i range 0 .. 1000 := 0;
     variable mask__bits32 := to_bits32(PATTERN__COUNT_I);
-    start context_letters if context_letters.restarts() < LETTERS__COUNT_I {
+    start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
         total__count_i := total__count_i + 1;
-        restart context_letters;
-    } end context_letters
+        restart loop_letters;
+    } end loop_letters
     write_output(\"{total__count_i}\\n\");
     start context_written_1 {
         constant SHOWN_1__COUNT_I := LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1];
@@ -169,7 +169,7 @@ fn a_number_anywhere_else_is_l0851() {
         ("    x__count_i := -2;\n", "2"),
         ("    write_output(word__text[first + 2]);\n", "2"),
         ("    write_output(word__text[first + 1 .. first + 3]);\n", "3"),
-        ("    start context_x if context_x.restarts() < 10 {\n        restart context_x;\n    } end context_x\n", "10"),
+        ("    start loop_x if loop_x.restarts() < 10 {\n        restart loop_x;\n    } end loop_x\n", "10"),
         ("    b__bits32 := b__bits32 and 0xFF;\n", "0xFF"),
         ("    b__bits32 := b__bits32 << 8;\n", "8"),
         ("    b__bits32 := to_bits32(12_345);\n", "12_345"),

@@ -101,7 +101,7 @@ pub(crate) fn division_program() -> (String, String) {
         }
     }
     let mut src = format!(
-        "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start context_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + context_each.restarts()]);\n        restart context_each;\n    }} end context_each\n"
+        "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);\n        restart loop_each;\n    }} end loop_each\n"
     );
     src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807, d__count_i range -4 .. 4) {\n");
     for m in METHODS {
@@ -142,7 +142,7 @@ pub(crate) fn conversion_program() -> (String, String) {
         }
     }
     let mut src = format!(
-        "constant HALF_LENGTHS__HALF_METRES_I := {{\n{halves}}};\nconstant FOOT_LENGTHS__FEET_I := {{\n{feet}}};\n\nprocedure main(void) {{\n    start context_halves for h__half_metres_i in HALF_LENGTHS__HALF_METRES_I {{\n        from_half(h__half_metres_i);\n        restart context_halves;\n    }} end context_halves\n    start context_feet for f__feet_i in FOOT_LENGTHS__FEET_I {{\n        from_feet(f__feet_i);\n        restart context_feet;\n    }} end context_feet\n"
+        "constant HALF_LENGTHS__HALF_METRES_I := {{\n{halves}}};\nconstant FOOT_LENGTHS__FEET_I := {{\n{feet}}};\n\nprocedure main(void) {{\n    start loop_halves for h__half_metres_i in HALF_LENGTHS__HALF_METRES_I {{\n        from_half(h__half_metres_i);\n        restart loop_halves;\n    }} end loop_halves\n    start loop_feet for f__feet_i in FOOT_LENGTHS__FEET_I {{\n        from_feet(f__feet_i);\n        restart loop_feet;\n    }} end loop_feet\n"
     );
     src.push_str("    return;\n}\n");
     for (unit, name) in [("half", "h__half_metres_i"), ("feet", "f__feet_i")] {

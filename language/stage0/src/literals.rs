@@ -15,7 +15,7 @@
 //!   contract restates a size or limit, so it names it;
 //! - a view's start and length are expressions read when the program runs
 //!   (`line__text[first + 6 .. first + 12]` names both), not declared sizes;
-//! - `context_x.restarts() < 10` names its bound;
+//! - `loop_x.restarts() < 10` names its bound;
 //! - bit-pattern literals are numbers written in hex or binary: a mask's
 //!   meaning is what its name says (`LOW_BYTE__BITS32 := 0xFF`), so only
 //!   the patterns 0 and 1 are allowed in an expression;

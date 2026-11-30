@@ -834,10 +834,10 @@ procedure busy(void) {
 
 procedure spin__count_i(old__count_i range 0 .. 1000) range 0 .. 1000 {
     variable y__count_i range 0 .. 1000 := old__count_i;
-    start context_digits if y__count_i != SEVEN__COUNT_I {
+    start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     return y__count_i;
 }
 ";

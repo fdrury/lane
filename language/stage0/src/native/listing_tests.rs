@@ -280,26 +280,26 @@ procedure main(void) {
     variable steps__count_i[heading] range ? := { all := 0 };
     variable facing__heading := NORTH__HEADING;
     variable total__count_i range 0 .. 10 := 0;
-    start context_walk if total__count_i < WALK_STEPS__COUNT_I {
+    start loop_walk if total__count_i < WALK_STEPS__COUNT_I {
         facing__heading := turned__heading(facing__heading);
         steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1;
         total__count_i := total__count_i + 1;
-        restart context_walk;
-    } end context_walk
-    start context_count if context_count.restarts() < COUNTED__COUNT_I {
-        write_output(\"{context_count.restarts()}\");
+        restart loop_walk;
+    } end loop_walk
+    start loop_count if loop_count.restarts() < COUNTED__COUNT_I {
+        write_output(\"{loop_count.restarts()}\");
         write_output(\"\\n\");
-        restart context_count;
-    } end context_count
+        restart loop_count;
+    } end loop_count
     write_output(\"{{\");
-    start context_steps for step__count_i in steps__count_i {
-        start context_comma if context_steps.restarts() > 0 {
+    start loop_steps for step__count_i in steps__count_i {
+        start context_comma if loop_steps.restarts() > 0 {
             write_output(\", {step__count_i}\");
-            restart context_steps;
+            restart loop_steps;
         } end context_comma
         write_output(\"{step__count_i}\");
-        restart context_steps;
-    } end context_steps
+        restart loop_steps;
+    } end loop_steps
     write_output(\"}}\\n\");
     write_output(\"{squares__count_i(LARGER_SIDE__COUNT_I)[last]}\");
     write_output(\"\\n\");
@@ -445,16 +445,16 @@ constant STARTS__COUNT_I := 8;
 constant COLUMN__COUNT_I := 2;
 function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100 {
     variable lit__count_i range 0 .. 100 := 0;
-    start context_rows for row__flag in block__flag {
-        start context_lights for light__flag in row__flag {
+    start loop_rows for row__flag in block__flag {
+        start loop_lights for light__flag in row__flag {
             start context_lit if light__flag {
                 lit__count_i := lit__count_i + 1;
                 leave context_lit;
             } end context_lit
-            restart context_lights;
-        } end context_lights
-        restart context_rows;
-    } end context_rows
+            restart loop_lights;
+        } end loop_lights
+        restart loop_rows;
+    } end loop_rows
     return lit__count_i;
 }
 function corner__count_i(block__flag[x:, y:]) range 0 .. 100 {
@@ -462,11 +462,11 @@ function corner__count_i(block__flag[x:, y:]) range 0 .. 100 {
 }
 procedure main(void) {
     variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
-    start context_rows if context_rows.restarts() < STARTS__COUNT_I {
-        write_output(\"{lit_in__count_i(grid__flag[x: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I])}\");
+    start loop_rows if loop_rows.restarts() < STARTS__COUNT_I {
+        write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I])}\");
         write_output(\"\\n\");
-        restart context_rows;
-    } end context_rows
+        restart loop_rows;
+    } end loop_rows
     write_output(\"{lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I])}\");
     write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
@@ -474,13 +474,13 @@ procedure main(void) {
 }
 function lit_on__count_i(line__flag[]) range 0 .. 100 {
     variable lit__count_i range 0 .. 100 := 0;
-    start context_lights for light__flag in line__flag {
+    start loop_lights for light__flag in line__flag {
         start context_lit if light__flag {
             lit__count_i := lit__count_i + 1;
             leave context_lit;
         } end context_lit
-        restart context_lights;
-    } end context_lights
+        restart loop_lights;
+    } end loop_lights
     return lit__count_i;
 }
 ";

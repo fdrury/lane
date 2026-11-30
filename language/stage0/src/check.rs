@@ -1205,12 +1205,12 @@ impl Checker {
 
     fn check_value_name(&mut self, name: &Name, is_constant: bool) {
         let shaped = names::check_shape(&name.text, name.span, &mut self.diags);
-        if shaped && name.norm.starts_with(names::CONTEXT_PREFIX) {
+        if let (true, Some(prefix)) = (shaped, names::context_prefix(&name.norm)) {
             self.err(
                 "L0402",
                 name.span,
                 format!(
-                    "`{}` uses the `context_` prefix, which is reserved for contexts",
+                    "`{}` uses the `{prefix}` prefix, which is reserved for contexts",
                     name.text
                 ),
             );
@@ -1803,7 +1803,7 @@ impl Checker {
             None => anchored_text(i),
         };
         let (written_tail, better_tail) = (tail_text(&written, tail), tail_text(&better, tail));
-        // `x[first + context_x.restarts()]`: a pass number is a count, not an
+        // `x[first + loop_x.restarts()]`: a pass number is a count, not an
         // anchor (LN-316), so the reader needn't know it starts at 0.
         let restarts = match &i.kind {
             ExprKind::Restarts(c) => Some(c),
@@ -2001,7 +2001,7 @@ impl Checker {
         if !names::check_shape(&name.text, name.span, &mut self.diags) {
             return false;
         }
-        if name.norm.contains("__") || name.norm.starts_with(names::CONTEXT_PREFIX) {
+        if name.norm.contains("__") || names::context_prefix(&name.norm).is_some() {
             self.err_help(
                 "L0803",
                 name.span,
@@ -2037,7 +2037,7 @@ impl Checker {
             || names::collection(norm).is_some()
             || names::nullable_base(norm).is_some()
             || ["_i", "_q", "_r", "_f"].iter().any(|s| norm.ends_with(s));
-        let problem = if norm.contains("__") || norm.starts_with(names::CONTEXT_PREFIX) {
+        let problem = if norm.contains("__") || names::context_prefix(norm).is_some() {
             Some(format!("`{}` is not a type name", t.name.text))
         } else if reserved {
             Some(format!(
@@ -2877,11 +2877,11 @@ impl Checker {
                             )),
                         );
                     }
-                    if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
+                    if let Some(prefix) = names::context_prefix(&f.name.norm) {
                         self.err(
                             "L0402",
                             f.name.span,
-                            "the `context_` prefix is reserved for contexts",
+                            format!("the `{prefix}` prefix is reserved for contexts"),
                         );
                     }
                     let mut sym = Sym::callable(f.is_procedure, f.result.is_some(), f.params.len());
@@ -4569,16 +4569,45 @@ impl Checker {
         }
     }
 
-    /// Naming rules shared by every context.
-    fn check_context_names(&mut self, name: &Name, end_name: &Name) {
-        if !names::is_context_name(&name.norm) {
+    /// Naming rules shared by every context. `loops`: a `restart` names
+    /// it, so it is named `loop_x`; any other is `context_x` (R39,
+    /// LN-1012).
+    fn check_context_names(&mut self, name: &Name, end_name: &Name, loops: bool) {
+        let (want, other) = if loops {
+            (names::LOOP_PREFIX, names::CONTEXT_PREFIX)
+        } else {
+            (names::CONTEXT_PREFIX, names::LOOP_PREFIX)
+        };
+        let named = names::is_context_name(&name.norm) || names::is_loop_name(&name.norm);
+        if !named {
             self.diags.push(
                 Diagnostic::error(
                     "L0401",
                     name.span,
-                    format!("context name `{}` must start with `context_`", name.text),
+                    format!(
+                        "context name `{}` must start with `context_`, or `loop_` for a context that loops",
+                        name.text
+                    ),
                 )
-                .with_help(format!("rename it `context_{}`", name.text)),
+                .with_help(format!("rename it `{want}{}`", name.text)),
+            );
+        } else if name.norm.starts_with(other) {
+            let rest = &name.text[other.len()..];
+            let msg = if loops {
+                format!(
+                    "`{}` loops, since a `restart` names it, so it is named `loop_{rest}`",
+                    name.text
+                )
+            } else {
+                format!(
+                    "`{}` never restarts, so it doesn't loop and is named `context_{rest}`",
+                    name.text
+                )
+            };
+            self.diags.push(
+                Diagnostic::error("L0307", name.span, msg).with_help(format!(
+                    "rename it `{want}{rest}`, here and wherever it is named: a context that loops is named `loop_`, any other `context_` (LN-1012)"
+                )),
             );
         } else {
             names::check_shape(&name.text, name.span, &mut self.diags);
@@ -4878,7 +4907,8 @@ impl Checker {
                 default,
                 end_name,
             } => {
-                self.check_context_names(name, end_name);
+                let blocks: Vec<&Block> = arms.iter().map(|a| &a.body).chain(default).collect();
+                self.check_context_names(name, end_name, restarts_in(&blocks, &name.norm));
                 if !arms.is_empty() {
                     match default {
                         // R49 (narrowed): only chains with `else if` need a final `else`.
@@ -5022,7 +5052,8 @@ impl Checker {
                 branches,
                 end_name,
             } => {
-                self.check_context_names(name, end_name);
+                let blocks: Vec<&Block> = branches.iter().map(|b| &b.body).collect();
+                self.check_context_names(name, end_name, restarts_in(&blocks, &name.norm));
                 self.expr(value);
                 self.check_on_cases(name, value, branches);
                 let path = path_of(value);
@@ -5080,7 +5111,7 @@ impl Checker {
                 "L0812",
                 value.span,
                 "`on` acts on a single value, not an array",
-                "use `start context_each for item in array { ... }`, then `on` the item",
+                "use `start loop_each for item in array { ... }`, then `on` the item",
             );
             return;
         }
@@ -6429,7 +6460,7 @@ impl Checker {
                             "`{}` takes bytes (`byte` or `bits8`), text, a character, or a number, not {article} {desc}",
                             b.name
                         ),
-                        "write the items one at a time: `start context_each for x in xs { write_output(x); ... }`",
+                        "write the items one at a time: `start loop_each for x in xs { write_output(x); ... }`",
                     );
                 }
                 continue;

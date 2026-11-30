@@ -800,17 +800,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0412",
         "`for` needs an array or a collection",
-        "`start context_each for item in array { ... }` visits each element of an array \
+        "`start loop_each for item in array { ... }` visits each element of an array \
       (R76), or each item of a collection (R92): a queue oldest first, a set in sorted \
       order, and a map's keys in sorted order. `restart` moves to the next item and \
-      `leave` stops early. The current position is `context_each.restarts()`. The items \
+      `leave` stops early. The current position is `loop_each.restarts()`. The items \
       are copied when the context starts, so changing the collection inside doesn't \
       change what is visited.",
     ),
     (
         "L0905",
         "`restarts() <=` (warning)",
-        "`.restarts()` starts at 0, so `context_x.restarts() < N` runs exactly N times and \
+        "`.restarts()` starts at 0, so `loop_x.restarts() < N` runs exactly N times and \
       `<= N` runs N + 1 times, a classic off-by-one. If N + 1 passes are intended, say so \
       with `< N + 1`.",
     ),
@@ -828,10 +828,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A loop that is one array operation (warning)",
         "A counted loop whose body stores each element of an array from the elements of \
       arrays at the same position, single values, and the operators that work on arrays \
-      is one array operation (LN-590, LN-597): `start context_add if \
-      context_add.restarts() < N__COUNT_I { c__count_i[first + context_add.restarts()] := \
-      a__count_i[first + context_add.restarts()] + 1; restart context_add; } end \
-      context_add` is `c__count_i[first .. first + (N__COUNT_I - 1)] := a__count_i[first for \
+      is one array operation (LN-590, LN-597): `start loop_add if \
+      loop_add.restarts() < N__COUNT_I { c__count_i[first + loop_add.restarts()] := \
+      a__count_i[first + loop_add.restarts()] + 1; restart loop_add; } end \
+      loop_add` is `c__count_i[first .. first + (N__COUNT_I - 1)] := a__count_i[first for \
       N__COUNT_I] + 1;`. The array form has no counter, no bound to prove, and one \
       statement to cover. A warning, never an error, on in every build; it flags only \
       loops whose array form gives the same results (no early exit, no condition on an \
@@ -970,6 +970,23 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       method if the delta grows), or make a whole number fixed point with `to_fixed(n)`.",
     ),
     (
+        "L0307",
+        "A loop is named `loop_`",
+        "A context that loops is named `loop_`, and any other `context_` (R39, LN-311, \
+      LN-1012), so a reader knows from the start line whether the block can run again, \
+      without reading every arm for a `restart`. A context loops when a `restart` names \
+      it, from any of its arms or from a context inside it: a for-each that moves to the \
+      next item, a context whose arms are tested again (a while loop), and an `on` that \
+      looks at its value again. A context no `restart` names runs at most once, a block, \
+      an `if`, or a dispatch, whatever its form, so a for-each that only ever leaves is a \
+      `context_` too. `leave` and `return` don't make a loop. Ada and C mark a loop by its \
+      keyword (`loop`, `while`, `for`); in Lane one construct is both the block and the \
+      loop, so the name carries the mark.\n\
+      Fix: rename the context as the help says, at `start`, at `end`, and wherever a \
+      `leave`, `restart`, or `.restarts()` names it: `start loop_find for item__count_i \
+      in items__count_i { ... restart loop_find; } end loop_find`.",
+    ),
+    (
         "L0308",
         "A whole number and fixed point mixed",
         "A whole number becomes fixed point only by `to_fixed(n)` (exact), and fixed point \
@@ -1031,14 +1048,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0401",
-        "Context name must start with `context_`",
-        "Every context name starts with the reserved prefix `context_` (R39), e.g. \
-      `start context_scan_sensors {`.",
+        "Context name must start with `context_` or `loop_`",
+        "Every context name starts with a reserved prefix (R39): `loop_` for a context \
+      that loops, one a `restart` names (`start loop_scan if ... { ... restart loop_scan; \
+      } end loop_scan`), and `context_` for any other (`start context_check {`). L0307 \
+      says which one a context needs.",
     ),
     (
         "L0402",
-        "`context_` prefix is reserved",
-        "Only contexts may use names beginning with `context_` (R39). Rename this item.",
+        "`context_` and `loop_` prefixes are reserved",
+        "Only contexts may use names beginning with `context_` or `loop_` (R39, LN-1012). \
+      Rename this item.",
     ),
     (
         "L0403",
@@ -1548,8 +1568,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       everything they read and interval arithmetic (R98). A store that keeps growing the \
       value, such as a running total in a loop, is calculated only when it adds or subtracts \
       (`x + d`, possibly clamped with `minimum`/`maximum`) and the number of passes is \
-      bounded: a for-each over an array or collection of known size, `start context_x if \
-      context_x.restarts() < N`, or a counter on the start line (`if i__count_i < \
+      bounded: a for-each over an array or collection of known size, `start loop_x if \
+      loop_x.restarts() < N`, or a counter on the start line (`if i__count_i < \
       LIMIT__COUNT_I`, with `i__count_i` stepped by at least 1 before every `restart`). \
       Then the range is the stored values plus the passes times the step. Otherwise declare \
       a range (`range LOW .. HIGH`), which is checked where the value is stored, or bound \
@@ -1996,7 +2016,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       build to show that it ends (R77, LN-548): `-- decreases e;` first in its block, a \
       whole number that is at least 0 on each pass and smaller at each `restart`, as \
       SPARK's `Loop_Variant` and Dafny's `decreases` are. Bounded by construction are a \
-      for-each, a guard `context_x.restarts() < N`, and a counter compared with a limit, \
+      for-each, a guard `loop_x.restarts() < N`, and a counter compared with a limit, \
       whose passes the compiler counts itself. A development build warns, since the \
       program may still end; `lane check --proven` and `lane build --proven` refuse it. \
       Fix: write the measure (`-- decreases last_index__count_i - at__count_i;`), or bound \
@@ -2611,8 +2631,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - `name.used()` of an array or text, the end of its used part: \
       `line__text[line__text.used()]`.\n\
       A context's pass number is a count, not an anchor (LN-316): `x[first + \
-      context_walk.restarts()]`, `x[first + context_walk.restarts() + 1]`, never \
-      `x[context_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
+      loop_walk.restarts()]`, `x[first + loop_walk.restarts() + 1]`, never \
+      `x[loop_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
       After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
       an operator of its own (R14): `x[first + (i - 1)]`; a chain of `+` needs none: \
       `x[first + y + 1]`. The anchor is written once: `x[first + w - 1]` is \
@@ -3151,7 +3171,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       only `0` and `1` are written, so `-1` too. That includes `requires` and `ensures` (a \
       bound there restates a limit, so it names it), an index's offset (`x[first + 2]`), a \
       view's start and length (`line__text[first + 6 .. first + 12]`), a loop's bound \
-      (`context_x.restarts() < 10`), and bit-pattern literals other than 0 and 1 (`0xFF` is a \
+      (`loop_x.restarts() < 10`), and bit-pattern literals other than 0 and 1 (`0xFF` is a \
       mask: name what it selects, `LOW_BYTE__BITS32`). Characters and text are not numbers \
       and are written anywhere.\n\
       Fix: declare a constant named for what the number means, with the unit its place needs \

@@ -357,14 +357,14 @@ impl<'a> Parser<'a> {
         Some(match word {
             "while" | "loop" | "do" => (
                 "Lane has no `while`: loops are contexts",
-                "start context_name if condition { ...; restart context_name; } end context_name (count passes with context_name.restarts())",
+                "start loop_name if condition { ...; restart loop_name; } end loop_name (count passes with loop_name.restarts())",
             ),
             "foreach" => (
                 "Lane writes `for` on a context's start line",
-                "start context_each for item__unit in array { ...; restart context_each; } end context_each",
+                "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each",
             ),
-            "break" => ("Lane has no `break`", "write `leave context_name;`"),
-            "continue" => ("Lane has no `continue`", "write `restart context_name;`"),
+            "break" => ("Lane has no `break`", "write `leave loop_name;`"),
+            "continue" => ("Lane has no `continue`", "write `restart loop_name;`"),
             "elif" | "elsif" | "elseif" => (
                 "Lane writes `else if`",
                 "start context_name if a { ... } else if b { ... } else { ... } end context_name",
@@ -2414,7 +2414,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::For) => {
                 self.diags.push(
                     Diagnostic::error("L0212", start, "`for` goes on a context's start line")
-                        .with_help("start context_each for item__unit in array { ...; restart context_each; } end context_each"),
+                        .with_help("start loop_each for item__unit in array { ...; restart loop_each; } end loop_each"),
                 );
                 Err(())
             }

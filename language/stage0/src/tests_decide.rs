@@ -175,13 +175,13 @@ procedure main(void) {
     variable n__count_i range 0 .. 20 := 0;
     variable m__count_i range 0 .. 20 := 0;
     -- invariant m__count_i <= LIMIT__COUNT_I;
-    start context_count if n__count_i < LIMIT__COUNT_I {
+    start loop_count if n__count_i < LIMIT__COUNT_I {
         -- invariant n__count_i < LIMIT__COUNT_I;
         -- invariant n__count_i < HALF__COUNT_I;
         n__count_i := n__count_i + 1;
         m__count_i := n__count_i;
-        restart context_count;
-    } end context_count
+        restart loop_count;
+    } end loop_count
     write_output(\"{m__count_i}\\n\");
     return;
 }

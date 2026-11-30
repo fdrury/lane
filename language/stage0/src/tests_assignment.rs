@@ -78,12 +78,12 @@ function last_even__count_i_n(xs__count_i[] range 0 .. 9) range 0 .. 9 {
     variable found__count_i_n range 0 .. 9;
     return null if xs__count_i.capacity() == 0;
     found__count_i_n := null;
-    start context_each for x__count_i in xs__count_i {
-        restart context_each if (x__count_i mod TWO__COUNT_I) != 0;
+    start loop_each for x__count_i in xs__count_i {
+        restart loop_each if (x__count_i mod TWO__COUNT_I) != 0;
         found__count_i_n := x__count_i;
-        restart context_each;
+        restart loop_each;
     }
-    end context_each
+    end loop_each
     return found__count_i_n;
 }
 
@@ -295,7 +295,7 @@ fn a_variable_assigned_on_every_path_may_be_read() {
         // A loop that assigns it before it reads it, on every pass.
         "    start context_l {\n        x__count_i := a__count_i;\n        leave context_l if x__count_i > 0;\n        leave context_l;\n    }\n    end context_l\n    return x__count_i;\n",
         // A for-each that reads it only after assigning it in the pass.
-        "    start context_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart context_e if x__count_i > 0;\n        restart context_e;\n    }\n    end context_e\n    return 0;\n",
+        "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e if x__count_i > 0;\n        restart loop_e;\n    }\n    end loop_e\n    return 0;\n",
         // A guard context that always returns, then the assignment.
         "    start context_g if a__count_i == 0 {\n        return 0;\n    }\n    end context_g\n    x__count_i := a__count_i;\n    return x__count_i;\n",
     ];
@@ -333,13 +333,13 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
         ),
         // A for-each with no items.
         (
-            "    start context_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart context_e;\n    }\n    end context_e\n    return x__count_i;\n",
-            "when `context_e` (line 4) has no items",
+            "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e;\n    }\n    end loop_e\n    return x__count_i;\n",
+            "when `loop_e` (line 4) has no items",
         ),
         // Assigned later in the loop's body than it is read: the first
         // pass reads it unassigned.
         (
-            "    start context_l {\n        leave context_l if x__count_i > 0;\n        x__count_i := a__count_i;\n        restart context_l;\n    }\n    end context_l\n    return 0;\n",
+            "    start loop_l {\n        leave loop_l if x__count_i > 0;\n        x__count_i := a__count_i;\n        restart loop_l;\n    }\n    end loop_l\n    return 0;\n",
             "between its declaration",
         ),
         // Its own right side.

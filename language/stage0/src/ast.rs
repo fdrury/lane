@@ -151,7 +151,7 @@ pub enum ExprKind {
     },
     /// `a.capacity()` (fixed capacity, compile-time) or `text.used()` (how much is
     /// in use: padded text up to the last non-space). R58.
-    /// `context_x.restarts()`: how many times the context has restarted,
+    /// `loop_x.restarts()`: how many times the context has restarted,
     /// starting at 0 (R77).
     Restarts(Name),
     Length {
@@ -224,7 +224,7 @@ pub enum ExprKind {
     },
     /// `first` inside an index or a view's start (R99): the first
     /// position, 0. Every index is written from an anchor (`first`,
-    /// `last`, `x.used()`, or `context_x.restarts()`), so the source never
+    /// `last`, `x.used()`, or `loop_x.restarts()`), so the source never
     /// shows a bare position.
     First,
     /// `last` inside an index or a view's start (R99): the last position

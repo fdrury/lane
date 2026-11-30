@@ -287,7 +287,7 @@ fn stores_need_the_destination_unit() {
         // A count destination takes no other unit.
         "    variable n__count_i range ? := t__seconds_i;\n",
         // For-each items, collection items, and map keys and values.
-        "    variable ts__seconds_i[2] range ? := { all := 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
+        "    variable ts__seconds_i[2] range ? := { all := 0 };\n    start loop_each for d__metres_i in ts__seconds_i {\n        restart loop_each;\n    } end loop_each\n",
         "    variable q__metres_i_queue[2] range ? := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
         "    variable q__metres_i_set[2] range ? := {};\n    variable found__flag := q__metres_i_set.index_of(t__seconds_i) is null;\n",
         "    variable q__metres_i_set[2] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
@@ -555,31 +555,31 @@ procedure main(void) {
     v__metres_per_second_i := wind__knots_i.round_nearest_even();
     write_output(\"{v__metres_per_second_i}\\n\");
     write_output(\"{far__kilometres_i}\\n\");
-    start context_each for half__half_metres_i in halves__half_metres_i {
+    start loop_each for half__half_metres_i in halves__half_metres_i {
         m__metres_i := half__half_metres_i.round_nearest_even();
         write_output(\"{m__metres_i}\\n\");
         m__metres_i := half__half_metres_i.round_toward_negative();
         write_output(\"{m__metres_i}\\n\");
         m__metres_i := half__half_metres_i.round_toward_positive();
         write_output(\"{m__metres_i}\\n\");
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     write_output(\"{{\");
-    start context_shown_53 for shown_53__metres_i in row__metres_i {
-        start context_shown_55 if context_shown_53.restarts() > 0 {
+    start loop_shown_53 for shown_53__metres_i in row__metres_i {
+        start context_shown_55 if loop_shown_53.restarts() > 0 {
             write_output(\", \");
             leave context_shown_55;
         } end context_shown_55
         write_output(\"{shown_53__metres_i}\");
-        restart context_shown_53;
-    } end context_shown_53
+        restart loop_shown_53;
+    } end loop_shown_53
     write_output(\"}}\");
     write_output(\"\\n\");
     show_metres(n__metres_i_n);
-    start context_items for item__metres_i in q__metres_i_queue {
+    start loop_items for item__metres_i in q__metres_i_queue {
         write_output(\"{item__metres_i}\\n\");
-        restart context_items;
-    } end context_items
+        restart loop_items;
+    } end loop_items
     map__count_i_to_metres_i_map[1] := k__kilometres_i;
     show_metres(map__count_i_to_metres_i_map[1]);
     write_output(\"{trip__leg.length__metres_i}\\n\");
@@ -788,7 +788,7 @@ fn conversions_only_where_a_value_is_stored() {
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    m__metres_i_to_count_i_map[a__feet_i] := 1;\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(a__feet_i));\n",
         "    variable bs__metres_i[2] range ? := fs__feet_i;\n",
-        "    start context_each for x__metres_i in fs__feet_i {\n        restart context_each;\n    } end context_each\n",
+        "    start loop_each for x__metres_i in fs__feet_i {\n        restart loop_each;\n    } end loop_each\n",
         "    variable n__feet_i_n range ? := null;\n    variable o__metres_i_n range ? := n__feet_i_n;\n",
     ] {
         assert_eq!(check(line), vec!["L0713"], "{line}");
@@ -978,7 +978,7 @@ procedure main(void) {
     variable takeoff__timestamp_seconds_i range ? := DEPARTURE__TIMESTAMP_SECONDS_I;
     variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + DURATION__SECONDS_I;
     variable flight__seconds_i range ? := landing__timestamp_seconds_i - takeoff__timestamp_seconds_i;
-    start context_each for t__celsius_i in temps__celsius_i {
+    start loop_each for t__celsius_i in temps__celsius_i {
         f__fahrenheit_i := t__celsius_i.round_toward_negative();
         write_output(\"{f__fahrenheit_i}\\n\");
         f__fahrenheit_i := t__celsius_i.round_toward_positive();
@@ -995,8 +995,8 @@ procedure main(void) {
         write_output(\"{k__absolute_centikelvin_i}\\n\");
         write_output(\"{absolute__absolute_kelvin_i(t__celsius_i)}\");
         write_output(\"\\n\");
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     d__kelvin_i := warming__kelvin_i(MORNING__CELSIUS_I, AFTERNOON__CELSIUS_I);
     r__rankine_i := d__kelvin_i.round_nearest_even();
     write_output(\"{r__rankine_i}\\n\");
@@ -1018,7 +1018,7 @@ procedure main(void) {
         leave context_written_2;
     } end context_written_2
     write_output(\"\\n\");
-    start context_stamps for s__timestamp_seconds_i in stamps__timestamp_seconds_i {
+    start loop_stamps for s__timestamp_seconds_i in stamps__timestamp_seconds_i {
         m__clock_minutes_i := s__timestamp_seconds_i.round_nearest_even();
         write_output(\"{m__clock_minutes_i}\\n\");
         m__clock_minutes_i := s__timestamp_seconds_i.round_toward_negative();
@@ -1027,8 +1027,8 @@ procedure main(void) {
         write_output(\"{m__clock_minutes_i}\\n\");
         e__early_seconds_i := s__timestamp_seconds_i;
         write_output(\"{e__early_seconds_i}\\n\");
-        restart context_stamps;
-    } end context_stamps
+        restart loop_stamps;
+    } end loop_stamps
     write_output(\"{flight__seconds_i}\\n\");
     return;
 }

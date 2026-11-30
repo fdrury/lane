@@ -20,6 +20,7 @@ best__position_i_n         best | __ | position | _ | i                     | _ 
                            description, separator, unit, `_`, representation letter, `_`, nullable
 INPUT_CAPACITY__COUNT_I    INPUT_CAPACITY | __ | COUNT | _ | I
 context_walk               context_ | walk
+loop_walk                  loop_ | walk
 ```
 
 | Part | Example | VS Code scope | Vim group |
@@ -33,7 +34,7 @@ context_walk               context_ | walk
 | Constant or choice member | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
 | Type name, where it is declared (type names are lower case, LN-1317) | `wheel_state` in `record wheel_state {` | `entity.name.type.lane` | `laneType` |
 | Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
-| Context prefix and name | `context_` + `walk` | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
+| Context prefix and name | `context_` + `walk`, or `loop_` + `walk` for a context that loops (LN-1012) | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
 
 **Proof lines** (LN-206), `-- requires ...;`, `-- ensures ...;`,
 `-- decreases ...;`, `-- invariant ...;`, `-- recursion <= N;`, and
@@ -66,7 +67,7 @@ for features such as auto-closing quotes typed right after them.
 **Notepad++ cannot colour parts of a word.** Its UDL format only matches
 whole words or word prefixes, so in Notepad++ a name like
 `floor__count_i` is one colour. It colours keywords by kind, comments,
-strings, numbers, operators, and every `context_...` name (by prefix).
+strings, numbers, operators, and every `context_...` and `loop_...` name (by prefix).
 It cannot tell constants from other names.
 
 **Later:** the Lane language server (planned) will send *semantic

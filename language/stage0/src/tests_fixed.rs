@@ -375,10 +375,10 @@ pub(crate) fn random_fixed_program() -> (String, String) {
     );
     src.push_str(
         "procedure main(void) {
-    start context_each for a__count_q in XS__COUNT_Q {
-        show(a__count_q, XS__COUNT_Q[last - context_each.restarts()]);
-        restart context_each;
-    } end context_each
+    start loop_each for a__count_q in XS__COUNT_Q {
+        show(a__count_q, XS__COUNT_Q[last - loop_each.restarts()]);
+        restart loop_each;
+    } end loop_each
     return;
 }
 

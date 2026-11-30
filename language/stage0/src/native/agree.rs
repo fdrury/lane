@@ -459,11 +459,11 @@ procedure main(void) {
             gear__gear_state_n := PARK__GEAR_STATE,
         },
     };
-    start context_frames for f__frame in FRAMES__FRAME {
+    start loop_frames for f__frame in FRAMES__FRAME {
         show(f__frame);
         guarded(f__frame.gear__gear_state_n);
-        restart context_frames;
-    } end context_frames
+        restart loop_frames;
+    } end loop_frames
     start context_last if last__gear_state_n is not null {
         start context_l on last__gear_state_n {
             PARK__GEAR_STATE {
@@ -543,7 +543,7 @@ procedure main(void) {
     variable status__run_status := SUCCESS__RUN_STATUS;
     variable best__run_status := FAILURE__RUN_STATUS;
     variable last__run_status_n := null;
-    start context_steps for step__run_status in steps__run_status {
+    start loop_steps for step__run_status in steps__run_status {
         status__run_status := worse__run_status(status__run_status, step__run_status);
         best__run_status := minimum(best__run_status, step__run_status);
         start context_late if (last__run_status_n is not null) and (last__run_status_n < step__run_status) {
@@ -551,8 +551,8 @@ procedure main(void) {
             leave context_late;
         } end context_late
         last__run_status_n := step__run_status;
-        restart context_steps;
-    } end context_steps
+        restart loop_steps;
+    } end loop_steps
     show(status__run_status);
     write_output(" ");
     show(best__run_status);
@@ -778,16 +778,16 @@ procedure main(void) {
     variable grid__count_i[row: 2, col: 3] range 0 .. 99 := { all := 1 };
     variable n__count_i range 0 .. 5 := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
-    start context_each for x__count_i in xs__count_i[first + 1 .. first + n__count_i] {
+    start loop_each for x__count_i in xs__count_i[first + 1 .. first + n__count_i] {
         xs__count_i[first + 1] := xs__count_i[first + 1] + x__count_i;
         write_output("{x__count_i}");
-        restart context_each;
-    } end context_each
-    start context_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1), col: last] {
+        restart loop_each;
+    } end loop_each
+    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1), col: last] {
         grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
         write_output("{g__count_i}");
-        restart context_column;
-    } end context_column
+        restart loop_column;
+    } end loop_column
     write_output(" ");
     write_output("{xs__count_i.sum()}");
     write_output(" ");
@@ -900,11 +900,11 @@ procedure main(void) {
     #[test]
     fn text_literals_pass_as_bytes() {
         let src = r#"procedure show(data__byte[]) {
-    start context_each for b__byte in data__byte {
+    start loop_each for b__byte in data__byte {
         write_output("{to_count(b__byte)}");
         write_output(" ");
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     write_output("{data__byte.capacity()}");
     write_output("\n");
     return;

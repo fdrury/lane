@@ -920,7 +920,7 @@ constant NINE_CODE__COUNT_I := 57;
 
 function numbers_of__parsed_numbers(line__text[]) {
     variable found__count_i_set[16] range 0 .. 9 := {};
-    start context_each for c__character in line__text {
+    start loop_each for c__character in line__text {
         start context_digit if character_code(c__character) < ZERO_CODE__COUNT_I {
             return MALFORMED__PARSED_NUMBERS;
         } end context_digit
@@ -928,8 +928,8 @@ function numbers_of__parsed_numbers(line__text[]) {
             return MALFORMED__PARSED_NUMBERS;
         } end context_high
         found__count_i_set := found__count_i_set.add(character_code(c__character) - ZERO_CODE__COUNT_I);
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     return NUMBERS__PARSED_NUMBERS(found__count_i_set);
 }
 ";

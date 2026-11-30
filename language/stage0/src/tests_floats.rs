@@ -144,7 +144,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
         }
     }
     let mut src = format!(
-        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start context_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart context_each;\n    }} end context_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;\n"
+        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808 .. 9_223_372_036_854_775_807 := 0;\n"
     );
     for m in crate::ast::Rounding::METHODS {
         src.push_str(&format!(
@@ -747,14 +747,14 @@ pub(crate) fn random_float_program() -> (String, String) {
     );
     src.push_str(
         "procedure main(void) {
-    start context_wild for w__count_f in WILD__COUNT_F {
+    start loop_wild for w__count_f in WILD__COUNT_F {
         write_output(\"{w__count_f:exact}\\n\");
-        restart context_wild;
-    } end context_wild
-    start context_each for a__count_f in TAME__COUNT_F {
-        show(a__count_f, TAME__COUNT_F[last - context_each.restarts()]);
-        restart context_each;
-    } end context_each
+        restart loop_wild;
+    } end loop_wild
+    start loop_each for a__count_f in TAME__COUNT_F {
+        show(a__count_f, TAME__COUNT_F[last - loop_each.restarts()]);
+        restart loop_each;
+    } end loop_each
     return;
 }
 
@@ -850,10 +850,10 @@ procedure main(void) {
     q__count_f_queue := q__count_f_queue.add(HALF__COUNT_F);
     xs__count_f[first + 1] := 1.0f;
     m__count_f_n := xs__count_f[first + 1];
-    start context_each for x__count_f in xs__count_f {
+    start loop_each for x__count_f in xs__count_f {
         write_output("{x__count_f:exact}\n");
-        restart context_each;
-    } end context_each
+        restart loop_each;
+    } end loop_each
     start context_m on m__count_f_n {
         null {
             leave context_m;
@@ -957,14 +957,14 @@ pub(crate) fn random_float32_program() -> (Vec<crate::Recipe>, String, String) {
     );
     src.push_str(
         "procedure main(void) {
-    start context_wild for w__volts_f in WILD__VOLTS_F {
+    start loop_wild for w__volts_f in WILD__VOLTS_F {
         write_output(\"{w__volts_f:exact}\\n\");
-        restart context_wild;
-    } end context_wild
-    start context_each for a__volts_f in TAME__VOLTS_F {
-        show(a__volts_f, TAME__VOLTS_F[last - context_each.restarts()], LOAD__OHMS_F[first + context_each.restarts()]);
-        restart context_each;
-    } end context_each
+        restart loop_wild;
+    } end loop_wild
+    start loop_each for a__volts_f in TAME__VOLTS_F {
+        show(a__volts_f, TAME__VOLTS_F[last - loop_each.restarts()], LOAD__OHMS_F[first + loop_each.restarts()]);
+        restart loop_each;
+    } end loop_each
     return;
 }
 
