@@ -9194,6 +9194,8 @@ which padded text allowed: 2015 day 10 read digits until a non-digit
 (the padding's space ended the loop; an input with no final line break
 now stops with L1001), 2015 day 19 and 2016 day 17 built text by writing
 past its end, and 2016 day 16 grew its disk the same way. None checked
-or ran differently until a run reached them. Fixed: day 10 tests the
-length first, days 19 and 17 join text with holes, and day 16's disk is
+or ran differently until a run reached them. 2016 day 17 also wrote its
+path with no line break after it, so its answers shared a line once the
+padding was gone. Fixed: day 10 tests the length first, days 19 and 17
+join text with holes, day 17 ends its path's line, and day 16's disk is
 a character array (`dragon_data__character`).
