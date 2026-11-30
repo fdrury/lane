@@ -191,7 +191,10 @@ the proof-line words (scope `proof`: `requires`, `ensures`, `decreases`,
 `invariant`, `recursion`, `derives`, `from`) only inside a proof line,
 so a record may be called `Invariant`. VS Code and Vim colour those only
 in proof lines; a Notepad++ UDL can't keep a list to one delimiter, so
-it colours them everywhere. The bakery's words (scope `bakery`) are
+it colours them everywhere. `ordered` (scope `declarations`, LN-300) is
+a keyword only in recipes and `.liner` specs, before `choice`; one
+grammar serves every file, so the editors colour it everywhere, which
+does no harm, since a name in a program always has a `__`. The bakery's words (scope `bakery`) are
 reserved only in the bakery, where they name no block, so they are in no
 `.lane` grammar; `channel` and `shared` (scope `name-end`) end a
 connection's name, as `queue` ends a collection's (LN-512).

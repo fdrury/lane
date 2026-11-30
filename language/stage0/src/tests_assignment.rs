@@ -146,11 +146,11 @@ procedure main(void) {
         DARK__SHADE := NINE__COUNT_I,
     };
     write_output("{total__count_i}\n");
-    write_output(grid__count_i[x: first, y: first]);
+    write_output("{grid__count_i[x: first, y: first]}");
     write_output("\n");
-    write_output(grid__count_i[x: last, y: first + 1]);
+    write_output("{grid__count_i[x: last, y: first + 1]}");
     write_output("\n");
-    write_output(plot__plot.cells__count_i[last]);
+    write_output("{plot__plot.cells__count_i[last]}");
     write_output("\n");
     write_output("{plot__plot.label__text}\n");
     start context_shown_29 on shade__shade {
@@ -174,11 +174,11 @@ procedure main(void) {
     } end context_shown_34
     write_output("{line__text}\n");
     write_hex(to_bits64(to_count(masks__bits8[last])), DIGITS8__COUNT_I);
-    write_output(by_shade__count_i[DARK__SHADE]);
+    write_output("{by_shade__count_i[DARK__SHADE]}");
     write_output("\n");
-    write_output(sign__count_i(-NINE__COUNT_I));
+    write_output("{sign__count_i(-NINE__COUNT_I)}");
     write_output("\n");
-    write_output(sign__count_i(0));
+    write_output("{sign__count_i(0)}");
     write_output("\n");
     line__text := { all := "-" };
     write_output("{line__text}\n");
@@ -193,15 +193,15 @@ procedure main(void) {
         "h",
     };
     write_output("{line__text}\n");
-    write_output(character_code(CONTROLS__TEXT[first]));
+    write_output("{character_code(CONTROLS__TEXT[first])}");
     write_output("\n");
-    write_output(character_code(CONTROLS__TEXT[first + 1]));
+    write_output("{character_code(CONTROLS__TEXT[first + 1])}");
     write_output("\n");
-    write_output(character_code(CONTROLS__TEXT[first + TWO__COUNT_I]));
+    write_output("{character_code(CONTROLS__TEXT[first + TWO__COUNT_I])}");
     write_output("\n");
-    write_output(character_code(CONTROLS__TEXT[last - 1]));
+    write_output("{character_code(CONTROLS__TEXT[last - 1])}");
     write_output("\n");
-    write_output(character_code(CONTROLS__TEXT[last]));
+    write_output("{character_code(CONTROLS__TEXT[last])}");
     write_output("\n");
     return;
 }
@@ -490,15 +490,35 @@ fn refills_are_checked_as_declarations_are() {
 #[test]
 fn the_control_escapes_are_one_character_each() {
     let src = "procedure main(void) {
-    write_output(character_code(\"\\a\"));
+    start context_written_1 {
+        constant SHOWN_1__COUNT_I := character_code(\"\\a\");
+        write_output(\"{SHOWN_1__COUNT_I}\");
+        leave context_written_1;
+    } end context_written_1
     write_output(\"\\n\");
-    write_output(character_code(\"\\b\"));
+    start context_written_2 {
+        constant SHOWN_2__COUNT_I := character_code(\"\\b\");
+        write_output(\"{SHOWN_2__COUNT_I}\");
+        leave context_written_2;
+    } end context_written_2
     write_output(\"\\n\");
-    write_output(character_code(\"\\e\"));
+    start context_written_3 {
+        constant SHOWN_3__COUNT_I := character_code(\"\\e\");
+        write_output(\"{SHOWN_3__COUNT_I}\");
+        leave context_written_3;
+    } end context_written_3
     write_output(\"\\n\");
-    write_output(character_code(\"\\f\"));
+    start context_written_4 {
+        constant SHOWN_4__COUNT_I := character_code(\"\\f\");
+        write_output(\"{SHOWN_4__COUNT_I}\");
+        leave context_written_4;
+    } end context_written_4
     write_output(\"\\n\");
-    write_output(character_code(\"\\v\"));
+    start context_written_5 {
+        constant SHOWN_5__COUNT_I := character_code(\"\\v\");
+        write_output(\"{SHOWN_5__COUNT_I}\");
+        leave context_written_5;
+    } end context_written_5
     write_output(\"\\n\");
     return;
 }

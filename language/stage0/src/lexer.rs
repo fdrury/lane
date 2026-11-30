@@ -92,6 +92,9 @@ pub enum Kw {
     // 120.0 delta 0.01`, or after a constant's name: `constant
     // GAIN__RATIO_Q delta 1/256 := 0.5;`.
     Delta,
+    // A choice whose members are in order (LN-300): `ordered choice Gear
+    // { ... }`. A keyword only where types are declared (K11).
+    Ordered,
 }
 
 impl Kw {
@@ -104,12 +107,18 @@ impl Kw {
     }
 
     /// The keyword `lower` spells where the lexer is, in a proof line or
-    /// not: a proof-line word is a name elsewhere (K11).
-    fn in_text(lower: &str, proof_line: bool) -> Option<Kw> {
+    /// not, and in a file that declares types or not: a proof-line word
+    /// is a name elsewhere, and a declarations word is a name in a
+    /// program (K11).
+    fn in_text(lower: &str, proof_line: bool, declarations: bool) -> Option<Kw> {
         KEYWORDS
             .iter()
             .find(|entry| entry.word == lower)
-            .filter(|entry| proof_line || entry.scope != Scope::Proof)
+            .filter(|entry| match entry.scope {
+                Scope::Proof => proof_line,
+                Scope::Declarations => declarations,
+                _ => true,
+            })
             .and_then(|entry| entry.token)
     }
 }
@@ -149,6 +158,9 @@ pub enum Scope {
     Source,
     /// Proof lines only, from a line's `-- ` to its `;` (LN-206).
     Proof,
+    /// The files that declare types only: recipes, and `.liner` specs
+    /// (LN-664). In a `.lane` program the word is a name.
+    Declarations,
     /// The bakery only (LN-512): its scheduling words.
     Bakery,
     /// Only as the last word of a name, as `channel` ends a connection's
@@ -161,6 +173,7 @@ impl Scope {
         match self {
             Scope::Source => "source",
             Scope::Proof => "proof",
+            Scope::Declarations => "declarations",
             Scope::Bakery => "bakery",
             Scope::NameEnd => "name-end",
         }
@@ -212,6 +225,17 @@ const fn proof(word: &'static str, token: Kw) -> KeywordEntry {
         kind: KeywordKind::Contract,
         token: Some(token),
         scope: Scope::Proof,
+        built: true,
+    }
+}
+
+/// A keyword of the files that declare types only (K11).
+const fn declarations(word: &'static str, token: Kw) -> KeywordEntry {
+    KeywordEntry {
+        word,
+        kind: KeywordKind::Declaration,
+        token: Some(token),
+        scope: Scope::Declarations,
         built: true,
     }
 }
@@ -335,6 +359,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `start context_x on compare(a, b) { above { ... } overlap { ... }
     // below { ... } } end context_x` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
+    // A choice whose members are in order (LN-300), before its `choice`:
+    // `ordered choice Gear { ... }` gives it `<`, `minimum` and
+    // `maximum`. Reserved only where types are declared, in recipes and
+    // `.liner` specs (K11).
+    declarations("ordered", Kw::Ordered),
     // Concurrency (LN-500 to LN-512, LN-072): `channel` and `shared` end a
     // connection's name, as `queue` ends a collection's; the scheduling
     // words belong to the bakery alone.
@@ -525,6 +554,74 @@ pub enum LexPart {
     Hole(Vec<(String, Span)>),
     /// `{name:money}` (LN-484): the hole's path and the format's name.
     Formatted(Vec<(String, Span)>, (String, Span)),
+    /// `{total__count_i(xs__count_i)}`, `{grid__character[k]}` (LN-1240):
+    /// a call, an element, or a field of one, as written, where it starts,
+    /// and the format's name after a colon, if any. The parser reads it.
+    Expr(String, Span, Option<(String, Span)>),
+}
+
+/// A hole's content and its format's name, split at its first colon
+/// outside brackets (`{grid__count_i[x: k, y: 0]:money}`).
+fn split_format(text: &str) -> (&str, Option<&str>) {
+    let mut depth = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        match b {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' if depth > 0 => depth -= 1,
+            b':' if depth == 0 => return (&text[..i], Some(&text[i + 1..])),
+            _ => {}
+        }
+    }
+    (text, None)
+}
+
+/// Is `text` a hole's call, element, or field of one (LN-1240): a name,
+/// then calls `(...)`, indices `[...]`, and fields or methods `.name`, in
+/// any order, with no operator outside the brackets? Inside them anything
+/// a hole can hold goes (an index's `first + k`); the parser reads it, and
+/// reports a `(` closed by `]`. The stage 1 lexer's
+/// `hole_expression__flag` is the same rule.
+fn expr_hole(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if !bytes.first().is_some_and(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut depth = 0usize;
+    let mut brackets = false;
+    // At the top: what came before, a word's byte, a closing bracket, or
+    // a dot.
+    let mut prev = b'a';
+    for &b in bytes {
+        let open = b == b'(' || b == b'[';
+        let close = b == b')' || b == b']';
+        if depth > 0 {
+            if open {
+                depth += 1;
+            } else if close {
+                depth -= 1;
+                if depth == 0 {
+                    prev = b;
+                }
+            }
+            continue;
+        }
+        let after_value = word(prev) || prev == b')' || prev == b']';
+        let ok = if open || b == b'.' {
+            after_value
+        } else {
+            word(b) && (word(prev) || prev == b'.')
+        };
+        if !ok {
+            return false;
+        }
+        if open {
+            depth = 1;
+            brackets = true;
+        }
+        prev = b;
+    }
+    depth == 0 && brackets && prev != b'.'
 }
 
 /// Is `text` a hole's content: one name, or a field path (`car.speed__count_i`)?
@@ -628,6 +725,25 @@ fn first_on_line(bytes: &[u8], pos: usize) -> bool {
 /// Tokenize `source`. Line numbers of `//` comments are appended to
 /// `comment_lines` (used to require explanations in empty `else` arms).
 pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u32>) -> Vec<Token> {
+    lex_in(source, diags, comment_lines, false)
+}
+
+/// `lex` for a file that declares types, a recipe or a `.liner` spec,
+/// where the declarations words are keywords too (K11).
+pub fn lex_declarations(
+    source: &str,
+    diags: &mut Vec<Diagnostic>,
+    comment_lines: &mut Vec<u32>,
+) -> Vec<Token> {
+    lex_in(source, diags, comment_lines, true)
+}
+
+fn lex_in(
+    source: &str,
+    diags: &mut Vec<Diagnostic>,
+    comment_lines: &mut Vec<u32>,
+    declarations: bool,
+) -> Vec<Token> {
     let mut c = Cursor {
         bytes: source.as_bytes(),
         pos: 0,
@@ -756,7 +872,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             }
             let text = &source[start..c.pos];
             let lower = text.to_ascii_lowercase();
-            let tok = match Kw::in_text(&lower, proof_open) {
+            let tok = match Kw::in_text(&lower, proof_open, declarations) {
                 Some(k) => Tok::Keyword(k),
                 None => Tok::Ident(text.to_string()),
             };
@@ -1104,25 +1220,41 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     }
                     c.bump();
                     // `{name:money}` names a bakery format (LN-484).
-                    let (path, format) = match inner.split_once(':') {
-                        Some((p, f)) => (p, Some(f)),
-                        None => (inner, None),
-                    };
-                    if !hole_segments(path) || format.is_some_and(|f| !format_name(f)) {
+                    let (path, format) = split_format(inner);
+                    let is_path = hole_segments(path);
+                    let is_expr = !is_path && expr_hole(path);
+                    if !(is_path || is_expr) || format.is_some_and(|f| !format_name(f)) {
                         let message = if inner.is_empty() {
                             "an empty hole `{}`".to_string()
-                        } else if format.is_some() && hole_segments(path) {
+                        } else if format.is_some() && (is_path || is_expr) {
                             format!("`{{{inner}}}` names no format after its `:`")
                         } else {
-                            format!("`{{{inner}}}` is not a name or a field path")
+                            format!("`{{{inner}}}` is not a name, a field, an element, or a call")
                         };
                         diags.push(Diagnostic::error("L0115", span, message).with_help(
-                            "a hole holds one name or field path, `{distance__kilometres_i}` or `{car.speed__count_i}`, and no expression: compute the value into a constant first. A format from the bakery follows a colon with no spaces, `{total__dollars_f:money}`. A brace is written twice, `{{`",
+                            "a hole holds a name, a field, an element, or a call (LN-1240): `{distance__kilometres_i}`, `{car.speed__count_i}`, `{grid__character[k]}`, `{total__count_i(xs__count_i)}`, and no operator outside its brackets: compute such a value into a constant first. A format from the bakery follows a colon with no spaces, `{total__dollars_f:money}`. A brace is written twice, `{{`",
                         ));
                         continue;
                     }
                     if !value.is_empty() {
                         parts.push(LexPart::Text(std::mem::take(&mut value)));
+                    }
+                    if is_expr {
+                        let start = open_col + 1;
+                        let len = path.len() as u32;
+                        let named = format.map(|f| {
+                            let at_col = start + len + 1;
+                            (
+                                f.to_string(),
+                                at(open_line, at_col, at_col + f.len() as u32),
+                            )
+                        });
+                        parts.push(LexPart::Expr(
+                            path.to_string(),
+                            at(open_line, start, start + len),
+                            named,
+                        ));
+                        continue;
                     }
                     let mut col = open_col + 1;
                     let segments = path
@@ -1402,7 +1534,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 61] = [
+    const ALL_KW: [Kw; 62] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1464,6 +1596,7 @@ mod tests {
         Kw::From,
         Kw::Narrow,
         Kw::Delta,
+        Kw::Ordered,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1529,6 +1662,7 @@ mod tests {
             Kw::From => 58,
             Kw::Narrow => 59,
             Kw::Delta => 60,
+            Kw::Ordered => 61,
         }
     }
 
@@ -1592,6 +1726,20 @@ mod tests {
             assert_eq!(tokens[0].tok, Tok::ProofMark);
             assert_eq!(tokens[1].tok, Tok::Keyword(entry.token.unwrap()));
             assert_eq!(tokens[4].tok, Tok::Ident(entry.word.to_string()));
+        }
+    }
+
+    /// K11: `ordered` is a keyword in a recipe or a spec and a name in a
+    /// program.
+    #[test]
+    fn declarations_words_are_keywords_only_where_types_are_declared() {
+        for entry in KEYWORDS.iter().filter(|e| e.scope == Scope::Declarations) {
+            let mut diags = Vec::new();
+            let program = lex(entry.word, &mut diags, &mut Vec::new());
+            assert_eq!(program[0].tok, Tok::Ident(entry.word.to_string()));
+            let recipe = lex_declarations(entry.word, &mut diags, &mut Vec::new());
+            assert_eq!(recipe[0].tok, Tok::Keyword(entry.token.unwrap()));
+            assert!(diags.is_empty(), "{diags:?}");
         }
     }
 

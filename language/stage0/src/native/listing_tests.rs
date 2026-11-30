@@ -287,7 +287,7 @@ procedure main(void) {
         restart context_walk;
     } end context_walk
     start context_count if context_count.restarts() < COUNTED__COUNT_I {
-        write_output(context_count.restarts());
+        write_output(\"{context_count.restarts()}\");
         write_output(\"\\n\");
         restart context_count;
     } end context_count
@@ -301,9 +301,9 @@ procedure main(void) {
         restart context_steps;
     } end context_steps
     write_output(\"}}\\n\");
-    write_output(squares__count_i(LARGER_SIDE__COUNT_I)[last]);
+    write_output(\"{squares__count_i(LARGER_SIDE__COUNT_I)[last]}\");
     write_output(\"\\n\");
-    write_output(squares__count_i(SMALLER_SIDE__COUNT_I)[first]);
+    write_output(\"{squares__count_i(SMALLER_SIDE__COUNT_I)[first]}\");
     write_output(\"\\n\");
     return;
 }
@@ -463,12 +463,12 @@ function corner__count_i(block__flag[x:, y:]) range 0 .. 100 {
 procedure main(void) {
     variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
     start context_rows if context_rows.restarts() < STARTS__COUNT_I {
-        write_output(lit_in__count_i(grid__flag[x: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I]));
+        write_output(\"{lit_in__count_i(grid__flag[x: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR__COUNT_I - 1), y: first + 1 .. first + NEAR__COUNT_I])}\");
         write_output(\"\\n\");
         restart context_rows;
     } end context_rows
-    write_output(lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I]));
-    write_output(corner__count_i(grid__flag));
+    write_output(\"{lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I])}\");
+    write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
     return;
 }

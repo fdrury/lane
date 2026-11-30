@@ -73,14 +73,18 @@ procedure main(void) {
     write_output("{below__count_i}|{letter__character}|{name__text}|{GREETING__TEXT}|{{braces}}\n");
     write_output("{DEEP__COUNT_I} {LIMIT__COUNT_I}\n");
     write_output("{car__car.speed__count_i} {car__car.name__car_name}.\n");
-    write_output(LINE__TEXT.length);
+    write_output("{LINE__TEXT.length}");
     write_output("\n");
     write_output("[{LINE__TEXT}]\n");
     write_output("[{status__text}]\n");
     status__text := "<{below__count_i}>";
     write_output("[{status__text}]\n");
     tell("a{letter__character}b");
-    write_output(shown__count_i("a{letter__character}b"));
+    start context_written_2 {
+        constant SHOWN_2__COUNT_I := shown__count_i("a{letter__character}b");
+        write_output("{SHOWN_2__COUNT_I}");
+        leave context_written_2;
+    } end context_written_2
     write_output("\n");
     start context_maybe on maybe__count_i_n {
         null {
@@ -142,11 +146,17 @@ fn a_hole_holds_one_name() {
         "    write_output(\"{}\");\n",
         "    write_output(\"{a__count_i\");\n",
         "    write_output(\"}\");\n",
-        "    write_output(\"{f__count_i()}\");\n",
+        "    write_output(\"{f__count_i() + 1}\");\n",
+        "    write_output(\"{f__count_i(\"a\")}\");\n",
+        "    write_output(\"{-a__count_i}\");\n",
         "    write_output(\"{ a__count_i }\");\n",
     ] {
         assert!(codes(&main_with(bad)).contains(&"L0115"), "{bad}");
     }
+    // A call, an element, or a field of one goes in a hole as it is
+    // (LN-1240), with any expression inside its brackets.
+    let calls = "function f__count_i(x__count_i range 0 .. 9) range 0 .. 9 {\n    return x__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] range 0 .. 9 := { all := 1 };\n    write_output(\"{f__count_i(a__count_i[first])} {a__count_i[last - 1]} {f__count_i(a__count_i[first] + 1)}\\n\");\n    return;\n}\n";
+    assert!(codes(calls).is_empty(), "{:?}", codes(calls));
     // A brace is written twice, and `{{` alone is a character.
     assert!(codes(&main_with("    write_output(\"{{}}\\n\");\n")).is_empty());
     assert!(codes(&main_with("    variable c__character := \"{{\";\n")).is_empty());

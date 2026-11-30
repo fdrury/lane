@@ -446,7 +446,7 @@ procedure main(void) {
     } end context_shown_111
     write_output("}}");
     write_output("\n");
-    write_output(sum_all__count_i(PRIMES__COUNT_I));
+    write_output("{sum_all__count_i(PRIMES__COUNT_I)}");
     write_output("\n");
     order__count_i := reversed__count_i(order__count_i);
     write_output("{{");
@@ -471,7 +471,7 @@ procedure main(void) {
     } end context_twice
     write_output("}}\n");
     write_output("{log__text}\n");
-    write_output(log__text.size());
+    write_output("{log__text.size()}");
     write_output("\n");
     log__text := "go";
     write_output("{log__text}\n");
@@ -524,19 +524,39 @@ procedure main(void) {
     } end context_shown_137
     write_output(minimum("q", "c"));
     write_output("\n");
-    write_output(maximum(SMALLER__COUNT_I, LARGER__COUNT_I));
+    write_output("{maximum(SMALLER__COUNT_I, LARGER__COUNT_I)}");
     write_output("\n");
-    write_output(absolute_value(BELOW_ZERO__COUNT_I));
+    write_output("{absolute_value(BELOW_ZERO__COUNT_I)}");
     write_output("\n");
-    write_output(character_code("A"));
+    start context_written_7 {
+        constant SHOWN_7__COUNT_I := character_code("A");
+        write_output("{SHOWN_7__COUNT_I}");
+        leave context_written_7;
+    } end context_written_7
     write_output("\n");
-    write_output(-DIVIDEND__COUNT_I rem DIVISOR__COUNT_I);
+    start context_written_1 {
+        constant SHOWN_1__COUNT_I := -DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;
+        write_output("{SHOWN_1__COUNT_I}");
+        leave context_written_1;
+    } end context_written_1
     write_output("\n");
-    write_output(-DIVIDEND__COUNT_I mod DIVISOR__COUNT_I);
+    start context_written_2 {
+        constant SHOWN_2__COUNT_I := -DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;
+        write_output("{SHOWN_2__COUNT_I}");
+        leave context_written_2;
+    } end context_written_2
     write_output("\n");
-    write_output(DIVIDEND__COUNT_I mod -DIVISOR__COUNT_I);
+    start context_written_8 {
+        constant SHOWN_8__COUNT_I := DIVIDEND__COUNT_I mod -DIVISOR__COUNT_I;
+        write_output("{SHOWN_8__COUNT_I}");
+        leave context_written_8;
+    } end context_written_8
     write_output("\n");
-    write_output(DIVIDEND__COUNT_I rem -DIVISOR__COUNT_I);
+    start context_written_9 {
+        constant SHOWN_9__COUNT_I := DIVIDEND__COUNT_I rem -DIVISOR__COUNT_I;
+        write_output("{SHOWN_9__COUNT_I}");
+        leave context_written_9;
+    } end context_written_9
     write_output("\n");
     write_hex(to_bits64(to_count(small__bits8 <<% NIBBLE__COUNT_I)), DIGITS8__COUNT_I);
     write_hex(to_bits64(to_count(small__bits8 >>% ROTATE_PAST_WIDTH__COUNT_I)), DIGITS8__COUNT_I);
@@ -549,7 +569,7 @@ procedure main(void) {
     write_hex(wide__bits64 +% WRAP_STEP__BITS64, DIGITS64__COUNT_I);
     write_hex(wide__bits64 <<% 0, DIGITS64__COUNT_I);
     write_hex(wide__bits64 >> TOP_BIT__COUNT_I, DIGITS64__COUNT_I);
-    write_output(to_count(to_bits32(ROUND_TRIP__COUNT_I)));
+    write_output("{to_count(to_bits32(ROUND_TRIP__COUNT_I))}");
     write_output("\n");
     write_hex(to_bits64(to_count(ALL_ONES__BITS8)), DIGITS8__COUNT_I);
     write_output("{{");
@@ -624,9 +644,9 @@ function clamp__count_i(value__count_i range -1_000_000_000 .. 1_000_000_000) ra
 }
 
 procedure main(void) {
-    write_output(clamp__count_i(INSIDE__COUNT_I));
+    write_output(\"{clamp__count_i(INSIDE__COUNT_I)}\");
     write_output(\"\\n\");
-    write_output(clamp__count_i(OUTSIDE__COUNT_I));
+    write_output(\"{clamp__count_i(OUTSIDE__COUNT_I)}\");
     write_output(\"\\n\");
     return;
 }
@@ -635,13 +655,13 @@ procedure main(void) {
     assert!(o.stderr.contains("called from line 14"), "{}", o.stderr);
     let to_bits = "procedure main(void) {\n    constant PAST_A_BYTE__COUNT_I := 256;\n    variable n__count_i range ? := PAST_A_BYTE__COUNT_I;\n    write_output(to_bits8(n__count_i));\n    return;\n}\n";
     fails("to_bits", to_bits, &[], "L1017", 4);
-    let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(to_count(a__bits32 << n__count_i));\n    return;\n}\n";
+    let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(\"{to_count(a__bits32 << n__count_i)}\");\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 5);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all := 0 };\n    variable i__count_i range ? := -1;\n    write_output(grid__count_i[x: first + 1, y: first + i__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all := 0 };\n    variable i__count_i range ? := -1;\n    write_output(\"{grid__count_i[x: first + 1, y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     let compare = "procedure main(void) {\n    start context_shown_20 if \"ab\" == \"ab\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20\n    write_output(\"\\n\");\n    write_output(\"ab\" == \"abc\");\n    return;\n}\n";
     fails("text_compare", compare, &[], "L1011", 10);
-    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all := 1 };\n    write_output(first_three__count_i(two__count_i)[first]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all := 1 };\n    write_output(\"{first_three__count_i(two__count_i)[first]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
         "procedure main(void) {\n    write_output(\"1\\n\");\n    write_output(\"a\" + 1);\n    return;\n}\n";
@@ -659,10 +679,13 @@ const READ: &str = "procedure main(void) {
     variable tiny__text[4] := { all := \" \" };
     data__text := read_file(\"data.txt\");
     write_output(\"{data__text}\\n\");
-    write_output(data__text.size());
+    write_output(\"{data__text.size()}\");
     write_output(\"\\n\");
-    write_output(file_length(\"data.txt\"));
-    write_output(\"\\n\");
+    start context_length {
+        constant LENGTH__COUNT_I := file_length(\"data.txt\");
+        write_output(\"{LENGTH__COUNT_I}\\n\");
+        leave context_length;
+    } end context_length
     write_output(\"{exact__text}\\n\");
     tiny__text := read_file(\"data.txt\");
     return;
@@ -671,7 +694,7 @@ const READ: &str = "procedure main(void) {
 
 #[test]
 fn files_match_the_vm() {
-    let o = fails("read", READ, &[("data.txt", b"hello")], "L1011", 12);
+    let o = fails("read", READ, &[("data.txt", b"hello")], "L1011", 15);
     assert_eq!(o.stdout, "hello\n5\n5\nhello\n");
     assert!(o.stderr.contains("cannot store 5 items into an array of 4"));
     let bad = fails(
@@ -711,8 +734,10 @@ fn files_match_the_vm() {
 /// at the same place with the same message.
 #[test]
 fn whole_numbers_are_64_bit_on_every_engine() {
-    // Each value is written, then a line break.
-    let out = |e: &str| format!("write_output({e});\n    write_output(\"\\n\");");
+    // Each value is written, then a line break: the extremes in holes,
+    // and each computed value named first (LN-292), in a context of its
+    // own, its line the constant's.
+    let out = |e: &str| format!("write_output(\"{{{e}}}\\n\");");
     let head = format!(
         "constant LARGEST__COUNT_I := 9_223_372_036_854_775_807;
 constant SMALLEST__COUNT_I := -9_223_372_036_854_775_808;
@@ -732,7 +757,13 @@ procedure main(void) {{
         out("small__count_i")
     );
     let program = |lines: &[&str]| {
-        let body: Vec<String> = lines.iter().map(|e| out(e)).collect();
+        let body: Vec<String> = lines
+            .iter()
+            .enumerate()
+            .map(|(k, e)| {
+                format!("start context_value_{k} {{\n        constant VALUE_{k}__COUNT_I := {e};\n        write_output(\"{{VALUE_{k}__COUNT_I}}\\n\");\n        leave context_value_{k};\n    }} end context_value_{k}")
+            })
+            .collect();
         format!("{head}    {}\n    return;\n}}\n", body.join("\n    "))
     };
     // What fits: the extremes, and a remainder of the most negative
@@ -751,7 +782,7 @@ procedure main(void) {{
             0
         )
     );
-    // What doesn't: each stops at line 16 with L1009 after writing the
+    // What doesn't: each stops at line 15 with L1009 after writing the
     // two extremes. The first is the review's case: `(a * a * b) rem c`
     // passed `lane check` and panicked the VM ("remainder with overflow").
     for (k, e) in [
@@ -771,7 +802,7 @@ procedure main(void) {{
             o.stdout, "9223372036854775807\n-9223372036854775808\n",
             "{e}"
         );
-        assert_eq!(error_at(&o), ("L1009".to_string(), 16), "{e}: {}", o.stderr);
+        assert_eq!(error_at(&o), ("L1009".to_string(), 15), "{e}: {}", o.stderr);
     }
 }
 
@@ -1007,12 +1038,12 @@ function kept__count_i_queue(n__count_i range 0 .. 3) range 0 .. 9
 procedure main(void) {
     constant S__SPOT := spot__spot(TWO__COUNT_I);
     constant Q__COUNT_I_QUEUE[4] := kept__count_i_queue(TWO__COUNT_I);
-    write_output(word__text(true).length);
-    write_output(word__text(false).length);
-    write_output(S__SPOT.x__count_i);
-    write_output(Q__COUNT_I_QUEUE.size());
+    write_output("{word__text(true).length}");
+    write_output("{word__text(false).length}");
+    write_output("{S__SPOT.x__count_i}");
+    write_output("{Q__COUNT_I_QUEUE.size()}");
     write_output("\n");
-    write_output(spot__spot(NINE__COUNT_I).x__count_i);
+    write_output("{spot__spot(NINE__COUNT_I).x__count_i}");
     return;
 }
 "#;
@@ -1364,9 +1395,7 @@ procedure main(void) {
         corners__point[first] := corners__point[first].same_place__point().moved__point(JUMP__COUNT_I, JUMP__COUNT_I);
         write_output("Point {{ ");
         write_output("x__count_i := ");
-        write_output(corners__point[first].x__count_i);
-        write_output(", y__count_i := ");
-        write_output(corners__point[first].y__count_i);
+        write_output("{corners__point[first].x__count_i}, y__count_i := {corners__point[first].y__count_i}");
         write_output(" }}");
         write_output("\n");
         show_cell(c__cell);
@@ -1406,7 +1435,7 @@ procedure main(void) {
         } end context_shown_113
         write_output("}}");
         write_output("\n");
-        write_output(c__cell.label__text.size());
+        write_output("{c__cell.label__text.size()}");
         write_output("\n");
         write_output("{{");
         start context_shown_117 for shown_117__point in c__cell.path__point {
@@ -1654,7 +1683,7 @@ fn record_errors_match_the_vm() {
         .contains("cannot store 11 items into an array of 8"));
     let read = wheel.replace(
         "my__car.history__count_i[first + i__count_i] := 1;",
-        "write_output(my__car.history__count_i[first + i__count_i]);",
+        "write_output(\"{my__car.history__count_i[first + i__count_i]}\");",
     );
     typed_fails("read_bounds", &read, "L1001", 14);
     let contract = format!(
@@ -1671,7 +1700,7 @@ function speed__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_00
         slip__count_i := 0,
         brake__flag := false,
     };
-    write_output(w__wheel_state.speed__count_i());
+    write_output(\"{w__wheel_state.speed__count_i()}\");
     write_output(\"\\n\");
 "
         )
@@ -1720,13 +1749,17 @@ fn units_are_compile_time_only() {
     constant SIZE__METRES_I := 7;
     variable a__count_i[to_count(SIZE__METRES_I)] range ? := { all := 1 };
     write_output(\"{v__metres_per_second_i}\\n\");
-    write_output(to_count(d__metres_i) + 1);
+    start context_written_3 {
+        constant SHOWN_3__COUNT_I := to_count(d__metres_i) + 1;
+        write_output(\"{SHOWN_3__COUNT_I}\");
+        leave context_written_3;
+    } end context_written_3
     write_output(\"\\n\");
-    write_output(to_count(-d__metres_i));
+    write_output(\"{to_count(-d__metres_i)}\");
     write_output(\"\\n\");
-    write_output(to_count(FIFTH_BIT__BITS8));
+    write_output(\"{to_count(FIFTH_BIT__BITS8)}\");
     write_output(\"\\n\");
-    write_output(a__count_i.length);
+    write_output(\"{a__count_i.length}\");
     write_output(\"\\n\");
     return;
 }
@@ -2006,10 +2039,10 @@ fn empty_views_and_later_lasts_match_the_vm() {
     let o = fails("later_last_store", &store, &[], "L1002", 6);
     assert!(o.stderr.contains("6:56"), "{}", o.stderr);
     let read = v::last_in_a_later_dimension(
-        "    write_output(g__count_i[row: first + at__count_i, col: last]);\n",
+        "    write_output(\"{g__count_i[row: first + at__count_i, col: last]}\");\n",
     );
     let o = fails("later_last_read", &read, &[], "L1001", 6);
-    assert!(o.stderr.contains("6:18"), "{}", o.stderr);
+    assert!(o.stderr.contains("6:20"), "{}", o.stderr);
 }
 
 /// Blocks, columns, and rows of more dimensions (R84, LN-250), read and
@@ -2215,7 +2248,7 @@ procedure main(void) {
     } end context_shown_198
     write_output("}}");
     write_output("\n");
-    write_output(total__count_i(ring__count_i_queue));
+    write_output("{total__count_i(ring__count_i_queue)}");
     write_output("\n");
     copy__count_i_queue := ring__count_i_queue;
     copy__count_i_queue := copy__count_i_queue.add(COPY_EXTRA__COUNT_I);
@@ -2281,7 +2314,7 @@ procedure main(void) {
         write_output("\n");
         restart context_entries;
     } end context_entries
-    write_output(entries__entry_set.size());
+    write_output("{entries__entry_set.size()}");
     write_output("\n");
     show_count(entries__entry_set.index_of(entry__entry("bob", null, 1)), -1);
     start context_shown_208 if entries__entry_set.index_of(entry__entry("bob", UNKNOWN_RANK__COUNT_I, 1)) is null {
@@ -2671,9 +2704,9 @@ procedure main(void) {
     } end context_shown_278
     write_output("}}");
     write_output("\n");
-    write_output(log__count_i_queue.length);
+    write_output("{log__count_i_queue.length}");
     write_output("\n");
-    write_output(log__count_i_queue.size());
+    write_output("{log__count_i_queue.size()}");
     write_output("\n");
     return;
 }
@@ -2760,7 +2793,7 @@ procedure main(void) {
     variable word__text[8] := line__text[first + POSITIVE_AT__COUNT_I .. first + POSITIVE_AT__COUNT_I + (NUMBER_LENGTH__COUNT_I - 1)];
     grid__count_i[x: first + 1, y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
     grid__count_i[x: first + LAST_ROW__COUNT_I, y: first] := CORNER_MARK__COUNT_I;
-    write_output(row_total__count_i(grid__count_i[x: first + 1, y: first + 1 .. first + ROW_TAIL__COUNT_I]));
+    write_output("{row_total__count_i(grid__count_i[x: first + 1, y: first + 1 .. first + ROW_TAIL__COUNT_I])}");
     write_output("\n");
     write_output("{{");
     start context_shown_106 for shown_106__count_i in grid__count_i[x: first + 1 .. first + LOWER_ROWS__COUNT_I, y: all] {
@@ -2783,12 +2816,12 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     start context_rows for row__count_i in grid__count_i[x: first + 1 .. last, y: all] {
-        write_output(row_total__count_i(row__count_i));
+        write_output("{row_total__count_i(row__count_i)}");
         write_output("\n");
         restart context_rows;
     } end context_rows
     write_output("{word__text}\n");
-    write_output(word__text.size());
+    write_output("{word__text.size()}");
     write_output("\n");
     word__text := line__text[first + NEGATIVE_AT__COUNT_I .. first + NEGATIVE_AT__COUNT_I + (NUMBER_LENGTH__COUNT_I - 1)];
     write_output("{word__text}\n");
@@ -2942,7 +2975,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     start context_keys for key__tag in counts__tag_to_count_i_map {
-        write_output(key__tag.size());
+        write_output("{key__tag.size()}");
         write_output("\n");
         restart context_keys;
     } end context_keys
@@ -3263,7 +3296,7 @@ fn anchored_positions_match_the_vm() {
     );
     let src = shared::main_with(
         "    variable xs__count_i[2] range ? := { all := 0 };
-    write_output(xs__count_i[first - 1]);
+    write_output(\"{xs__count_i[first - 1]}\");
     write_output(\"\\n\");
 ",
     );
@@ -3287,7 +3320,7 @@ fn last_and_return_guards_match_the_vm() {
         let src = shared::main_with(&format!(
             "    constant XS_LENGTH__COUNT_I := 2;
     variable xs__count_i[2] range ? := {{ all := 0 }};
-    write_output(xs__count_i[{index}]);
+    write_output(\"{{xs__count_i[{index}]}}\");
 "
         ));
         fails(&format!("last_bounds{k}"), &src, &[], "L1001", 4);
@@ -3806,7 +3839,7 @@ const ECHO_ARGUMENTS: &str =
 procedure echoed__main_status(word__byte[]) {
     write_output(word__byte);
     write_output(\"|\");
-    write_output(word__byte.length);
+    write_output(\"{word__byte.length}\");
     write_output(\"\\n\");
     return EMPTY__MAIN_STATUS if word__byte.length == 0;
     return SUCCESS__MAIN_STATUS;
@@ -3827,7 +3860,7 @@ procedure main__main_status(void) {
         restart context_args;
     } end context_args
     write_error(\"done \");
-    write_error(k__count_i);
+    write_error(\"{k__count_i}\");
     write_error(\"\\n\");
     return SUCCESS__MAIN_STATUS if argument_count() == 0;
     return DONE_EMPTY__MAIN_STATUS if empty__flag;
@@ -4026,14 +4059,22 @@ procedure main(void) {
         m__count_i_to_count_i_map[SEVEN__COUNT_I] := THREE__COUNT_I;
         m__count_i_to_count_i_map[THREE__COUNT_I] := SEVEN__COUNT_I;
         start context_items for x__count_i in s__count_i_set {
-            write_output(x__count_i);
+            write_output(\"{x__count_i}\");
             restart context_items;
         } end context_items
-        write_output(q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size());
+        start context_written_4 {
+            constant SHOWN_4__COUNT_I := q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size();
+            write_output(\"{SHOWN_4__COUNT_I}\");
+            leave context_written_4;
+        } end context_written_4
         q__count_i_queue := {};
         s__count_i_set := {};
         m__count_i_to_count_i_map := {};
-        write_output(q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size());
+        start context_written_5 {
+            constant SHOWN_5__COUNT_I := q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size();
+            write_output(\"{SHOWN_5__COUNT_I}\");
+            leave context_written_5;
+        } end context_written_5
         write_output(\"\\n\");
         round__count_i := round__count_i + 1;
         restart context_round;
@@ -4355,7 +4396,7 @@ fn process_errors_match_the_vm() {
     let dir = Dir::new("process_errors", &[]);
     let missing = "procedure main(void) {
     constant MISSING_ARGUMENT__COUNT_I := 2;
-    write_output(argument(MISSING_ARGUMENT__COUNT_I).length);
+    write_output(\"{argument(MISSING_ARGUMENT__COUNT_I).length}\");
     return;
 }
 ";
@@ -4386,7 +4427,7 @@ procedure main__main_status(void) {
     // A byte from a number beyond 255 stops, as `to_bits8` does.
     let byte = "procedure main(void) {
     constant LETTER__COUNT_I := 200;
-    write_output(to_count(to_byte(LETTER__COUNT_I + argument_count())));
+    write_output(\"{to_count(to_byte(LETTER__COUNT_I + argument_count()))}\");
     write_output(\"\\n\");
     return;
 }
@@ -4534,7 +4575,7 @@ fn code_bytes(src: &str) -> usize {
 fn a_variable_with_no_value_is_not_written_where_declared() {
     let with = |decl: &str| {
         format!(
-            "constant SIZE__COUNT_I := 100;\nprocedure main(void) {{\n    {decl}\n    x__count_i := {{ all := 1 }};\n    write_output(x__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}}\n"
+            "constant SIZE__COUNT_I := 100;\nprocedure main(void) {{\n    {decl}\n    x__count_i := {{ all := 1 }};\n    write_output(\"{{x__count_i[last]}}\");\n    write_output(\"\\n\");\n    return;\n}}\n"
         )
     };
     let none = code_bytes(&with("variable x__count_i[SIZE__COUNT_I] range 0 .. 9;"));
@@ -4688,7 +4729,7 @@ procedure count(file__count_i range 0 .. 9_223_372_036_854_775_807) {
     variable got__read_result := read_chunk(file__count_i);
     start context_read on got__read_result {
         DATA__READ_RESULT {
-            write_output(got__read_result.size__count_i);
+            write_output(\"{got__read_result.size__count_i}\");
             leave context_read;
         }
         ENDED__READ_RESULT {
@@ -4781,9 +4822,9 @@ function at__count_i(xs__count_i[] range 0 .. 9, k__count_i range 0 .. 9) range 
 procedure main(void) {
     constant LARGE_ONES__COUNT_I[LARGE__COUNT_I] := { all := 1 };
     constant SMALL_TWOS__COUNT_I[SMALL__COUNT_I] := { all := 2 };
-    write_output(at__count_i(LARGE_ONES__COUNT_I, POSITION__COUNT_I));
+    write_output(\"{at__count_i(LARGE_ONES__COUNT_I, POSITION__COUNT_I)}\");
     write_output(\"\\n\");
-    write_output(at__count_i(SMALL_TWOS__COUNT_I, POSITION__COUNT_I));
+    write_output(\"{at__count_i(SMALL_TWOS__COUNT_I, POSITION__COUNT_I)}\");
     write_output(\"\\n\");
     return;
 }
@@ -4798,7 +4839,7 @@ procedure main(void) {
 procedure walk(xs__count_i[] range 0 .. 9) {
     variable i__count_i range 0 .. 100 := 0;
     start context_walk if i__count_i <= xs__count_i.length {
-        write_output(xs__count_i[first + i__count_i]);
+        write_output(\"{xs__count_i[first + i__count_i]}\");
         write_output(\"\\n\");
         i__count_i := i__count_i + 1;
         restart context_walk;
@@ -4821,8 +4862,8 @@ procedure main(void) {
 procedure main(void) {
     variable d__count_i range -1 .. 1 := 1;
     start context_down if d__count_i >= 0 {
-        write_output(TEN__COUNT_I rem d__count_i);
-        write_output(\"\\n\");
+        constant SHOWN_6__COUNT_I := TEN__COUNT_I rem d__count_i;
+        write_output(\"{SHOWN_6__COUNT_I}\\n\");
         d__count_i := d__count_i - 1;
         restart context_down;
     } end context_down
@@ -4846,7 +4887,7 @@ procedure main(void) {
             i__count_i := FAR__COUNT_I;
             leave context_b;
         } end context_b
-        write_output(xs__count_i[first + i__count_i]);
+        write_output(\"{xs__count_i[first + i__count_i]}\");
         write_output(\"\\n\");
         leave context_a;
     } end context_a
@@ -4870,7 +4911,7 @@ function peek__count_i(xs__count_i[] range 0 .. 9, x__count_i range 0 .. 100) ra
 }
 procedure main(void) {
     constant XS__COUNT_I[SIZE__COUNT_I] := { all := 3 };
-    write_output(peek__count_i(XS__COUNT_I, START__COUNT_I));
+    write_output(\"{peek__count_i(XS__COUNT_I, START__COUNT_I)}\");
     write_output(\"\\n\");
     return;
 }
@@ -4908,13 +4949,13 @@ procedure main(void) {
     constant XS__COUNT_I[SIZE__COUNT_I] := { all := 3 };
     constant FOUR__COUNT_I[FEW__COUNT_I] := { all := 5 };
     start context_each if context_each.restarts() < XS__COUNT_I.length {
-        write_output(XS__COUNT_I[first + context_each.restarts()]);
+        write_output(\"{XS__COUNT_I[first + context_each.restarts()]}\");
         write_output(\"\\n\");
         restart context_each;
     } end context_each
-    write_output(peek__count_i(XS__COUNT_I, START__COUNT_I));
+    write_output(\"{peek__count_i(XS__COUNT_I, START__COUNT_I)}\");
     write_output(\"\\n\");
-    write_output(peek__count_i(FOUR__COUNT_I, START__COUNT_I));
+    write_output(\"{peek__count_i(FOUR__COUNT_I, START__COUNT_I)}\");
     write_output(\"\\n\");
     return;
 }
@@ -4949,7 +4990,7 @@ fn argument_positions_need_a_bound() {
     let loose = "procedure main(void) {
     variable k__count_i range 0 .. 10 := 0;
     start context_args if k__count_i <= argument_count() {
-        write_output(argument(k__count_i).length);
+        write_output(\"{argument(k__count_i).length}\");
         write_output(\"\\n\");
         k__count_i := k__count_i + 1;
         restart context_args;
@@ -4977,8 +5018,9 @@ procedure main(void) {
     constant XS__COUNT_I[SIZE__COUNT_I] := { all := 1 };
     variable k__count_i range 0 .. 5 := SIZE__COUNT_I;
     variable big__count_i range ? := LARGEST__COUNT_I;
-    write_output(big__count_i + 1);
-    write_output(XS__COUNT_I[first + k__count_i]);
+    constant MORE__COUNT_I := big__count_i + 1;
+    constant ITEM__COUNT_I := XS__COUNT_I[first + k__count_i];
+    write_output(\"{MORE__COUNT_I} {ITEM__COUNT_I}\");
     return;
 }
 ";
@@ -4998,8 +5040,8 @@ procedure main(void) {
     assert_eq!((honest.code, honest.span.line), ("L1009", 7));
     // Without the overflow, the bounds check was kept.
     let no_overflow = src.replace(
-        "write_output(big__count_i + 1);",
-        "write_output(big__count_i);",
+        "constant MORE__COUNT_I := big__count_i + 1;",
+        "constant MORE__COUNT_I := big__count_i;",
     );
     let honest = run_on(&no_overflow, &|_| {});
     assert_eq!((honest.code, honest.span.line), ("L1001", 8));
@@ -5091,7 +5133,7 @@ fn named_dimensions_match_the_vm() {
         "{}",
         o.stderr
     );
-    let past = "constant FOUR__COUNT_I := 4;\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 3] range 0 .. 9 := { all := 0 };\n    variable at__count_i range 0 .. 9 := FOUR__COUNT_I;\n    write_output(grid__count_i[x: first + 1, y: first + at__count_i]);\n    return;\n}\n";
+    let past = "constant FOUR__COUNT_I := 4;\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 3] range 0 .. 9 := { all := 0 };\n    variable at__count_i range 0 .. 9 := FOUR__COUNT_I;\n    write_output(\"{grid__count_i[x: first + 1, y: first + at__count_i]}\");\n    return;\n}\n";
     let o = fails("named_past_end", past, &[], "L1001", 5);
     assert!(o.stderr.contains("index 4 is outside 0..2"), "{}", o.stderr);
 }

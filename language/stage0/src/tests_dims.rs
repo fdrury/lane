@@ -103,9 +103,9 @@ procedure main(void) {
     };
     variable at__count_i range ? := 0;
     write_output(REPORT__TEXT);
-    write_output(GRID__COUNT_I.row.length);
+    write_output(\"{GRID__COUNT_I.row.length}\");
     write_output(\" by \");
-    write_output(GRID__COUNT_I.column.length);
+    write_output(\"{GRID__COUNT_I.column.length}\");
     write_output(\"\\n\");
     at__count_i := GRID__COUNT_I[row: first + 1, column: last];
     write_output(\"{at__count_i}\\n\");
@@ -225,13 +225,13 @@ fn every_dimension_is_named_in_declaration_order() {
         .unwrap()
         .starts_with("write `grid__count_i[x: all, y: first + 1]`"));
     // A length says whose.
-    let (code, _, help) = one("    write_output(grid__count_i.length);\n");
+    let (code, _, help) = one("    write_output(\"{grid__count_i.length}\");\n");
     assert_eq!(code, "L0633");
     assert_eq!(
         help.unwrap(),
         "write `grid__count_i.x.length` or `grid__count_i.y.length`"
     );
-    let (code, message, _) = one("    write_output(grid__count_i.z.length);\n");
+    let (code, message, _) = one("    write_output(\"{grid__count_i.z.length}\");\n");
     assert_eq!(
         (code, message.as_str()),
         ("L0634", "`grid__count_i` has no dimension `z` (R56)")
@@ -361,7 +361,7 @@ fn named_dimensions_have_explanations() {
 #[test]
 fn text_goes_over_several_lines() {
     let src = main_with(
-        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(PLAIN__TEXT.length);\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
+        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(\"{PLAIN__TEXT.length}\");\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
     );
     assert_eq!(run(&[], &src), Ok("one 7\ntwo 7\nabc 3\nxy\n".to_string()));
     // Two literals on one line are one literal.
@@ -401,17 +401,17 @@ procedure main(void) {
     variable g__count_i[x: 2, y: 3] range 0 .. 99 := { all := 1 };
     g__count_i[x: first, y: last] := TWO__COUNT_I;
     g__count_i[x: last, y: first] := SIX__COUNT_I;
-    write_output(total__count_i(g__count_i[x is row, y is column]));
+    write_output(\"{total__count_i(g__count_i[x is row, y is column])}\");
     write_output(\" \");
-    write_output(total__count_i(g__count_i[y is row, x is column]));
+    write_output(\"{total__count_i(g__count_i[y is row, x is column])}\");
     write_output(\" \");
-    write_output(corner__count_i(g__count_i[x is row, y is column]));
+    write_output(\"{corner__count_i(g__count_i[x is row, y is column])}\");
     write_output(\" \");
-    write_output(corner__count_i(g__count_i[y is row, x is column]));
+    write_output(\"{corner__count_i(g__count_i[y is row, x is column])}\");
     write_output(\" \");
-    write_output(rows__count_i(g__count_i[y is row, x is column]));
+    write_output(\"{rows__count_i(g__count_i[y is row, x is column])}\");
     write_output(\" \");
-    write_output(second_row__count_i(g__count_i[y is row, x is column]));
+    write_output(\"{second_row__count_i(g__count_i[y is row, x is column])}\");
     write_output(\"\\n\");
     return;
 }
@@ -431,7 +431,7 @@ function turned__count_i(grid__count_i[row:, column:] range 0 .. 9) range 0 .. 9
 }
 procedure main(void) {
     variable g__count_i[row: 3, column: 2] range 0 .. 9 := { all := 1 };
-    write_output(turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I .. last]));
+    write_output(\"{turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I .. last])}\");
     write_output(\"\\n\");
     return;
 }

@@ -123,8 +123,7 @@ const APP: &str = "use lib geodesy.distance { doubled__count_i };
 constant LEG__COUNT_I := 21;
 
 procedure main(void) {
-    write_output(doubled__count_i(LEG__COUNT_I));
-    write_output(\"\\n\");
+    write_output(\"{doubled__count_i(LEG__COUNT_I)}\\n\");
     return;
 }
 ";
@@ -464,8 +463,7 @@ const BIG: &str = "constant N__COUNT_I := 200_000;
 
 procedure main(void) {
     variable g__count_i[N__COUNT_I] range ? := { all := 0 };
-    write_output(g__count_i.length);
-    write_output(\"\\n\");
+    write_output(\"{g__count_i.length}\\n\");
     return;
 }
 ";
@@ -543,7 +541,7 @@ fn limits_come_from_the_bakery() {
         )],
     );
     let program = |value: &str| {
-        format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {value};\n    write_output(y__count_i);\n    return;\n}}\n")
+        format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {value};\n    write_output(\"{{y__count_i}}\");\n    return;\n}}\n")
     };
     f.write("deep.lane", &program("((((x__count_i))))"));
     let (_, err, _) = f.lane(".", &["check", "deep.lane"]);
@@ -559,7 +557,7 @@ fn limits_come_from_the_bakery() {
     );
     f.write(
         "cube.lane",
-        "procedure main(void) {\n    variable g__count_i[a: 2, b: 2, c: 2] range ? := { all := 0 };\n    write_output(g__count_i.a.length);\n    return;\n}\n",
+        "procedure main(void) {\n    variable g__count_i[a: 2, b: 2, c: 2] range ? := { all := 0 };\n    write_output(\"{g__count_i.a.length}\");\n    return;\n}\n",
     );
     let (_, err, _) = f.lane(".", &["check", "cube.lane"]);
     assert!(
@@ -639,7 +637,7 @@ fn limits_up_to_the_ceilings_hold() {
     let chain = vec!["x__count_i"; 99_990].join(" + ");
     f.write(
         "deep.lane",
-        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {parens};\n    write_output(y__count_i);\n    write_output(\"\\n\");\n    write_output({chain});\n    write_output(\"\\n\");\n    return;\n}}\n"),
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {parens};\n    write_output(\"{{y__count_i}}\");\n    write_output(\"\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {chain};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n    return;\n}}\n"),
     );
     let (out, err, code) = f.lane(".", &["run", "deep.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("1\n99990\n", 0), "{err}");

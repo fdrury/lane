@@ -119,8 +119,8 @@ procedure show(line__text[]) {
     constant LINE__PARSED_POINT := point_of__parsed_point(line__text);
     start context_show on LINE__PARSED_POINT {
         POINT__PARSED_POINT {
-            write_output(LINE__PARSED_POINT.point__point.x__count_i + LINE__PARSED_POINT.point__point.y__count_i);
-            write_output(\"\\n\");
+            constant SUM__COUNT_I := LINE__PARSED_POINT.point__point.x__count_i + LINE__PARSED_POINT.point__point.y__count_i;
+            write_output(\"{SUM__COUNT_I}\\n\");
             leave context_show;
         }
         EMPTY__PARSED_POINT {
@@ -137,13 +137,11 @@ procedure show(line__text[]) {
 
 procedure main(void) {
     variable limit__count_i[DIGIT_LIMIT__COUNT_I] range ? := { all := 0 };
+    constant DIGIT__COUNT_I := digit_value__count_i(\"7\");
     greet();
-    write_output(digit_value__count_i(\"7\"));
-    write_output(\"\\n\");
-    write_output(helper__count_i(1));
-    write_output(\"\\n\");
-    write_output(limit__count_i.length);
-    write_output(\"\\n\");
+    write_output(\"{DIGIT__COUNT_I}\\n\");
+    write_output(\"{helper__count_i(1)}\\n\");
+    write_output(\"{limit__count_i.length}\\n\");
     show(\"3,4\");
     show(\"\");
     show(\"34\");
@@ -281,7 +279,12 @@ fn modules_must_exist_and_items_must_be_public() {
 
 #[test]
 fn unused_imports_and_clashes_are_errors() {
-    let unused = MAIN.replace("write_output(digit_value__count_i(\"7\"));", "");
+    let unused = MAIN
+        .replace(
+            "constant DIGIT__COUNT_I := digit_value__count_i(\"7\");",
+            "",
+        )
+        .replace("write_output(\"{DIGIT__COUNT_I}\\n\");", "");
     let unused = unused.replace("write_output(digit_value__count_i(\" \"));", "");
     let err = project("unused", &unused).check("app");
     assert!(
@@ -353,9 +356,9 @@ function corner__count_i(grid__count_i[x:, y:] range 0 .. 9) range 0 .. 9;
 procedure main(void) {
     variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9 := SQUARE__COUNT_I;
     write_output(\"{SIDE__COUNT_I} \");
-    write_output(corner__count_i(grid__count_i));
+    write_output(\"{corner__count_i(grid__count_i)}\");
     write_output(\" \");
-    write_output(SQUARE__COUNT_I[x: first, y: last]);
+    write_output(\"{SQUARE__COUNT_I[x: first, y: last]}\");
     write_output(\"\\n\");
     return;
 }
@@ -593,9 +596,9 @@ function turned_right__heading(facing__heading) {
     let main = "use local common.turns { Heading, STEP_X__COUNT_I, turned_right__heading };
 
 procedure main(void) {
-    write_output(STEP_X__COUNT_I[WEST__HEADING]);
+    write_output(\"{STEP_X__COUNT_I[WEST__HEADING]}\");
     write_output(\" \");
-    write_output(STEP_X__COUNT_I[turned_right__heading(NORTH__HEADING)]);
+    write_output(\"{STEP_X__COUNT_I[turned_right__heading(NORTH__HEADING)]}\");
     write_output(\"\\n\");
     return;
 }

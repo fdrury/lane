@@ -280,7 +280,7 @@ procedure show(f__frame) {
             leave context_gear;
         }
     } end context_gear
-    write_output(tally__count_i.sum());
+    write_output("{tally__count_i.sum()}");
     write_output("\n");
     last__gear_state_n := f__frame.gear__gear_state_n;
     return;
@@ -357,6 +357,177 @@ last park
         assert_eq!(out, NULLABLE_CHOICES_OUTPUT);
     }
 
+    /// An ordered choice (LN-300): its members compare by declaration
+    /// order with `<`, `<=`, `>` and `>=`, and `minimum` and `maximum`
+    /// give one of two, on both engines; a nullable one known present
+    /// compares too.
+    pub(crate) const STATUSES: &str = "ordered choice Run_Status {
+    SUCCESS__RUN_STATUS,
+    WARNING__RUN_STATUS,
+    FAILURE__RUN_STATUS,
+}
+";
+
+    pub(crate) const ORDERED_CHOICES: &str = r#"function worse__run_status(a__run_status, b__run_status) {
+    return maximum(a__run_status, b__run_status);
+}
+
+procedure show(s__run_status) {
+    start context_s on s__run_status {
+        SUCCESS__RUN_STATUS {
+            write_output("success");
+            leave context_s;
+        }
+        WARNING__RUN_STATUS {
+            write_output("warning");
+            leave context_s;
+        }
+        FAILURE__RUN_STATUS {
+            write_output("failure");
+            leave context_s;
+        }
+    } end context_s
+    return;
+}
+
+procedure main(void) {
+    variable steps__run_status[4] := {
+        SUCCESS__RUN_STATUS,
+        WARNING__RUN_STATUS,
+        SUCCESS__RUN_STATUS,
+        FAILURE__RUN_STATUS,
+    };
+    variable status__run_status := SUCCESS__RUN_STATUS;
+    variable best__run_status := FAILURE__RUN_STATUS;
+    variable last__run_status_n := null;
+    start context_steps for step__run_status in steps__run_status {
+        status__run_status := worse__run_status(status__run_status, step__run_status);
+        best__run_status := minimum(best__run_status, step__run_status);
+        start context_late if (last__run_status_n is not null) and (last__run_status_n < step__run_status) {
+            write_output("up ");
+            leave context_late;
+        } end context_late
+        last__run_status_n := step__run_status;
+        restart context_steps;
+    } end context_steps
+    show(status__run_status);
+    write_output(" ");
+    show(best__run_status);
+    write_output("\n");
+    start context_order if (SUCCESS__RUN_STATUS < WARNING__RUN_STATUS) and (FAILURE__RUN_STATUS >= WARNING__RUN_STATUS)
+            and (status__run_status > best__run_status) and (best__run_status <= best__run_status) {
+        write_output("in order\n");
+        leave context_order;
+    } end context_order
+    return;
+}
+"#;
+
+    #[test]
+    fn ordered_choices_run_natively() {
+        let recipes = vec![crate::Recipe {
+            file: "status.recipe".into(),
+            source: STATUSES.into(),
+        }];
+        let out = super::native_too_with(&recipes, ORDERED_CHOICES);
+        assert_eq!(out, "up up failure success\nin order\n");
+    }
+
+    /// A hole holds a call, an element, or a field of one (LN-1240), with
+    /// any expression inside its brackets, written straight out or stored
+    /// as text: the same on both engines.
+    #[test]
+    fn holes_hold_calls_elements_and_fields() {
+        let recipes = vec![crate::Recipe {
+            file: "spot.recipe".into(),
+            source: "record Spot {\n    x__count_i range 0 .. 9;\n    marks__count_i[2] range 0 .. 9;\n}\n".into(),
+        }];
+        let src = r#"constant SIX__COUNT_I := 6;
+
+function total__count_i(xs__count_i[] range 0 .. 9) range 0 .. 900 {
+    return xs__count_i.sum();
+}
+
+function spot__spot(x__count_i range 0 .. 9) {
+    return Spot {
+        x__count_i := x__count_i,
+        marks__count_i := { all := x__count_i },
+    };
+}
+
+procedure main(void) {
+    variable xs__count_i[3] range 0 .. 9 := { all := 1 };
+    variable word__text[4] := "lane";
+    variable k__count_i range 0 .. 2 := 1;
+    variable line__text[40] := " ";
+    xs__count_i[last] := SIX__COUNT_I;
+    write_output("{total__count_i(xs__count_i)} {xs__count_i[first + k__count_i]} {xs__count_i[last]} {word__text[last - k__count_i]}\n");
+    write_output("{spot__spot(xs__count_i[last]).x__count_i} {spot__spot(k__count_i).marks__count_i[first]} {xs__count_i.sum()}\n");
+    line__text := "[{total__count_i(xs__count_i[first .. first + k__count_i])}]";
+    write_output("{line__text}\n");
+    return;
+}
+"#;
+        let out = super::native_too_with(&recipes, src);
+        assert_eq!(out, "8 1 6 n\n6 1 8\n[2]\n");
+    }
+
+    /// Only an ordered choice orders (LN-300): any other refuses `<` and
+    /// `maximum` with L0810, whose help says to mark it `ordered`; two
+    /// different choices never compare; `ordered` marks only a choice
+    /// (L0251), and is a name in a program (K11).
+    #[test]
+    fn only_an_ordered_choice_orders() {
+        let recipe = format!("{STATUSES}{GEARS}");
+        let recipes = vec![crate::Recipe {
+            file: "types.recipe".into(),
+            source: recipe,
+        }];
+        let diags = |body: &str| {
+            let src = format!("procedure main(void) {{\n    variable g__gear_state := PARK__GEAR_STATE;\n    variable s__run_status := SUCCESS__RUN_STATUS;\n{body}    return;\n}}\n");
+            crate::front_end_with(&src, &recipes).1
+        };
+        for body in [
+            "    g__gear_state := maximum(g__gear_state, DRIVE__GEAR_STATE);\n",
+            "    start context_x if g__gear_state < DRIVE__GEAR_STATE {\n        leave context_x;\n    } end context_x\n",
+        ] {
+            let d = diags(body);
+            let errors: Vec<_> = d.iter().filter(|d| d.code == "L0810").collect();
+            assert_eq!(errors.len(), 1, "{body}: {d:#?}");
+            assert!(
+                errors[0]
+                    .help
+                    .as_deref()
+                    .is_some_and(|h| h.contains("`ordered choice Gear_State { ... }`")),
+                "{d:#?}"
+            );
+        }
+        for body in [
+            "    s__run_status := maximum(s__run_status, PARK__GEAR_STATE);\n",
+            "    start context_x if s__run_status < g__gear_state {\n        leave context_x;\n    } end context_x\n",
+        ] {
+            let codes: Vec<_> = diags(body).iter().map(|d| d.code).collect();
+            assert!(codes.contains(&"L0810"), "{body}: {codes:?}");
+        }
+        let ok = "    s__run_status := maximum(s__run_status, WARNING__RUN_STATUS);\n    start context_x if s__run_status >= WARNING__RUN_STATUS {\n        leave context_x;\n    } end context_x\n";
+        assert!(diags(ok).is_empty(), "{:#?}", diags(ok));
+        let record = vec![crate::Recipe {
+            file: "types.recipe".into(),
+            source: "ordered record Pair {\n    a__count_i range 0 .. 9;\n}\n".into(),
+        }];
+        let src = "procedure main(void) {\n    return;\n}\n";
+        let codes: Vec<_> = crate::front_end_with(src, &record)
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect();
+        assert_eq!(codes, vec!["L0251"]);
+        // In a program, `ordered` is a name like any other (K11).
+        let mut lexed = Vec::new();
+        let tokens = crate::lexer::lex("ordered", &mut lexed, &mut Vec::new());
+        assert_eq!(tokens[0].tok, crate::lexer::Tok::Ident("ordered".into()));
+    }
+
     /// Members are listed only where the nullable choice is known present
     /// (LN-980); elsewhere its cases are `null` and `not null` (L0811),
     /// and the two kinds of case never mix.
@@ -428,10 +599,10 @@ last park
             page__page.length__count_i := AT__COUNT_I_N;
             spare__count_i[first + 1] := AT__COUNT_I_N;
             spare__count_i := { all := AT__COUNT_I_N };
-            write_output(list__count_i.sum());
-            write_output(fill__count_i.sum());
-            write_output(page__page.length__count_i);
-            write_output(spare__count_i.sum());
+            write_output("{list__count_i.sum()}");
+            write_output("{fill__count_i.sum()}");
+            write_output("{page__page.length__count_i}");
+            write_output("{spare__count_i.sum()}");
             write_output("\n");
             leave context_at;
         }
@@ -466,20 +637,20 @@ procedure main(void) {
     constant ONE__BITS8 := low__bits8(0x1);
     start context_each for x__count_i in xs__count_i[first + 1 .. first + n__count_i] {
         xs__count_i[first + 1] := xs__count_i[first + 1] + x__count_i;
-        write_output(x__count_i);
+        write_output("{x__count_i}");
         restart context_each;
     } end context_each
     start context_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1), col: last] {
         grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
-        write_output(g__count_i);
+        write_output("{g__count_i}");
         restart context_column;
     } end context_column
     write_output(" ");
-    write_output(xs__count_i.sum());
+    write_output("{xs__count_i.sum()}");
     write_output(" ");
-    write_output(grid__count_i[row: last, col: last]);
+    write_output("{grid__count_i[row: last, col: last]}");
     write_output(" ");
-    write_output(to_count(ONE__BITS8));
+    write_output("{to_count(ONE__BITS8)}");
     write_output("\n");
     return;
 }
@@ -497,14 +668,14 @@ procedure main(void) {
 
 procedure show(b__bits8) {
     constant FLIPPED__BITS8 := not b__bits8;
-    write_output(to_count(FLIPPED__BITS8));
+    write_output("{to_count(FLIPPED__BITS8)}");
     write_output(" ");
     return;
 }
 
 procedure show_wide(b__bits16) {
     constant FLIPPED__BITS16 := not b__bits16;
-    write_output(to_count(FLIPPED__BITS16));
+    write_output("{to_count(FLIPPED__BITS16)}");
     write_output("\n");
     return;
 }
@@ -548,9 +719,9 @@ procedure show_bits(b__bits8_n) {
         }
         not null {
             constant FLIPPED__BITS8 := not b__bits8_n;
-            write_output(to_count(b__bits8_n));
+            write_output("{to_count(b__bits8_n)}");
             write_output(" ");
-            write_output(to_count(FLIPPED__BITS8));
+            write_output("{to_count(FLIPPED__BITS8)}");
             write_output("\n");
             last__bits8_n := b__bits8_n;
             leave context_m;
@@ -587,11 +758,11 @@ procedure main(void) {
     fn text_literals_pass_as_bytes() {
         let src = r#"procedure show(data__byte[]) {
     start context_each for b__byte in data__byte {
-        write_output(to_count(b__byte));
+        write_output("{to_count(b__byte)}");
         write_output(" ");
         restart context_each;
     } end context_each
-    write_output(data__byte.length);
+    write_output("{data__byte.length}");
     write_output("\n");
     return;
 }
@@ -637,12 +808,12 @@ procedure main(void) {
     variable small__text[5] := "";
     variable long__text[20] := names__text(true);
     write_output("{long__text}|\n");
-    write_output(either__text(0).length);
-    write_output(either__text(1).length);
-    write_output(either__text(TWO__COUNT_I).length);
+    write_output("{either__text(0).length}");
+    write_output("{either__text(1).length}");
+    write_output("{either__text(TWO__COUNT_I).length}");
     write_output(" ");
-    write_output(to_count(pick__byte(0)));
-    write_output(to_count(pick__byte(TWO__COUNT_I)));
+    write_output("{to_count(pick__byte(0))}");
+    write_output("{to_count(pick__byte(TWO__COUNT_I))}");
     write_output("\n");
     small__text := either__text(0);
     write_output("{small__text}|\n");

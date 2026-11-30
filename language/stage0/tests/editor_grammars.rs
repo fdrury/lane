@@ -58,7 +58,7 @@ fn shared_keywords() -> Vec<Keyword> {
             );
             let scope = field("scope");
             assert!(
-                ["source", "proof", "bakery", "name-end"].contains(&scope.as_str()),
+                ["source", "proof", "declarations", "bakery", "name-end"].contains(&scope.as_str()),
                 "bad scope {scope}"
             );
             Keyword {

@@ -1,0 +1,8 @@
+// Holes that hold a call, an element, or a field of one (LN-1240), for
+// the stage 1 differential test (difftest.sh). This file is not a valid
+// program: it holds the forms stage 0 takes and the ones it refuses.
+"{total__count_i(xs__count_i)}" "{grid__character[k]}" "{p.x__metres_i}" "{f(a, b).y}"
+"{xs__count_i[first + k__count_i]}" "{g__count_i[x: first, y: last]}" "{a.b(c)[d].e}"
+"{f(x):money}" "{g[x: 1]:fmt}" "{f()}" "x {f(1)} y {n} z" "{f(x)(y)}" "{a[b][c]}"
+"{f(x]}" "{f(x)y}" "{f(x).}" "{.f(x)}" "{f (x)}" "{a + f(x)}" "{f(x) + 1}" "{f(x):}"
+"{f(x):1a}" "{1f(x)}" "{f((x)}" "{f(x))}" "{a):b}" "{a[b:c]}" "{f(x):a:b}" "{_f(x)}"

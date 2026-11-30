@@ -67,8 +67,7 @@ procedure main(void) {
         start context_long if LENGTH__COUNT_I > CAP__COUNT_I {
             return;
         } end context_long
-        write_output(xs__count_i(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1)],
-                LENGTH__COUNT_I));
+        write_output(\"{xs__count_i(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1)], LENGTH__COUNT_I)}\");
         write_output(\"\\n\");
         start__count_i := start__count_i + LENGTH__COUNT_I + 1;
         restart context_lines;
@@ -119,8 +118,8 @@ function rest__count_i(n__count_i range 0 .. MAX__COUNT_I, used__count_i range 0
 procedure main(void) {
     constant SEVEN__COUNT_I := 7;
     constant THREE__COUNT_I := 3;
-    write_output(rest__count_i(SEVEN__COUNT_I, THREE__COUNT_I));
-    write_output(rest__count_i(THREE__COUNT_I, SEVEN__COUNT_I));
+    write_output(\"{rest__count_i(SEVEN__COUNT_I, THREE__COUNT_I)}\");
+    write_output(\"{rest__count_i(THREE__COUNT_I, SEVEN__COUNT_I)}\");
     return;
 }
 ";
@@ -159,8 +158,8 @@ function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__C
 
 procedure main(void) {
     constant SIX__COUNT_I := 6;
-    write_output(down__count_i(SIX__COUNT_I));
-    write_output(bits__count_i(SIX__COUNT_I));
+    write_output(\"{down__count_i(SIX__COUNT_I)}\");
+    write_output(\"{bits__count_i(SIX__COUNT_I)}\");
     return;
 }
 ";
@@ -219,13 +218,13 @@ function side__count_i(raw__count_i range -32_768 .. 32_767) range -1 .. 1 {
 }
 
 procedure main(void) {
-    write_output(travel__count_i(MIDDLE__COUNT_I));
-    write_output(travel__count_i(BELOW__COUNT_I));
-    write_output(travel__count_i(ABOVE__COUNT_I));
+    write_output(\"{travel__count_i(MIDDLE__COUNT_I)}\");
+    write_output(\"{travel__count_i(BELOW__COUNT_I)}\");
+    write_output(\"{travel__count_i(ABOVE__COUNT_I)}\");
     write_output(\"\\n\");
-    write_output(side__count_i(-SMALL__COUNT_I));
-    write_output(side__count_i(SMALL__COUNT_I));
-    write_output(side__count_i(ABOVE__COUNT_I));
+    write_output(\"{side__count_i(-SMALL__COUNT_I)}\");
+    write_output(\"{side__count_i(SMALL__COUNT_I)}\");
+    write_output(\"{side__count_i(ABOVE__COUNT_I)}\");
     return;
 }
 ";

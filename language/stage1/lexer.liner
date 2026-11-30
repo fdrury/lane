@@ -22,7 +22,9 @@ constant START__LEXER_STATE := Lexer_State {
 };
 
 // Lane's keywords, in the order of stage 0's KEYWORDS (lexer.rs), its
-// planned words left out; a token's `keyword__count_i` counts from it.
+// planned words left out, and `ordered`, a keyword only in recipes and
+// specs (K11), since this lexer reads programs, where it is a name; a
+// token's `keyword__count_i` counts from it.
 // Each keyword is reserved in any case (`If` is `if`, R28), the
 // proof-line words only inside a proof line (R93, K11).
 constant KEYWORDS__KEYWORD_WORD[61] := {
@@ -99,3 +101,7 @@ function scanned__scan(source__byte[], state__lexer_state);
 // One step through a text literal, from `cursor__cursor`, which is just
 // after its opening quote or after the step before.
 function text_step__text_step(source__byte[], cursor__cursor);
+
+// The offset of a hole's first `:` outside brackets, or its length if it
+// names no format (LN-1240).
+function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I;

@@ -36,8 +36,7 @@ procedure main(void) {
     write_output("{cruise__metres_per_second_i}\n");
     // The nautical miles convert exactly into the metres parameter; the
     // 30.1 minutes round up.
-    write_output(flight_time__minutes_i(LEG__NAUTICAL_MILES_I, cruise__metres_per_second_i));
-    write_output("\n");
+    write_output("{flight_time__minutes_i(LEG__NAUTICAL_MILES_I, cruise__metres_per_second_i)}\n");
     // 2743.2 m.
     write_output("{runway__metres_i}\n");
     return;

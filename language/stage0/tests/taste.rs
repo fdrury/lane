@@ -252,7 +252,7 @@ fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
 procedure main(void) {
     variable a__count_i[2] range 0 .. 9 := { all := 0 };
     variable k__count_i range 0 .. 9 := PAST_END__COUNT_I;
-    write_output(a__count_i[first + k__count_i]);
+    write_output(\"{a__count_i[first + k__count_i]}\");
     write_output(\"\\n\");
     return;
 }

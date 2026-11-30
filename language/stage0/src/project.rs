@@ -60,7 +60,7 @@ use crate::names;
 use crate::native::target::Target;
 use crate::span::Span;
 use crate::walk::{self, VisitMut};
-use crate::{check_parsed_in, lex_file, parse_file_with, parser, Parsed, Recipe};
+use crate::{check_parsed_in, parse_file_with, parser, Parsed, Recipe};
 
 /// The file whose presence marks a project's root folder.
 pub const BAKERY: &str = "lane.bakery";
@@ -1672,7 +1672,17 @@ impl Loader {
 
 /// Parse a `.liner` as file number `file`.
 fn parse_spec(source: &str, file: u16, limits: &Limits, diags: &mut Vec<Diagnostic>) -> Vec<Item> {
-    let tokens = lex_file(source, file, diags, &mut Vec::new());
+    // A spec declares types, so its declarations words are keywords (K11).
+    let start = diags.len();
+    let mut tokens = crate::lexer::lex_declarations(source, diags, &mut Vec::new());
+    if file != 0 {
+        for t in &mut tokens {
+            t.span.file = file;
+        }
+        for d in &mut diags[start..] {
+            d.span.file = file;
+        }
+    }
     let mut p = parser::Parser::new(&tokens)
         .with_source(source)
         .with_limits(limits);
@@ -1797,7 +1807,7 @@ fn recipe_declarations(recipes: &[Recipe], limits: &Limits) -> HashMap<String, S
     let mut out = HashMap::new();
     for r in recipes {
         let mut diags = Vec::new();
-        let tokens = crate::lexer::lex(&r.source, &mut diags, &mut Vec::new());
+        let tokens = crate::lexer::lex_declarations(&r.source, &mut diags, &mut Vec::new());
         let mut p = parser::Parser::new(&tokens).with_limits(limits);
         for item in p.parse_recipe() {
             if let Some((name, _)) = declaration_of(&item) {

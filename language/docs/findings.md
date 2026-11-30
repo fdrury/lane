@@ -655,7 +655,7 @@ Each `write_file` takes ten lines of `on` when most callers only stop or
 report. Proposed: `leave context_x if w is FAILED__WRITE_RESULT;`.
 
 #### LN-062: A nullable value can't be compared with a present one
-- Status: decided (owner, 2026-11-20): a nullable value is checked against null before it is compared with anything other than null; when comparing two nullables, both are checked
+- Status: fixed (bc08b3c, R114), as decided (owner, 2026-11-20): a nullable value is checked against null before it is compared with anything other than null (L0815, whose help writes `(x__count_i_n is not null) and (x__count_i_n == TARGET__COUNT_I)`), and when comparing two nullables both are checked (with only one checked, the other is L0815); `a_nullable_value_is_compared_after_a_test` in `tests_findings_2016.rs`
 - Source: AoC 2016 finding 50
 - Rules: R82, R91, R94, R106
 
@@ -1227,7 +1227,7 @@ like Ada, store the used length with the text and zero the rest, so
 `.size()` is instant and trailing spaces are real characters.
 
 #### LN-190: A division stored where it converts rounds twice
-- Status: decided: a division stored where it converts names both roundings, one per operation (owner, 2026-11-20)
+- Status: fixed (bc08b3c), as decided (owner, 2026-11-20): a division stored where it converts names both roundings, one per operation, `(f__feet_i / n__count_i).round_toward_zero().round_nearest_even()`, and the division's alone is L0715; `ranges_and_units_follow_the_rounding` in `tests_numbers.rs`, and `language/examples/units.lane`
 - Source: rounding build (bc08b3c), `language/examples/units.lane`; notes open question 11
 - Rules: R25, R104
 
@@ -1481,8 +1481,8 @@ that joins text. Recommended: (a); `+` stays arithmetic, and holes join
 values.
 
 #### LN-235: Holes in text literals
-- Status: fixed (b19e94e): option (a), with `{{` and `}}` for braces (the owner's brief, 2026-11-20); design notes 10.3
-- Source: [proposal](proposals/text-formatting-and-programs.md) 2.2; related LN-196
+- Status: fixed (b19e94e): option (a), with `{{` and `}}` for braces (the owner's brief, 2026-11-20); design notes 10.3. Widened by LN-1240: a hole also holds a call, an element, or a field of one, with no operator outside its brackets
+- Source: [proposal](proposals/text-formatting-and-programs.md) 2.2; related LN-196, LN-1240
 - Rules: R13, R97
 
 Options: (a) a hole holds a name or field path only, as in Rust, with
@@ -4089,6 +4089,39 @@ constant may take a binary or hex value when it stands for a raw code
 the compare is plain; (b) keep the `to_count` form, which says that the
 code is bits. Recommended: (a), the owner's wording of LN-647, and the
 literal still says it is a raw pattern.
+
+#### LN-1240: Writing a computed number takes a context of five lines
+- Status: open
+- Source: LN-292 build, 2026-11-29
+- Rules: R97, R120; related LN-292, LN-004
+
+A hole holds only a name (L0115), and declarations come first in every
+block (R97), so a number computed mid-block is written by opening a
+context for its constant, which must end with `leave` (L0502):
+`start context_shown { constant SHOWN__COUNT_I := totals__count_i[first];
+write_output("{SHOWN__COUNT_I}\n"); leave context_shown; } end
+context_shown`, five lines where `write_output(totals__count_i[first]);`
+was one. LN-292's migration wrote 63 such sites in the projects and
+about 250 in the test programs. C's `printf("%d\n", f(x))` and Rust's
+`println!("{}", f(x))` format an expression in place; Ada's `Put(F(X))`
+writes it. Options: (a) a hole may hold a call, an element, or a field
+of one (`"{totals__count_i[first]}"`), still no operators; (b) a
+constant may be declared mid-block when nothing before it in the block
+reads it; (c) keep it. Recommended: (a), which keeps one way to write a
+number and keeps arithmetic out of text.
+
+#### LN-1241: L0250's help can write a lowered call the program never wrote
+- Status: open
+- Source: LN-292 build, 2026-11-29 (the fuzz generator, seed 59)
+- Rules: R120; related LN-292
+
+`write_output(to_count(encoded(r__frame_data, wire)[first]));` is L0250,
+and its help says to write `"{to_count(encoded_wire_1__byte(r__frame_data)[first])}"`:
+the scalars pass sees the program after `encoded` is lowered to a
+generated function, and the help shows the lowered call. The fix the
+help gives does not check. Expected: the help shows the expression as
+written (from the source text, as L0827's fix-its quote it), or the
+check runs before lowering.
 
 ## Consistency audit, 2026-11-29
 

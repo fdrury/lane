@@ -229,6 +229,37 @@ impl Pass<'_> {
         }
     }
 
+    /// LN-292: a whole number computed by an operator or a built-in and
+    /// written without a hole (L0250). `check.rs` reports the rest (a
+    /// name, an element, a field, a call of the program's own), whose
+    /// types it knows.
+    fn number_written(&mut self, name: &str, arg: &Expr) {
+        if !matches!(name, "write_output" | "write_error") {
+            return;
+        }
+        let computed = match &arg.kind {
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } => true,
+            ExprKind::Call { callee, .. } => crate::builtins::find(&callee.norm).is_some(),
+            _ => false,
+        };
+        // The unit of the first whole number named in it, `count_i` if
+        // none; a fixed-point value has its own rules.
+        let mut units = Vec::new();
+        names_in(arg, &mut units);
+        if !computed || units.iter().any(|u| u.ends_with("_q")) {
+            return;
+        }
+        let unit = units.into_iter().find(|u| u.ends_with("_i"));
+        self.diags.push(
+            Diagnostic::error(
+                "L0250",
+                arg.span,
+                format!("`{name}` doesn't write a number itself"),
+            )
+            .with_help(crate::check::number_hole_help(name, arg, unit.as_deref())),
+        );
+    }
+
     fn declare(&mut self, name: &Name, v: Var) {
         if let Some(id) = self.table.symbol_of(name) {
             self.vars.insert(id, v);
@@ -686,6 +717,9 @@ impl Pass<'_> {
             ExprKind::Call { callee, args } => {
                 let ts: Vec<T> = args.iter().map(|a| self.ty(a)).collect();
                 self.builtin_arguments(e.span, &callee.norm, &ts);
+                if let ([arg], [T::Number]) = (args.as_slice(), ts.as_slice()) {
+                    self.number_written(&callee.norm, arg);
+                }
                 match callee.norm.as_str() {
                     "character_code" | "to_count" | "absolute_value" => T::Number,
                     "character_from_code" => T::Char,
@@ -823,7 +857,7 @@ mod tests {
             "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    variable same__flag := a__bits8 == LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n",
             "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1);\n",
             "    variable t__text[4] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
-            "    constant SAMPLE__COUNT_I := 7;\n    write_output(to_count(to_bits8(SAMPLE__COUNT_I)) + 1);\n",
+            "    constant SAMPLE__COUNT_I := 7;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);
@@ -877,7 +911,7 @@ procedure main(void) {
     write_output(w__bits16);
     write_output(b__bits8);
     write_output(t__text);
-    write_output(n__count_i[first]);
+    write_output(\"{n__count_i[first]}\");
     return;
 }
 ";
@@ -909,12 +943,56 @@ procedure main(void) {
             assert!(got.contains(&(code, 5)), "{src}\n{got:?}");
         }
         for body in [
-            "    write_output(to_count(B__BYTE));\n",
+            "    write_output(\"{to_count(B__BYTE)}\");\n",
             "    write_output(to_bits8(to_count(B__BYTE)));\n",
             "    write_output(to_bits8(to_count(B__BYTE)));\n    write_output(B__BYTE);\n    write_output(C__CHARACTER);\n",
         ] {
             let src = with_constants(body);
             assert_eq!(codes(&src), vec![], "{src}");
         }
+    }
+}
+
+/// The units of the names in `e`, without a nullable `_n` (`count_i`).
+fn names_in(e: &Expr, out: &mut Vec<String>) {
+    let mut name = |n: &Name| {
+        if let Some((_, unit)) = n.norm.rsplit_once("__") {
+            out.push(unit.strip_suffix("_n").unwrap_or(unit).to_string());
+        }
+    };
+    match &e.kind {
+        ExprKind::Name(n) => name(n),
+        ExprKind::Index { base, indices } => {
+            name(base);
+            indices.iter().for_each(|i| names_in(i, out));
+        }
+        ExprKind::Call { callee, args } => {
+            name(callee);
+            args.iter().for_each(|a| names_in(a, out));
+        }
+        ExprKind::Unary { operand, .. } => names_in(operand, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            names_in(lhs, out);
+            names_in(rhs, out);
+        }
+        ExprKind::Field { base, field } => {
+            names_in(base, out);
+            if let Some((_, unit)) = field.norm.rsplit_once("__") {
+                out.push(unit.strip_suffix("_n").unwrap_or(unit).to_string());
+            }
+        }
+        ExprKind::Element { base, .. } => names_in(base, out),
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            names_in(receiver, out);
+            if let Some((_, unit)) = method.norm.rsplit_once("__") {
+                out.push(unit.to_string());
+            }
+            args.iter().for_each(|a| names_in(a, out));
+        }
+        _ => {}
     }
 }

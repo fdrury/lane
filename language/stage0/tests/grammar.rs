@@ -902,11 +902,17 @@ fn terminals_match_the_lexer() {
     // token: its spelling in the grammar is the lexer's. A proof keyword
     // is one only in a proof line (K11), so it is lexed after `-- `, and
     // alone it is a name.
+    // A declarations keyword is one only where types are declared, so
+    // it is lexed as a recipe is, and alone in a program it is a name.
     let proof = g.alternatives("proof_keyword");
-    let in_place = |text: &str, proof_word: bool| -> Vec<Option<String>> {
+    let declarations = g.alternatives("declarations_keyword");
+    let in_place = |text: &str, proof_word: bool, declarations_word: bool| -> Vec<Option<String>> {
         if proof_word {
             let (tokens, _) = lex(&format!("-- {text}"));
             tokens[1..].iter().map(|t| terminal(&t.tok)).collect()
+        } else if declarations_word {
+            let tokens = lexer::lex_declarations(text, &mut Vec::new(), &mut Vec::new());
+            tokens.iter().map(|t| terminal(&t.tok)).collect()
         } else {
             let (tokens, _) = lex(text);
             tokens.iter().map(|t| terminal(&t.tok)).collect()
@@ -914,19 +920,26 @@ fn terminals_match_the_lexer() {
     };
     for spelling in keywords.iter().chain(&operators).chain(&errors) {
         let proof_word = proof.contains(spelling);
-        let got = in_place(spelling, proof_word);
+        let declarations_word = declarations.contains(spelling);
+        let got = in_place(spelling, proof_word, declarations_word);
         if got != vec![Some(spelling.clone()), Some(END.to_string())] {
             problems.push(format!("`{spelling}` lexes as {got:?}"));
         }
-        if proof_word {
+        if proof_word || declarations_word {
             let (tokens, _) = lex(spelling);
             if terminal(&tokens[0].tok).as_deref() != Some("name") {
-                problems.push(format!("`{spelling}` outside a proof line isn't a name"));
+                problems.push(format!(
+                    "`{spelling}` outside its own kind of text isn't a name"
+                ));
             }
         }
         // Keywords ignore case (R28).
         if keywords.contains(spelling) {
-            let got = in_place(&spelling.to_ascii_uppercase(), proof_word);
+            let got = in_place(
+                &spelling.to_ascii_uppercase(),
+                proof_word,
+                declarations_word,
+            );
             if got[0].as_deref() != Some(spelling) {
                 problems.push(format!(
                     "`{}` isn't the keyword `{spelling}`",
@@ -1289,7 +1302,19 @@ fn grammar_is_ll1() {
 // ------------------------------------------------ parsing real programs
 
 fn terminals_of(source: &str) -> Result<Vec<(String, u32, u32)>, String> {
-    let (tokens, diags) = lex(source);
+    terminals_in(source, false)
+}
+
+/// `terminals_of` for a file that declares types (`declarations`: a
+/// recipe or a spec), where `ordered` is a keyword (K11).
+fn terminals_in(source: &str, declarations: bool) -> Result<Vec<(String, u32, u32)>, String> {
+    let (tokens, diags) = if declarations {
+        let mut diags = Vec::new();
+        let tokens = lexer::lex_declarations(source, &mut diags, &mut Vec::new());
+        (tokens, diags)
+    } else {
+        lex(source)
+    };
     if let Some(d) = diags.first() {
         return Err(format!(
             "{}:{}: the lexer reports {}: {}",
@@ -1361,7 +1386,9 @@ fn real_programs_parse_with_the_grammar() {
             .unwrap_or(path)
             .display()
             .to_string();
-        let result = terminals_of(&source).and_then(|toks| table.parse(start, &toks, &mut used));
+        let declarations = matches!(start, "Recipe" | "Spec");
+        let result = terminals_in(&source, declarations)
+            .and_then(|toks| table.parse(start, &toks, &mut used));
         if let Err(e) = result {
             failures.push(format!("{shown}:{e}"));
         }

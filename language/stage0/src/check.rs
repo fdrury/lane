@@ -92,6 +92,40 @@ fn float_help(e: &Expr) -> String {
     format!("declare a format in the project's bakery, `lane.bakery`: `format two_places {{` on a line, then `places: 2,` and `rounding: nearest_even,` on lines of their own, then `}}`; then name it in a hole, `\"{{{name}:two_places}}\"` (LN-960)")
 }
 
+/// L0250's fix (LN-292): a name or a field path goes in a hole as it is;
+/// anything else is named first, by a constant of its unit.
+pub(crate) fn number_hole_help(write: &str, e: &Expr, unit: Option<&str>) -> String {
+    // A name, a field, an element, or a call, of one another (LN-1240).
+    fn holds(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(_)
+            | ExprKind::Index { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::View { .. } => true,
+            ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => holds(base),
+            ExprKind::MethodCall { receiver, .. } => holds(receiver),
+            // `xs__count_i.length`, `grid__count_i.x.length`, `.size()`.
+            ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => holds(base),
+            ExprKind::Restarts(_) => true,
+            _ => false,
+        }
+    }
+    let shown = crate::units::show(e);
+    match &e.kind {
+        // A text literal can't stand inside a hole's braces.
+        _ if holds(e) && !shown.contains(['"', '{']) => {
+            format!("write it in a hole: `{write}(\"{{{shown}}}\");`")
+        }
+        ExprKind::Int(s) => format!("write it as text: `{write}(\"{s}\");`"),
+        _ => {
+            let unit = unit.unwrap_or("count_i").to_ascii_uppercase();
+            format!(
+                "a hole holds no operator, no text literal and no record literal, so name the value first, then write it in one: `constant VALUE__{unit} := {shown};` and `{write}(\"{{VALUE__{unit}}}\");`"
+            )
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SymKind {
     Constant,
@@ -266,6 +300,8 @@ struct RecordTy {
 struct ChoiceTy {
     text: String,
     members: Vec<Name>,
+    /// `ordered choice` (LN-300): members compare by their order.
+    ordered: bool,
 }
 
 /// An outcome (R38): its members, and each member's payloads, if any.
@@ -1036,6 +1072,19 @@ impl Checker {
                     unit: Some(t.to_string()),
                 }
             }
+            // `minimum` or `maximum` of two members of an ordered choice
+            // (LN-300): one of them.
+            ExprKind::Call { callee, args }
+                if matches!(callee.norm.as_str(), "minimum" | "maximum")
+                    && args
+                        .first()
+                        .is_some_and(|a| matches!(self.ty_of(a, proofs).kind, Kind::Choice(_))) =>
+            {
+                Ty {
+                    nullable: false,
+                    ..self.ty_of(&args[0], proofs)
+                }
+            }
             // LN-502: what a connection carries; a channel's oldest item,
             // or null when it is empty.
             ExprKind::Call { callee, args }
@@ -1623,6 +1672,17 @@ impl Checker {
     }
 
     /// The choice's name as declared, and its first member, for messages.
+    /// Whether choice `c` is `ordered` (LN-300).
+    fn ordered_choice(&self, c: &str) -> bool {
+        self.choices.get(c).is_some_and(|t| t.ordered)
+    }
+
+    /// L0810's help for ordering a choice that isn't `ordered` (LN-300).
+    fn order_help(&self, c: &str) -> String {
+        let (text, _) = self.choice_words(c);
+        format!("only an ordered choice's members compare by their order: mark the choice in its recipe, `ordered choice {text} {{ ... }}`, listing its members in that order (LN-300)")
+    }
+
     fn choice_words(&self, c: &str) -> (String, String) {
         self.choices
             .get(c)
@@ -2045,6 +2105,7 @@ impl Checker {
                             ChoiceTy {
                                 text: c.name.text.clone(),
                                 members: c.members.clone(),
+                                ordered: c.ordered,
                             },
                         );
                     }
@@ -3887,8 +3948,39 @@ impl Checker {
         }
         // A named text type's characters are its last dimension (R95).
         let text = unit == "text" || unit == "character" || self.texts.contains_key(unit);
+        // A built-in that gives a whole number or a character (LN-1240):
+        // its result has no name, so no unit.
+        if let ExprKind::Call { callee, args } = &h.kind {
+            let plain = match callee.norm.as_str() {
+                "character_code"
+                | "to_count"
+                | "absolute_value"
+                | "file_length"
+                | "argument_count"
+                | "character_from_code" => true,
+                // Of two floats it names a format (LN-960), as a float does.
+                "minimum" | "maximum" => !args.iter().any(|a| {
+                    let u = self.ty_of(a, true).unit.unwrap_or_default();
+                    u.ends_with("_f") || u.ends_with("_q")
+                }),
+                _ => false,
+            };
+            if plain && !matches!(t.kind, Kind::Choice(_)) {
+                return Ok(());
+            }
+        }
+        // A whole number with no name of its own (LN-1240): a length, a
+        // size, a count of restarts, a sum.
+        if dims == 0
+            && unit.is_empty()
+            && matches!(t.kind, Kind::Scalar(Type::Whole | Type::Character))
+        {
+            return Ok(());
+        }
         match dims {
             0 if unit == "character" => Ok(()),
+            // One character of text: an element (LN-1240).
+            0 if text => Ok(()),
             1 if text => Ok(()),
             0 if names::number_unit(unit).is_some() => {
                 // A fixed-point value shows its exact decimal (`fixed::show`).
@@ -6022,6 +6114,50 @@ impl Checker {
                     t.kind,
                     Kind::Record(_) | Kind::Choice(_) | Kind::Collection(..)
                 );
+                // `minimum` and `maximum` of two members of one ordered
+                // choice (LN-300).
+                let ordering = matches!(b.name, "minimum" | "maximum");
+                if let (Kind::Choice(c), true) = (&t.kind, ordering) {
+                    let single = !t.dims.is_some_and(|d| d > 0);
+                    if single && self.ordered_choice(c) {
+                        let other = args
+                            .get(1 - i.min(1))
+                            .map_or_else(Ty::unknown, |o| self.ty_of(o, true));
+                        let same = match &other.kind {
+                            Kind::Choice(d) => d == c,
+                            k => *k == Kind::Unknown,
+                        };
+                        if !same && i == 0 {
+                            let (l, r) = (self.describe(&t), self.describe(&other));
+                            self.err_help(
+                                "L0810",
+                                span,
+                                format!("`{}` can't compare a {l} with a {r}", b.name),
+                                "`minimum` and `maximum` take two members of the same ordered choice",
+                            );
+                        }
+                        continue;
+                    }
+                    // Reported once, at the first member.
+                    let first_choice = i > 0
+                        && args
+                            .first()
+                            .is_some_and(|f| matches!(self.ty_of(f, true).kind, Kind::Choice(_)));
+                    if single && first_choice {
+                        continue;
+                    }
+                    if single {
+                        let desc = self.describe(&t);
+                        let help = self.order_help(c);
+                        self.err_help(
+                            "L0810",
+                            a.span,
+                            format!("built-in `{}` doesn't take a {desc}", b.name),
+                            help,
+                        );
+                        continue;
+                    }
+                }
                 if special {
                     let desc = self.describe(&t);
                     self.err_help(
@@ -6049,6 +6185,22 @@ impl Checker {
                         a.span,
                         format!("{} can't be written whole: {FLOAT_WHY}", self.show(a)),
                         float_help(a),
+                    );
+                    continue;
+                }
+                // LN-292: a whole number is written in a hole, so every
+                // number is written one way; a computed one is named
+                // first, since a hole holds only a name.
+                if matches!(b.name, "write_output" | "write_error")
+                    && !t.dims.is_some_and(|d| d > 0)
+                    && matches!(t.kind, Kind::Scalar(Type::Whole))
+                    && !t.unit.as_deref().is_some_and(|u| u.ends_with("_q"))
+                {
+                    self.err_help(
+                        "L0250",
+                        a.span,
+                        format!("`{}` doesn't write a number itself", b.name),
+                        number_hole_help(b.name, a, t.unit.as_deref()),
                     );
                     continue;
                 }
@@ -6811,15 +6963,45 @@ impl Checker {
         }
         let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
         if special(&lt.kind) || special(&rt.kind) {
+            let ordering = matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
+            let single = |t: &Ty| !t.dims.is_some_and(|d| d > 0);
             if !equality {
-                let t = if special(&lt.kind) { &lt } else { &rt };
-                let desc = self.describe(t);
-                self.err_help(
-                    "L0810",
-                    e.span,
-                    format!("`{}` is not defined for a {desc}", op.symbol()),
-                    "choices and records only compare with `==` and `!=`: no arithmetic and no ordering",
-                );
+                match (&lt.kind, &rt.kind) {
+                    // Two members of one ordered choice, by their order
+                    // (LN-300).
+                    (Kind::Choice(a), Kind::Choice(b))
+                        if ordering
+                            && a == b
+                            && single(&lt)
+                            && single(&rt)
+                            && self.ordered_choice(a) => {}
+                    (Kind::Choice(a), Kind::Choice(b)) if ordering && a != b => {
+                        let (l, r) = (self.describe(&lt), self.describe(&rt));
+                        self.err_help(
+                            "L0810",
+                            e.span,
+                            format!("can't compare a {l} with a {r}"),
+                            format!(
+                                "`{}` compares two members of the same ordered choice",
+                                op.symbol()
+                            ),
+                        );
+                    }
+                    _ => {
+                        let t = if special(&lt.kind) { &lt } else { &rt };
+                        let desc = self.describe(t);
+                        let help = match &t.kind {
+                            Kind::Choice(c) if ordering && single(t) => self.order_help(c),
+                            _ => "choices and records only compare with `==` and `!=`: no arithmetic and no ordering, but for the members of an ordered choice (LN-300)".to_string(),
+                        };
+                        self.err_help(
+                            "L0810",
+                            e.span,
+                            format!("`{}` is not defined for a {desc}", op.symbol()),
+                            help,
+                        );
+                    }
+                }
             } else if lt.kind != Kind::Unknown
                 && rt.kind != Kind::Unknown
                 // A routine's result has no dimensions known here (LN-407):

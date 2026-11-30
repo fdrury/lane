@@ -143,7 +143,7 @@ fn range_bounds_are_constant_and_ordered() {
     let not_constant = "procedure main(void) {\n    constant GUESS__COUNT_I := 3;\n    variable k__count_i range 0 .. 9 := GUESS__COUNT_I;\n    variable n__count_i range 0 .. k__count_i := 0;\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
     assert_eq!(codes(not_constant), vec!["L0722"]);
     // Constants and arithmetic fold; bounds may be negative.
-    let folded = "constant SIZE__COUNT_I := 10;\nprocedure main(void) {\n    variable n__count_i range -SIZE__COUNT_I .. (SIZE__COUNT_I * 2) - 1 := -SIZE__COUNT_I;\n    variable g__count_i[SIZE__COUNT_I] range 0 .. SIZE__COUNT_I - 1 := { all := SIZE__COUNT_I - 1 };\n    write_output(\"{n__count_i}\\n\");\n    write_output(g__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let folded = "constant SIZE__COUNT_I := 10;\nprocedure main(void) {\n    variable n__count_i range -SIZE__COUNT_I .. (SIZE__COUNT_I * 2) - 1 := -SIZE__COUNT_I;\n    variable g__count_i[SIZE__COUNT_I] range 0 .. SIZE__COUNT_I - 1 := { all := SIZE__COUNT_I - 1 };\n    write_output(\"{n__count_i}\\n\");\n    write_output(\"{g__count_i[last]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     assert!(codes(folded).is_empty(), "{:?}", messages(folded));
     assert_eq!(run(folded).unwrap(), "-10\n9\n");
     // Sizes come before the range.
@@ -198,7 +198,7 @@ function score__count_i(cells__count_i[] range 0 .. 9) range 0 .. 1000 {
 
 procedure main(void) {
     variable cells__count_i[2] range 0 .. 9 := SAMPLE_CELLS__COUNT_I;
-    write_output(score__count_i(cells__count_i));
+    write_output(\"{score__count_i(cells__count_i)}\");
     write_output(\"\\n\");
     return;
 }
@@ -316,7 +316,7 @@ procedure main(void) {{
     write_output(\"1\\n\");
     n__count_i := input__count_i_n;
     write_output(\"{{n__count_i}}\\n\");
-    write_output(clamp__count_i(n__count_i));
+    write_output(\"{{clamp__count_i(n__count_i)}}\");
     write_output(\"\\n\");
     h__count_i_n := half__count_i_n(n__count_i - MARGIN__COUNT_I);
     start context_shown_119 if h__count_i_n is null {{

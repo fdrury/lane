@@ -77,7 +77,7 @@ function outer__count_i(key__text[], n__count_i range 0 .. 999) range 0 .. 99
 
 procedure main(void) {
     variable key__text[CAP__COUNT_I] := \"abc\";
-    write_output(outer__count_i(key__text, PROBE__COUNT_I));
+    write_output(\"{outer__count_i(key__text, PROBE__COUNT_I)}\");
     write_output(\"\\n\");
     return;
 }
@@ -131,7 +131,7 @@ function wide_only__count_i(columns__count_i range 1 .. 2) range 2 .. 2
 
 procedure show(line__text[], kind__shape) {
     start context_first if digit__flag(line__text[first]) {
-        write_output(value__count_i(line__text[first]));
+        write_output(\"{value__count_i(line__text[first])}\");
         leave context_first;
     } end context_first
     start context_kind on kind__shape {
@@ -139,7 +139,7 @@ procedure show(line__text[], kind__shape) {
             leave context_kind;
         }
         WIDE__SHAPE {
-            write_output(wide_only__count_i(width__count_i(kind__shape)));
+            write_output(\"{wide_only__count_i(width__count_i(kind__shape))}\");
             leave context_kind;
         }
     } end context_kind

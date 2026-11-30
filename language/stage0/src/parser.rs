@@ -474,6 +474,7 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Procedure)
                 | Tok::Keyword(Kw::Record)
                 | Tok::Keyword(Kw::Choice)
+                | Tok::Keyword(Kw::Ordered)
                 | Tok::Keyword(Kw::Type)
                 | Tok::Keyword(Kw::Unit)
                 | Tok::Keyword(Kw::Outcome)
@@ -595,7 +596,7 @@ impl<'a> Parser<'a> {
         let mut items = Vec::new();
         while *self.peek() != Tok::Eof {
             let item = match self.peek() {
-                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
+                Tok::Keyword(Kw::Record | Kw::Choice | Kw::Ordered) => self.type_decl(),
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 Tok::Keyword(Kw::Unit) => self.unit_decl(),
                 Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
@@ -1072,8 +1073,21 @@ impl<'a> Parser<'a> {
 
     /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
     fn type_decl(&mut self) -> PResult<Item> {
+        // `ordered choice Gear { ... }` (LN-300): the members are in order.
+        let ordered = self.at_kw(Kw::Ordered).then(|| self.bump().span);
         let is_record = self.at_kw(Kw::Record);
+        if ordered.is_some() && !is_record && !self.at_kw(Kw::Choice) {
+            self.error_expected("`choice` after `ordered`");
+            return Err(());
+        }
         let start = self.bump().span;
+        if let (Some(at), true) = (ordered, is_record) {
+            self.diags.push(
+                Diagnostic::error("L0251", at, "only a choice is `ordered`")
+                    .with_help("a record's fields have no order to compare by: leave out `ordered`, or compare the fields one at a time"),
+            );
+        }
+        let start = ordered.unwrap_or(start);
         let name = self.name("a type name, such as `Wheel_State`")?;
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut prev_line = open.line;
@@ -1153,6 +1167,7 @@ impl<'a> Parser<'a> {
         Ok(Item::Choice(ChoiceDecl {
             name,
             members,
+            ordered: ordered.is_some(),
             file: None,
             span: start.to(close),
         }))
@@ -1251,7 +1266,7 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
                     self.function_with(true).map(Item::Function)
                 }
-                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
+                Tok::Keyword(Kw::Record | Kw::Choice | Kw::Ordered) => self.type_decl(),
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 Tok::Keyword(Kw::Unit) => self.unit_decl(),
                 Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
@@ -3968,6 +3983,48 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A hole's call, element, or field of one (LN-1240), `text` as written
+    /// at `at`: lexed and parsed as an expression on its own, its places
+    /// moved to where it stands in the literal.
+    fn hole_expr(&mut self, text: &str, at: Span, file: u16) -> PResult<Expr> {
+        let mut diags = Vec::new();
+        let mut toks = crate::lexer::lex(text, &mut diags, &mut Vec::new());
+        let place = |s: &mut Span| {
+            s.col += at.col - 1;
+            s.end_col += at.col - 1;
+            s.line = at.line;
+            s.end_line = at.line;
+            s.file = file;
+        };
+        for t in &mut toks {
+            place(&mut t.span);
+        }
+        for d in &mut diags {
+            place(&mut d.span);
+        }
+        let mut sub = Parser::new(&toks);
+        sub.max_nesting = self.max_nesting;
+        sub.max_operators = self.max_operators;
+        let parsed = sub.expr();
+        let leftover = parsed.is_ok() && !matches!(sub.peek(), Tok::Eof);
+        diags.append(&mut sub.diags);
+        // A diagnostic that leaves an expression (L0301) is reported, and
+        // the expression goes on to the checker, as anywhere else.
+        let failed = leftover;
+        self.diags.append(&mut diags);
+        if leftover {
+            self.diags.push(Diagnostic::error(
+                "L0115",
+                at,
+                format!("`{{{text}}}` is not a name, a field, an element, or a call"),
+            ));
+        }
+        match parsed {
+            Ok(e) if !failed => Ok(e),
+            _ => Err(()),
+        }
+    }
+
     /// (Split out of `primary_base`, so a nested expression costs the
     /// recursion a small frame in a debug build.)
     #[inline(never)]
@@ -4016,30 +4073,51 @@ impl<'a> Parser<'a> {
             }
             value.expect("a hole has a name")
         };
-        let parts = pieces
-            .into_iter()
-            .map(|piece| match piece {
-                LexPart::Text(t) => HolePart::Text(t),
-                LexPart::Hole(segments) => HolePart::Value(path(segments)),
-                LexPart::Formatted(segments, (text, mut span)) => {
-                    span.file = file;
-                    let name = Name {
-                        id: crate::ast::NodeId::NONE,
-                        norm: text.to_ascii_lowercase(),
-                        text,
-                        span,
-                    };
-                    HolePart::Formatted(
-                        path(segments),
-                        Box::new(crate::ast::HoleFormat {
-                            name,
-                            format: None,
-                            convert: None,
-                        }),
-                    )
-                }
+        let format_of = |text: String, mut span: Span| {
+            span.file = file;
+            Box::new(crate::ast::HoleFormat {
+                name: Name {
+                    id: crate::ast::NodeId::NONE,
+                    norm: text.to_ascii_lowercase(),
+                    text,
+                    span,
+                },
+                format: None,
+                convert: None,
             })
-            .collect();
+        };
+        let mut parts = Vec::new();
+        for piece in pieces {
+            parts.push(match piece {
+                LexPart::Text(t) => HolePart::Text(t),
+                // `{xs__count_i.length}` is a length, not a field (LN-1240).
+                LexPart::Hole(segments)
+                    if segments
+                        .iter()
+                        .skip(1)
+                        .any(|(t, _)| t.eq_ignore_ascii_case("length")) =>
+                {
+                    let at = segments[0].1;
+                    let text = segments
+                        .iter()
+                        .map(|(t, _)| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    HolePart::Value(self.hole_expr(&text, at, file)?)
+                }
+                LexPart::Hole(segments) => HolePart::Value(path(segments)),
+                LexPart::Formatted(segments, (text, span)) => {
+                    HolePart::Formatted(path(segments), format_of(text, span))
+                }
+                LexPart::Expr(text, at, format) => {
+                    let value = self.hole_expr(&text, at, file)?;
+                    match format {
+                        Some((name, span)) => HolePart::Formatted(value, format_of(name, span)),
+                        None => HolePart::Value(value),
+                    }
+                }
+            });
+        }
         Ok(Expr {
             id: crate::ast::NodeId::NONE,
             kind: ExprKind::Holes { parts, cap: None },

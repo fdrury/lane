@@ -131,13 +131,17 @@ procedure main(void) {
         restart context_letters;
     } end context_letters
     write_output(\"{total__count_i}\\n\");
-    write_output(LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1]);
+    start context_written_1 {
+        constant SHOWN_1__COUNT_I := LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1];
+        write_output(\"{SHOWN_1__COUNT_I}\");
+        leave context_written_1;
+    } end context_written_1
     write_output(\"\\n\");
-    write_output(to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32));
+    write_output(\"{to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32)}\");
     write_output(\"\\n\");
-    write_output(clamp__count_i(-1));
+    write_output(\"{clamp__count_i(-1)}\");
     write_output(\"\\n\");
-    write_output(clamp__count_i(LETTERS__COUNT_I));
+    write_output(\"{clamp__count_i(LETTERS__COUNT_I)}\");
     write_output(\"\\n\");
     write_output(last_letter__character(word__text[first .. first]));
     write_output(\"\\n\");
@@ -168,7 +172,7 @@ fn a_number_anywhere_else_is_l0851() {
         ("    start context_x if context_x.restarts() < 10 {\n        restart context_x;\n    } end context_x\n", "10"),
         ("    b__bits32 := b__bits32 and 0xFF;\n", "0xFF"),
         ("    b__bits32 := b__bits32 << 8;\n", "8"),
-        ("    write_output(12_345);\n", "12_345"),
+        ("    b__bits32 := to_bits32(12_345);\n", "12_345"),
     ] {
         let src = crate::tests::main_with(&format!("{decls}{line}"));
         let d = diags(&src);
@@ -242,14 +246,14 @@ procedure main(void) {
     constant ROW__TEXT := ROWS__TEXT[first + 1];
     write_output(LOUD__TEXT[first + 1]);
     write_output(\"\\n\");
-    write_output(LOUD__TEXT.length);
+    write_output(\"{LOUD__TEXT.length}\");
     write_output(\"\\n\");
     write_output(ALSO__TEXT[last]);
     write_output(\"\\n\");
     write_output(\"{PART__TEXT}\\n\");
-    write_output(PART__TEXT.length);
+    write_output(\"{PART__TEXT.length}\");
     write_output(\"\\n\");
-    write_output(ROW__TEXT.length);
+    write_output(\"{ROW__TEXT.length}\");
     write_output(\"\\n\");
     write_output(ROWS__TEXT[last][first]);
     write_output(\"\\n\");

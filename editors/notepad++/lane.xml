@@ -37,7 +37,7 @@
             <Keywords name="Folders in comment, open"></Keywords>
             <Keywords name="Folders in comment, middle"></Keywords>
             <Keywords name="Folders in comment, close"></Keywords>
-            <Keywords name="Keywords1">constant variable function procedure void record choice type unit equals reading of offset use local lib outcome gives range to delta order ascending descending encoding unused</Keywords>
+            <Keywords name="Keywords1">constant variable function procedure void record choice type unit equals reading of offset use local lib outcome gives range to delta order ascending descending encoding unused ordered</Keywords>
             <Keywords name="Keywords2">in return start end leave restart if else for compare on narrow</Keywords>
             <Keywords name="Keywords3">and or not xor rem mod is</Keywords>
             <Keywords name="Keywords4">requires ensures decreases invariant recursion derives from</Keywords>

@@ -315,7 +315,8 @@ COMMANDS
       where it is reserved (R93, K11): `source` words in all source, in
       any case, so `reading` or `Of` can't be a name; `proof` words
       (`requires`, `invariant`, `from`, ...) only inside a proof line,
-      and names elsewhere; `bakery` words only in the bakery, where they
+      and names elsewhere; `declarations` words (`ordered`) only in
+      recipes and `.liner` specs; `bakery` words only in the bakery, where they
       name no block; `name-end` words (`channel`, `shared`) only as the
       last word of a connection's name. Planned ones are not reserved
       yet. Editor syntax colouring in editors/ is

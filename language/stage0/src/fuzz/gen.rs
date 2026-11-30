@@ -666,6 +666,9 @@ struct RecDef {
 struct ChoiceDef {
     name: String,
     members: Vec<String>,
+    /// `ordered choice` (LN-300): its members take `<`, `minimum` and
+    /// `maximum`.
+    ordered: bool,
 }
 
 /// What each kind of routine's last statement and `return` look like.
@@ -1700,14 +1703,35 @@ impl Gen {
                 }
             }
             73..=79 => {
-                // Choices, records, texts, and bit patterns compare whole.
+                // Choices, records, texts, and bit patterns compare whole;
+                // the members of an ordered choice by their order too
+                // (LN-300), and through `minimum` and `maximum`.
                 let mut pairs: Vec<(E, E)> = Vec::new();
+                let mut ordered_pairs: Vec<(E, E)> = Vec::new();
                 let vars: Vec<(String, Ty)> = self
                     .vars()
                     .map(|(_, _, v)| (v.name.clone(), v.ty.clone()))
                     .collect();
                 for (n, t) in &vars {
                     match t {
+                        Ty::Choice(c) if self.choices[*c].ordered => {
+                            let m = if self.rng.chance(30) {
+                                // Members, or names that are never null.
+                                let mut plain: Vec<String> = vars
+                                    .iter()
+                                    .filter(|(_, u)| u == t)
+                                    .map(|(m, _)| m.clone())
+                                    .collect();
+                                plain.extend(self.choices[*c].members.iter().cloned());
+                                let a = self.rng.pick(&plain).clone();
+                                let b = self.rng.pick(&plain).clone();
+                                let f = *self.rng.pick(&["minimum", "maximum"]);
+                                E::Call(f.into(), vec![E::raw(a), E::raw(b)])
+                            } else {
+                                self.choice_value(*c)
+                            };
+                            ordered_pairs.push((E::raw(n.clone()), m));
+                        }
                         Ty::Choice(c) => {
                             let m = self.choice_value(*c);
                             pairs.push((E::raw(n.clone()), m));
@@ -1729,6 +1753,11 @@ impl Gen {
                         }
                         _ => {}
                     }
+                }
+                if !ordered_pairs.is_empty() && (pairs.is_empty() || self.rng.chance(50)) {
+                    let (a, b) = self.rng.pick(&ordered_pairs).clone();
+                    let op = *self.rng.pick(&["==", "!=", "<", "<=", ">", ">="]);
+                    return E::Bin(op, Box::new(a), Box::new(b));
                 }
                 if pairs.is_empty() {
                     return self.comparison(d);
@@ -1927,18 +1956,25 @@ impl Gen {
 
     fn write_stmt(&mut self) -> S {
         let id = self.id();
+        // A frame's byte, a whole number (LN-292): in a hole, which holds
+        // a call or an element as it is (LN-1240).
         if let Some(e) = self.wire_byte() {
-            return S::Write { id, value: e };
+            return self.written_number(id, e);
         }
         if self.rng.chance(45) {
             let (e, _) = self.int_expr(2);
-            return S::Write { id, value: e };
+            return self.written_number(id, e);
         }
         // A text with holes: whole numbers, fields, and texts.
         let mut holes: Vec<String> = Vec::new();
         for (_, _, v) in self.vars() {
             match &v.ty {
                 Ty::Int(_) | Ty::Text(_) => holes.push(v.name.clone()),
+                // An element, as it is (LN-1240).
+                Ty::Arr(dims, _) if dims.len() == 1 && dims[0].is_some_and(|n| n > 0) => {
+                    holes.push(format!("{}[first]", v.name));
+                    holes.push(format!("{}[last]", v.name));
+                }
                 Ty::NInt(_) if v.present => holes.push(v.name.clone()),
                 Ty::Rec(r) => {
                     for (f, t) in &self.recs[*r].fields {
@@ -1969,6 +2005,51 @@ impl Gen {
         S::Write {
             id,
             value: E::raw(format!("\"{s}\"")),
+        }
+    }
+
+    /// `write_output` of a whole number (LN-292): a call, an element, or a
+    /// name in a hole as it is (LN-1240); anything with an operator or a
+    /// record literal is named first, in a block of its own (R97).
+    fn written_number(&mut self, id: u32, e: E) -> S {
+        let text = e.render();
+        if hole_holds(&text) {
+            return S::Write {
+                id,
+                value: E::raw(format!("\"{{{text}}}\"")),
+            };
+        }
+        let n = self.fresh();
+        let (ctx, shown) = (format!("context_w{n}"), format!("SHOWN_{n}__COUNT_I"));
+        let block = Block {
+            decls: vec![S::Decl {
+                id: self.id(),
+                kw: "constant",
+                name: shown.clone(),
+                shape: String::new(),
+                range: String::new(),
+                init: Some(Init::E(e)),
+            }],
+            stmts: vec![
+                S::Write {
+                    id: self.id(),
+                    value: E::raw(format!("\"{{{shown}}}\"")),
+                },
+                S::Exit {
+                    id: self.id(),
+                    kw: "leave",
+                    target: Some(ctx.clone()),
+                    value: None,
+                    guard: None,
+                },
+            ],
+        };
+        // Its `leave` goes on after it, as a block context's does.
+        self.last_falls = true;
+        S::Ctx {
+            id,
+            name: ctx,
+            body: Ctx::Block(block),
         }
     }
 
@@ -3712,12 +3793,20 @@ impl Gen {
                 .iter()
                 .map(|w| format!("{w}__{unit}"))
                 .collect();
-            let _ = writeln!(out, "choice {name} {{");
+            // `Shade` and `Step_Kind` are ordered, `Mode` isn't (LN-300);
+            // fixed, so the random sequence is the same as without it.
+            let ordered = name != "Mode";
+            let mark = if ordered { "ordered " } else { "" };
+            let _ = writeln!(out, "{mark}choice {name} {{");
             for m in &members {
                 let _ = writeln!(out, "    {m},");
             }
             let _ = writeln!(out, "}}\n");
-            self.choices.push(ChoiceDef { name, members });
+            self.choices.push(ChoiceDef {
+                name,
+                members,
+                ordered,
+            });
         }
         let rec_names = ["Pair_State", "Gauge"];
         for (r, name) in rec_names
@@ -3948,4 +4037,44 @@ impl Gen {
             routines,
         }
     }
+}
+
+/// Whether a hole holds `text` as it is (LN-1240): a name, then calls,
+/// indices, and fields, with no operator outside the brackets and no
+/// text or record literal (the lexer's `expr_hole` and `hole_segments`).
+fn hole_holds(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if !bytes.first().is_some_and(|b| b.is_ascii_alphabetic()) || text.contains(['{', '}', '"']) {
+        return false;
+    }
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let (mut depth, mut prev) = (0usize, b'a');
+    for &b in bytes {
+        let (open, close) = (b == b'(' || b == b'[', b == b')' || b == b']');
+        if depth > 0 {
+            if open {
+                depth += 1;
+            } else if close {
+                depth -= 1;
+                if depth == 0 {
+                    prev = b;
+                }
+            }
+            continue;
+        }
+        let after_value = word(prev) || prev == b')' || prev == b']';
+        let ok = if open || b == b'.' {
+            after_value
+        } else {
+            word(b) && (word(prev) || prev == b'.')
+        };
+        if !ok {
+            return false;
+        }
+        if open {
+            depth = 1;
+        }
+        prev = b;
+    }
+    depth == 0 && prev != b'.'
 }

@@ -80,7 +80,7 @@ record Point {
     y__count_i range 0 .. 99;
 }
 
-choice Flights_Status {
+ordered choice Flights_Status {
     OK__FLIGHTS_STATUS,
     BAD_LINE__FLIGHTS_STATUS,
 }
@@ -302,7 +302,7 @@ procedure arrays(void) {
     capped__count_i := grid__count_i[x: all, y: last];
     nines__count_i := grid__count_i.count_of(NINE__COUNT_I);
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
-    write_output(capped__count_i[first + 1 .. last].sum());
+    write_output("{capped__count_i[first + 1 .. last].sum()}\n");
     return;
 }
 ```
@@ -388,6 +388,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
 - A nullable value is used only where it is known present (L0815): in `on`'s `not null`
   branch, in `if x is not null`, or after `return if x is null;` (`legs.lane`), where a
   nullable choice's `on` lists members (section 9). Test `x is null`, never `== null`.
+- A choice compares with `==` and `!=`. One declared `ordered choice` (`Flights_Status`,
+  best first) also takes `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order its
+  members are listed: `maximum(status__flights_status, BAD_LINE__FLIGHTS_STATUS)` (L0810).
 - `on` over a choice or an outcome names every member exactly once, with no `else`;
   members may share a branch. An outcome is built `FOUND__PARSED_LEG(d)` or
   `MALFORMED__PARSED_LEG`, and its payload is read only in its own member's branch.
@@ -461,12 +464,14 @@ procedure io__flights_status(void) {
 }
 ```
 
-- A hole `{name}` or `{record.field}` shows a whole number, a character, text (without
-  padding), or a fixed-point value (exact: `12.50`). A float always names a format with
-  `places` and `rounding`, in a hole or written whole (L0860): `{x__metres_f:column}`
-  (`0.1f` exactly is 55 digits). No expressions in holes (L0115): compute a constant
-  first. Flags, choices, and bytes have no form yet (L0860, L0341): show a byte as
-  `to_count(b)` in a constant, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
+- A hole `{name}`, `{record.field}`, an element `{grid__character[first + k]}`, or a
+  function's call `{total__count_i(xs__count_i)}` (LN-1240) shows a whole number, a
+  character, text (without padding), or a fixed-point value (exact: `12.50`). A float
+  always names a format with `places` and `rounding` (L0860): `{x__metres_f:column}`
+  (`0.1f` exactly is 55 digits). No operator outside a hole's brackets and no text
+  literal in it (L0115): compute a constant first. Flags, choices, and bytes have no form
+  yet (L0860, L0341): show a byte as `to_count(b)`,
+  named, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
 - `{x:column}` shows `x` with a bakery format (section 1; L0340). Keys, all optional:
   `base` (2, 8, 10, 16), `places` (digits after the point), `rounding` (one of the five;
   required when `places` cuts digits, L0342), `grouped` (`_` as in literals),
@@ -474,8 +479,8 @@ procedure io__flights_status(void) {
   `width`, `align` (`left` or `right`), `sign` (`negative` or `always`), `digits` (least
   digits, zero-filled), `unit` (a whole number converted first, L0343). Text and characters take
   only `width` and `align` (L0341). Rounding is exact, the same on every engine.
-- `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
-  exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent
+- `write_output(x)` and `write_error(x)` write text, a character, or bytes, exactly as
+  given: add `\n` yourself. A number goes in a hole, `write_output("{n__count_i}")` (L0250). There is no `print`. A long text is adjacent
   literals, one per line. Escapes: `\\ \" \n \t \r \a \b \e \f \v`.
 - Only procedures read input (L0622, LN-015): a function takes what was read as a parameter.
   `read_file("f.txt")` (a file next to the program, as text), `file_length(path)`,

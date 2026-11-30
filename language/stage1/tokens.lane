@@ -8,7 +8,8 @@
 // and after `eof` comes `comment LINE` for each `//` comment.
 // Run: lane run tokens.lane -- FILE.lane
 
-use local lexer { SOURCE_LIMIT__COUNT_I, START__LEXER_STATE, KEYWORDS__KEYWORD_WORD, scanned__scan, text_step__text_step };
+use local lexer { SOURCE_LIMIT__COUNT_I, START__LEXER_STATE, KEYWORDS__KEYWORD_WORD, scanned__scan, text_step__text_step,
+        format_colon__count_i };
 
 // The most tokens and comments one file may hold. numfmt.lane, the
 // largest file in the repository, has about 30_000 tokens.
@@ -182,6 +183,39 @@ procedure write_bits(value__bits64) {
     return;
 }
 
+// A hole's call, element, or field of one (LN-1240), as written, then any
+// format's name, each with the line and column it starts at:
+// `{=TEXT@L:C}` or `{=TEXT@L:C:FORMAT@L:C}`.
+procedure write_value_hole(source__byte[], piece__text_step) {
+    constant INNER__CURSOR := piece__text_step.inner__cursor;
+    constant LINE__COUNT_I := INNER__CURSOR.line__count_i;
+    constant COLUMN__COUNT_I := INNER__CURSOR.column__count_i;
+    constant START__COUNT_I := INNER__CURSOR.at__count_i;
+    constant END__COUNT_I := piece__text_step.inner_end__count_i;
+    constant COLON__COUNT_I := format_colon__count_i(source__byte[first + START__COUNT_I .. first + (END__COUNT_I - 1)]);
+    constant FORMAT_COLUMN__COUNT_I := COLUMN__COUNT_I + COLON__COUNT_I + 1;
+    write_output(" {{=");
+    write_output(source__byte[first + START__COUNT_I .. first + START__COUNT_I + (COLON__COUNT_I - 1)]);
+    write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
+    start context_format if (START__COUNT_I + COLON__COUNT_I) < END__COUNT_I {
+        write_output(":");
+        write_output(source__byte[first + START__COUNT_I + COLON__COUNT_I + 1 .. first + (END__COUNT_I - 1)]);
+        write_output("@{LINE__COUNT_I}:{FORMAT_COLUMN__COUNT_I}");
+        leave context_format;
+    } end context_format
+    write_output("}}");
+    return;
+}
+
+// Whether a hole holds a bracket: a call or an element, not a path.
+function bracketed__flag(inner__byte[]) {
+    start context_bytes for byte__byte in inner__byte {
+        return true if (byte__byte == to_byte("(")) or (byte__byte == to_byte("["));
+        restart context_bytes;
+    } end context_bytes
+    return false;
+}
+
 // A hole: each name of its path, then any format's name, each with the
 // line and column it starts at.
 procedure write_hole(source__byte[], piece__text_step) {
@@ -190,6 +224,10 @@ procedure write_hole(source__byte[], piece__text_step) {
     constant END__COUNT_I := piece__text_step.inner_end__count_i;
     variable part__count_i range 0 .. SOURCE_LIMIT__COUNT_I := INNER__CURSOR.at__count_i;
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := INNER__CURSOR.at__count_i;
+    start context_value if bracketed__flag(source__byte[first + INNER__CURSOR.at__count_i .. first + (END__COUNT_I - 1)]) {
+        write_value_hole(source__byte, piece__text_step);
+        return;
+    } end context_value
     write_output(" {{");
     start context_bytes if at__count_i <= END__COUNT_I {
         constant COLUMN__COUNT_I := INNER__CURSOR.column__count_i + (part__count_i - INNER__CURSOR.at__count_i);

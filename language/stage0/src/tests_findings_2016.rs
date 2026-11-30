@@ -100,9 +100,9 @@ pub(crate) const NULLABLE_VIEWS_OUT: &str = "false\ntrue\nfalse\nnull\n3\n4\n";
 /// An index into an empty array (here a view of none of an array's
 /// elements) says the array is empty, not that the index is outside 0..0.
 pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 .. 9) {
-    write_output(xs__count_i.length);
+    write_output(\"{xs__count_i.length}\");
     write_output(\"\\n\");
-    write_output(xs__count_i[first]);
+    write_output(\"{xs__count_i[first]}\");
     write_output(\"\\n\");
     return;
 }
@@ -184,7 +184,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
 fn anchors_are_written_once() {
     let src = |index: &str| {
         main_with(&format!(
-            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 .. 9 := {{ all := 0 }};\n    variable w__count_i range 1 .. 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
+            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 .. 9 := {{ all := 0 }};\n    variable w__count_i range 1 .. 3 := WIDTH__COUNT_I;\n    write_output(\"{{x__count_i[{index}]}}\");\n"
         ))
     };
     // Finding 46: L0827's help keeps the one `first` and groups the count.
@@ -236,7 +236,7 @@ fn anchors_are_written_once() {
         .contains("counts from `last` and then from `last` again"));
     // A position inside another index is that index's own.
     let nested = main_with(
-        "    variable x__count_i[5] range 0 .. 4 := { all := 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
+        "    variable x__count_i[5] range 0 .. 4 := { all := 0 };\n    write_output(\"{x__count_i[first + x__count_i[first]]}\");\n    write_output(\"\\n\");\n",
     );
     assert!(diags(&nested).is_empty(), "{:#?}", diags(&nested));
     assert_eq!(run(&nested).unwrap(), "0\n");

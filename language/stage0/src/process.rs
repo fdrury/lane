@@ -499,7 +499,7 @@ mod tests {
 }
 
 procedure main(void) {
-    write_output(first__count_i());
+    write_output(\"{first__count_i()}\");
     write_output(\"\\n\");
     return;
 }

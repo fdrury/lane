@@ -216,7 +216,7 @@ encoding Main_Status exit_code {
     #[test]
     fn the_start_gives_a_declared_status() {
         let src = "procedure checked__main_status(n__count_i range 0 .. 9) {
-    write_output(n__count_i);
+    write_output(\"{n__count_i}\");
     return MISSING__MAIN_STATUS if n__count_i > 1;
     return SUCCESS__MAIN_STATUS;
 }
@@ -270,7 +270,7 @@ procedure quiet(void) {
             ),
             // Parameters.
             (
-                "procedure main(n__count_i range 0 .. 1) {\n    write_output(n__count_i);\n    return;\n}\n",
+                "procedure main(n__count_i range 0 .. 1) {\n    write_output(\"{n__count_i}\");\n    return;\n}\n",
                 "main",
                 "L0623",
             ),

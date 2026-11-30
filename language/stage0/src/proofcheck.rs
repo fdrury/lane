@@ -1139,7 +1139,7 @@ procedure main(void) {
     variable xs__count_i[4] range 0 .. 9 := { all := 0 };
     variable i__count_i range 0 .. 3 := 0;
     xs__count_i[first + i__count_i] := LIMIT__COUNT_I - 1;
-    write_output(scaled__count_i(xs__count_i[first + i__count_i]));
+    write_output(\"{scaled__count_i(xs__count_i[first + i__count_i])}\");
     return;
 }
 ";
@@ -1179,7 +1179,11 @@ procedure main(void) {
         n__count_i := n__count_i + 1;
         restart context_n;
     } end context_n
-    write_output(n__count_i + 1);
+    start context_written_1 {
+        constant SHOWN_1__COUNT_I := n__count_i + 1;
+        write_output(\"{SHOWN_1__COUNT_I}\");
+        leave context_written_1;
+    } end context_written_1
     return;
 }
 ";

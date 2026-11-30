@@ -90,6 +90,7 @@ pub fn lower(program: &mut Program) {
         program.items.push(Item::Choice(ChoiceDecl {
             name: hidden(format!("{} member", o.name.text), o.name.span),
             members: o.members.iter().map(|m| m.name.clone()).collect(),
+            ordered: false,
             file: o.file.clone(),
             span: o.span,
         }));

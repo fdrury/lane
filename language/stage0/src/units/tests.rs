@@ -412,11 +412,11 @@ constant MARKER__BITS8 := 0x10;
 procedure main(void) {
     variable d__metres_i range ? := RUN__METRES_I;
     variable t__seconds_i range ? := PACE__SECONDS_I;
-    write_output(to_count(d__metres_i) + 1);
+    constant NEXT__COUNT_I := to_count(d__metres_i) + 1;
+    write_output(\"{NEXT__COUNT_I}\\n\");
+    write_output(\"{to_count((d__metres_i / t__seconds_i).round_toward_zero())}\");
     write_output(\"\\n\");
-    write_output(to_count((d__metres_i / t__seconds_i).round_toward_zero()));
-    write_output(\"\\n\");
-    write_output(to_count(MARKER__BITS8));
+    write_output(\"{to_count(MARKER__BITS8)}\");
     write_output(\"\\n\");
     return;
 }
@@ -435,7 +435,7 @@ procedure main(void) {
         "{listing}"
     );
     assert!(
-        listing.contains("main.lane:8:18  to_count(d__metres_i)  strips metres (to count)"),
+        listing.contains("main.lane:8:31  to_count(d__metres_i)  strips metres (to count)"),
         "{listing}"
     );
     assert!(
@@ -543,7 +543,7 @@ procedure main(void) {
     };
     write_output(\"{MILE__METRES_I}\\n\");
     write_output(\"{m__metres_i}\\n\");
-    write_output(doubled__metres_i(k__kilometres_i));
+    write_output(\"{doubled__metres_i(k__kilometres_i)}\");
     write_output(\"\\n\");
     write_output(in_feet__feet_i(SURVEY__METRES_I) + 1);
     write_output(\"\\n\");
@@ -857,7 +857,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
             "kilometres converts to metres exactly (× 1000)",
         ),
         (
-            "    write_output(a__feet_i.round_nearest_even());\n",
+            "    write_output(\"{a__feet_i.round_nearest_even()}\");\n",
             "isn't stored where it converts",
         ),
         (
@@ -993,7 +993,7 @@ procedure main(void) {
         write_output(\"{c__celsius_i}\\n\");
         k__absolute_centikelvin_i := t__celsius_i;
         write_output(\"{k__absolute_centikelvin_i}\\n\");
-        write_output(absolute__absolute_kelvin_i(t__celsius_i));
+        write_output(\"{absolute__absolute_kelvin_i(t__celsius_i)}\");
         write_output(\"\\n\");
         restart context_each;
     } end context_each
@@ -1010,9 +1010,13 @@ procedure main(void) {
     c__celsius_i := ROOM__CELSIUS_I;
     c__celsius_i := c__celsius_i - d__kelvin_i;
     write_output(\"{c__celsius_i}\\n\");
-    write_output(minimum(c__celsius_i, CAP__CELSIUS_I));
+    write_output(\"{minimum(c__celsius_i, CAP__CELSIUS_I)}\");
     write_output(\"\\n\");
-    write_output(BOILING__CELSIUS_I - c__celsius_i);
+    start context_written_2 {
+        constant SHOWN_2__KELVIN_I := BOILING__CELSIUS_I - c__celsius_i;
+        write_output(\"{SHOWN_2__KELVIN_I}\");
+        leave context_written_2;
+    } end context_written_2
     write_output(\"\\n\");
     start context_stamps for s__timestamp_seconds_i in stamps__timestamp_seconds_i {
         m__clock_minutes_i := s__timestamp_seconds_i.round_nearest_even();

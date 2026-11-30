@@ -94,7 +94,7 @@ procedure main(void) {
     got__taken := take__taken(1);
     start context_taken on got__taken {
         TAKEN__TAKEN {
-            write_output(got__taken.items__count_i[first]);
+            write_output(\"{got__taken.items__count_i[first]}\");
             write_output(\"\\n\");
             write_output(\"{got__taken.taken__count_i}\\n\");
             leave context_taken;
@@ -104,7 +104,7 @@ procedure main(void) {
             leave context_taken;
         }
     } end context_taken
-    write_output(table__count_i[first]);
+    write_output(\"{table__count_i[first]}\");
     write_output(\"\\n\");
     start context_shown_28 if spot__count_i_n is null {
         write_output(\"true\\n\");
@@ -178,7 +178,7 @@ procedure main(void) {{
         "    n__count_i := next__count_i() + 1;\n",
         "    start context_x if next__count_i() > 0 {\n        leave context_x;\n    } end context_x\n",
         "    n__count_i := twice__count_i(next__count_i());\n",
-        "    write_output(next__count_i());\n",
+        "    write_output(\"{next__count_i()}\");\n",
         "    return if next__count_i() == 0;\n",
     ] {
         assert_eq!(codes(&with(body)), ["L0630"], "{body}");

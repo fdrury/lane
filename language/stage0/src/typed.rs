@@ -1709,6 +1709,12 @@ impl<'p> Typer<'p> {
             "publish" | "send" => Type::Void,
             "release_time" | "clock_time" => Type::Whole,
             "to_byte" => Type::Byte,
+            // Two members of one ordered choice (LN-300): one of them.
+            "minimum" | "maximum"
+                if matches!(arg_types.first().map(Type::present), Some(Type::Choice(_))) =>
+            {
+                arg_types[0].present().clone()
+            }
             "compare" => match self.table.type_names.get("compare_outcome") {
                 Some(&r) => self.table.symbols[r as usize].ty.clone(),
                 None => Type::Unknown,

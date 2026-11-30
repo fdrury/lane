@@ -158,7 +158,7 @@ fn types_with(source: &str) -> Vec<Recipe> {
 /// Writes a frame's bytes on one line.
 const SHOW: &str = "procedure show(frame__byte[]) {
     start context_bytes for byte__byte in frame__byte {
-        write_output(to_count(byte__byte));
+        write_output(\"{to_count(byte__byte)}\");
         write_output(\" \");
         restart context_bytes;
     } end context_bytes
@@ -247,7 +247,7 @@ fn a_motorola_frame_decodes_and_its_scale_is_the_unit() {
     wheel__wheel_speed := decoded(frame__byte, body_can);
     speed__kilometres_per_hour_i := wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
     write_output(\"{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i} {speed__kilometres_per_hour_i} \");
-    write_output(direction_code__count_i(wheel__wheel_speed.direction__wheel_direction_n));
+    write_output(\"{direction_code__count_i(wheel__wheel_speed.direction__wheel_direction_n)}\");
     write_output(\"\\n\");
     show(encoded(wheel__wheel_speed, body_can));
     show(encoded(wheel__wheel_speed, chassis_can));
@@ -280,7 +280,7 @@ fn signed_signals_round_trip_in_twos_complement() {
     constant BACK__STEERING := decoded(FRAME__BYTE, body_can);
     show(FRAME__BYTE);
     write_output(\"{BACK__STEERING.counter__count_i} {BACK__STEERING.angle__count_i} {BACK__STEERING.rate__count_i} \");
-    write_output(to_count(BACK__STEERING.checksum__byte));
+    write_output(\"{to_count(BACK__STEERING.checksum__byte)}\");
     write_output(\"\\n\");
     return;
 }
@@ -414,9 +414,9 @@ fn the_mixed_orders_run_each_field_against_its_bytes() {
     show(encoded(MIXED__MIXED, lsb_stream));
     show(encoded(MIXED__MIXED, msb_stream));
     write_output(\"{LSB__MIXED.level__count_i} {MSB__MIXED.level__count_i} \");
-    write_output(to_count(LSB__MIXED.tag__bits8));
+    write_output(\"{to_count(LSB__MIXED.tag__bits8)}\");
     write_output(\" \");
-    write_output(to_count(MSB__MIXED.tag__bits8));
+    write_output(\"{to_count(MSB__MIXED.tag__bits8)}\");
     write_output(\"\\n\");
     return;
 }
@@ -499,18 +499,19 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     constant TAG__BITS8 := 0x80;
     variable grid__count_i[row: 2, col: 3] range 0 .. 1023 := { all := 0 };
     grid__count_i[row: last, col: first + 1] := 1;
-    write_output(to_count(encoded(Mixed {
+    write_output(encoded(Mixed {
         level__count_i := grid__count_i[row: last, col: first + 1],
         tag__bits8 := TAG__BITS8,
-    }, msb_stream)[last]));
+    }, msb_stream)[last]);
     write_output(\"\\n\");
     return;
 }
 ")
     .unwrap();
     // The level 1's bit 0 is byte 1's bit 4 (16) in `msb_stream`; the
-    // tag's bit 7 is byte 1's bit 5, and its bit 0 byte 2's bit 4: 0.
-    assert_eq!(out, "0\n");
+    // tag's bit 7 is byte 1's bit 5, and its bit 0 byte 2's bit 4: 0,
+    // written as the byte it is.
+    assert_eq!(out, "\u{0}\n");
 }
 
 #[test]
@@ -685,7 +686,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
     variable frame__byte[3] := { all := 0x00 };
     variable level__count_i range 0 .. 1023;
     level__count_i := decoded(frame__byte, lsb_stream);
-    write_output(level__count_i);
+    write_output(\"{level__count_i}\");
     return;
 }
 ",

@@ -99,7 +99,7 @@ fn a_chain_costs_the_passes_no_stack() {
             let chain = |term: &str, op: &str| vec![term; TERMS].join(&format!(" {op} "));
             let numbers = |op: &str| {
                 format!(
-                    "procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {};\n    write_output(y__count_i);\n    return;\n}}\n",
+                    "procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {};\n    write_output(\"{{y__count_i}}\");\n    return;\n}}\n",
                     chain("x__count_i", op)
                 )
             };
@@ -145,7 +145,7 @@ fn nesting_within_the_limit_runs_on_both_engines() {
         );
         let src = program_with(&parens).replace(
             "    write_output(\"{y__count_i}\\n\");\n",
-            &format!("    write_output(\"{{y__count_i}}\\n\");\n    write_output({sum});\n    write_output(\"\\n\");\n"),
+            &format!("    write_output(\"{{y__count_i}}\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {sum};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n"),
         );
         crate::tests::run_in(&[], &src, "main", std::path::PathBuf::from("."))
     });
@@ -165,7 +165,7 @@ fn arrays_have_at_most_8_dimensions() {
     };
     let dims = |n: usize| {
         format!(
-            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(g__count_i.a.length);\n    return;\n}}\n",
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(\"{{g__count_i.a.length}}\");\n    return;\n}}\n",
             named(n)
         )
     };
@@ -191,7 +191,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
+    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.length}\");\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -201,7 +201,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
+    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.length}\");\n    return;\n}\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -211,13 +211,13 @@ fn arrays_have_at_most_2_to_the_27_elements() {
     // The largest allowed is accepted.
     let fits = big.replace("65_536;", "11_585;");
     assert!(codes(&fits).is_empty(), "{:?}", codes(&fits));
-    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9 := {};\n    write_output(q__count_i_queue.size());\n    return;\n}\n";
+    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9 := {};\n    write_output(\"{q__count_i_queue.size()}\");\n    return;\n}\n";
     assert_eq!(codes(queue), vec!["L0871"]);
 }
 
 #[test]
 fn a_single_value_is_not_an_array() {
-    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2, y: 2, z: 2] range 0 .. 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(g__count_i[x: first, y: first, z: first]);\n    return;\n}\n";
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2, y: 2, z: 2] range 0 .. 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(\"{g__count_i[x: first, y: first, z: first]}\");\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0834");

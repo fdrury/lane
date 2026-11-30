@@ -56,7 +56,7 @@ fn each_diagnostic_is_reported_once() {
         ),
         (
             "run_error",
-            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(a__count_i[first + k__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n",
+            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n",
             "L1001",
         ),
     ];
@@ -204,7 +204,7 @@ fn deep_nesting_is_reported_not_a_crash() {
     let parens = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
     let p = Program::new(
         "deep",
-        &format!("procedure main(void) {{\n    variable x__count_i range ? := {parens};\n    write_output(x__count_i);\n    return;\n}}\n"),
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := {parens};\n    write_output(\"{{x__count_i}}\");\n    return;\n}}\n"),
     );
     let file = p.file();
     let check = stderr_of(&["check", &file]);
@@ -226,7 +226,7 @@ fn exit_statuses_tell_what_happened() {
     );
     let run = Program::new(
         "status_run",
-        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(a__count_i[first + k__count_i]);\n    return;\n}\n",
+        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(\"{a__count_i[first + k__count_i]}\");\n    return;\n}\n",
     );
     let fine = Program::new(
         "status_fine",

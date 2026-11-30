@@ -93,7 +93,7 @@
     "keywords": {
       "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope. Proof-line words are in proof-keywords, and the bakery's words are in no `.lane` grammar (K11).",
       "patterns": [
-        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|outcome|gives|range|to|delta|order|ascending|descending|encoding|unused)\\b" },
+        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|outcome|gives|range|to|delta|order|ascending|descending|encoding|unused|ordered)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on|narrow)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },

@@ -444,6 +444,9 @@ pub fn less(a: Operand, b: Operand) -> Rule {
         (Operand::Whole, Operand::Whole) | (Operand::Character, Operand::Character) => {
             Ok(Operand::Flag)
         }
+        // Two members of one ordered choice, by position (LN-300); the
+        // checker sees that the choice is the same and is `ordered`.
+        (Operand::Choice, Operand::Choice) => Ok(Operand::Flag),
         (Operand::Float | Operand::Float32, _) | (_, Operand::Float | Operand::Float32) => {
             Err(float_order())
         }

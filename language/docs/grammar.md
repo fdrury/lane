@@ -144,7 +144,10 @@ name = word - keyword .
    every `.lane`, `.liner`, and `.recipe` file and in the bakery; the
    proof keywords only inside a proof line, after its `-- ` (LN-206),
    as SPARK's aspect names and Frama-C's ACSL words are only words in
-   their annotations. They are the lexer's `KEYWORDS` table, which
+   their annotations. The declarations keywords are reserved only in the
+   files that declare types, recipes and `.liner` specs: in a `.lane`
+   program `ordered` is a word like any other. They are the lexer's
+   `KEYWORDS` table, which
    `lane keywords` prints with each word's scope. Two more scopes have
    words with no token of their own (LN-512): the bakery's scheduling
    words (`task`, `interrupt`, `step`, `initial`, `every`, `separation`,
@@ -153,7 +156,7 @@ name = word - keyword .
    and `channel`
    and `shared` are only the last word of a connection's name, as
    `queue` is of a collection's, so they lex as part of a name. *)
-keyword = source_keyword | proof_keyword .
+keyword = source_keyword | proof_keyword | declarations_keyword .
 
 (* The keywords of source text, reserved everywhere. *)
 source_keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
@@ -172,6 +175,10 @@ source_keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
    word like any other, so a type may be called `Invariant`. *)
 proof_keyword = "decreases" | "derives" | "ensures" | "from" | "invariant"
               | "recursion" | "requires" .
+
+(* The keywords of the files that declare types, recipes and `.liner`
+   specs (LN-300, K11). *)
+declarations_keyword = "ordered" .
 
 (* Keywords no syntax uses: `queue`, `set`, and `map` are only ever the last
    word of a collection's name (R89). `out` is no keyword (K6); the parser
@@ -264,14 +271,26 @@ escape = "\" ( "\" | '"' | "n" | "t" | "r" | "a" | "b" | "e" | "f" | "v" ) .
 brace = "{{" | "}}" .
 
 (* A hole (LN-253): a name or a field path whose value is written into
-   the text, `{distance__kilometres_i}` or `{car.speed__count_i}`, and
-   after a colon, with no spaces, the name of a format from the bakery
-   (LN-484), `{total__cents_i:money}`. It holds no expression (L0115).
+   the text, `{distance__kilometres_i}` or `{car.speed__count_i}`, or a
+   call, an element, or a field of one (LN-1240),
+   `{total__count_i(xs__count_i)}`, `{grid__character[first + k]}`,
+   `{spot__spot(k).x__count_i}`, and after a colon outside its brackets,
+   with no spaces, the name of a format from the bakery (LN-484),
+   `{total__cents_i:money}`. The lexer takes a `hole_value` as written
+   and the parser reads it as a `Postfix` expression; inside its brackets
+   any expression goes, but no `"`, `{` or `}`. It holds no operator
+   outside its brackets (L0115).
    Checked: the value can be shown as text (R120, L0860), and a float
    always names a format (LN-960, `{x__metres_f:two_places}`); a format is one
    the bakery of the file's own project declares (L0340, LN-526) and
    suits the value (L0341 to L0343). *)
-hole = "{" word { "." word } [ ":" word ] "}" .
+hole = "{" ( word { "." word } | hole_value ) [ ":" word ] "}" .
+
+(* A name, then calls, indices, fields, and methods, at least one call or
+   index, each bracket's inside any characters but `"`, `{`, `}`, and a
+   line break, balanced. *)
+hole_value = word { "(" { text_character } ")" | "[" { text_character } "]"
+                  | "." word } .
 
 (* The symbols of the syntax. *)
 operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
@@ -829,8 +848,11 @@ RecordDeclaration = "record" name "{" { FieldDeclaration } "}" .
 FieldDeclaration = name [ Sizes ] [ Range ] [ Delta ] ";" .
 
 (* A choice (R80): members with no values, each with a comma (L0602),
-   numbered in order. *)
-ChoiceDeclaration = "choice" name "{" { name "," } "}" .
+   numbered in order. An `ordered` choice's members also compare by
+   that order, with `<`, `<=`, `>`, `>=`, `minimum` and `maximum`
+   (LN-300); any other choice refuses them (L0810). `ordered` before
+   `record` is L0251. *)
+ChoiceDeclaration = [ "ordered" ] "choice" name "{" { name "," } "}" .
 
 (* An outcome (R38), one member per line. *)
 OutcomeDeclaration = "outcome" name "{" { OutcomeMember } "}" .

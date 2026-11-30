@@ -110,11 +110,19 @@ procedure main(void) {
     } end context_lines
     write_output("{lines__count_i}\n");
     write_output("{letters__count_i}\n");
-    write_output(character_code("\r"));
+    start context_written_1 {
+        constant SHOWN_1__COUNT_I := character_code("\r");
+        write_output("{SHOWN_1__COUNT_I}");
+        leave context_written_1;
+    } end context_written_1
     write_output("\n");
-    write_output(character_code("\t"));
+    start context_written_2 {
+        constant SHOWN_2__COUNT_I := character_code("\t");
+        write_output("{SHOWN_2__COUNT_I}");
+        leave context_written_2;
+    } end context_written_2
     write_output("\n");
-    write_output(character_code(input__text[first + RETURN_AT__COUNT_I]));
+    write_output("{character_code(input__text[first + RETURN_AT__COUNT_I])}");
     write_output("\n");
     // Trailing spaces are padding, so they never match.
     start context_shown_28 if spaced__text.find(" ") is null {
@@ -187,11 +195,11 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_39;
     } end context_shown_39
-    write_output(sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I));
+    write_output("{sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I)}");
     write_output("\n");
-    write_output(sum_or_none__count_i(null, PEARS__COUNT_I));
+    write_output("{sum_or_none__count_i(null, PEARS__COUNT_I)}");
     write_output("\n");
-    write_output(sum_or_none__count_i(APPLES__COUNT_I, null));
+    write_output("{sum_or_none__count_i(APPLES__COUNT_I, null)}");
     write_output("\n");
     return;
 }
@@ -289,7 +297,7 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     ends(common__letter_count_set);
-    write_output(common__letter_count_set.size());
+    write_output("{common__letter_count_set.size()}");
     write_output("\n");
     start context_shown_47 if common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "c")) {
         write_output("true\n");
@@ -339,7 +347,7 @@ procedure main(void) {
     } end context_shown_53
     write_output("}}");
     write_output("\n");
-    write_output(copy__letter_count_set.size());
+    write_output("{copy__letter_count_set.size()}");
     write_output("\n");
     // A priority queue, most common first.
     start context_drain if copy__letter_count_set.size() > 0 {
@@ -470,7 +478,7 @@ fn a_view_is_a_window_not_a_copy() {
 #[test]
 fn escapes_in_text_and_characters() {
     // `\r` and `\t` are characters; other escapes are still L0103.
-    assert!(codes(&main_with("    write_output(character_code(\"\\r\"));\n")).is_empty());
+    assert!(codes(&main_with("    start context_written_3 {\n        constant SHOWN_3__COUNT_I := character_code(\"\\r\");\n        write_output(\"{SHOWN_3__COUNT_I}\");\n        leave context_written_3;\n    } end context_written_3\n")).is_empty());
     assert!(codes(&main_with("    write_output(\"a\\tb\\r\\n\");\n")).is_empty());
     assert_eq!(
         codes(&main_with("    write_output(\"\\q\\n\");\n")),
@@ -680,11 +688,11 @@ fn set_orders_are_checked() {
     let ordered = "order (count__count_i descending, letter__character ascending)";
     let types = codes(&format!(
         "procedure show(s__letter_count_set) {{
-    write_output(s__letter_count_set.size());
+    write_output(\"{{s__letter_count_set.size()}}\");
     return;
 }}
 procedure show_ordered(s__letter_count_set {ordered}) {{
-    write_output(s__letter_count_set.size());
+    write_output(\"{{s__letter_count_set.size()}}\");
     return;
 }}
 function same__letter_count_set(s__letter_count_set {ordered}) {{

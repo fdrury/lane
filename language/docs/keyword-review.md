@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-61 words (`out` was retired by K6), in any case (R28). Each is reserved everywhere in its own kind of text (R93, K11): the proof-line words only inside a proof line, every other word in all source. The bakery's scheduling words and `channel` and `shared` are listed as planned (LN-512). The lexer
+62 words (`out` was retired by K6; `ordered` came with LN-300), in any case (R28). Each is reserved everywhere in its own kind of text (R93, K11): the proof-line words only inside a proof line, `ordered` only in recipes and `.liner` specs, every other word in all source. The bakery's scheduling words and `channel` and `shared` are listed as planned (LN-512). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -32,6 +32,7 @@ or **MANY**.
 | `void` | An empty parameter list: `f(void)`. |
 | `record` | Declares a record in a recipe. |
 | `choice` | Declares a choice in a recipe. |
+| `ordered` | Before `choice`: its members compare by their order, `<` and `maximum` (LN-300); reserved only in recipes and specs (K11). |
 | `type` | Declares a named text type: `type Name is text[40];`. |
 | `unit` | Declares a unit in a recipe. |
 | `equals` | A unit's exact conversion: `unit feet equals 381/1250 * metres;`. |

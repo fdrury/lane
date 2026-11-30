@@ -320,13 +320,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A hole in text",
         "A text literal may hold holes: a name in braces, whose value is shown there \
       (LN-253): `write_output(\"Flew {distance__kilometres_i} km\\n\");`. A hole holds \
-      exactly one name (a variable, constant, or parameter) or a field path \
-      (`{car.speed__count_i}`), never an expression or a call, so every hole names \
-      something a reader can find: compute a value into a constant first. A brace \
-      itself is written twice: `{{` for `{` and `}}` for `}`.\n\
-      This error is a hole with no closing `}`, an empty hole `{}`, something other \
-      than a name inside one, or a lone `}`. Rust's `format!` holds names the same way; \
-      Python's f-strings and Swift's `\\(x)` hold any expression.",
+      a name (a variable, constant, or parameter), a field (`{car.speed__count_i}`), an \
+      element (`{grid__character[first + k]}`), or a function's call \
+      (`{total__count_i(xs__count_i)}`), and these of one another (LN-1240): inside its \
+      brackets any expression goes, but no operator stands outside them and no text \
+      literal inside the braces, so a value that needs one is computed into a constant \
+      first. A brace itself is written twice: `{{` for `{` and `}}` for `}`.\n\
+      This error is a hole with no closing `}`, an empty hole `{}`, an operator outside a \
+      hole's brackets, or a lone `}`. Rust's `format!` holds names only; C#'s `$\"{xs[k]}\"` \
+      holds any expression, and Python's f-strings and Swift's `\\(x)` do too.",
     ),
     (
         "L0201",
@@ -492,6 +494,30 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       keyword has one meaning (R27). Ada names the type first too, `for Head_Status use \
       (...)`; C and Rust number the enum itself. Fix: swap the two names and leave out \
       `of`.",
+    ),
+    (
+        "L0250",
+        "A whole number is written in a hole",
+        "`write_output` and `write_error` write bytes, text and characters; a whole number \
+      is written in a hole, `write_output(\"{count__count_i}\");`, so every number is \
+      written one way, with any text around it in the same call (LN-292). A hole holds \
+      a name, a field, an element, or a call (LN-1240): `write_output(\"{total__count_i(xs__count_i)}\\n\");`. \
+      A number computed with an operator is named first (L0115): `constant \
+      NEXT__COUNT_I := count__count_i + 1;`, then `write_output(\"{NEXT__COUNT_I}\\n\");`. \
+      C's `printf(\"%d\", n)` and Rust's `print!(\"{n}\")` also format a number through \
+      text; Ada's `Put` of an `Integer` is the form dropped. Fix: write the number in a \
+      hole, as the help shows.",
+    ),
+    (
+        "L0251",
+        "Only a choice is `ordered`",
+        "`ordered` goes before `choice` in a recipe or a `.liner` spec: `ordered choice \
+      Run_Status { SUCCESS__RUN_STATUS, FAILURE__RUN_STATUS, }` gives the choice's members \
+      `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order they are listed (LN-300). \
+      A choice without it compares only with `==` and `!=` (L0810), so an order is used only \
+      where it was declared on purpose, as Rust orders an enum only where it derives \
+      `PartialOrd`. A record's fields have no one order to compare by. Fix: leave out \
+      `ordered`, or compare the fields one at a time.",
     ),
     (
         "L0216",
@@ -1823,7 +1849,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Choices only compare with `==` and `!=` against the same choice (R80): no arithmetic, \
       no ordering, and no use as an index, since members are names, not numbers. Records \
       compare with `==` and `!=`, field by field, against the same record. Built-ins such \
-      as `minimum` work on numbers, characters, and bit patterns only.",
+      as `minimum` work on numbers, characters, and bit patterns only. A choice declared \
+      `ordered choice Run_Status { ... }` in its recipe also takes `<`, `<=`, `>`, `>=`, \
+      `minimum` and `maximum` between two of its own members, by the order they are listed \
+      (LN-300); on any other choice the help of this error says so.",
     ),
     (
         "L0811",

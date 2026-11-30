@@ -258,6 +258,102 @@ function hole_named__flag(inner__byte[]) {
     return not expect_letter__flag;
 }
 
+// The offset of a hole's first `:` outside brackets, where its format's
+// name starts after it, or the hole's length if it has none (stage 0's
+// `split_format`, LN-1240).
+function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I {
+    variable depth__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
+    start context_bytes for byte__byte in inner__byte {
+        constant AT__COUNT_I := context_bytes.restarts();
+        start context_kind if (byte__byte == to_byte("(")) or (byte__byte == to_byte("[")) {
+            depth__count_i := depth__count_i + 1;
+            leave context_kind;
+        } else if ((byte__byte == to_byte(")")) or (byte__byte == to_byte("]"))) and (depth__count_i > 0) {
+            depth__count_i := depth__count_i - 1;
+            leave context_kind;
+        } else if (byte__byte == to_byte(":")) and (depth__count_i == 0) {
+            return AT__COUNT_I;
+        } else {
+            // any other byte is part of the hole's value
+            leave context_kind;
+        } end context_kind
+        restart context_bytes;
+    } end context_bytes
+    return inner__byte.length;
+}
+
+// Whether a hole's content is a call, an element, or a field of one
+// (LN-1240), as stage 0's `expr_hole`: a name, then `(...)`, `[...]` and
+// `.name` in any order, with no operator outside the brackets, and at
+// least one bracket (a name or a field path alone is hole_named__flag's).
+function hole_expression__flag(path__byte[]) {
+    variable depth__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
+    variable previous__count_i range 0 .. 255 := character_code("a");
+    variable brackets__flag := false;
+    return false if path__byte.length == 0;
+    return false if not letter__flag(to_count(path__byte[first]));
+    start context_bytes for byte__byte in path__byte {
+        constant CODE__COUNT_I := to_count(byte__byte);
+        constant OPEN__FLAG := (CODE__COUNT_I == character_code("(")) or (CODE__COUNT_I == character_code("["));
+        constant CLOSE__FLAG := (CODE__COUNT_I == character_code(")")) or (CODE__COUNT_I == character_code("]"));
+        constant AFTER_VALUE__FLAG := word_part__flag(previous__count_i)
+                or (previous__count_i == character_code(")")) or (previous__count_i == character_code("]"));
+        // Inside brackets, anything a hole can hold.
+        start context_inside if depth__count_i > 0 {
+            start context_depth if OPEN__FLAG {
+                depth__count_i := depth__count_i + 1;
+                leave context_depth;
+            } else if CLOSE__FLAG {
+                depth__count_i := depth__count_i - 1;
+                leave context_depth;
+            } else {
+                // any other byte: the parser reads what is inside
+                leave context_depth;
+            } end context_depth
+            start context_closed if depth__count_i == 0 {
+                previous__count_i := CODE__COUNT_I;
+                leave context_closed;
+            } end context_closed
+            restart context_bytes;
+        } end context_inside
+        return false if (OPEN__FLAG or (CODE__COUNT_I == character_code("."))) and (not AFTER_VALUE__FLAG);
+        return false if (not OPEN__FLAG) and (CODE__COUNT_I != character_code(".")) and (not word_part__flag(CODE__COUNT_I));
+        return false if word_part__flag(CODE__COUNT_I) and (not word_part__flag(previous__count_i))
+                and (previous__count_i != character_code("."));
+        start context_open if OPEN__FLAG {
+            depth__count_i := 1;
+            brackets__flag := true;
+            leave context_open;
+        } end context_open
+        previous__count_i := CODE__COUNT_I;
+        restart context_bytes;
+    } end context_bytes
+    return (depth__count_i == 0) and brackets__flag and (previous__count_i != character_code("."));
+}
+
+// Whether a format's name is one word: a letter, then letters, digits,
+// and `_` (stage 0's `format_name`).
+function format_word__flag(name__byte[]) {
+    return false if name__byte.length == 0;
+    return false if not letter__flag(to_count(name__byte[first]));
+    start context_bytes for byte__byte in name__byte {
+        return false if not word_part__flag(to_count(byte__byte));
+        restart context_bytes;
+    } end context_bytes
+    return true;
+}
+
+// Whether a hole's content is a call, an element, or a field of one,
+// maybe with a format's name after a colon (LN-1240).
+function hole_value__flag(inner__byte[]) {
+    constant COLON__COUNT_I := format_colon__count_i(inner__byte);
+    return false if COLON__COUNT_I == 0;
+    return hole_expression__flag(inner__byte) if COLON__COUNT_I == inner__byte.length;
+    return false if COLON__COUNT_I == (inner__byte.length - 1);
+    return hole_expression__flag(inner__byte[first .. first + (COLON__COUNT_I - 1)])
+            and format_word__flag(inner__byte[first + COLON__COUNT_I + 1 .. last]);
+}
+
 function step__text_step(piece__text_piece, code__count_i range 0 .. 255, inner__cursor,
         inner_end__count_i range 0 .. SOURCE_LIMIT__COUNT_I, after__cursor) {
     return Text_Step {
@@ -291,6 +387,9 @@ function hole__text_step(source__byte[], inner__cursor) {
             if code_at__count_i(source__byte, END__CURSOR.at__count_i) != character_code("}}");
     return step__text_step(HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, moved__cursor(END__CURSOR, 1))
             if hole_named__flag(source__byte[first + inner__cursor.at__count_i .. first + inner__cursor.at__count_i + (LENGTH__COUNT_I - 1)]);
+    return step__text_step(HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, moved__cursor(END__CURSOR, 1))
+            if (LENGTH__COUNT_I > 0)
+                and hole_value__flag(source__byte[first + inner__cursor.at__count_i .. first + inner__cursor.at__count_i + (LENGTH__COUNT_I - 1)]);
     return step__text_step(REFUSED_HOLE__TEXT_PIECE, 0, inner__cursor, END__CURSOR.at__count_i, moved__cursor(END__CURSOR, 1));
 }
 

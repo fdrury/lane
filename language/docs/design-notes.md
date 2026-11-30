@@ -182,7 +182,7 @@ a real name carries its unit (L0406).
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too; the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice Gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice: `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -195,7 +195,7 @@ a real name carries its unit (L0406).
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
-| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
+| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type Wire_Name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
@@ -222,7 +222,7 @@ a real name carries its unit (L0406).
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
-| R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
+| R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 
@@ -2379,7 +2379,16 @@ One family, each a generalization of the last:
    `variable main__engine_state := STOPPED__ENGINE_STATE;`. Only `==`
    and `!=` against the same choice are allowed: no arithmetic, no
    ordering, and no arithmetic as an index; arrays may be indexed by a
-   choice itself (R102).
+   choice itself (R102). A choice declared `ordered choice
+   Run_Status { ... }` also takes `<`, `<=`, `>`, `>=`, `minimum` and
+   `maximum` between two of its members, by the order they are listed
+   (LN-300), so a status listed best to worst combines two steps with
+   `maximum(a__run_status, b__run_status)`. Any other choice refuses
+   them (L0810, whose help says to mark it `ordered`), so an order is
+   used only where it was declared on purpose. Ada orders every
+   enumeration (`'Max`, `<`), C's enums are numbers, and Rust orders an
+   enum only where it derives `PartialOrd`, which Lane's `ordered`
+   follows. `ordered` marks only a choice (L0251).
 2. **Flag:** the standard choice `{ false, true }`. Comparisons produce
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
@@ -2926,11 +2935,16 @@ constant LABEL__TEXT := "volts";
 - **Holes (LN-253, implemented in stage 0 and natively):** any text
   literal may hold holes, a name in braces whose value is shown there:
   `write_output("Flew {distance__kilometres_i} km\n");`.
-  - A hole holds exactly one name (a variable, constant, or parameter)
-    or a field path (`{car.speed__count_i}`): no expression and no call
-    (L0115), so every hole names something a reader can find, and no
-    effect hides in a literal. A value that needs computing is a
-    constant first.
+  - A hole holds a name (a variable, constant, or parameter), a field
+    (`{car.speed__count_i}`), an element (`{grid__character[k]}`), or a
+    call (`{total__count_i(xs__count_i)}`), and any of these of one
+    another (`{spot__spot(k).x__count_i}`, LN-1240). Inside its brackets
+    an index or an argument is any expression (`{xs__count_i[first +
+    k__count_i]}`), but no operator stands outside them and no text
+    literal inside the braces (L0115): a value that needs an operator is
+    a constant first. A call in a hole is a function's, so no effect
+    hides in a literal (L0630 for a procedure). Every whole number
+    written goes through a hole (LN-292, L0250).
   - With no format, a hole shows a whole number (`_i`, any unit) in
     decimal, with `-` only if it is negative and no grouping; a
     character as it is; and text as it is, without its padding (trailing
@@ -3024,7 +3038,9 @@ constant LABEL__TEXT := "volts";
     `format!("{x}")` takes only a plain name (not even a field), only in
     the formatting macros. Lane takes the braces and the `{{` escape of
     Rust, Python, and C#, holes in every literal as Swift and Kotlin do,
-    and Rust's rule that a hole names a value, widened to a field path.
+    and Rust's rule that a hole names a value, widened to what names a
+    value without an operator: a field, an element, or a function's
+    result (LN-1240), as C#'s interpolation `$"{xs[k]}"` takes them.
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
@@ -4720,8 +4736,9 @@ covers them).
   can't read input or write output, and the main procedure is where a
   program's effects begin. A helper that can fail gives
   its status back to its caller as a member of the same choice
-  (`procedure copied__cat_status(...)`), which combines them (the
-  coreutils' `worse__cat_status`). There is no built-in exit-status unit,
+  (`procedure copied__cat_status(...)`), which combines them: a status
+  listed best to worst and declared `ordered choice` combines two with
+  `maximum(status__cat_status, file__cat_status)` (LN-300). There is no built-in exit-status unit,
   and the provisional `set_exit_status`, a hidden program-wide value
   (R53), is gone (L0632 names the replacement). A run-time error still
   exits with 70 (`EX_SOFTWARE`, LN-239) on every engine and natively.
@@ -4798,8 +4815,10 @@ covers them).
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
   or value), text (every character, padding too: they write exactly what
-  they are given), a character, or a whole number in decimal, with no
-  line break. A text literal with holes is written as it is formatted,
+  they are given), or a character, with no line break. A whole number is
+  written in a hole, in decimal, `write_output("{count__count_i}");`
+  (LN-292; the bare number is L0250, whose help writes the hole), so
+  every number is written one way. A text literal with holes is written as it is formatted,
   part by part, so it needs no length of its own there:
   `write_output("{count__count_i} lines\n");`. There is no `print`
   (R120): it added a line break and trimmed padding, which a hole and

@@ -7,12 +7,15 @@ use crate::ast::{BinOp, Rounding};
 use crate::span::Span;
 use crate::value::{mask, rt, Value, R};
 
-/// `a < b`, on whole numbers or characters. Floats are compared only with
+/// `a < b`, on whole numbers, characters, or members of an ordered choice.
+/// Floats are compared only with
 /// `compare` (R17).
 pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Ok(x < y),
         (Value::Char(x), Value::Char(y)) => Ok(x < y),
+        // Members of an ordered choice, by position (LN-300).
+        (Value::Choice { index: x, .. }, Value::Choice { index: y, .. }) => Ok(x < y),
         (Value::Float(_) | Value::Float32(_), _) | (_, Value::Float(_) | Value::Float32(_)) => {
             Err(fault(crate::types::float_order(), span))
         }

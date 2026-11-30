@@ -22,7 +22,9 @@
 //! `eof`. A VALUE shows printable ASCII as it is, `\\` and `\"`, and every
 //! other character as `\xHH`. A hole part is `{SEG@L:C.SEG@L:C}`, with
 //! `:FORMAT@L:C` before the `}` when it names a format; a text part is
-//! `"VALUE"`. After `eof`, `comment LINE` for each `//` comment.
+//! `"VALUE"`; a hole's call, element, or field of one (LN-1240) is
+//! `{=TEXT@L:C}`, with `:FORMAT@L:C` before the `}` when it names a
+//! format. After `eof`, `comment LINE` for each `//` comment.
 
 #![allow(dead_code)]
 
@@ -158,14 +160,18 @@ fn describe(tok: &Tok) -> String {
                 match part {
                     LexPart::Text(s) => out.push_str(&quoted(s)),
                     LexPart::Hole(path) => write!(out, "{{{}}}", segments(path)).unwrap(),
-                    LexPart::Formatted(path, (f, s)) => write!(
-                        out,
-                        "{{{}:{f}@{}:{}}}",
-                        segments(path),
-                        s.line,
-                        s.col
-                    )
-                    .unwrap(),
+                    LexPart::Formatted(path, (f, s)) => {
+                        write!(out, "{{{}:{f}@{}:{}}}", segments(path), s.line, s.col).unwrap()
+                    }
+                    // LN-1240: `{=TEXT@L:C}`, with `:FORMAT@L:C` before
+                    // the `}` when it names a format.
+                    LexPart::Expr(text, at, format) => {
+                        write!(out, "{{={text}@{}:{}", at.line, at.col).unwrap();
+                        if let Some((f, s)) = format {
+                            write!(out, ":{f}@{}:{}", s.line, s.col).unwrap();
+                        }
+                        out.push('}');
+                    }
                 }
             }
             out

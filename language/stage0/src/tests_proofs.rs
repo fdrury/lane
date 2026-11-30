@@ -81,9 +81,9 @@ function half__count_i(x__count_i range 0 .. 100) range 0 .. 50
 procedure main(void) {
     constant SMALL__COUNT_I := 4;
     variable n__count_i range 0 .. 100 := 0;
-    write_output(half__count_i(SMALL__COUNT_I));
+    write_output(\"{half__count_i(SMALL__COUNT_I)}\");
     n__count_i := LIMIT__COUNT_I * TWO__COUNT_I;
-    write_output(half__count_i(n__count_i));
+    write_output(\"{half__count_i(n__count_i)}\");
     return;
 }
 ";
@@ -125,7 +125,7 @@ function first__count_i(a__count_i range 0 .. 9, b__count_i range 0 .. 9) range 
 }
 
 procedure main(void) {
-    write_output(first__count_i(1, 1));
+    write_output(\"{first__count_i(1, 1)}\");
     return;
 }
 ";
@@ -286,7 +286,7 @@ fn proof_line_types_and_effects_are_checked() {
 
 #[test]
 fn a_predicate_names_its_variable() {
-    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    -- invariant true;\n    write_output(n__count_i);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9 := 0;\n    -- invariant true;\n    write_output(\"{n__count_i}\");\n    return;\n}\n";
     assert_eq!(codes(src), vec!["L0911"]);
 }
 

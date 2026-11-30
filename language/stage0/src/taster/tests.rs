@@ -271,17 +271,17 @@ function band__count_i(speed__count_i range 0 .. 400) range 0 .. 2 {
 }
 
 procedure slow(void) {
-    write_output(band__count_i(CRAWL__COUNT_I));
+    write_output(\"{band__count_i(CRAWL__COUNT_I)}\");
     return;
 }
 
 procedure middle(void) {
-    write_output(band__count_i(CRUISE__COUNT_I));
+    write_output(\"{band__count_i(CRUISE__COUNT_I)}\");
     return;
 }
 
 procedure fast(void) {
-    write_output(band__count_i(RACE__COUNT_I));
+    write_output(\"{band__count_i(RACE__COUNT_I)}\");
     return;
 }
 ";
@@ -334,7 +334,7 @@ procedure zero(void) {
         0,
         1,
     };
-    write_output(scan__count_i(values__count_i, false));
+    write_output(\"{scan__count_i(values__count_i, false)}\");
     write_output(\"\\n\");
     return;
 }
@@ -343,7 +343,7 @@ procedure stays(void) {
     variable values__count_i[1] range 0 .. 100 := {
         SAMPLE__COUNT_I,
     };
-    write_output(scan__count_i(values__count_i, false));
+    write_output(\"{scan__count_i(values__count_i, false)}\");
     write_output(\"\\n\");
     return;
 }
@@ -352,7 +352,7 @@ procedure done(void) {
     variable values__count_i[1] range 0 .. 100 := {
         SAMPLE__COUNT_I,
     };
-    write_output(scan__count_i(values__count_i, true));
+    write_output(\"{scan__count_i(values__count_i, true)}\");
     write_output(\"\\n\");
     return;
 }
@@ -484,7 +484,7 @@ procedure main(void) {
     variable gate__flag := f__flag(1, OTHER__COUNT_I) or f__flag(SAME__COUNT_I, SAME__COUNT_I);
     variable k__flag := same__flag(true, false);
     start context_x if gate__flag {
-        write_output(to_count(low__bits8));
+        write_output(\"{to_count(low__bits8)}\");
         leave context_x;
     } end context_x
     return;
@@ -520,9 +520,9 @@ fn inserted_checks_count_and_fail() {
     let src = "procedure main(void) {
     variable a__count_i[2] range 0 .. 9 := { all := 0 };
     variable k__count_i range 0 .. 9 := 1;
-    write_output(a__count_i[first + k__count_i]);
+    write_output(\"{a__count_i[first + k__count_i]}\");
     k__count_i := k__count_i + 1;
-    write_output(a__count_i[first + k__count_i]);
+    write_output(\"{a__count_i[first + k__count_i]}\");
     return;
 }
 ";

@@ -68,7 +68,7 @@ procedure show(item__parsed) {
         }
         WORD__PARSED {
             write_output(\"{item__parsed.word__tag}\\n\");
-            write_output(item__parsed.word__tag.length);
+            write_output(\"{item__parsed.word__tag.length}\");
             write_output(\"\\n\");
             leave context_show;
         }
@@ -136,7 +136,7 @@ procedure main(void) {
         }
         WORD__PARSED {
             write_output(\"{retries__parsed.word__tag}\\n\");
-            write_output(context_retry.restarts());
+            write_output(\"{context_retry.restarts()}\");
             write_output(\"\\n\");
             leave context_retry;
         }

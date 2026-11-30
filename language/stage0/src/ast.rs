@@ -1187,6 +1187,9 @@ pub struct RecordDecl {
 pub struct ChoiceDecl {
     pub name: Name,
     pub members: Vec<Name>,
+    /// `ordered choice ...` (LN-300): its members compare by their order
+    /// with `<`, `<=`, `>`, `>=`, `minimum` and `maximum`.
+    pub ordered: bool,
     pub file: Option<String>,
     pub span: Span,
 }
