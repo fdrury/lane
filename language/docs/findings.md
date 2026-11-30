@@ -54,8 +54,8 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1385 | 98 | 21 | 66 | 186 | 7 | 1 | 2 | 381 |
-| Consistency audit, 2026-11-29 | 987-1144 | 9 | 0 | 4 | 22 | 0 | 0 | 0 | 35 |
+| Language design | 001-1401 | 101 | 30 | 64 | 188 | 7 | 1 | 2 | 393 |
+| Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 19 | 0 | 0 | 20 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
@@ -71,12 +71,12 @@ sits in the section where it was registered, whatever its ID):
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
-| Fixed point | 920-1346 | 10 | 1 | 0 | 3 | 0 | 0 | 0 | 14 |
+| Fixed point | 920-1346 | 9 | 1 | 0 | 4 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1108 | 1 | 2 | 0 | 6 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1335 | 13 | 3 | 1 | 6 | 0 | 0 | 0 | 23 |
-| Concurrency build | 1260-1364 | 12 | 13 | 5 | 6 | 0 | 0 | 0 | 36 |
+| Concurrency build | 1260-1364 | 12 | 13 | 4 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **272** | **44** | **96** | **332** | **8** | **1** | **2** | **755** |
+| **Total** | | **273** | **53** | **91** | **339** | **8** | **1** | **2** | **767** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -201,7 +201,7 @@ that depends on text content (against R21), and a column view would
 need a stride.
 
 #### LN-011: `count` is overloaded
-- Status: decided (owner, 2026-11-25): add an `index` unit; `count` stays the word for "how many"; nullable results replace sentinels
+- Status: fixed (0eb7f65, 3a2ea27): the `index` unit is built (LN-1013). Before: decided (owner, 2026-11-25): add an `index` unit; `count` stays the word for "how many"; nullable results replace sentinels
 - Source: learnability ("`count` is overloaded", simplification 8)
 - Rules: R44, R99
 
@@ -2017,7 +2017,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 `x[ctx.restarts()]` (61) and `x[first + ctx.restarts()]` (23); `x++`, `x += 1` and `x := x + 1`; four ways to prove presence; `argument(k)` takes a bare position. Recommendation: an `index` unit per array and one spelling for the restart anchor.
 
 #### LN-317: The literal `1` and `++` depend on the unit's scale
-- Status: decided (owner, 2026-11-25): only `0` is unitless; every other literal in an expression carries its name, e.g. `1__count_i`
+- Status: fixed (1b81c37, d2bbc26): every number but `0` carries its name (LN-1144). Before: decided (owner, 2026-11-25): only `0` is unitless; every other literal in an expression carries its name, e.g. `1__count_i`
 - Source: language-design review (literature), 2026-11-20
 - Rules: R4, R108
 
@@ -4214,7 +4214,7 @@ case type names are built, if a clash between two packages' type names
 appears.
 
 #### LN-1344: Where a whole number may be written in binary or hex
-- Status: decision needed (built as: the whole value of a single constant's or variable's declaration)
+- Status: decision needed (built as: a binary or hex number with a name is a whole number wherever a named number stands, and a bare one is a bit pattern, LN-1395)
 - Source: building LN-994, 2026-11-30
 - Rules: R61, R105, R108; LN-994, LN-985
 
@@ -4311,6 +4311,185 @@ Built: a name whose prefix word is followed by a second `_` is not a
 context's prefix, `loop__count_i` and `context__count_i` alike (the
 latter was L0402 before). Options: (a) as built; (b) refuse both, and
 rename `tsort`'s value. Recommended: (a).
+
+#### LN-1390: Where `first` and `last` may stand, now that they are positions
+- Status: decision needed (built as: `first` anywhere, `last` only inside an index or a view)
+- Source: building LN-1013, 2026-11-30
+- Rules: R99, R101; LN-1013, L0826
+
+With `index` built in (LN-1013), `first` and `last` are positions, and
+a program needs a position's count from the start: `line_length` returns
+where its newline is as a length. Built: `first` stands anywhere, the
+first position of every array, so `NEWLINE__INDEX_I - first` is a count
+and `first + loop_x.restarts()` an index; `last` stays inside an index
+or a view (L0826), since it is the last position of the array indexed.
+Options: (a) as built; (b) `first` only in brackets too, and
+`to_count(x__index_i)` for the count, which `lane units` lists as a unit
+stripped; (c) a method, `x.position_of(...)`. Ada writes `A'First` and
+`A'Last` with the array named, and C and Rust have no anchor at all.
+Recommended: (a): `at - first` is checked (an index minus an index),
+and `to_count` would hide the unit.
+
+#### LN-1391: Which counts became positions
+- Status: decision needed (built as: what `find`, `find_last` and `index_of` give, and the names and results that hold it)
+- Source: migrating the programs to LN-1013, 2026-11-30
+- Rules: R44, R99; LN-1013, LN-011
+
+LN-1013 makes `index` the unit of a position. Built and migrated: the
+results of `find`, `find_last` and `index_of`, and every constant,
+variable and function result that holds one (`word_start__index_i_n`
+in the Advent of Code parsing helpers). A loop's offset walked from
+`first` (`input__text[first + start__count_i .. last]`) stays a count:
+it is how many characters lie before the position, and `first +
+start__count_i` is the index, a reading plus a difference as R101
+says. Options: (a) as built; (b) every value used only after `first +`
+becomes an index, written `x[start__index_i]`, which rewrites most
+loops that walk text. Recommended: (a), which changes no subscript
+that was right.
+
+#### LN-1392: A position `find` gives in a view is a position in the view
+- Status: open
+- Source: migrating the programs to LN-1013, 2026-11-30
+- Rules: R99, R101; LN-1013
+
+`line__text[first + at__count_i .. last].find(": ")` is an `index` of
+the view, counted from the view's start, so in `line__text` it is
+`first + at__count_i + (FOUND__INDEX_I - first)`. Both are `index` to
+the checker, which can't tell one array's positions from another's, so
+`line__text[FOUND__INDEX_I]` checks and reads the wrong character. Ada
+gives a slice the bounds of the array it is cut from, so a position
+found in it is a position of the whole; that would change what `find`
+gives on a view. Open: what the language does about it.
+
+#### LN-1393: A size carries its name too
+- Status: decision needed (built as: every size and capacity is named in `count`, `[80__count_i]`)
+- Source: building LN-1144, 2026-11-30
+- Rules: R108; LN-1144, LN-317
+
+LN-1144 says `0` is the only bare number "in every use", and names the
+numbers in declarations, range bounds included; it doesn't name sizes.
+Built: a size is a number like any other, so it carries its name, and
+a size is how many, a `count`: `variable line__text[80__count_i] :=
+"";`, `type log_line is text[12__count_i];`, `[x: 10__count_i, y:
+10__count_i]`. A size in another unit is L0714. Options: (a) as built;
+(b) sizes bare, since a size is always a count and no rename can change
+its meaning (`line__text[80]`). Ada and C write sizes bare; F# has no
+sized arrays in its types. Recommended: (a), the rule read as written:
+one rule ("only `0` is bare") is easier to teach and to scan for than a
+rule with places, and a size named by a constant is unchanged.
+
+#### LN-1394: The numbers that stay bare
+- Status: decision needed (built as: a fixed-point `delta`, a recipe's unit declarations and encodings, and the bakery's settings other than times and starting values)
+- Source: building LN-1144, 2026-11-30
+- Rules: R108, R25, R101; LN-1144, LN-108, LN-1260
+
+Some numbers are not a value of a unit, but part of a type or a layout.
+Built bare: a fixed-point `delta` (`range 0 .. 60.0__metres_per_second_q
+delta 0.001`; a named delta is L0312), a recipe's unit declarations
+(`unit kilometres equals 1000 * metres;`, `offset 27_315/100`, `float
+32`), an encoding's codes, frame size, and bit places (`bits[first + 3
+.. first + 14]`, `:= 0b01`, `:= 1` for an exit code), and the bakery's
+settings (`places: 2,`, `width: 9,`, `capacity: 4,`,
+`cycles_per__microseconds: 100,`, `memory__mebibytes: 64,`).
+Options: (a) as built; (b) name a delta in its value's unit (`delta
+0.01__volts_q`), since a rename to millivolts changes the step; (c)
+name the encodings' and the bakery's numbers in `count`. Recommended:
+(a) for now; (b) is worth a look when fixed point has more users.
+
+#### LN-1395: Bit patterns and binary or hex whole numbers, named
+- Status: decision needed (built as: a bit pattern has no name; a binary or hex number with a name is a whole number, wherever a named number stands)
+- Source: building LN-1144, 2026-11-30
+- Rules: R61, R105, R108; LN-994, LN-1344, LN-985
+
+A bit pattern (`0xFF` into `bits32`) has no unit, so it can't carry a
+name; it keeps R108's old rule: written as a constant's value, and only
+`0x0` and `0x1` in an expression (L0851). A raw code (LN-994) is a whole
+number of a unit, so it carries its name: `constant
+OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;`,
+one token, read as the whole number 4095 (at most 2^63 - 1, L0106; a
+letter other than `_i` is L0312). Since the name says it is a whole
+number, it stands anywhere a named number does, which answers LN-1344
+with its option (c); a bare `0x...` is always a bit pattern, and one
+written bare as a whole number's value (`variable code__count_i := 0xFFF;`,
+LN-994 as it was built) is L0311, whose help names it, `0xFFF__count_i`.
+Options:
+(a) as built; (b) a named binary or hex number only as a declaration's
+whole value, LN-1344's (a). Recommended: (a): the name removes the
+doubt LN-1344 was about.
+
+#### LN-1396: `0` is bare in every form, and a named zero is allowed
+- Status: decision needed (built as: `0`, `0.0`, `0.0f` and `-0` are bare; `0__metres_i` is allowed too)
+- Source: building LN-1144, 2026-11-30
+- Rules: R108, R59; LN-1144
+
+`0` takes any unit, as every unit's zero is the same number (a
+reading's zero, `0__celsius_i`, is not: it is a reading's own). Built: a
+number whose digits are all zero is bare in any form, a float's `0.0f`
+and a fixed-point `0.0` too, and naming it is allowed. Options: (a) as
+built; (b) `0.0f` named too (`0.0__volts_f`), so a float's zero says its
+width; (c) a named zero refused as noise. Recommended: (a).
+
+#### LN-1397: A named number stored into another unit converts
+- Status: decision needed (built as: a named whole number or float is a value of its unit, so stored into another scale it converts, `2__kilometres_i` into metres is 2000)
+- Source: building LN-1144, 2026-11-30
+- Rules: R4, R25, R108; LN-1144
+
+A named number is a value of its unit, as a constant named in it is. In
+`+`, `-`, and comparisons it meets only its own unit (L0712), so a rename
+is refused there; stored, it converts as R25 says (`d__metres_i :=
+2__kilometres_i;` stores 2000, exactly). A named fixed-point number
+takes its delta from where it stands and must be in that unit (L0313).
+Options: (a) as built; (b) a named number is never converted: storing
+one into another scale is an error, so a rename shows at every store
+too. Recommended: (a), which treats a number as Lane treats a value;
+(b) if a converting store is judged a place a rename can hide.
+
+#### LN-1398: A named number's name ignores case
+- Status: decision needed (built as: `5__METRES_I` is `5__metres_i`)
+- Source: building LN-1144, 2026-11-30
+- Rules: R28; LN-1144
+
+Names ignore case (R28), so a named number's name does too, and the
+listings show it in small letters. Options: (a) as built; (b) small
+letters only, as a value's unit is written (L0902 warns on a capital).
+Recommended: (b), when the case warnings are next looked at.
+
+#### LN-1399: A position written as a number
+- Status: decision needed (built as: `3__index_i` is allowed in a value, and a number alone in brackets is L0827)
+- Source: building LN-1013 and LN-1144, 2026-11-30
+- Rules: R99; LN-1013, LN-1144
+
+LN-1144 names `1__index_i`. A position written as a number brings back
+the 0-or-1 question R99 removed: is `3__index_i` the third or the
+fourth? Built: allowed as a value (`variable at__index_i range ? :=
+3__index_i;`), counted from `first`, and refused in brackets
+(`x[3__index_i]` is L0827, whose help writes `x[first + 3__count_i]`).
+Options: (a) as built; (b) an `index` number is refused everywhere but
+`0`, and a position is always `first` plus a count. Recommended: (b),
+which keeps R99's rule whole.
+
+#### LN-1400: A named fixed-point number in a product is a `count`
+- Status: open
+- Source: building LN-1144, 2026-11-30
+- Rules: R108; LN-108, LN-1144
+
+A fixed-point literal takes its delta from what it meets (LN-108); in
+`*` and `/` it scales, so it is a `count` there, and `2.5__volts_q *
+i__amps_q` is L0313. A product of fixed-point values of two units goes
+through a constant (`constant GAIN__VOLTS_Q delta 0.01 :=
+2.5__volts_q;`). Open: give a named fixed-point number in a product its
+unit and a delta of its own (its digits'), as a constant would have.
+
+#### LN-1401: Notepad++ colours a named number whole
+- Status: open
+- Source: building LN-1144, 2026-11-30
+- Rules: LN-1144
+
+The TextMate and vim grammars colour a named number's parts as a name's
+(the number, `__`, its unit, its letter). A Notepad++ user-defined
+language can't split a number: its number extras let the name follow
+the digits, so `5__metres_i` is one number, and a glued suffix such as
+`3ab`, which the compiler refuses (L0106), is coloured as a number too.
 
 ## Consistency audit, 2026-11-29
 
@@ -4467,7 +4646,7 @@ R53 no longer points at them. Remains: 4.7 (:636-637), grammar.md
 L0607` (stage 0 source).
 
 #### LN-1007: The rule for literals in expressions is stated as it was before LN-317
-- Status: open
+- Status: fixed (1b81c37): R108, the card, `lane help` and the programs follow LN-317 and LN-1144. Before: open
 - Source: consistency audit, 2026-11-29
 - Rules: R108; LN-317, LN-188
 
@@ -4617,7 +4796,7 @@ Two readings:
 - decision-sheet.md:266, as `loop_find` with the old `-- variant`.
 
 #### LN-1013: An `index` unit (LN-011) against `count` as the one built-in unitless unit (LN-471)
-- Status: decided (owner, 2026-11-29): (b) two built-in units: `count`, a difference (how many), and `index`, an absolute position; as R101's readings and differences, index minus index gives a count, index plus or minus a count gives an index, and index plus index is an error
+- Status: fixed (0eb7f65, 3a2ea27): `index` is a built-in reading of `count`; `first`, `last`, `find`, `find_last` and `index_of` give one, and a position held in an `index` value is its own anchor (`x[at__index_i + 1__count_i]`); `first` stands anywhere (LN-1390); every found position is held in an `__index_i` name (LN-1391). Before: decided (owner, 2026-11-29): (b) two built-in units: `count`, a difference (how many), and `index`, an absolute position; as R101's readings and differences, index minus index gives a count, index plus or minus a count gives an index, and index plus index is an error
 - Source: consistency audit, 2026-11-29
 - Rules: R44, R96, R99; LN-011, LN-471
 
@@ -5123,7 +5302,7 @@ which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1144: Does a named literal replace only `1`, or let any number into an expression?
-- Status: decided (owner, 2026-11-29 and 2026-11-30, confirmed): `0` is the only bare number, in every use, and `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013); a named number may stand in an expression without a constant (`offset__count_i + 3__count_i`), since a number with its unit is no longer magic; and the numbers in declarations carry their names too, range bounds included (`constant LIMIT__METRES_I := 5__metres_i;`, `range 0 .. 120__metres_i`), so renaming a name to a new unit leaves a number in the old unit that the checker refuses, not one that silently changes meaning
+- Status: fixed (1b81c37, d2bbc26): a bare number but `0` is L0311, whose help gives the named form from the unit of where it stands; a named number is one token, its letter its form (L0312), a value of its unit anywhere, range bounds and sizes included (L0313, LN-1393); a delta, units, encodings and bakery settings stay bare (LN-1394); every program, test program and current code block renamed by the compiler. Before: decided (owner, 2026-11-29 and 2026-11-30, confirmed): `0` is the only bare number, in every use, and `1` carries its name like any other (`1__count_i`, `1__index_i`, LN-1013); a named number may stand in an expression without a constant (`offset__count_i + 3__count_i`), since a number with its unit is no longer magic; and the numbers in declarations carry their names too, range bounds included (`constant LIMIT__METRES_I := 5__metres_i;`, `range 0 .. 120__metres_i`), so renaming a name to a new unit leaves a number in the old unit that the checker refuses, not one that silently changes meaning
 - Source: planning LN-317's build, 2026-11-29
 - Rules: R108; LN-317, LN-1007, LN-1131, LN-731, LN-928
 
@@ -7448,7 +7627,7 @@ when compiling, and so does rustc for an unstable feature. Suggested
 fix: report L0701 from `lane check` too, since every engine lacks it.
 
 #### LN-731: A typed literal `1__count_i` gives three errors, one asking for `1_cou_nti`
-- Status: fixed (4940e76): a number followed by `__` and a letter is one L0106, "`1__count_i` is a named literal, decided but not built yet (LN-317, LN-1144)", whose help writes `x__count_i + 1` for `0` and `1` and a named constant for any other number; the token is the number alone and its L0851 is dropped; stage 1 lists it the same (`tests/named-literals.lane`); test `a_named_literal_is_one_l0106`
+- Status: fixed (4940e76, 1b81c37): a named number is one token now (LN-1144), and the L0106 that said it wasn't built is gone; a bare number is L0311, whose help names it. Before: fixed (4940e76): a number followed by `__` and a letter is one L0106, "`1__count_i` is a named literal, decided but not built yet (LN-317, LN-1144)", whose help writes `x__count_i + 1` for `0` and `1` and a named constant for any other number; the token is the number alone and its L0851 is dropped; stage 1 lists it the same (`tests/named-literals.lane`); test `a_named_literal_is_one_l0106`
 - Source: reference card (LN-480); related LN-317
 - Rules: R105, R108
 
@@ -8159,7 +8338,7 @@ for `range 0.0 to 120.0 delta 0.01`, and the width it implies. The run
 time message shows decimals (L1020); the listing should too.
 
 #### LN-928: `1` in fixed-point arithmetic means one unit, not one step
-- Status: open
+- Status: fixed (1b81c37): the `1` carries its name, `1__volts_q`, so one volt is written as one volt (LN-1144). Before: open
 - Source: building LN-108; related LN-317
 - Rules: R108
 
@@ -8817,7 +8996,7 @@ sections 4.4, 5.3 and 7.2), 2026-11-29. The choices the proposal and the decisio
 left open are recorded here, so the owner can revisit each.
 
 #### LN-1260: A bakery time names its unit in its key
-- Status: decided (owner, 2026-11-30): when named numbers are built (LN-317, LN-1144) a bakery time becomes `every: 10__milliseconds_i,`; until then the unit stays in the key as built (7ad1d00)
+- Status: fixed (1b81c37, d2bbc26): a time is a named number, `every: 10__milliseconds_i,`, and the unit in the key is L0314; a core's speed keeps `cycles_per__<unit>` (LN-1394). Before: decided (owner, 2026-11-30): when named numbers are built (LN-317, LN-1144) a bakery time becomes `every: 10__milliseconds_i,`; until then the unit stays in the key as built (7ad1d00)
 - Source: concurrency build, 2026-11-29; proposal 3.3
 - Rules: R25, R34, R96; LN-501, LN-317, LN-520
 
