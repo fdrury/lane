@@ -149,8 +149,9 @@ Each value's machine type is fixed when compiling:
 | float (`_f`, R116) | the 64 bits of an IEEE 754 binary64 value, held like a whole number and computed in `xmm0` and `xmm1` by SSE2 scalar instructions only (no x87, no FMA; `codegen/floats.rs`); a divisor of zero is L1002 and an infinite result L1009; shown by `fmt_f64` (`runtime.rs`) as its exact decimal, as `floats::show` |
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
-| `__text` | an array of characters |
-| a named text type (`__wire_name`, R95) | an array of its characters; one value (`AggKind::Text`) as a collection item or inside a nullable |
+| `__text[N]` (LN-195) | its length (8 bytes), then its N characters, those past the length 0 (`AggKind::Text`, 8 + N rounded up to 8); read as an array whose length is the stored one |
+| a named text type (`__wire_name`, R95) | text of the type's capacity, kept the same way: a variable, a field, an element of an array of them, a collection item, and what a nullable one holds |
+| `__character[N]` | an array of N characters, all of them data |
 | `__bits8/16/32/64` | exact-width unsigned, 1/2/4/8 bytes in arrays |
 | `__byte` (raw data, LN-246) | as `__bits8`: one byte in arrays; the checker keeps the two apart |
 | bit-pattern literal | width 0, as in the VM: it takes the width of where it is used |
@@ -172,9 +173,11 @@ function gives the length, LN-452), or the record or nullable type
 its name gives. A fixed-point (`_q`) value is its stored whole number
 (LN-108), and a fraction (`_r`) is held as a whole number, as the VM
 holds it until bounded fractions are built (LN-066). Nullable plain
-text (`__text_n`) is rejected (L0701); a nullable bit pattern
-(`__bits8_n`) is a bit pattern and a presence byte, and a nullable
-named text type (`__wire_name_n`) has a size, so both are compiled. Every value is in
+text (`__text_n[16]`) is compiled as a variable (text and a presence
+byte) but not as a parameter, a field, or a result (L0701, LN-1205); a
+nullable bit pattern (`__bits8_n`) is a bit pattern and a presence
+byte, and a nullable named text type (`__wire_name_n`) is text and a
+presence byte. Every value is in
 a numbered slot of the IR, which carries the slot's declared name (for
 what its unit implies) and its static type from the type table
 (`typed.rs`); each instruction's static type is in the IR too.
@@ -253,16 +256,24 @@ register:
 `codegen/coll.rs` compiles them with the semantics of
 `crate::collections`, which the VM uses.
 
-- **Named text types** (`type Wire_Name is text[2];`, R95): a value is an
-  array of its characters, and an array of them has one more size. Every
-  way in fits the text to the type as the VM does (`fit_text`): a
-  declaration, a record field, a collection item or key, and a parameter
-  (the caller fits its argument into a temporary once every argument is
-  known, and reports a failure at the call). Shorter text is padded with
-  spaces, a single character is a text of one, and longer text stops with
-  L1011. A nullable named text holds an `AggKind::Text` (its characters
-  as one value) and a presence byte; where it is known present it is
-  used as its array of characters.
+- **Text** (LN-195, `line__text[80]`, a named text type, R95): its
+  length, then its characters, the rest of its capacity 0, so equal
+  texts have equal bytes and a record of texts compares byte for byte.
+  It is read as an array of its characters in use (`text_ref`: for one
+  reached through an address, the characters' address and the length go
+  to slots first), so an index, a view, a for-each, `last`, `==`, a hole
+  and `write_output` see only the used part. Every store is one routine
+  (`store_text`, VM: `fit_into_text`): a character is a text of one, a
+  character array is not text (L1010), text longer than the capacity
+  stops with L1011 (never cut), the characters are copied, what the old
+  text had past the new length is cleared, and the length is written. A
+  text parameter takes the characters' address, their count, and the
+  capacity (a named text type's own, its length checked against it at
+  the call once every argument is known, as the VM's `FitText`). A text
+  result's characters go to the caller's room for the largest `return`
+  and their count comes back in rax (LN-452, LN-1202). Text against text
+  compares the lengths first, then the characters (LN-233); in a set or
+  a map's keys, the characters decide, then the length.
 - **Views** (R84) are made only where they are read (an argument, a
   for-each, the right of `:=`, `==`, a text method, `write_output`) or written
   (the place of `:=`): a pointer into the array and a length slot per
@@ -272,16 +283,15 @@ register:
   compared, filled, and looped over element by element in
   place (`codegen/views.rs`). Each bracket is checked when the view is
   made, with the VM's messages (L1001), unless a constant or the ranges
-  (`lane ranges`) prove it inside. A view declared into a text array is
-  padded; longer stops with L0620, as in the VM. Text helpers,
-  `.size()`, and named text types read characters side by side, so a
-  column of characters isn't compiled for them yet (LN-270).
+  (`lane ranges`) prove it inside. A view of text is text, as long as
+  the view; a view written as a place keeps its length, so it takes an
+  array or text of exactly that length (L1011 otherwise), as in the VM.
 - **Arrays indexed by a choice** (R102) arrive as plain arrays (the
   checker replaces the dimension with the member count and puts the list
   in member order); a choice index is its member's position.
-- **Anchors** (R99): `first` is 0 (`xor eax, eax`); `x.size()` and
-  `restarts()` are compiled as everywhere else. `last` is the `.length`
-  of what is indexed, less one: a constant for a declared array and for
+- **Anchors** (R99): `first` is 0 (`xor eax, eax`); `restarts()` is
+  compiled as everywhere else. `last` is the length of what is indexed
+  (for text, its characters in use), less one: a constant for a declared array and for
   a function's result (whose size is always known when compiling, so
   the function isn't called again for its length, as the VM does), the
   length slot of a parameter or view.
@@ -296,15 +306,12 @@ register:
   the relational bound against a length) prove inside are left out; the
   ranges give each proof by position (`Report::proofs`).
 - **Text helpers:** `starts_with`, `find`, `find_last`, and
-  `parse_integer` are runtime routines on a pointer and a length;
-  trailing spaces are padding (a single character is itself). A
-  pattern's are dropped first, and so are those of `find_last`'s text,
-  which it searches from the last position back. `starts_with`, `find`,
-  and `parse_integer` take the text whole and read it from the start
-  only as far as they need, so a view to the end of a long input costs
-  no more than a short one: a match counts if its last character is
-  data, before the padding (only in doubt for a pattern ending in a
-  space, a check that reads on to the next non-space).
+  `parse_integer` are runtime routines on a pointer and a length: every
+  character in use is data, trailing spaces too (a single character is
+  itself). `find_last` searches from the last position back;
+  `starts_with`, `find`, and `parse_integer` read from the start only as
+  far as they need, so a view to the end of a long input costs no more
+  than a short one.
   `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` gives
   null beyond 64 bits, as the VM does (the value is built negative, so
   `-9_223_372_036_854_775_808` parses). `character_from_code` checks
@@ -546,16 +553,9 @@ arrays).
   type, a collection result returned from a parameter (its capacity
   isn't known), `ensures` on a function with a collection result, a
   for-each over a view of an array that its body changes when the
-  view's lengths aren't constants, text helpers, `.size()`, and named
-  text types on a column of characters (LN-270), and an array
-  of named text started from texts of another length.
-- An assignment to a nullable named text (`x__wire_name_n := "a";`, a
-  field, or a result) fits the text to its type natively, as a
-  declaration does. The VM fits it only in a declaration or a record
-  literal: it stores the value as it is when the old value is null, and
-  otherwise pads it (longer text is L1011 on both, with different
-  messages). Both write the same; comparing it with text of another
-  length differs.
+  view's lengths aren't constants, a nullable plain text parameter,
+  field, or result (LN-1205), and an array of named text started from
+  texts of another length.
 - When a program has more than one error, the native program may report a
   different one first in a few cases: the VM checks the entry procedure
   only after initializing module-level values, and checks a row's length

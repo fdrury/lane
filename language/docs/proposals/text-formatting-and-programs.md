@@ -1,8 +1,9 @@
 # Proposal: text, formatting, and how a program starts
 
 Status: **proposal for the owner to review**, 2026-11-20. Its decisions
-(LN-230 to LN-248) are made: the holes and formats are built, and the text
-type is decided and not yet built. Where an example gives a start
+(LN-230 to LN-248) are made: the holes, the formats, and the text type are
+built (the text type as LN-234 decided it: with holes, not `add`, and
+with `.capacity()` and `.used()`, LN-006). Where an example gives a start
 procedure a `__count_i` status (`head_status__count_i`), a status is now a
 choice the program declares (R122). The decisions it asked for are at the end, and each one
 has an entry in the [findings register](../findings.md) (LN-230 to
