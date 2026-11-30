@@ -75,8 +75,8 @@ sits in the section where it was registered, whatever its ID):
 | Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1335 | 13 | 3 | 2 | 5 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1318 | 11 | 9 | 9 | 2 | 0 | 0 | 0 | 31 |
-| Text type build | 1200-1209 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 10 |
-| **Total** | | **267** | **36** | **105** | **316** | **8** | **1** | **2** | **735** |
+| Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
+| **Total** | | **267** | **36** | **105** | **317** | **8** | **1** | **2** | **736** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -9199,3 +9199,20 @@ path with no line break after it, so its answers shared a line once the
 padding was gone. Fixed: day 10 tests the length first, days 19 and 17
 join text with holes, day 17 ends its path's line, and day 16's disk is
 a character array (`dragon_data__character`).
+
+#### LN-1210: `--keep-checks` left out the checks that text fits where it is stored
+- Status: fixed (86fded4)
+- Source: text type build, rebasing onto the IR reader (LN-1129), 2026-11-30
+- Rules: R100; LN-195, LN-232, LN-1129
+
+A store into text has a check that the text fits (L1011), which the
+lowering leaves out when the stored text's capacity is no larger than
+the place's, `name__text[8] := short__text_4` say. `--keep-checks`
+promises every check kept, but these were still left out, since they
+were decided apart from the ranges' proofs. Fixed: under
+`--keep-checks` they are kept too. The IR text also writes text as its
+own type and reads it back: `text[8]` is text and `character[8]` a
+character array; a constant is `"ab"`, or `"ab"[8]` with room past its
+characters, and a character array is `['a','b']`; a declaration whose
+size is text's capacity says `as_text`, and a parameter that takes a
+single character says `char_as_text L0 text` or `characters`.
