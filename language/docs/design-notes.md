@@ -4898,6 +4898,11 @@ it (`native/codegen.rs`), and Taster adds its probes to it
 (`ir/probes.rs`). `lane ir file.lane --main <procedure>` prints it
 (`ir/print.rs`), the text a listing checker would compare native code
 against (LN-323), and whose SHA-256 a proof certificate names (5.2a).
+The text is complete and is read back (LN-1129): `lane run --ir
+file.ir` runs it on the VM and `lane build --ir file.ir` compiles it,
+so a compiler that writes it, stage 1 first (self-hosting.md, section
+6), needs no back end of its own, as Pascal-P's P-code and LLVM's
+textual IR (read back by `llc`) need none.
 
 **Form.** A program is one flat list of instructions with side tables
 (constants, paths, view shapes, label sets, collection kinds,
@@ -4936,6 +4941,48 @@ the stack discipline; debug builds check every program they run.
 - statements and blocks as ranges of instructions (for listing tags,
   coverage, and native code's leaving out what follows a statement that
   always stops), and what was left out (`Omission`).
+
+`--keep-checks` (on `lane ir`, `run` and `build`) records every check
+as kept, whatever the ranges prove: the proved range checks are put in
+(`ranges::apply`), every site is kept, and no view bracket is proved.
+That is the IR a compiler with no range prover writes, so stage 1's IR
+can equal stage 0's before stage 1 ports the ranges (LN-1129). The
+ranges still run: their errors, and the ranges they calculate for
+`range ?`, are unchanged (LN-1331).
+
+**The text.** `lane ir` writes, in order: a header (`ir 1`, the form's
+version; `start`, the main procedure; `exit_codes`, its status's; the
+`target` and its stack; each source `file`; each `float32_unit`); the
+declared records, choices and text types; the module-level values and
+their initialization; each function, with a `gives` line (its type,
+where its body starts, its result, its contracts, which parameters take
+steps) and its slots, each with its declaration's sizes, constant,
+order, range and span; then its instructions. An instruction names its
+slots (`L3`, `G0`), its jump target (`-> 12`), its constant (`const
+"abc"`, `const 0x0f`), and its side-table entries by number
+(`load_path L3 path#2`, `check failure#4`), with a note after its span
+saying in words what they hold. The side tables follow the functions
+(`failure#0 L1013 "..." call_site`, `path#2 2 [1] 5:3-5:9 .x@0
+5:3-5:11`, ...), then the statements, blocks, omissions, loops and view
+proofs. A span is `line:col-end_line:end_col`, with `@file` past the
+first file. A name with a space (the lowering's own) is in quotes.
+
+`ir/read.rs` reads it in three steps, each with its error: the form of
+each line (L0270); that everything named is there, the code is
+well-formed stack code (`Program::validate`), and the main procedure is
+a procedure with no parameters (L0271); and that printing the program
+read gives the text read, byte for byte (L0272). So the notes, the
+`%n` operands and the templates, which the reader skips, are checked
+too, and printing a program read back is a fixed point. The text is
+read only in the one form `lane ir` writes (`\r\n` line ends excepted):
+stage 1's IR is compared with stage 0's line by line, and no second
+spelling hides a difference. The tests print and read back the IR of
+every program they run and of every project program: the program read
+is the one printed, item for item, runs on the VM as the source does,
+and builds the same executable, byte for byte (`native/agree.rs`).
+Not read back: the source text (a run-time error from `--ir` names the
+file and line, with no source line, LN-1333), and a check that each
+instruction's type is the one its operation gives (LN-1332).
 
 **Why stack code.** Compared with three-address code (Cooper & Torczon
 ch. 5): three-address code names every intermediate value, which an
@@ -4977,19 +5024,22 @@ Example (`lane ir day01.lane --main solve`, 2015 day 1):
 
 ```
   ; 14:5 start
-     11  %11 =    load L0                            : text[10000]          [load/array.char]  ; 14:49
-     12           each_start L3 %11                                         [each_start/array.char]  ; 14:49
-     13           counter_reset L4 -> 15                                    [counter_reset/void]  ; 14:5
-     14           counter_step L4                                           [counter_step/void]  ; 14:5
-     15  %15 =    each_test L3[L4]                   : flag                 [each_test/flag]  ; 14:28
-     16           jump_if_false -> 52 %15                                   [jump_if_false/flag]  ; 14:28
-     17           each_item L5 := L3[L4]                                    [each_item/void]  ; 14:28
+     11  %11 =    load L0                            : text[10000]          [load/array.char]  ; 14:49-14:60
+     12           each_start L3 %11                                         [each_start/array.char]  ; 14:49-14:60
+     13           counter_reset L4 -> 15                                    [counter_reset/void]  ; 14:5-31:23
+     14           counter_step L4                                           [counter_step/void]  ; 14:5-31:23
+     15  %15 =    each_test L3[L4]                   : flag                 [each_test/flag]  ; 14:28-14:45
+     16           jump_if_false -> 52 %15                                   [jump_if_false/flag]  ; 14:28-14:45
+     17           each_item L5 := L3[L4]                                    [each_item/void]  ; 14:28-14:45
   ...
   ; 16:13 assignment
-     22  %22 =    load L1                            : whole                [load/i64]  ; 16:31
-     23  %23 =    const 1                            : whole                [const/i64]  ; 16:48
-     24  %24 =    add %22 %23                        : whole                [add/i64]  {L1009 overflow omitted: the result is -9999 to 10001, inside 64 bits (`lane ranges`)}  ; 16:31
-     25           store L1 %24                                              [store/i64]  ; 16:13
+     22  %22 =    load L1                            : whole                [load/i64]  ; 16:31-16:45
+     23  %23 =    const 1                            : whole                [const/i64]  ; 16:48-16:49
+     24  %24 =    add %22 %23                        : whole                [add/i64]  {L1009 overflow omitted "the result is -9999 to 10001, inside 64 bits (`lane ranges`)"}  ; 16:31-16:49
+     25           store L1 %24                                              [store/i64]  ; 16:13-16:27
+  ...
+failures
+  failure#0 L0504 "`solve` ended without `return`"
 ```
 
 ---
