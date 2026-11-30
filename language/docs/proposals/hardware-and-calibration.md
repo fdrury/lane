@@ -1177,7 +1177,7 @@ brake control step (3.2), whose records `pedal_reading`, `brake_state`,
 and `brake_demand` it uses:
 ```
 // control.lane
-use local brake.law { force_for__newtons_i, limited__newtons_i };
+use local brake::law { force_for__newtons_i, limited__newtons_i };
 
 // Turns the pedal reading into a force, moving by at most the tuned
 // step, and publishes it. An invalid reading keeps the last force.

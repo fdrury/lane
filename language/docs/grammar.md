@@ -373,8 +373,8 @@ name_word = ( letter | digit ) { letter | digit } .
    (L0802). *)
 Program = { UseLine } { Item } .
 
-(* An import: `use local common.parsing { line_length__count_i };`, or
-   from a dependency, `use lib geodesy.distance {
+(* An import: `use local common::parsing { line_length__count_i };`, or
+   from a dependency, `use lib geodesy::distance {
    great_circle__nautical_miles_q, nautical_miles };`. Every imported
    item, a function, constant, type, or unit from the package's `.liner`,
    is listed, with no wildcard and no trailing comma (R26, L0840).
@@ -386,16 +386,19 @@ Program = { UseLine } { Item } .
 UseLine = "use" ( "local" | "lib" ) ModulePath "{" UseItem { "," UseItem } "}" ";" .
 
 (* An imported item, and its new name in this file after `as` (R119,
-   LN-668): `use local common.parsing { line_length__count_i as
+   LN-668): `use local common::parsing { line_length__count_i as
    width__count_i };`. The new name is the item's only name in the file.
    It renames only the part before `__`, so the unit stays the item's,
    and keeps a constant's capitals and a routine's lower case; a type is
    not renamed (L0260). *)
 UseItem = name [ "as" name ] .
 
-(* A package's path from the project root, `common.parsing` for
-   `common/parsing.lane` (R26). *)
-ModulePath = name { "." name } .
+(* A package's path from the project root, `common::parsing` for
+   `common/parsing.lane` (R26, LN-006), its names joined by `::` with no
+   space between the colons, as a bakery program's path is. Checked: the
+   earlier `.` between the names, or a space inside `::`, is L0300, whose
+   help gives the path. *)
+ModulePath = name { ":" ":" name } .
 
 (* A declaration at the top of a file. *)
 Item = ConstantDeclaration | ModuleVariable | Routine .

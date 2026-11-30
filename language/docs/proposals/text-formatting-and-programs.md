@@ -1233,8 +1233,8 @@ The recipe part is the `head_command` above. The program:
 // exit status is 1. The arguments are declared in coreutils.recipe
 // (`head_command`).
 
-use local common.bytes { NUMBER_LIMIT__COUNT_I, byte_of__bits8 };
-use local common.report { write_open_failure, write_read_failure };
+use local common::bytes { NUMBER_LIMIT__COUNT_I, byte_of__bits8 };
+use local common::report { write_open_failure, write_read_failure };
 
 constant NEWLINE__BITS8 := byte_of__bits8("\n");
 
@@ -1734,7 +1734,7 @@ the program then returns its status.
 `main` is 240 lines (lines 575 to 815): the option loop, short and long
 names, prefixes, `=VALUE`, values in the next word, each GNU message,
 and `set_exit_status` before each `return`. Proposed: about 80 lines in
-the start and 75 in the recipe. The `common.options` package (130 lines,
+the start and 75 in the recipe. The `common::options` package (130 lines,
 used by `cut` and `tail`) goes once `tail` moves to a command too. An
 excerpt of what goes away:
 
@@ -1889,7 +1889,7 @@ hold any bytes, so a string is not known to be text; Ada streams use
 - **UTF-8** (LN-170) stays undesigned. It belongs to bytes, not to text:
   a later library can decode and check it. Text stays 7-bit ASCII (R21).
 
-`common.bytes`'s `same_text__flag` and `starts_with_text__flag` become
+`common::bytes`'s `same_text__flag` and `starts_with_text__flag` become
 `==` and `starts_with`, and `number__count_i_n` becomes the command's
 typed options for arguments and `parse_integer` on bytes for data.
 

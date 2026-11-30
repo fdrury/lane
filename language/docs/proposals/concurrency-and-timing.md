@@ -396,7 +396,7 @@ per release. An invalid reading keeps the last force and is reported to
 the fault logger.
 ```
 // control.lane
-use local brake.law { force_for__newtons_i, limited__newtons_i };
+use local brake::law { force_for__newtons_i, limited__newtons_i };
 
 procedure controlled__brake_state(old__brake_state,
         pedal__pedal_reading_shared,

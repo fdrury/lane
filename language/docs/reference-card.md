@@ -121,7 +121,7 @@ function parsed__parsed_leg(line__log_line);
   fraction (`1/100 * metres`; `metres / 100` is L0711), or a reading scale
   (`unit celsius is reading of kelvin offset 27_315/100;`).
 - `use local legs { parsed__parsed_leg, parsed_leg };` imports functions, constants
-  (section 3), types, and units from `legs.liner` (`common.parsing` is
+  (section 3), types, and units from `legs.liner` (`common::parsing` is
   `common/parsing.liner`): every item used, nothing else, and every type or unit an
   imported item names, unless a recipe the importer reads declares it (L0849). A listed type
   may not share a name with one the importer's recipes declare (L0846). An item may take a
@@ -130,7 +130,7 @@ function parsed__parsed_leg(line__log_line);
   (L0260); a type isn't renamed. The body
   `legs.lane` sees the liner's constants and types (don't declare them again) and repeats
   each signature exactly, parameter names too (L0848). A dependency's `.liner` works the
-  same way: `use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`.
+  same way: `use lib geodesy::distance { great_circle__nautical_miles_q, nautical_miles };`.
 - The main procedure (bakery `main:`, or `--main`; K10) is a `procedure` with `(void)`, in the file named for its program
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
   `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a

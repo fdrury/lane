@@ -292,13 +292,13 @@ person types one.
 
 ```
 // flight_log.lane
-use pinned geodesy.distance { great_circle__nautical_miles_q };
+use pinned geodesy::distance { great_circle__nautical_miles_q };
 use pinned atmosphere.density { density_at__kilograms_per_cubic_metre_q };
 ```
 
 ```
 // tools/compare_routes.lane
-use pinned geodesy.distance { great_circle__nautical_miles_q };
+use pinned geodesy::distance { great_circle__nautical_miles_q };
 use pinned geodesy_1_9.distance {
     great_circle__nautical_miles_q as old_great_circle__nautical_miles_q
 };
@@ -701,7 +701,7 @@ Proposed word: **module.**
   `project.rs`, and in L0840 to L0849.
 - A dependency is **another project**: a directory with its own
   bakery, its own name, and its own version. Its modules are imported
-  as `use pinned geodesy.distance { ... }`. "Project" is already
+  as `use pinned geodesy::distance { ... }`. "Project" is already
   Lane's word for a directory with a bakery (13.2).
 - **"Library" goes.** The docs, the diagnostics, and the `use lib`
   keyword stop using it. A project's own name may not be `lib` or

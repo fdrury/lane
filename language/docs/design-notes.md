@@ -128,7 +128,7 @@ a real name carries its unit (L0406).
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); `::` between package names is decided, not yet built (LN-006) |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common::parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); a path joins its names with `::` (`common::parsing`), and the earlier `.` is L0300, whose help gives the path (LN-006) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -145,7 +145,7 @@ a real name carries its unit (L0406).
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
-| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, the types and units they use (LN-664), and the encodings of the choices it declares, which go with the choice (LN-1161); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
+| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, the types and units they use (LN-664), and the encodings of the choices it declares, which go with the choice (LN-1161); an importer lists the constants, types, and units by name like the functions (`use local common::parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); a path joins its names with `::` (LN-006, L0300) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
@@ -221,7 +221,7 @@ a real name carries its unit (L0406).
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202); float to fixed point only through `to_fixed(y)` and one of the five, fixed point to float through `to_float(x)`, rounded once to nearest even (LN-923). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
-| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common.parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340); a second copy of a package is a `copy_of` dependency (LN-470) |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common::parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340); a second copy of a package is a `copy_of` dependency (LN-470) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, or beside the choice in the `.liner` that declares it (LN-1161), covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
@@ -234,7 +234,6 @@ points at its entry in the register.
 
 | Decision | Entry |
 |---|---|
-| `::` joins package names | LN-006 |
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` (written today, it is one L0106 that says so and what to write instead; whether it lets other numbers into an expression is LN-1144) | LN-317, LN-731 |
@@ -3067,7 +3066,7 @@ constant LABEL__TEXT := "volts";
   with `concat!`; Java has `"""` text blocks; Ada joins with `&`. Lane
   takes C's form and refuses its one-line use. The Advent of Code
   examples moved from 500-character lines and `with_line__text` chains
-  (2015 days 13 to 16, now gone from `common.parsing`) to such
+  (2015 days 13 to 16, now gone from `common::parsing`) to such
   constants (20 examples).
 - **Holes (LN-253, implemented in stage 0 and natively):** any text
   literal may hold holes, a name in braces whose value is shown there:
@@ -4525,13 +4524,13 @@ for the owner (LN-833).
 ### 13.3 Packages and imports (R26, R43)
 
 ```
-use lib geodesy.distance { great_circle__nautical_miles_q };
-use local flight.control.pid { update };
+use lib geodesy::distance { great_circle__nautical_miles_q };
+use local flight::control::pid { update };
 ```
 - `use` lines come first in a file, before everything else (L0840), so
   there are no conditional imports.
 - **Renaming an import (R119, LN-668).** An item may take a new name in
-  the importing file: `use local common.parsing { line_length__count_i
+  the importing file: `use local common::parsing { line_length__count_i
   as width__count_i, TEXT_LIMIT__COUNT_I as LIMIT__COUNT_I };`. The new
   name is the item's only name in that file: its old one is not declared
   there (L0605 says what it is imported as), so the file may use it for
@@ -4551,11 +4550,11 @@ use local flight.control.pid { update };
   C renames A.B;`) rename one item the same way; none of them keeps the
   unit, which Lane's names carry.
 - `lib` and `local` are distinct namespaces. Paths are root-relative:
-  `use local flight.control.pid` reads `<root>/flight/control/pid.lane`
+  `use local flight::control::pid` reads `<root>/flight/control/pid.lane`
   (the body) and `pid.liner` (the spec) from the project root, the
   folder holding the bakery (13.2; none found is L0841, a missing file
   L0842).
-- `use lib geodesy.distance` reads the package `distance` of the
+- `use lib geodesy::distance` reads the package `distance` of the
   dependency `geodesy`, which the root bakery pins by version and
   content hash (13.2): `distance.lane` and `distance.liner` in its folder
   (`dependencies/geodesy/`). The first word is the dependency's name in
@@ -4567,7 +4566,7 @@ use local flight.control.pid { update };
   package (LN-473); the keyword stays `use lib` for now.
 - A type or unit that a dependency's signature names is declared in
   the dependency's `.liner`, and the importer lists it (LN-664, below):
-  `use lib geodesy.distance { great_circle__nautical_miles_q,
+  `use lib geodesy::distance { great_circle__nautical_miles_q,
   nautical_miles };`. The importer reads none of the dependency's
   recipes.
 - **One version of each package (LN-470, decided).** A program holds one
@@ -4581,7 +4580,7 @@ use local flight.control.pid { update };
   3. last, vendor a second copy of the third package under another
      name (`dependency geodesy_1_9 {` with `copy_of: geodesy,` and its
      own `directory`), and import that copy by its own name (`use lib
-     geodesy_1_9.distance`), so its types are visibly different from the
+     geodesy_1_9::distance`), so its types are visibly different from the
      first copy's and the two can't be mixed.
 
   Stage 0 checks it in the bakery (L0847): every dependency a dependency
@@ -4622,7 +4621,7 @@ use local flight.control.pid { update };
   package's public constants: its body and its signatures use them, and
   an importer lists the ones it uses like any other item and uses them
   anywhere a constant goes, in sizes, ranges, and contracts too: `use
-  local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`.
+  local common::parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`.
   A constant array keeps its dimensions' names. So a limit that two
   packages or a package and its importers share is written once, in the
   `.liner`. Compared: Ada's package specifications declare public
@@ -4647,7 +4646,7 @@ use local flight.control.pid { update };
           range 0.0 .. 10_800.0 delta 0.1;
 
   // app/route.lane
-  use lib geodesy.distance { great_circle__nautical_miles_q, fix, nautical_miles };
+  use lib geodesy::distance { great_circle__nautical_miles_q, fix, nautical_miles };
   ```
   An importer then holds the result in its own `leg__nautical_miles_q`
   without reading the package's recipes. It must list every type or
@@ -4690,7 +4689,7 @@ use local flight.control.pid { update };
   procedure verdict__verdict(passed__flag);
 
   // a program
-  use local common.answers { verdict__verdict, verdict };
+  use local common::answers { verdict__verdict, verdict };
   ```
   An importer that lists the choice gets its encodings with it, so a
   `check` start that gives `verdict` exits with its codes, and a
