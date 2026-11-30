@@ -73,9 +73,9 @@ sits in the section where it was registered, whatever its ID):
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1164 | 10 | 0 | 3 | 4 | 0 | 0 | 0 | 17 |
+| Stage 1 | 1120-1335 | 13 | 3 | 2 | 5 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1318 | 11 | 9 | 9 | 2 | 0 | 0 | 0 | 31 |
-| **Total** | | **261** | **26** | **119** | **294** | **8** | **1** | **2** | **711** |
+| **Total** | | **264** | **29** | **118** | **295** | **8** | **1** | **2** | **717** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -8181,7 +8181,7 @@ guard on `x.length` as a fact about a view parameter's length, as SPARK
 does for an index guarded by `I in X'Range`.
 
 #### LN-1125: With no package-level variables, a compiler's tables are one start procedure's locals
-- Status: decided (owner, 2026-11-30): (a) the start procedure's locals live in static memory, since it runs once and nothing calls it; the tables are still passed explicitly and the stack stays small
+- Status: decided (owner, 2026-11-30): (a) the start procedure's locals live in static memory, since it runs once and nothing calls it; the tables are still passed explicitly and the stack stays small. Not built: a program can call its main procedure today, through a recursion cycle (LN-1330)
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R5, R53; related LN-545, LN-400, LN-1006
 
@@ -8242,7 +8242,7 @@ path. The stage 1 lexer keeps bytes everywhere; the difftest lists
 inside byte by byte, as the rest of the literal is.
 
 #### LN-1129: Stage 0 can print its IR but not read it, which the first stage 1 target needs
-- Status: decided (owner, 2026-11-30): yes, stage 0 takes both changes: a complete, re-readable IR text read by `lane run --ir` and `lane build --ir`, and a mode that keeps every run-time check
+- Status: fixed (46c5361, fad203f): `lane ir` writes the complete IR text (`-o file.ir`), `lane run --ir` and `lane build --ir` read it back (L0270 to L0272), and `--keep-checks` keeps every run-time check; open questions are LN-1331 to LN-1335
 - Source: stage 1 lexer, 2026-11-29; self-hosting.md, section 6
 - Rules: R15, R52; related LN-322, LN-323
 
@@ -8362,6 +8362,124 @@ the forms.
 `vm native`, looked for `vm native.txt`, and printed `diff: No such
 file` instead of the first lines that differ. It now takes the first
 engine named.
+
+#### LN-1330: The main procedure can be called, through a recursion cycle, so its locals can't simply be static
+- Status: decision needed
+- Source: building LN-1125, 2026-11-30
+- Rules: R5, R37, R45; related LN-1125, LN-065, LN-773
+
+LN-1125 (a) rests on "nothing calls the main procedure", and the checker
+doesn't make it so. A main procedure in a declared cycle checks clean:
+
+```
+procedure main(void)
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases START__COUNT_I;
+{
+    helper(START__COUNT_I);
+    return;
+}
+```
+
+with `helper` (`-- decreases n__count_i;`) calling `main();`. The call
+compiles and runs, and stops at the entry with L1040, since a constant
+measure can't be smaller than its caller's. So the body never runs twice
+at once, but only by that run-time check (which a proven build would
+have to prove), and the entry has already saved its registers in the
+frame. So LN-1125 (a) is not built. A prototype that puts the main
+procedure's locals in static memory (not committed) measured: 2015
+day 6, 9,088 KiB of stack to 320 KiB; 2016 day 7, 704 to 320 KiB; six
+more days 64 KiB less; the stage 1 lexer, 20,416 KiB either way, since
+its tables are locals of `from_file__tokens_status`, which its main
+procedure calls (they would have to move into the main procedure).
+Elsewhere: C++ forbids using `main` at all ("shall not be used within a
+program"), C and Rust let a program call it, Ada's main subprogram is
+an ordinary one. Options: (a) an error when the main procedure is in a
+recursion cycle (nothing may call it), then its locals are static; (b)
+static locals only for a main procedure in no cycle, its frame
+otherwise; (c) static anyway, relying on the measure check. I recommend
+(a), C++'s rule: one check in the checker, and the static frame is then
+true by rule.
+
+#### LN-1331: `--keep-checks` IR still has the ranges calculated for `range ?`
+- Status: open
+- Source: building LN-1129, 2026-11-30
+- Rules: R22, R98; related LN-1129
+
+`lane ir --keep-checks` keeps every run-time check, but a slot declared
+`range ?` still carries the range the ranges calculated (5.2), and the
+stores into it are checked against that range. A compiler with no range
+prover can't write those ranges, so its IR differs from stage 0's
+wherever a program says `range ?` (56 project files do; stage 1's
+sources don't). Options: (a) stage 1's sources never use `range ?`
+until stage 1 has the prover; (b) `--keep-checks` also leaves out the
+calculated ranges, which changes what the program checks; (c) stage 1
+ports the range calculation early. (a) costs nothing today.
+
+#### LN-1332: The IR reader doesn't check each instruction's type
+- Status: open
+- Source: building LN-1129, 2026-11-30
+- Rules: R15, R52; related LN-1129, LN-154
+
+`lane run --ir` and `lane build --ir` check the IR text's form, that
+everything it names is there, the stack code, and that it is the text
+`lane ir` writes (L0270 to L0272), but not that each instruction's
+static type is the one its operation gives. Native code chooses its
+templates by those types, so an IR that names `whole` where the value
+is text could build into wrong code. Today the IR stage 1 writes is
+compared with `lane ir`'s, line by line, before it is trusted. Options:
+(a) keep that comparison as the check; (b) an IR type checker in the
+reader, the lowering's own `op_type` run again on what was read, as
+LLVM's verifier and the JVM's bytecode verifier check the IR they
+load. (b) before stage 1's IR is used without stage 0's beside it.
+
+#### LN-1333: A program run or built from IR text reports errors with no source line
+- Status: open
+- Source: building LN-1129, 2026-11-30
+- Rules: R15; related LN-1129
+
+The IR text names each source file but carries no source, so a
+run-time error from `lane run --ir` or an executable from `lane build
+--ir` shows the code, the message, and the file, line and column, but
+not the source line under it. Standard output and exit codes are the
+same as the source's, and an executable built from the IR is the same,
+byte for byte, when given the sources. Options: (a) as now; (b) read
+the source files the header names when they are there (output that
+depends on what is on disk); (c) carry the source text in the IR, as a
+section of its own. (a) is enough for stage 1, whose output is compared
+on standard output and exit codes.
+
+#### LN-1334: The name of the keep-every-check mode
+- Status: decision needed
+- Source: building LN-1129, 2026-11-30
+- Rules: R100; related LN-1129
+
+The mode LN-1129 asks for is built as `--keep-checks` on `lane ir`,
+`lane run` and `lane build`: every run-time check is kept and recorded
+as kept, whatever the ranges prove. Example: `lane ir day01.lane --main
+solve --keep-checks -o day01.ir` writes `{L1009 overflow kept}` where
+the plain IR has `{L1009 overflow omitted "..."}`. The name says what
+the output has, and pairs with `--audit-checks` (checks left out but
+evaluated) and `--proven` (none kept). Other names: `--all-checks`;
+`--no-range-proofs` (says the cause, not the effect); `--unproven`.
+Recommend keeping `--keep-checks`.
+
+#### LN-1335: The IR reader takes only the text `lane ir` writes
+- Status: decision needed
+- Source: building LN-1129, 2026-11-30
+- Rules: R15, R52; related LN-1129, LN-1332
+
+The reader (`ir/read.rs`) accepts IR text only if printing what it read
+gives the same text, byte for byte (L0272); only `\r\n` line ends are
+read as `\n`. So a compiler that writes the IR must write `lane ir`'s
+spaces, notes and templates too, which it must anyway to be compared
+with `lane ir` line by line, and no second spelling of the same program
+can hide a difference. Example: `  [add/i64]` written as ` [add/i64]` is
+refused. Options: (a) only the canonical text (built); (b) read any
+spacing and ignore the notes, `%n` and templates, checking only what
+they are derived from. Recommend (a) while stage 1's IR is compared
+with stage 0's; (b) only if a tool other than a Lane compiler writes
+IR.
 
 ## Concurrency build
 
