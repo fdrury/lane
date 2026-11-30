@@ -339,7 +339,8 @@ name_structure = value_name | plain_name .
 value_name = description "__" unit_part .
 
 (* A name with no unit: a procedure that gives nothing, a context
-   (`context_` and at least one more word, R39, L0401, L0402), a type, a
+   (`context_`, or `loop_` for one that loops, and at least one more
+   word, R39, L0401, L0402), a type, a
    unit, a dimension (R56, L0634), a package. *)
 plain_name = letter { letter | digit } { "_" name_word } .
 
@@ -580,8 +581,9 @@ Predicate = proof_mark "invariant" Expression ";" .
    line (L0212), and no loop keyword: loops are contexts (R7). *)
 Statement = Context | Exit | Return | Discard | CallOrAssignment .
 
-(* `leave context_x;` or `restart context_x;`, with an optional guard
-   (R8, R47). Checked: the name is an enclosing context (R8). *)
+(* `leave context_x;` or `restart loop_x;`, with an optional guard
+   (R8, R47). Checked: the name is an enclosing context (R8); a context
+   a `restart` names is a loop, named `loop_` (L0307). *)
 Exit = ( "leave" | "restart" ) name [ "if" Expression ] ";" .
 
 (* `return`, with a value in a function or a procedure that gives one,
@@ -608,8 +610,11 @@ PlaceStep = Bracket | "." name .
 
 ```ebnf
 (* A named context (R7, R39): `start context_x ... end context_x`, with
-   no `;` after it. Checked: the name starts with `context_` (L0401),
-   and `end` repeats it (L0404). *)
+   no `;` after it, or `start loop_x ... end loop_x` for one that loops.
+   Checked: the name starts with `loop_` when a `restart` names the
+   context, from any arm or a context inside it, and with `context_`
+   otherwise, whatever the body (L0401, L0307, LN-1012); `end` repeats
+   it (L0404). *)
 Context = "start" name ContextBody "end" name .
 
 (* What a context does: run a block, take one of its arms (R46, R47),

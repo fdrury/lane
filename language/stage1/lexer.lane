@@ -104,14 +104,14 @@ function bumped__cursor(source__byte[], cursor__cursor) {
 // `at__count_i` on its line (stage 0's `first_on_line`).
 function first_on_line__flag(source__byte[], at__count_i range 0 .. SOURCE_LIMIT__COUNT_I) {
     variable back__count_i range 0 .. SOURCE_LIMIT__COUNT_I := at__count_i;
-    start context_back if back__count_i > 0 {
+    start loop_back if back__count_i > 0 {
         constant CODE__COUNT_I := code_at__count_i(source__byte, back__count_i - 1);
         return true if CODE__COUNT_I == character_code("\n");
         return false if (CODE__COUNT_I != character_code(" ")) and (CODE__COUNT_I != character_code("\t"))
                 and (CODE__COUNT_I != character_code("\r"));
         back__count_i := back__count_i - 1;
-        restart context_back;
-    } end context_back
+        restart loop_back;
+    } end loop_back
     return true;
 }
 
@@ -119,11 +119,11 @@ function first_on_line__flag(source__byte[], at__count_i range 0 .. SOURCE_LIMIT
 // `cursor__cursor`: letters, digits, and `_`.
 function word_end__cursor(source__byte[], cursor__cursor) {
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
-    start context_word if word_part__flag(code_at__count_i(source__byte, at__count_i)) {
+    start loop_word if word_part__flag(code_at__count_i(source__byte, at__count_i)) {
         -- decreases source__byte.capacity() - at__count_i;
         at__count_i := at__count_i + 1;
-        restart context_word;
-    } end context_word
+        restart loop_word;
+    } end loop_word
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -131,13 +131,13 @@ function word_end__cursor(source__byte[], cursor__cursor) {
 // between digits (R105): stage 0's `digits` closure.
 function digits_end__cursor(source__byte[], cursor__cursor) {
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
-    start context_digits if digit__flag(code_at__count_i(source__byte, at__count_i))
+    start loop_digits if digit__flag(code_at__count_i(source__byte, at__count_i))
             or ((code_at__count_i(source__byte, at__count_i) == character_code("_"))
                 and digit__flag(code_at__count_i(source__byte, at__count_i + 1))) {
         -- decreases source__byte.capacity() - at__count_i;
         at__count_i := at__count_i + 1;
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -145,11 +145,11 @@ function digits_end__cursor(source__byte[], cursor__cursor) {
 // of the source.
 function line_end__cursor(source__byte[], cursor__cursor) {
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
-    start context_line if (at__count_i < source__byte.capacity())
+    start loop_line if (at__count_i < source__byte.capacity())
             and (source__byte[first + at__count_i] != to_byte("\n")) {
         at__count_i := at__count_i + 1;
-        restart context_line;
-    } end context_line
+        restart loop_line;
+    } end loop_line
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -163,11 +163,11 @@ function lowered__count_i(code__count_i range -1 .. 255) range -1 .. 255 {
 // Whether the name's bytes spell the keyword, in any case. The name is
 // as long as the keyword's used part.
 function spells__flag(name__byte[], word__keyword_word) {
-    start context_letters for byte__byte in name__byte {
+    start loop_letters for byte__byte in name__byte {
         return false if lowered__count_i(to_count(byte__byte))
-                != character_code(word__keyword_word[first + context_letters.restarts()]);
-        restart context_letters;
-    } end context_letters
+                != character_code(word__keyword_word[first + loop_letters.restarts()]);
+        restart loop_letters;
+    } end loop_letters
     return true;
 }
 
@@ -175,11 +175,11 @@ function spells__flag(name__byte[], word__keyword_word) {
 // null for a name.
 function keyword__count_i_n(name__byte[]) range 0 .. 61 {
     return null if name__byte.capacity() > KEYWORD_LONGEST__COUNT_I;
-    start context_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
-        restart context_words if word__keyword_word.used() != name__byte.capacity();
-        return context_words.restarts() if spells__flag(name__byte, word__keyword_word);
-        restart context_words;
-    } end context_words
+    start loop_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
+        restart loop_words if word__keyword_word.used() != name__byte.capacity();
+        return loop_words.restarts() if spells__flag(name__byte, word__keyword_word);
+        restart loop_words;
+    } end loop_words
     return null;
 }
 
@@ -211,13 +211,13 @@ function bits_value__bits64(written__byte[], hex__flag) {
         shift__count_i := HEX_DIGIT_BITS__COUNT_I;
         leave context_base;
     } end context_base
-    start context_digits for byte__byte in written__byte {
+    start loop_digits for byte__byte in written__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
         constant DIGIT__COUNT_I_N := bits_digit__count_i_n(CODE__COUNT_I, hex__flag);
         start context_underscore if CODE__COUNT_I == character_code("_") {
             return NO_BITS__BITS64 if underscore__flag;
             underscore__flag := true;
-            restart context_digits;
+            restart loop_digits;
         } end context_underscore
         underscore__flag := false;
         return NO_BITS__BITS64 if DIGIT__COUNT_I_N is null;
@@ -227,8 +227,8 @@ function bits_value__bits64(written__byte[], hex__flag) {
         } end context_significant
         return NO_BITS__BITS64 if significant__count_i > limit__count_i;
         value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     return value__bits64;
 }
 
@@ -238,23 +238,23 @@ function bits_value__bits64(written__byte[], hex__flag) {
 function hole_named__flag(inner__byte[]) {
     variable expect_letter__flag := true;
     variable format__flag := false;
-    start context_bytes for byte__byte in inner__byte {
+    start loop_bytes for byte__byte in inner__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
         start context_separator if (not format__flag)
                 and ((CODE__COUNT_I == character_code(".")) or (CODE__COUNT_I == character_code(":"))) {
             return false if expect_letter__flag;
             format__flag := CODE__COUNT_I == character_code(":");
             expect_letter__flag := true;
-            restart context_bytes;
+            restart loop_bytes;
         } end context_separator
         start context_part if expect_letter__flag {
             return false if not letter__flag(CODE__COUNT_I);
             expect_letter__flag := false;
-            restart context_bytes;
+            restart loop_bytes;
         } end context_part
         return false if not word_part__flag(CODE__COUNT_I);
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     return not expect_letter__flag;
 }
 
@@ -263,8 +263,8 @@ function hole_named__flag(inner__byte[]) {
 // `split_format`, LN-1240).
 function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I {
     variable depth__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
-    start context_bytes for byte__byte in inner__byte {
-        constant AT__COUNT_I := context_bytes.restarts();
+    start loop_bytes for byte__byte in inner__byte {
+        constant AT__COUNT_I := loop_bytes.restarts();
         start context_kind if (byte__byte == to_byte("(")) or (byte__byte == to_byte("[")) {
             depth__count_i := depth__count_i + 1;
             leave context_kind;
@@ -277,8 +277,8 @@ function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I {
             // any other byte is part of the hole's value
             leave context_kind;
         } end context_kind
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     return inner__byte.capacity();
 }
 
@@ -292,7 +292,7 @@ function hole_expression__flag(path__byte[]) {
     variable brackets__flag := false;
     return false if path__byte.capacity() == 0;
     return false if not letter__flag(to_count(path__byte[first]));
-    start context_bytes for byte__byte in path__byte {
+    start loop_bytes for byte__byte in path__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
         constant OPEN__FLAG := (CODE__COUNT_I == character_code("(")) or (CODE__COUNT_I == character_code("["));
         constant CLOSE__FLAG := (CODE__COUNT_I == character_code(")")) or (CODE__COUNT_I == character_code("]"));
@@ -314,7 +314,7 @@ function hole_expression__flag(path__byte[]) {
                 previous__count_i := CODE__COUNT_I;
                 leave context_closed;
             } end context_closed
-            restart context_bytes;
+            restart loop_bytes;
         } end context_inside
         return false if (OPEN__FLAG or (CODE__COUNT_I == character_code("."))) and (not AFTER_VALUE__FLAG);
         return false if (not OPEN__FLAG) and (CODE__COUNT_I != character_code(".")) and (not word_part__flag(CODE__COUNT_I));
@@ -326,8 +326,8 @@ function hole_expression__flag(path__byte[]) {
             leave context_open;
         } end context_open
         previous__count_i := CODE__COUNT_I;
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     return (depth__count_i == 0) and brackets__flag and (previous__count_i != character_code("."));
 }
 
@@ -336,10 +336,10 @@ function hole_expression__flag(path__byte[]) {
 function format_word__flag(name__byte[]) {
     return false if name__byte.capacity() == 0;
     return false if not letter__flag(to_count(name__byte[first]));
-    start context_bytes for byte__byte in name__byte {
+    start loop_bytes for byte__byte in name__byte {
         return false if not word_part__flag(to_count(byte__byte));
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     return true;
 }
 
@@ -369,13 +369,13 @@ function step__text_step(piece__text_piece, code__count_i range 0 .. 255, inner_
 // a newline, or the end of the source.
 function hole_end__cursor(source__byte[], cursor__cursor) {
     variable at__count_i range 0 .. SOURCE_LIMIT__COUNT_I := cursor__cursor.at__count_i;
-    start context_hole if (at__count_i < source__byte.capacity())
+    start loop_hole if (at__count_i < source__byte.capacity())
             and (source__byte[first + at__count_i] != to_byte("}}"))
             and (source__byte[first + at__count_i] != to_byte("\""))
             and (source__byte[first + at__count_i] != to_byte("\n")) {
         at__count_i := at__count_i + 1;
-        restart context_hole;
-    } end context_hole
+        restart loop_hole;
+    } end loop_hole
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -570,15 +570,15 @@ function number__scan(source__byte[], state__lexer_state) {
 function text__scan(source__byte[], state__lexer_state) {
     variable cursor__cursor := moved__cursor(state__lexer_state.cursor__cursor, 1);
     variable holes__flag := false;
-    start context_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
+    start loop_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
         -- decreases source__byte.capacity() - cursor__cursor.at__count_i;
         constant PIECE__TEXT_STEP := text_step__text_step(source__byte, cursor__cursor);
         cursor__cursor := PIECE__TEXT_STEP.after__cursor;
         holes__flag := holes__flag or (PIECE__TEXT_STEP.piece__text_piece == HOLE__TEXT_PIECE);
-        leave context_steps if (PIECE__TEXT_STEP.piece__text_piece == CLOSED__TEXT_PIECE)
+        leave loop_steps if (PIECE__TEXT_STEP.piece__text_piece == CLOSED__TEXT_PIECE)
                 or (PIECE__TEXT_STEP.piece__text_piece == UNCLOSED__TEXT_PIECE);
-        restart context_steps;
-    } end context_steps
+        restart loop_steps;
+    } end loop_steps
     return plain__scan(state__lexer_state, HOLES__TOKEN_KIND, cursor__cursor) if holes__flag;
     return plain__scan(state__lexer_state, TEXT__TOKEN_KIND, cursor__cursor);
 }
@@ -726,13 +726,13 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
 function skipped__lexer_state(source__byte[], state__lexer_state) {
     variable cursor__cursor := state__lexer_state.cursor__cursor;
     variable proof_line__count_i range 0 .. SOURCE_LIMIT__COUNT_I := state__lexer_state.proof_line__count_i;
-    start context_skip if cursor__cursor.at__count_i < source__byte.capacity() {
+    start loop_skip if cursor__cursor.at__count_i < source__byte.capacity() {
         -- decreases source__byte.capacity() - cursor__cursor.at__count_i;
         constant AT__COUNT_I := cursor__cursor.at__count_i;
         constant CODE__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I);
         start context_byte if blank__flag(CODE__COUNT_I) {
             cursor__cursor := bumped__cursor(source__byte, cursor__cursor);
-            restart context_skip;
+            restart loop_skip;
         } else if state__lexer_state.proof_open__flag and (CODE__COUNT_I == character_code("-"))
                 and (code_at__count_i(source__byte, AT__COUNT_I + 1) == character_code("-"))
                 and (code_at__count_i(source__byte, AT__COUNT_I + THIRD_BYTE__COUNT_I) == character_code(" "))
@@ -740,12 +740,12 @@ function skipped__lexer_state(source__byte[], state__lexer_state) {
                 and (cursor__cursor.line__count_i > proof_line__count_i) {
             proof_line__count_i := cursor__cursor.line__count_i;
             cursor__cursor := moved__cursor(cursor__cursor, PROOF_MARK_LENGTH__COUNT_I);
-            restart context_skip;
+            restart loop_skip;
         } else {
             // Anything else is a comment or a token.
-            leave context_skip;
+            leave loop_skip;
         } end context_byte
-    } end context_skip
+    } end loop_skip
     return lexer_state {
         cursor__cursor := cursor__cursor,
         proof_open__flag := state__lexer_state.proof_open__flag,

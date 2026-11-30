@@ -119,15 +119,15 @@ function letter__flag(byte__byte) {
 // decides, since a number's own `_` is always between digits.
 function number_length__count_i(source__byte[], start__count_i range 0 .. SOURCE_LIMIT__COUNT_I,
         length__count_i range 1 .. SOURCE_LIMIT__COUNT_I) range 1 .. SOURCE_LIMIT__COUNT_I {
-    start context_bytes for byte__byte in source__byte[first + start__count_i .. first + start__count_i + (length__count_i - 1)] {
-        constant AT__COUNT_I := context_bytes.restarts();
+    start loop_bytes for byte__byte in source__byte[first + start__count_i .. first + start__count_i + (length__count_i - 1)] {
+        constant AT__COUNT_I := loop_bytes.restarts();
         constant NEXT__COUNT_I := AT__COUNT_I + 1;
-        restart context_bytes if (byte__byte != to_byte("_")) or (NEXT__COUNT_I >= length__count_i);
-        restart context_bytes if source__byte[first + start__count_i + NEXT__COUNT_I] != to_byte("_");
+        restart loop_bytes if (byte__byte != to_byte("_")) or (NEXT__COUNT_I >= length__count_i);
+        restart loop_bytes if source__byte[first + start__count_i + NEXT__COUNT_I] != to_byte("_");
         return length__count_i if (NEXT__COUNT_I + 1) >= length__count_i;
         return AT__COUNT_I if letter__flag(source__byte[first + start__count_i + NEXT__COUNT_I + 1]);
         return length__count_i;
-    } end context_bytes
+    } end loop_bytes
     return length__count_i;
 }
 
@@ -145,12 +145,12 @@ procedure write_digits(source__byte[], token__token) {
         length__count_i := number_length__count_i(source__byte, START__COUNT_I, length__count_i);
         leave context_float;
     } end context_float
-    start context_digits for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (length__count_i - 1)] {
-        restart context_digits if byte__byte == to_byte("_");
+    start loop_digits for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (length__count_i - 1)] {
+        restart loop_digits if byte__byte == to_byte("_");
         // Stage 0 drops a glued suffix from its first `e`, where an
         // exponent would start (`1.0e` is 1.0); only a float keeps one
         // (LN-621, LN-1163).
-        leave context_digits if (byte__byte == to_byte("e"))
+        leave loop_digits if (byte__byte == to_byte("e"))
                 and (token__token.kind__token_kind != FLOAT__TOKEN_KIND);
         start context_sign if after_e__flag and (byte__byte != to_byte("+")) and (byte__byte != to_byte("-")) {
             write_output("+");
@@ -158,8 +158,8 @@ procedure write_digits(source__byte[], token__token) {
         } end context_sign
         after_e__flag := byte__byte == to_byte("e");
         write_output(byte__byte);
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     write_output("\n");
     return;
 }
@@ -169,7 +169,7 @@ procedure write_bits(value__bits64) {
     variable shift__count_i range -4 .. TOP_NIBBLE_SHIFT__COUNT_I := TOP_NIBBLE_SHIFT__COUNT_I;
     variable started__flag := false;
     write_output("0x");
-    start context_nibbles if shift__count_i >= 0 {
+    start loop_nibbles if shift__count_i >= 0 {
         constant NIBBLE__COUNT_I := to_count((value__bits64 >> shift__count_i) and NIBBLE_MASK__BITS64);
         started__flag := started__flag or (NIBBLE__COUNT_I != 0) or (shift__count_i == 0);
         start context_write if started__flag {
@@ -177,8 +177,8 @@ procedure write_bits(value__bits64) {
             leave context_write;
         } end context_write
         shift__count_i := shift__count_i - NIBBLE_BITS__COUNT_I;
-        restart context_nibbles;
-    } end context_nibbles
+        restart loop_nibbles;
+    } end loop_nibbles
     write_output("\n");
     return;
 }
@@ -209,10 +209,10 @@ procedure write_value_hole(source__byte[], piece__text_step) {
 
 // Whether a hole holds a bracket: a call or an element, not a path.
 function bracketed__flag(inner__byte[]) {
-    start context_bytes for byte__byte in inner__byte {
+    start loop_bytes for byte__byte in inner__byte {
         return true if (byte__byte == to_byte("(")) or (byte__byte == to_byte("["));
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     return false;
 }
 
@@ -229,12 +229,12 @@ procedure write_hole(source__byte[], piece__text_step) {
         return;
     } end context_value
     write_output(" {{");
-    start context_bytes if at__count_i <= END__COUNT_I {
+    start loop_bytes if at__count_i <= END__COUNT_I {
         constant COLUMN__COUNT_I := INNER__CURSOR.column__count_i + (part__count_i - INNER__CURSOR.at__count_i);
         start context_part if at__count_i == END__COUNT_I {
             write_output(source__byte[first + part__count_i .. first + (at__count_i - 1)]);
             write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
-            leave context_bytes;
+            leave loop_bytes;
         } else if (source__byte[first + at__count_i] == to_byte(".")) or (source__byte[first + at__count_i] == to_byte(":")) {
             write_output(source__byte[first + part__count_i .. first + (at__count_i - 1)]);
             write_output("@{LINE__COUNT_I}:{COLUMN__COUNT_I}");
@@ -246,8 +246,8 @@ procedure write_hole(source__byte[], piece__text_step) {
             leave context_part;
         } end context_part
         at__count_i := at__count_i + 1;
-        restart context_bytes;
-    } end context_bytes
+        restart loop_bytes;
+    } end loop_bytes
     write_output("}}");
     return;
 }
@@ -266,7 +266,7 @@ procedure write_text(source__byte[], token__token, holes__flag) {
         write_output("\"");
         leave context_quote;
     } end context_quote
-    start context_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
+    start loop_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
         -- decreases source__byte.capacity() - cursor__cursor.at__count_i;
         constant PIECE__TEXT_STEP := text_step__text_step(source__byte, cursor__cursor);
         constant INNER__COUNT_I := PIECE__TEXT_STEP.inner__cursor.at__count_i;
@@ -280,17 +280,17 @@ procedure write_text(source__byte[], token__token, holes__flag) {
                 } end context_open
                 start context_open_hole if PIECE__TEXT_STEP.piece__text_piece == OPEN_HOLE__TEXT_PIECE {
                     write_value_byte(character_code("{{"));
-                    start context_inner for byte__byte in source__byte[first + INNER__COUNT_I
+                    start loop_inner for byte__byte in source__byte[first + INNER__COUNT_I
                             .. first + (PIECE__TEXT_STEP.inner_end__count_i - 1)] {
                         write_value_byte(to_count(byte__byte));
-                        restart context_inner;
-                    } end context_inner
+                        restart loop_inner;
+                    } end loop_inner
                     leave context_open_hole;
                 } else {
                     write_value_byte(PIECE__TEXT_STEP.code__count_i);
                     leave context_open_hole;
                 } end context_open_hole
-                restart context_steps;
+                restart loop_steps;
             }
             HOLE__TEXT_PIECE {
                 start context_close if quoted__flag {
@@ -299,16 +299,16 @@ procedure write_text(source__byte[], token__token, holes__flag) {
                     leave context_close;
                 } end context_close
                 write_hole(source__byte, PIECE__TEXT_STEP);
-                restart context_steps;
+                restart loop_steps;
             }
             REFUSED_HOLE__TEXT_PIECE, REFUSED_ESCAPE__TEXT_PIECE {
-                restart context_steps;
+                restart loop_steps;
             }
             CLOSED__TEXT_PIECE, UNCLOSED__TEXT_PIECE {
-                leave context_steps;
+                leave loop_steps;
             }
         } end context_piece
-    } end context_steps
+    } end loop_steps
     start context_end if quoted__flag {
         write_output("\"");
         leave context_end;
@@ -404,7 +404,7 @@ procedure lexed__tokens_status(source__byte[]) {
     variable token_count__count_i range 0 .. TOKEN_LIMIT__COUNT_I := 0;
     variable comments__count_i[COMMENT_LIMIT__COUNT_I] range 0 .. LINE_LIMIT__COUNT_I := { all := 0 };
     variable comment_count__count_i range 0 .. COMMENT_LIMIT__COUNT_I := 0;
-    start context_lex {
+    start loop_lex {
         -- decreases source__byte.capacity() - state__lexer_state.cursor__cursor.at__count_i;
         constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
         state__lexer_state := SCAN__SCAN.state__lexer_state;
@@ -416,8 +416,8 @@ procedure lexed__tokens_status(source__byte[]) {
                 } end context_full
                 tokens__token[first + token_count__count_i] := SCAN__SCAN.token__token;
                 token_count__count_i := token_count__count_i + 1;
-                leave context_lex if SCAN__SCAN.token__token.kind__token_kind == END_OF_FILE__TOKEN_KIND;
-                restart context_lex;
+                leave loop_lex if SCAN__SCAN.token__token.kind__token_kind == END_OF_FILE__TOKEN_KIND;
+                restart loop_lex;
             }
             COMMENT__SCAN_KIND {
                 start context_full if comment_count__count_i == COMMENT_LIMIT__COUNT_I {
@@ -426,21 +426,21 @@ procedure lexed__tokens_status(source__byte[]) {
                 } end context_full
                 comments__count_i[first + comment_count__count_i] := SCAN__SCAN.token__token.start__cursor.line__count_i;
                 comment_count__count_i := comment_count__count_i + 1;
-                restart context_lex;
+                restart loop_lex;
             }
             NOTHING__SCAN_KIND {
-                restart context_lex;
+                restart loop_lex;
             }
         } end context_kind
-    } end context_lex
-    start context_tokens for token__token in tokens__token[first .. first + (token_count__count_i - 1)] {
+    } end loop_lex
+    start loop_tokens for token__token in tokens__token[first .. first + (token_count__count_i - 1)] {
         write_token(source__byte, token__token);
-        restart context_tokens;
-    } end context_tokens
-    start context_comments for line__count_i in comments__count_i[first .. first + (comment_count__count_i - 1)] {
+        restart loop_tokens;
+    } end loop_tokens
+    start loop_comments for line__count_i in comments__count_i[first .. first + (comment_count__count_i - 1)] {
         write_output("comment {line__count_i}\n");
-        restart context_comments;
-    } end context_comments
+        restart loop_comments;
+    } end loop_comments
     return LISTED__TOKENS_STATUS;
 }
 
@@ -453,7 +453,7 @@ procedure from_file__tokens_status(name__byte[]) {
     start context_open on OPEN__OPEN_RESULT {
         OPENED__OPEN_RESULT {
             variable read__read_result := read_chunk(OPEN__OPEN_RESULT.file__count_i);
-            start context_read on read__read_result {
+            start loop_read on read__read_result {
                 DATA__READ_RESULT {
                     start context_full if read__read_result.size__count_i > (SOURCE_LIMIT__COUNT_I - size__count_i) {
                         write_error("tokens: the file has more than {SOURCE_LIMIT__COUNT_I} bytes, the lexer's limit\n");
@@ -464,17 +464,17 @@ procedure from_file__tokens_status(name__byte[]) {
                             read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1)];
                     size__count_i := size__count_i + read__read_result.size__count_i;
                     read__read_result := read_chunk(OPEN__OPEN_RESULT.file__count_i);
-                    restart context_read;
+                    restart loop_read;
                 }
                 ENDED__READ_RESULT {
-                    leave context_read;
+                    leave loop_read;
                 }
                 FAILED__READ_RESULT {
                     write_error("tokens: the file can't be read\n");
                     close_file(OPEN__OPEN_RESULT.file__count_i);
                     return UNREADABLE__TOKENS_STATUS;
                 }
-            } end context_read
+            } end loop_read
             close_file(OPEN__OPEN_RESULT.file__count_i);
             leave context_open;
         }

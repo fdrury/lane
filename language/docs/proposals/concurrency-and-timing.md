@@ -49,7 +49,7 @@ decisions that are not built yet:
   use it too: `range 0 .. 120`);
 - proof lines that start with `-- ` (LN-206): `-- requires`,
   `-- ensures`, `-- decreases` (LN-012);
-- looping contexts named `loop_` (LN-311);
+- looping contexts named `loop_`, as built (LN-311, LN-1012);
 - a literal in an expression carries its name, `1__count_i` (LN-317);
 - constants UPPER, variables lower case, records too (LN-003);
 - one return point after guards (LN-483).

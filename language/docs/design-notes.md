@@ -141,7 +141,7 @@ a real name carries its unit (L0406).
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 .. 65_536)`; a collection with its capacity, `gives ranges__ip_range_set[1000]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
-| R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
+| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, one a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other, whatever its form (LN-311, LN-1012). They are written `start context_x { ... } end context_x` and `start loop_x if c { ... restart loop_x; } end loop_x`, so the start line shows whether the block can run again. | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402) |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
@@ -178,8 +178,8 @@ a real name carries its unit (L0406).
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A text parameter (`line__text[]`) takes any text, its characters in use and its capacity. A required size is a precondition (`-- requires name.capacity() == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented (LN-006, LN-231) |
-| R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
-| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
+| R76 | For-each contexts: `start loop_each for item__unit in array { ...; restart loop_each; } end loop_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
+| R77 | Every context has `.restarts()`, `loop_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start loop_x if loop_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are lower case (`wheel_state`), records, choices, outcomes, and named text types alike, as a type is where it is a value's unit (L0906, LN-1317). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice, or in the `.liner` that declares the choice, which it then goes with (LN-1161): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
@@ -201,7 +201,7 @@ a real name carries its unit (L0406).
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
-| R99 | Every index and view start is written relative to an anchor, `first` or `last`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 .. first + 12]`. In text, positions are only inside the used part, and `last` is the last character in use (LN-231); the old third anchor, `x.used()`, is retired (`x[x.used() - 1]` is L0246, whose help gives `x[last]`). A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826, L0246; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); a position in text is always checked, since text's length changes with each store |
+| R99 | Every index and view start is written relative to an anchor, `first` or `last`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `x[first + loop_walk.restarts()]`, `line__text[first + 6 .. first + 12]`. In text, positions are only inside the used part, and `last` is the last character in use (LN-231); the old third anchor, `x.used()`, is retired (`x[x.used() - 1]` is L0246, whose help gives `x[last]`). A context's pass number is a count, not an anchor (LN-316): `x[loop_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826, L0246; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); a position in text is always checked, since text's length changes with each store |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
@@ -781,7 +781,7 @@ with: L1010 for kinds, L1017 for bit widths):
   of two flags evaluates both and gives a flag (LN-144); `not` takes a
   flag or a pattern of known width; `-` a whole number.
 - `x is null`: a flag. `.capacity()`, `.used()`, `first`, `last`,
-  `context_x.restarts()`: whole numbers.
+  `loop_x.restarts()`: whole numbers.
 - Storing (`:=`, a starting value, an argument, a field, `return`): the
   same kind; a bit pattern only of the destination's width (a literal
   must fit it); a character into text is text of one; text into text of
@@ -1170,7 +1170,7 @@ and a reviewer can check. The edge cases, decided:
 - **Views** follow the rule in their start and their length: a view's
   length is a count read when the program runs, not a size the compiler
   allocates (`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]`).
-- **Loop bounds** (`context_x.restarts() < ROUNDS__COUNT_I`) follow the
+- **Loop bounds** (`loop_x.restarts() < ROUNDS__COUNT_I`) follow the
   rule: they are the classic unnamed number.
 - **Bit patterns** (`0xFF`) follow the rule, apart from the patterns 0
   and 1: a mask's meaning is which bits it selects, which a name says
@@ -1224,7 +1224,7 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   / rem mod`, `minimum`, `maximum`, `absolute_value`, and conversions;
   `.capacity()` and `.used()` from declared sizes, capacities, and named text
   types; `find`, `find_last`, and `index_of` give 0 to the length minus 1;
-  `character_code` gives 0 to 127; `context_x.restarts()` gives 0 to the
+  `character_code` gives 0 to 127; `loop_x.restarts()` gives 0 to the
   context's pass bound; `parse_integer()` gives any 64-bit number, or
   null for digits that don't fit 64 bits (a value from outside is
   validated where it is stored, R100); a division by its rounding (every
@@ -1251,7 +1251,7 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   `maximum`), and the number of times it can run is bounded: the product
   of the pass bounds of the restarting contexts around it. A context's
   passes are bounded by a for-each over an array, collection, or named
-  text of known size; by `context_x.restarts() < N` (or `<= N - 1`) on an
+  text of known size; by `loop_x.restarts() < N` (or `<= N - 1`) on an
   arm or a `restart ... if` guard; or by a counter: an arm or guard `i <
   LIMIT` (or `i > LIMIT`, counting down) where every store of `i` in the
   context steps it by at least 1 and every `restart` comes after such a
@@ -1343,7 +1343,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   analysis computes in 128 bits, saturating at an "unbounded" bound
   beyond any 64-bit value). At each point a set of facts `subject rel
   bound`, where the subject is a local whole number, an element of a
-  local array, or `context_x.restarts()`, and the bound an expression
+  local array, or `loop_x.restarts()`, and the bound an expression
   (or an expression plus a constant), and relations `Σ cᵢ·tᵢ + k <= 0`
   between terms (below). Each variable has a congruence. Each array
   dimension has an
@@ -2054,7 +2054,7 @@ One construct replaces loops, blocks, `if`, `while`, and C's "goto
 cleanup":
 
 ```
-start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
+start loop_walk if position__count_i < INPUT_LENGTH__COUNT_I {
     constant SYMBOL__CHARACTER := input__text[first + position__count_i];
     position__count_i := position__count_i + 1;
     start context_move if SYMBOL__CHARACTER == "(" {
@@ -2067,20 +2067,31 @@ start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
         // other characters do not move
         leave context_move;
     } end context_move
-    restart context_walk;
-} end context_walk
+    restart loop_walk;
+} end loop_walk
 ```
 
 - `start context_x { ... } end context_x` always runs. With `restart`
-  it is an unconditional loop.
+  it is an unconditional loop, `start loop_x { ... restart loop_x; }
+  end loop_x`.
 - `start context_x if a { ... } end context_x` is an if. With `restart`
-  it is a while loop, because arms are re-checked on every entry.
+  it is a while loop, `start loop_x if a { ... }`, because arms are
+  re-checked on every entry.
+- **A loop is named `loop_` (R39, LN-311, LN-1012).** A context loops
+  when a `restart` names it, from any arm or from a context inside it;
+  then its name starts with `loop_`, and any other context's with
+  `context_`, whatever its form: a for-each that only ever leaves runs
+  at most once and is a `context_`, and an `on` or `compare` that looks
+  at its value again is a `loop_`. The wrong prefix is L0307, whose help
+  gives the right name. A reader sees from the start line whether the
+  block can run again, as `loop` and `while` show it in Ada and C,
+  without reading every arm for a `restart`.
 - `if a { } else if b { } else { }` on the start line is a choice. Arms
   are tried in order and the first true one runs (R55). If none is true
   and there is no `else`, the context is skipped.
 - Every arm ends in `leave`, `restart`, or `return`. Falling off the end
   is an error (L0502).
-- `leave context_x if cond;` and `restart context_x if cond;` are
+- `leave context_x if cond;` and `restart loop_x if cond;` are
   conditional jumps. Any enclosing context may be named, giving
   multi-level break and continue. `return if cond;` (a procedure) and
   `return value if cond;` (a function) return only when the condition
@@ -2109,22 +2120,22 @@ Off-by-one errors come from writing bounds by hand. A for-each context
 visits each element, and every context counts its restarts, so neither
 needs a hand-written bound:
 ```
-start context_each for symbol__character in line__text {
+start loop_each for symbol__character in line__text {
     ...
-    restart context_each;
-} end context_each
+    restart loop_each;
+} end loop_each
 
-start context_count if context_count.restarts() < ROUNDS__COUNT_I {
+start loop_count if loop_count.restarts() < ROUNDS__COUNT_I {
     ...
-    restart context_count;
-} end context_count
+    restart loop_count;
+} end loop_count
 ```
 - `for x in array` visits each element (a read-only copy). `restart`
   moves to the next element and `leave` stops early. No index is needed,
   so there's no off-by-one.
-- `context_x.restarts()` is how many times the context has restarted,
+- `loop_x.restarts()` is how many times the context has restarted,
   starting at 0: the index in a for-each, the pass number in any loop.
-  `if context_x.restarts() < ROUNDS__COUNT_I` runs exactly
+  `if loop_x.restarts() < ROUNDS__COUNT_I` runs exactly
   `ROUNDS__COUNT_I` passes. `<=` gets a
   warning, since it runs one extra pass (L0905).
 - A for-each's bound is the array's length, which gives its termination
@@ -2585,8 +2596,8 @@ One family, each a generalization of the last:
    covered (a nested context may run again after its assignment), except
    the right side of `x := f(x);` and the receiver and arguments of
    `x.f();`, which are evaluated before the store. So a walk is fine:
-   `start context_walk if x is not null { total := total + x; x := next(x);
-   restart context_walk; }`, since `restart` checks the condition again.
+   `start loop_walk if x is not null { total := total + x; x := next(x);
+   restart loop_walk; }`, since `restart` checks the condition again.
    When unsure, the checker rejects the use and says how to check the
    value.
 
@@ -2620,7 +2631,7 @@ start context_found on best__position_i_n {
   missing, repeated, or foreign case is a compile error that lists them
   (L0811). There is no `else` and no fall-through.
 - `on` is a context: each branch ends in `leave`, `restart`, or `return`;
-  `restart` evaluates the value again, and `context_x.restarts()` counts
+  `restart` evaluates the value again, and `loop_x.restarts()` counts
   the passes.
 - Anything else (a plain number, an array) is L0812; over a nullable
   value, the value must be a variable or field path.
@@ -2771,9 +2782,9 @@ constant LABEL__TEXT := "volts";
     `x[x.used() - 1]` is L0246, whose help gives `x[last]`.
 
   A context's pass number is a count, not an anchor (LN-316):
-  `x[first + context_walk.restarts()]`, `x[first +
-  context_walk.restarts() + 1]`. `x[context_walk.restarts()]` is L0827
-  ("`context_walk.restarts()` is a count of passes, not an anchor"),
+  `x[first + loop_walk.restarts()]`, `x[first +
+  loop_walk.restarts() + 1]`. `x[loop_walk.restarts()]` is L0827
+  ("`loop_walk.restarts()` is a count of passes, not an anchor"),
   whose fix-it adds `first + `, so the reader never needs to know that
   passes count from 0. (It was an anchor before; 82 indices in the
   Advent of Code, coreutils, and test programs gained `first + `.)

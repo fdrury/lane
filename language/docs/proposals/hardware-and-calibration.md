@@ -40,7 +40,7 @@ what is left for later. The decisions come last.
 are not built yet:
 - ranges written `a .. b`, in declarations and views (LN-010);
 - proof lines that start with `-- ` (LN-206);
-- looping contexts named `loop_` (LN-311);
+- looping contexts named `loop_`, as built (LN-311, LN-1012);
 - a literal in an expression carries its name, `1__count_i` (LN-317);
 - fills written `{ all := 0 }` (LN-482);
 - constants UPPER, everything else lower case, records too (LN-003);

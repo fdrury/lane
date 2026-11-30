@@ -46,7 +46,7 @@ decisions that are not built yet:
 - ranges written `a .. b` (LN-010): `range 0 .. 120`;
 - proof lines that start with `-- ` (LN-206): `-- requires`,
   `-- ensures`, `-- decreases` (LN-012);
-- looping contexts named `loop_` (LN-311);
+- looping contexts named `loop_`, as built (LN-311, LN-1012);
 - a literal in an expression carries its name, `1__count_i`; only `0`
   is bare (LN-317);
 - fills written `{ all := 0 }` (LN-482);

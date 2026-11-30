@@ -162,7 +162,7 @@ decision coverage, as a `switch` is in C practice:
 | arms with no `else` | as above | as above; "skip the context" is the false outcome of the last arm | the skip happens once | as above |
 | `leave/restart context_x if c;` | the line | `c` | jump taken once, not taken once | each condition of `c` |
 | `return if c;`, `return v if c;` | the line; also an exit | `c` | as a guard; the exit is used when taken | each condition of `c` |
-| `context_x.restarts() < N` arm | the `start` line | the comparison, a single condition | true and false; with a constant `N` both happen in any run that finishes the loop, unless a `leave` always fires first | same as decision |
+| `loop_x.restarts() < N` arm | the `start` line | the comparison, a single condition | true and false; with a constant `N` both happen in any run that finishes the loop, unless a `leave` always fires first | same as decision |
 | for-each `for x in a` | the `start` line | branch point: next item / none left | body entered once; the loop ends by running out once (an early `leave` doesn't count) | — |
 | `on` over a choice | the `start` line | branch point | each branch | D5: each member |
 | `on` over an outcome | the `start` line | branch point | each branch | D5: each member |
@@ -273,10 +273,10 @@ A = `count__count_i == 0`, B = `done__flag`. Tests (T, –) leaves;
 **A guarded return, a for-each, and the exit points:**
 ```
 function first_big__count_i_n(values__count_i[], limit__count_i) {
-    start context_scan for value__count_i in values__count_i {
-        return context_scan.restarts() if value__count_i > limit__count_i;
-        restart context_scan;
-    } end context_scan
+    start loop_scan for value__count_i in values__count_i {
+        return loop_scan.restarts() if value__count_i > limit__count_i;
+        restart loop_scan;
+    } end loop_scan
     return null;
 }
 ```
@@ -288,10 +288,10 @@ final exit used).
 
 **A counted loop that is never completed:**
 ```
-start context_count if context_count.restarts() < 3 {
-    leave context_count if values__count_i[first + context_count.restarts()] > 8;
-    restart context_count;
-} end context_count
+start loop_count if loop_count.restarts() < 3 {
+    leave loop_count if values__count_i[first + loop_count.restarts()] > 8;
+    restart loop_count;
+} end loop_count
 ```
 If every test leaves before three passes, the arm's false outcome is
 never seen. Taster reports it, and 6.4.4.3 decides what it is: a missing

@@ -42,9 +42,7 @@ decisions that are not built yet:
 - fills written `{ all := 0 }` (LN-482);
 - constants UPPER, variables lower case (LN-003);
 - one return point, after guards (LN-483);
-- looping contexts keep today's `context_` names in the examples. If
-  LN-311's `loop_` names are built, they are renamed and nothing else
-  changes.
+- looping contexts are named `loop_`, as built (LN-311, LN-1012).
 
 ---
 
@@ -567,9 +565,9 @@ form.
 
 ```
         x__count_i := STEP__COMMAND_N.first__point.x__count_i;
-        start context_columns if x__count_i <= STEP__COMMAND_N.last__point.x__count_i {
+        start loop_columns if x__count_i <= STEP__COMMAND_N.last__point.x__count_i {
             variable y__count_i range ? := STEP__COMMAND_N.first__point.y__count_i;
-            start context_rows if y__count_i <= STEP__COMMAND_N.last__point.y__count_i {
+            start loop_rows if y__count_i <= STEP__COMMAND_N.last__point.y__count_i {
                 start context_apply on STEP__COMMAND_N.action__action {
                     TURN_ON__ACTION {
                         lit__flag[x: first + x__count_i, y: first + y__count_i] := true;
@@ -591,26 +589,26 @@ form.
                     }
                 } end context_apply
                 y__count_i := y__count_i + 1__count_i;
-                restart context_rows;
-            } end context_rows
+                restart loop_rows;
+            } end loop_rows
             x__count_i := x__count_i + 1__count_i;
-            restart context_columns;
-        } end context_columns
+            restart loop_columns;
+        } end loop_columns
         ...
-    start context_count_columns if column__count_i < GRID_SIZE__COUNT_I {
+    start loop_count_columns if column__count_i < GRID_SIZE__COUNT_I {
         variable y__count_i range ? := 0;
-        start context_count_rows if y__count_i < GRID_SIZE__COUNT_I {
+        start loop_count_rows if y__count_i < GRID_SIZE__COUNT_I {
             start context_lit if lit__flag[x: first + column__count_i, y: first + y__count_i] {
                 lit__count_i := lit__count_i + 1__count_i;
                 leave context_lit;
             } end context_lit
             total_brightness__count_i := total_brightness__count_i + brightness__count_i[x: first + column__count_i, y: first + y__count_i];
             y__count_i := y__count_i + 1__count_i;
-            restart context_count_rows;
-        } end context_count_rows
+            restart loop_count_rows;
+        } end loop_count_rows
         column__count_i := column__count_i + 1__count_i;
-        restart context_count_columns;
-    } end context_count_columns
+        restart loop_count_columns;
+    } end loop_count_columns
 ```
 
 ### 10.2 After
@@ -635,7 +633,7 @@ than a silent no-op.
             TURN_OFF__ACTION {
                 lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: first + TOP__COUNT_I .. first + TOP__COUNT_I + (HEIGHT__COUNT_I - 1)] := false;
                 // The dimming is a condition on each light, so it stays the loop of
-                // 10.1 (context_columns, context_rows, context_dim), unchanged. The
+                // 10.1 (loop_columns, loop_rows, context_dim), unchanged. The
                 // lint does not flag it (8.4).
                 leave context_apply;
             }
@@ -673,7 +671,7 @@ for-each loops and an `if`, to count the flags in a block. With
 `.count_of(true)` the body is one statement, and the function can go:
 
 ```
-constant LIT__COUNT_I := lights__flag[y: first + context_rows.restarts() .. first + context_rows.restarts() + (NEAR_SIZE__COUNT_I - 1), x: first + context_columns.restarts() .. first + context_columns.restarts() + (NEAR_SIZE__COUNT_I - 1)].count_of(true);
+constant LIT__COUNT_I := lights__flag[y: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR_SIZE__COUNT_I - 1), x: first + loop_columns.restarts() .. first + loop_columns.restarts() + (NEAR_SIZE__COUNT_I - 1)].count_of(true);
 ```
 
 The main step of day 18 (a light's next state from its neighbours) reads

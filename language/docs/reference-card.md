@@ -149,7 +149,7 @@ function parsed__parsed_leg(line__log_line);
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
 - Every constant is `UPPER__CASE_I`, known when compiling or worked out while running;
-  variables lower, a record value too (`here__point`); types lower too (`record point {`, L0906); members `NAME__TYPE_NAME`; contexts `context_word`. Names
+  variables lower, a record value too (`here__point`); types lower too (`record point {`, L0906); members `NAME__TYPE_NAME`; contexts `context_word`, loops `loop_word`. Names
   ignore case (`SEED__COUNT_I` and `seed__count_i` clash, L0604), so a value can't take a
   function's or a member's name (L0410, L0607), and a local never reuses an outer one.
 - A function's name carries its result's unit (`area__square_metres_i`, L0405), a
@@ -353,13 +353,13 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
     variable speed__count_i range 0 .. 120;
     variable i__count_i range 0 .. 100 := 0;
     -- invariant i__count_i <= ROUNDS__COUNT_I;
-    start context_count if context_count.restarts() < ROUNDS__COUNT_I {
-        -- decreases ROUNDS__COUNT_I - context_count.restarts();
+    start loop_count if loop_count.restarts() < ROUNDS__COUNT_I {
+        -- decreases ROUNDS__COUNT_I - loop_count.restarts();
         i__count_i := i__count_i + 1;
-        restart context_count;
-    } end context_count
-    start context_walk for symbol__character in input__text {
-        leave context_walk if symbol__character == "#";
+        restart loop_count;
+    } end loop_count
+    start loop_walk for symbol__character in input__text {
+        leave loop_walk if symbol__character == "#";
         start context_kind if symbol__character == "(" {
             write_output("open\n");
             leave context_kind;
@@ -367,8 +367,8 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
             // other characters are ignored
             leave context_kind;
         } end context_kind
-        restart context_walk;
-    } end context_walk
+        restart loop_walk;
+    } end loop_walk
     start context_number on NUMBER__COUNT_I_N {
         null {
             write_output("no number\n");
@@ -396,14 +396,15 @@ procedure control(input__text[], raw__count_i range 0 .. 1000) {
   once), `if a { } else if b { } else { }` (an `if` with no `else` skips to the end when
   false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
   or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
-- Every path through a context ends in `leave context_x;`, `restart context_x;` (run it
-  again: `if` is tested again, `for` takes the next item), or `return` (L0502).
+- Every path through a context ends in `leave context_x;`, `restart loop_x;` (run it
+  again: `if` is tested again, `for` takes the next item), or `return` (L0502). A context
+  a `restart` names is a loop, named `loop_x`; any other is `context_x` (L0307).
   Any enclosing context may be named; when every path returns, nothing follows (L0508).
   There is no bare `if`, `while`, or `for`.
-- Guards: `leave context_x if c;`, `restart context_x if c;`, `return if c;`,
+- Guards: `leave context_x if c;`, `restart loop_x if c;`, `return if c;`,
   `return v if c;`. An `else if` chain ends in `else` (L0211); an `else` that only exits
-  says why in a comment (L0210). `context_x.restarts()` counts passes from 0 (the index in
-  a `for`), so `N` passes is `if context_x.restarts() < N`.
+  says why in a comment (L0210). `loop_x.restarts()` counts passes from 0 (the index in
+  a `for`), so `N` passes is `if loop_x.restarts() < N`.
 - `on narrow(raw to dest)` checks an outside value into a smaller range: `dest` is a local
   with a range and no `-- invariant`. `FITS__NARROWED` runs with `dest` set; the other
   two arms run otherwise (L0950 to L0954).
@@ -474,19 +475,19 @@ procedure io__flights_status(void) {
     write_output("speed {SPEED__METRES_PER_SECOND_F:column}\n");
     write_output(DASH__BYTE);
     // Copy standard input to standard output, a chunk at a time.
-    start context_read on read__read_result {
+    start loop_read on read__read_result {
         DATA__READ_RESULT {
             write_output(read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1)]);
             read__read_result := read_chunk(standard_input());
-            restart context_read;
+            restart loop_read;
         }
         ENDED__READ_RESULT {
-            leave context_read;
+            leave loop_read;
         }
         FAILED__READ_RESULT {
             return BAD_LINE__FLIGHTS_STATUS;
         }
-    } end context_read
+    } end loop_read
     return OK__FLIGHTS_STATUS;
 }
 ```
@@ -638,7 +639,7 @@ procedure flights__flights_status(void) {
     variable total__kilometres_i range ? := 0;
     variable status__flights_status := OK__FLIGHTS_STATUS;
     variable total__metres_i range ?;
-    start context_lines for line__log_line in LOG__LOG_LINE {
+    start loop_lines for line__log_line in LOG__LOG_LINE {
         constant LEG__PARSED_LEG := parsed__parsed_leg(line__log_line);
         start context_leg on LEG__PARSED_LEG {
             FOUND__PARSED_LEG {
@@ -651,8 +652,8 @@ procedure flights__flights_status(void) {
                 leave context_leg;
             }
         } end context_leg
-        restart context_lines;
-    } end context_lines
+        restart loop_lines;
+    } end loop_lines
     total__metres_i := total__kilometres_i;
     write_output("{total__kilometres_i} km = {total__metres_i} m\n");
     return status__flights_status;

@@ -306,39 +306,39 @@ function checksum_of__checksum(name__room_name) {
     variable counts__count_i[ALPHABET_LENGTH__COUNT_I] range 0 .. NAME_CAPACITY__COUNT_I := { all := 0 };
     variable tallies__letter_tally_set[ALPHABET_LENGTH__COUNT_I] order (count__count_i descending, letter__character ascending) := {};
     variable common__checksum := "";
-    start context_count for symbol__character in name__room_name {
+    start loop_count for symbol__character in name__room_name {
         start context_letter if symbol__character != "-" {
             counts__count_i[first + (character_code(symbol__character) - character_code("a"))]++;
             leave context_letter;
         } end context_letter
-        restart context_count;
-    } end context_count
-    start context_tally for count__count_i in counts__count_i {
+        restart loop_count;
+    } end loop_count
+    start loop_tally for count__count_i in counts__count_i {
         start context_used if count__count_i > 0 {
             constant TALLY__LETTER_TALLY := letter_tally {
                 count__count_i := count__count_i,
-                letter__character := character_from_code(character_code("a") + context_tally.restarts()),
+                letter__character := character_from_code(character_code("a") + loop_tally.restarts()),
             };
             tallies__letter_tally_set := tallies__letter_tally_set.add(TALLY__LETTER_TALLY);
             leave context_used;
         } end context_used
-        restart context_tally;
-    } end context_tally
-    start context_common if common__checksum.size() < common__checksum.length {
+        restart loop_tally;
+    } end loop_tally
+    start loop_common if common__checksum.size() < common__checksum.length {
         constant TOP__LETTER_TALLY_N := tallies__letter_tally_set.first();
         tallies__letter_tally_set := tallies__letter_tally_set.without_first();
         start context_top on TOP__LETTER_TALLY_N {
             null {
                 // Fewer than five letters in the name.
-                leave context_common;
+                leave loop_common;
             }
             not null {
                 common__checksum := common__checksum.add(TOP__LETTER_TALLY_N.letter__character);
                 leave context_top;
             }
         } end context_top
-        restart context_common;
-    } end context_common
+        restart loop_common;
+    } end loop_common
     return common__checksum;
 }
 ```
@@ -818,11 +818,11 @@ Today `wc` counts digits and writes spaces in two loops:
 function digits__count_i(value__count_i range 0 .. COUNT_LIMIT__COUNT_I) range 1 .. 19 {
     variable written__count_i range 1 .. 19 := 1;
     variable rest__count_i range 0 .. COUNT_LIMIT__COUNT_I := value__count_i;
-    start context_digits if rest__count_i >= DECIMAL_BASE__COUNT_I {
+    start loop_digits if rest__count_i >= DECIMAL_BASE__COUNT_I {
         rest__count_i := (rest__count_i / DECIMAL_BASE__COUNT_I).round_toward_zero();
         written__count_i++;
-        restart context_digits;
-    } end context_digits
+        restart loop_digits;
+    } end loop_digits
     return written__count_i;
 }
 
@@ -834,11 +834,11 @@ procedure write_count(value__count_i range 0 .. COUNT_LIMIT__COUNT_I, width__cou
         write_output(" ");
         leave context_space;
     } end context_space
-    start context_pad if pad__count_i > 0 {
+    start loop_pad if pad__count_i > 0 {
         write_output(" ");
         pad__count_i--;
-        restart context_pad;
-    } end context_pad
+        restart loop_pad;
+    } end loop_pad
     write_output(value__count_i);
     return;
 }
@@ -1246,25 +1246,25 @@ procedure copied_status__count_i(input__file, lines__count_i range 0 .. NUMBER_L
     variable read__read_result;
     return 0 if lines__count_i == 0;
     read__read_result := read_chunk(input__file);
-    start context_read on read__read_result {
+    start loop_read on read__read_result {
         DATA__READ_RESULT {
             // The whole chunk, unless the last line ends in it.
             variable end__count_i range ? := read__read_result.data__chunk.size();
-            start context_scan for byte__bits8 in read__read_result.data__chunk {
+            start loop_scan for byte__bits8 in read__read_result.data__chunk {
                 start context_newline if byte__bits8 == NEWLINE__BITS8 {
                     left__count_i--;
                     leave context_newline;
                 } end context_newline
                 start context_last if left__count_i == 0 {
-                    end__count_i := context_scan.restarts() + 1;
-                    leave context_scan;
+                    end__count_i := loop_scan.restarts() + 1;
+                    leave loop_scan;
                 } end context_last
-                restart context_scan;
-            } end context_scan
+                restart loop_scan;
+            } end loop_scan
             write_output(read__read_result.data__chunk[first .. first + (end__count_i - 1)]);
             return 0 if left__count_i == 0;
             read__read_result := read_chunk(input__file);
-            restart context_read;
+            restart loop_read;
         }
         ENDED__READ_RESULT {
             return 0;
@@ -1273,7 +1273,7 @@ procedure copied_status__count_i(input__file, lines__count_i range 0 .. NUMBER_L
             write_read_failure("head", name__file_name, read__read_result.read_error__file_error);
             return 1;
         }
-    } end context_read
+    } end loop_read
 }
 
 // Writes a file's header, after a blank line unless it is the first.
@@ -1314,7 +1314,7 @@ procedure head_status__count_i(arguments__head_command) range 0 .. 1 {
             leave context_mode;
         }
     } end context_mode
-    start context_files for name__file_name in arguments__head_command.files__file_name_queue {
+    start loop_files for name__file_name in arguments__head_command.files__file_name_queue {
         variable open__open_result;
         start context_input if name__file_name == "-" {
             open__open_result := OPENED__OPEN_RESULT(standard_input());
@@ -1346,8 +1346,8 @@ procedure head_status__count_i(arguments__head_command) range 0 .. 1 {
                 leave context_open;
             }
         } end context_open
-        restart context_files;
-    } end context_files
+        restart loop_files;
+    } end loop_files
     return status__count_i;
 }
 ```
@@ -1739,8 +1739,8 @@ used by `cut` and `tail`) goes once `tail` moves to a command too. An
 excerpt of what goes away:
 
 ```
-start context_letters for letter__bits8 in WORD__BYTE_CHUNK.bytes__bits8[first + 1 .. first + (SIZE__COUNT_I - 1)] {
-    constant AT__COUNT_I := context_letters.restarts() + 1;
+start loop_letters for letter__bits8 in WORD__BYTE_CHUNK.bytes__bits8[first + 1 .. first + (SIZE__COUNT_I - 1)] {
+    constant AT__COUNT_I := loop_letters.restarts() + 1;
     start context_letter if (letter__bits8 == byte_of__bits8("b")) or (letter__bits8 == byte_of__bits8("c")) or (letter__bits8 == byte_of__bits8("f")) or (letter__bits8 == byte_of__bits8("d")) {
         takes__count_i := 1;
         ...
