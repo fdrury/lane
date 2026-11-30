@@ -199,8 +199,10 @@ procedure declarations(void) {
 - An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[Gear_State]`.
   Fill it `{ all := v }` or list every item, one per line (`LOG__LOG_LINE`, section 10). An
   array indexed by a choice may start with `all := v,` and list only the members that differ.
-  Text is a fixed array of characters padded with spaces: `.length` is its capacity,
-  `.size()` its used part. A constant takes its size from its value.
+  Text has a capacity and the characters in use, all of them data: `line__text[80] := "";`,
+  `.capacity()` its capacity, `.used()` its characters; positions only inside the used part.
+  Build it with holes: `t := "{t}{word__text} ";`. `row__character[5]` is a plain array, filled
+  by a literal of exactly 5. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
   `q := q.add(x);`, `q := q.without_first();`, `m[key] := v;`. `first()`, `last()`,
   `m[key]`, `s.index_of(x)` are nullable; `s.contains(x)` is a flag. Sets and maps sort.
@@ -302,7 +304,7 @@ constant NINE__COUNT_I := 9;
 procedure arrays(void) {
     variable grid__count_i[x: 4, y: 3] range 0 .. 99 := { all := 1 };
     variable capped__count_i[4] range 0 .. 99 := { all := 0 };
-    constant COLUMNS__COUNT_I := grid__count_i.x.length;
+    constant COLUMNS__COUNT_I := grid__count_i.x.capacity();
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1;
     grid__count_i[x: first + 1, y: last] := NINE__COUNT_I;
@@ -315,10 +317,10 @@ procedure arrays(void) {
 ```
 
 - An index starts at an anchor: `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`;
-  `x[i]`, `x[0]`, `x[x.length - 1]` are errors (L0827). A term with its own operator takes
+  `x[i]`, `x[0]`, `x[x.capacity() - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
 - Every index of two or more dimensions names them in order: `grid[x: first, y: last]`;
-  `grid.x.length` is one dimension's length. A view is a window, read and written in place,
+  `grid.x.capacity()` is one dimension's length. A view is a window, read and written in place,
   from its first position to its last, both included (LN-010):
   `t[first + i .. first + i + (LENGTH__COUNT_I - 1)]`, `t[first + i .. last]` (to the end), or
   a row, `grid[x: all, y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
@@ -451,7 +453,7 @@ constant SPEED__METRES_PER_SECOND_F := 12.345f;
 procedure io__flights_status(void) {
     variable input__text[CAPACITY__COUNT_I] := read_file("input.txt");
     variable read__read_result := read_chunk(standard_input());
-    constant SIZE__COUNT_I := input__text.size();
+    constant SIZE__COUNT_I := input__text.used();
     constant DASH__BYTE := 0x2D;
     write_output("{SIZE__COUNT_I} characters, {{in braces}}\n");
     write_output("speed {SPEED__METRES_PER_SECOND_F:column}\n");
@@ -476,7 +478,8 @@ procedure io__flights_status(void) {
 
 - A hole `{name}`, `{record.field}`, an element `{grid__character[first + k]}`, or a
   function's call `{total__count_i(xs__count_i)}` (LN-1240) shows a whole number, a
-  character, text (without padding), or a fixed-point value (exact: `12.50`). A float
+  character, text (its characters in use), a character array (all of them: how it
+  becomes text), or a fixed-point value (exact: `12.50`). A float
   always names a format with `places` and `rounding` (L0860): `{x__metres_f:column}`
   (`0.1f` exactly is 55 digits). No operator outside a hole's brackets and no text
   literal in it (L0115): compute a constant first. Flags, choices, and bytes have no form
@@ -714,7 +717,10 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000) {
 | L0409, L0506 | main procedure `cruise__report(void)` that gives nothing | `report(void)` and `main: report,`, or `cruise__cruise_status` |
 | L0848 | liner parameter names differ from the body | repeat the signature exactly in both |
 | L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 .. 99` |
-| L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
+| L0827 | `x[i]`, `x[0]`, `x[x.capacity() - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
+| L0240, L0241 | `x.length`, `t.size()` | `x.capacity()`, `t.used()` |
+| L0245, L0244 | `line__text[80] := { all := " " };`, `row__character[5] := "ab";` | `line__text[80] := "";`, `row__character[5] := "ab   ";` |
+| L0247, L0246 | text from a character array; `t[t.used() - 1]` | `t := "{row__character}";`; `t[last]` |
 | L0815 | `a + found__count_i_n` | `return if found__count_i_n is null;`, or `on` |
 | L0413, L0504 | `frame__byte[8]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |

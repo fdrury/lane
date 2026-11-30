@@ -791,14 +791,17 @@ RecordBody = "{" { name ":=" Initializer "," } "}" .
 (* An index, view, or named bracket, or `.` and a member. *)
 Suffix = Bracket | "." Member .
 
-(* A field, `.length`, or a method: `x.f(args)` means `f(x, args)` (R85).
+(* A field, `.capacity()`, `.used()`, or a method: `x.f(args)` means
+   `f(x, args)` (R85).
    After `.`, `first` and `last` are the collection methods `first()`
    and `last()` (R92). An array's reductions, `.sum()`, `.minimum()`,
    `.maximum()`, `.count_of(v)`, `.all_of(v)`, `.any_of(v)` (LN-592),
    and `.each(f, extra...)` (LN-599) are methods with reserved names, not
    keywords; `each` takes a function's name as its first argument.
-   Checked: `.length` has no parentheses and `.size()` has them (R58,
-   L0215); `.restarts()` belongs to a context (R77, L0202); a reduction
+   Checked: `.capacity()` and `.used()` take parentheses (R58, L0215),
+   and the spellings before LN-006, `.length` and `.size()`, are L0240
+   and L0241; `.used()` is of text or a collection (L0242);
+   `.restarts()` belongs to a context (R77, L0202); a reduction
    reduces an array (L0925); `each` names a function of the program
    (L0926). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .

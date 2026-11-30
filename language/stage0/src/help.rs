@@ -464,7 +464,8 @@ TWO RULES THAT SHAPE EVERY BLOCK
       write_output("Flew {distance__kilometres_i} km\n");
   A hole holds one name or field path, never an expression (L0115). It
   shows a whole number in decimal, a fixed-point value's exact decimal,
-  a character, or text without its padding; other kinds have no plain
+  a character, text (its characters in use), or a character array (all
+  of its characters); other kinds have no plain
   form (L0860). After a colon it names a format from the project's
   bakery, with its places, rounding, width and so on (L0340):
       write_output("Total: {total__cents_i:money}\n");
@@ -495,6 +496,23 @@ TWO RULES THAT SHAPE EVERY BLOCK
       constant EXAMPLE__TEXT :=
               "line one\n"
               "line {count__count_i}\n";
+
+TEXT
+  Text has a capacity, in brackets, and the characters in use, every
+  one of them data, trailing spaces too:
+      variable line__text[80] := "";              // empty, room for 80
+      line__text := "{line__text}{word__text} ";  // text grows by holes
+  `.capacity()` is 80 and `.used()` the characters it holds now; `last`
+  is the last character in use, and positions exist only up to it.
+  `"ab" == "ab "` is false. Text too long for where it is stored is an
+  error when compiling (L0620) or when it runs (L1011), never cut.
+  `row__character[5]` is a plain array of characters, all of them data:
+  a literal fills it only at its length (`"12345"`, L0244), and a hole
+  makes text of it (`"{row__character}"`, L0247). A grid of characters
+  is `keypad__character[row: 3, column: 3]`; an array of texts names a
+  text type from a recipe (`type Line is text[80];`, `lines__line[100]`).
+  `.length` and `.size()` are now `.capacity()` and `.used()` (L0240,
+  L0241).
 
 VALUES THAT MAY BE MISSING
   A value that may be absent is "nullable", and its name says so with a
