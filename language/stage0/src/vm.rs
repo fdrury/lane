@@ -62,6 +62,10 @@ pub struct Vm<'a> {
     cov: Option<Box<crate::taster::Hits>>,
     /// Arguments, standard input and error, and the exit status.
     pub process: Process<'a>,
+    /// How many times each instruction ran, when a test asks (the WCET
+    /// analysis is checked against it, `timing.rs`).
+    #[cfg(test)]
+    pub executed: Option<Vec<u64>>,
 }
 
 impl<'a> Vm<'a> {
@@ -77,6 +81,8 @@ impl<'a> Vm<'a> {
             out,
             cov: None,
             process: Process::real(Vec::new()),
+            #[cfg(test)]
+            executed: None,
         }
     }
 
@@ -248,6 +254,10 @@ impl<'a> Vm<'a> {
         loop {
             let span = self.ir.spans[pc];
             let op = &self.ir.code[pc];
+            #[cfg(test)]
+            if let Some(e) = &mut self.executed {
+                e[pc] += 1;
+            }
             pc += 1;
             match op {
                 Op::Const(i) => {

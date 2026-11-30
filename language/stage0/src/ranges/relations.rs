@@ -45,8 +45,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{
-    add_b, mul_b, show, shown, Bound, ContractEntry, ContractKind, Fa, Fact, FnSig, Iv, PTerm, Rel,
-    Report, Subject, UnboundedLoop, ARGUMENTS, INF,
+    add_b, mul_b, show, shown, Bound, ContractEntry, ContractKind, Fa, Fact, FnSig, Iv, LoopBound,
+    PTerm, Rel, Report, Subject, UnboundedLoop, ARGUMENTS, INF,
 };
 use crate::ast::*;
 
@@ -1090,6 +1090,9 @@ impl Fa<'_, '_> {
             .split_once(' ')
             .map_or(self.title.clone(), |(_, n)| n.to_string());
         for (c, ctx) in self.ctxs.iter().enumerate() {
+            if ctx.each.is_some() || !ctx.restarts.is_empty() {
+                report.loops.push(self.loop_bound(c));
+            }
             if ctx.each.is_some() || ctx.restarts.is_empty() {
                 continue;
             }
@@ -1122,6 +1125,46 @@ impl Fa<'_, '_> {
                     });
                 }
             }
+        }
+    }
+
+    /// Context `c`'s bound on its restarts, for timing analysis (section
+    /// 4.1 of the concurrency proposal): by construction (a for-each,
+    /// `.restarts() < N`, a counter), or by its `-- decreases` measure,
+    /// at least 0 as each pass starts and smaller at each `restart`, so
+    /// the loop restarts at most as often as the most it starts at. A
+    /// measure not proved here is checked as the loop runs (L1024), so
+    /// the bound holds on every run that doesn't stop.
+    fn loop_bound(&self, c: usize) -> LoopBound {
+        let ctx = &self.ctxs[c];
+        let built = self.ctx_ub(c);
+        let measured = ctx
+            .blocks
+            .iter()
+            .flat_map(|b| b.loop_proofs())
+            .find(|p| p.kind == ProofKind::Decreases)
+            .and_then(|p| {
+                let start = ctx.start.as_ref()?;
+                let iv = self.eval(&p.expr, start)?;
+                (iv.hi < INF).then(|| (iv.hi.max(0), shown(&p.expr)))
+            });
+        let (restarts, how) = match (built < INF, measured) {
+            (true, Some((m, e))) if m < built => {
+                (Some(m), format!("its measure `{e}` starts at most {m}"))
+            }
+            (true, _) if ctx.each.is_some() => (Some(built), "a for-each".to_string()),
+            (true, _) => (Some(built), "bounded by construction".to_string()),
+            (false, Some((m, e))) => (Some(m), format!("its measure `{e}` starts at most {m}")),
+            (false, None) => (
+                None,
+                "no for-each, `.restarts() < N`, counter, or `-- decreases` measure the ranges bound".to_string(),
+            ),
+        };
+        LoopBound {
+            span: ctx.name.span,
+            name: ctx.name.text.clone(),
+            restarts: restarts.map(|r| r.max(0) as u128),
+            how,
         }
     }
 

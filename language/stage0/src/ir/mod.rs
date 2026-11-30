@@ -524,6 +524,30 @@ pub struct Program {
     /// What the lowering left out because it can never run (R100), in
     /// instruction order: recorded before instruction `at`.
     pub omitted: Vec<Omission>,
+    /// Every context, by where a `restart` of it jumps: what timing
+    /// analysis needs to find its loops (`timing.rs`), in the order the
+    /// contexts end.
+    pub loops: Vec<LoopMark>,
+}
+
+/// A context's instructions, for timing analysis (section 4.2 of the
+/// concurrency proposal): it is a loop when a jump inside it goes back to
+/// `restart` or `top`.
+#[derive(Debug, Clone)]
+pub struct LoopMark {
+    /// The context's name, as written (a name the lowering made starts
+    /// with `#`).
+    pub name: Name,
+    /// Where a `restart` jumps: the counter's step, or `top` when the
+    /// context has no counter.
+    pub restart: u32,
+    /// Where its arms (or a for-each's test) start.
+    pub top: u32,
+    /// One past its last instruction.
+    pub end: u32,
+    /// A for-each's items (its local slot), given by the `EachStart`
+    /// before `restart`.
+    pub items: Option<u32>,
 }
 
 /// Code left out because it can never run (R100): a restart counter

@@ -24,6 +24,12 @@ pub struct System {
     pub conns: Vec<ConnPlan>,
     /// The health step's fault channel (LN-508): its index in `conns`.
     pub health: Option<usize>,
+    /// The tasks that write each connection (publish or send), once each,
+    /// in bakery order, through the procedures their steps pass it to.
+    pub writers: Vec<Vec<usize>>,
+    /// The tasks that read each connection (`latest`, `received`, or an
+    /// event task released by it).
+    pub readers: Vec<Vec<usize>>,
 }
 
 /// The name of the health step's built-in fault channel (LN-508): no
@@ -615,12 +621,22 @@ pub fn check_wiring(
         .diags
         .iter()
         .any(|d| d.severity == crate::diag::Severity::Error);
+    let distinct = |v: &[(usize, Span)]| {
+        let mut out: Vec<usize> = v.iter().map(|(k, _)| *k).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    let writers = writers.iter().map(|v| distinct(v)).collect();
+    let readers = readers.iter().map(|v| distinct(v)).collect();
     let system = ok.then(|| System {
         clock: clock.value.clone(),
         base: times.base.clone(),
         tasks,
         conns,
         health,
+        writers,
+        readers,
     });
     (system, w.diags)
 }
@@ -822,6 +838,13 @@ impl Times {
             base,
             scales: crate::units::Scales::new(program),
         })
+    }
+
+    /// How many of the clock's units one `unit` is, as a fraction
+    /// (numerator, denominator), if it is a unit of the same kind.
+    pub fn ratio(&self, unit: &str) -> Option<(i64, i64)> {
+        let (num, add, den) = self.scales.conversion(unit, &self.base)?;
+        (add == 0 && num > 0 && den > 0).then_some((num, den))
     }
 
     /// A time in the clock's unit, exactly, or why it can't be.

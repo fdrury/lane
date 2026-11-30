@@ -543,6 +543,87 @@ fn native_code_refuses_a_job_s_built_ins() {
     assert!(d.message.contains("LN-511"), "{}", d.message);
 }
 
+/// `lane timing`'s report and diagnostics for a loaded system.
+fn timing(l: &Loaded, proven: bool) -> (String, Vec<Diagnostic>) {
+    let model = crate::timing::report::model(l.bakery.as_ref().map(|(b, _)| &**b), None).unwrap();
+    crate::timing::report::analyse(l, &model, proven)
+}
+
+#[test]
+fn lane_timing_checks_budgets_and_deadlines() {
+    // `slow` runs 900 of every 1000 microseconds, so `late`, below it,
+    // can't finish 120 within its deadline (L0873); `busy` does more than
+    // its budget allows on the abstract core, one cycle a microsecond
+    // (L0874); `spin`'s loop has no bound (L0875).
+    let bakery = "task slow {
+    step: idle,
+    every__milliseconds: 1,
+    deadline__milliseconds: 1,
+    budget__microseconds: 900,
+}
+
+task late {
+    step: busy,
+    every__milliseconds: 4,
+    deadline__milliseconds: 1,
+    budget__microseconds: 120,
+}
+
+task spinner {
+    step: spin__count_i,
+    initial: 0,
+    every__milliseconds: 8,
+    deadline__milliseconds: 8,
+    budget__microseconds: 100,
+}
+";
+    let source = "constant SEVEN__COUNT_I := 7;
+constant TEN__COUNT_I := 10;
+
+procedure idle(void) {
+    return;
+}
+
+procedure busy(void) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I} {NOW__RELEASE_MICROSECONDS_I} {NOW__RELEASE_MICROSECONDS_I}\\n\");
+    return;
+}
+
+procedure spin__count_i(old__count_i range 0 .. 1000) range 0 .. 1000 {
+    variable y__count_i range 0 .. 1000 := old__count_i;
+    start context_digits if y__count_i != SEVEN__COUNT_I {
+        y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
+        restart context_digits;
+    } end context_digits
+    return y__count_i;
+}
+";
+    let l = load("timing", bakery, source);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let (text, diags) = timing(&l, false);
+    let mut found: Vec<&str> = diags.iter().map(|d| d.code).collect();
+    found.sort_unstable();
+    assert_eq!(found, vec!["L0873", "L0874", "L0875"], "{text}\n{diags:#?}");
+    assert!(diags.iter().all(|d| d.severity == Severity::Warning));
+    assert!(
+        text.contains("the abstract core: 1 cycle per microseconds"),
+        "{text}"
+    );
+    assert!(
+        text.contains("MAY MISS") && text.contains("OVER BUDGET"),
+        "{text}"
+    );
+    assert!(text.contains("UNBOUNDED"), "{text}");
+    assert!(
+        text.contains("late (`busy`) reads `release_time()`"),
+        "{text}"
+    );
+    // A proven build refuses each (R115).
+    let (_, diags) = timing(&l, true);
+    assert!(diags.iter().all(|d| d.severity == Severity::Error));
+}
+
 #[test]
 fn the_idle_speed_example_runs_as_expected() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/examples/idle-speed");
@@ -565,4 +646,14 @@ fn the_idle_speed_example_runs_as_expected() {
         .unwrap()
         .replace("\r\n", "\n");
     assert_eq!(run(&l, &script).unwrap(), expected);
+    // Its timing: every step within its budget and every deadline met on
+    // its target's core (`lane timing`, section 4.3).
+    let (text, diags) = timing(&l, true);
+    assert!(diags.is_empty(), "{text}\n{diags:#?}");
+    assert!(
+        text.starts_with("target ecu (cycles_per__microseconds: 100"),
+        "{text}"
+    );
+    assert_eq!(text.matches("covered").count(), 6, "{text}");
+    assert_eq!(text.matches(" met").count(), 6, "{text}");
 }

@@ -151,6 +151,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 .map(|v| ((v.span, v.bracket), (v.start.clone(), v.length.clone())))
                 .collect(),
             omitted: Vec::new(),
+            loops: Vec::new(),
         },
         table: &program.typed,
         proofs: &program.ranges,
@@ -1769,6 +1770,7 @@ impl Compiler<'_> {
                         .as_ref()
                         .is_some_and(|d| analysis::block_uses_restarts(d, &name.norm));
                 let (restart, counter) = self.counter(name, used, s.span);
+                let top = self.here();
                 // A loop's measure (LN-012): its value at the start of each
                 // pass, kept for the `restart`s.
                 let measure = arms
@@ -1829,6 +1831,13 @@ impl Compiler<'_> {
                 for at in label.leaves.into_iter().chain(to_end) {
                     self.patch(at, end);
                 }
+                self.ir.loops.push(super::LoopMark {
+                    name: name.clone(),
+                    restart,
+                    top,
+                    end,
+                    items: array,
+                });
             }
         }
     }

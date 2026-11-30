@@ -4,6 +4,7 @@
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
 //!   lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
+//!   lane timing <file.lane> [--target <target>] [--proven]
 //!   lane fetch [<folder>]
 //!   lane ir <file.lane> --main <procedure>
 //!   lane units <file.lane>
@@ -100,6 +101,7 @@ mod tests_relations;
 mod tests_tasks;
 #[cfg(test)]
 mod tests_views;
+mod timing;
 mod typed;
 mod types;
 mod units;
@@ -637,6 +639,75 @@ fn run_tasks(
     }
 }
 
+/// `lane timing <file.lane> [--target <target>] [--proven]` (section 4.3
+/// of the concurrency proposal): each function's WCET, and for a program
+/// with tasks each step's WCET against its budget and each task's
+/// response time against its deadline (`timing::report`).
+fn timing_command(args: &[String]) -> ExitCode {
+    let Some(file) = args.first() else {
+        return usage();
+    };
+    let mut target = None;
+    let mut proven = false;
+    let mut k = 1;
+    while k < args.len() {
+        match (args[k].as_str(), args.get(k + 1)) {
+            ("--target", Some(t)) => {
+                target = Some(t.clone());
+                k += 2;
+            }
+            ("--proven", _) => {
+                proven = true;
+                k += 1;
+            }
+            _ => return usage(),
+        }
+    }
+    let source = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot read `{file}`: {e}");
+            return ExitCode::from(diag::exit::NO_INPUT);
+        }
+    };
+    let loaded = match project::load(std::path::Path::new(file), &source) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(diag::exit::NO_INPUT);
+        }
+    };
+    let errors: Vec<&Diagnostic> = loaded
+        .diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    if !errors.is_empty() || (loaded.has_tasks && loaded.system.is_none()) {
+        for d in &errors {
+            eprint!("{}", loaded.sources.render(d));
+        }
+        return ExitCode::from(diag::exit::COMPILE);
+    }
+    let model =
+        match timing::report::model(loaded.bakery.as_ref().map(|(b, _)| &**b), target.as_deref()) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("lane timing: {e}");
+                return ExitCode::from(diag::exit::USAGE);
+            }
+        };
+    let (text, diags) = timing::report::analyse(&loaded, &model, proven);
+    print!("{text}");
+    for d in &diags {
+        eprint!("{}", loaded.sources.render(d));
+    }
+    if diags.iter().any(|d| d.severity == Severity::Error) {
+        ExitCode::from(diag::exit::COMPILE)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 /// The program's arguments as the bytes the system gave.
 fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
     arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
@@ -650,7 +721,7 @@ pub fn no_main(command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--script <file.script>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -949,6 +1020,7 @@ fn command() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "timing" => timing_command(&args[1..]),
         "fetch" => fetch::command(&args[1..]),
         "ir" => ir_command(&args[1..]),
         "taste" => taster::command(&args[1..]),

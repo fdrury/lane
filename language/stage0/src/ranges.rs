@@ -656,6 +656,9 @@ pub struct Report {
     pub module_checks: Vec<CheckEntry>,
     /// The loops that need a `-- decreases` line and have none (L0955).
     pub unbounded: Vec<UnboundedLoop>,
+    /// Each loop's bound on its restarts, from the source, for timing
+    /// analysis (section 4.1 of the concurrency proposal, `timing.rs`).
+    pub loops: Vec<LoopBound>,
     /// Each `-- requires` at each call, and each `-- ensures`, shown by
     /// the ranges or not (LN-206).
     pub contracts: Vec<ContractEntry>,
@@ -692,6 +695,20 @@ pub enum ContractKind {
 pub struct UnboundedLoop {
     pub span: Span,
     pub name: String,
+}
+
+/// A loop's bound on its passes, from the source (section 4.1 of the
+/// concurrency proposal): a for-each, `.restarts() < N`, or a counter
+/// bound it by construction (design notes 5.2), or its `-- decreases`
+/// measure does (LN-012). By the context's name.
+#[derive(Debug, Clone)]
+pub struct LoopBound {
+    pub span: Span,
+    pub name: String,
+    /// The most restarts on one entry (so one more pass); `None`: no bound.
+    pub restarts: Option<u128>,
+    /// Where the bound comes from, in plain words.
+    pub how: String,
 }
 
 /// One contract obligation and whether the ranges show it: a callee's
@@ -769,6 +786,7 @@ impl Report {
             self.view_whys.entry(*k).or_insert_with(|| w.clone());
         }
         self.contracts.extend(other.contracts.iter().cloned());
+        self.loops.extend(other.loops.iter().cloned());
         for v in &other.views {
             if !self
                 .views

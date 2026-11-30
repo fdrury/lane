@@ -301,13 +301,23 @@ pub struct Format {
 
 /// `target server { system: "linux-x86-64", memory__mebibytes: 1024, }`:
 /// a system, chosen by `--target server`, and its memory (LN-524,
-/// LN-525).
+/// LN-525). A target may also give the timing model `lane timing` uses
+/// (LN-510, section 4.2 of the concurrency proposal): its core's speed,
+/// `cycles_per__microseconds: 100,`, and the cycles of any IR opcode,
+/// `cost_div: 40,`. A target with a speed and no `system` is one Lane
+/// analyses but has no back end for yet (LN-511).
 #[derive(Debug, Clone)]
 pub struct TargetBlock {
     pub name: Written<String>,
-    pub system: Target,
+    pub system: Option<Target>,
     pub memory_mebibytes: u64,
     pub stack_kibibytes: u64,
+    /// `cycles_per__<unit>`: the core's cycles in one unit of time, a unit
+    /// the recipes declare.
+    pub speed: Option<Duration>,
+    /// `cost_<opcode>`: an opcode's cycles, changed from the abstract
+    /// core's (`timing::COSTS`).
+    pub costs: Vec<(Written<String>, u64)>,
 }
 
 /// `program tools::compare_routes { main: compare__compare_status, }`:
@@ -775,6 +785,9 @@ enum Want {
     Duration(u64),
     /// A starting value: a whole number, a flag, or a constant's name.
     Initial,
+    /// An opcode's cycles: `cost_<opcode>: 3,`, any opcode of
+    /// `timing::COSTS`, at most this many.
+    Cost(u64),
 }
 
 /// One key a block may hold.
@@ -821,6 +834,9 @@ const LIMIT_MAX: u64 = 10_000;
 /// The most items a channel holds (stage 0's own limit).
 pub const CHANNEL_MAX: u64 = 65_536;
 
+/// The most cycles a target may give one instruction.
+const COST_MAX: u64 = 1_000_000;
+
 const KINDS: &[Kind] = &[
     Kind {
         name: "project",
@@ -861,8 +877,10 @@ const KINDS: &[Kind] = &[
         name: "target",
         naming: Naming::Name,
         many: true,
+        // `system`, unless the target gives a timing model (checked in
+        // `fill`).
         keys: &[
-            required("system", Want::Text),
+            key("system", Want::Text),
             key(
                 "memory__mebibytes",
                 Want::Number(1, limits::MAX_MEMORY_MEBIBYTES),
@@ -871,6 +889,8 @@ const KINDS: &[Kind] = &[
                 "stack__kibibytes",
                 Want::Number(64, limits::MAX_MEMORY_MEBIBYTES * 1024),
             ),
+            key("cycles_per", Want::Duration(1)),
+            key("cost", Want::Cost(COST_MAX)),
         ],
     },
     Kind {
@@ -976,6 +996,11 @@ const KINDS: &[Kind] = &[
 /// Whether `written` is `key`: the same word, or for a time the word, `__`,
 /// and a unit (`every__milliseconds` is `every`).
 fn is_key(k: &Key, written: &str) -> bool {
+    if matches!(k.want, Want::Cost(_)) {
+        return written
+            .strip_prefix("cost_")
+            .is_some_and(crate::timing::is_opcode);
+    }
     if !matches!(k.want, Want::Duration(_)) {
         return written == k.name;
     }
@@ -1277,6 +1302,13 @@ impl Checker {
                         "a time names its unit after `__`, a unit the recipes declare: `{}__milliseconds: 5,`",
                         p.key.value
                     ),
+                    _ if kind.name == "target" && p.key.value.starts_with("cost_") => {
+                        let op = &p.key.value["cost_".len()..];
+                        match nearest(op, crate::timing::COSTS.iter().map(|(n, _)| *n)) {
+                            Some(n) => format!("`{op}` is no IR opcode: did you mean `cost_{n}`? (`lane ir` names each instruction's opcode)"),
+                            None => "a cost names an IR opcode, as `lane ir` writes it: `cost_div: 40,`".to_string(),
+                        }
+                    }
                     _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, ties in bakery order, every interrupt above every task (LN-506)".to_string(),
                     _ if p.key.value == "core" => "one core first: multicore, each task on a fixed core, comes after (LN-505)".to_string(),
                     _ if p.key.value.starts_with("period") => {
@@ -1296,7 +1328,11 @@ impl Checker {
                 );
                 continue;
             };
-            if let Some(first) = kept.iter().find(|q| is_key(k, &q.key.value)) {
+            let same = |q: &&Pair| match k.want {
+                Want::Cost(_) => q.key.value == p.key.value,
+                _ => is_key(k, &q.key.value),
+            };
+            if let Some(first) = kept.iter().find(same) {
                 let first = first.key.span.line;
                 self.form(
                     p.key.span,
@@ -1321,6 +1357,17 @@ impl Checker {
                     }
                     true
                 }
+                (Want::Cost(hi), Value::Number(n)) => {
+                    if *n > hi {
+                        self.value(
+                            p.value.span,
+                            format!("`{}` is {n}, more than {hi} cycles", p.key.value),
+                            "an instruction's cost is its cycles on the target's core, 0 to 1,000,000",
+                        );
+                        continue;
+                    }
+                    true
+                }
                 (Want::Number(lo, hi), Value::Number(n)) => {
                     if *n < lo || *n > hi {
                         self.value(
@@ -1339,7 +1386,7 @@ impl Checker {
                     Want::Text => "text, in quotes",
                     Want::Name => "a name, with no quotes",
                     Want::Flag => "`true` or `false`",
-                    Want::Number(..) => "a whole number",
+                    Want::Number(..) | Want::Cost(_) => "a whole number",
                     Want::Duration(_) => "a whole number of the unit it names",
                     Want::Initial => "a whole number, `true` or `false`, or a constant's name",
                 };
@@ -1446,6 +1493,32 @@ impl Checker {
             }
             "format" => self.format(name.expect("named"), &v),
             "target" => {
+                let speed = v.duration("cycles_per");
+                let costs: Vec<(Written<String>, u64)> = v
+                    .pairs
+                    .iter()
+                    .filter_map(|p| {
+                        let op = p.key.value.strip_prefix("cost_")?;
+                        let Value::Number(n) = p.value.value else {
+                            return None;
+                        };
+                        Some((
+                            Written {
+                                value: op.to_string(),
+                                span: p.key.span,
+                            },
+                            n,
+                        ))
+                    })
+                    .collect();
+                if v.get("system").is_none() && speed.is_none() {
+                    self.form(
+                        b.kind.span,
+                        "this `target` block needs `system`".to_string(),
+                        example(kind.name, "system"),
+                    );
+                    return;
+                }
                 let system = v.text("system").and_then(|s| {
                     let found = Target::parse(&s.value);
                     if found.is_none() {
@@ -1461,10 +1534,14 @@ impl Checker {
                     }
                     found
                 });
-                let Some(system) = system else { return };
+                if system.is_none() && v.get("system").is_some() {
+                    return;
+                }
                 self.bakery.targets.push(TargetBlock {
                     name: name.expect("named"),
                     system,
+                    speed,
+                    costs,
                     memory_mebibytes: v
                         .number("memory__mebibytes")
                         .unwrap_or(limits::DEFAULT_MEMORY_MEBIBYTES),
@@ -1936,6 +2013,8 @@ fn example(kind: &str, key: &str) -> String {
         (_, "on") => "on: faults__fault_event_channel,",
         (_, "capacity") => "capacity: 8,",
         (_, "outside") => "outside: true,",
+        (_, "cycles_per") => "cycles_per__microseconds: 100,",
+        (_, "cost") => "cost_div: 40,",
         (_, "clock") => "clock: release_microseconds,",
         _ => "places: 2,",
     };
@@ -2060,7 +2139,7 @@ limits {
         assert_eq!(b.formats[1].sign, Sign::Always);
         assert_eq!(b.formats[1].digits, 3);
         assert_eq!(b.formats[1].base, None);
-        assert_eq!(b.targets[0].system, Target::WindowsX64);
+        assert_eq!(b.targets[0].system, Some(Target::WindowsX64));
         assert_eq!(b.targets[0].memory_mebibytes, 1536);
         assert_eq!(
             b.targets[1].memory_mebibytes,
@@ -2368,6 +2447,37 @@ task fault_logger {
         assert!(d[0].message.contains("belongs to no program"), "{d:#?}");
         let d = parse("program p {\n    main: m,\n    clock: ticks,\n}\n").1;
         assert_eq!(d[0].message, "a program with tasks has no main procedure");
+    }
+
+    #[test]
+    fn a_target_gives_a_timing_model() {
+        // A core's speed and its opcodes' cycles (LN-510); with a speed,
+        // `system` may be left out: Lane analyses it, and builds for it
+        // once it has a back end (LN-511).
+        let (b, d) = parse("target ecu {\n    cycles_per__microseconds: 168,\n    cost_div: 40,\n    cost_call: 6,\n}\n");
+        assert!(d.is_empty(), "{d:#?}");
+        let t = &b.targets[0];
+        assert!(t.system.is_none());
+        let speed = t.speed.as_ref().unwrap();
+        assert_eq!((speed.count, speed.unit.as_str()), (168, "microseconds"));
+        let costs: Vec<(&str, u64)> = t
+            .costs
+            .iter()
+            .map(|(o, n)| (o.value.as_str(), *n))
+            .collect();
+        assert_eq!(costs, vec![("div", 40), ("call", 6)]);
+        let one = |src: &str| {
+            let d = parse(src).1;
+            assert_eq!(d.len(), 1, "{src}\n{d:#?}");
+            (d[0].message.clone(), d[0].help.clone().unwrap_or_default())
+        };
+        let (m, h) = one("target ecu {\n    cycles_per__microseconds: 1,\n    cost_dvi: 40,\n}\n");
+        assert_eq!(m, "a `target` block has no key `cost_dvi`");
+        assert!(h.contains("`cost_div`"), "{h}");
+        let (m, _) = one("target ecu {\n    cycles_per__microseconds: 1,\n    cost_div: 40,\n    cost_div: 41,\n}\n");
+        assert_eq!(m, "`cost_div` is written twice");
+        let (m, _) = one("target ecu {\n    cost_div: 40,\n}\n");
+        assert_eq!(m, "this `target` block needs `system`");
     }
 
     #[test]

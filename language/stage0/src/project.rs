@@ -130,6 +130,8 @@ pub struct Loaded {
     /// Whether the program is the bakery's program with tasks (checked or
     /// not).
     pub has_tasks: bool,
+    /// The project's bakery, read and checked, and its file.
+    pub bakery: Option<(Rc<Bakery>, String)>,
 }
 
 /// How a program is loaded: the target chosen with `--target`, and
@@ -164,10 +166,10 @@ impl Selected {
         }
     }
 
-    fn of(block: &bakery::TargetBlock, file: &str) -> Selected {
+    fn of(block: &bakery::TargetBlock, system: Target, file: &str) -> Selected {
         Selected {
             name: block.name.value.clone(),
-            system: block.system,
+            system,
             memory_mebibytes: block.memory_mebibytes,
             stack_kibibytes: block.stack_kibibytes,
             at: Some((block.name.span, file.to_string())),
@@ -387,6 +389,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         main,
         system,
         has_tasks,
+        bakery: ld.bakery.clone(),
     })
 }
 
@@ -537,14 +540,22 @@ impl Loader {
             let host = Target::host();
             return Ok(blocks
                 .iter()
-                .find(|t| t.system == host)
-                .map_or_else(|| Selected::defaults(host), |t| Selected::of(t, file)));
+                .find(|t| t.system == Some(host))
+                .map_or_else(|| Selected::defaults(host), |t| Selected::of(t, host, file)));
         };
         if let Some(t) = blocks
             .iter()
             .find(|t| t.name.value == name.to_ascii_lowercase())
         {
-            return Ok(Selected::of(t, file));
+            // A target with a timing model and no system is analysed by
+            // `lane timing`, never built for (LN-511).
+            let Some(system) = t.system else {
+                return Err(LoadError {
+                    message: format!("the target `{name}` has no `system`: `lane timing --target {name}` analyses its timing, and Lane builds and runs for it once it has a back end for its core (LN-511)"),
+                    usage: true,
+                });
+            };
+            return Ok(Selected::of(t, system, file));
         }
         if let Some(system) = Target::parse(name) {
             return Ok(Selected::defaults(system));

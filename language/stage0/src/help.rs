@@ -64,6 +64,26 @@ COMMANDS
                      procedure: it runs in logical time for as long as
                      its script says, fed by it.
 
+  timing <file.lane> [--target <target>] [--proven]
+      Checks the program, then writes each function's worst-case
+      execution time (WCET) in cycles of one simple core: the longest
+      path through its IR, each instruction at its opcode's cost, each
+      loop at the bound its source gives, each call at the callee's WCET.
+      For a program with tasks it also writes each step's WCET against
+      its task's budget, each task's priority and worst-case response
+      time against its deadline, the connections between tasks (who
+      writes and reads each), and the steps that read the clock. A step
+      with no bound (L0875), a WCET over its budget (L0874), or a
+      deadline not shown met (L0873) is a warning, and an error with
+      --proven.
+      --target <name>  the bakery `target` block whose core it is:
+                       `cycles_per__microseconds: 100,` (its speed, in a
+                       unit of time the recipes declare) and `cost_div:
+                       40,` (any opcode's cycles, as `lane ir` names
+                       it). Without one, the first target that gives
+                       either, or the abstract core: its cost table, one
+                       cycle per unit of the clock.
+
   build <file.lane> [--main <procedure>] [--target <target>] [-o out]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
@@ -191,10 +211,16 @@ COMMANDS
       `send(c_channel, item);` delivers at once (a full channel drops its
       oldest, counted by `c_channel.dropped()`), `received(c_channel)`
       takes the oldest or gives null, and `release_time()` gives the
-      time. Priorities come from deadlines. `lane run prog.lane --script
-      prog.script` runs them in logical time; `lane build` refuses them
-      until the kernel is built. See `lane explain L0854` to `L0859`,
-      `L0863` to `L0865`.
+      time. Priorities come from deadlines. A `health` block declares
+      the health step, released by each fault the runtime reports (a
+      job stopped at its budget, a channel's first drop, an interrupt
+      raised again while one waits): its step takes a `Task_Fault`.
+      `lane run prog.lane --script prog.script` runs them in logical
+      time (a script's `overrun` line stops a job at its budget);
+      `lane timing prog.lane` gives each step's WCET and each task's
+      response time; `lane build` refuses them until the kernel is
+      built. See `lane explain L0854` to `L0859`, `L0863` to `L0865`,
+      and `L0873` to `L0876`.
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)

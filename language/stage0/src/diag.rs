@@ -2742,9 +2742,65 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       raw__rpm_i_shared { at__milliseconds: 40, value: 950, }` and `send c_channel { ... }` \
       feed a connection the bakery marks `outside: true` (a script never writes what a step \
       writes); `interrupt overspeed_switch { at__microseconds: 55_250, }` raises an \
-      interrupt; `watch demand__percent_i_shared { }` writes each value a connection takes. \
-      A value is a whole number in range, a flag, or a constant of the program of the type \
-      the connection carries, and each time converts exactly to the clock.",
+      interrupt; `overrun idle_control { at__milliseconds: 30, }` makes the task's first job \
+      released at or after that time overrun its budget (the VM has no real time, LN-508): it \
+      runs, then is stopped before it returns, so its task keeps its old state and its \
+      publications are never seen, and the fault is reported when its budget runs out; \
+      `watch demand__percent_i_shared { }` writes each value a connection takes. A value is \
+      a whole number in range, a flag, or a constant of the program of the type the \
+      connection carries, and each time converts exactly to the clock. Each fault (a stopped \
+      job, a channel's first drop, an interrupt raised again while one waits) is written to \
+      the run's output, and told to the health step if the bakery has a `health` block.",
+    ),
+    (
+        "L0873",
+        "A task may miss its deadline",
+        "`lane timing` (section 4.3 of the concurrency proposal) computes each task's \
+      worst-case response time by fixed-priority analysis: the smallest R with R = C + B + \
+      the sum over each higher priority task j of ceiling(R / T_j) * C_j, where C is the \
+      task's budget (the kernel stops a job at its budget, LN-508), B the longest a lower \
+      priority job holds a lock the task needs (one `send` on a channel with several \
+      senders), and T_j a higher task's period or separation. Priorities come from \
+      deadlines, every interrupt first (LN-506). This task's response time may be longer \
+      than its deadline. It is a warning, and an error with `lane timing --proven` (R115).\n\
+      Fix: give the task a longer deadline (at most its period), or the tasks above it \
+      smaller budgets or longer periods or separations.",
+    ),
+    (
+        "L0874",
+        "A step's WCET is longer than its budget",
+        "`lane timing` computes each step's worst-case execution time on the target's core \
+      (section 4.2 of the concurrency proposal, LN-510): the longest path through its IR, \
+      each instruction at its opcode's cycles in the target's cost table, each loop at its \
+      bound, each call at the callee's WCET, then the cycles in the clock's unit, rounded up \
+      (`cycles_per__microseconds: 100,` in a `target` block). The kernel stops a job that \
+      runs past its budget (LN-508), so a step whose WCET is longer may be stopped on its \
+      longest path. A warning, and an error with `--proven`.\n\
+      Fix: give the task a larger budget in the bakery, or make the step do less on its \
+      longest path (`lane timing` lists its loops and their bounds).",
+    ),
+    (
+        "L0875",
+        "A step's WCET has no bound",
+        "Every loop needs a bound for a WCET (section 4.1 of the concurrency proposal), and \
+      it comes from the source: a for-each runs at most its array's size, `.restarts() < N` \
+      at most N passes, a counter the ranges follow at most its range, and `-- decreases e;` \
+      at most the largest `e` starts at; a loop an array operation becomes walks its \
+      array's length, and an array parameter's length comes from each call. Recursion runs \
+      at most its stated depth (R5). A loop with none of these, an array whose size isn't \
+      known when compiling, or a jump the analysis can't follow leaves the step's WCET with \
+      no bound, and the message names it. A warning, and an error with `--proven`.\n\
+      Fix: write the loop's measure first in its block, `-- decreases ...;`, or bound it \
+      with `.restarts() < N`, or give the array a fixed size.",
+    ),
+    (
+        "L0876",
+        "A target's speed in a unit that isn't time",
+        "A `target` block gives its core's speed as cycles in one unit of time, \
+      `cycles_per__microseconds: 100,`, where the unit is one the recipes declare, of the \
+      same kind as the program's clock, so `lane timing` can turn cycles into the clock's \
+      unit (LN-510; Lane ships no units, R96).\n\
+      Fix: name a unit of time the recipes declare, such as the clock's own difference unit.",
     ),
     (
         "L0848",
