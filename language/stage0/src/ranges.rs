@@ -365,6 +365,61 @@ fn number_kind(norm: &str) -> &'static str {
     }
 }
 
+/// What the range checker knows of a built-in's result (LN-1342).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinRange {
+    /// A whole number whose interval `call_iv` works out by its own rule.
+    Rule,
+    /// A whole number (or a fixed-point value's stored whole number) that
+    /// may be any 64-bit one, so its destination's range is checked.
+    Full,
+    /// No whole number: text, a character, a bit pattern, a float, an
+    /// order, a record, or nothing.
+    NotWhole,
+}
+
+/// Every built-in's entry for the range checker (LN-1342). A built-in
+/// missing here gets the whole 64-bit range in `call_iv`, so each store
+/// of it is checked; a test walks `builtins::ALL` so none is missed.
+pub fn builtin_range(name: &str) -> Option<BuiltinRange> {
+    use crate::floats::{FIXED_TO_FLOAT, FIXED_TO_FLOAT32, TO_FLOAT32};
+    use BuiltinRange::*;
+    Some(match name {
+        "character_code" | "minimum" | "maximum" | "absolute_value" | "file_length"
+        | "argument_count" | "standard_input" | "latest" | "received" | "release_time"
+        | "clock_time" | "to_count" => Rule,
+        // A float made fixed point (LN-923): floats have no ranges yet
+        // (LN-623). `to_fixed` of a whole number is removed by the unit
+        // checker, so the ranges never see it.
+        n if crate::floats::to_fixed_rounding(n).is_some() => Full,
+        "to_fixed" => Full,
+        "read_file"
+        | "argument"
+        | "character_from_code"
+        | "to_bits8"
+        | "to_bits16"
+        | "to_bits32"
+        | "to_bits64"
+        | "to_byte"
+        | "to_float"
+        | "square_root"
+        | "compare"
+        | "write_output"
+        | "write_error"
+        | "open_file"
+        | "read_chunk"
+        | "close_file"
+        | "create_file"
+        | "append_file"
+        | "write_file"
+        | "current_folder"
+        | "publish"
+        | "send" => NotWhole,
+        n if n == TO_FLOAT32 || n == FIXED_TO_FLOAT || n == FIXED_TO_FLOAT32 => NotWhole,
+        _ => return None,
+    })
+}
+
 pub fn holds_whole(norm: &str) -> bool {
     let Some(unit) = names::unit(norm) else {
         return false;
@@ -4033,6 +4088,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let width = args.first().map_or(64, bits_width);
                 Some(Iv::new(0, (1i128 << width) - 1))
             }
+            // LN-1342: any other built-in, by `builtin_range`. One with no
+            // interval of its own, listed or not, may be any whole number,
+            // so every store of it is checked: never no interval, which
+            // would leave the store unchecked.
+            _ if crate::builtins::find(callee).is_some() => match builtin_range(callee) {
+                Some(BuiltinRange::NotWhole) => None,
+                _ => Some(Iv::i64_full()),
+            },
             _ => self.fn_result(callee),
         }
     }
@@ -4073,6 +4136,19 @@ impl<'p, 'g> Fa<'p, 'g> {
         (0..self.vars.len())
             .filter(|&v| matches!(self.vars[v].kind, VarKind::Calc))
             .collect()
+    }
+
+    /// The interval of a single value stored into a declared range, once
+    /// the ranges are settled: `null` has none (R82), and any other value
+    /// whose interval isn't known may be any whole number (LN-1342), so
+    /// its store is checked and never left out as proved. (A value with
+    /// no interval because none ever exists, such as a quotient whose
+    /// divisor is always 0, keeps a check that never runs.)
+    fn store_iv(&self, value: &Expr, facts: &[Fact]) -> Option<Iv> {
+        match self.eval(value, facts) {
+            None if !matches!(value.kind, ExprKind::Null) => Some(Iv::full()),
+            j => j,
+        }
     }
 
     fn site_iv(&self, s: usize) -> Option<Iv> {
@@ -4294,8 +4370,17 @@ impl<'p, 'g> Fa<'p, 'g> {
         let (mut down, mut up) = (0i128, 0i128);
         let mut notes = Vec::new();
         for &s in &sites {
-            let Some(j) = self.site_iv(s) else { continue };
+            // Into a declared range, a store whose interval isn't known
+            // may be any whole number (LN-1342), so it is never passed
+            // over: an invariant inferred here leaves its check out. (For
+            // `range ?`, no interval is also a store no value reaches,
+            // such as an empty queue's item; LN-1370.)
             let site = &self.sites[s];
+            let j = match self.vars[v].kind {
+                VarKind::Declared(_) => self.store_iv(site.value, &site.facts),
+                _ => self.site_iv(s),
+            };
+            let Some(j) = j else { continue };
             if j.lo > -INF {
                 lo = lo.min(j.lo);
             }
@@ -5592,7 +5677,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                 },
             };
             let Some(range) = range else { continue };
-            let j = self.eval(site.value, &site.facts);
+            // An array or collection stored whole with no interval has no
+            // items (an empty one); a single value with none is checked.
+            let j = if site.aggregate {
+                self.eval(site.value, &site.facts)
+            } else {
+                self.store_iv(site.value, &site.facts)
+            };
             let text = show(site.value);
             let mut rel_proof: Option<String> = None;
             let mut rel_note: Option<String> = None;

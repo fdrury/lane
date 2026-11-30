@@ -1228,7 +1228,15 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   null for digits that don't fit 64 bits (a value from outside is
   validated where it is stored, R100); a division by its rounding (every
   rounding is monotonic, so the bounds are the rounded quotients of the
-  corners). Inside an arm,
+  corners). Every built-in has an entry (`ranges::builtin_range`, which a
+  test holds to `builtins::ALL`): a rule of its own, any 64-bit number
+  (`to_fixed(y)` of a float, LN-923), or no whole number; one without an
+  entry gives any 64-bit number. A value stored into a declared range
+  whose interval isn't known may be any whole number (LN-1342): its store
+  is checked, never proved, not even by an inferred invariant. (In a
+  `range ?`, no interval also means no value ever reaches the store, an
+  empty queue's item, so such a store is passed over there; LN-1370.)
+  Inside an arm,
   its condition narrows the variables (and array elements) it compares
   (`if i < 10` gives `i` at most 9), and so does a guard after it (`leave
   context_x if i >= 10;`), until they are stored again; `x + k < n`

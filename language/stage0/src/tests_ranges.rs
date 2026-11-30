@@ -436,3 +436,95 @@ fn the_listing_shows_declared_and_calculated_ranges() {
         "{l}"
     );
 }
+
+/// LN-1342: every built-in has an entry for the range checker, so a new
+/// one can't be stored unchecked because no one gave it an interval; and
+/// one the operators type as a whole number isn't marked as giving none.
+#[test]
+fn every_builtin_has_a_range_entry() {
+    use crate::ranges::{builtin_range, BuiltinRange};
+    use crate::types::Operand;
+    let bits = Operand::Bits {
+        width: 8,
+        literal: None,
+    };
+    let tries: [&[Operand]; 7] = [
+        &[],
+        &[Operand::Whole],
+        &[Operand::Whole, Operand::Whole],
+        &[Operand::Float],
+        &[Operand::Float, Operand::Whole],
+        &[Operand::Character],
+        &[bits],
+    ];
+    for b in crate::builtins::ALL {
+        let entry = builtin_range(b.name);
+        assert!(
+            entry.is_some(),
+            "`{}` has no entry in `ranges::builtin_range`: say how the ranges see its result (LN-1342)",
+            b.name
+        );
+        let whole = tries.iter().any(|args| {
+            matches!(
+                crate::types::builtin(b.name, args),
+                Some(Ok(Operand::Whole))
+            )
+        });
+        assert!(
+            !(whole && entry == Some(BuiltinRange::NotWhole)),
+            "`{}` gives a whole number, but `ranges::builtin_range` says it gives none",
+            b.name
+        );
+    }
+}
+
+/// LN-1342: a stored value whose interval the ranges don't know is
+/// checked where it is stored, never left out as proved; a built-in's
+/// result out of its destination's range stops the program (L1020) on
+/// both engines, and one always outside it is an error when compiling.
+#[test]
+fn a_value_with_no_known_range_is_checked_where_it_is_stored() {
+    // `absolute_value` of -5 .. 5 is proved inside 0 .. 5 ...
+    let src = main_with(
+        "    variable x__count_i range -5 .. 5 := 0;\n    variable n__count_i range 0 .. 5 := 0;\n    n__count_i := absolute_value(x__count_i);\n    write_output(\"{n__count_i}\");\n",
+    );
+    let (mut program, d) = crate::front_end_with(&src, &types());
+    assert!(d.is_empty(), "{d:#?}");
+    let stored = |r: &crate::ranges::Report| {
+        r.checks
+            .iter()
+            .find(|c| c.value.contains("absolute_value"))
+            .map(|c| (c.kept, c.interval))
+            .unwrap()
+    };
+    assert_eq!(
+        stored(&program.ranges),
+        (false, Some(crate::ranges::Iv::new(0, 5)))
+    );
+    // ... but a call the ranges know nothing of may give any whole number.
+    struct Rename;
+    impl crate::walk::VisitMut for Rename {
+        fn expr(&mut self, e: &mut crate::ast::Expr) {
+            crate::walk::walk_expr(self, e);
+            if let crate::ast::ExprKind::Call { callee, .. } = &mut e.kind {
+                if callee.norm == "absolute_value" {
+                    callee.norm = "absolute_value_unlisted".into();
+                    callee.text = "absolute_value_unlisted".into();
+                }
+            }
+        }
+    }
+    crate::walk::walk_items(&mut Rename, &mut program.items);
+    let (d, report, _) = crate::ranges::check(&program, false);
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(stored(&report), (true, Some(crate::ranges::Iv::full())));
+    // A built-in's result out of range stops where it is stored: no
+    // arguments are given, so `argument_count()` is 0.
+    let count = main_with(
+        "    variable n__count_i range 1 .. 9 := argument_count();\n    write_output(\"{n__count_i}\");\n",
+    );
+    assert_eq!(run(&count).unwrap_err(), vec!["L1020"]);
+    // One always outside the range is an error when compiling.
+    let byte = "constant MASK__BITS8 := 0xFF;\n\nprocedure main(void) {\n    variable n__count_i range 300 .. 400 := to_count(MASK__BITS8);\n    write_output(\"{n__count_i}\");\n    return;\n}\n";
+    assert_eq!(codes(byte), vec!["L0724"]);
+}
