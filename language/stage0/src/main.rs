@@ -2895,6 +2895,20 @@ choice gate {
     } end context_show
     return;
 }
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output(\"{if_null__count_i}\\n\");
+            leave context_show;
+        }
+        not null {
+            write_output(\"{n__index_i_n}\\n\");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
 ";
 
     /// `main_with`, followed by `show_count`.
@@ -3743,6 +3757,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     } end context_show
     return;
 }
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output(\"{if_null__count_i}\\n\");
+            leave context_show;
+        }
+        not null {
+            write_output(\"{n__index_i_n}\\n\");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
 ";
 
     #[test]
@@ -4412,7 +4440,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 .. 1_000_000
     } end loop_shown_63
     write_output(\"}}\");
     write_output(\"\\n\");
-    show_count(seen__count_i_set.index_of(SEEN_AGAIN__COUNT_I), -1);
+    show_index(seen__count_i_set.index_of(SEEN_AGAIN__COUNT_I), -1);
     start context_shown_51 if seen__count_i_set.index_of(NEVER_SEEN__COUNT_I) is null {
         write_output(\"true\\n\");
         leave context_shown_51;
@@ -5090,7 +5118,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_18;
     } end context_shown_18
-    show_count(line__text.find(\",\"), -1);
+    show_index(line__text.find(\",\"), -1);
     start context_shown_19 if line__text.find(\"x\") is null {
         write_output(\"true\\n\");
         leave context_shown_19;
@@ -5098,7 +5126,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_19;
     } end context_shown_19
-    show_count(line__text.find(\" \"), -1);
+    show_index(line__text.find(\" \"), -1);
     start context_shown_20 if line__text[first + LAST_WORD_TAIL__COUNT_I .. last].find(\" \") is null {
         write_output(\"true\\n\");
         leave context_shown_20;
@@ -5106,7 +5134,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 .. 1_000_000_0
         write_output(\"false\\n\");
         leave context_shown_20;
     } end context_shown_20
-    show_count(line__text.find(pattern__text), -1);
+    show_index(line__text.find(pattern__text), -1);
     show_count(line__text[first + X_START__COUNT_I .. last].parse_integer(), 0);
     show_count(line__text[first + Y_START__COUNT_I .. last].parse_integer(), 0);
     start context_shown_21 if line__text.parse_integer() is null {
@@ -5451,6 +5479,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     } end context_show
     return;
 }
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
 "#;
 
     #[test]
@@ -5721,7 +5763,7 @@ procedure main(void) {
     } end loop_shown_48
     write_output("}}");
     write_output("\n");
-    show_count(s__count_i_set.index_of(LATER_JOB__COUNT_I), -1);
+    show_index(s__count_i_set.index_of(LATER_JOB__COUNT_I), -1);
     got__count_i_n := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
     show_count(got__count_i_n, -1);
@@ -5896,6 +5938,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     } end context_show
     return;
 }
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
 "#;
 
     /// Fixes found while writing AoC 2016 days 1-5 (with `more()`):
@@ -6046,9 +6102,9 @@ procedure main(void) {
         leave context_found;
     } end context_found
 
-    show_count(line__text.find_last("-"), -1);
-    show_count(line__text[first .. first + (TWO_WORDS__COUNT_I - 1)].find_last("-"), -1);
-    show_count(line__text.find_last("cd-"), -1);
+    show_index(line__text.find_last("-"), -1);
+    show_index(line__text[first .. first + (TWO_WORDS__COUNT_I - 1)].find_last("-"), -1);
+    show_index(line__text.find_last("cd-"), -1);
     start context_shown_74 if line__text.find_last(" ") is null {
         write_output("true\n");
         leave context_shown_74;
@@ -6056,7 +6112,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_74;
     } end context_shown_74
-    show_count(line__text.find_last("ab  "), -1);
+    show_index(line__text.find_last("ab  "), -1);
     start context_shown_75 if line__text.find_last("zz") is null {
         write_output("true\n");
         leave context_shown_75;
@@ -6064,7 +6120,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_75;
     } end context_shown_75
-    show_count("aaa".find_last("aa"), -1);
+    show_index("aaa".find_last("aa"), -1);
     start context_shown_76 if "ab".find_last("abc") is null {
         write_output("true\n");
         leave context_shown_76;
@@ -6072,7 +6128,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_76;
     } end context_shown_76
-    show_count(labelled__wire_name(OTHER_LABEL__COUNT_I).find_last("4"), -1);
+    show_index(labelled__wire_name(OTHER_LABEL__COUNT_I).find_last("4"), -1);
 
     write_output(labelled__wire_name(LABEL__COUNT_I));
     write_output("\n");
@@ -6083,8 +6139,8 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_79;
     } end context_shown_79
-    show_count(labelled__wire_name(LABEL__COUNT_I).find("3"), -1);
-    show_count(banner__text(BANNER_DIGIT__COUNT_I).find_last("-"), -1);
+    show_index(labelled__wire_name(LABEL__COUNT_I).find("3"), -1);
+    show_index(banner__text(BANNER_DIGIT__COUNT_I).find_last("-"), -1);
     show_count(banner__text(BANNER_DIGIT__COUNT_I)[first + DIGIT_SLOT__COUNT_I .. first + DIGIT_SLOT__COUNT_I].parse_integer(), -1);
     start context_shown_81 if initial__character(LETTER_INDEX__COUNT_I).starts_with("c") {
         write_output("true\n");
@@ -6104,7 +6160,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_84;
     } end context_shown_84
-    show_count(KEYPAD_ROW__TEXT.find("d"), -1);
+    show_index(KEYPAD_ROW__TEXT.find("d"), -1);
     start context_shown_85 if KEYPAD__CHARACTER[x: first + 1, y: first + 1 .. first + PAIR__COUNT_I] == "cd" {
         write_output("true\n");
         leave context_shown_85;
@@ -6212,6 +6268,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     } end context_show
     return;
 }
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
 procedure show_line(line__character[]) {
     write_output("{line__character}\n");
     return;
@@ -6309,7 +6379,7 @@ c
             // `find_last` works on text and looks for text or a character.
             ("    variable n__count_i range ? := 1;\n    write_output(n__count_i.find_last(\"a\") is null);\n", "L0824"),
             ("    write_output(\"ab\".find_last(1) is null);\n", "L0824"),
-            ("    variable n__count_i range ? := \"ab\".find_last(\"a\");\n", "L0815"),
+            ("    variable n__index_i range ? := \"ab\".find_last(\"a\");\n", "L0815"),
         ] {
             assert_eq!(more_codes(&main_with(body)), vec![code], "{body}");
         }
@@ -6352,9 +6422,9 @@ constant PAIR__COUNT_I := 2;
 
 // The position after the first comma, or null if there is none.
 function after_comma__count_i_n(line__text[]) range -1_000_000_000 .. 1_000_000_000 {
-    constant AT__COUNT_I_N := line__text.find(",");
-    return null if AT__COUNT_I_N is null;
-    return AT__COUNT_I_N + 1;
+    constant AT__INDEX_I_N := line__text.find(",");
+    return null if AT__INDEX_I_N is null;
+    return (AT__INDEX_I_N - first) + 1;
 }
 
 function final__character(letters__character[]) {
@@ -6502,7 +6572,6 @@ procedure main(void) {
                 "    variable q__count_i_queue[2] range ? := {};\n    write_output(q__count_i_queue[last]);\n",
                 "is a collection",
             ),
-            ("    variable n__count_i range ? := first;\n", "only inside an index"),
             (
                 "    variable line__text[4] := \"ab\";\n    write_output(line__text[first .. first + (first - 1)]);\n",
                 "counts from an anchor twice",
@@ -6519,6 +6588,13 @@ procedure main(void) {
                 "{body}: {d:?}"
             );
         }
+        // `first` is a position anywhere (LN-1013): an `index`, never a
+        // count.
+        assert!(codes(&main_with("    variable at__index_i range ? := first;\n")).is_empty());
+        assert_eq!(
+            codes(&main_with("    variable n__count_i range ? := first;\n")),
+            vec!["L0716"]
+        );
         // `first()` and `last()` are still a collection's methods.
         assert!(check_source(&main_with(
             "    variable q__count_i_queue[2] range ? := {};\n    variable empty__flag := q__count_i_queue.last() is null;\n    variable none__flag := q__count_i_queue.first() is null;\n"
@@ -7012,7 +7088,7 @@ procedure main(void) {
     #[test]
     fn there_is_no_null_default() {
         let d = check_source(&main_with(
-            "    variable at__count_i_n range ? := \"a,b\".find(\",\");\n    variable n__count_i range ? := 0;\n    n__count_i := at__count_i_n otherwise 0;\n",
+            "    variable at__index_i_n range ? := \"a,b\".find(\",\");\n    variable n__index_i range ? := first;\n    n__index_i := at__index_i_n otherwise first;\n",
         ));
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -7021,8 +7097,8 @@ procedure main(void) {
         );
         let help = d[0].help.as_deref().unwrap();
         assert!(
-            help.contains("on at__count_i_n { null { ... } not null { ... } }")
-                && help.contains("leave context_x if at__count_i_n is null;")
+            help.contains("on at__index_i_n { null { ... } not null { ... } }")
+                && help.contains("leave context_x if at__index_i_n is null;")
                 && help.contains("return ... if"),
             "{help}"
         );

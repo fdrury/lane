@@ -93,15 +93,15 @@ procedure greet(void) {
 }
 
 function point_of__parsed_point(line__text[]) {
-    constant COMMA__COUNT_I_N := line__text.find(\",\");
+    constant COMMA__INDEX_I_N := line__text.find(\",\");
     return EMPTY__PARSED_POINT if line__text.used() == 0;
-    return BAD__PARSED_POINT(0) if COMMA__COUNT_I_N is null;
+    return BAD__PARSED_POINT(0) if COMMA__INDEX_I_N is null;
     return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
-    return BAD__PARSED_POINT(COMMA__COUNT_I_N + 1)
-            if character_code(line__text[first + COMMA__COUNT_I_N + 1]) < ZERO_CODE__COUNT_I;
+    return BAD__PARSED_POINT((COMMA__INDEX_I_N - first) + 1)
+            if character_code(line__text[COMMA__INDEX_I_N + 1]) < ZERO_CODE__COUNT_I;
     return POINT__PARSED_POINT(point {
         x__count_i := digit_value__count_i(line__text[first]),
-        y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_I_N + 1]),
+        y__count_i := digit_value__count_i(line__text[COMMA__INDEX_I_N + 1]),
     });
 }
 ",

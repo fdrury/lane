@@ -34,13 +34,13 @@ constant TEXT_LIMIT__COUNT_I := 400;
 function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
 -- ensures line_length__count_i <= text__text.used();
 {
-    constant NEWLINE__COUNT_I_N := text__text.find(\"\\n\");
-    start context_end on NEWLINE__COUNT_I_N {
+    constant NEWLINE__INDEX_I_N := text__text.find(\"\\n\");
+    start context_end on NEWLINE__INDEX_I_N {
         null {
             return text__text.used();
         }
         not null {
-            return NEWLINE__COUNT_I_N;
+            return NEWLINE__INDEX_I_N - first;
         }
     } end context_end
 }

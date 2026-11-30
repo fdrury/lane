@@ -1193,7 +1193,7 @@ impl Checker {
                     None => Ty::unknown(),
                 }
             }
-            Method::IndexOf | Method::Find | Method::FindLast => plain(Some("count_i"), true),
+            Method::IndexOf | Method::Find | Method::FindLast => plain(Some("index_i"), true),
             Method::StartsWith | Method::Contains => plain(Some("flag"), false),
             Method::ParseInteger => plain(None, true),
             // LN-504: a count of items dropped.
@@ -1939,7 +1939,10 @@ impl Checker {
     /// An anchor, or an anchor plus or minus a count (a chain of `+` counts
     /// too: `first + y + 1`).
     fn is_anchored(&self, e: &Expr) -> bool {
-        let is_anchor = |e: &Expr| matches!(&e.kind, ExprKind::First | ExprKind::Last { .. });
+        // A position held in a value is its own anchor (LN-1013).
+        let is_anchor = |e: &Expr| {
+            matches!(&e.kind, ExprKind::First | ExprKind::Last { .. }) || e.is_index_value()
+        };
         fn chain(e: &Expr, is_anchor: &dyn Fn(&Expr) -> bool) -> bool {
             match &e.kind {
                 ExprKind::Binary {

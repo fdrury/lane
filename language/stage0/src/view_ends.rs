@@ -14,11 +14,13 @@ use crate::ast::{BinOp, Expr, ExprKind, NodeId, UnOp};
 use crate::span::Span;
 
 /// The anchor of a position: `first`, `last` (with the `Last` node it was
-/// written as), or none (`x.used()` is a term like any other).
+/// written as), a position held in a value (`at__index_i`, LN-1013), or
+/// none (`x.used()` is a term like any other).
 #[derive(Clone)]
 enum Anchor {
     First,
     Last(Expr),
+    Value(Expr),
 }
 
 /// A sum: an anchor, terms with their signs, and a whole number.
@@ -92,6 +94,11 @@ impl Sum {
                 self.anchors += 1;
                 self.bad |= negative;
                 self.anchor = Some(Anchor::Last(e.clone()));
+            }
+            _ if e.is_index_value() => {
+                self.anchors += 1;
+                self.bad |= negative;
+                self.anchor = Some(Anchor::Value(e.clone()));
             }
             _ => self.add_term(negative, e),
         }
@@ -189,13 +196,27 @@ pub fn length(start: &Expr, end: &Expr) -> Result<Option<Expr>, EndError> {
     // stays a term (its length minus one), so `dims.rs` still fills in a
     // named dimension's length.
     let same = matches!((&e.anchor, &s.anchor),
-        (Some(Anchor::Last(a)), Some(Anchor::Last(b))) if key(a) == key(b));
+        (Some(Anchor::Last(a)), Some(Anchor::Last(b)))
+            | (Some(Anchor::Value(a)), Some(Anchor::Value(b))) if key(a) == key(b));
     if !same {
-        if let Some(Anchor::Last(a)) = &e.anchor {
-            diff.add_term(false, a);
+        // A position held in a value (LN-1013) is an `index`, so the
+        // other end's anchor is subtracted as written, `first` too, and
+        // the length is an index minus an index: a count.
+        let value = matches!(e.anchor, Some(Anchor::Value(_)))
+            || matches!(s.anchor, Some(Anchor::Value(_)));
+        match &e.anchor {
+            Some(Anchor::Last(a) | Anchor::Value(a)) => diff.add_term(false, a),
+            Some(Anchor::First) if value => {
+                diff.add_term(false, &node(ExprKind::First, end.span));
+            }
+            _ => {}
         }
-        if let Some(Anchor::Last(b)) = &s.anchor {
-            diff.add_term(true, b);
+        match &s.anchor {
+            Some(Anchor::Last(b) | Anchor::Value(b)) => diff.add_term(true, b),
+            Some(Anchor::First) if value => {
+                diff.add_term(true, &node(ExprKind::First, start.span));
+            }
+            _ => {}
         }
     }
     if diff.terms.is_empty() && diff.konst < 0 {
@@ -235,6 +256,7 @@ pub fn end_text(start: &Expr, count: Option<&Expr>) -> String {
     let anchor = match &s.anchor {
         Some(Anchor::First) => "first".to_string(),
         Some(Anchor::Last(_)) => "last".to_string(),
+        Some(Anchor::Value(v)) => crate::units::show(v),
         None => {
             // `x.used() - 3` and the like: the first term is the anchor.
             match sum.terms.first() {

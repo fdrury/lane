@@ -734,6 +734,23 @@ impl Expr {
         }
     }
 
+    /// Whether the value is a position held in a name, a field, an
+    /// element, or a call whose name says `index` (LN-1013): an anchor of
+    /// its own, as `first` and `last` are (R99).
+    pub fn is_index_value(&self) -> bool {
+        match &self.kind {
+            ExprKind::Name(n) | ExprKind::Field { field: n, .. } => {
+                crate::names::is_index_name(&n.norm)
+            }
+            ExprKind::Index { base: n, .. } | ExprKind::Call { callee: n, .. } => {
+                crate::names::is_index_name(&n.norm)
+            }
+            ExprKind::MethodCall { method, .. } => crate::names::is_index_name(&method.norm),
+            ExprKind::Element { base, .. } => base.is_index_value(),
+            _ => false,
+        }
+    }
+
     /// A new node, not numbered yet.
     pub fn new(kind: ExprKind, span: Span) -> Expr {
         Expr {

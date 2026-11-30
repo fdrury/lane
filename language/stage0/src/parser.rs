@@ -4043,19 +4043,15 @@ impl<'a> Parser<'a> {
                 );
                 Err(())
             }
-            None => {
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0826",
-                        start,
-                        "`first` is used only inside an index or a view's start",
-                    )
-                    .with_help(
-                        "write it in the brackets of the array it belongs to, `x[first]` or `x[first + i]`; a collection's first item is `q.first()`",
-                    ),
-                );
-                Err(())
-            }
+            // LN-1013: `first` is the first position of every array, an
+            // `index`, so it stands anywhere a position does: `at__index_i
+            // - first` is how far a position is from it, a count, and
+            // `first + k__count_i` the position k after it.
+            None => Ok(Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::First,
+                span: start,
+            }),
         }
     }
 

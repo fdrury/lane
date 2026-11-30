@@ -776,8 +776,9 @@ HeaderPrimary = HeaderAtom { Suffix } .
 HeaderAtom = name [ Arguments ] | CommonAtom .
 
 (* The atoms both kinds share: a literal, a parenthesized expression, and
-   the anchors of an index (R99). Checked: `first` and `last` stand only
-   in an index or a view's start (L0826). *)
+   the anchors of an index (R99), positions of the built-in unit `index`
+   (LN-1013). Checked: `last` stands only in an index or a view's start
+   (L0826); `first` anywhere. *)
 CommonAtom = Literal | "(" Expression ")" | "first" | "last" .
 
 (* A literal. Checked: whole, decimal and float numbers only where R108

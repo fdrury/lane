@@ -134,6 +134,15 @@ pub fn unit(norm: &str) -> Option<&str> {
     norm.split_once("__").map(|(_, u)| u)
 }
 
+/// Whether a value's name says it holds a position, a whole number in the
+/// built-in unit `index` (LN-1013): `at__index_i`, `found__index_i_n`.
+pub fn is_index_name(norm: &str) -> bool {
+    let Some(u) = unit(norm) else {
+        return false;
+    };
+    collection(u).is_none() && number_unit(u) == Some("index") && letter(u) == Some('i')
+}
+
 /// The measurement unit of a number's unit (R3, R96): `metres` in
 /// `metres_i`, `metres_q`, or nullable `metres_i_n`. `None` for a unit that
 /// isn't a number's (flags, text, bit patterns, records, collections).

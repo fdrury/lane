@@ -1256,6 +1256,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
 procedure show_gate(g__gate_n, if_null__gate) {
     start context_show on g__gate_n {
         null {
@@ -2183,6 +2197,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
 function total__count_i(items__count_i_queue range -1_000_000_000 .. 1_000_000_000) range -1_000_000_000 .. 1_000_000_000 {
     variable sum__count_i range -1_000_000_000 .. 1_000_000_000 := 0;
     start loop_each for n__count_i in items__count_i_queue {
@@ -2316,7 +2344,7 @@ procedure main(void) {
     } end loop_entries
     write_output("{entries__entry_set.used()}");
     write_output("\n");
-    show_count(entries__entry_set.index_of(entry__entry("bob", null, 1)), -1);
+    show_index(entries__entry_set.index_of(entry__entry("bob", null, 1)), -1);
     start context_shown_208 if entries__entry_set.index_of(entry__entry("bob", UNKNOWN_RANK__COUNT_I, 1)) is null {
         write_output("true\n");
         leave context_shown_208;
@@ -2652,7 +2680,7 @@ procedure main(void) {
         restart loop_masks;
     } end loop_masks
     write_output("}}\n");
-    show_count(masks__bits8_set.index_of(ALL_BITS__BITS8), -1);
+    show_index(masks__bits8_set.index_of(ALL_BITS__BITS8), -1);
     write_output("{{");
     start loop_shown_272 for shown_272__tag in empty__tag_to_count_i_map {
         constant SHOWN_VALUE_272__COUNT_I_N := empty__tag_to_count_i_map[shown_272__tag];
@@ -2769,6 +2797,20 @@ procedure show_count(n__count_i_n range -1_000_000_000 .. 1_000_000_000, if_null
     return;
 }
 
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000, if_null__count_i range -1_000_000_000 .. 1_000_000_000) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("{if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__index_i_n}\n");
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
 function shout__tag(name__tag) {
     return name__tag;
 }
@@ -2863,9 +2905,9 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_119;
     } end context_shown_119
-    show_count(line__text.find("  "), -1);
-    show_count(line__text.find(" "), -1);
-    show_count(line__text.find("abc"), -1);
+    show_index(line__text.find("  "), -1);
+    show_index(line__text.find(" "), -1);
+    show_index(line__text.find("abc"), -1);
     start context_shown_120 if line__text.find("abcd") is null {
         write_output("true\n");
         leave context_shown_120;
@@ -2947,7 +2989,7 @@ procedure main(void) {
     } end loop_shown_tags
     write_output("}}");
     write_output("\n");
-    show_count(tags__tag_set.index_of("ab"), -1);
+    show_index(tags__tag_set.index_of("ab"), -1);
     counts__tag_to_count_i_map["a"] := 1;
     counts__tag_to_count_i_map[line__text[first + WORD_AT__COUNT_I .. first + WORD_AT__COUNT_I]] := A_COUNT__COUNT_I;
     show_count(counts__tag_to_count_i_map["a"], 0);

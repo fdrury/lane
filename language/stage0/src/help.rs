@@ -617,6 +617,7 @@ POSITIONS: ANCHORED INDICES
       x[last]             the last position; `x[last - 1]` before it
       line__text[line__text.used()]      just after the used text
       x[first + loop_walk.restarts()]    the pass number of a loop
+      x[at__index_i + 1]  after a position held in an `index` value
       line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1)]
                                          a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
@@ -625,6 +626,12 @@ POSITIONS: ANCHORED INDICES
   bare number or name, `x[0]` or `x[i]`, is an error (L0827) that says
   what to write; so is `x[loop_walk.restarts()]`, since a pass
   number is a count, not an anchor.
+  `count` is how many and `index` is where (LN-1013): `find`,
+  `find_last` and `index_of` give an `index`, and so are `first` and
+  `last`. An index minus an index is a count, an index plus or minus a
+  count is an index, and two indexes never add: `x[at__index_i]`, not
+  `x[first + at__index_i]` (L0716). `at__index_i - first` is how far a
+  position is from the start.
 
 NAMED DIMENSIONS
   An array of two or more dimensions names each one, so rows and

@@ -721,8 +721,8 @@ procedure main(void) {
             source: "record page {\n    length__count_i range 0 .. 99;\n}\n".into(),
         }];
         let src = r#"procedure main(void) {
-    constant LINE__TEXT := "ab 12";
-    constant AT__COUNT_I_N := LINE__TEXT.find(" ");
+    constant LINE__TEXT := "2";
+    constant AT__COUNT_I_N := LINE__TEXT.parse_integer();
     constant LETTER__CHARACTER_N := "x";
     variable page__page := page {
         length__count_i := 0,

@@ -141,7 +141,11 @@ function parsed__parsed_leg(line__log_line);
 ## 2. Names
 
 - A value is `description__unit` plus endings: `speed__metres_per_second_i`, `line__text`.
-  Built-in units: `count`, `flag`, `character`, `text`, `byte`, `bits8` to `bits64`.
+  Built-in units: `count` (how many), `index` (a position), `flag`, `character`, `text`, `byte`,
+  `bits8` to `bits64`. `index` is a reading of `count` (R101): `first`, `last`, `find` and
+  `index_of` give one; an index minus an index is a count, an index plus or minus a count is an
+  index, and two indexes never add (`x[first + at__index_i]` is L0716). `first` stands anywhere:
+  `at__index_i - first` is how far a position is from the start.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
   binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
@@ -184,13 +188,13 @@ procedure declarations(void) {
         x__count_i := 0,
         y__count_i := 1,
     };
-    variable space__count_i_n range ?;
+    variable space__index_i_n range ?;
     variable share__count_f;
     variable line__text[80] := GREETING__TEXT;
     variable tally__count_i[LETTERS__COUNT_I] range 0 .. 1000 := { all := 0 };
     variable todo__count_i_queue[64] range 0 .. 99 := {};
     variable age__log_line_to_count_i_map[16] range 0 .. 150 := {};
-    space__count_i_n := line__text.find(" ");
+    space__index_i_n := line__text.find(" ");
     total__count_i := tally__count_i[first] + tally__count_i[last];
     here__point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
@@ -216,7 +220,7 @@ procedure declarations(void) {
   by a literal of exactly 5. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
   `q := q.add(x);`, `q := q.without_first();`, `m[key] := v;`. `first()`, `last()`,
-  `m[key]`, `s.index_of(x)` are nullable; `s.contains(x)` is a flag. Sets and maps sort.
+  `m[key]`, `s.index_of(x)` (a position, `index`) are nullable; `s.contains(x)` is a flag. Sets and maps sort.
 
 ## 4. Expressions
 
@@ -327,7 +331,8 @@ procedure arrays(void) {
 }
 ```
 
-- An index starts at an anchor: `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`;
+- An index starts at an anchor: `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, or a
+  position held in an `index` value, `x[at__index_i]`, `x[at__index_i + 1]`, `x[at__index_i .. last]`;
   `x[i]`, `x[0]`, `x[x.capacity() - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
 - Every index of two or more dimensions names them in order: `grid[x: first, y: last]`;
@@ -516,7 +521,7 @@ procedure io__flights_status(void) {
   `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
   `append_file(path)` (an `open_result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
   `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.
-- Text: `t.find(x)`, `t.find_last(x)` give a position (`_i_n`), `t.starts_with(x)` a flag,
+- Text: `t.find(x)`, `t.find_last(x)` give a position (`__index_i_n`), `t.starts_with(x)` a flag,
   `t.parse_integer()` a `_i_n`; `t[first + i]` is a character.
 
 ## 9. Bit encodings
@@ -613,10 +618,10 @@ function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
 ```lane
 // legs.lane
 function parsed__parsed_leg(line__log_line) {
-    constant SPACE__COUNT_I_N := line__log_line.find(" ");
+    constant SPACE__INDEX_I_N := line__log_line.find(" ");
     variable distance__kilometres_i_n range ?;
-    return MALFORMED__PARSED_LEG if SPACE__COUNT_I_N is null;
-    distance__kilometres_i_n := line__log_line[first + SPACE__COUNT_I_N + 1 .. last].parse_integer();
+    return MALFORMED__PARSED_LEG if SPACE__INDEX_I_N is null;
+    distance__kilometres_i_n := line__log_line[SPACE__INDEX_I_N + 1 .. last].parse_integer();
     return MALFORMED__PARSED_LEG if distance__kilometres_i_n is null;
     return MALFORMED__PARSED_LEG if (distance__kilometres_i_n < 0)
             or (distance__kilometres_i_n > LONGEST__KILOMETRES_I);

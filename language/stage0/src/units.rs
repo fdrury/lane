@@ -245,6 +245,41 @@ fn count_u() -> U {
     }
 }
 
+/// Where a position's zero is: `index` is a reading of `count` whose 0 is
+/// `first` (LN-1013).
+const INDEX_ZERO: Ratio = Ratio { num: 0, den: 1 };
+
+/// `index`, the built-in unit of a position (LN-1013): a reading of
+/// `count`, so as R101 says, an index minus an index is a count, an index
+/// plus or minus a count is an index, and two indexes never add.
+fn index_u() -> U {
+    U::Dim {
+        dim: Dim::new(),
+        scale: Ratio::ONE,
+        zero: Some(INDEX_ZERO),
+        how: "index".into(),
+        null: false,
+        den: 0,
+        fw: Fw::No,
+    }
+}
+
+/// Whether `e` holds `first` or `last` anywhere.
+fn has_anchor(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::First | ExprKind::Last { .. } => true,
+        ExprKind::Binary { lhs, rhs, .. } => has_anchor(lhs) || has_anchor(rhs),
+        ExprKind::Unary { operand, .. } => has_anchor(operand),
+        _ => false,
+    }
+}
+
+/// Whether a unit is `index` (LN-1013).
+fn is_index(u: &U) -> bool {
+    matches!(u, U::Dim { dim, scale, zero: Some(z), den: 0, .. }
+        if dim.is_empty() && *scale == Ratio::ONE && *z == INDEX_ZERO)
+}
+
 impl U {
     /// Whether this is a reading (R101).
     fn reading(&self) -> bool {
@@ -1436,7 +1471,7 @@ impl UnitChecker {
                 "`{}` is not a unit name: a unit is lower-case words joined by single `_`",
                 name.text
             ))
-        } else if norm == "count" || names::NON_NUMERIC_UNITS.contains(&norm) {
+        } else if norm == "count" || norm == "index" || names::NON_NUMERIC_UNITS.contains(&norm) {
             Some(format!("`{}` is built in", name.text))
         } else if names::collection(norm).is_some()
             || names::nullable_base(norm).is_some()
@@ -1623,6 +1658,15 @@ impl UnitChecker {
     ) -> Option<(Dim, Ratio)> {
         match &e.kind {
             ExprKind::Name(n) if n.norm == "count" => Some((Dim::new(), Ratio::ONE)),
+            ExprKind::Name(n) if n.norm == "index" => {
+                self.err(
+                    "L0711",
+                    n.span,
+                    "`index` is a position (LN-1013), a reading, so it can't be part of another unit".to_string(),
+                    "build units from `count`, the difference of two positions".into(),
+                );
+                None
+            }
             ExprKind::Name(n) if defs.get(&n.norm).is_some_and(|d| d.reading_of.is_some()) => {
                 let of = &defs[&n.norm].reading_of.as_ref().expect("checked").norm;
                 self.err(
@@ -1693,7 +1737,7 @@ impl UnitChecker {
         path: &mut Vec<String>,
     ) -> Option<(Dim, Ratio)> {
         let example = "e.g. `unit celsius is reading of kelvin offset 27_315/100;` or `unit timestamp_seconds is reading of seconds;`";
-        let problem = if of.norm == "count" {
+        let problem = if of.norm == "count" || of.norm == "index" {
             Some(format!(
                 "a reading is a point on a measured scale, and `count` has no unit; declare one: `unit {};`",
                 u.name.norm
@@ -1876,12 +1920,12 @@ impl UnitChecker {
         let null = names::nullable_base(unit).is_some();
         // A float's width is its unit's (LN-620).
         let float = names::letter(unit) == Some('f');
-        if word == "count" {
+        if word == "count" || word == "index" {
             return U::Dim {
                 dim: Dim::new(),
                 scale: Ratio::ONE,
-                zero: None,
-                how: "count".into(),
+                zero: (word == "index").then_some(INDEX_ZERO),
+                how: word.into(),
                 null,
                 den: 0,
                 fw: if float { Fw::B64 } else { Fw::No },
@@ -2084,6 +2128,7 @@ impl UnitChecker {
                 continue;
             };
             if word == "count"
+                || word == "index"
                 || self.by_name.contains_key(word)
                 || self.types.contains(word)
                 || self.reported.contains(word)
@@ -2114,7 +2159,7 @@ impl UnitChecker {
                 "L0710",
                 name.span,
                 format!(
-                    "unit `{word}` (in `{}`) is not declared: Lane has no built-in units except `count`",
+                    "unit `{word}` (in `{}`) is not declared: Lane has no built-in units except `count` and `index`",
                     name.text
                 ),
                 help,
@@ -2170,6 +2215,9 @@ impl UnitChecker {
     fn unit_named(&self, dim: &Dim, scale: Ratio, zero: Option<Ratio>) -> Option<String> {
         if dim.is_empty() && scale == Ratio::ONE && zero.is_none() {
             return Some("count".into());
+        }
+        if dim.is_empty() && scale == Ratio::ONE && zero == Some(INDEX_ZERO) {
+            return Some("index".into());
         }
         self.declared
             .iter()
@@ -2972,16 +3020,29 @@ impl UnitChecker {
         if gz.is_some() != wz.is_some() {
             // A reading where a difference is wanted, or the other way round
             // (R101).
-            let (gk, wk) = if gz.is_some() {
-                ("a reading", "a difference")
-            } else {
-                ("a difference", "a reading")
+            let positions =
+                (from == "index" && to == "count") || (from == "count" && to == "index");
+            let (gk, wk) = match (gz.is_some(), positions) {
+                (true, true) => ("a position", "how many"),
+                (false, true) => ("how many", "a position"),
+                (true, false) => ("a reading", "a difference"),
+                (false, false) => ("a difference", "a reading"),
             };
             let msg = format!(
                 "`{}` is {gk} ({from}), but {dest} is {wk} ({to})",
                 show(value)
             );
-            let help = if gz.is_some() {
+            let help = if from == "index" && to == "count" {
+                format!(
+                    "a position is an `index` (LN-1013): name the destination `__index_i`, or take how far it is from another position (`{0} - start__index_i` is a count); `to_count({0})` is its count from `first`",
+                    show(value)
+                )
+            } else if from == "count" && to == "index" {
+                format!(
+                    "a position is written from another position and a count (LN-1013): `start__index_i + {0}`; if the destination holds how many, name it `__count_i`",
+                    show(value)
+                )
+            } else if gz.is_some() {
                 format!(
                     "a difference is one reading minus another (`{} - start__{from}_i` is {to}); if the destination holds a reading, name it in a reading unit",
                     show(value)
@@ -3231,6 +3292,21 @@ impl UnitChecker {
         }
         let add = op == BinOp::Add;
         match (l.1.reading(), r.1.reading()) {
+            // `x[first + (first + w)]`: the anchor counted twice is the
+            // checker's L0826, reported there.
+            (true, true) if add && is_index(&l.1) && has_anchor(r.0) => U::Skip,
+            (true, true) if add && is_index(&l.1) => {
+                self.err(
+                    "L0716",
+                    whole.span,
+                    format!(
+                        "`{}` adds two positions; a position moves by a count, and two positions subtract to one",
+                        show(whole)
+                    ),
+                    "`first`, `last`, and a value named `__index_i` are positions (LN-1013): write `x[at__index_i + k__count_i]`, not `x[first + at__index_i]`; `to_count(at__index_i)` is a position's count from `first`".into(),
+                );
+                U::Skip
+            }
             (true, true) if add => {
                 let difference = self.difference_name(&l.1);
                 self.err(
@@ -3530,9 +3606,27 @@ impl UnitChecker {
         );
     }
 
-    /// An index, size, or view bound: `count` (L0714).
-    fn index(&mut self, e: &Expr, what: &str) {
+    /// A position, an index or a view's start: an `index` (LN-1013),
+    /// `first` or `last` plus or minus a count, or a position held in a
+    /// value. A count written alone is the checker's L0827 (R99), whose
+    /// fix-it writes `first + ` before it, so it isn't reported again here.
+    fn position(&mut self, e: &Expr, what: &str) {
         let u = self.expr(e);
+        if is_index(&u) {
+            return;
+        }
+        if let U::Dim {
+            dim,
+            scale,
+            zero: None,
+            den: 0,
+            ..
+        } = &u
+        {
+            if dim.is_empty() && *scale == Ratio::ONE {
+                return;
+            }
+        }
         if let U::Dim {
             dim,
             scale,
@@ -3547,7 +3641,72 @@ impl UnitChecker {
                     "L0308",
                     e.span,
                     format!(
-                        "{what} counts positions, so it is a whole number, but `{}` is fixed point",
+                        "{what} is a position, so it is a whole number, but `{}` is fixed point",
+                        show(e)
+                    ),
+                    "round it to a whole number first, stored in a `_i` name: `variable k__count_i range ? := x__count_q.round_toward_zero();` (LN-108)".into(),
+                );
+                return;
+            }
+            let msg = format!(
+                "{what} is a position, so it is an `index`, but {}",
+                self.describe(e, dim, *scale, *zero, how)
+            );
+            self.err(
+                "L0714",
+                e.span,
+                msg,
+                "write it from an anchor and a count, `x[first + k__count_i]`, or hold the position in an `__index_i` name; strip a unit deliberately with `to_count(...)`"
+                    .into(),
+            );
+        }
+    }
+
+    /// A view's length, which the parser works out from its two ends
+    /// (LN-010): a count. One that runs from `first` to `last - k` is
+    /// `last - k` there, `first` being 0, so it is an `index` taken as
+    /// its count from `first` (LN-1013).
+    fn view_length(&mut self, e: &Expr) {
+        fn has_last(e: &Expr) -> bool {
+            match &e.kind {
+                ExprKind::Last { .. } => true,
+                ExprKind::Binary {
+                    op: BinOp::Add | BinOp::Sub,
+                    lhs,
+                    ..
+                } => has_last(lhs),
+                _ => false,
+            }
+        }
+        let u = self.expr(e);
+        if is_index(&u) && has_last(e) {
+            return;
+        }
+        self.index_of_u(e, u, "a view's length");
+    }
+
+    /// A size, a capacity, or a view's length: how many, a `count` (L0714).
+    fn index(&mut self, e: &Expr, what: &str) {
+        let u = self.expr(e);
+        self.index_of_u(e, u, what);
+    }
+
+    fn index_of_u(&mut self, e: &Expr, u: U, what: &str) {
+        if let U::Dim {
+            dim,
+            scale,
+            zero,
+            how,
+            den,
+            ..
+        } = &u
+        {
+            if *den > 0 {
+                self.err(
+                    "L0308",
+                    e.span,
+                    format!(
+                        "{what} counts, so it is a whole number, but `{}` is fixed point",
                         show(e)
                     ),
                     "round it to a whole number first, stored in a `_i` name: `variable k__count_i range ? := x__count_q.round_toward_zero();` (LN-108)".into(),
@@ -3556,7 +3715,7 @@ impl UnitChecker {
             }
             if !dim.is_empty() || *scale != Ratio::ONE || zero.is_some() {
                 let msg = format!(
-                    "{what} counts positions, so it is `count`, but {}",
+                    "{what} is how many, so it is a `count`, but {}",
                     self.describe(e, dim, *scale, *zero, how)
                 );
                 self.err(
@@ -4063,14 +4222,14 @@ impl UnitChecker {
                     return may_be_null(value);
                 }
                 for i in indices {
-                    self.index(i, "an index");
+                    self.position(i, "an index");
                 }
                 self.name_u(&base.norm)
             }
             ExprKind::Element { base, indices } => {
                 let b = self.expr(base);
                 for i in indices {
-                    self.index(i, "an index");
+                    self.position(i, "an index");
                 }
                 b
             }
@@ -4140,7 +4299,8 @@ impl UnitChecker {
             }
             // R99: a position, counted like `.capacity()`. What is indexed is
             // checked where it is indexed.
-            ExprKind::First | ExprKind::Last { .. } => count_u(),
+            // R99, LN-1013: an anchor is a position, an `index`.
+            ExprKind::First | ExprKind::Last { .. } => index_u(),
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
@@ -4205,17 +4365,17 @@ impl UnitChecker {
             } => {
                 // A view holds its array's elements, with their unit.
                 let b = self.expr(base);
-                self.index(start, "a view's start");
+                self.position(start, "a view's start");
                 if let Some(len) = length {
-                    self.index(len, "a view's length");
+                    self.view_length(len);
                 }
                 for part in rest {
                     match &part.length {
-                        None => self.index(&part.start, "an index"),
+                        None => self.position(&part.start, "an index"),
                         Some(len) => {
-                            self.index(&part.start, "a view's start");
+                            self.position(&part.start, "a view's start");
                             if let Some(len) = len {
-                                self.index(len, "a view's length");
+                                self.view_length(len);
                             }
                         }
                     }
@@ -4881,8 +5041,9 @@ impl UnitChecker {
                         self.store(item, &got, a, &what, None, dest);
                     }
                 }
+                // A position in the set's order (LN-1013).
                 if m == Method::IndexOf {
-                    count_u()
+                    index_u()
                 } else {
                     U::Skip
                 }
@@ -4893,11 +5054,12 @@ impl UnitChecker {
                 None => U::Skip,
             },
             Method::WithoutFirst | Method::WithoutLast => U::Skip,
+            // Where the text was found: a position (LN-1013).
             Method::Find | Method::FindLast => {
                 args.iter().for_each(|a| {
                     self.expr(a);
                 });
-                count_u()
+                index_u()
             }
             Method::StartsWith => {
                 args.iter().for_each(|a| {

@@ -60,14 +60,14 @@ constant PEARS__COUNT_I := 3;
 // The length of the line at the start of `text`, without its line break
 // or a carriage return before it.
 function line_length__count_i(text__text[]) range 0 .. CAPACITY__COUNT_I {
-    constant NEWLINE__COUNT_I_N := text__text.find("\n");
+    constant NEWLINE__INDEX_I_N := text__text.find("\n");
     variable length__count_i range 0 .. CAPACITY__COUNT_I := text__text.used();
-    start context_end on NEWLINE__COUNT_I_N {
+    start context_end on NEWLINE__INDEX_I_N {
         null {
             leave context_end;
         }
         not null {
-            length__count_i := NEWLINE__COUNT_I_N;
+            length__count_i := NEWLINE__INDEX_I_N - first;
             leave context_end;
         }
     } end context_end
@@ -239,11 +239,11 @@ function top__letter_count_set(tallies__letter_count_set order (count__count_i d
 procedure ends(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) {
     constant FIRST__LETTER_COUNT_N := tallies__letter_count_set.first();
     constant LAST__LETTER_COUNT_N := tallies__letter_count_set.last();
-    constant AT__COUNT_I_N := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
-    return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_I_N is null);
+    constant AT__INDEX_I_N := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
+    return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__INDEX_I_N is null);
     write_output("{FIRST__LETTER_COUNT_N.letter__character}\n");
     write_output("{LAST__LETTER_COUNT_N.letter__character}\n");
-    write_output("{AT__COUNT_I_N}\n");
+    write_output("{AT__INDEX_I_N}\n");
     return;
 }
 

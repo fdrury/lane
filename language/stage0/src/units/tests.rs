@@ -384,7 +384,7 @@ fn built_ins_have_units() {
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    n__count_i := character_code(c__character) - character_code(\"0\");\n",
-        "    variable at__count_i_n range ? := \"abc\".find(\"b\");\n",
+        "    variable at__index_i_n range ? := \"abc\".find(\"b\");\n",
         "    variable p__metres_i_n range ? := \"12\".parse_integer();\n",
         "    n__count_i := file_length(\"x.txt\");\n",
         "    write_output(to_bits8(n__count_i));\n",
@@ -1208,4 +1208,45 @@ fn readings_and_differences_follow_their_rules() {
     assert_eq!(check(line), vec!["L0713"], "{line}");
     let line = "    variable seen__celsius_i_set[2] range ? := {\n        a__celsius_i,\n    };\n";
     assert!(check(line).is_empty(), "{line}: {:?}", check(line));
+}
+
+/// LN-1013: `index` is a built-in reading of `count`. A position minus a
+/// position is a count, a position moves by a count, two positions never
+/// add, and a position is its own anchor in brackets.
+#[test]
+fn index_is_a_position() {
+    let decls = "    constant LINE__TEXT := \"key: value\";\n    constant AT__INDEX_I_N := LINE__TEXT.find(\":\");\n    variable p__index_i range ? := first;\n    variable n__count_i range ? := 0;\n    variable c__character := \" \";\n";
+    let check = |line: &str| body_codes(&format!("{decls}{line}"));
+    for fine in [
+        "    n__count_i := p__index_i - first;\n",
+        "    p__index_i := p__index_i + n__count_i;\n",
+        "    c__character := LINE__TEXT[p__index_i];\n",
+        "    c__character := LINE__TEXT[p__index_i + 1];\n",
+        "    write_output(LINE__TEXT[p__index_i .. last]);\n",
+        "    write_output(LINE__TEXT[first .. p__index_i]);\n",
+        "    n__count_i := to_count(p__index_i);\n",
+    ] {
+        assert!(check(fine).is_empty(), "{fine}: {:?}", check(fine));
+    }
+    for (bad, code) in [
+        ("    n__count_i := p__index_i;\n", "L0716"),
+        ("    p__index_i := n__count_i;\n", "L0716"),
+        (
+            "    c__character := LINE__TEXT[first + p__index_i];\n",
+            "L0716",
+        ),
+        ("    n__count_i := p__index_i * n__count_i;\n", "L0716"),
+        (
+            "    variable q__count_i_n range ? := LINE__TEXT.find(\":\");\n",
+            "L0716",
+        ),
+    ] {
+        assert_eq!(check(bad), vec![code], "{bad}");
+    }
+    // `index` is built in: a recipe can't declare it, nor build on it.
+    assert_eq!(recipe_codes("unit index;\n"), vec!["L0711"]);
+    assert_eq!(
+        recipe_codes("unit places is index * metres;\n"),
+        vec!["L0711"]
+    );
 }

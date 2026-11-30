@@ -1486,7 +1486,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Readings compare with readings, and `minimum` and `maximum` of readings are \
       readings; a reading never compares with, or is stored as, a difference, nor the \
       other way round. A reading converts by its scale and offset (celsius into \
-      fahrenheit is × 9/5 + 32), a difference by its scale only.",
+      fahrenheit is × 9/5 + 32), a difference by its scale only. The built-in `index` is \
+      a reading of `count` (LN-1013): a position minus a position is how many, a position \
+      moves by a count, and two positions never add, so `x[first + at__index_i]` is this \
+      error (write `x[at__index_i]`), and so is storing a position in a `__count_i` name \
+      (`at__index_i - first` is its count from the start).",
     ),
     (
         "L0717",
@@ -1520,12 +1524,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0714",
-        "Index or size is not a count",
-        "Array indices, array sizes, collection capacities, and a view's start and length \
-      count positions, so they are `count` (or a literal). A measurement used as a \
-      position, such as a volume indexing a table of ways, is converted deliberately with \
-      `to_count(volume__litres_i)`, which `lane units` lists; a value that is really a \
-      number of things is named `__count_i` (R44).",
+        "Index or size is not a position or a count",
+        "An array's index and a view's start are positions, `index` values (LN-1013): an \
+      anchor (`first`, `last`, or a value named `__index_i`) plus or minus a `count`. \
+      Array sizes, collection capacities, and a view's length are how many, so they are \
+      `count` (or a literal). A measurement used as a position, such as a volume indexing \
+      a table of ways, is converted deliberately with `to_count(volume__litres_i)`, which \
+      `lane units` lists, and written after an anchor; a value that is really a number of \
+      things is named `__count_i` (R44).",
     ),
     (
         "L0720",
@@ -2598,7 +2604,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       function, `return null if x is null;` (the result is nullable then). After the \
       guard, `x` is known present for the rest of the block.\n\
       A guard or `on` covers a name: copy a call's result or an array element into a \
-      constant first (`constant COMMA__COUNT_I_N := line__text.find(\",\");`). When a value \
+      constant first (`constant COMMA__INDEX_I_N := line__text.find(\",\");`). When a value \
       is genuinely right for the null case (a count of things not seen is 0), write it in \
       the `null` branch, where a reader can see the decision.",
     ),
@@ -2641,8 +2647,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
       start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1)]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
-      a key, so neither has an anchor. Positions that `find` and `index_of` give count \
-      from `first`: `line__text[first + COMMA__COUNT_I + 1 .. last]`.",
+      a key, so neither has an anchor. Positions that `find` and `index_of` give are \
+      `index` values (LN-1013), their own anchor: `line__text[COMMA__INDEX_I + 1 .. last]`, \
+      never `line__text[first + COMMA__INDEX_I]`, which adds two positions (L0716).",
     ),
     (
         "L0828",
