@@ -1191,6 +1191,8 @@ impl Compiler<'_> {
             return;
         };
         let decision = match (dest, self.table.ty(value).present()) {
+            // `--keep-checks` (LN-1129) keeps every check.
+            _ if crate::ranges::keep_checks() => Decision::Kept,
             (Dim::Fixed(d), Type::Text(Dim::Fixed(v))) if *v <= d => Decision::Omitted(format!(
                 "the text stored holds at most {v} characters, and `{}` holds {d}",
                 crate::units::show(target)
