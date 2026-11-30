@@ -1,17 +1,21 @@
 # Proposal: concurrency and timing
 
-Status: **decided; phases 1 and 2 of section 10 built, and the VM's
-simulation in logical time (section 7.2).** The owner decided LN-500 to
-LN-512 on 2026-11-26 and 2026-11-28; design notes 11.1 gives the result
+Status: **decided; phases 1, 2 and 4 of section 10 built, with the
+VM's simulation in logical time (section 7.2), the health step (4.4),
+and the coupling report (5.3).** The owner decided LN-500 to LN-512 on
+2026-11-26 and 2026-11-28; design notes 11.1 and 12.3 give the result
 and what is built. Where the decisions differ from this text, they win:
 a full channel drops its oldest item, so `send` gives no outcome
 (LN-504); budgets are never written in source (LN-510). The bakery is
 built in the form of LN-520, so its blocks are `key: value` pairs and a
 time names its unit in its key (`every__milliseconds: 5,`, LN-1260)
-rather than the sketches below. Still to build: WCET, response times,
-and `lane timing` (section 4), the health step (4.4), the coupling report
-and coverage (5.3), the kernel (7.1), time tables (LN-505), and multicore
-(3.9). It answers LN-072, where the owner said "get
+rather than the sketches below. The health step is a `health` block
+(LN-1300), told a `Task_Fault` (LN-1301); WCET is computed on the IR for
+one abstract core whose speed and costs a `target` block gives
+(`cycles_per__microseconds: 100,`, `cost_div: 40,`, LN-1306), and `lane
+timing` prints the report of section 4.3 with the coupling of 5.3 in it
+(LN-1311). Still to build: coverage of coupling (5.3), the kernel and
+its budget timer (7.1), time tables (LN-505), and multicore (3.9). It answers LN-072, where the owner said "get
 started on this". The decisions it asks for are at the end, and each one
 has an entry in the [findings register](../findings.md) (LN-500 to
 LN-512).

@@ -675,6 +675,13 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000) {
   `lane run` runs the tasks in logical time, fed by a script (`run { until__milliseconds:
   20, }`, `publish raw__rpm_i_shared { at__milliseconds: 0, value: 700, }`); `lane build`
   refuses a program with tasks until the kernel is built (LN-511).
+- A `health monitor {` block (`step`, `initial`, `capacity`, `separation__`, `deadline__`,
+  `budget__`) declares the health step, released by each fault: a job stopped at its
+  budget, a channel's first drop, an interrupt raised again too soon. Its step takes a
+  `Task_Fault` (LN-508). A script's `overrun filter { at__milliseconds: 10, }` stops a job.
+- `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
+  budget (L0874), and each task's response time against its deadline (L0873). A `target`
+  block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510).
 
 ## 12. Common mistakes
 

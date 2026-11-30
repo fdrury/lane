@@ -155,7 +155,7 @@ a real name carries its unit (L0406).
 | R50 | License: Apache-2.0. | Decided |
 | R51 | Retired (LN-316): there is no `++`, `--`, `+=`, `-=`, `*=`, or `/=`. A change is an assignment, `x := x + 1;` (6.2). Each shortcut is a targeted error whose fix-it is the assignment (L0111, L0110). | Retired; the errors are implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
-| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, and channels built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864); the kernel, timing analysis, and the health step not yet (LN-500 to LN-512) |
+| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, channels, and the health step built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864), with WCET and response times from `lane timing` (12.3); the kernel not yet (LN-500 to LN-512) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all := false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
@@ -239,7 +239,7 @@ points at its entry in the register.
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |
-| Tasks are steps, with shared values and channels (built on the VM, 11.1); still to build: the health step, budgets, `lane timing` with WCET and response times, the coupling report, the kernel and native code, time tables, and multicore | LN-500 to LN-512 |
+| Tasks are steps, with shared values, channels, and a health step (built on the VM, 11.1), timed by `lane timing` (12.3); still to build: budgets enforced by the kernel, coupling coverage, the kernel and native code, time tables, and multicore | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
 
 
@@ -3471,19 +3471,47 @@ listed at the end.
   interrupt raised early waits for its separation. Results don't depend
   on how long a job took, so a host run is evidence about the target's
   results whenever every deadline is met (LN-1266 for channels).
+- **The health step** (LN-508, section 4.4 of the proposal): a
+  `health` block declares an event task on the runtime's own fault
+  channel (LN-1300), told of each fault as a `Task_Fault`, a record the
+  language gives a program with tasks: what went wrong
+  (`OVERRUN__TASK_FAULT_KIND`, `DROPPED__TASK_FAULT_KIND`,
+  `EARLY__TASK_FAULT_KIND`), the task's or channel's number in bakery
+  order, and when, in the clock's unit (LN-1301). A job that runs past
+  its budget is stopped: its task keeps its old state, which met the
+  step's `-- requires`, nothing it published is seen (under logical
+  execution time a publication waits for the deadline), and what it sent
+  stays sent. A channel's first drop (LN-1264) and an interrupt raised
+  again while one waits (LN-1267) are faults too.
+
+  ```
+  procedure handled__health_log(old__health_log, fault__task_fault) {
+      variable new__health_log := old__health_log;
+      new__health_log.faults__count_i := minimum(old__health_log.faults__count_i + 1,
+              SEEN_LIMIT__COUNT_I);
+      ...
+      return new__health_log;
+  }
+  ```
+- **On the VM**, which has no real time, a script's `overrun task {
+  at__milliseconds: 30, }` makes that task's next job overrun: it runs,
+  then is stopped before it returns, and the fault is reported at its
+  release plus its budget (LN-1302). Every fault is written to the run's
+  output, with or without a health step (LN-1303).
+- **Timing** (12.3): `lane timing` gives each function's WCET, each
+  step's against its budget, and each task's response time against its
+  deadline, with the connections between tasks and the steps that read
+  the clock (the coupling report, section 5.3 of the proposal, LN-1311).
 - **Native code** refuses a program with tasks (L0701): Lane's own kernel
   comes first, with AUTOSAR Classic as a later target (LN-511), and the
   kernel is not built.
 
-Not built yet: the health step, told of an overrun and of a channel's
-first drop (LN-504, LN-508); budgets, enforced only by the kernel;
-WCET, response times, and `lane timing` (section 4 of the proposal); the
-coupling report and Taster's coupling coverage (5.3); the kernel itself
-(7.1); a time table of partitions (LN-505); and multicore (3.9), with
-data placed per core, cross-core communication only through
+Not built yet: budgets enforced on a target, by the kernel's budget
+timer (LN-508); Taster's coverage of the coupling (5.3); the kernel
+itself (7.1); a time table of partitions (LN-505); and multicore (3.9),
+with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193
-/ AC 20-193. The compiler will combine task timing with WCET to prove
-every deadline (schedulability analysis), or fail a proven build.
+/ AC 20-193.
 
 ### 11.2 Calibration (open)
 
@@ -3688,12 +3716,67 @@ source (LN-510); they are in the bakery, in the same units.
 
   A double can never be linked into a production build. Syntax is open.
 
-### 12.3 Timing analysis (proposed)
+### 12.3 Timing analysis (built in stage 0 for one abstract core)
 
-The compiler computes WCET per function and call path and the maximum
-stack depth. Timing budgets, set in the bakery (LN-510), fail the build when exceeded.
-Simple cores can be modelled exactly; cores with caches or multicore
-interference need abstract cache models or measurement.
+`lane timing prog.lane` (section 4 of the concurrency proposal,
+`timing.rs`) computes the worst-case execution time (WCET) of every
+function on the shared IR (13.11), for one simple core:
+- **Cycles per instruction.** Each IR instruction costs its opcode's
+  cycles from a cost table: a simple in-order core with no cache, one
+  word a whole number. An instruction whose work grows with what it
+  touches (a list, a fill, a collection's method, a text's search, a
+  record's fields, a text's holes) costs once per item, by the sizes the
+  types give (LN-1305).
+- **The target gives the model** (LN-510, LN-1306): a bakery `target`
+  block says how fast its core is, `cycles_per__microseconds: 100,` (a
+  unit of time the recipes declare), and changes any opcode's cycles,
+  `cost_div: 40,`. Such a target needs no `system` until Lane has a back
+  end for its core. With none, the abstract core runs one cycle per unit
+  of the clock (LN-1307). No `.lane` source states a time.
+- **Paths.** Every loop is a context a `restart` jumps back to, and every
+  other jump goes forward, so a WCET is the longest path: each loop
+  counts as its passes times its longest pass, innermost first, and each
+  call as the callee's WCET, with an array parameter's length taken from
+  the call. A recursive cycle runs at most its stated depth (R5,
+  LN-1309).
+- **Loop bounds come from the source** (LN-012, LN-1308): a for-each runs
+  at most its array's size, `.restarts() < N` at most N passes, a
+  counter the ranges follow (5.2) at most its range, an array
+  operation's loop the length it walks, and `-- decreases e;` at most the
+  largest `e` starts at. A loop with none makes its function's WCET
+  unbounded, and `lane timing` names the loop. The analysis is sound: no
+  pass costs more than its longest path, none runs more often than its
+  bound, and a test runs every example on the VM and checks no run takes
+  more cycles than its WCET.
+- **Tasks.** For a program with tasks, each step's WCET in the clock's
+  unit (rounded up) is checked against its task's budget (L0874), and
+  each task's worst-case response time is computed by fixed-priority
+  analysis from the budgets, with interrupts first and the blocking of a
+  channel with several senders (one `send`, LN-1312), and checked against
+  its deadline (L0873). A step with no WCET bound is L0875. Each is a
+  warning, and an error with `--proven` (LN-1310).
+
+```
+$ lane timing idle_speed.lane
+target ecu (cycles_per__microseconds: 100, the cost table with 1 opcode changed); times in microseconds
+
+steps (WCET in cycles, and in the clock's unit rounded up)
+  step                      task               WCET cycles  WCET  budget  verdict
+  tripped                   overspeed_switch   31           1     5       covered
+  filtered__speed_filter    speed_input        193          2     40      covered
+  ...
+
+tasks, highest priority first
+  #  name               kind       priority  release                  deadline  budget  blocking  response  verdict
+  0  overspeed_switch   interrupt  1         vector exti3, 500 apart  200       5       1         6         met
+  ...
+```
+
+Not built: the WCET of the proven build's code (LN-1313), budgets on
+functions in a target block (LN-1315), the stack depth, the kernel's own
+time (LN-1312), and cores with caches or multicore interference, which
+need abstract cache models or measurement (the proposal exports Lane's
+loop bounds to such tools instead).
 
 ---
 
@@ -4044,8 +4127,9 @@ for the owner (LN-833).
   recipes declare that converts exactly to the clock's (LN-1260, L0863).
   The scheduling words (`task`, `interrupt`, `step`, `initial`,
   `every`, `separation`, `deadline`, `budget`, `vector`, `clock`,
-  `core`) are reserved in the bakery and name no block (LN-512); there
-  is no priority to write (LN-506), and `core` waits for multicore.
+  `core`, `health`) are reserved in the bakery and name no block
+  (LN-512); there is no priority to write (LN-506), and `core` waits
+  for multicore.
 
   ```
   program idle_speed {
@@ -4096,8 +4180,36 @@ for the owner (LN-833).
   step has one (a constant of the program, or a whole number or flag),
   a `deadline__<unit>`, and a `budget__<unit>`. A `shared` value has its
   `initial`, a `channel` its `capacity` (1 to 65,536); either may be
-  `outside: true` (LN-1262). The form is L0883, the values L0884, and
-  the wiring against the program L0856 to L0859 and L0863.
+  `outside: true` (LN-1262). A `health` block, at most one, declares the
+  health step: an event task's keys but `on`, and the `capacity` of its
+  fault channel (LN-1300):
+
+  ```
+  health monitor {
+      step: handled__health_log,
+      initial: HEALTHY__HEALTH_LOG,
+      capacity: 4,
+      separation__milliseconds: 1,
+      deadline__milliseconds: 1,
+      budget__microseconds: 20,
+  }
+  ```
+
+  The form is L0883, the values L0884, and the wiring against the
+  program L0856 to L0859 and L0863.
+- **Timing (LN-510, 12.3).** A `target` block may give the timing model
+  `lane timing` uses: `cycles_per__<unit>`, its core's cycles in one unit
+  of time the recipes declare (L0876 if it isn't one), and
+  `cost_<opcode>`, any IR opcode's cycles. A target with a speed needs no
+  `system`: Lane analyses it, and `lane build --target` refuses it until
+  Lane has a back end for its core (LN-1306).
+
+  ```
+  target ecu {
+      cycles_per__microseconds: 100,
+      cost_div: 40,
+  }
+  ```
 - **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
   the `operators` in one expression (10,000, up to 100,000), and an
   array's `dimensions` (8, at most 8), for every file of the build
@@ -4966,8 +5078,8 @@ design"):
 22. **Calibration** storage class (LN-024): decided, as the hardware and
     calibration proposal; its decisions are LN-560 to LN-573.
 23. **Concurrency and timing architecture** (11.1) (LN-072): decided
-    (LN-500 to LN-512) and built on the VM; timing analysis and the
-    kernel remain.
+    (LN-500 to LN-512) and built on the VM, with the health step and
+    timing analysis (12.3); the kernel remains.
 25. Sorting arrays and a `remove(key)` for sets and maps (the containers
     themselves are R92) (LN-134, LN-057).
 27. A compact language reference (LN-187). The formal grammar is

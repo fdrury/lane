@@ -12,8 +12,11 @@ described in the [design notes](../design-notes.md) 13.2 and its grammar
 in [grammar.md](../grammar.md) 5; holes that name a format are built too
 (LN-660). Tasks, interrupts, shared values, and channels are built too, in the
 same form (LN-663, LN-500 to LN-512, design notes 13.2 and 11.1): `task`,
-`interrupt`, `shared`, and `channel` blocks, with each time naming its
-unit in its key (`every__milliseconds: 5,`, LN-1260). What is left:
+`interrupt`, `health`, `shared`, and `channel` blocks, with each time
+naming its unit in its key (`every__milliseconds: 5,`, LN-1260, LN-1300);
+and a `target` block may give the timing model `lane timing` uses
+(`cycles_per__microseconds: 100,`, `cost_div: 40,`), with no `system`
+when Lane has no back end for its core (LN-1306). What is left:
 fetching over the network (LN-661) and the complexity lint (LN-662). It answered LN-249 (one
 bakery redesign session) and LN-473 (one word for module and library);
 each decision has an entry in the [findings register](../findings.md),

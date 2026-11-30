@@ -148,8 +148,9 @@ name = word - keyword .
    `lane keywords` prints with each word's scope. Two more scopes have
    words with no token of their own (LN-512): the bakery's scheduling
    words (`task`, `interrupt`, `step`, `initial`, `every`, `separation`,
-   `deadline`, `budget`, `vector`, `clock`, `core`) are reserved only in
-   the bakery, where they name no block (`BakeryWord`); and `channel`
+   `deadline`, `budget`, `vector`, `clock`, `core`, `health`) are
+   reserved only in the bakery, where they name no block (`BakeryWord`);
+   and `channel`
    and `shared` are only the last word of a connection's name, as
    `queue` is of a collection's, so they lex as part of a name. *)
 keyword = source_keyword | proof_keyword .
@@ -951,8 +952,8 @@ Bakery = { BakeryBlock } .
 
 (* A block: its kind (`project`, `dependency`, `format`, `target`,
    `program`, `limits`, `lints`, and for a program with tasks `task`,
-   `interrupt`, `shared`, and `channel`, LN-501), its name, and its
-   pairs. Checked:
+   `interrupt`, `health`, `shared`, and `channel`, LN-501, LN-1300), its
+   name, and its pairs. Checked:
    `limits` and `lints` have no name and every other kind has one (L0883);
    one pair per line, and the closing `}` on its own line (L0603). *)
 BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
@@ -982,7 +983,10 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
    `unit`. A time names its unit after `__`, as `memory__mebibytes`
    does: `every__milliseconds`, `offset__`, `separation__`,
-   `deadline__`, and `budget__` (LN-1260). *)
+   `deadline__`, and `budget__` (LN-1260). A `target`'s timing model
+   (LN-1306) is `cycles_per__<unit>`, its core's cycles in one unit of
+   time, and `cost_<opcode>`, an IR opcode's cycles, any opcode `lane
+   ir` names (L0883 for another). *)
 BakeryKey = name | "unit" | "on" .
 
 (* A value: text, a whole number, a flag, or a name. Nothing is computed:
@@ -1017,6 +1021,11 @@ format money {
 target server {
     system: "linux-x86-64",
     memory__mebibytes: 1024,
+}
+
+target ecu {
+    cycles_per__microseconds: 168,
+    cost_div: 40,
 }
 
 program tools::compare_routes {
@@ -1069,6 +1078,15 @@ interrupt wheel_edge {
     separation__microseconds: 200,
     deadline__microseconds: 200,
     budget__microseconds: 2,
+}
+
+health monitor {
+    step: handled__health_log,
+    initial: HEALTHY__HEALTH_LOG,
+    capacity: 4,
+    separation__milliseconds: 1,
+    deadline__milliseconds: 1,
+    budget__microseconds: 20,
 }
 ```
 
