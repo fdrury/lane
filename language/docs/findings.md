@@ -8242,7 +8242,7 @@ path. The stage 1 lexer keeps bytes everywhere; the difftest lists
 inside byte by byte, as the rest of the literal is.
 
 #### LN-1129: Stage 0 can print its IR but not read it, which the first stage 1 target needs
-- Status: fixed (46c5361, fad203f): `lane ir` writes the complete IR text (`-o file.ir`), `lane run --ir` and `lane build --ir` read it back (L0270 to L0272), and `--keep-checks` keeps every run-time check; open questions are LN-1331 to LN-1335
+- Status: fixed (301b293, 90f3261): `lane ir` writes the complete IR text (`-o file.ir`), `lane run --ir` and `lane build --ir` read it back (L0270 to L0272), and `--keep-checks` keeps every run-time check; open questions are LN-1331 to LN-1335
 - Source: stage 1 lexer, 2026-11-29; self-hosting.md, section 6
 - Rules: R15, R52; related LN-322, LN-323
 
