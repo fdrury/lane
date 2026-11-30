@@ -5421,7 +5421,7 @@ replaced with `.. last`.
 ---
 
 #### LN-1342: A whole-number built-in the ranges didn't list kept no range check where it was stored
-- Status: fixed (395b5af)
+- Status: fixed (395b5af, 80a02c6)
 - Source: building LN-923, 2026-11-30
 - Rules: R22, R100; LN-923, LN-549
 
@@ -5444,6 +5444,9 @@ whole number without a rule: `to_bits8` to `to_bits64`, `to_byte`,
 `character_from_code`, `compare`, the float conversions, `read_file`,
 `argument`, and the file and connection procedures give no whole
 number; `to_fixed` of a whole number is removed by the unit checker.
+The test caught the scenario built-ins main added meanwhile
+(`run_until`, `raise`, `overrun`, `watch`, LN-1265), which give
+nothing (80a02c6).
 `lane ranges` on every tracked program is unchanged. A `range ?` can
 still pass over a store with no interval (LN-1370).
 
