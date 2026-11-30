@@ -56,7 +56,7 @@ sits in the section where it was registered, whatever its ID):
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
 | Language design | 001-1352 | 97 | 18 | 67 | 185 | 7 | 1 | 2 | 377 |
 | Consistency audit, 2026-11-29 | 987-1144 | 10 | 0 | 5 | 20 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-1353 | 18 | 0 | 0 | 18 | 0 | 0 | 0 | 36 |
+| Compiler and checker | 079-1370 | 17 | 0 | 0 | 20 | 0 | 0 | 0 | 37 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
 | Tooling | 140-672 | 5 | 1 | 2 | 8 | 0 | 0 | 0 | 16 |
@@ -76,7 +76,7 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1335 | 13 | 3 | 1 | 6 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1364 | 12 | 13 | 5 | 6 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **270** | **41** | **98** | **327** | **8** | **1** | **2** | **747** |
+| **Total** | | **269** | **41** | **98** | **329** | **8** | **1** | **2** | **748** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -5420,30 +5420,67 @@ replaced with `.. last`.
 
 ---
 
-#### LN-1342: A whole-number built-in the ranges don't list keeps no range check where it is stored
-- Status: open
+#### LN-1342: A whole-number built-in the ranges didn't list kept no range check where it was stored
+- Status: fixed (395b5af)
 - Source: building LN-923, 2026-11-30
-- Rules: R22, R100; LN-923
+- Rules: R22, R100; LN-923, LN-549
 
 The range checker's interval of a built-in's result (`ranges.rs`,
-`call_iv`) lists each whole-number built-in; one it doesn't list falls
-to `fn_result`, which gives no interval, and a store of a value with no
-interval keeps no range check. Building LN-923, `to_fixed(y)` of a
-float stored `51.00` into a name of range `-50.0 .. 50.0` until it was
-given the whole 64-bit interval. Every built-in today is listed, so no
-program is wrong, but a new one stores unchecked unless someone
-remembers. Fix: a built-in that gives a whole number and isn't listed
-gets the whole 64-bit interval, and a test walks `builtins::ALL`.
+`call_iv`) listed each whole-number built-in; one it didn't list fell to
+`fn_result`, which gave no interval, and a store of a value with no
+interval was taken as proved, so it kept no range check. An invariant
+inferred for a declared range (LN-549) passed over such a store too.
+Building LN-923, `to_fixed(y)` of a float stored `51.00` into a name of
+range `-50.0 .. 50.0` until it was given the whole 64-bit interval.
+Every built-in was listed, so no program was wrong, but a new one would
+have stored unchecked. Fixed: every built-in has an entry in
+`ranges::builtin_range` (a rule of its own, any 64-bit number, or no
+whole number), one without an entry gives any 64-bit number, and a test
+walks `builtins::ALL` (and checks that one the operators type as a
+whole number isn't marked as giving none). A single value stored into a
+declared range whose interval isn't known is checked, never proved,
+inferred invariants included. The audit found no built-in giving a
+whole number without a rule: `to_bits8` to `to_bits64`, `to_byte`,
+`character_from_code`, `compare`, the float conversions, `read_file`,
+`argument`, and the file and connection procedures give no whole
+number; `to_fixed` of a whole number is removed by the unit checker.
+`lane ranges` on every tracked program is unchanged. A `range ?` can
+still pass over a store with no interval (LN-1370).
 
-#### LN-1343: A decimal literal beyond a whole number checks clean and stops when run
-- Status: open
+#### LN-1343: A decimal literal beyond a whole number checked clean and stopped when run
+- Status: fixed (c5566e7)
 - Source: building LN-994, 2026-11-30
 - Rules: R100; L0106, L1009
 
-`constant BIG__COUNT_I := 9_999_999_999_999_999_999;` passes `lane
-check`, and `lane run` stops with L1009 every time. A binary or hex
-whole number beyond 2^63 - 1 is L0106 when checking (LN-994). Fix: the
-same check for a decimal one, which can never be a value.
+`constant BIG__COUNT_I := 9_999_999_999_999_999_999;` passed `lane
+check`, and `lane run` stopped with L1009 every time. A binary or hex
+whole number beyond 2^63 - 1 is L0106 when checking (LN-994). Fixed: the
+parser checks a decimal one the same way: at most 2^63 - 1, or 2^63
+straight after a unary `-` (the least whole number); beyond, it is
+L0106 (`` `9_999_999_999_999_999_999` is beyond the largest whole
+number ``, with the 64-bit range in the help). A range bound beyond 64
+bits is now L0106 too, where it was L0722. Neither lexer changes, so
+the stage 1 token listings still match.
+
+#### LN-1370: A `range ?` passes over a store whose interval isn't known
+- Status: open
+- Source: fixing LN-1342, 2026-11-30
+- Rules: R22, R98, R100; LN-1342
+
+The range checker's interval of an expression (`ranges.rs`, `eval`) is
+`None` for three things: `null`, a value that never exists (an empty
+queue's item, a quotient whose divisor is always 0), and a value it
+knows nothing of (a call `fn_result` doesn't know). A store into a
+declared range now treats `None` other than `null` as any whole number
+and keeps its check (LN-1342), which costs nothing where no value
+exists. A `range ?` can't do the same, since there the first two must
+stay empty: treating them as unknown made several tests' programs
+L0723 (empty queues and maps, a quotient by a `?` that is only 0). So a
+`range ?` passes over a store it knows nothing of, and its range may
+miss that store's values. No tracked program has one (a probe found
+none), and every built-in now has an interval. Suggested fix: give `eval` an
+unknown distinct from empty, so a `?` stored from an unknown value is
+L0723.
 
 ## Engines and native
 
