@@ -1875,7 +1875,7 @@ first, then store it only after checking `.size()`) needs the store to
 use the text's size, not its capacity, on every engine and natively.
 
 #### LN-292: `write_output` keeps its whole-number form
-- Status: fixed (736a47b), as decided (owner, 2026-11-25): `write_output` and `write_error` of a whole number are L0250, whose help writes the hole (`write_output("{count__count_i}")`), or, for a value with an operator, a constant first; every program is migrated (the projects, the examples, and the Rust test programs), the fuzz generator too. A value whose expression has an error of its own is reported by that error alone
+- Status: fixed (65ed76c), as decided (owner, 2026-11-25): `write_output` and `write_error` of a whole number are L0250, whose help writes the hole (`write_output("{count__count_i}")`), or, for a value with an operator, a constant first; every program is migrated (the projects, the examples, and the Rust test programs), the fuzz generator too. A value whose expression has an error of its own is reported by that error alone
 - Source: R120 build; related LN-244
 - Rules: R13, R120
 
@@ -4091,7 +4091,7 @@ code is bits. Recommended: (a), the owner's wording of LN-647, and the
 literal still says it is a raw pattern.
 
 #### LN-1240: Writing a computed number takes a context of five lines
-- Status: fixed (736a47b); decided (owner, 2026-11-29): option (a), a hole holds a call, an element, or a field of one (`"{total__count_i(xs__count_i)}"`, `"{grid__character[first + k]}"`, `"{spot__spot(k).x__count_i}"`), any expression inside its brackets, no operator outside them and no text literal (L0115). Both lexers take it as written and the parser reads it; on the VM and natively (`holes_hold_calls_elements_and_fields`); the fuzz generator writes calls and elements in holes; the LN-292 migration's contexts became one-line writes where a hole holds the value
+- Status: fixed (65ed76c); decided (owner, 2026-11-29): option (a), a hole holds a call, an element, or a field of one (`"{total__count_i(xs__count_i)}"`, `"{grid__character[first + k]}"`, `"{spot__spot(k).x__count_i}"`), any expression inside its brackets, no operator outside them and no text literal (L0115). Both lexers take it as written and the parser reads it; on the VM and natively (`holes_hold_calls_elements_and_fields`); the fuzz generator writes calls and elements in holes; the LN-292 migration's contexts became one-line writes where a hole holds the value
 - Source: LN-292 build, 2026-11-29
 - Rules: R97, R120; related LN-292, LN-004
 
@@ -4978,7 +4978,7 @@ read-only copies (R37).
 
 
 #### LN-300: Choices have no order for `minimum` and `maximum`
-- Status: fixed (736a47b), as decided (owner, 2026-11-25): written `ordered choice Gear { ... }`; `ordered` is a keyword only where types are declared, in recipes and `.liner` specs (a new K11 scope, `declarations`, which `lane keywords` prints), and a name in a program. Two members of one ordered choice take `<`, `<=`, `>`, `>=`, `minimum` and `maximum` by declaration order, on the VM and natively; any other choice is L0810, whose help writes `ordered choice X { ... }`; two different choices are L0810; `ordered record` is L0251. The coreutils statuses that were combined by order are ordered, listed best to worst, and their 14 `worse__...` helpers are gone for `maximum` (`Numfmt_Status` lists INVALID before FAILED; its exit codes are unchanged). Tests `ordered_choices_run_natively`, `only_an_ordered_choice_orders`; the fuzz generator writes ordered choices and compares them
+- Status: fixed (65ed76c), as decided (owner, 2026-11-25): written `ordered choice Gear { ... }`; `ordered` is a keyword only where types are declared, in recipes and `.liner` specs (a new K11 scope, `declarations`, which `lane keywords` prints), and a name in a program. Two members of one ordered choice take `<`, `<=`, `>`, `>=`, `minimum` and `maximum` by declaration order, on the VM and natively; any other choice is L0810, whose help writes `ordered choice X { ... }`; two different choices are L0810; `ordered record` is L0251. The coreutils statuses that were combined by order are ordered, listed best to worst, and their 14 `worse__...` helpers are gone for `maximum` (`Numfmt_Status` lists INVALID before FAILED; its exit codes are unchanged). Tests `ordered_choices_run_natively`, `only_an_ordered_choice_orders`; the fuzz generator writes ordered choices and compares them
 - Source: LN-255 build (`projects/coreutils/`)
 - Rules: R80, R88
 
@@ -7109,7 +7109,7 @@ when compiling, and so does rustc for an unstable feature. Suggested
 fix: report L0701 from `lane check` too, since every engine lacks it.
 
 #### LN-731: A typed literal `1__count_i` gives three errors, one asking for `1_cou_nti`
-- Status: fixed (74e5089): a number followed by `__` and a letter is one L0106, "`1__count_i` is a named literal, decided but not built yet (LN-317, LN-1144)", whose help writes `x__count_i + 1` for `0` and `1` and a named constant for any other number; the token is the number alone and its L0851 is dropped; stage 1 lists it the same (`tests/named-literals.lane`); test `a_named_literal_is_one_l0106`
+- Status: fixed (4940e76): a number followed by `__` and a letter is one L0106, "`1__count_i` is a named literal, decided but not built yet (LN-317, LN-1144)", whose help writes `x__count_i + 1` for `0` and `1` and a named constant for any other number; the token is the number alone and its L0851 is dropped; stage 1 lists it the same (`tests/named-literals.lane`); test `a_named_literal_is_one_l0106`
 - Source: reference card (LN-480); related LN-317
 - Rules: R105, R108
 
@@ -8279,7 +8279,7 @@ reader's. Expected: a recipe's types read a module's types through a
 imported is checked only in the programs that name the record.
 
 #### LN-1163: The stage 1 lexer reads no float exponent, and kept a glued suffix's `e`
-- Status: fixed (9bef604, after 7330ade): the stage 1 number scanner takes `e`, a sign and digits after the digits and any fraction, as stage 0 does (LN-621), and its printer writes a missing sign as `+` (`1.0e300f` lists as `1.0e+300`); `language/stage1/tests/exponents.lane` holds the forms, and the difftest matches on every file
+- Status: fixed (fa3658f, after 7330ade): the stage 1 number scanner takes `e`, a sign and digits after the digits and any fraction, as stage 0 does (LN-621), and its printer writes a missing sign as `+` (`1.0e300f` lists as `1.0e+300`); `language/stage1/tests/exponents.lane` holds the forms, and the difftest matches on every file
 - Source: LN-1128's difftest, 2026-11-29
 - Rules: R59, R60; related LN-621
 
