@@ -74,9 +74,9 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-1346 | 10 | 1 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1108 | 1 | 2 | 2 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1335 | 13 | 3 | 2 | 5 | 0 | 0 | 0 | 23 |
-| Concurrency build | 1260-1318 | 11 | 9 | 9 | 2 | 0 | 0 | 0 | 31 |
+| Concurrency build | 1260-1364 | 12 | 13 | 5 | 6 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **267** | **36** | **105** | **317** | **8** | **1** | **2** | **736** |
+| **Total** | | **268** | **40** | **101** | **321** | **8** | **1** | **2** | **741** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -8624,7 +8624,7 @@ no unit written. Built: (a), the form most like the existing bakery;
 (b) can replace it with no change to the steps.
 
 #### LN-1261: The keys of task, interrupt, shared, and channel blocks
-- Status: decided in part (owner, 2026-11-30): the keys as built (7ad1d00), but a project must be able to hold several programs with tasks (two ECUs' programs in one project), so each block names its program or the blocks nest; to design and build now rather than later
+- Status: fixed (c36b5f9): as decided (owner, 2026-11-30), a project holds several programs with tasks: each `task`, `interrupt`, `health`, `shared`, and `channel` block names its program, `program: idle_speed,` (nesting was the other option); the keys otherwise as built (7ad1d00); a connection between two programs is LN-1360
 - Source: concurrency build, 2026-11-29; proposal 3.3, 3.7
 - Rules: R34, R45; LN-501, LN-507, LN-509
 
@@ -8644,8 +8644,18 @@ name (`speed__rpm_i_shared`) and has `initial`; a `channel` has
 `capacity`, 1 to 65,536. An `initial` is a whole number, `true` or
 `false`, or a constant of the program; a fixed-point or record value is
 always a constant. `priority` and `core` are refused with help (LN-506,
-LN-505). Open: several programs with tasks in one bakery would need
-each block to name its program.
+LN-505). Built for several programs (c36b5f9): each block's required
+`program` key names a `program` block with a `clock` (a path for a
+program in a folder, `program: ecus::brake,`; L0884 otherwise), names
+are each program's own (two programs may each have a task `sensor`),
+and a program has at most one health step. `lane run`, `lane timing`,
+and `lane check` take the program whose file they are given, and the
+timing report names it. Nesting the blocks inside the `program` block,
+as ARINC 653 nests a partition's processes and ports, was the other
+option; naming the program keeps the bakery's one shape and says where
+each block belongs in the block itself, as an AUTOSAR ECU extract maps
+each component to its ECU (proposal 3.3 compares AUTOSAR, ARINC 653 and
+Simulink).
 
 #### LN-1262: `outside: true` marks a connection the world outside writes
 - Status: decision needed (built, 7ad1d00)
@@ -8657,9 +8667,11 @@ describe (LN-035, not designed), and on the VM by a test script. Without
 a mark, the wiring check refuses a connection that steps read and no
 step writes. Built: `outside: true,` in a `shared` or `channel` block
 says the world outside the program is its one writer; a step may not
-write it too (L0856), and only such a connection may be fed by a script
-(L0865). When registers are designed, an interrupt step that reads one
-may replace most uses; the key may then become a register's name.
+write it too (L0856), and only such a connection may be written by a
+test program's scenario (L0865, LN-1265). When registers are designed,
+an interrupt step that reads one may replace most uses; the key may then
+become a register's name. A connection another program of the project
+writes is LN-1360.
 
 #### LN-1263: A connection's range is written on each step's parameter
 - Status: decided (owner, 2026-11-30): as built (bfaa10a), a connection's range on every step's parameter, checked to be the same
@@ -8691,7 +8703,7 @@ health step on the first drop; the health step (LN-508) is built as a
 `health` block (LN-1300), and each channel's first drop is told to it.
 
 #### LN-1265: The test script's form
-- Status: decided (owner, 2026-11-30): (b) a test scenario is written as Lane steps in a test program, not in the bakery's form; to design and build (it needs whatever of build variants, R43, it depends on)
+- Status: fixed (f236d10): (b) as decided (owner, 2026-11-30): a test program, `program idle_speed_test { tests: idle_speed, main: idled, }`, compiled with the program it tests, whose scenario drives the tasks with `run_until`, `raise`, `overrun`, `watch`, `publish`, `send`, and `latest`; the bakery-form script and `--script` are removed; the choices the decision left open are LN-1361 to LN-1363
 - Source: concurrency build, 2026-11-29; proposal 7.2 ("tests feed channels and shared values from a script, and read the others")
 - Rules: R34, R43; LN-503, LN-520
 
@@ -8708,6 +8720,31 @@ tasks has no main, so `lane run` needs `--script`. Other forms
 considered: a script written as Lane steps in a test bakery (proposal
 7.2's test variant, which waits for variants, R43); a line format of
 its own (a second grammar).
+
+Built (f236d10), proposal 7.2 and design notes 11.1: of R43's variants
+nothing was built (substitution at a `.liner` boundary, LN-068, has no
+syntax yet), and a test needs only the smallest: one variant of one
+program that adds a file and replaces no body. A `program` block with
+`tests: <program>` compiles its own file with that program's file as
+one program, and its `main` is the scenario, a procedure whose
+parameters are the connections it uses, named and ranged as the steps'
+are. It is the world outside: it publishes and sends at once, only to
+`outside` connections; `run_until(t)` runs every instant before `t`, a
+reading of the clock (L0291 to go back); `raise(PART)` and
+`overrun(PART)` name a member of `Task_Part` (LN-1301); `watch(c)`
+writes what a connection takes; `latest(x)` reads a value now, so a
+scenario can check results and give a status (R122). Only the test
+program's own file calls these (L0865). The idle speed example's two
+scripts became the scenarios `idled` and `faulted` of
+`idle_speed_test.lane`, with the same `.expected` output.
+
+The old form goes, as (b) over (a) said. Removing it loses little: a
+script listed its feeds in any order and had them sorted by time, where
+a scenario is written in time order (a `run_until` never goes back);
+and a script was data a tool could write without knowing Lane, where a
+scenario is Lane (a generator writes it as easily, and the compiler
+checks its types, units, ranges, and names, which the script reader
+checked only in part). The order at one instant changed too (LN-1362).
 
 #### LN-1266: On the VM every job takes no logical time
 - Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later
@@ -8833,7 +8870,7 @@ priority comes from its deadline like any task's (LN-506), and
 have; (c) leaves the step's timing nowhere.
 
 #### LN-1301: What the health step is told: a `Task_Fault`
-- Status: decided (owner, 2026-11-30): (b) the fault names its task or channel by a choice the compiler makes from the bakery's names, so reordering the bakery changes nothing and an `on` over it must handle every task; replaces the numbers built in 79cc311
+- Status: fixed (99f3fcb): (b) as decided (owner, 2026-11-30): `Task_Fault.source__task_part` is a member of `Task_Part`, a choice the compiler makes from the program's bakery, its members sorted; replaces the numbers built in 79cc311; the choice's name and members are LN-1361
 - Source: concurrency build, 2026-11-29; proposal 4.4; LN-508, LN-1264, LN-1267
 - Rules: R80, R96; LN-1300
 
@@ -8852,14 +8889,26 @@ built; (b) a choice made from the bakery's task and channel names, so
 an `on` over the source names each; (c) the name as text. (b) reads
 best but makes the language give a type made from the bakery.
 
+Built (99f3fcb): `tasks::recipe` gives a program with tasks `choice
+Task_Part`, one member per task, interrupt, and health step by its name
+(`IDLE_CONTROL__TASK_PART`) and per channel by the description before its
+`__` (`FAULTS__TASK_PART`), sorted, so reordering the bakery changes
+nothing; and `record Task_Fault { kind__task_fault_kind;
+source__task_part; at__<clock>_i ...; }`. An `on` over the source names
+every member, as any choice's does, so a task added to the bakery is
+one the health step must handle; two parts that would be one member are
+L0290. The run's fault lines name the member, and `lane timing` dropped
+its numbering. The idle speed example's health step names each part in
+an `on` (`written`).
+
 #### LN-1302: On the VM, an `overrun` line stops a job at its end
 - Status: decision needed (built, 79cc311)
 - Source: concurrency build, 2026-11-29; LN-508, LN-1266
 - Rules: R110; LN-1265
 
 The VM has no real time (LN-1266), so a job overruns only when the
-script says: `overrun idle_control { at__milliseconds: 30, }` stops that
-task's first job released at or after 30 ms. Built: the job runs, then
+scenario says (LN-1265): `overrun(IDLE_CONTROL__TASK_PART);` stops that
+task's first job released at or after the scenario's time. Built: the job runs, then
 is stopped before it returns, the latest a budget timer could stop it:
 the task keeps its old state, its publications are dropped (under LET
 they wait for its deadline), what it sent stays sent, and the fault is
@@ -8970,7 +9019,7 @@ reported unbounded. Expected: the measures (LN-773) to bound each chain
 more tightly.
 
 #### LN-1310: Timing diagnostics come from `lane timing` only, warnings until `--proven`
-- Status: decided (owner, 2026-11-30): `lane check` reports a step with no WCET bound (L0875), which needs no timing model; `lane build --proven` refuses all three (L0873 to L0875) once programs with tasks can be built; `lane timing` stays the full report
+- Status: fixed (a536330): as decided (owner, 2026-11-30): `lane check` reports a step with no WCET bound (L0875), a warning, and an error with `--proven`; `lane build --proven` reports L0873 to L0875 as errors with the target's model before refusing the program (L0701), so it refuses them once programs with tasks can be built; `lane timing` stays the full report
 - Source: concurrency build, 2026-11-29; proposal 4.3 ("a proven build refuses a deadline not shown met")
 - Rules: R115
 
@@ -9067,6 +9116,119 @@ and `budget` are differences. Three places don't:
 Options: (1) `source__index_i` once `index` is built; (2) a script's
 times in the clock's reading unit, or keep "since start-up" in a
 difference unit; (3) keep `offset`, or rename it (`first__milliseconds`).
+
+Items 1 and 2 are moot (99f3fcb, f236d10): a `Task_Fault` names its source by a
+member of `Task_Part` (LN-1301), not a position, and the script is gone
+(LN-1265): a scenario's `run_until` takes a reading of the clock
+(`END__RELEASE_MICROSECONDS_I`), the clock's own unit. Item 3 remains.
+
+#### LN-1360: A connection written by another program of the project
+- Status: decision needed (not built: `from` and `to` are refused, naming this entry)
+- Source: concurrency build, 2026-11-30; LN-1261 (the owner: think about connections between two programs)
+- Rules: R34, R100; LN-502, LN-1262, LN-035
+
+Two ECUs' programs in one project (LN-1261) often share a value: the
+brake ECU sends its demand to the engine ECU over a bus. Today each
+program's connections are its own. The reading program can declare the
+value `outside: true`, as for a sensor; the writing program can't
+declare it at all, since a connection written and never read is L0857.
+Options: (a) the reading end names the program that writes it, `from:
+ecus::brake,`, in place of `outside`: the compiler checks that the
+writer has a connection of that name, kind, and range, counts the other
+program's reader so the writer's L0857 is met, and a test program could
+run both programs together; (b) a `link` block names both ends and the
+medium, `link demand { from: ecus::brake::demand__percent_i_shared, to:
+ecus::engine::demand__percent_i_shared, }`, as ARINC 653's connection
+table joins two partitions' ports and AUTOSAR maps a signal to a frame;
+(c) `outside: true` on both ends, the writing end meaning "read
+outside", with no check that the two agree. Recommended: (a) now, for
+its check that both ends agree, with (b)'s medium (frame, latency, loss)
+added as a block of its own when buses and registers are designed
+(LN-035); a reader of a value from another ECU should treat it as stale
+when it stops arriving (proposal section 11, stale data). Both (a) and
+(c) also need a way for a program to write a value only the outside
+reads (an actuator, a bus frame), which L0857 refuses today.
+
+#### LN-1361: The name and members of `Task_Part`
+- Status: decision needed (built as below, 99f3fcb)
+- Source: concurrency build, 2026-11-30; LN-1301
+- Rules: R31, R80; LN-1301, LN-1265
+
+LN-1301 (b) left the choice's form open. Built: the choice is
+`Task_Part`, named for what it lists, the parts of a program's system;
+the fault's field is `source__task_part`, and a scenario's `raise` and
+`overrun` take the same members (LN-1265). A task's, interrupt's, or
+health step's member is its name in capitals, `IDLE_CONTROL__TASK_PART`;
+a channel's is the description before its name's `__`,
+`FAULTS__TASK_PART` for `faults__fault_event_channel`, since a member
+name holds one `__`. A task named like a channel's description, two
+channels with one description, or a task's name with `__` in it is
+L0290. A shared value has no member: it is never a fault's source, and
+an `on` would have to name members that can't occur (R100). The members
+are sorted by name, so the bakery's order changes nothing. Options for
+the name: (a) `Task_Part`, as built; (b) `Task_Fault_Source`, exact for
+faults but odd in `raise(OVERSPEED_SWITCH__TASK_FAULT_SOURCE)`; (c)
+`System_Part`, though "system" also names a target's operating system
+in the bakery. For channels: (a) the description, as built; (b) the whole
+name with `__` made `_`, `FAULTS_FAULT_EVENT_CHANNEL__TASK_PART`, which
+needs no L0290 between channels but reads worse. Recommended: as built.
+
+#### LN-1362: At one instant, the scenario acts first
+- Status: decision needed (built as (a), f236d10)
+- Source: concurrency build, 2026-11-30; LN-1265
+- Rules: R110; LN-503, LN-1266
+
+A script's feeds at time `t` came after the publications whose
+deadline was `t` and after the faults of jobs stopped at `t`, and before
+the releases at `t`. A scenario acts between two `run_until` calls, so
+its actions at `t` come before everything else at `t`: `run_until(t)`
+runs every instant before `t` and stops. Options: (a) the scenario
+first, as built: the world outside is the input of the instant, and
+`run_until(t)` means "up to `t`"; (b) `run_until(t)` also applies the
+publications and stopped jobs' faults due at `t` and leaves the
+releases, as the script did, which makes `run_until` mean "up to and
+partly at `t`". The idle speed example's runs are the same either way.
+They differ only when a scenario's value and a publication land on one
+watched connection at one instant (the order of the written lines), or
+when a raise that finds one waiting coincides with a stopped job's
+budget running out (the order the health step is told). Recommended:
+(a).
+
+#### LN-1363: A test program is a `program` block with `tests`
+- Status: decision needed (built as (a), f236d10)
+- Source: concurrency build, 2026-11-30; LN-1265
+- Rules: R34, R43, R45; LN-068, LN-527
+
+Built: (a) a test program is a `program` block, named by its file as
+every program is (LN-527), with `tests: <program with tasks>` and a
+`main`, its scenario; it has no `clock` of its own (L0883), and what it
+tests must have one (L0884). Its file is compiled with the tested
+program's file, and the tested program's imports come along (a
+program's own `.liner`, which a program seldom has, does not). The
+scenario may give a status (R122), and `--main`
+runs another scenario of the same file. Options: (b) a `test` block of
+its own, `test idle_speed_test { program: idle_speed, scenario: idled,
+}`, which says "test" where it is declared but adds a kind; (c) a test
+variant of the bakery, a second bakery file, which waits for variants
+(R43, LN-068). Recommended: (a), which needs no new kind and runs with
+the commands every program has; R43's substitution of bodies can extend
+it later (a test program that also swaps a module for a double).
+
+#### LN-1364: A step that calls a routine only the test file has
+- Status: open (f236d10)
+- Source: concurrency build, 2026-11-30; LN-1265
+- Rules: R100; LN-1363
+
+A test program is the tested program's file and its own, compiled as
+one program, so a step of the tested program could call a routine the
+test file defines, and the test program would build. The tested
+program on its own refuses it (the name is unknown), and `lane check`
+of the tested program shows that; the test program doesn't. The
+scenario built-ins are refused in the tested file (L0865), but a test
+file's ordinary routine is not. Expected: a step's calls resolved in
+the tested program's own names, so a test file can add to it but never
+change what it runs.
+
 ## Text type build
 
 Found while building text as its own type, with `.capacity()` and
@@ -9216,3 +9378,4 @@ character array; a constant is `"ab"`, or `"ab"[8]` with room past its
 characters, and a character array is `['a','b']`; a declaration whose
 size is text's capacity says `as_text`, and a parameter that takes a
 single character says `char_as_text L0 text` or `characters`.
+
