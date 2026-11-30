@@ -373,6 +373,8 @@ struct Loader {
     /// The clock of the program being built, if it has tasks (LN-509):
     /// every module of the build reads `release_time()` in it.
     clock: Option<String>,
+    /// The members of its `Task_Part` (LN-1301).
+    parts: Vec<String>,
     diags: Vec<Diagnostic>,
 }
 
@@ -406,6 +408,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         stack: Vec::new(),
         liners: HashMap::new(),
         clock: None,
+        parts: Vec::new(),
         diags: Vec::new(),
     };
     ld.find_root(&shown_dir, &dir)?;
@@ -420,6 +423,9 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
             name = Some(p.shown());
             ld.clock = p.clock.as_ref().map(|c| c.value.clone());
             has_tasks = ld.clock.is_some();
+            if has_tasks {
+                ld.parts = crate::tasks::parts(&b, &p.shown());
+            }
         }
         ld.limits.nesting = b.limits.nesting;
         ld.limits.operators = b.limits.operators;
@@ -463,6 +469,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     parsed.program.items = items;
     let formats = ld.formats(None);
     parsed.program.clock = ld.clock();
+    parsed.program.task_parts = ld.parts.clone();
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
     // Each item the program imports, by its module and its name there,
@@ -1450,6 +1457,7 @@ impl Loader {
         parsed.program.public = Some(public_names.clone());
         let formats = self.formats(package);
         parsed.program.clock = self.clock();
+        parsed.program.task_parts = self.parts.clone();
         let (program, diags) = check_parsed_in(parsed, &recipes, imported, &self.limits, &formats);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));

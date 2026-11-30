@@ -229,7 +229,7 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
     let out = run(&l, "run {\n    until__milliseconds: 12,\n}\n").unwrap();
     assert_eq!(
         out,
-        "0 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, source 0)\n\
+        "0 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, FAULTS__TASK_PART)\n\
          0: fast, 1 dropped\n1000: slow, 1 dropped\n10000: fast, 2 dropped\n11000: slow, 2 dropped\n"
     );
 }
@@ -308,8 +308,29 @@ procedure handled__count_i(old__count_i range 0 .. 1000, fault__task_fault) rang
     constant NEW__COUNT_I := minimum(old__count_i + 1, MOST__COUNT_I);
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
-    constant SOURCE__COUNT_I := fault__task_fault.source__count_i;
-    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: health: fault {NEW__COUNT_I} at {AT__RELEASE_MICROSECONDS_I} from {SOURCE__COUNT_I}\\n\");
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: health: fault {NEW__COUNT_I} at {AT__RELEASE_MICROSECONDS_I} from \");
+    start context_source on fault__task_fault.source__task_part {
+        COUNTER__TASK_PART {
+            write_output(\"counter\\n\");
+            leave context_source;
+        }
+        READER__TASK_PART {
+            write_output(\"reader\\n\");
+            leave context_source;
+        }
+        LOGGER__TASK_PART {
+            write_output(\"logger\\n\");
+            leave context_source;
+        }
+        MONITOR__TASK_PART {
+            write_output(\"monitor\\n\");
+            leave context_source;
+        }
+        FAULTS__TASK_PART {
+            write_output(\"faults\\n\");
+            leave context_source;
+        }
+    } end context_source
     return NEW__COUNT_I;
 }
 ";
@@ -325,21 +346,51 @@ fn an_overrunning_job_is_stopped_and_the_health_step_told() {
     // published is never seen (LN-508). What it sent stays sent, so the
     // next job's item fills the channel, and its first drop is told too
     // (LN-1264).
-    let out = run(
-        &l,
-        "run {\n    until__milliseconds: 30,\n}\noverrun counter {\n    at__milliseconds: 6,\n}\n",
-    )
-    .unwrap();
+    let script =
+        "run {\n    until__milliseconds: 30,\n}\noverrun counter {\n    at__milliseconds: 6,\n}\n";
+    let out = run(&l, script).unwrap();
     assert_eq!(
         out,
         "5000: speed 0\n\
-         10300 microseconds: fault: `counter` overran its budget and was stopped (OVERRUN__TASK_FAULT_KIND, source 0)\n\
-         10300: health: fault 1 at 10300 from 0\n\
+         10300 microseconds: fault: `counter` overran its budget and was stopped (OVERRUN__TASK_FAULT_KIND, COUNTER__TASK_PART)\n\
+         10300: health: fault 1 at 10300 from counter\n\
          15000: speed 1\n\
-         20000 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, source 0)\n\
-         20000: health: fault 2 at 20000 from 0\n\
+         20000 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, FAULTS__TASK_PART)\n\
+         20000: health: fault 2 at 20000 from faults\n\
          25000: speed 1\n"
     );
+    // LN-1301: the source is named, not numbered, so reordering the
+    // bakery changes nothing; an `on` over it names every task and
+    // channel, like any choice's.
+    assert_eq!(
+        system.parts,
+        vec![
+            "COUNTER__TASK_PART",
+            "FAULTS__TASK_PART",
+            "LOGGER__TASK_PART",
+            "MONITOR__TASK_PART",
+            "READER__TASK_PART"
+        ]
+    );
+    let blocks: Vec<&str> = HEALTH_BAKERY.split("\n\n").collect();
+    let reversed: Vec<&str> = blocks.iter().rev().map(|b| b.trim_end()).collect();
+    let l2 = load("health-reordered", &(reversed.join("\n\n") + "\n"), HEALTH);
+    assert!(errors(&l2).is_empty(), "{:#?}", l2.diags);
+    assert_eq!(run(&l2, script).unwrap(), out);
+    let missing = HEALTH.replace(
+        "        MONITOR__TASK_PART {\n            write_output(\"monitor\\n\");\n            leave context_source;\n        }\n",
+        "",
+    );
+    let l3 = load("health-missing", HEALTH_BAKERY, &missing);
+    let e = errors(&l3);
+    assert!(
+        e.iter().any(|d| d.message.contains("MONITOR__TASK_PART")),
+        "{e:#?}"
+    );
+    // Two of a program's parts that would be one member (L0290).
+    let clash = HEALTH_BAKERY.replace("task logger {", "task faults {");
+    let l4 = load("health-clash", &clash, HEALTH);
+    assert!(codes(&l4).contains(&"L0290"), "{:#?}", l4.diags);
     // The health step takes the runtime's fault record (L0858), and a
     // script makes only a task of the bakery overrun (L0865).
     let wrong = "constant MOST__COUNT_I := 1000;

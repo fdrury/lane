@@ -59,17 +59,28 @@ pub mod wiring;
 pub use wiring::{check_wiring, System};
 
 /// The types a program with tasks reads besides the language's own
-/// recipe (`process::RECIPE`): what its health step is told (LN-508).
-/// `clock` is the bakery's clock unit, which a fault's time is in.
-pub fn recipe(clock: &str) -> String {
+/// recipe (`process::RECIPE`): the parts of its system, and what its
+/// health step is told (LN-508, LN-1301). `clock` is the program's clock
+/// unit, which a fault's time is in; `parts` the members of `Task_Part`
+/// (`parts`), none for a program with no task.
+pub fn recipe(clock: &str, parts: &[String]) -> String {
+    if parts.is_empty() {
+        return String::new();
+    }
+    let members: String = parts.iter().map(|m| format!("    {m},\n")).collect();
     format!(
         "
-// What a program's health step is told (LN-508): the kind of fault,
-// where it happened, and when. The source is a task's, an interrupt's,
-// or the health step's number for a job stopped at its budget or an
-// interrupt raised again while one waits, and a channel's number for its
-// first drop, each counted from 0 in the bakery's order (`lane timing`
-// lists them).
+// The parts of the program's system, named from its bakery (LN-1301):
+// each task, interrupt, and health step by its name, and each channel by
+// its name's description (`faults` for `faults__fault_event_channel`).
+// Reordering the bakery changes nothing.
+choice Task_Part {{
+{members}}}
+
+// What a program's health step is told (LN-508): the kind of fault, its
+// source, and when. The source is the task, interrupt, or health step of
+// a job stopped at its budget or an interrupt raised again while one
+// waits, and the channel of a first drop.
 choice Task_Fault_Kind {{
     OVERRUN__TASK_FAULT_KIND,
     DROPPED__TASK_FAULT_KIND,
@@ -78,11 +89,42 @@ choice Task_Fault_Kind {{
 
 record Task_Fault {{
     kind__task_fault_kind;
-    source__count_i range 0 .. 65_535;
+    source__task_part;
     at__{clock}_i range 0 .. 9_223_372_036_854_775_807;
 }}
 "
     )
+}
+
+/// The member of `Task_Part` a task, interrupt, or health step named
+/// `name` is, or a channel whose name is `name` (LN-1301): its name, or
+/// the channel's description before `__`, in capitals.
+pub fn part_member(name: &str) -> String {
+    let base = match names::connection_of(name) {
+        Some(_) => name.split_once("__").map_or(name, |(d, _)| d),
+        None => name,
+    };
+    format!("{}__TASK_PART", base.to_ascii_uppercase())
+}
+
+/// The members of the program `shown`'s `Task_Part` (LN-1301), sorted so
+/// the bakery's order changes nothing: its tasks, interrupts, health
+/// step, and channels. A shared value is never a fault's source, so it
+/// has none.
+pub fn parts(b: &crate::bakery::Bakery, shown: &str) -> Vec<String> {
+    let tasks = b
+        .tasks
+        .iter()
+        .filter(|t| t.program.value == shown)
+        .map(|t| part_member(&t.name.value));
+    let channels = b
+        .connections_of(shown)
+        .filter(|c| c.kind == ConnKind::Channel)
+        .map(|c| part_member(&c.name.value));
+    let mut all: Vec<String> = tasks.chain(channels).collect();
+    all.sort();
+    all.dedup();
+    all
 }
 
 /// The help every L0854 ends with.

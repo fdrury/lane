@@ -296,7 +296,11 @@ pub fn check_parsed_in(
     let language = Recipe {
         file: process::RECIPE_FILE.to_string(),
         source: match &parsed_program.clock {
-            Some(clock) => format!("{}{}", process::RECIPE, tasks::recipe(clock)),
+            Some(clock) => format!(
+                "{}{}",
+                process::RECIPE,
+                tasks::recipe(clock, &parsed_program.task_parts)
+            ),
             None => process::RECIPE.to_string(),
         },
     };

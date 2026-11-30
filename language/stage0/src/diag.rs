@@ -651,6 +651,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       with `String::from_utf8`; Lane's hole is the one way to build text.",
     ),
     (
+        "L0290",
+        "Two parts of a program's system with one name in `Task_Part`",
+        "A program with tasks gets a choice, `Task_Part`, made from its bakery (LN-1301): one \
+      member for each task, interrupt, and health step, by its name (`idle_control` is \
+      `IDLE_CONTROL__TASK_PART`), and one for each channel, by the description before its \
+      `__` (`faults__fault_event_channel` is `FAULTS__TASK_PART`). A `Task_Fault` names its \
+      source by it, and a test program's scenario names an interrupt to raise or a task to \
+      overrun by it, so each part needs a member of its own: a task named like a channel's \
+      description, two channels with one description, or a task's name with `__` in it \
+      would not have one. The members are sorted, so the bakery's order changes nothing.\n\
+      Fix: rename the task or the channel.",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \

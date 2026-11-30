@@ -420,7 +420,7 @@ fn tasks(
     // Tasks by priority.
     let _ = writeln!(out, "\ntasks, highest priority first");
     let mut tt = Table::new(&[
-        "#", "name", "kind", "priority", "release", "deadline", "budget", "blocking", "response",
+        "name", "kind", "priority", "release", "deadline", "budget", "blocking", "response",
         "verdict",
     ]);
     let mut load: f64 = 0.0;
@@ -462,7 +462,6 @@ fn tasks(
             }
         };
         tt.row(vec![
-            k.to_string(),
             t.name.clone(),
             block.kind().to_string(),
             (rank + 1).to_string(),
@@ -498,7 +497,7 @@ fn coupling(
         n.join(", ")
     };
     let _ = writeln!(out, "\nconnections (data coupling)");
-    let mut t = Table::new(&["#", "connection", "kind", "written by", "read by", "seen"]);
+    let mut t = Table::new(&["connection", "kind", "written by", "read by", "seen"]);
     for (c, conn) in s.conns.iter().enumerate() {
         let health = Some(c) == s.health;
         let name = if health {
@@ -519,13 +518,7 @@ fn coupling(
                 ("channel", format!("at once, {} items", conn.capacity))
             }
         };
-        let number = if health {
-            "-".to_string()
-        } else {
-            c.to_string()
-        };
         t.row(vec![
-            number,
             name,
             kind.to_string(),
             writers,

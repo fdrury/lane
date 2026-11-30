@@ -86,10 +86,15 @@ pub struct Live {
     sent: Vec<(usize, Value)>,
     /// The health step's fault channel (LN-508), if the bakery has one.
     health: Option<usize>,
+    /// Each connection's member of `Task_Part`, a channel's (LN-1301).
+    parts_of_conns: Vec<Option<usize>>,
     /// `Task_Fault`, as the VM holds a record of it.
     fault_info: Option<Rc<RecordInfo>>,
-    /// Faults reported since the last were written: (when, kind, source).
+    /// Faults reported since the last were written: (when, kind, its
+    /// source's member of `Task_Part`).
     faults: Vec<(i64, Fault, usize)>,
+    /// The members of `Task_Part` (LN-1301).
+    parts: Vec<String>,
 }
 
 /// What the runtime tells the health step (LN-508): the members of
@@ -198,15 +203,18 @@ impl Live {
             c.queue.pop_front();
             c.dropped += 1;
             if c.dropped == 1 && Some(i) != self.health {
-                self.report(self.now, Fault::Dropped, i);
+                let part = self.parts_of_conns[i].unwrap_or(0);
+                self.report(self.now, Fault::Dropped, part);
             }
         }
     }
 
     /// Report a fault at `at` (LN-508): written to the output, and sent to
-    /// the health step, if there is one.
+    /// the health step, if there is one. `source` is its member of
+    /// `Task_Part` (LN-1301).
     fn report(&mut self, at: i64, kind: Fault, source: usize) {
         self.faults.push((at, kind, source));
+        let member = self.parts.get(source).cloned().unwrap_or_default();
         let (Some(h), Some(info)) = (self.health, self.fault_info.clone()) else {
             return;
         };
@@ -218,7 +226,10 @@ impl Live {
                     index: kind.index(),
                     member: Rc::from(kind.member()),
                 },
-                "source__count_i" => Value::Int(source as i64),
+                "source__task_part" => Value::Choice {
+                    index: source as u32,
+                    member: Rc::from(member.as_str()),
+                },
                 _ => Value::Int(at),
             })
             .collect();
@@ -605,8 +616,10 @@ pub fn run(
         seq: 0,
         sent: Vec::new(),
         health: system.health,
+        parts_of_conns: system.conns.iter().map(|c| c.part).collect(),
         fault_info,
         faults: Vec::new(),
+        parts: system.parts.clone(),
     }));
     let order = system.by_priority();
     let n = system.tasks.len();
@@ -654,7 +667,7 @@ pub fn run(
             let due: Vec<usize> = late.iter().filter(|f| f.0 <= t).map(|f| f.1).collect();
             late.retain(|f| f.0 > t);
             for k in due {
-                l.report(t, Fault::Overrun, k);
+                l.report(t, Fault::Overrun, system.tasks[k].part);
             }
         }
         // What the script feeds now: from outside, so at once.
@@ -682,7 +695,7 @@ pub fn run(
                     if raised[*k] {
                         let l = live(&mut vm);
                         l.now = t;
-                        l.report(t, Fault::Early, *k);
+                        l.report(t, Fault::Early, system.tasks[*k].part);
                     }
                     raised[*k] = true;
                 }
@@ -792,23 +805,29 @@ fn flush(
 ) -> Result<(), Diagnostic> {
     let faults = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").faults);
     for (at, kind, source) in faults {
+        let task = || {
+            system
+                .tasks
+                .iter()
+                .find(|t| t.part == source)
+                .map_or("", |t| t.name.as_str())
+        };
         let what = match kind {
-            Fault::Overrun => format!(
-                "`{}` overran its budget and was stopped",
-                system.tasks[source].name
-            ),
+            Fault::Overrun => format!("`{}` overran its budget and was stopped", task()),
             Fault::Dropped => format!(
                 "`{}` was full and dropped its oldest item, the first time",
-                system.conns[source].name
+                system
+                    .conns
+                    .iter()
+                    .find(|c| c.part == Some(source))
+                    .map_or("", |c| c.name.as_str())
             ),
-            Fault::Early => format!(
-                "`{}` was raised again while one was waiting",
-                system.tasks[source].name
-            ),
+            Fault::Early => format!("`{}` was raised again while one was waiting", task()),
         };
         trace.push(format!(
-            "{at} {unit}: fault: {what} ({}, source {source})",
-            kind.member()
+            "{at} {unit}: fault: {what} ({}, {})",
+            kind.member(),
+            system.parts.get(source).map_or("", String::as_str)
         ));
     }
     let sent = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").sent);

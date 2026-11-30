@@ -704,7 +704,8 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000) {
 - A `health monitor {` block (`step`, `initial`, `capacity`, `separation__`, `deadline__`,
   `budget__`) declares the health step, released by each fault: a job stopped at its
   budget, a channel's first drop, an interrupt raised again too soon. Its step takes a
-  `Task_Fault` (LN-508). A script's `overrun filter { at__milliseconds: 10, }` stops a job.
+  `Task_Fault` (LN-508), whose `source__task_part` names the task or channel: `FILTER__TASK_PART`
+  (LN-1301). A script's `overrun filter { at__milliseconds: 10, }` stops a job.
 - `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
   budget (L0874), and each task's response time against its deadline (L0873). A `target`
   block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510).

@@ -242,7 +242,9 @@ COMMANDS
       time. Priorities come from deadlines. A `health` block declares
       the health step, released by each fault the runtime reports (a
       job stopped at its budget, a channel's first drop, an interrupt
-      raised again while one waits): its step takes a `Task_Fault`.
+      raised again while one waits): its step takes a `Task_Fault`,
+      whose source names the task or channel by a member of the choice
+      `Task_Part` the compiler makes from the bakery (`IDLE_CONTROL__TASK_PART`).
       `lane run prog.lane --script prog.script` runs them in logical
       time (a script's `overrun` line stops a job at its budget);
       `lane timing prog.lane` gives each step's WCET and each task's

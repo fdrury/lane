@@ -3603,8 +3603,15 @@ listed at the end.
   channel (LN-1300), told of each fault as a `Task_Fault`, a record the
   language gives a program with tasks: what went wrong
   (`OVERRUN__TASK_FAULT_KIND`, `DROPPED__TASK_FAULT_KIND`,
-  `EARLY__TASK_FAULT_KIND`), the task's or channel's number in bakery
-  order, and when, in the clock's unit (LN-1301). A job that runs past
+  `EARLY__TASK_FAULT_KIND`), its source, and when, in the clock's unit
+  (LN-1301). The source is a member of `Task_Part`, a choice the
+  compiler makes from the program's bakery: one member per task,
+  interrupt, and health step, by its name (`IDLE_CONTROL__TASK_PART`),
+  and per channel, by its name's description (`FAULTS__TASK_PART` for
+  `faults__fault_event_channel`). Its members are sorted, so reordering
+  the bakery changes nothing, and an `on` over a source names every
+  part, like any choice's, so a task added to the bakery is a task the
+  health step must handle. Two parts that would be one member are L0290. A job that runs past
   its budget is stopped: its task keeps its old state, which met the
   step's `-- requires`, nothing it published is seen (under logical
   execution time a publication waits for the deadline), and what it sent
@@ -3616,7 +3623,12 @@ listed at the end.
       variable new__health_log := old__health_log;
       new__health_log.faults__count_i := minimum(old__health_log.faults__count_i + 1,
               SEEN_LIMIT__COUNT_I);
-      ...
+      start context_source on fault__task_fault.source__task_part {
+          IDLE_CONTROL__TASK_PART {
+              ...
+          }
+          ...
+      } end context_source
       return new__health_log;
   }
   ```
@@ -3894,8 +3906,8 @@ steps (WCET in cycles, and in the clock's unit rounded up)
   ...
 
 tasks, highest priority first
-  #  name               kind       priority  release                  deadline  budget  blocking  response  verdict
-  0  overspeed_switch   interrupt  1         vector exti3, 500 apart  200       5       1         6         met
+  name               kind       priority  release                  deadline  budget  blocking  response  verdict
+  overspeed_switch   interrupt  1         vector exti3, 500 apart  200       5       1         6         met
   ...
 ```
 

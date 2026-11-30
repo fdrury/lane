@@ -32,6 +32,8 @@ pub struct System {
     /// The tasks that read each connection (`latest`, `received`, or an
     /// event task released by it).
     pub readers: Vec<Vec<usize>>,
+    /// The members of `Task_Part`, sorted (LN-1301).
+    pub parts: Vec<String>,
 }
 
 /// The name of the health step's built-in fault channel (LN-508): no
@@ -60,6 +62,8 @@ pub struct TaskPlan {
     pub budget: i64,
     /// 0 is the highest (LN-506).
     pub priority: usize,
+    /// Its member of `Task_Part` (LN-1301): a position in `parts`.
+    pub part: usize,
     /// The connection each of the step's connection parameters names, in
     /// order.
     pub args: Vec<usize>,
@@ -74,6 +78,9 @@ pub struct ConnPlan {
     pub outside: bool,
     /// The range a whole-number item is declared with, where known.
     pub range: Option<(i128, i128)>,
+    /// A channel's member of `Task_Part` (LN-1301): a position in
+    /// `parts`.
+    pub part: Option<usize>,
 }
 
 impl System {
@@ -260,6 +267,11 @@ pub fn check_wiring(
         .filter(|(_, t)| t.program.value == shown)
         .collect();
     let connections: Vec<&bakery::Connection> = b.connections_of(shown).collect();
+    let parts = super::parts(b, shown);
+    let part = |name: &str| {
+        let m = super::part_member(name);
+        parts.iter().position(|p| *p == m)
+    };
     let mut w = Wiring {
         program,
         file,
@@ -322,6 +334,10 @@ pub fn check_wiring(
             initial: c.initial.as_ref().map(|i| i.value.clone()),
             outside: c.outside,
             range: None,
+            part: match c.kind {
+                ConnKind::Channel => part(&c.name.value),
+                ConnKind::Shared => None,
+            },
         })
         .collect();
     // The health step's fault channel, after the bakery's (LN-508).
@@ -336,6 +352,7 @@ pub fn check_wiring(
                 initial: None,
                 outside: false,
                 range: None,
+                part: None,
             });
         }
     }
@@ -410,6 +427,7 @@ pub fn check_wiring(
             deadline,
             budget,
             priority: 0,
+            part: part(&t.name.value).unwrap_or(0),
             args: Vec::new(),
         };
         // The step and its signature (L0859).
@@ -651,6 +669,7 @@ pub fn check_wiring(
         health,
         writers,
         readers,
+        parts,
     });
     (system, w.diags)
 }

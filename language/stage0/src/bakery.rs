@@ -1932,6 +1932,46 @@ impl Checker {
                 None => seen.push((program.clone(), c.name.value.clone(), c.name.span)),
             }
         }
+        // LN-1301: each task, interrupt, health step, and channel of a
+        // program is a member of its `Task_Part`, so no two may give one.
+        let mut members: Vec<(String, String, String, Span)> = Vec::new();
+        let named = self
+            .bakery
+            .tasks
+            .iter()
+            .map(|t| (&t.program.value, &t.name))
+            .chain(
+                self.bakery
+                    .connections
+                    .iter()
+                    .filter(|c| c.kind == crate::names::ConnKind::Channel)
+                    .map(|c| (&c.program.value, &c.name)),
+            );
+        let mut parts: Vec<(Span, String, String)> = Vec::new();
+        for (program, name) in named {
+            if crate::names::connection_of(&name.value).is_none() && name.value.contains("__") {
+                parts.push((
+                    name.span,
+                    format!("`{}` has `__` in it, so it names no member of `Task_Part`", name.value),
+                    "a task's, interrupt's, or health step's name is a description, `speed_input`, which `Task_Part` makes `SPEED_INPUT__TASK_PART` (LN-1301): write it without `__`".to_string(),
+                ));
+                continue;
+            }
+            let member = crate::tasks::part_member(&name.value);
+            match members.iter().find(|(p, m, _, _)| p == program && *m == member) {
+                Some((_, _, first, at)) if *first != name.value => parts.push((
+                    name.span,
+                    format!("`{}` and `{first}` (line {}) are both `{member}`", name.value, at.line),
+                    "a program's `Task_Part` names each task, interrupt, health step, and channel, a channel by the description before its `__` (`faults` for `faults__fault_event_channel`), so a health step's `on` can name each (LN-1301): rename one".to_string(),
+                )),
+                Some(_) => {}
+                None => members.push((program.clone(), member, name.value.clone(), name.span)),
+            }
+        }
+        for (span, message, help) in parts {
+            self.diags
+                .push(Diagnostic::error("L0290", span, message).with_help(help));
+        }
         for (span, name, line, program) in twice {
             self.form(
                 span,

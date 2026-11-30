@@ -10,7 +10,8 @@ a full channel drops its oldest item, so `send` gives no outcome
 built in the form of LN-520, so its blocks are `key: value` pairs and a
 time names its unit in its key (`every__milliseconds: 5,`, LN-1260)
 rather than the sketches below. The health step is a `health` block
-(LN-1300), told a `Task_Fault` (LN-1301); WCET is computed on the IR for
+(LN-1300), told a `Task_Fault` naming its task or channel by a member of
+the choice `Task_Part` (LN-1301); WCET is computed on the IR for
 one abstract core whose speed and costs a `target` block gives
 (`cycles_per__microseconds: 100,`, `cost_div: 40,`, LN-1306), and `lane
 timing` prints the report of section 4.3 with the coupling of 5.3 in it
@@ -990,7 +991,16 @@ When a job is stopped (option (a) of LN-508):
 - a fault event goes to a **health step** declared in the bakery, an
   event task on a built-in fault channel (ARINC 653's health monitor).
   It decides what follows: count and continue, or command the system's
-  safe state.
+  safe state. As built (LN-1300, LN-1301) it is a `health` block, told a
+  `Task_Fault`: the kind of fault, its source, and when. ARINC 653
+  reports an error code and a process number; Lane names the source
+  instead, by a member of `Task_Part`, a choice the compiler makes from
+  the program's bakery (`IDLE_CONTROL__TASK_PART` for the task
+  `idle_control`, `FAULTS__TASK_PART` for the channel
+  `faults__fault_event_channel`), sorted so that reordering the bakery
+  changes nothing. An `on` over the source names every part, as any
+  `on` over a choice does, so a task added to the bakery is a task the
+  health step must decide about.
 
 The `FULL__SEND_RESULT` branch is live code under R100, even when the
 rates prove the channel has room: a receiver whose job is stopped
