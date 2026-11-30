@@ -351,6 +351,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     scoped("vector", KeywordKind::Other, Scope::Bakery),
     scoped("clock", KeywordKind::Other, Scope::Bakery),
     scoped("core", KeywordKind::Other, Scope::Bakery),
+    scoped("health", KeywordKind::Other, Scope::Bakery),
 ];
 
 /// `lane keywords [--json]`: print the shared keyword list.

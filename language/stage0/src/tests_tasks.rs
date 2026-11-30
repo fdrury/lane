@@ -217,11 +217,152 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
     // Three items in a channel of two: the first is dropped (LN-504).
     // The logger takes one item a release, at least 1 ms apart (3.6).
+    // The first drop is a fault, written whether or not a health step
+    // is told (LN-1264).
     let out = run(&l, "run {\n    until__milliseconds: 12,\n}\n").unwrap();
     assert_eq!(
         out,
-        "0: fast, 1 dropped\n1000: slow, 1 dropped\n10000: fast, 2 dropped\n11000: slow, 2 dropped\n"
+        "0 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, source 0)\n\
+         0: fast, 1 dropped\n1000: slow, 1 dropped\n10000: fast, 2 dropped\n11000: slow, 2 dropped\n"
     );
+}
+
+const HEALTH_BAKERY: &str = "channel faults__fault_kind_channel {
+    capacity: 1,
+}
+
+shared seen__count_i_shared {
+    initial: 0,
+}
+
+task counter {
+    step: counted__count_i,
+    initial: 0,
+    every__milliseconds: 10,
+    deadline__milliseconds: 10,
+    budget__microseconds: 300,
+}
+
+task reader {
+    step: read,
+    every__milliseconds: 10,
+    offset__milliseconds: 5,
+    deadline__milliseconds: 10,
+    budget__microseconds: 10,
+}
+
+task logger {
+    step: logged,
+    on: faults__fault_kind_channel,
+    separation__milliseconds: 20,
+    deadline__milliseconds: 20,
+    budget__microseconds: 10,
+}
+
+health monitor {
+    step: handled__count_i,
+    initial: 0,
+    capacity: 4,
+    separation__microseconds: 100,
+    deadline__microseconds: 100,
+    budget__microseconds: 10,
+}
+";
+
+const HEALTH: &str = "constant MOST__COUNT_I := 1000;
+
+procedure counted__count_i(old__count_i range 0 .. 1000,
+        seen__count_i_shared range 0 .. 1000,
+        faults__fault_kind_channel) range 0 .. 1000 {
+    constant NEW__COUNT_I := minimum(old__count_i + 1, MOST__COUNT_I);
+    publish(seen__count_i_shared, NEW__COUNT_I);
+    send(faults__fault_kind_channel, SLOW__FAULT_KIND);
+    return NEW__COUNT_I;
+}
+
+procedure read(seen__count_i_shared range 0 .. 1000) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SEEN__COUNT_I := latest(seen__count_i_shared);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: speed {SEEN__COUNT_I}\\n\");
+    return;
+}
+
+procedure logged(fault__fault_kind) {
+    return;
+}
+
+procedure handled__count_i(old__count_i range 0 .. 1000, fault__task_fault) range 0 .. 1000 {
+    constant NEW__COUNT_I := minimum(old__count_i + 1, MOST__COUNT_I);
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    constant SOURCE__COUNT_I := fault__task_fault.source__count_i;
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: health: fault {NEW__COUNT_I} at {AT__RELEASE_MICROSECONDS_I} from {SOURCE__COUNT_I}\\n\");
+    return NEW__COUNT_I;
+}
+";
+
+#[test]
+fn an_overrunning_job_is_stopped_and_the_health_step_told() {
+    let l = load("health", HEALTH_BAKERY, HEALTH);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let system = l.system.as_ref().unwrap();
+    assert_eq!(system.health, Some(2));
+    // The job released at 10 ms is stopped at its budget: its count is
+    // dropped, so the next job counts from the old state, and what it
+    // published is never seen (LN-508). What it sent stays sent, so the
+    // next job's item fills the channel, and its first drop is told too
+    // (LN-1264).
+    let out = run(
+        &l,
+        "run {\n    until__milliseconds: 30,\n}\noverrun counter {\n    at__milliseconds: 6,\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "5000: speed 0\n\
+         10300 microseconds: fault: `counter` overran its budget and was stopped (OVERRUN__TASK_FAULT_KIND, source 0)\n\
+         10300: health: fault 1 at 10300 from 0\n\
+         15000: speed 1\n\
+         20000 microseconds: fault: `faults__fault_kind_channel` was full and dropped its oldest item, the first time (DROPPED__TASK_FAULT_KIND, source 0)\n\
+         20000: health: fault 2 at 20000 from 0\n\
+         25000: speed 1\n"
+    );
+    // The health step takes the runtime's fault record (L0858), and a
+    // script makes only a task of the bakery overrun (L0865).
+    let wrong = "constant MOST__COUNT_I := 1000;
+
+procedure counted__count_i(old__count_i range 0 .. 1000,
+        seen__count_i_shared range 0 .. 1000,
+        faults__fault_kind_channel) range 0 .. 1000 {
+    publish(seen__count_i_shared, old__count_i);
+    send(faults__fault_kind_channel, SLOW__FAULT_KIND);
+    return old__count_i;
+}
+
+procedure read(seen__count_i_shared range 0 .. 1000) {
+    constant SEEN__COUNT_I := latest(seen__count_i_shared);
+    return;
+}
+
+procedure logged(fault__fault_kind) {
+    return;
+}
+
+procedure handled__count_i(old__count_i range 0 .. 1000, fault__fault_kind) range 0 .. 1000 {
+    return old__count_i;
+}
+";
+    assert_eq!(
+        codes(&load("health-item", HEALTH_BAKERY, wrong)),
+        vec!["L0858"]
+    );
+    let bad = run(
+        &l,
+        "run {\n    until__milliseconds: 30,\n}\noverrun nobody {\n    at__milliseconds: 6,\n}\n",
+    );
+    assert!(bad
+        .unwrap_err()
+        .contains("no task, interrupt, or health step"));
 }
 
 #[test]
@@ -414,6 +555,13 @@ fn the_idle_speed_example_runs_as_expected() {
     assert!(l.diags.is_empty(), "{:#?}", l.diags);
     let script = std::fs::read_to_string(dir.join("idle_speed.script")).unwrap();
     let expected = std::fs::read_to_string(dir.join("idle_speed.expected"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert_eq!(run(&l, &script).unwrap(), expected);
+    // With faults: a stopped job and a bouncing interrupt (LN-508,
+    // LN-1267).
+    let script = std::fs::read_to_string(dir.join("idle_speed_faults.script")).unwrap();
+    let expected = std::fs::read_to_string(dir.join("idle_speed_faults.expected"))
         .unwrap()
         .replace("\r\n", "\n");
     assert_eq!(run(&l, &script).unwrap(), expected);

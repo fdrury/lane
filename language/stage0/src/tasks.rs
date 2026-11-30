@@ -58,6 +58,33 @@ pub mod wiring;
 
 pub use wiring::{check_wiring, System};
 
+/// The types a program with tasks reads besides the language's own
+/// recipe (`process::RECIPE`): what its health step is told (LN-508).
+/// `clock` is the bakery's clock unit, which a fault's time is in.
+pub fn recipe(clock: &str) -> String {
+    format!(
+        "
+// What a program's health step is told (LN-508): the kind of fault,
+// where it happened, and when. The source is a task's, an interrupt's,
+// or the health step's number for a job stopped at its budget or an
+// interrupt raised again while one waits, and a channel's number for its
+// first drop, each counted from 0 in the bakery's order (`lane timing`
+// lists them).
+choice Task_Fault_Kind {{
+    OVERRUN__TASK_FAULT_KIND,
+    DROPPED__TASK_FAULT_KIND,
+    EARLY__TASK_FAULT_KIND,
+}}
+
+record Task_Fault {{
+    kind__task_fault_kind;
+    source__count_i range 0 .. 65_535;
+    at__{clock}_i range 0 .. 9_223_372_036_854_775_807;
+}}
+"
+    )
+}
+
 /// The help every L0854 ends with.
 const NOT_A_VALUE: &str = "a connection is a step's parameter, used by `latest`, `publish`, `send`, and `received`, by a channel's `.dropped()`, and passed on to a procedure whose parameter is the same connection; it is never stored, returned, compared, or written (section 3.4 of the concurrency proposal)";
 

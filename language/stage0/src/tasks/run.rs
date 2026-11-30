@@ -32,9 +32,28 @@
 //!     at__microseconds: 30_500,
 //! }
 //!
+//! overrun speed_input {
+//!     at__milliseconds: 20,
+//! }
+//!
 //! watch throttle__percent_i_shared {
 //! }
 //! ```
+//!
+//! **Faults** (LN-508, section 4.4). The VM has no real time, so a job
+//! overruns only when the script says so (`overrun`): the first job of
+//! that task released at or after the time runs, then is stopped at its
+//! end, before it returns, as the kernel's budget timer would stop it.
+//! Its new state is dropped and the task keeps its old one, nothing it
+//! published becomes visible (under logical execution time a publication
+//! waits for the deadline, which a stopped job never reaches), and what
+//! it sent stays sent (channels deliver at once). The fault is reported
+//! when the budget runs out, at its release plus its budget. A channel's
+//! first drop (LN-504) and an interrupt raised again while one is waiting
+//! (LN-1267) are reported at once. Each fault is written to the output,
+//! and goes to the health step on its built-in fault channel, if the
+//! bakery declares one (`health monitor { ... }`): an event task whose
+//! item is a `Task_Fault` (`tasks::recipe`).
 //!
 //! Native code doesn't run tasks yet (LN-511): Lane's kernel, Oven, isn't
 //! built, so `lane build` refuses a program with tasks (L0701).
@@ -48,7 +67,8 @@ use crate::bakery::{self, Initial};
 use crate::diag::Diagnostic;
 use crate::names::{self, ConnKind};
 use crate::span::Span;
-use crate::value::{rt, Value, R};
+use crate::value::{rt, RecordInfo, RecordValue, Value, R};
+use std::rc::Rc;
 
 /// The connections of a running system, and the job that runs now: what
 /// the concurrency built-ins see (`builtins::run`).
@@ -64,6 +84,45 @@ pub struct Live {
     seq: u64,
     /// What a watched channel was sent, to write when the job ends.
     sent: Vec<(usize, Value)>,
+    /// The health step's fault channel (LN-508), if the bakery has one.
+    health: Option<usize>,
+    /// `Task_Fault`, as the VM holds a record of it.
+    fault_info: Option<Rc<RecordInfo>>,
+    /// Faults reported since the last were written: (when, kind, source).
+    faults: Vec<(i64, Fault, usize)>,
+}
+
+/// What the runtime tells the health step (LN-508): the members of
+/// `Task_Fault_Kind`, in order (`tasks::recipe`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// A job ran past its budget and was stopped (source: its task).
+    Overrun,
+    /// A full channel dropped its oldest item, the first time (source:
+    /// the channel, LN-504).
+    Dropped,
+    /// An interrupt was raised again while one was waiting, so the two
+    /// are handled once (source: the interrupt, LN-1267).
+    Early,
+}
+
+impl Fault {
+    /// Its member of `Task_Fault_Kind`.
+    pub fn member(self) -> &'static str {
+        match self {
+            Fault::Overrun => "OVERRUN__TASK_FAULT_KIND",
+            Fault::Dropped => "DROPPED__TASK_FAULT_KIND",
+            Fault::Early => "EARLY__TASK_FAULT_KIND",
+        }
+    }
+
+    fn index(self) -> u32 {
+        match self {
+            Fault::Overrun => 0,
+            Fault::Dropped => 1,
+            Fault::Early => 2,
+        }
+    }
 }
 
 struct ConnState {
@@ -126,7 +185,8 @@ impl Live {
     }
 
     /// An item on a channel, at once; a full channel drops its oldest
-    /// (LN-504).
+    /// (LN-504), and its first drop is a fault (LN-1264). The fault
+    /// channel's own drops are counted and reported to no one.
     fn deliver(&mut self, i: usize, v: Value) {
         let c = &mut self.conns[i];
         if c.watched {
@@ -137,7 +197,32 @@ impl Live {
         if c.queue.len() > c.capacity {
             c.queue.pop_front();
             c.dropped += 1;
+            if c.dropped == 1 && Some(i) != self.health {
+                self.report(self.now, Fault::Dropped, i);
+            }
         }
+    }
+
+    /// Report a fault at `at` (LN-508): written to the output, and sent to
+    /// the health step, if there is one.
+    fn report(&mut self, at: i64, kind: Fault, source: usize) {
+        self.faults.push((at, kind, source));
+        let (Some(h), Some(info)) = (self.health, self.fault_info.clone()) else {
+            return;
+        };
+        let fields = info
+            .fields
+            .iter()
+            .map(|f| match f.as_str() {
+                "kind__task_fault_kind" => Value::Choice {
+                    index: kind.index(),
+                    member: Rc::from(kind.member()),
+                },
+                "source__count_i" => Value::Int(source as i64),
+                _ => Value::Int(at),
+            })
+            .collect();
+        self.deliver(h, Value::Record(Rc::new(RecordValue { info, fields })));
     }
 
     /// `c.dropped()` (LN-504).
@@ -153,6 +238,8 @@ enum Feed {
     Publish(usize, Initial),
     Send(usize, Initial),
     Interrupt(usize),
+    /// The task's next job overruns its budget (LN-508).
+    Overrun(usize),
 }
 
 /// A test script, checked: how long the run lasts (exclusive), what it
@@ -164,7 +251,7 @@ pub struct Script {
     watched: Vec<usize>,
 }
 
-const SCRIPT_HELP: &str = "a script is blocks of `key: value` pairs, as the bakery is: `run { until__milliseconds: 50, }`, `publish speed__rpm_i_shared { at__milliseconds: 5, value: 800, }`, `send commands__command_channel { at__milliseconds: 9, value: START__COMMAND, }`, `interrupt wheel_edge { at__microseconds: 250, }`, and `watch throttle__percent_i_shared { }` (section 7.2 of the concurrency proposal)";
+const SCRIPT_HELP: &str = "a script is blocks of `key: value` pairs, as the bakery is: `run { until__milliseconds: 50, }`, `publish speed__rpm_i_shared { at__milliseconds: 5, value: 800, }`, `send commands__command_channel { at__milliseconds: 9, value: START__COMMAND, }`, `interrupt wheel_edge { at__microseconds: 250, }`, `overrun speed_input { at__milliseconds: 20, }`, and `watch throttle__percent_i_shared { }` (section 7.2 of the concurrency proposal)";
 
 /// Read and check a test script against the system it drives (L0865).
 /// Diagnostics carry no file: the caller names the script's.
@@ -338,6 +425,22 @@ pub fn read_script(
                     feeds.push((at, Feed::Interrupt(k)));
                 }
             }
+            "overrun" => {
+                let n = name.clone().unwrap_or_default();
+                let Some(k) = system.tasks.iter().position(|t| t.name == n) else {
+                    let span = b.name.as_ref().map_or(b.kind.span, |n| n.span);
+                    bad(
+                        &mut diags,
+                        span,
+                        format!("`{n}` is no task, interrupt, or health step of the bakery"),
+                        SCRIPT_HELP,
+                    );
+                    continue;
+                };
+                if let Some(at) = ticks(&mut diags, "at") {
+                    feeds.push((at, Feed::Overrun(k)));
+                }
+            }
             "watch" => {
                 let n = name.clone().unwrap_or_default();
                 match system.conns.iter().position(|c| c.name == n) {
@@ -489,6 +592,11 @@ pub fn run(
         .iter()
         .map(|t| ir.func_index.get(&t.step).copied().expect("a checked step"))
         .collect();
+    let fault_info = ir
+        .records
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case("task_fault"))
+        .cloned();
     vm.process.tasks = Some(Box::new(Live {
         conns,
         now: 0,
@@ -496,6 +604,9 @@ pub fn run(
         pending: Vec::new(),
         seq: 0,
         sent: Vec::new(),
+        health: system.health,
+        fault_info,
+        faults: Vec::new(),
     }));
     let order = system.by_priority();
     let n = system.tasks.len();
@@ -506,6 +617,10 @@ pub fn run(
         .collect();
     let mut last: Vec<Option<i64>> = vec![None; n];
     let mut raised: Vec<bool> = vec![false; n];
+    // Each task's coming overruns, in time order (LN-508), and the faults
+    // of stopped jobs, reported when their budgets run out.
+    let mut overruns: Vec<VecDeque<i64>> = vec![VecDeque::new(); n];
+    let mut late: Vec<(i64, usize)> = Vec::new();
     let mut feed = 0;
     let mut t: i64 = 0;
     let unit = system.base.clone();
@@ -531,6 +646,17 @@ pub fn run(
                 l.conns[i].value = v;
             }
         }
+        // Jobs stopped at their budget, reported now (LN-508).
+        {
+            let l = live(&mut vm);
+            l.now = t;
+            late.sort_by_key(|(at, k)| (*at, *k));
+            let due: Vec<usize> = late.iter().filter(|f| f.0 <= t).map(|f| f.1).collect();
+            late.retain(|f| f.0 > t);
+            for k in due {
+                l.report(t, Fault::Overrun, k);
+            }
+        }
         // What the script feeds now: from outside, so at once.
         while feed < script.feeds.len() && script.feeds[feed].0 <= t {
             match &script.feeds[feed].1 {
@@ -550,11 +676,21 @@ pub fn run(
                     let v = value_of(&vm, v);
                     live(&mut vm).deliver(*i, v);
                 }
-                Feed::Interrupt(k) => raised[*k] = true,
+                Feed::Interrupt(k) => {
+                    // Raised again while one waits: handled once, so it is
+                    // a fault (LN-1267).
+                    if raised[*k] {
+                        let l = live(&mut vm);
+                        l.now = t;
+                        l.report(t, Fault::Early, *k);
+                    }
+                    raised[*k] = true;
+                }
+                Feed::Overrun(k) => overruns[*k].push_back(script.feeds[feed].0),
             }
             feed += 1;
         }
-        flush(&mut vm, &mut trace, t, &unit)?;
+        flush(&mut vm, &mut trace, t, &unit, system)?;
         // Every job released now, run to its end in priority order.
         let mut ran = vec![false; n];
         loop {
@@ -585,10 +721,17 @@ pub fn run(
             if let Some((period, _)) = task.every {
                 next_release[k] = Some(t + period);
             }
+            // A job the script makes overrun is stopped at its end
+            // (LN-508): its new state and its publications are dropped.
+            let stopped = overruns[k].front().is_some_and(|&at| at <= t);
+            if stopped {
+                overruns[k].pop_front();
+            }
             let mut args: Vec<Value> = Vec::new();
-            if let Some(s) = states[k].take() {
+            if let Some(s) = states[k].clone() {
                 args.push(s);
             }
+            let first_seq = live(&mut vm).seq;
             {
                 let l = live(&mut vm);
                 l.now = t;
@@ -599,8 +742,13 @@ pub fn run(
             }
             args.extend(task.args.iter().map(|&i| Value::Int(i as i64)));
             let result = vm.call_step(steps[k], args)?;
-            states[k] = result;
-            flush(&mut vm, &mut trace, t, &unit)?;
+            if stopped {
+                live(&mut vm).pending.retain(|p| p.1 < first_seq);
+                late.push((t + task.budget, k));
+            } else {
+                states[k] = result;
+            }
+            flush(&mut vm, &mut trace, t, &unit, system)?;
         }
         // The next time anything happens.
         let l = vm.process.tasks.as_ref().expect("running");
@@ -612,6 +760,7 @@ pub fn run(
         };
         next_release.iter().flatten().for_each(|&at| consider(at));
         l.pending.iter().for_each(|p| consider(p.0));
+        late.iter().for_each(|f| consider(f.0));
         if let Some((at, _)) = script.feeds.get(feed) {
             consider(*at);
         }
@@ -632,13 +781,36 @@ pub fn run(
     Ok(())
 }
 
-/// Write what the watched connections did, in order.
+/// Write the faults reported and what the watched connections did, in
+/// order.
 fn flush(
     vm: &mut crate::vm::Vm,
     trace: &mut Vec<String>,
     t: i64,
     unit: &str,
+    system: &System,
 ) -> Result<(), Diagnostic> {
+    let faults = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").faults);
+    for (at, kind, source) in faults {
+        let what = match kind {
+            Fault::Overrun => format!(
+                "`{}` overran its budget and was stopped",
+                system.tasks[source].name
+            ),
+            Fault::Dropped => format!(
+                "`{}` was full and dropped its oldest item, the first time",
+                system.conns[source].name
+            ),
+            Fault::Early => format!(
+                "`{}` was raised again while one was waiting",
+                system.tasks[source].name
+            ),
+        };
+        trace.push(format!(
+            "{at} {unit}: fault: {what} ({}, source {source})",
+            kind.member()
+        ));
+    }
     let sent = std::mem::take(&mut vm.process.tasks.as_mut().expect("running").sent);
     for (i, v) in sent {
         let name = vm.process.tasks.as_ref().expect("running").conns[i]

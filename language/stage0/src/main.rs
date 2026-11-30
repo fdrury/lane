@@ -289,9 +289,14 @@ pub fn check_parsed_in(
     let mut items = Vec::new();
     // The language's own recipe comes first: the types its built-ins give
     // (provisional, design notes 13.10).
+    // A program with tasks also reads what its health step is told
+    // (LN-508).
     let language = Recipe {
         file: process::RECIPE_FILE.to_string(),
-        source: process::RECIPE.to_string(),
+        source: match &parsed_program.clock {
+            Some(clock) => format!("{}{}", process::RECIPE, tasks::recipe(clock)),
+            None => process::RECIPE.to_string(),
+        },
     };
     for r in std::iter::once(&language).chain(recipes) {
         let mut rdiags = Vec::new();

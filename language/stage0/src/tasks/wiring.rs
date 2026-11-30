@@ -19,9 +19,16 @@ pub struct System {
     pub base: String,
     /// In bakery order.
     pub tasks: Vec<TaskPlan>,
-    /// In bakery order; a step's connection is its index here.
+    /// In bakery order; a step's connection is its index here. The health
+    /// step's fault channel, if any, comes last.
     pub conns: Vec<ConnPlan>,
+    /// The health step's fault channel (LN-508): its index in `conns`.
+    pub health: Option<usize>,
 }
+
+/// The name of the health step's built-in fault channel (LN-508): no
+/// program can write it (`#` is in no name), and it carries `Task_Fault`.
+pub const HEALTH_CHANNEL: &str = "#health__task_fault_channel";
 
 #[derive(Debug, Clone)]
 pub struct TaskPlan {
@@ -37,9 +44,9 @@ pub struct TaskPlan {
     /// The shortest time between releases (an event task, an interrupt).
     pub separation: i64,
     pub deadline: i64,
-    /// Enforced by the kernel (LN-508), not on the VM, where a job takes
-    /// no logical time; `lane timing` will check it (phase 4).
-    #[allow(dead_code)]
+    /// Enforced by the kernel (LN-508); on the VM, a job the script makes
+    /// overrun is reported when it runs out; `lane timing` checks each
+    /// step's WCET against it.
     pub budget: i64,
     /// 0 is the highest (LN-506).
     pub priority: usize,
@@ -299,6 +306,21 @@ pub fn check_wiring(
             range: None,
         })
         .collect();
+    // The health step's fault channel, after the bakery's (LN-508).
+    let mut health = None;
+    for t in &b.tasks {
+        if let Release::Faults { capacity, .. } = &t.release {
+            health = Some(conns.len());
+            conns.push(ConnPlan {
+                name: HEALTH_CHANNEL.to_string(),
+                kind: ConnKind::Channel,
+                capacity: *capacity,
+                initial: None,
+                outside: false,
+                range: None,
+            });
+        }
+    }
     let conn_index = |name: &str| b.connections.iter().position(|c| c.name.value == name);
     // The parameter that first names each connection, for its range.
     let mut first_param: Vec<Option<&Param>> = vec![None; conns.len()];
@@ -356,6 +378,7 @@ pub fn check_wiring(
                 }
             },
             Release::Vector { .. } => (None, None, spacing),
+            Release::Faults { .. } => (None, health, spacing),
         };
         let mut plan = TaskPlan {
             name: t.name.value.clone(),
@@ -597,6 +620,7 @@ pub fn check_wiring(
         base: times.base.clone(),
         tasks,
         conns,
+        health,
     });
     (system, w.diags)
 }

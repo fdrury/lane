@@ -105,6 +105,10 @@ pub enum Release {
         vector: Written<String>,
         separation: Duration,
     },
+    /// The health step (LN-508): released by each fault the runtime
+    /// reports on its built-in fault channel, which holds `capacity`
+    /// faults, at least `separation` apart (section 4.4).
+    Faults { separation: Duration, capacity: u64 },
 }
 
 /// A starting value written in the bakery: a whole number, a flag, or
@@ -135,10 +139,12 @@ pub struct Task {
 }
 
 impl Task {
-    /// `task` or `interrupt`, as the bakery writes it.
+    /// `task`, `interrupt`, or `health`, as the bakery writes it.
     pub fn kind(&self) -> &'static str {
         if self.interrupt {
             "interrupt"
+        } else if matches!(self.release, Release::Faults { .. }) {
+            "health"
         } else {
             "task"
         }
@@ -148,7 +154,9 @@ impl Task {
     pub fn spacing(&self) -> &Duration {
         match &self.release {
             Release::Every { period, .. } => period,
-            Release::On { separation, .. } | Release::Vector { separation, .. } => separation,
+            Release::On { separation, .. }
+            | Release::Vector { separation, .. }
+            | Release::Faults { separation, .. } => separation,
         }
     }
 }
@@ -928,6 +936,23 @@ const KINDS: &[Kind] = &[
             required("budget", Want::Duration(1)),
         ],
     },
+    // The health step (LN-508, section 4.4 of the proposal): an event
+    // task on the built-in fault channel, told of each job stopped at its
+    // budget, each channel's first drop (LN-504), and each interrupt
+    // raised again while one is waiting (LN-1267).
+    Kind {
+        name: "health",
+        naming: Naming::Name,
+        many: false,
+        keys: &[
+            required("step", Want::Name),
+            key("initial", Want::Initial),
+            required("capacity", Want::Number(1, CHANNEL_MAX)),
+            required("separation", Want::Duration(1)),
+            required("deadline", Want::Duration(1)),
+            required("budget", Want::Duration(1)),
+        ],
+    },
     Kind {
         name: "shared",
         naming: Naming::Name,
@@ -1139,7 +1164,7 @@ impl Checker {
                     Some(why) => why.to_string(),
                     None => match nearest(&b.kind.value, KINDS.iter().map(|k| k.name)) {
                         Some(n) => format!("did you mean `{n}`?"),
-                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, shared, and channel".to_string(),
+                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, health, shared, and channel".to_string(),
                     },
                 };
                 self.form(
@@ -1471,6 +1496,7 @@ impl Checker {
                 });
             }
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
+            "health" => self.health(b, &v),
             "shared" | "channel" => self.connection(kind.name == "channel", b, &v),
             "limits" => {
                 let d = Limits::default();
@@ -1600,6 +1626,40 @@ impl Checker {
             step,
             initial: v.initial("initial"),
             release,
+            deadline,
+            budget,
+        });
+    }
+
+    /// The health block (LN-508): a step released by each fault, with the
+    /// keys of an event task but `on`, and its fault channel's capacity.
+    fn health(&mut self, b: Block, v: &Values) {
+        let name = Written {
+            value: b
+                .name
+                .as_ref()
+                .map(|n| n.value.join("::"))
+                .unwrap_or_default(),
+            span: b.name.as_ref().map_or(b.kind.span, |n| n.span),
+        };
+        let (Some(step), Some(separation), Some(deadline), Some(budget), Some(capacity)) = (
+            v.text("step"),
+            v.duration("separation"),
+            v.duration("deadline"),
+            v.duration("budget"),
+            v.number("capacity"),
+        ) else {
+            return;
+        };
+        self.bakery.tasks.push(Task {
+            name,
+            interrupt: false,
+            step,
+            initial: v.initial("initial"),
+            release: Release::Faults {
+                separation,
+                capacity,
+            },
             deadline,
             budget,
         });
@@ -1864,6 +1924,7 @@ fn example(kind: &str, key: &str) -> String {
         (_, "base") => "base: 16,",
         (_, "grouped") => "grouped: true,",
         (_, "separator") => "separator: \",\",",
+        ("health", "step") => "step: handled__health_log,",
         (_, "step") => "step: controlled__brake_state,",
         (_, "initial") => "initial: BRAKE_START__BRAKE_STATE,",
         (_, "vector") => "vector: adc1,",
@@ -2307,6 +2368,31 @@ task fault_logger {
         assert!(d[0].message.contains("belongs to no program"), "{d:#?}");
         let d = parse("program p {\n    main: m,\n    clock: ticks,\n}\n").1;
         assert_eq!(d[0].message, "a program with tasks has no main procedure");
+    }
+
+    #[test]
+    fn the_health_block_reads() {
+        // The health step (LN-508): an event task on the built-in fault
+        // channel, so it has no `on`; one per bakery.
+        let health = "health monitor {\n    step: handled__health_log,\n    initial: HEALTHY__HEALTH_LOG,\n    capacity: 4,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n";
+        let (b, d) = parse(&format!("program p {{\n    clock: ticks,\n}}\n{health}"));
+        assert!(d.is_empty(), "{d:#?}");
+        assert_eq!(b.tasks[0].kind(), "health");
+        assert!(matches!(
+            b.tasks[0].release,
+            Release::Faults { capacity: 4, .. }
+        ));
+        assert_eq!(b.tasks[0].spacing().count, 10);
+        let d = parse(&format!(
+            "program p {{\n    clock: ticks,\n}}\n{health}{health}"
+        ))
+        .1;
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert!(d[0].message.contains("written twice"), "{d:#?}");
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    step: s,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        assert_eq!(d[0].message, "this `health` block needs `capacity`");
+        let d = parse("program p {\n    clock: ticks,\n}\nhealth monitor {\n    step: s,\n    on: q__count_i_channel,\n    capacity: 1,\n    separation__ticks: 10,\n    deadline__ticks: 10,\n    budget__ticks: 2,\n}\n").1;
+        assert_eq!(d[0].message, "a `health` block has no key `on`");
     }
 
     #[test]
