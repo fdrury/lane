@@ -312,7 +312,7 @@ pub struct Format {
     pub digits: u32,
 }
 
-/// `target server { system: "linux-x86-64", memory__mebibytes: 1024, }`:
+/// `target server { system: "linux-x86-64", memory__mebibytes: 1_024, }`:
 /// a system, chosen by `--target server`, and its memory (LN-524,
 /// LN-525). A target may also give the timing model `lane timing` uses
 /// (LN-510, section 4.2 of the concurrency proposal): its core's speed,
@@ -1380,7 +1380,7 @@ impl Checker {
             // unit.
             if let Some((name, unit)) = unit_in_key(kind, &p.key.value) {
                 let count = match &p.value.value {
-                    Value::Number(n) => n.to_string(),
+                    Value::Number(n) => crate::lexer::show_int(&n.to_string()),
                     _ => "10".to_string(),
                 };
                 self.diags.push(
@@ -1470,8 +1470,9 @@ impl Checker {
                             format!("`{}` is a time, and `{n}` doesn't say its unit", p.key.value),
                         )
                         .with_help(format!(
-                            "a time is a named number of a unit the recipes declare (LN-1260): `{}: {n}__milliseconds_i,`",
-                            p.key.value
+                            "a time is a named number of a unit the recipes declare (LN-1260): `{}: {}__milliseconds_i,`",
+                            p.key.value,
+                            crate::lexer::show_int(&n.to_string())
                         )),
                     );
                     continue;
@@ -2370,8 +2371,8 @@ format distance {
 
 target pc {
     system: "windows-x86-64",
-    memory__mebibytes: 1536,
-    stack__kibibytes: 1024,
+    memory__mebibytes: 1_536,
+    stack__kibibytes: 1_024,
 }
 
 target server {
@@ -2545,7 +2546,7 @@ limits {
         assert!(one("target pc {\n    system: \"windows\",\n}\n")
             .contains("not a system Lane builds for"));
         assert!(one(
-            "target pc {\n    system: \"linux-x86-64\",\n    memory__mebibytes: 4096,\n}\n"
+            "target pc {\n    system: \"linux-x86-64\",\n    memory__mebibytes: 4_096,\n}\n"
         )
         .contains("outside 1 to 1536"));
         assert!(one("format a {\n    base: 3,\n}\n").contains("2, 8, 10, or 16"));

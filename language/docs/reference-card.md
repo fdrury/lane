@@ -79,7 +79,7 @@ program sensor_test {
 ```recipe
 // flights.recipe
 unit metres;
-unit kilometres equals 1000 * metres;
+unit kilometres equals 1_000 * metres;
 unit centimetres equals 1/100 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
@@ -166,8 +166,10 @@ function parsed__parsed_leg(line__log_line);
   (`1.0e300__count_f` is L0106). `0` is bare in every form (`0`, `0.0`, `0.0f`). A named
   number is a value of its unit: `d__feet_i + 1__metres_i` is L0712, and a range's bound in
   another unit L0313. Bare: a `delta`, a recipe's unit declarations and encodings, and bit
-  patterns. Other literals: text and characters (`"a"`), `true`, `false`, and `null`. Five or
-  more digits are grouped (`20_000`, `0xFFFF_FFFF`), four or fewer never (`1000`). A byte's
+  patterns. Other literals: text and characters (`"a"`), `true`, `false`, and `null`. A decimal
+  of four or more digits is grouped by threes (`1_000`, `20_000`, a fraction `0.000_5`), three or
+  fewer never (`999`); hex and binary of five or more by fours (`0xFFFF_FFFF`), four or fewer
+  never (`0xFFFF`). A byte's
   literal is hex, never decimal: `constant DASH__BYTE := 0x2D;`, or a constant array's items.
   A bit pattern is never decimal and has no name; one other than 0 and 1 is a constant's
   value (L0851). A raw code is a whole number in binary or hex, named:
@@ -195,7 +197,7 @@ procedure declarations(void) {
     variable space__index_i_n range ?;
     variable share__count_f;
     variable line__text[80__count_i] := GREETING__TEXT;
-    variable tally__count_i[LETTERS__COUNT_I] range 0 .. 1000__count_i := { all := 0 };
+    variable tally__count_i[LETTERS__COUNT_I] range 0 .. 1_000__count_i := { all := 0 };
     variable todo__count_i_queue[64__count_i] range 0 .. 99__count_i := {};
     variable age__log_line_to_count_i_map[16__count_i] range 0 .. 150__count_i := {};
     space__index_i_n := line__text.find(" ");
@@ -235,7 +237,7 @@ constant CENTIS__COUNT_F := 100.0__count_f;
 constant DT__SECONDS_Q delta 0.01 := 0.25__seconds_q;
 
 function expressions__count_i(a__count_i range 0 .. 99__count_i, b__count_i range 1__count_i .. 99__count_i,
-        p__flag, q__flag) range -1000__count_i .. 1000__count_i {
+        p__flag, q__flag) range -1_000__count_i .. 1_000__count_i {
     constant SUM__COUNT_I := a__count_i + b__count_i + 1__count_i;
     constant MIXED__COUNT_I := (a__count_i * b__count_i) - SUM__COUNT_I;
     constant SHARE__COUNT_I := (a__count_i / PARTS__COUNT_I).round_toward_zero();
@@ -263,9 +265,9 @@ function hundredths__count_i(x__metres_f, area__square_metres_f)
     return to_count((SUM__METRES_F * CENTIS__COUNT_F).round_nearest_even());
 }
 
-function stepped__metres_q(at__metres_q range 0.0 .. 1000.0__metres_q delta 0.01,
+function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.01,
         v__metres_per_second_q range -100.0__metres_per_second_q .. 100.0__metres_per_second_q delta 0.001)
-        range -100.0__metres_q .. 1100.0__metres_q delta 0.01 {
+        range -100.0__metres_q .. 1_100.0__metres_q delta 0.01 {
     constant MOVED__METRES_Q delta 0.01 := (v__metres_per_second_q * DT__SECONDS_Q).round_nearest_even();
     return at__metres_q + MOVED__METRES_Q;
 }
@@ -357,7 +359,7 @@ procedure arrays(void) {
 ```lane
 constant ROUNDS__COUNT_I := 10__count_i;
 
-procedure control(input__text[], raw__count_i range 0 .. 1000__count_i) {
+procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
     constant NUMBER__COUNT_I_N := input__text.parse_integer();
     variable speed__count_i range 0 .. 120__count_i;
     variable i__count_i range 0 .. 100__count_i := 0;
@@ -433,9 +435,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1000__count_i) {
 ## 7. Functions and procedures
 
 ```lane
-constant MAX__METRES_I := 1000__metres_i;
+constant MAX__METRES_I := 1_000__metres_i;
 
-function clamped__metres_i(d__metres_i range -5000__metres_i .. 5000__metres_i) range 0 .. 1000__metres_i
+function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i) range 0 .. 1_000__metres_i
 -- requires d__metres_i > -MAX__METRES_I;
 -- ensures clamped__metres_i <= MAX__METRES_I;
 -- derives clamped__metres_i from (d__metres_i);
@@ -513,7 +515,7 @@ procedure io__flights_status(void) {
   named, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
 - `{x:column}` shows `x` with a bakery format (section 1; L0340). Keys, all optional:
   `base` (2, 8, 10, 16), `places` (digits after the point), `rounding` (one of the five;
-  required when `places` cuts digits, L0342), `grouped` (`_` as in literals),
+  required when `places` cuts digits, L0342), `grouped` (`_` from five digits, LN-1430),
   `separator` (with `grouped`: `","`, `"'"`, or `" "` instead of `_`; base 10, never `"."`),
   `width`, `align` (`left` or `right`), `sign` (`negative` or `always`), `digits` (least
   digits, zero-filled), `unit` (a whole number converted first, L0343). Text and characters take
@@ -547,7 +549,7 @@ record engine_frame {
     speed__quarter_revolutions_per_minute_i range 0 .. 65_535__quarter_revolutions_per_minute_i;
     coolant__celsius_difference_i range -88__celsius_difference_i .. 167__celsius_difference_i;
     gear__gear_state_n;
-    oil__kilopascals_i range 0 .. 4095__kilopascals_i;
+    oil__kilopascals_i range 0 .. 4_095__kilopascals_i;
 }
 
 encoding gear_state engine_can {
@@ -611,7 +613,7 @@ function reversing__flag(frame__engine_frame) {
 // whole value (LN-994).
 constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;
 
-function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094__kilopascals_i {
+function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4_094__kilopascals_i {
     return null if frame__engine_frame.oil__kilopascals_i
             == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
@@ -687,7 +689,7 @@ them.
 ```recipe
 // sensor.recipe
 unit microseconds;
-unit milliseconds equals 1000 * microseconds;
+unit milliseconds equals 1_000 * microseconds;
 unit release_microseconds is reading of microseconds;
 unit rpm;
 ```
@@ -696,15 +698,15 @@ unit rpm;
 // sensor.lane: lane run sensor_test.lane runs it
 constant HALVES__COUNT_I := 2__count_i;
 
-procedure filtered__rpm_i(old__rpm_i range 0 .. 9000__rpm_i,
-        raw__rpm_i_shared range 0 .. 9000__rpm_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) range 0 .. 9000__rpm_i {
+procedure filtered__rpm_i(old__rpm_i range 0 .. 9_000__rpm_i,
+        raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) range 0 .. 9_000__rpm_i {
     constant MEAN__RPM_I := ((old__rpm_i + latest(raw__rpm_i_shared)) / HALVES__COUNT_I).round_toward_zero();
     publish(speed__rpm_i_shared, MEAN__RPM_I);
     return MEAN__RPM_I;
 }
 
-procedure shown(speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure shown(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output("{NOW__RELEASE_MICROSECONDS_I} us: {SPEED__RPM_I} rpm\n");
@@ -717,8 +719,8 @@ procedure shown(speed__rpm_i_shared range 0 .. 9000__rpm_i) {
 constant IDLE__RPM_I := 700__rpm_i;
 constant END__RELEASE_MICROSECONDS_I := 20_000__release_microseconds_i;
 
-procedure fed(raw__rpm_i_shared range 0 .. 9000__rpm_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     watch(speed__rpm_i_shared);
     publish(raw__rpm_i_shared, IDLE__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);

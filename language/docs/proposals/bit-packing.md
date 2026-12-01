@@ -252,7 +252,7 @@ significant):
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
-unit kilometres_per_hour equals 1000/3600 * metres_per_second;
+unit kilometres_per_hour equals 1_000/3_600 * metres_per_second;
 // The speed signal's step: one count is 1/16 km/h (DBC factor 0.0625).
 unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 

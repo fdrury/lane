@@ -461,7 +461,7 @@ fn nearest_ratio(num: i64, den: i64, p: i32) -> (bool, u128, i32) {
 }
 
 /// The binary64 value nearest `num / den`, ties to even: one rounding of
-/// the exact quotient, so a unit conversion's factor (`1/100`, `381/1250`)
+/// the exact quotient, so a unit conversion's factor (`1/100`, `381/1_250`)
 /// is the same constant on every engine and every host. `den` is not 0.
 pub fn ratio(num: i64, den: i64) -> f64 {
     if num == 0 {

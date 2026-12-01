@@ -252,7 +252,7 @@ fn listings_are_deterministic() {
 /// and followed by a stop, a restart counter nobody reads, and `last` of
 /// a call's result calling the function again.
 const DEAD_CODE: &str =
-    "function squares__count_i(n__count_i range 0 .. 10__count_i) range 0 .. 1000__count_i {
+    "function squares__count_i(n__count_i range 0 .. 10__count_i) range 0 .. 1_000__count_i {
     variable out__count_i[4__count_i] range ? := { all := 0 };
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;

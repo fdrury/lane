@@ -460,14 +460,14 @@ procedure main(void) {
 pub(crate) const CONVERSIONS: &str = "// Scaled units (R25).
 unit metres;
 unit seconds;
-unit feet equals 381/1250 * metres;
-unit kilometres equals 1000 * metres;
-unit inches equals 0.0254 * metres;
+unit feet equals 381/1_250 * metres;
+unit kilometres equals 1_000 * metres;
+unit inches equals 0.025_4 * metres;
 unit half_metres equals 1/2 * metres;
-unit hours equals 3600 * seconds;
+unit hours equals 3_600 * seconds;
 unit metres_per_second is metres / seconds;
 unit kilometres_per_hour is kilometres / hours;
-unit knots equals 1852/3600 * metres_per_second;
+unit knots equals 1_852/3_600 * metres_per_second;
 record leg {
     length__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i;
     time__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i;
@@ -497,15 +497,15 @@ fn conversion_codes(body: &str) -> Vec<&'static str> {
 /// nearest with ties to even, both ways and below zero), with compound
 /// units and scaled factors. Shared with the native differential tests.
 pub(crate) fn conversion_program() -> (String, &'static str) {
-    let src = "constant MILE__FEET_I := 5280__feet_i;
+    let src = "constant MILE__FEET_I := 5_280__feet_i;
 constant MILE__METRES_I := MILE__FEET_I.round_nearest_even();
 constant DOUBLING__COUNT_I := 2__count_i;
 constant TRAIL__KILOMETRES_I := 3__kilometres_i;
-constant DESCENT__FEET_I := -1000__feet_i;
-constant RULER__INCHES_I := 1000__inches_i;
+constant DESCENT__FEET_I := -1_000__feet_i;
+constant RULER__INCHES_I := 1_000__inches_i;
 constant CRUISE__KILOMETRES_PER_HOUR_I := 90__kilometres_per_hour_i;
 constant BREEZE__KNOTS_I := 20__knots_i;
-constant HALF_HOUR__SECONDS_I := 1800__seconds_i;
+constant HALF_HOUR__SECONDS_I := 1_800__seconds_i;
 constant TIES__HALF_METRES_I := {
     1__half_metres_i,
     3__half_metres_i,
@@ -623,11 +623,11 @@ fn scaled_units_are_declared_with_exact_factors() {
     assert!(d.is_empty(), "{d:#?}");
     let listing = super::listing(&program, "main.lane");
     for line in [
-        "feet                 381/1250 metres  (conversions.recipe)",
-        "kilometres           1000 metres  (conversions.recipe)",
-        "inches               0.0254 metres, which is 127/5000 metres",
+        "feet                 381/1_250 metres  (conversions.recipe)",
+        "kilometres           1_000 metres  (conversions.recipe)",
+        "inches               0.025_4 metres, which is 127/5_000 metres",
         "kilometres_per_hour  kilometres / hours, which is 5/18 metres / seconds",
-        "knots                1852/3600 metres_per_second, which is 463/900 metres / seconds",
+        "knots                1_852/3_600 metres_per_second, which is 463/900 metres / seconds",
         "No conversions.",
     ] {
         assert!(listing.contains(line), "{line}\n{listing}");
@@ -654,7 +654,7 @@ fn bad_conversions_in_recipes() {
         ("unit yards equals 1 * feet;\n", "another spelling"),
         ("unit yards equals three * feet;\n", "not an exact number"),
         ("unit yards equals 3 * furlongs;\n", "not a declared unit"),
-        ("unit ratio equals 1000 * count;\n", "no dimension"),
+        ("unit ratio equals 1_000 * count;\n", "no dimension"),
         (
             "unit yards equals 3 * fathoms;\nunit fathoms equals 2 * yards;\n",
             "in terms of itself",
@@ -685,14 +685,14 @@ fn bad_conversions_in_recipes() {
         assert_eq!(d.len(), 1, "{old}: {d:#?}");
         assert!(
             d[0].message.contains(
-                "`*` and the units (a conversion is `unit feet equals 381/1250 * metres;`)"
+                "`*` and the units (a conversion is `unit feet equals 381/1_250 * metres;`)"
             ),
             "{old}: {}",
             d[0].message
         );
     }
     // A factor's units may be compound, and scaled units compound.
-    let fine = "unit miles equals 5280 * feet;\nunit miles_per_hour is miles / hours;\nunit furlongs equals 0.125 * miles;\nunit speed_units equals 3 * (kilometres / hours);\n";
+    let fine = "unit miles equals 5_280 * feet;\nunit miles_per_hour is miles / hours;\nunit furlongs equals 0.125 * miles;\nunit speed_units equals 3 * (kilometres / hours);\n";
     assert!(codes(fine).is_empty(), "{:?}", codes(fine));
 }
 
@@ -725,18 +725,18 @@ fn every_implicit_conversion_is_listed() {
     assert!(d.is_empty(), "{d:#?}");
     let listing = super::listing(&program, "main.lane");
     for line in [
-        "main.lane:2:28  `MILE__FEET_I` into `MILE__METRES_I`: feet -> metres, × 381/1250 (rounds to nearest, ties to even)",
-        "main.lane:26:12  `d__metres_i` into the result of `in_feet__feet_i`: metres -> feet, × 1250/381 (rounds to nearest, ties to even)",
-        "main.lane:31:37  `k__kilometres_i` into `m__metres_i`: kilometres -> metres, × 1000 (exact)",
-        "`k__kilometres_i` into parameter `d__metres_i` of `doubled__metres_i`: kilometres -> metres, × 1000 (exact)",
+        "main.lane:2:28  `MILE__FEET_I` into `MILE__METRES_I`: feet -> metres, × 381/1_250 (rounds to nearest, ties to even)",
+        "main.lane:26:12  `d__metres_i` into the result of `in_feet__feet_i`: metres -> feet, × 1_250/381 (rounds to nearest, ties to even)",
+        "main.lane:31:37  `k__kilometres_i` into `m__metres_i`: kilometres -> metres, × 1_000 (exact)",
+        "`k__kilometres_i` into parameter `d__metres_i` of `doubled__metres_i`: kilometres -> metres, × 1_000 (exact)",
         "`speed__kilometres_per_hour_i` into `v__metres_per_second_i`: kilometres_per_hour -> metres_per_second, × 5/18 (rounds to nearest, ties to even)",
         "`wind__knots_i` into `v__metres_per_second_i`: knots -> metres_per_second, × 463/900 (rounds to nearest, ties to even)",
-        "`speed__kilometres_per_hour_i * flown__seconds_i` into `far__kilometres_i`: 5/18 metres -> kilometres, × 1/3600 (rounds to nearest, ties to even)",
+        "`speed__kilometres_per_hour_i * flown__seconds_i` into `far__kilometres_i`: 5/18 metres -> kilometres, × 1/3_600 (rounds to nearest, ties to even)",
         "`half__half_metres_i` into `m__metres_i`: half_metres -> metres, × 1/2 (rounds to nearest, ties to even)",
         "`half__half_metres_i` into `m__metres_i`: half_metres -> metres, × 1/2 (rounds toward negative infinity)",
         "`half__half_metres_i` into `m__metres_i`: half_metres -> metres, × 1/2 (rounds toward positive infinity)",
-        "`k__kilometres_i` into an item of `q__metres_i_queue`: kilometres -> metres, × 1000 (exact)",
-        "`i__inches_i` into an item of `q__metres_i_queue`: inches -> metres, × 127/5000 (rounds to nearest, ties to even)",
+        "`k__kilometres_i` into an item of `q__metres_i_queue`: kilometres -> metres, × 1_000 (exact)",
+        "`i__inches_i` into an item of `q__metres_i_queue`: inches -> metres, × 127/5_000 (rounds to nearest, ties to even)",
         "`k__kilometres_i` into `map__count_i_to_metres_i_map[1__count_i]`: kilometres -> metres",
         "`k__kilometres_i` into field `length__metres_i`: kilometres -> metres",
         "`k__kilometres_i` into `n__metres_i_n`: kilometres -> metres",
@@ -748,7 +748,7 @@ fn every_implicit_conversion_is_listed() {
 
 #[test]
 fn conversions_only_where_a_value_is_stored() {
-    let decls = "    constant WIDTH__METRES_I := 2__metres_i;\n    constant STRIDE__FEET_I := 3__feet_i;\n    constant SCALE_NUMERATOR__COUNT_I := 1250__count_i;\n    constant SCALE_DENOMINATOR__COUNT_I := 381__count_i;\n    variable a__feet_i range ? := 1__feet_i;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable fs__feet_i[2__count_i] range ? := { all := STRIDE__FEET_I };\n    variable on__flag := false;\n";
+    let decls = "    constant WIDTH__METRES_I := 2__metres_i;\n    constant STRIDE__FEET_I := 3__feet_i;\n    constant SCALE_NUMERATOR__COUNT_I := 1_250__count_i;\n    constant SCALE_DENOMINATOR__COUNT_I := 381__count_i;\n    variable a__feet_i range ? := 1__feet_i;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable fs__feet_i[2__count_i] range ? := { all := STRIDE__FEET_I };\n    variable on__flag := false;\n";
     let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
     // Operations need the same scale: the message says how to convert.
     for line in [
@@ -836,7 +836,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
     assert_eq!((d[0].code, d[0].span.line), ("L0715", 3));
     assert_eq!(
         d[0].message,
-        "`distance__feet_i` converted to metres can round (× 381/1250); say how: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()`"
+        "`distance__feet_i` converted to metres can round (× 381/1_250); say how: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()`"
     );
     // An operation is parenthesized in the suggestion.
     let d = conversion_diags(&crate::tests::main_with(&format!(
@@ -860,7 +860,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
         ),
         (
             "    b__metres_i := k__kilometres_i.round_toward_positive();\n",
-            "kilometres converts to metres exactly (× 1000)",
+            "kilometres converts to metres exactly (× 1_000)",
         ),
         (
             "    write_output(\"{a__feet_i.round_nearest_even()}\");\n",
@@ -888,7 +888,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
     )));
     assert_eq!(
         d[0].message,
-        "`k__kilometres_i.round_toward_positive()` has nothing to round: kilometres converts to metres exactly (× 1000)"
+        "`k__kilometres_i.round_toward_positive()` has nothing to round: kilometres converts to metres exactly (× 1_000)"
     );
     // The rounding methods take nothing, and can't be redeclared.
     assert_eq!(
@@ -954,7 +954,7 @@ constant SAMPLE_STAMPS__TIMESTAMP_SECONDS_I := {
     120__timestamp_seconds_i,
 };
 constant DEPARTURE__TIMESTAMP_SECONDS_I := 36_000__timestamp_seconds_i;
-constant DURATION__SECONDS_I := 9000__seconds_i;
+constant DURATION__SECONDS_I := 9_000__seconds_i;
 constant MORNING__CELSIUS_I := -3__celsius_i;
 constant AFTERNOON__CELSIUS_I := 12__celsius_i;
 constant DRIFT__RANKINE_I := -7__rankine_i;
@@ -1067,7 +1067,7 @@ fn reading_scales_are_declared_as_points() {
     let listing = super::listing(&program, "main.lane");
     for line in [
         "celsius               a reading: reading of kelvin offset 273.15, so 0 celsius is 273.15 kelvin  (readings.recipe)",
-        "fahrenheit            a reading: reading of rankine offset 459.67, so 0 fahrenheit is 45967/180 kelvin",
+        "fahrenheit            a reading: reading of rankine offset 459.67, so 0 fahrenheit is 45_967/180 kelvin",
         "timestamp_seconds     a reading: reading of seconds, so 0 timestamp_seconds is 0 seconds",
         "clock_minutes         a reading: reading of minutes offset 0.5, so 0 clock_minutes is 30 seconds",
         "early_seconds         a reading: reading of seconds offset -5, so 0 early_seconds is -5 seconds",
@@ -1134,7 +1134,7 @@ fn readings_run_on_both_engines() {
     for line in [
         "`t__celsius_i` into `f__fahrenheit_i`: celsius -> fahrenheit, × 9/5 + 32 (rounds toward negative infinity)",
         "`f__fahrenheit_i` into `c__celsius_i`: fahrenheit -> celsius, × 5/9 - 160/9 (rounds toward positive infinity)",
-        "`t__celsius_i` into `k__absolute_centikelvin_i`: celsius -> absolute_centikelvin, × 100 + 27315 (exact)",
+        "`t__celsius_i` into `k__absolute_centikelvin_i`: celsius -> absolute_centikelvin, × 100 + 27_315 (exact)",
         "`t__celsius_i` into the result of `absolute__absolute_kelvin_i`: celsius -> absolute_kelvin, + 273.15 (rounds toward negative infinity)",
         "`d__kelvin_i` into `r__rankine_i`: kelvin -> rankine, × 9/5 (rounds to nearest, ties to even)",
         "`s__timestamp_seconds_i` into `m__clock_minutes_i`: timestamp_seconds -> clock_minutes, × 1/60 - 0.5 (rounds to nearest, ties to even)",

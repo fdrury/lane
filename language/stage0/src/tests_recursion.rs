@@ -360,7 +360,7 @@ fn a_proven_build_proves_the_measure_and_the_depth() {
 fn ackermann(depth: &str, measure: &str) -> String {
     format!(
         "constant M_LIMIT__COUNT_I := 3__count_i;
-constant VALUE_LIMIT__COUNT_I := 1000__count_i;
+constant VALUE_LIMIT__COUNT_I := 1_000__count_i;
 constant MAX_DEPTH__COUNT_I := {depth}__count_i;
 
 function ackermann__count_i(m__count_i range 0 .. M_LIMIT__COUNT_I,
@@ -387,13 +387,13 @@ procedure main(void) {{
 /// call checked as it enters, and one that isn't smaller in order stops.
 #[test]
 fn a_list_of_measures_is_compared_in_order() {
-    let src = ackermann("4003", "m__count_i, n__count_i");
+    let src = ackermann("4_003", "m__count_i, n__count_i");
     assert_eq!(codes(&src), Vec::<&str>::new());
     assert_eq!(run(&src).unwrap(), "9 61\n");
     // In the other order, `(n, m)` grows at `A(m - 1, 1)`, called when
     // `n` is 0.
     assert_eq!(
-        run(&ackermann("4003", "n__count_i, m__count_i")).unwrap_err(),
+        run(&ackermann("4_003", "n__count_i, m__count_i")).unwrap_err(),
         vec!["L1040"]
     );
     // A list whose items stay equal isn't smaller.
@@ -455,7 +455,7 @@ procedure main(void) {
 }
 ";
     assert_eq!(codes(src), vec!["L0999"]);
-    let twice = ackermann("4003", "m__count_i;\n-- decreases n__count_i");
+    let twice = ackermann("4_003", "m__count_i;\n-- decreases n__count_i");
     assert_eq!(codes(&twice), vec!["L0218"]);
     // A loop's measure is one whole number.
     let looped = "procedure main(void) {
@@ -478,7 +478,7 @@ procedure main(void) {
 #[test]
 fn a_proven_build_proves_a_list_smaller_in_order() {
     use crate::ranges::ContractKind::{Depth, Measure};
-    let src = ackermann("4003", "m__count_i, n__count_i");
+    let src = ackermann("4_003", "m__count_i, n__count_i");
     let (program, _) = crate::front_end(&src);
     let shown: Vec<(crate::ranges::ContractKind, bool, String)> = program
         .ranges
@@ -515,7 +515,7 @@ fn a_proven_build_proves_a_list_smaller_in_order() {
     // can't show (L0853), but its depth is shown.
     assert!(!proven_codes(&src).contains(&"L0917"));
     // One fewer is not shown, and a proven build refuses it.
-    let short = ackermann("4002", "m__count_i, n__count_i");
+    let short = ackermann("4_002", "m__count_i, n__count_i");
     let (program, _) = crate::front_end(&short);
     assert!(
         program.ranges.contracts.iter().any(|c| c.kind == Depth
@@ -527,7 +527,7 @@ fn a_proven_build_proves_a_list_smaller_in_order() {
     );
     assert!(proven_codes(&short).contains(&"L0917"));
     // An item with no upper bound leaves the depth unshown.
-    let open = ackermann("4003", "m__count_i, n__count_i").replace(
+    let open = ackermann("4_003", "m__count_i, n__count_i").replace(
         "n__count_i range 0 .. VALUE_LIMIT__COUNT_I) range 0 .. VALUE_LIMIT__COUNT_I",
         "n__count_i range ?) range 0 .. VALUE_LIMIT__COUNT_I",
     );

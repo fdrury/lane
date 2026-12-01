@@ -216,7 +216,7 @@ function capped__count_i(x__count_i range 0 .. 100__count_i, y__count_i range 0 
 procedure main(void) {
     variable n__count_i range 0 .. 10__count_i := 0;
     -- invariant n__count_i <= LIMIT__COUNT_I;
-    variable total__count_i range 0 .. 1000__count_i := 0;
+    variable total__count_i range 0 .. 1_000__count_i := 0;
     start loop_count if n__count_i < LIMIT__COUNT_I {
         -- decreases LIMIT__COUNT_I - n__count_i;
         -- invariant total__count_i <= (n__count_i * LIMIT__COUNT_I);

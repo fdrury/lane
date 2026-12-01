@@ -255,7 +255,7 @@ mod tests {
         ];
         let mut src = String::new();
         let mut want = String::new();
-        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1024", 1024)].iter().enumerate() {
+        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1_024", 1024)].iter().enumerate() {
             let full = |k: i64| {
                 let shown = crate::fixed::show(k, *den);
                 match shown.strip_prefix('-') {
@@ -289,7 +289,7 @@ mod tests {
         }
         let mut consts = String::new();
         let mut calls = String::new();
-        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1024", 1024)].iter().enumerate() {
+        for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1_024", 1024)].iter().enumerate() {
             for (k, s) in steps.iter().enumerate() {
                 let shown = crate::fixed::show(*s, *den);
                 let lit = match shown.strip_prefix('-') {

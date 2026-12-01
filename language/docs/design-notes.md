@@ -127,7 +127,7 @@ a real name carries its unit (L0406).
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1_250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common::parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); a path joins its names with `::` (`common::parsing`), and the earlier `.` is L0300, whose help gives the path (LN-006) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -140,7 +140,7 @@ a real name carries its unit (L0406).
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1_000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x`, `start loop_x if c { ... restart loop_x; } end loop_x` and `start loop_x for item__unit in items__unit { ... } end loop_x`, so the start line shows whether the block can run again. | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a for-each that never restarts, so reads one item, is L0918, a warning |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
@@ -207,7 +207,7 @@ a real name carries its unit (L0406).
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5__count_i, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 | R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
-| R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`), and a fraction's digits by threes from the point (`0.000_25`); hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`); four or fewer digits have no `_` (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
+| R105 | Digit separators: `_` between digits. A decimal literal of four or more digits must group by threes from the right (`1_000`, `2_015`, `4_294_967_295`), and a fraction of four or more digits by threes from the point (`0.000_5`, `0.000_25`); three or fewer have no `_` (`999`, `0.125`) (LN-1402). Hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`), and four or fewer have no `_` (`0xFFFF`) (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
 | R106 | `and` and `or` evaluate left to right and stop as soon as the result is known, so a safety or null test can guard the comparison after it: `(x is not null) and (x > LIMIT)`. Coverage uses masking MC/DC (certification D1). | Decided; implemented |
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 | R108 | Every number but `0` carries its name, the unit and letter of a value's name after `__` (`1__count_i`, `5__metres_i`, `2.5__volts_q`, `0.5__count_f`, LN-317, LN-1144), in every use: expressions, constants' and variables' values, range bounds, sizes, contracts, and proof lines. A named number stands anywhere without a constant, and its unit is the one where it stands, so renaming a value into a new unit leaves a number the checker refuses. Written bare: `0`, a fixed-point `delta`, a recipe's unit declarations and encodings, and bit patterns, which have no unit and are named by a constant (`LOW_BYTE__BITS32 := 0xFF`). Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0311, L0312, L0313, L0851 for bit patterns; LN-1144), and every program, test program, and code block of the current docs carries named numbers, renamed by the compiler's own L0311 help; before LN-1144, numbers were named constants (LN-188) |
@@ -314,7 +314,7 @@ A recipe declares:
 - **Units:** a base unit is its own dimension (`unit metres;`), a
   compound unit is a product and quotient of declared units
   (`unit metres_per_second is metres / seconds;`), a scaled unit has
-  an exact rational conversion factor (`unit feet equals 381/1250 *
+  an exact rational conversion factor (`unit feet equals 381/1_250 *
   metres;`, R25), and a reading scale is declared with `reading` on a
   difference unit, with an exact offset (`unit celsius is reading of
   kelvin offset 27_315/100;`, R101). Each may end with `float 32`
@@ -340,8 +340,8 @@ quantities, types, and operations are provisional):
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
-unit feet equals 381/1250 * metres;
-unit knots equals 1852/3600 * metres_per_second;
+unit feet equals 381/1_250 * metres;
+unit knots equals 1_852/3_600 * metres_per_second;
 unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit timestamp_seconds is reading of seconds;
@@ -379,10 +379,10 @@ with the recipe's file name.
   compound unit from declared units and `count`, with `*`, `/`, and
   parentheses under R14 (no precedence: `metres / (seconds * seconds)`;
   `a * b / c` is L0301 and `a / b / c` L0302). `unit feet equals
-  381/1250 * metres;` declares a scaled unit (R25, 4.5): an exact positive
-  factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
+  381/1_250 * metres;` declares a scaled unit (R25, 4.5): an exact positive
+  factor (a whole number, `a/b`, or a decimal such as `0.304_8`, read
   exactly), then `*` and the units it applies to, which may be compound
-  (`unit knots equals 1852/3600 * metres_per_second;`). The `*` ends the
+  (`unit knots equals 1_852/3_600 * metres_per_second;`). The `*` ends the
   factor (LN-390): written side by side, `unit feet equals 2 - metres;`
   read `2 - metres` as the factor, and the grammar had four LL(1)
   conflicts; now it has none (`grammar.md` 6.1). `unit celsius is
@@ -420,8 +420,8 @@ with the recipe's file name.
 - **A unit is a dimension and a scale:** each base unit's power, after
   expanding compound units, and an exact rational scale relative to the
   base units, so `metres / seconds` is `metres_per_second`, and
-  `kilometres / hours` (with `unit kilometres equals 1000 * metres;` and
-  `unit hours equals 3600 * seconds;`) is metres per second at 5/18. A
+  `kilometres / hours` (with `unit kilometres equals 1_000 * metres;` and
+  `unit hours equals 3_600 * seconds;`) is metres per second at 5/18. A
   compound unit built from scaled units gets its scale from them.
   `feet` and `metres` have the same dimension and different scales:
   they convert where a value is stored (4.5), and nowhere else. A
@@ -562,11 +562,11 @@ queue item.
   difference converts by the factor alone.
 - **Exact or written rounding (L0715).** The conversion is exact when
   the factor and the offset are both whole numbers in lowest terms
-  (kilometres to metres, × 1000; celsius to hundredths of a kelvin above
+  (kilometres to metres, × 1_000; celsius to hundredths of a kelvin above
   absolute zero, × 100 + 27_315). The converted value is then checked
   against the destination's range, in the destination's unit (5.2). Otherwise it needs its rounding method, and the message
   says so: "`distance__feet_i` converted to metres can round
-  (× 381/1250); say how: `distance__feet_i.round_toward_negative()`,
+  (× 381/1_250); say how: `distance__feet_i.round_toward_negative()`,
   `.round_toward_positive()`, `.round_toward_zero()`,
   `.round_away_from_zero()`, or `.round_nearest_even()`". The method goes
   right after the whole value that is stored
@@ -620,7 +620,7 @@ queue item.
   is stored.
 - **Reported:** `lane units <file>` lists the reading scales with their
   offsets, and every conversion: the location, the value and its
-  destination, from and to, the exact arithmetic (`× 381/1250`,
+  destination, from and to, the exact arithmetic (`× 381/1_250`,
   `+ 273.15`, `× 9/5 + 32`), and "exact" or its rounding ("rounds
   toward negative infinity").
 - **Run time:** the checker turns each conversion into `(v × num + add) /
@@ -639,7 +639,7 @@ queue item.
   Torque and energy share a dimension, so they convert if both are
   declared that way; telling them apart is the developer's job, through
   naming (LN-070, wontfix). Each prefixed unit is declared, `unit
-  kilometres equals 1000 * metres;` (LN-067).
+  kilometres equals 1_000 * metres;` (LN-067).
 
 Where there is no destination (`compare`, `==`), stage 0 doesn't
 convert. A division stored where it converts rounds twice, and names
@@ -1060,7 +1060,7 @@ Every number's name ends with a letter that says which one it uses
      operation (L0834). A float stored at another scale of its unit
      converts (R25, LN-900): it is multiplied by the float nearest the
      exact factor at its width (binary64, or binary32, LN-620), worked
-     out once when compiling (one rounding of the fraction, `381/1250`
+     out once when compiling (one rounding of the fraction, `381/1_250`
      becomes 0.3048), and the product is rounded to nearest even; a
      reading (R101) then adds the float nearest its change of zero, a
      second rounding. That is the one way a float rounds, so the
@@ -1131,15 +1131,17 @@ Every number's name ends with a letter that says which one it uses
    - **The profile's opt-in** belongs in the bakery, which is being
      redesigned (LN-249), so floats are always on in stage 0 (LN-625).
 5. **Exact rationals at compile time**, for constants and conversion
-   factors (e.g. ft → m = 381/1250), rounded once into the target type.
+   factors (e.g. ft → m = 381/1_250), rounded once into the target type.
 
 **Writing numbers (R105).** A number is digits, with `_` between
 groups so that a dropped or extra digit shows, and one grouping is
-allowed: a decimal number of five or more digits groups by threes from
-the right (`35_651_584`, `4_294_967_295`), a fraction's digits by threes
-from the point (`0.000_25`); a hex or binary number of more than four
-digits groups by fours (`0xFFFF_FFFF`, `0b1_0100`); a number of four or
-fewer digits has no `_` (`1000`, `0xFF`). Any other grouping, or a
+allowed: a decimal number of four or more digits groups by threes from
+the right (`1_000`, `2_015`, `35_651_584`, `4_294_967_295`), and a
+fraction of four or more digits by threes from the point (`0.000_5`,
+`0.000_25`), so a decimal of three or fewer digits has no `_` (`999`,
+`0.125`) (LN-1402); a hex or binary number of more than four digits
+groups by fours (`0xFFFF_FFFF`, `0b1_0100`), and one of four or fewer
+has no `_` (`0xFFFF`, `0xFF`). Any other grouping, or a
 missing one, is L0107, whose message shows the number as it should be
 written. Rust, Java, Swift, and Python allow `_` anywhere between digits
 and Ada between any two digits, but none requires it or a grouping, so
@@ -1175,7 +1177,7 @@ which the checker refuses, never a number that silently changes its
 meaning (`d__metres_i + 1` added one of whatever `d` was; Kennedy).
 Written bare, as part of a type or a layout rather than a value: a
 fixed-point `delta` (`delta 0.01`, L0312 if named), a recipe's unit
-declarations (`equals 1000 * metres`, `offset 27_315/100`, `float 32`),
+declarations (`equals 1_000 * metres`, `offset 27_315/100`, `float 32`),
 an encoding's codes, frame size, and bit places, and the bakery's
 settings other than times and starting values (`places: 2,`). Bit
 patterns have no unit to carry: a mask's meaning is which bits it
@@ -2498,7 +2500,7 @@ One family, each a generalization of the last:
      ranges, or malformed" as one result:
      ```
      outcome parsed_ranges {
-         RANGES__PARSED_RANGES gives ranges__ip_range_set[1000],
+         RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000__count_i],
          MALFORMED__PARSED_RANGES,
      }
      ```
@@ -4261,8 +4263,8 @@ for the owner (LN-833).
   // A Linux server: an x86-64 processor, Linux, and ELF files.
   target server {
       system: "linux-x86-64",
-      memory__mebibytes: 1024,
-      stack__kibibytes: 8192,
+      memory__mebibytes: 1_024,
+      stack__kibibytes: 8_192,
   }
 
   program tools::compare_routes {
@@ -4323,7 +4325,7 @@ for the owner (LN-833).
   | `base` | 2, 8, 10, 16 (hex in lower case; a negative number keeps its `-`, `-ff`); 10 with `places` or `unit` | 10 |
   | `places` | 0 to 18 digits after the point; base 10 only | a float: every digit of its exact value; a whole number: none |
   | `rounding` | R25's five: `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`, `nearest_even` | none: required wherever digits are cut (L0342), and refused where nothing can round |
-  | `grouped` | `true`: R105's `_` groups (a decimal number of five or more digits by threes, its places by threes from the point, hex and binary by fours, octal by threes) | `false` |
+  | `grouped` | `true`: `_` groups (a decimal number of five or more digits by threes, five or more places by threes from the point, hex and binary of more than four digits by fours, octal of five or more by threes); R105's literals group a decimal from four digits, so a four-digit number shown grouped doesn't read back (LN-1430) | `false` |
   | `separator` | what goes between groups, with `grouped: true`: `"_"`, `","`, `"'"`, or `" "`; other than `_`, base 10 only, and the places aren't grouped (LN-961) | `"_"` |
   | `width` | 1 to 1000: the least characters, padded with spaces; nothing is cut | as wide as needed |
   | `align` | `left`, `right` in the `width` (it needs one) | right for a number, left for a character or text |
@@ -4335,8 +4337,10 @@ for the owner (LN-833).
   project's formats apply only to its own packages; a dependency's holes
   use its own bakery's (LN-526).
 
-  **The separator (LN-961).** `grouped: true` alone writes R105's `_`,
-  `1_234_567.89`, so the text reads back as a Lane literal. A report
+  **The separator (LN-961).** `grouped: true` alone writes `_`,
+  `1_234_567.89`, so the text reads back as a Lane literal, but for a
+  number of four digits, which it shows as `1234` where R105 writes
+  `1_234` (LN-1430). A report
   for people names another: `format report {` with `grouped: true,` and
   `separator: ",",` gives `1,234,567`. The choice is a closed set of
   four, each one ASCII character, chosen for what reports use and what
@@ -4917,7 +4921,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   the process built-ins (13.10), some still provisional.
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
-  `unit feet equals 381/1250 * metres;`, `unit celsius is reading of kelvin
+  `unit feet equals 381/1_250 * metres;`, `unit celsius is reading of kelvin
   offset 27_315/100;`) and checked as dimensions, scales, and readings
   versus differences when compiling (L0710-L0716); a value stored where
   a unit of the same dimension and another scale (or zero) is wanted

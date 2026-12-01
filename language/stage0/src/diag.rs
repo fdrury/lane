@@ -320,12 +320,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Digit grouping",
         "Long numbers group their digits with `_` so that a dropped or extra digit shows \
       (R105), and every number is grouped one way:\n\
-      - a decimal number of five or more digits groups them by threes from the right: \
-      `35_651_584`, `4_294_967_295`, `-9_223_372_036_854_775_808`; a fraction's digits \
-      group by threes from the point (`0.123_45`);\n\
+      - a decimal number of four or more digits groups them by threes from the right: \
+      `1_000`, `2_016`, `35_651_584`, `-9_223_372_036_854_775_808`; a fraction of four or \
+      more digits groups them by threes from the point (`0.000_5`, `0.123_45`) (LN-1402);\n\
+      - a decimal number, or a fraction, of three or fewer digits has no `_`: `999`, \
+      `0.125`;\n\
       - a hex or binary number of more than four digits groups them by fours from the \
-      right: `0xFFFF_FFFF`, `0b1010_0101`;\n\
-      - a number of four or fewer digits has no `_`: `1000`, `2016`, `0xFF`.\n\
+      right: `0xFFFF_FFFF`, `0b1010_0101`; one of four or fewer has no `_`: `0xFF`, \
+      `0xFFFF`.\n\
       `_` goes only between digits. The message shows the number as it should be \
       written.",
     ),
@@ -941,7 +943,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       binary steps make a rescale a shift (DSP code, hardware). Both have an exact, \
       finite decimal, so every value shows exactly. `0.3` (not 1/N) and `1/3` (no \
       exact decimal) are not deltas.\n\
-      Fix: write a step of the form 1/N, such as `0.01` or `1/1024`.",
+      Fix: write a step of the form 1/N, such as `0.01` or `1/1_024`.",
     ),
     (
         "L0305",
@@ -1382,7 +1384,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bad unit declaration",
         "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
       `unit metres_per_second is metres / seconds;` (a compound unit), or \
-      `unit feet equals 381/1250 * metres;` (a scaled unit, R25), or \
+      `unit feet equals 381/1_250 * metres;` (a scaled unit, R25), or \
       `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale, R101). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
@@ -1391,9 +1393,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       dimensionless (that is `count`), and can't be defined in terms of itself. Its name \
       is lower-case words, and can't be a built-in unit, a record, choice, or named text \
       type, or end like a representation letter or collection kind (`_i`, `_i_n`, `_n`, \
-      `_set`). A scaled unit's factor is an exact positive number (`1000`, `381/1250`, or \
-      `0.3048`, read exactly) followed by the units it applies to, which may be compound \
-      (`unit knots equals 1852/3600 * metres_per_second;`); a factor of 1 would be a second \
+      `_set`). A scaled unit's factor is an exact positive number (`1_000`, `381/1_250`, or \
+      `0.304_8`, read exactly) followed by the units it applies to, which may be compound \
+      (`unit knots equals 1_852/3_600 * metres_per_second;`); a factor of 1 would be a second \
       spelling. A factor of zero or below, and an offset after `equals`, are errors: a \
       scale with an offset measures readings. A reading scale is a reading of its \
       difference unit, which is declared and is not a reading or `count`; its offset, \
@@ -1447,7 +1449,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A conversion (R25) the checker proves exact for its source and destination is \
       implicit: kilometres into metres, or celsius into hundredths of a kelvin above \
       absolute zero, can't leave a fraction for a whole number. One that can (feet into \
-      metres, × 381/1250) is an error unless the value is followed by its rounding \
+      metres, × 381/1_250) is an error unless the value is followed by its rounding \
       direction, a method on the converted value: \
       `variable d__metres_i range ? := distance__feet_i.round_toward_negative();`, \
       `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or \
@@ -3330,10 +3332,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - `rounding`: `toward_negative`, `toward_positive`, `toward_zero`, \
       `away_from_zero`, or `nearest_even` (R25; no default): required wherever `places` \
       cuts digits (L0342), and an error where nothing can round.\n\
-      - `grouped`: `true` puts R105's `_` between groups (default `false`): a decimal \
-      number of five or more digits by threes from the right and its places by threes \
-      from the point, hex and binary by fours, octal by threes, so the text reads back \
-      as a Lane literal.\n\
+      - `grouped`: `true` puts `_` between groups (default `false`): a decimal \
+      number of five or more digits by threes from the right and five or more places by \
+      threes from the point, hex and binary by fours, octal by threes, so the text reads \
+      back as a Lane literal but for a number of four digits, which R105 writes `1_234` \
+      (LN-1430).\n\
       - `separator`: what goes between the groups, with `grouped: true` (default \
       `\"_\"`, LN-961): `\",\"`, `\"'\"`, or `\" \"` (a space) for a report read by \
       people, so `format report {` with `grouped: true,` and `separator: \",\",` shows \
@@ -3425,7 +3428,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Retired: a float didn't convert between units",
         "A float stored where another scale of its unit is wanted now converts, as a whole \
       number does (R25, LN-900): `c__centimetres_f := d__metres_f;` multiplies by the \
-      binary64 value nearest the exact factor (100 here; `381/1250` for feet is 0.3048 \
+      binary64 value nearest the exact factor (100 here; `381/1_250` for feet is 0.3048 \
       rounded once), and the product is rounded to nearest even, the one way a float \
       rounds, so no method is written. A reading (R101) then adds the binary64 nearest its \
       change of zero, rounded again. `lane units` lists each conversion. Ada converts \

@@ -1269,7 +1269,7 @@ impl Checker {
                     let shown = &name.text[name.text.len() - unit.len()..name.text.len() - 2];
                     self.diags.push(
                         Diagnostic::error("L0409", name.span, msg).with_help(format!(
-                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome parsed_ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1000__count_i], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
+                            "write `{head}__{shown}`; for a {} that may be missing, such as a parsing function's result when its input is malformed, give an outcome whose member carries the collection, with its capacity: `outcome parsed_ranges {{ RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000__count_i], MALFORMED__PARSED_RANGES, }}` (LN-1105)",
                             kind.word()
                         )),
                     );

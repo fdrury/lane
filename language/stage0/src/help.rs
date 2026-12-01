@@ -156,7 +156,7 @@ COMMANDS
       gives the main procedure's status its exit codes), and units that the
       programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
-      `unit feet equals 381/1250 * metres;` one that converts, and
+      `unit feet equals 381/1_250 * metres;` one that converts, and
       `unit celsius is reading of kelvin offset 27_315/100;` a scale of
       readings (points such as temperatures or time stamps), whose
       differences are kelvin. A value's unit is in its name
@@ -403,11 +403,12 @@ RANGES OF WHOLE NUMBERS
   while the program runs (L1020); one it can prove has no check at all.
 
   Long numbers group their digits with `_`, by threes (or by fours in
-  hex and binary), so a missing digit shows: 4_294_967_295, 0xFFFF_FFFF.
-  Five digits or more must be grouped this way, four or fewer never are
-  (L0107). Hex and binary are bit patterns; a whole number is decimal,
-  except that a raw code may be binary or hex as the whole value of its
-  constant or variable (LN-994):
+  hex and binary), so a missing digit shows: 1_000, 4_294_967_295,
+  0.000_5, 0xFFFF_FFFF. A decimal of four digits or more must be grouped
+  this way, three or fewer never are (999, 0.125); hex and binary group
+  from five digits (0xFFFF, 0x1_FFFF) (L0107). Hex and binary are bit
+  patterns; a whole number is decimal, except that a raw code may be
+  binary or hex as the whole value of its constant or variable (LN-994):
       constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111; Division says how it rounds unless it is exact (L0717):
       variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
 
@@ -611,7 +612,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
   parsing function gives "these ranges, or malformed" (a collection is
   never null, so `_set_n` is no name):
       outcome parsed_ranges {
-          RANGES__PARSED_RANGES gives ranges__ip_range_set[1000__count_i],
+          RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000__count_i],
           MALFORMED__PARSED_RANGES,
       }
   `RANGES__PARSED_RANGES(found__ip_range_set)` copies the set in, and

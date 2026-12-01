@@ -1562,8 +1562,8 @@ fn parse_written(text: &str, span: Span) -> Result<Vec<Item>, String> {
 // The text of the written functions.
 // ---------------------------------------------------------------------
 
-/// A whole number as a recipe or constant writes it (R105): five digits
-/// or more grouped by threes.
+/// A whole number as a recipe or constant writes it (R105, LN-1402): four
+/// digits or more grouped by threes.
 /// A raw code as a recipe writes it, in binary as wide as its field's
 /// `width` bits (LN-985): `0b11`, `0b0000_0101`.
 fn binary_code(v: i128, width: u32) -> String {
@@ -1593,7 +1593,7 @@ fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
 
 fn literal(v: i128) -> String {
     let digits = v.unsigned_abs().to_string();
-    let grouped = if digits.len() <= 4 {
+    let grouped = if digits.len() <= 3 {
         digits
     } else {
         let mut out = String::new();
@@ -2029,9 +2029,10 @@ mod tests {
 
     #[test]
     fn numbers_are_written_as_recipes_write_them() {
-        assert_eq!(literal(4095), "4095");
+        assert_eq!(literal(999), "999");
+        assert_eq!(literal(4095), "4_095");
         assert_eq!(literal(65_536), "65_536");
-        assert_eq!(literal(-2048), "-2048");
+        assert_eq!(literal(-2048), "-2_048");
         assert_eq!(literal(-1_000_000), "-1_000_000");
     }
 }

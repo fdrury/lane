@@ -618,7 +618,8 @@ R11, and each appears once):
    of five or more digits by threes from the right, fraction digits by
    threes from the point, hex and binary of more than four digits by
    fours, octal by threes. So `1234` stays `1234`, and output can be
-   pasted back into Lane source.
+   pasted back into Lane source, but for a number of four digits, which
+   R105 now writes `1_234` (LN-1402, LN-1430).
 6. **`signed`**: a `+` before positive numbers and zero.
 7. **`width N`**, optionally followed by `left`, `right`, or `zeros`.
    Numbers are right-aligned and text left-aligned by default, as in C,
@@ -664,7 +665,7 @@ in the block form that 4.3 sketches for renderings:
 
 ```
 unit metres;
-unit feet equals 381/1250 * metres;
+unit feet equals 381/1_250 * metres;
 unit feet {
     label "ft";
 }

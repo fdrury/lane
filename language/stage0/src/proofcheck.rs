@@ -1131,7 +1131,7 @@ mod tests {
 
     const SRC: &str = "constant LIMIT__COUNT_I := 10__count_i;
 
-function scaled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 1000__count_i {
+function scaled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 1_000__count_i {
     return x__count_i * LIMIT__COUNT_I;
 }
 

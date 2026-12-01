@@ -185,9 +185,9 @@ declarations_keyword = "ordered" .
    still explains `in` or `out` before a parameter (L0624). *)
 reserved_word = "map" | "queue" | "set" .
 
-(* A whole number. Up to four digits have no `_`; five or more are
-   grouped by threes from the right (R105): `9999`, `10_000`,
-   `4_294_967_295`. Other grouping is L0107. Every whole number but `0`
+(* A whole number. Up to three digits have no `_`; four or more are
+   grouped by threes from the right (R105, LN-1402): `999`, `1_000`,
+   `2_015`, `4_294_967_295`. Other grouping is L0107. Every whole number but `0`
    carries its name, `5__metres_i` (LN-1144, L0311), or is written in
    binary or hex with its name, a raw code (`0xFFF__kilopascals_i`,
    LN-994). Any other letter or `_` straight after a number is L0106:
@@ -204,18 +204,18 @@ whole_number = ( short_digits | grouped_digits ) [ "__" number_name "_i" ]
    a whole number, `_q` fixed point, `_f` a float. *)
 number_name = letter { letter | digit | "_" letter | "_" digit } .
 
-(* One to four digits. *)
-short_digits = digit [ digit [ digit [ digit ] ] ] .
+(* One to three digits. *)
+short_digits = digit [ digit [ digit ] ] .
 
-(* Five or more digits in groups of three from the right. *)
-grouped_digits = digit digit [ digit ] "_" three_digits { "_" three_digits }
-               | digit "_" three_digits "_" three_digits { "_" three_digits } .
+(* Four or more digits in groups of three from the right. *)
+grouped_digits = short_digits "_" three_digits { "_" three_digits } .
 
 (* Exactly three digits. *)
 three_digits = digit digit digit .
 
 (* A decimal number: digits on both sides of the point (`1.` is L0106).
-   The fraction groups by threes from the point (R105): `0.000_25`. A
+   The fraction groups by threes from the point from four digits (R105,
+   LN-1402): `0.125`, `0.000_5`, `0.000_25`. A
    point followed by a second point ends the number: `1..5` is `1`, `..`,
    `5` (LN-010, LN-1127). A fixed-point number (`_q`, LN-108) carries
    its name (LN-1144): `2.5__volts_q`, or with no fraction `5__volts_q`;
@@ -242,12 +242,10 @@ float_number = ( short_digits | grouped_digits ) "." fraction [ exponent ]
    `_`). *)
 exponent = "e" ( "+" | "-" ) digit { digit } .
 
-(* A fraction's digits: up to four with no `_`, more in threes from the
+(* A fraction's digits: up to three with no `_`, more in threes from the
    point, the last group shorter. *)
 fraction = short_digits
-         | three_digits "_" digit digit
-         | three_digits "_" three_digits { "_" three_digits }
-           [ "_" digit [ digit [ digit ] ] ] .
+         | three_digits { "_" three_digits } "_" short_digits .
 
 (* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
    64 bits (L0106). More than four digits are grouped by fours from the
@@ -973,7 +971,7 @@ TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
 (* A unit (R96): `unit metres;`, a compound unit `unit
    metres_per_second is metres / seconds;`, a reading scale `unit
    celsius is reading of kelvin offset 27_315/100;` (R101), or a
-   conversion `unit feet equals 381/1250 * metres;` (R25, LN-390).
+   conversion `unit feet equals 381/1_250 * metres;` (R25, LN-390).
    Checked: a definition holds only units; a factor is an exact positive
    number and the units after `*` hold only units (L0711); `is point of`
    is L0850. `float 32` before the `;` makes the unit's floats binary32
@@ -986,8 +984,8 @@ UnitDeclaration = "unit" name [ UnitDefinition ] [ name whole_number ] ";" .
 UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression )
                | "equals" Factor "*" Expression .
 
-(* A conversion's factor: an operand, or a fraction of two (`381/1250`,
-   `1000`, `0.3048`), so the `*` after it ends it and the units start:
+(* A conversion's factor: an operand, or a fraction of two (`381/1_250`,
+   `1_000`, `0.304_8`), so the `*` after it ends it and the units start:
    `unit feet equals 2 - metres;` is refused where `-` stands, never read
    as a factor `2 - metres` (LN-390). *)
 Factor = Operand [ "/" Operand ] .
@@ -1100,7 +1098,7 @@ format money {
 
 target server {
     system: "linux-x86-64",
-    memory__mebibytes: 1024,
+    memory__mebibytes: 1_024,
 }
 
 target ecu {
@@ -1203,10 +1201,10 @@ The grammar is LL(1): there are no conflicts.
 None. The four the grammar had (on `-` in `Expression`, `(` in `Atom`
 and `Member`, and a second `text_literal` in `TextLiteral`) all came
 from a conversion written as two expressions side by side, `unit feet
-equals 381/1250 metres;`, where every token that can start an
+equals 381/1_250 metres;`, where every token that can start an
 expression could also follow one, so `unit feet equals 2 - metres;`
 read `2 - metres` as the factor. A conversion is now written `unit feet
-equals 381/1250 * metres;` (LN-390): the factor is an operand or a
+equals 381/1_250 * metres;` (LN-390): the factor is an operand or a
 fraction of two (`Factor`), and the `*` after it starts the units. Ada
 and Pascal write each conversion as a function; F# writes it as a
 constant with units (`let feetPerMetre = 3.28084<ft/m>`), one

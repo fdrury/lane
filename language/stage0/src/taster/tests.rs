@@ -319,8 +319,8 @@ fn else_if_chain() {
 
 const GUARD: &str = "constant SAMPLE__COUNT_I := 5__count_i;
 
-function scan__count_i(values__count_i[] range 0 .. 100__count_i, done__flag) range 0 .. 1000__count_i {
-    variable total__count_i range 0 .. 1000__count_i := 0;
+function scan__count_i(values__count_i[] range 0 .. 100__count_i, done__flag) range 0 .. 1_000__count_i {
+    variable total__count_i range 0 .. 1_000__count_i := 0;
     start loop_scan for value__count_i in values__count_i {
         leave loop_scan if (value__count_i == 0) or done__flag;
         total__count_i := total__count_i + value__count_i;

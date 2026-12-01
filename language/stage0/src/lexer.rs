@@ -317,7 +317,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // Units, declared in recipes (R96): `unit metres;` or
     // `unit metres_per_second is metres / seconds;`.
     current("unit", KeywordKind::Declaration, Kw::Unit),
-    // A unit's conversion (R25): `unit feet equals 381/1250 * metres;`.
+    // A unit's conversion (R25): `unit feet equals 381/1_250 * metres;`.
     current("equals", KeywordKind::Declaration, Kw::Equals),
     // A reading scale (R101): `unit celsius is reading of kelvin offset
     // 27_315/100;`. Reserved everywhere, like every keyword (R93).
@@ -774,11 +774,11 @@ impl<'a> Cursor<'a> {
 }
 
 /// `digits` with `_` between groups of `by` from the right, when there
-/// are more than four digits (R105): `4294967295` is `4_294_967_295` by
-/// threes, and `FFFFFFFF` is `FFFF_FFFF` by fours. Four or fewer digits
-/// have no `_`.
+/// are more digits than one group (R105, LN-1402): `1000` is `1_000` and
+/// `4294967295` is `4_294_967_295` by threes, and `FFFFFFFF` is
+/// `FFFF_FFFF` by fours. One group's digits or fewer have no `_`.
 pub fn grouped(digits: &str, by: usize) -> String {
-    if digits.len() <= 4 {
+    if digits.len() <= by {
         return digits.to_string();
     }
     let mut out = String::with_capacity(digits.len() + digits.len() / by);
@@ -1093,7 +1093,7 @@ fn lex_in(
                     let t = make(&c, Tok::Bits(0));
                     let prefix = &source[begin..start];
                     let rule = if digits.len() <= 4 {
-                        "a number of four or fewer digits has no `_` (R105)"
+                        "a hex or binary number of four or fewer digits has no `_` (R105)"
                     } else {
                         "a hex or binary number of more than four digits groups them by fours from the right, with `_` between (R105)"
                     };
@@ -1342,9 +1342,9 @@ fn lex_in(
             } else {
                 &source[start..c.pos - usize::from(suffix_f)]
             };
-            // R105: five or more digits are grouped by threes from the
-            // right (and a fraction's from the point); four or fewer have
-            // no `_`.
+            // R105: four or more digits are grouped by threes from the
+            // right (and a fraction's four or more from the point); three
+            // or fewer have no `_` (LN-1402).
             let wanted = show_int(&written.replace('_', ""));
             let suffix = c
                 .peek()
@@ -1352,9 +1352,9 @@ fn lex_in(
             if written != wanted && !suffix && !glued {
                 let t = make(&c, Tok::Int("0".into()));
                 let rule = if wanted.contains('_') {
-                    "a number of five or more digits groups them by threes from the right, with `_` between (`4_294_967_295`); a fraction's digits group by threes from the point (R105)"
+                    "a number of four or more digits groups them by threes from the right, with `_` between (`1_000`, `4_294_967_295`); a fraction's digits, four or more, group by threes from the point (`0.000_5`) (R105)"
                 } else {
-                    "a number of four or fewer digits has no `_` (R105)"
+                    "a number of three or fewer digits has no `_`, nor does a fraction of three or fewer (R105)"
                 };
                 diags.push(grouping(t.span, written, &wanted, rule));
             }

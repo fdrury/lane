@@ -13,7 +13,7 @@ use crate::Recipe;
 pub(crate) const TYPES: &str = "unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
-unit kilometres_per_hour equals 1000/3600 * metres_per_second;
+unit kilometres_per_hour equals 1_000/3_600 * metres_per_second;
 // The speed signal's step: one count is 1/16 km/h (DBC factor 0.0625).
 unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 
@@ -32,7 +32,7 @@ choice timer_mode {
 record wheel_speed {
     braking__flag;
     direction__wheel_direction_n;
-    speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;
+    speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095__sixteenth_kilometres_per_hour_i;
 }
 
 // Intel order, as the chassis bus sends it (DBC `3|12@1+`).
@@ -75,7 +75,7 @@ encoding wheel_direction body_can {
 record steering {
     counter__count_i range 0 .. 15__count_i;
     angle__count_i range -32_768__count_i .. 32_767__count_i;
-    rate__count_i range -2048__count_i .. 2047__count_i;
+    rate__count_i range -2_048__count_i .. 2_047__count_i;
     checksum__byte;
 }
 
@@ -119,7 +119,7 @@ encoding timer_mode timer_register {
 
 // The two mixed pairs: a field's bits run against its bytes' order.
 record mixed {
-    level__count_i range 0 .. 1023__count_i;
+    level__count_i range 0 .. 1_023__count_i;
     tag__bits8;
 }
 
@@ -214,7 +214,7 @@ fn an_intel_and_a_motorola_signal_are_where_dbc_puts_them() {
     // D1 D0 S11..S7, byte 1 is S6..S0 0, so the speed crosses the byte
     // boundary from the top of byte 0 to the top of byte 1.
     let out = run("procedure main(void) {
-    constant SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I := 3194__sixteenth_kilometres_per_hour_i;
+    constant SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I := 3_194__sixteenth_kilometres_per_hour_i;
     constant WHEEL__WHEEL_SPEED := wheel_speed {
         braking__flag := true,
         direction__wheel_direction_n := REVERSE__WHEEL_DIRECTION,
@@ -293,7 +293,7 @@ fn signed_signals_round_trip_in_twos_complement() {
 fn every_value_round_trips_through_both_orders() {
     // Every speed, through Intel and Motorola, and every angle's sign and
     // size through two's complement: none comes back changed.
-    let out = run("function wheel_round_trips__flag(speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i) {
+    let out = run("function wheel_round_trips__flag(speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095__sixteenth_kilometres_per_hour_i) {
     constant WHEEL__WHEEL_SPEED := wheel_speed {
         braking__flag := false,
         direction__wheel_direction_n := FORWARD__WHEEL_DIRECTION,
@@ -321,11 +321,11 @@ function angle_round_trips__flag(angle__count_i range -32_768__count_i .. 32_767
 }
 
 procedure main(void) {
-    constant SPEEDS__COUNT_I := 4096__count_i;
+    constant SPEEDS__COUNT_I := 4_096__count_i;
     constant ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I := 1__sixteenth_kilometres_per_hour_i;
     constant ANGLE_STEP__COUNT_I := 7__count_i;
     constant LOWEST__COUNT_I := -32_768__count_i;
-    constant ANGLES__COUNT_I := 9363__count_i;
+    constant ANGLES__COUNT_I := 9_363__count_i;
     variable failures__count_i range 0 .. 20_000__count_i := 0;
     start loop_speed if loop_speed.restarts() < SPEEDS__COUNT_I {
         start context_check if not wheel_round_trips__flag(loop_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
@@ -497,7 +497,7 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     // random programs found it, seed 455).
     let out = run("procedure main(void) {
     constant TAG__BITS8 := 0x80;
-    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 1023__count_i := { all := 0 };
+    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 1_023__count_i := { all := 0 };
     grid__count_i[row: last, col: first + 1__count_i] := 1__count_i;
     write_output(encoded(mixed {
         level__count_i := grid__count_i[row: last, col: first + 1__count_i],
@@ -575,14 +575,14 @@ fn a_layout_is_checked_whole() {
             "`speed__sixteenth_kilometres_per_hour_i` reaches past the frame: positions 60 to 71, and a frame of 8 bytes has positions 0 to 63",
         ),
         (
-            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 5000__sixteenth_kilometres_per_hour_i;"),
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 5_000__sixteenth_kilometres_per_hour_i;"),
             "L0892",
-            "`speed__sixteenth_kilometres_per_hour_i` holds 0 to 5000, which doesn't fit its 12 bits: they hold 0 to 4095",
+            "`speed__sixteenth_kilometres_per_hour_i` holds 0 to 5_000, which doesn't fit its 12 bits: they hold 0 to 4_095",
         ),
         (
-            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 4000__sixteenth_kilometres_per_hour_i;"),
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 .. 4_095__sixteenth_kilometres_per_hour_i;", "speed__sixteenth_kilometres_per_hour_i range 0 .. 4_000__sixteenth_kilometres_per_hour_i;"),
             "L0892",
-            "raw values of `speed__sixteenth_kilometres_per_hour_i` would decode outside its range: its 12 bits hold 0 to 4095, and it holds 0 to 4000",
+            "raw values of `speed__sixteenth_kilometres_per_hour_i` would decode outside its range: its 12 bits hold 0 to 4_095, and it holds 0 to 4_000",
         ),
         (
             changed("    angle__count_i := bits[first + 4 .. first + 19] TWOS_COMPLEMENT__SIGNEDNESS,", "    angle__count_i := bits[first + 4 .. first + 19],"),
@@ -684,7 +684,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         (
             "procedure main(void) {
     variable frame__byte[3__count_i] := { all := 0x00 };
-    variable level__count_i range 0 .. 1023__count_i;
+    variable level__count_i range 0 .. 1_023__count_i;
     level__count_i := decoded(frame__byte, lsb_stream);
     write_output(\"{level__count_i}\");
     return;
@@ -742,7 +742,7 @@ fn a_number_field_has_no_null_code_and_the_help_shows_the_pattern() {
     let recipe = "unit kilopascals;
 
 record oil_frame {
-    oil__kilopascals_i_n range 0 .. 4094__kilopascals_i;
+    oil__kilopascals_i_n range 0 .. 4_094__kilopascals_i;
 }
 
 encoding oil_frame engine_can {
@@ -763,7 +763,7 @@ encoding oil_frame engine_can {
     assert_eq!(
         d[0].help.as_deref(),
         Some(
-            "declare `oil__kilopascals_i range 0 .. 4095__kilopascals_i` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994) and `return null if frame__oil_frame.oil__kilopascals_i == OIL_NOT_AVAILABLE__KILOPASCALS_I;`"
+            "declare `oil__kilopascals_i range 0 .. 4_095__kilopascals_i` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994) and `return null if frame__oil_frame.oil__kilopascals_i == OIL_NOT_AVAILABLE__KILOPASCALS_I;`"
         )
     );
 }

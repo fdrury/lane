@@ -16,7 +16,7 @@
 //!
 //! Not numbers of a unit, and written bare: a fixed-point value's `delta`
 //! (part of its type, as a size of `bits8` is), the recipes' unit
-//! declarations (`unit kilometres equals 1000 * metres;`) and encodings,
+//! declarations (`unit kilometres equals 1_000 * metres;`) and encodings,
 //! and bit patterns. A bit pattern (`0xFF` into a `bits32`) has no unit:
 //! its meaning is what its name says, so one other than 0 and 1 is named
 //! by a constant, `LOW_BYTE__BITS32 := 0xFF`, and written only there

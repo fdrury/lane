@@ -129,7 +129,7 @@ pub(crate) fn division_program() -> (String, String) {
 }
 
 /// Conversions by every method (R25): half metres into metres (× 1/2)
-/// gives ties both sides of zero, and feet into metres (× 381/1250) other
+/// gives ties both sides of zero, and feet into metres (× 381/1_250) other
 /// fractions.
 pub(crate) fn conversion_program() -> (String, String) {
     let table: [(&str, &str, [&str; 5]); 8] = [
@@ -366,7 +366,7 @@ fn ranges_and_units_follow_the_rounding() {
     // Stored where it converts and can round, the conversion says how
     // too: the division rounds first, then the conversion.
     let twice = main_with(
-        "    constant ROPE__FEET_I := 1000__feet_i;\n    constant PIECES__COUNT_I := 3__count_i;\n    variable f__feet_i range ? := ROPE__FEET_I;\n    variable n__count_i range 1__count_i .. 9__count_i := PIECES__COUNT_I;\n    variable m__metres_i range ? := (f__feet_i / n__count_i).round_toward_zero().round_nearest_even();\n    write_output(\"{m__metres_i}\\n\");\n",
+        "    constant ROPE__FEET_I := 1_000__feet_i;\n    constant PIECES__COUNT_I := 3__count_i;\n    variable f__feet_i range ? := ROPE__FEET_I;\n    variable n__count_i range 1__count_i .. 9__count_i := PIECES__COUNT_I;\n    variable m__metres_i range ? := (f__feet_i / n__count_i).round_toward_zero().round_nearest_even();\n    write_output(\"{m__metres_i}\\n\");\n",
     );
     // 1000 / 3 is 333 feet toward zero, which is 101.4984 metres.
     assert_eq!(
@@ -383,7 +383,9 @@ fn ranges_and_units_follow_the_rounding() {
 #[test]
 fn digits_are_grouped_by_threes_and_fours() {
     let ok = [
-        "1000",
+        "999",
+        "1_000",
+        "2_015",
         "10_000",
         "4_294_967_295",
         "0xFF",
@@ -403,7 +405,9 @@ fn digits_are_grouped_by_threes_and_fours() {
     }
     let wrong = [
         ("10000", "10_000"),
-        ("1_000", "1000"),
+        ("1000", "1_000"),
+        ("2015", "2_015"),
+        ("1_00", "100"),
         ("100_00", "10_000"),
         ("4294_967_295", "4_294_967_295"),
         ("0xFFFFF", "0xF_FFFF"),
@@ -433,6 +437,10 @@ fn digits_are_grouped_by_threes_and_fours() {
     };
     assert!(codes_with(&recipe("0.000_25"), "").is_empty());
     assert_eq!(codes_with(&recipe("0.00025"), ""), vec!["L0107"]);
+    // From four places (LN-1402): `0.000_5`; three have no `_`.
+    assert!(codes_with(&recipe("0.000_5"), "").is_empty());
+    assert!(codes_with(&recipe("0.125"), "").is_empty());
+    assert_eq!(codes_with(&recipe("0.0005"), ""), vec!["L0107"]);
     // `_` goes only between digits.
     assert!(codes("constant N__COUNT_I := 1_000___count_i;\n").contains(&"L0106"));
     assert!(codes("constant N__COUNT_I := 1__000__count_i;\n").contains(&"L0106"));
@@ -467,8 +475,8 @@ fn a_whole_number_may_be_written_in_binary_or_hex_as_its_declared_value() {
     let src = r#"constant NOT_AVAILABLE__COUNT_I := 0b1111_1111_1111__count_i;
 constant MASK__COUNT_I := 0xFF__count_i;
 procedure main(void) {
-    variable zero__count_i range 0 .. 4095__count_i := 0x0;
-    variable code__count_i range 0 .. 4095__count_i := NOT_AVAILABLE__COUNT_I;
+    variable zero__count_i range 0 .. 4_095__count_i := 0x0;
+    variable code__count_i range 0 .. 4_095__count_i := NOT_AVAILABLE__COUNT_I;
     write_output("{NOT_AVAILABLE__COUNT_I} {MASK__COUNT_I} {code__count_i} {zero__count_i}\n");
     start context_code if code__count_i == NOT_AVAILABLE__COUNT_I {
         write_output("not available\n");

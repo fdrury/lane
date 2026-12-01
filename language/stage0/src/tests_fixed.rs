@@ -11,7 +11,7 @@ fn units() -> Vec<crate::Recipe> {
     vec![crate::Recipe {
         file: "units.recipe".into(),
         source: "unit metres;
-unit feet equals 381/1250 * metres;
+unit feet equals 381/1_250 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
 unit kelvin;
@@ -175,7 +175,7 @@ constant N__METRES_I := 7__metres_i;",
 fn leaving_fixed_point_always_names_a_rounding() {
     let recipes = vec![crate::Recipe {
         file: "volts.recipe".into(),
-        source: "unit volts;\nunit kilovolts equals 1000 * volts;\n".into(),
+        source: "unit volts;\nunit kilovolts equals 1_000 * volts;\n".into(),
     }];
     let consts = "constant X__KILOVOLTS_Q delta 0.001 := -1.234__kilovolts_q;";
     let implicit = program(
@@ -385,8 +385,8 @@ pub(crate) fn random_fixed_program() -> (String, String) {
 procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b__count_q range -100.0__count_q .. 100.0__count_q delta 0.01) {
     variable x__count_q range ? delta 0.01 := a__count_q + b__count_q;
     variable q__count_q range -1_000_000.0__count_q .. 1_000_000.0__count_q delta 0.001 := 0;
-    variable e__count_q range -1000.0__count_q .. 1000.0__count_q delta 1/8 := 0;
-    variable n__count_i range -1000__count_i .. 1000__count_i := 0;
+    variable e__count_q range -1_000.0__count_q .. 1_000.0__count_q delta 1/8 := 0;
+    variable n__count_i range -1_000__count_i .. 1_000__count_i := 0;
     write_output(\"{x__count_q}\\n\");
     x__count_q := a__count_q - b__count_q;
     write_output(\"{x__count_q}\\n\");
@@ -470,7 +470,7 @@ fn float_units() -> Vec<crate::Recipe> {
     vec![crate::Recipe {
         file: "units.recipe".into(),
         source: "unit volts;
-unit kilovolts equals 1000 * volts;
+unit kilovolts equals 1_000 * volts;
 unit amperes float 32;
 "
         .into(),

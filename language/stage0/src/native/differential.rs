@@ -380,7 +380,7 @@ constant HALVES__BITS32[2__count_i] := {
 };
 constant ALTERNATE_BYTES__BITS32 := 0x00ff_00ff;
 constant LOW_BYTE__BITS32 := 0x0000_00ff;
-constant HALF_VALUE__COUNT_I := 4660__count_i;
+constant HALF_VALUE__COUNT_I := 4_660__count_i;
 constant ROUND_TRIP__COUNT_I := 305_419_896__count_i;
 constant TRIPLE__BITS8 := 0x03;
 constant BORROW__BITS8 := 0xf1;
@@ -4382,7 +4382,7 @@ procedure folder(void) {
     variable here__folder_result := current_folder();
     start context_here on here__folder_result {
         FOUND__FOLDER_RESULT {
-            variable start__count_i range 0 .. 4096__count_i := 0;
+            variable start__count_i range 0 .. 4_096__count_i := 0;
             start loop_scan for byte__byte in here__folder_result.folder__byte[first .. first + (here__folder_result.folder_size__count_i - 1__count_i)] {
                 start context_separator if (byte__byte == SLASH__BYTE) or (byte__byte == BACKSLASH__BYTE) {
                     start__count_i := loop_scan.restarts() + 1__count_i;

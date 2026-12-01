@@ -885,9 +885,9 @@ function larger__count_i(a__count_i range 0 .. 100__count_i, b__count_i range 0 
         let w = wcets(
             "constant N__COUNT_I := 10__count_i;
 
-function sum__count_i(void) range 0 .. 1000__count_i {
+function sum__count_i(void) range 0 .. 1_000__count_i {
     variable values__count_i[N__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
-    variable total__count_i range 0 .. 1000__count_i := 0;
+    variable total__count_i range 0 .. 1_000__count_i := 0;
     start loop_sum for value__count_i in values__count_i {
         total__count_i := total__count_i + value__count_i;
         restart loop_sum;

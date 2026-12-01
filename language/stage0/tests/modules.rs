@@ -109,7 +109,7 @@ function point_of__parsed_point(line__text[]) {
 
 const MAIN: &str = "use local common::parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
 
-constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;
+constant PROGRAM_OFFSET__COUNT_I := 1_000__count_i;
 
 function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i + PROGRAM_OFFSET__COUNT_I;
@@ -725,8 +725,8 @@ fn an_imported_item_may_be_renamed_with_as() {
     // The old name is no name in the file, so the file may declare its own.
     let own = main
         .replace(
-            "constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;",
-            "constant PROGRAM_OFFSET__COUNT_I := 1000__count_i;\nconstant DIGIT_LIMIT__COUNT_I := 3__count_i;",
+            "constant PROGRAM_OFFSET__COUNT_I := 1_000__count_i;",
+            "constant PROGRAM_OFFSET__COUNT_I := 1_000__count_i;\nconstant DIGIT_LIMIT__COUNT_I := 3__count_i;",
         )
         .replace(
             "write_output(\"{limit__count_i.capacity()}\\n\");",

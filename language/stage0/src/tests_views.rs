@@ -50,7 +50,7 @@ constant LINES__COUNT_I := 3__count_i;
 constant LINE_LENGTH__COUNT_I := 4__count_i;
 constant DEPTH__COUNT_I := 2__count_i;
 
-function total__count_i(block__count_i[x:, y:] range -1000__count_i .. 1000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
+function total__count_i(block__count_i[x:, y:] range -1_000__count_i .. 1_000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
     variable sum__count_i range -1_000_000__count_i .. 1_000_000__count_i := 0;
     start loop_rows for row__count_i in block__count_i {
         start loop_cells for cell__count_i in row__count_i {
@@ -63,11 +63,11 @@ function total__count_i(block__count_i[x:, y:] range -1000__count_i .. 1000__cou
 }
 
 // A view of a parameter that may itself be a view, passed on.
-function inner_total__count_i(block__count_i[x:, y:] range -1000__count_i .. 1000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
+function inner_total__count_i(block__count_i[x:, y:] range -1_000__count_i .. 1_000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
     return total__count_i(block__count_i[x: first + 1__count_i .. first + 1__count_i, y: first + 1__count_i .. last]) + block__count_i[x: last, y: last];
 }
 
-function line_total__count_i(line__count_i[] range -1000__count_i .. 1000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
+function line_total__count_i(line__count_i[] range -1_000__count_i .. 1_000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
     variable sum__count_i range -1_000_000__count_i .. 1_000_000__count_i := 0;
     start loop_cells for cell__count_i in line__count_i {
         sum__count_i := sum__count_i + cell__count_i;
@@ -491,7 +491,7 @@ pub(crate) const BLOCK_VIEW_WRONG_SHAPE: &str = "procedure main(void) {
 /// (on lines 8 and after), then printing the grid.
 pub(crate) fn view_store(body: &str) -> String {
     main_with(&format!(
-        "    constant PAIR__COUNT_I := 2__count_i;\n    constant HUGE__COUNT_I := 500__count_i;\n    constant SEVEN__COUNT_I := 7__count_i;\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 100__count_i := {{ all := 1__count_i }};\n    variable wide__count_i[x: 2__count_i, y: 2__count_i] range 0 .. 1000__count_i := {{ all := 1__count_i }};\n    variable n__count_i range 0 .. 1000__count_i := SEVEN__COUNT_I;\n{body}    write_output(\"{{{{\");\n    start loop_rows for row__count_i in grid__count_i {{\n        start context_row_comma if loop_rows.restarts() > 0 {{\n            write_output(\", \");\n            leave context_row_comma;\n        }} end context_row_comma\n        write_output(\"{{{{\");\n        start loop_values for value__count_i in row__count_i {{\n            start context_value_comma if loop_values.restarts() > 0 {{\n                write_output(\", \");\n                leave context_value_comma;\n            }} end context_value_comma\n            write_output(\"{{value__count_i}}\");\n            restart loop_values;\n        }} end loop_values\n        write_output(\"}}}}\");\n        restart loop_rows;\n    }} end loop_rows\n    write_output(\"}}}}\\n\");\n"
+        "    constant PAIR__COUNT_I := 2__count_i;\n    constant HUGE__COUNT_I := 500__count_i;\n    constant SEVEN__COUNT_I := 7__count_i;\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 100__count_i := {{ all := 1__count_i }};\n    variable wide__count_i[x: 2__count_i, y: 2__count_i] range 0 .. 1_000__count_i := {{ all := 1__count_i }};\n    variable n__count_i range 0 .. 1_000__count_i := SEVEN__COUNT_I;\n{body}    write_output(\"{{{{\");\n    start loop_rows for row__count_i in grid__count_i {{\n        start context_row_comma if loop_rows.restarts() > 0 {{\n            write_output(\", \");\n            leave context_row_comma;\n        }} end context_row_comma\n        write_output(\"{{{{\");\n        start loop_values for value__count_i in row__count_i {{\n            start context_value_comma if loop_values.restarts() > 0 {{\n                write_output(\", \");\n                leave context_value_comma;\n            }} end context_value_comma\n            write_output(\"{{value__count_i}}\");\n            restart loop_values;\n        }} end loop_values\n        write_output(\"}}}}\");\n        restart loop_rows;\n    }} end loop_rows\n    write_output(\"}}}}\\n\");\n"
     ))
 }
 

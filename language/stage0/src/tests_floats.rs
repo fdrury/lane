@@ -338,7 +338,7 @@ fn float_literals_show_a_fraction_and_are_named() {
         Vec::<&str>::new()
     );
     assert_eq!(
-        codes("constant A__COUNT_F := 1.0005__count_f;\n"),
+        codes("constant A__COUNT_F := 1.000_5__count_f;\n"),
         Vec::<&str>::new()
     );
     assert_eq!(
@@ -346,7 +346,7 @@ fn float_literals_show_a_fraction_and_are_named() {
         Vec::<&str>::new()
     );
     assert_eq!(
-        codes("constant A__COUNT_F := 1.000_5__count_f;\n"),
+        codes("constant A__COUNT_F := 1.0005__count_f;\n"),
         vec!["L0107"]
     );
     let huge = format!(
@@ -431,7 +431,7 @@ fn float_literals_take_a_signed_exponent() {
     assert!(m[0].contains("`6.0e+23__count_f`"), "{m:?}");
     // The digits group as R105 says; the exponent's are few.
     assert_eq!(
-        codes("constant A__COUNT_F := 10000.5e+3__count_f;\n"),
+        codes("constant A__COUNT_F := 1000.5e+3__count_f;\n"),
         vec!["L0107"]
     );
     assert_eq!(
@@ -493,7 +493,7 @@ constant HALFWAY__COUNT_F := 9.007_199_254_740_993e+15__count_f;",
 fn floats_take_units() {
     let recipes = vec![crate::Recipe {
         file: "units.recipe".into(),
-        source: "unit metres;\nunit seconds;\nunit metres_per_second is metres / seconds;\nunit feet equals 381/1250 * metres;\n".into(),
+        source: "unit metres;\nunit seconds;\nunit metres_per_second is metres / seconds;\nunit feet equals 381/1_250 * metres;\n".into(),
     }];
     let codes_in = |src: &str| -> Vec<&'static str> {
         crate::front_end_formats(src, &recipes, &exact_format())
@@ -559,7 +559,7 @@ pub(crate) fn float_conversions() -> (Vec<crate::Recipe>, String, String) {
         file: "units.recipe".into(),
         source: "unit metres;
 unit centimetres equals 1/100 * metres;
-unit feet equals 381/1250 * metres;
+unit feet equals 381/1_250 * metres;
 unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit rankine equals 5/9 * kelvin;
@@ -933,13 +933,13 @@ procedure main(void) {
 
 /// A recipe with binary32 units, and binary64 ones of the same dimensions.
 pub(crate) const SINGLE_UNITS: &str = "unit volts float 32;
-unit millivolts equals 1/1000 * volts float 32;
+unit millivolts equals 1/1_000 * volts float 32;
 unit square_volts is volts * volts float 32;
 unit ohms float 32;
 unit amps is volts / ohms float 32;
 unit metres;
-unit feet equals 381/1250 * metres float 32;
-unit wide_volts equals 1000 * millivolts;
+unit feet equals 381/1_250 * metres float 32;
+unit wide_volts equals 1_000 * millivolts;
 ";
 
 fn single_recipes() -> Vec<crate::Recipe> {
@@ -1173,10 +1173,10 @@ constant TENTH__VOLTS_F := 0.1__volts_f;",
         listed.contains("volts         a base unit; its floats are binary32"),
         "{listed}"
     );
-    assert!(listed.contains("metres (binary64) -> feet (binary32), × 1250/381 (a float: narrowed to binary32 first, rounded to nearest even as written, then times the factor's nearest binary32"), "{listed}");
+    assert!(listed.contains("metres (binary64) -> feet (binary32), × 1_250/381 (a float: narrowed to binary32 first, rounded to nearest even as written, then times the factor's nearest binary32"), "{listed}");
     assert!(
         listed.contains(
-            "feet (binary32) -> metres (binary64), × 381/1250 (a float: widened to binary64 first (exact)"
+            "feet (binary32) -> metres (binary64), × 381/1_250 (a float: widened to binary64 first (exact)"
         ),
         "{listed}"
     );

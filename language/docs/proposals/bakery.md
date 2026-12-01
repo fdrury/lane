@@ -548,15 +548,15 @@ format distance {
 // This Windows PC: an x86-64 processor, Windows, and .exe files.
 target pc {
     system: "windows-x86-64",
-    memory__mebibytes: 1536,
-    stack__kibibytes: 1024,
+    memory__mebibytes: 1_536,
+    stack__kibibytes: 1_024,
 }
 
 // A Linux server: an x86-64 processor, Linux, and ELF files.
 target server {
     system: "linux-x86-64",
-    memory__mebibytes: 1024,
-    stack__kibibytes: 8192,
+    memory__mebibytes: 1_024,
+    stack__kibibytes: 8_192,
 }
 
 program flight_log {

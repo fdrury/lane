@@ -222,7 +222,7 @@ pub fn lit(v: i128) -> String {
         return "0".to_string();
     }
     let digits = v.unsigned_abs().to_string();
-    let grouped = if digits.len() <= 4 {
+    let grouped = if digits.len() <= 3 {
         digits
     } else {
         let mut out = String::new();

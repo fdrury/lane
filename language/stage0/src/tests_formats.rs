@@ -152,7 +152,7 @@ format underscored {
 const RECIPE: &str = "unit cents;
 unit dollars equals 100 * cents;
 unit metres;
-unit feet equals 381/1250 * metres;
+unit feet equals 381/1_250 * metres;
 unit kelvin;
 unit rankine equals 5/9 * kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
@@ -202,14 +202,14 @@ fn run(src: &str) -> String {
 
 const WHOLE: &str = r#"constant TOTAL__CENTS_I := 123_456_789__cents_i;
 constant SMALL__CENTS_I := -5__cents_i;
-constant EVEN__CENTS_I := -1234__cents_i;
+constant EVEN__CENTS_I := -1_234__cents_i;
 constant RUN__METRES_I := 255__metres_i;
 constant HALF__METRES_I := 381__metres_i;
 constant MASK__COUNT_I := 255__count_i;
 constant NEGATIVE__COUNT_I := -255__count_i;
 constant LOWEST__COUNT_I := -9_223_372_036_854_775_807__count_i;
 constant BIG__COUNT_I := 1_234_567__count_i;
-constant FOUR__COUNT_I := 1234__count_i;
+constant FOUR__COUNT_I := 1_234__count_i;
 constant SEVEN__COUNT_I := 7__count_i;
 constant FREEZING__CELSIUS_I := 0;
 constant BOILING__CELSIUS_I := 100__celsius_i;
@@ -293,7 +293,7 @@ fn floats_round_exactly_by_the_named_method() {
 
 const SEPARATED: &str = r#"constant TOTAL__CENTS_I := 123_456_789__cents_i;
 constant BIG__COUNT_I := 1_234_567__count_i;
-constant FOUR__COUNT_I := 1234__count_i;
+constant FOUR__COUNT_I := 1_234__count_i;
 constant LOWEST__COUNT_I := -9_223_372_036_854_775_807__count_i;
 constant SMALL__COUNT_I := 42__count_i;
 constant PI__COUNT_F := 31_415.926_535__count_f;

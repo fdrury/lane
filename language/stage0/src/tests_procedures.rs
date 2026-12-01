@@ -9,11 +9,11 @@ use crate::Recipe;
 pub(crate) const PROCEDURE_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
 record tally {
-    seen__count_i range 0 .. 1000__count_i;
-    last__count_i range 0 .. 1000__count_i;
+    seen__count_i range 0 .. 1_000__count_i;
+    last__count_i range 0 .. 1_000__count_i;
 }
 outcome taken {
-    TAKEN__TAKEN gives (items__count_i[3__count_i] range 0 .. 1000__count_i, taken__count_i range 1__count_i .. 3__count_i),
+    TAKEN__TAKEN gives (items__count_i[3__count_i] range 0 .. 1_000__count_i, taken__count_i range 1__count_i .. 3__count_i),
     EMPTY__TAKEN,
 }
 ";
@@ -30,7 +30,7 @@ pub(crate) fn procedure_types() -> Vec<Recipe> {
 /// number; read as a declaration's, an assignment's, and a `return`'s whole
 /// value, in method form, and discarded with `null :=`. Each prints, so
 /// the order of effects shows.
-pub(crate) const PROCEDURE_RESULTS: &str = "constant LIMIT__COUNT_I := 1000__count_i;
+pub(crate) const PROCEDURE_RESULTS: &str = "constant LIMIT__COUNT_I := 1_000__count_i;
 constant SEVEN__COUNT_I := 7__count_i;
 constant HALF__METRES_I := 2__metres_i;
 
@@ -45,7 +45,7 @@ procedure doubled__centimetres_i(n__count_i range 0 .. 9__count_i) range 0 .. 90
     return measured__centimetres_i(n__count_i);
 }
 
-procedure counted__tally(tally__tally, n__count_i range 0 .. 1000__count_i) {
+procedure counted__tally(tally__tally, n__count_i range 0 .. 1_000__count_i) {
     write_output(\"count\\n\");
     return tally {
         seen__count_i := minimum(tally__tally.seen__count_i + 1__count_i, LIMIT__COUNT_I),
@@ -54,7 +54,7 @@ procedure counted__tally(tally__tally, n__count_i range 0 .. 1000__count_i) {
 }
 
 procedure take__taken(n__count_i range 0 .. 3__count_i) {
-    variable items__count_i[3__count_i] range 0 .. 1000__count_i := { all := 0 };
+    variable items__count_i[3__count_i] range 0 .. 1_000__count_i := { all := 0 };
     write_output(\"take\\n\");
     return EMPTY__TAKEN if n__count_i == 0;
     items__count_i[first] := SEVEN__COUNT_I;

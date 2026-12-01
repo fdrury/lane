@@ -380,8 +380,8 @@ fn text_goes_over_several_lines() {
 /// every engine.
 pub(crate) const MAPPED_DIMENSIONS: &str = "constant TWO__COUNT_I := 2__count_i;
 constant SIX__COUNT_I := 6__count_i;
-function total__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9999__count_i {
-    variable sum__count_i range 0 .. 9999__count_i := 0;
+function total__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9_999__count_i {
+    variable sum__count_i range 0 .. 9_999__count_i := 0;
     start loop_rows for line__count_i in grid__count_i {
         start loop_cells for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
@@ -397,7 +397,7 @@ function corner__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) ra
 function rows__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
     return grid__count_i.row.capacity();
 }
-function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9999__count_i {
+function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9_999__count_i {
     return total__count_i(grid__count_i[row: first + 1__count_i .. first + 1__count_i, column: all]);
 }
 procedure main(void) {

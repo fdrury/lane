@@ -65,7 +65,7 @@ outcome write_result {
 // The current folder: FOUND with its path, the first
 // `folder_size__count_i` bytes of `folder__byte`, or why it can't be found.
 outcome folder_result {
-    FOUND__FOLDER_RESULT gives (folder__byte[4096__count_i], folder_size__count_i range 1__count_i .. 4096__count_i),
+    FOUND__FOLDER_RESULT gives (folder__byte[4_096__count_i], folder_size__count_i range 1__count_i .. 4_096__count_i),
     FAILED__FOLDER_RESULT gives folder_error__file_error,
 }
 

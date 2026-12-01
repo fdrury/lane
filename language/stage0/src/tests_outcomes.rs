@@ -427,8 +427,8 @@ function ranges_of__parsed_ranges(n__count_i range 0 .. 10__count_i) {
     return RANGES__PARSED_RANGES(found__ip_range_set);
 }
 
-function total__count_i(ranges__ip_range_set) range 0 .. 1000__count_i {
-    variable sum__count_i range 0 .. 1000__count_i := 0;
+function total__count_i(ranges__ip_range_set) range 0 .. 1_000__count_i {
+    variable sum__count_i range 0 .. 1_000__count_i := 0;
     start loop_each for r__ip_range in ranges__ip_range_set {
         sum__count_i := sum__count_i + (r__ip_range.high__count_i - r__ip_range.low__count_i);
         restart loop_each;

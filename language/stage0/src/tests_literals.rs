@@ -109,7 +109,7 @@ constant LIMITS__COUNT_I[3__count_i] := {
 };
 constant LOW_BYTE__BITS32 := 0xFF;
 constant SHIFT__COUNT_I := 4__count_i * 2__count_i;
-constant PATTERN__COUNT_I := 4660__count_i;
+constant PATTERN__COUNT_I := 4_660__count_i;
 
 function last_letter__character(word__text[]) {
     return word__text[last];
@@ -124,7 +124,7 @@ function clamp__count_i(x__count_i range -100__count_i .. 100__count_i) range -1
 
 procedure main(void) {
     variable word__text[LETTERS__COUNT_I] := \"abc\";
-    variable total__count_i range 0 .. 1000__count_i := 0;
+    variable total__count_i range 0 .. 1_000__count_i := 0;
     variable mask__bits32 := to_bits32(PATTERN__COUNT_I);
     start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
         total__count_i := total__count_i + 1__count_i;
@@ -164,7 +164,7 @@ fn numbers_are_written_where_they_are_named_or_sized() {
 #[test]
 fn a_bare_number_is_l0311_with_its_named_form() {
     let units = recipe("unit metres;\nunit seconds;\nunit kelvin;\nunit celsius is reading of kelvin offset 27_315/100;\n");
-    let decls = "    variable x__count_i range -100__count_i .. 100__count_i := 0;\n    variable d__metres_i range 0 .. 1000__metres_i := 0;\n    variable t__celsius_i range -40__celsius_i .. 50__celsius_i := 0;\n    variable f__metres_f := 0.0f;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8__count_i] := \"abcdefgh\";\n";
+    let decls = "    variable x__count_i range -100__count_i .. 100__count_i := 0;\n    variable d__metres_i range 0 .. 1_000__metres_i := 0;\n    variable t__celsius_i range -40__celsius_i .. 50__celsius_i := 0;\n    variable f__metres_f := 0.0f;\n    variable b__bits32 := to_bits32(0);\n    variable word__text[8__count_i] := \"abcdefgh\";\n";
     for (line, shown, named) in [
         ("    x__count_i := x__count_i + 26;\n", "26", "26__count_i"),
         ("    x__count_i := -2;\n", "2", "2__count_i"),
@@ -211,8 +211,9 @@ fn a_bare_number_is_l0311_with_its_named_form() {
 
 #[test]
 fn a_named_number_is_a_value_of_its_unit() {
-    let units =
-        recipe("unit metres;\nunit kilometres equals 1000 * metres;\nunit seconds;\nunit volts;\n");
+    let units = recipe(
+        "unit metres;\nunit kilometres equals 1_000 * metres;\nunit seconds;\nunit volts;\n",
+    );
     let decls = "    variable d__metres_i range 0 .. 100_000__metres_i := 0;\n    variable v__volts_q range -100__volts_q .. 100__volts_q delta 0.01 := 0;\n";
     let check = |line: &str| {
         let src = crate::tests::main_with(&format!("{decls}{line}"));

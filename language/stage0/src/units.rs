@@ -6,7 +6,7 @@
 //! Every unit is declared in a recipe (Lane ships none): `unit metres;` is
 //! a base unit, its own dimension, `unit metres_per_second is metres /
 //! seconds;` a compound unit, a product and quotient of declared units,
-//! `unit feet equals 381/1250 * metres;` a scaled unit (R25), and
+//! `unit feet equals 381/1_250 * metres;` a scaled unit (R25), and
 //! `unit celsius is reading of kelvin offset 27_315/100;` a reading scale
 //! (R101). `count` is built in and dimensionless. Each unit is a dimension
 //! (each base unit's power) and an exact rational scale relative to the
@@ -144,12 +144,13 @@ impl Ratio {
         Ratio::new(a.checked_sub(b)?, den)
     }
 
-    /// `381/1250`, or `1000` for a whole number.
+    /// `381/1_250`, or `1_000` for a whole number, grouped as R105 writes
+    /// a literal (LN-1402).
     pub fn show(self) -> String {
         if self.den == 1 {
-            self.num.to_string()
+            signed_int(self.num)
         } else {
-            format!("{}/{}", self.num, self.den)
+            format!("{}/{}", signed_int(self.num), signed_int(self.den))
         }
     }
 
@@ -168,7 +169,7 @@ impl Ratio {
             return self.show();
         };
         if places == 0 {
-            return digits.to_string();
+            return signed_int(digits);
         }
         let magnitude = format!(
             "{:0>width$}",
@@ -177,8 +178,20 @@ impl Ratio {
         );
         let (whole, frac) = magnitude.split_at(magnitude.len() - places as usize);
         let sign = if digits < 0 { "-" } else { "" };
-        format!("{sign}{whole}.{frac}")
+        format!(
+            "{sign}{}",
+            crate::lexer::show_int(&format!("{whole}.{frac}"))
+        )
     }
+}
+
+/// A whole number grouped as R105 writes a literal: `-1_250`.
+fn signed_int(n: i128) -> String {
+    let sign = if n < 0 { "-" } else { "" };
+    format!(
+        "{sign}{}",
+        crate::lexer::show_int(&n.unsigned_abs().to_string())
+    )
 }
 
 /// The unit of an expression.
@@ -392,7 +405,7 @@ struct Declared {
     dim: Dim,
     scale: Ratio,
     /// The definition of a compound or scaled unit, as written
-    /// (`metres / seconds`, `381/1250 metres`).
+    /// (`metres / seconds`, `381/1_250 metres`).
     definition: Option<String>,
     /// A reading scale (R101): its difference unit and offset as written,
     /// and its zero in base units (`dim` and `scale` are the difference
@@ -456,13 +469,13 @@ pub struct Implicit {
 }
 
 impl Implicit {
-    /// `× 381/1250`, `+ 273.15`, or `× 9/5 + 32`.
+    /// `× 381/1_250`, `+ 273.15`, or `× 9/5 + 32`.
     pub fn arithmetic(&self) -> String {
         arithmetic(self.factor, self.offset)
     }
 }
 
-/// How a conversion computes: `× 381/1250`, `+ 273.15`, `× 9/5 + 32`.
+/// How a conversion computes: `× 381/1_250`, `+ 273.15`, `× 9/5 + 32`.
 fn arithmetic(factor: Ratio, offset: Ratio) -> String {
     let shift = match offset.num.signum() {
         0 => String::new(),
@@ -1890,15 +1903,15 @@ impl UnitChecker {
         Some((dim, scale))
     }
 
-    /// The exact positive factor of a scaled unit (R25): `1000`, `381/1250`,
-    /// or `0.3048`, read exactly. `None` (reported) otherwise.
+    /// The exact positive factor of a scaled unit (R25): `1_000`, `381/1_250`,
+    /// or `0.304_8`, read exactly. `None` (reported) otherwise.
     fn factor(&mut self, e: &Expr, unit: &Name) -> Option<Ratio> {
         let bad = |c: &mut Self, msg: String| {
             c.err(
                 "L0711",
                 e.span,
                 msg,
-                "a factor is an exact positive number before the units: `unit feet equals 381/1250 * metres;`, `unit kilometres equals 1000 * metres;`, or `unit feet equals 0.3048 * metres;`".into(),
+                "a factor is an exact positive number before the units: `unit feet equals 381/1_250 * metres;`, `unit kilometres equals 1_000 * metres;`, or `unit feet equals 0.304_8 * metres;`".into(),
             );
             None
         };
@@ -2102,7 +2115,7 @@ impl UnitChecker {
                 "L0343",
                 span,
                 format!("format `{name}` converts to `{word}`, which no recipe declares"),
-                format!("declare it in a recipe (`unit {word} equals 381/1250 * metres;`, for example), or name a declared unit in the format's `unit`"),
+                format!("declare it in a recipe (`unit {word} equals 381/1_250 * metres;`, for example), or name a declared unit in the format's `unit`"),
             );
             return;
         };
@@ -5663,7 +5676,7 @@ fn group(how: &str) -> String {
     }
 }
 
-/// A factor as a recipe writes it: `381/1250`, `1000`, `0.3048`.
+/// A factor as a recipe writes it: `381/1_250`, `1_000`, `0.304_8`.
 fn show_factor(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Binary {

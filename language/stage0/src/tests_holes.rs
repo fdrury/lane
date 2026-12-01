@@ -35,7 +35,7 @@ fn codes(src: &str) -> Vec<&'static str> {
 
 /// Every kind a hole shows, written and used as a value.
 pub(crate) const HOLES_PROGRAM: &str = r#"constant LIMIT__COUNT_I := 40_000__count_i;
-constant FAR__COUNT_I := 1234__count_i;
+constant FAR__COUNT_I := 1_234__count_i;
 constant LOW__COUNT_I := -7__count_i;
 constant DEEP__COUNT_I := -9_223_372_036_854_775_807__count_i;
 constant CRUISE__COUNT_I := 120__count_i;

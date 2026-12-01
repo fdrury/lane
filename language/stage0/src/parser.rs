@@ -630,7 +630,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `unit metres;`, `unit metres_per_second is metres / seconds;` (R96),
-    /// or `unit feet equals 381/1250 * metres;` (R25). The definition and the
+    /// or `unit feet equals 381/1_250 * metres;` (R25). The definition and the
     /// factor are ordinary expressions, so `*`, `/`, and parentheses follow
     /// R14; the checker allows only units in a definition and an exact
     /// positive number in a factor. `unit celsius is reading of kelvin
@@ -683,7 +683,7 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw(Kw::Is) {
             Some(self.expr()?)
         } else if self.eat_kw(Kw::Equals) {
-            // `381/1250 * metres` (LN-390): the factor, one operand or a
+            // `381/1_250 * metres` (LN-390): the factor, one operand or a
             // fraction of two, then `*` and the units, so a factor never
             // runs into its units (`2 - metres`).
             factor = Some(self.nested(Self::factor)?);
@@ -693,7 +693,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.expect(
                     Tok::Star,
-                    "`*` and the units (a conversion is `unit feet equals 381/1250 * metres;`)",
+                    "`*` and the units (a conversion is `unit feet equals 381/1_250 * metres;`)",
                 )?;
                 Some(self.expr()?)
             }
@@ -719,7 +719,7 @@ impl<'a> Parser<'a> {
         };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 * metres;`, or `unit celsius is reading of kelvin offset 27_315/100;`, each with `float 32` before the `;` if its floats are binary32)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1_250 * metres;`, or `unit celsius is reading of kelvin offset 27_315/100;`, each with `float 32` before the `;` if its floats are binary32)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
@@ -734,7 +734,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A conversion's factor (LN-390): an operand, or a fraction of two
-    /// (`381/1250`), which a `*` and the units follow. The checker says
+    /// (`381/1_250`), which a `*` and the units follow. The checker says
     /// whether it is an exact positive number.
     fn factor(&mut self) -> PResult<Expr> {
         let numerator = self.operand()?;

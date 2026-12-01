@@ -331,7 +331,8 @@ fn number(raw: &[u8], spec: &Spec) -> Vec<u8> {
         out.push(b'+');
     }
     // The whole digits, filled with zeros to `digits`, grouped from the
-    // right (R105: only a number of five or more digits is grouped).
+    // right: only a number of five or more digits is grouped, where R105
+    // groups a literal from four (LN-1430).
     let fill = usize::from(spec.digits).saturating_sub(n_whole);
     let shown_whole = n_whole + fill;
     let group = usize::from(spec.group);

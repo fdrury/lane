@@ -16,7 +16,7 @@ choice heading {
     SOUTH__HEADING,
 }
 outcome measured_length {
-    LENGTH__MEASURED_LENGTH gives length__count_i range 0 .. 1000__count_i,
+    LENGTH__MEASURED_LENGTH gives length__count_i range 0 .. 1_000__count_i,
     MALFORMED__MEASURED_LENGTH,
 }
 ";

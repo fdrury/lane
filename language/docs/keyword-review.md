@@ -35,7 +35,7 @@ or **MANY**.
 | `ordered` | Before `choice`: its members compare by their order, `<` and `maximum` (LN-300); reserved only in recipes and specs (K11). |
 | `type` | Declares a named text type: `type Name is text[40];`. |
 | `unit` | Declares a unit in a recipe. |
-| `equals` | A unit's exact conversion: `unit feet equals 381/1250 * metres;`. |
+| `equals` | A unit's exact conversion: `unit feet equals 381/1_250 * metres;`. |
 | `reading` | A reading scale: `is reading of kelvin offset ...`. |
 | `offset` | The offset of a reading scale. |
 | `outcome` | Declares an outcome in a recipe. |

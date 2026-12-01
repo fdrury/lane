@@ -168,7 +168,7 @@ constant SAMPLE_CELLS__COUNT_I := {
     4__count_i,
 };
 
-function score__count_i(cells__count_i[] range 0 .. 9__count_i) range 0 .. 1000__count_i {
+function score__count_i(cells__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {
     variable best__count_i range ? := 0;
     variable steps__count_i range ? := 0;
     variable lit__count_i range ? := 0;
@@ -248,7 +248,7 @@ fn ranges_are_calculated_from_every_store() {
 
 #[test]
 fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
-    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9__count_i) range 0 .. 1000__count_i {\n    variable sum__count_i range ? := 0;\n    start loop_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart loop_each;\n    } end loop_each\n    return sum__count_i;\n}\n";
+    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {\n    variable sum__count_i range ? := 0;\n    start loop_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart loop_each;\n    } end loop_each\n    return sum__count_i;\n}\n";
     // The loop is a sum (L0928, LN-598), whose range is calculated.
     let d: Vec<_> = crate::front_end_with(unbounded, &types())
         .1

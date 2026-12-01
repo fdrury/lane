@@ -1371,7 +1371,7 @@ pub struct TextTypeDecl {
 
 /// `unit metres;` (a base unit, its own dimension),
 /// `unit metres_per_second is metres / seconds;` (a compound unit),
-/// `unit feet equals 381/1250 * metres;` (a scaled unit, R25), or
+/// `unit feet equals 381/1_250 * metres;` (a scaled unit, R25), or
 /// `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale,
 /// R101), declared in a recipe (R96).
 #[derive(Debug, Clone)]
@@ -1380,7 +1380,7 @@ pub struct UnitDecl {
     /// For a compound or scaled unit: declared units joined by `*` and `/`.
     pub definition: Option<Expr>,
     /// For a scaled unit (`equals`): the exact factor before the units
-    /// (`381/1250`, `1000`, `0.3048`).
+    /// (`381/1_250`, `1_000`, `0.304_8`).
     pub factor: Option<Expr>,
     /// For a reading scale (`is reading of kelvin`): its difference unit.
     pub reading_of: Option<Name>,

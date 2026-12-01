@@ -9,7 +9,7 @@ use crate::diag::{Diagnostic, Severity};
 use crate::project::Loaded;
 
 const RECIPE: &str = "unit microseconds;
-unit milliseconds equals 1000 * microseconds;
+unit milliseconds equals 1_000 * microseconds;
 unit release_microseconds is reading of microseconds;
 unit rpm;
 unit seconds;
@@ -25,7 +25,7 @@ choice fault_kind {
 const PROGRAM: &str = "program sys {\n    clock: release_microseconds,\n}\n\nprogram test {\n    tests: sys,\n    main: scenario,\n}\n";
 
 /// A scenario that only runs the system until 1 ms.
-const RUN_ONLY: &str = "constant END__RELEASE_MICROSECONDS_I := 1000__release_microseconds_i;
+const RUN_ONLY: &str = "constant END__RELEASE_MICROSECONDS_I := 1_000__release_microseconds_i;
 
 procedure scenario(void) {
     run_until(END__RELEASE_MICROSECONDS_I);
@@ -133,16 +133,16 @@ task control {
 }
 ";
 
-const PIPE: &str = "constant MOST__COUNT_I := 1000__count_i;
+const PIPE: &str = "constant MOST__COUNT_I := 1_000__count_i;
 
-procedure sensed(raw__rpm_i_shared range 0 .. 9000__rpm_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));
     return;
 }
 
-procedure controlled__count_i(old__count_i range 0 .. 1000__count_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) range 0 .. 1000__count_i {
+procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) range 0 .. 1_000__count_i {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {SPEED__RPM_I}\\n\");
@@ -161,11 +161,11 @@ fn shared_values_follow_logical_execution_time() {
     assert_eq!(system.tasks[1].every, Some((2000, 0)));
     let scenario = "constant LOW__RPM_I := 700__rpm_i;
 constant HIGH__RPM_I := 900__rpm_i;
-constant CHANGE__RELEASE_MICROSECONDS_I := 2500__release_microseconds_i;
-constant END__RELEASE_MICROSECONDS_I := 7000__release_microseconds_i;
+constant CHANGE__RELEASE_MICROSECONDS_I := 2_500__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 7_000__release_microseconds_i;
 
-procedure scenario(raw__rpm_i_shared range 0 .. 9000__rpm_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     watch(speed__rpm_i_shared);
     publish(raw__rpm_i_shared, LOW__RPM_I);
     run_until(CHANGE__RELEASE_MICROSECONDS_I);
@@ -251,7 +251,7 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
     // The logger takes one item a release, at least 1 ms apart (3.6).
     // The first drop is a fault, written whether or not a health step
     // is told (LN-1264).
-    let until = RUN_ONLY.replace("1000__", "12_000__");
+    let until = RUN_ONLY.replace("1_000__", "12_000__");
     let t = tested("drops-test", bakery, source, &until);
     let out = run(&t).unwrap();
     assert_eq!(
@@ -309,18 +309,18 @@ health monitor {
 }
 ";
 
-const HEALTH: &str = "constant MOST__COUNT_I := 1000__count_i;
+const HEALTH: &str = "constant MOST__COUNT_I := 1_000__count_i;
 
-procedure counted__count_i(old__count_i range 0 .. 1000__count_i,
-        seen__count_i_shared range 0 .. 1000__count_i,
-        faults__fault_kind_channel) range 0 .. 1000__count_i {
+procedure counted__count_i(old__count_i range 0 .. 1_000__count_i,
+        seen__count_i_shared range 0 .. 1_000__count_i,
+        faults__fault_kind_channel) range 0 .. 1_000__count_i {
     constant NEW__COUNT_I := minimum(old__count_i + 1__count_i, MOST__COUNT_I);
     publish(seen__count_i_shared, NEW__COUNT_I);
     send(faults__fault_kind_channel, SLOW__FAULT_KIND);
     return NEW__COUNT_I;
 }
 
-procedure read(seen__count_i_shared range 0 .. 1000__count_i) {
+procedure read(seen__count_i_shared range 0 .. 1_000__count_i) {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SEEN__COUNT_I := latest(seen__count_i_shared);
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: speed {SEEN__COUNT_I}\\n\");
@@ -331,7 +331,7 @@ procedure logged(fault__fault_kind) {
     return;
 }
 
-procedure handled__count_i(old__count_i range 0 .. 1000__count_i, fault__task_fault) range 0 .. 1000__count_i {
+procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__task_fault) range 0 .. 1_000__count_i {
     constant NEW__COUNT_I := minimum(old__count_i + 1__count_i, MOST__COUNT_I);
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
@@ -373,7 +373,7 @@ fn an_overrunning_job_is_stopped_and_the_health_step_told() {
     // published is never seen (LN-508). What it sent stays sent, so the
     // next job's item fills the channel, and its first drop is told too
     // (LN-1264).
-    let scenario = "constant LATE__RELEASE_MICROSECONDS_I := 6000__release_microseconds_i;
+    let scenario = "constant LATE__RELEASE_MICROSECONDS_I := 6_000__release_microseconds_i;
 constant END__RELEASE_MICROSECONDS_I := 30_000__release_microseconds_i;
 
 procedure scenario(void) {
@@ -433,17 +433,17 @@ procedure scenario(void) {
     assert!(codes(&l4).contains(&"L0290"), "{:#?}", l4.diags);
     // The health step takes the runtime's fault record (L0858), and a
     // scenario makes only a task of the bakery overrun (L0865).
-    let wrong = "constant MOST__COUNT_I := 1000__count_i;
+    let wrong = "constant MOST__COUNT_I := 1_000__count_i;
 
-procedure counted__count_i(old__count_i range 0 .. 1000__count_i,
-        seen__count_i_shared range 0 .. 1000__count_i,
-        faults__fault_kind_channel) range 0 .. 1000__count_i {
+procedure counted__count_i(old__count_i range 0 .. 1_000__count_i,
+        seen__count_i_shared range 0 .. 1_000__count_i,
+        faults__fault_kind_channel) range 0 .. 1_000__count_i {
     publish(seen__count_i_shared, old__count_i);
     send(faults__fault_kind_channel, SLOW__FAULT_KIND);
     return old__count_i;
 }
 
-procedure read(seen__count_i_shared range 0 .. 1000__count_i) {
+procedure read(seen__count_i_shared range 0 .. 1_000__count_i) {
     constant SEEN__COUNT_I := latest(seen__count_i_shared);
     return;
 }
@@ -452,7 +452,7 @@ procedure logged(fault__fault_kind) {
     return;
 }
 
-procedure handled__count_i(old__count_i range 0 .. 1000__count_i, fault__fault_kind) range 0 .. 1000__count_i {
+procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__fault_kind) range 0 .. 1_000__count_i {
     return old__count_i;
 }
 ";
@@ -494,14 +494,14 @@ task logger {
     budget: 10__microseconds_i,
 }
 ";
-    let source = "constant MOST__COUNT_I := 1000__count_i;
+    let source = "constant MOST__COUNT_I := 1_000__count_i;
 
-procedure counted(edges__count_i_channel range 0 .. 1000__count_i) {
+procedure counted(edges__count_i_channel range 0 .. 1_000__count_i) {
     send(edges__count_i_channel, 1__count_i);
     return;
 }
 
-procedure logged__count_i(old__count_i range 0 .. 1000__count_i, edge__count_i range 0 .. 1000__count_i) range 0 .. 1000__count_i {
+procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: edge {old__count_i}\\n\");
     return minimum(old__count_i + edge__count_i, MOST__COUNT_I);
@@ -515,7 +515,7 @@ procedure logged__count_i(old__count_i range 0 .. 1000__count_i, edge__count_i r
     // holds it (3.7).
     let scenario = "constant FIRST__RELEASE_MICROSECONDS_I := 10__release_microseconds_i;
 constant SECOND__RELEASE_MICROSECONDS_I := 200__release_microseconds_i;
-constant END__RELEASE_MICROSECONDS_I := 2000__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 2_000__release_microseconds_i;
 
 procedure scenario(void) {
     run_until(FIRST__RELEASE_MICROSECONDS_I);
@@ -585,8 +585,8 @@ fn the_wiring_is_checked_against_the_bakery() {
     assert_eq!(codes(&l), ["L0857"], "{:#?}", l.diags);
     // Ranges differ across the connection (L0858).
     let other = PIPE.replace(
-        "old__count_i range 0 .. 1000__count_i,\n        speed__rpm_i_shared range 0 .. 9000__rpm_i",
-        "old__count_i range 0 .. 1000__count_i,\n        speed__rpm_i_shared range 0 .. 100__rpm_i",
+        "old__count_i range 0 .. 1_000__count_i,\n        speed__rpm_i_shared range 0 .. 9_000__rpm_i",
+        "old__count_i range 0 .. 1_000__count_i,\n        speed__rpm_i_shared range 0 .. 100__rpm_i",
     );
     let l = load("ranges", PIPE_BAKERY, &other);
     assert_eq!(codes(&l), ["L0858"], "{:#?}", l.diags);
@@ -606,8 +606,8 @@ fn the_wiring_is_checked_against_the_bakery() {
     assert!(codes(&l).contains(&"L0859"), "{:#?}", l.diags);
     // A parameter naming no connection of the bakery (L0859).
     let other = PIPE.replace(
-        "speed__rpm_i_shared range 0 .. 9000__rpm_i) {",
-        "speed__rpm_i_shared range 0 .. 9000__rpm_i,\n        extra__rpm_i_shared range 0 .. 9000__rpm_i) {",
+        "speed__rpm_i_shared range 0 .. 9_000__rpm_i) {",
+        "speed__rpm_i_shared range 0 .. 9_000__rpm_i,\n        extra__rpm_i_shared range 0 .. 9_000__rpm_i) {",
     );
     let l = load("unknown_conn", PIPE_BAKERY, &other);
     assert!(codes(&l).contains(&"L0859"), "{:#?}", l.diags);
@@ -639,13 +639,13 @@ fn a_scenario_writes_only_what_the_world_outside_writes() {
             .collect()
     };
     let head = "constant FIVE__RPM_I := 5__rpm_i;
-constant END__RELEASE_MICROSECONDS_I := 5000__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
 
 ";
     // A connection a step writes.
     let e = bad(
         "scenario-step",
-        &format!("{head}procedure scenario(speed__rpm_i_shared range 0 .. 9000__rpm_i) {{\n    publish(speed__rpm_i_shared, FIVE__RPM_I);\n    run_until(END__RELEASE_MICROSECONDS_I);\n    return;\n}}\n"),
+        &format!("{head}procedure scenario(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    publish(speed__rpm_i_shared, FIVE__RPM_I);\n    run_until(END__RELEASE_MICROSECONDS_I);\n    return;\n}}\n"),
     );
     assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(e[0].0, "L0865");
@@ -654,7 +654,7 @@ constant END__RELEASE_MICROSECONDS_I := 5000__release_microseconds_i;
     let e = bad(
         "scenario-unknown",
         &format!(
-            "{head}procedure scenario(torque__rpm_i_shared range 0 .. 9000__rpm_i) {{\n    return;\n}}\n"
+            "{head}procedure scenario(torque__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    return;\n}}\n"
         ),
     );
     assert!(
@@ -674,7 +674,7 @@ constant END__RELEASE_MICROSECONDS_I := 5000__release_microseconds_i;
     // A value outside the connection's range.
     let e = bad(
         "scenario-value",
-        "constant HUGE__RPM_I := 99_999__rpm_i;\n\nprocedure scenario(raw__rpm_i_shared range 0 .. 9000__rpm_i) {\n    publish(raw__rpm_i_shared, HUGE__RPM_I);\n    return;\n}\n",
+        "constant HUGE__RPM_I := 99_999__rpm_i;\n\nprocedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i) {\n    publish(raw__rpm_i_shared, HUGE__RPM_I);\n    return;\n}\n",
     );
     assert!(!e.is_empty(), "a value outside the range");
     // A time that isn't a reading of the clock.
@@ -702,12 +702,12 @@ constant END__RELEASE_MICROSECONDS_I := 5000__release_microseconds_i;
     // The scenario's own checks: it takes only connections.
     let e = bad(
         "scenario-signature",
-        "procedure scenario(speed__rpm_i range 0 .. 9000__rpm_i) {\n    return;\n}\n",
+        "procedure scenario(speed__rpm_i range 0 .. 9_000__rpm_i) {\n    return;\n}\n",
     );
     assert!(e.iter().any(|(c, _)| *c == "L0865"), "{e:#?}");
     // Running back in time stops the run.
-    let back = "constant LATE__RELEASE_MICROSECONDS_I := 5000__release_microseconds_i;
-constant EARLY__RELEASE_MICROSECONDS_I := 1000__release_microseconds_i;
+    let back = "constant LATE__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
+constant EARLY__RELEASE_MICROSECONDS_I := 1_000__release_microseconds_i;
 
 procedure scenario(void) {
     run_until(LATE__RELEASE_MICROSECONDS_I);
@@ -721,10 +721,10 @@ procedure scenario(void) {
     // A scenario that checks what the system did, with `latest`, and gives
     // a status (R122).
     let checked = "constant LOW__RPM_I := 700__rpm_i;
-constant END__RELEASE_MICROSECONDS_I := 2000__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 2_000__release_microseconds_i;
 
-procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9000__rpm_i,
-        speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     variable status__check_status := FAILED__CHECK_STATUS;
     publish(raw__rpm_i_shared, LOW__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);
@@ -832,8 +832,8 @@ procedure busy(void) {
     return;
 }
 
-procedure spin__count_i(old__count_i range 0 .. 1000__count_i) range 0 .. 1000__count_i {
-    variable y__count_i range 0 .. 1000__count_i := old__count_i;
+procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    variable y__count_i range 0 .. 1_000__count_i := old__count_i;
     start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
         restart loop_digits;
@@ -953,7 +953,7 @@ program {program}_test {{
     std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
     let source = |which: &str| {
         format!(
-            "procedure sensed(speed__rpm_i_shared range 0 .. 9000__rpm_i) {{
+            "procedure sensed(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {{
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output(\"{which} {{NOW__RELEASE_MICROSECONDS_I}}: {{SPEED__RPM_I}}\\n\");
@@ -964,10 +964,10 @@ program {program}_test {{
     };
     // Each program's test program, which feeds its own speed.
     let scenario = "constant FED_SPEED__RPM_I := 700__rpm_i;
-constant FED__RELEASE_MICROSECONDS_I := 1000__release_microseconds_i;
-constant END__RELEASE_MICROSECONDS_I := 4000__release_microseconds_i;
+constant FED__RELEASE_MICROSECONDS_I := 1_000__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 4_000__release_microseconds_i;
 
-procedure fed(speed__rpm_i_shared range 0 .. 9000__rpm_i) {
+procedure fed(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     run_until(FED__RELEASE_MICROSECONDS_I);
     publish(speed__rpm_i_shared, FED_SPEED__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);

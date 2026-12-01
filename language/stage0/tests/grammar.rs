@@ -1451,7 +1451,7 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "procedure p(void) { null := f__count_i(g__count_i[y is row, x is column]); return; }"),
         ("Program", "variable seen__count_i_set[8__count_i] order (descending) := {};"),
         ("Program", "procedure p(a__count_i range 0 .. 9__count_i, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1__count_i .. last, y: all].used();\n    start context_a if (point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
-        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome r { A__R gives (a__byte[4__count_i], n__count_i range 0 .. 4__count_i), B__R, }"),
+        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1_250 * metres;\noutcome r { A__R gives (a__byte[4__count_i], n__count_i range 0 .. 4__count_i), B__R, }"),
         ("Spec", "function f__count_i(void) range 0 .. 1__count_i;\nprocedure p(x__flag)\n-- requires x__flag;"),
         ("Recipe", "encoding g bus {\n    A__G := 0b0,\n    B__G := 0x1,\n}\nencoding g exit_code {\n    A__G := 0,\n    B__G := 1,\n}"),
         ("Spec", "unit nautical_miles;\nrecord fix { north__nautical_miles_i range 0 .. 9__nautical_miles_i; }\nfunction north__nautical_miles_i(at__fix) range 0 .. 9__nautical_miles_i;"),
@@ -1498,7 +1498,7 @@ limits {
         ("Program", "use local a::b { c__flag, };", "no trailing comma in a use list"),
         ("Program", "procedure p(a__flag,) { return; }", "no trailing comma in parameters (LN-394)"),
         ("Program", "procedure p(void) { f(a__flag,); }", "no trailing comma in arguments (LN-394)"),
-        ("Recipe", "unit feet equals 381/1250 metres;", "a `*` between the factor and the units (LN-390)"),
+        ("Recipe", "unit feet equals 381/1_250 metres;", "a `*` between the factor and the units (LN-390)"),
         ("Recipe", "unit feet equals 2 - metres;", "a factor is an operand or a fraction (LN-390)"),
         ("Bakery", "format money {
     places := 2,
