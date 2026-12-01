@@ -5785,7 +5785,7 @@ bits is now L0106 too, where it was L0722. Neither lexer changes, so
 the stage 1 token listings still match.
 
 #### LN-1370: A `range ?` passes over a store whose interval isn't known
-- Status: fixed (7c915e4), as decided (owner, 2026-11-30): the point of `?` is that its range is an error if it can't be worked out, so `ranges.rs` tells an unknown value from an empty one (`unknown`, beside `eval`), and a `range ?` stored from an unknown value is L0723; one stored from a value that never exists (an empty queue's item, a quotient by a `?` that is only 0) adds nothing, as before. No tracked program changed. A store into a declared range keeps LN-1342's rule, any whole number for either
+- Status: fixed (7c915e4), as decided (owner, 2026-11-30): the point of `?` is that its range is an error if it can't be worked out, so `ranges.rs` tells an unknown value from an empty one (`unknown`, beside `eval`), and a `range ?` stored from an unknown value is L0723; one stored from a value that never exists (an empty queue's item, a quotient by a `?` that is only 0) adds nothing, as before; since LN-1487, that quotient's division is L0727 itself. No tracked program changed. A store into a declared range keeps LN-1342's rule, any whole number for either
 - Source: fixing LN-1342, 2026-11-30
 - Rules: R22, R98, R100; LN-1342
 

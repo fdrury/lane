@@ -566,14 +566,20 @@ fn a_calculated_range_stored_from_an_unknown_value_is_an_error() {
     );
     assert!(d[0].message.contains("n__count_i"), "{}", d[0].message);
     // No value ever exists: an empty queue's item, and a quotient whose
-    // divisor is a `?` that is only 0.
+    // divisor is a `?` that is only 0. That division always stops the
+    // program, L0727 (LN-1487), but its store is no unknown value: no
+    // L0723.
     let empty = main_with(
         "    variable q__count_i_queue[2__count_i] range ? := {};\n    variable zero__count_i range ? := 0;\n    variable six__count_i range ? := 6__count_i;\n    variable item__count_i range ? := 0;\n    variable quotient__count_i range ? := 0;\n    start context_some if q__count_i_queue.used() > 0 {\n        constant FIRST__COUNT_I_N := q__count_i_queue.first();\n        start context_present if FIRST__COUNT_I_N is not null {\n            item__count_i := FIRST__COUNT_I_N;\n            leave context_present;\n        } end context_present\n        leave context_some;\n    } end context_some\n    quotient__count_i := (six__count_i / zero__count_i).round_toward_zero();\n    write_output(\"{item__count_i} {quotient__count_i}\");\n",
     );
     let (program, d) = crate::front_end_with(&empty, &types());
-    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0727"],
+        "{d:#?}"
+    );
     let (d, report, _) = crate::ranges::check(&program, false);
-    assert!(d.is_empty(), "{d:#?}");
+    assert!(d.iter().all(|d| d.code != "L0723"), "{d:#?}");
     let range_of = |name: &str| {
         report
             .sections

@@ -223,7 +223,7 @@ fn same_unit_for_addition_comparison_and_their_friends() {
 
 #[test]
 fn multiplication_and_division_combine_dimensions() {
-    let decls = "    constant CRUISE__KILOMETRES_PER_SECOND_I := 3__kilometres_per_second_i;\n    constant FLIGHT__SECONDS_I := 4__seconds_i;\n    constant EDGE__FEET_I := 2__feet_i;\n    constant PASSES__COUNT_I := 5__count_i;\n    constant LEGS__COUNT_I := 2__count_i;\n    variable speed__kilometres_per_second_i range ? := CRUISE__KILOMETRES_PER_SECOND_I;\n    variable flown__seconds_i range ? := FLIGHT__SECONDS_I;\n    variable distance__kilometres_i range 0 .. 1000__kilometres_i := 0;\n    variable side__feet_i range ? := EDGE__FEET_I;\n    variable n__count_i range ? := PASSES__COUNT_I;\n";
+    let decls = "    constant CRUISE__KILOMETRES_PER_SECOND_I := 3__kilometres_per_second_i;\n    constant FLIGHT__SECONDS_I := 4__seconds_i;\n    constant EDGE__FEET_I := 2__feet_i;\n    constant PASSES__COUNT_I := 5__count_i;\n    constant LEGS__COUNT_I := 2__count_i;\n    variable speed__kilometres_per_second_i range ? := CRUISE__KILOMETRES_PER_SECOND_I;\n    variable flown__seconds_i range ? := FLIGHT__SECONDS_I;\n    variable distance__kilometres_i range 0 .. 1_000__kilometres_i := 0;\n    variable side__feet_i range ? := EDGE__FEET_I;\n    variable n__count_i range ? := PASSES__COUNT_I;\n";
     let ok = |line: &str| {
         let got = body_codes(&format!("{decls}{line}"));
         assert!(got.is_empty(), "{line}: {got:?}");

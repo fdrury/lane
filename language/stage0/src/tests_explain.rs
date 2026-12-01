@@ -123,7 +123,7 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
     (
         "L0898",
         "v__volts_f := reading__millivolts_f.round_nearest_even();",
-        "unit volts float 32;\nunit millivolts equals 1/1000 * volts;\n",
+        "unit volts float 32;\nunit millivolts equals 1/1_000 * volts;\n",
         "",
         "variable v__volts_f := 0.0f;\nvariable reading__millivolts_f := 0.0f;",
     ),
@@ -150,7 +150,7 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
     ),
     (
         "help",
-        "outcome parsed_ranges {\n    RANGES__PARSED_RANGES gives ranges__ip_range_set[1000__count_i],\n    MALFORMED__PARSED_RANGES,\n}",
+        "outcome parsed_ranges {\n    RANGES__PARSED_RANGES gives ranges__ip_range_set[1_000__count_i],\n    MALFORMED__PARSED_RANGES,\n}",
         "record ip_range {\n    low__count_i range 0 .. 9__count_i;\n}\n",
         "",
         "",
@@ -180,16 +180,16 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
 
 /// The units the examples use, with the conversions between them.
 const WORLD: &str = "unit metres;
-unit kilometres equals 1000 * metres;
+unit kilometres equals 1_000 * metres;
 unit centimetres equals 1/100 * metres;
-unit feet equals 381/1250 * metres;
+unit feet equals 381/1_250 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
 unit square_metres is metres * metres;
 unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit volts;
-unit kilovolts equals 1000 * volts;
+unit kilovolts equals 1_000 * volts;
 unit amps;
 unit litres;
 ";

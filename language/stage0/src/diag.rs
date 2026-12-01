@@ -3559,7 +3559,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       binary64. Storing a binary64 value where binary32 is wanted rounds it, and every \
       rounding in Lane is written where it happens (R25), so the store says so: \
       `v__volts_f := reading__millivolts_f.round_nearest_even();`, with `unit millivolts \
-      equals 1/1000 * volts;` binary64, rounds to the nearest binary32 value with ties \
+      equals 1/1_000 * volts;` binary64, rounds to the nearest binary32 value with ties \
       to even, binary32's one rounding (the other four methods are this error). Where \
       the units' scales differ too, the value narrows first, then is multiplied by the \
       binary32 nearest the factor. One beyond binary32's largest stops (L1009). `lane \
