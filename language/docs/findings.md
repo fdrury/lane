@@ -54,9 +54,9 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1401 | 101 | 30 | 64 | 188 | 7 | 1 | 2 | 393 |
+| Language design | 001-1403 | 100 | 26 | 71 | 188 | 7 | 1 | 2 | 395 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-1386 | 19 | 0 | 0 | 20 | 0 | 0 | 0 | 39 |
+| Compiler and checker | 079-1386 | 18 | 0 | 1 | 20 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
 | Tooling | 140-1380 | 6 | 1 | 2 | 8 | 0 | 0 | 0 | 17 |
@@ -72,11 +72,11 @@ sits in the section where it was registered, whatever its ID):
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 9 | 1 | 0 | 4 | 0 | 0 | 0 | 14 |
-| Advent of Code starter kit | 1100-1108 | 1 | 2 | 0 | 6 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1335 | 13 | 3 | 1 | 6 | 0 | 0 | 0 | 23 |
-| Concurrency build | 1260-1364 | 12 | 13 | 4 | 7 | 0 | 0 | 0 | 36 |
-| Text type build | 1200-1210 | 6 | 2 | 0 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **273** | **53** | **91** | **339** | **8** | **1** | **2** | **767** |
+| Advent of Code starter kit | 1100-1108 | 1 | 1 | 1 | 6 | 0 | 0 | 0 | 9 |
+| Stage 1 | 1120-1335 | 13 | 1 | 3 | 6 | 0 | 0 | 0 | 23 |
+| Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
+| Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
+| **Total** | | **271** | **44** | **104** | **339** | **8** | **1** | **2** | **769** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -812,7 +812,7 @@ end, and no Lane code holds an address; the runtime's drivers get them
 from tables the build generates.
 
 #### LN-560: Where devices and registers are declared
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) one target file per chip, generated from the vendor's SVD file, named by the bakery's `target` block; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.1; related LN-035, LN-520
 - Rules: R34, R48, R53
 
@@ -825,7 +825,7 @@ source, as Ada. Recommended: (a): registers belong to the chip, one file
 serves every project on it, and no address appears in source.
 
 #### LN-561: How code reaches a register
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) a connection parameter ending `_register`, wired by name in the bakery, used only by `read_register` and `write_register`; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.2, 4.3; related LN-035, LN-512
 - Rules: R37, R53, R89
 
@@ -1216,7 +1216,7 @@ payload takes `order (...)` after its capacity, as a declaration does;
 
 
 #### LN-1352: Where a choice a `.liner` declares may be encoded
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) only the `.liner`, as built
 - Source: LN-1161's fix, 2026-11-30
 - Rules: R43, R80, R122
 
@@ -4232,7 +4232,7 @@ written. C, Rust and Ada write any integer in any base, so the base says
 nothing there. Recommended: (a), and (b) when a table of codes appears.
 
 #### LN-1345: Where `as` is a keyword
-- Status: decision needed (built as: a source keyword, reserved everywhere)
+- Status: decided (owner, 2026-11-30): (a) as built, a source keyword reserved in every file, which is K11's rule
 - Source: building LN-668, 2026-11-30
 - Rules: R93, K11; LN-668
 
@@ -4286,7 +4286,7 @@ Recommended: (a) until expressions use `::` (`other_module::f(x)`,
 LN-006), then (b).
 
 #### LN-1383: A for-each that never restarts is a `context_`
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (b) every for-each is a `loop_`, whatever its body, as C's and Ada's `for` is always a loop; a for-each that never restarts gets a warning, since it reads one item; not built
 - Source: building LN-1012, 2026-11-30
 - Rules: R39, R76; LN-311, LN-1012
 
@@ -4300,7 +4300,7 @@ lint flags. Recommended: (a), and a lint for a for-each that never
 restarts, since it reads one item.
 
 #### LN-1385: A value whose description is `loop` or `context`
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) as built
 - Source: building LN-1012, 2026-11-30 (`coreutils/tsort.lane`'s `loop__count_i`)
 - Rules: R39; LN-1012, L0402
 
@@ -4348,7 +4348,7 @@ loops that walk text. Recommended: (a), which changes no subscript
 that was right.
 
 #### LN-1392: A position `find` gives in a view is a position in the view
-- Status: open
+- Status: decision needed (owner, 2026-11-30: `find` and `index_of` must not commit Lane to 0- or 1-based positions; could their result be usable only as a position, and if printed, shown counted from 1?)
 - Source: migrating the programs to LN-1013, 2026-11-30
 - Rules: R99, R101; LN-1013
 
@@ -4490,6 +4490,36 @@ The TextMate and vim grammars colour a named number's parts as a name's
 language can't split a number: its number extras let the name follow
 the digits, so `5__metres_i` is one number, and a glued suffix such as
 `3ab`, which the compiler refuses (L0106), is coloured as a number too.
+
+#### LN-1402: A four-digit number takes `_` too
+- Status: decided (owner, 2026-11-30, on LN-1105's `1_000`); not built
+- Source: owner, 2026-11-30
+- Rules: R105; LN-063, L0107
+
+R105 grouped a decimal number by threes from five digits, so `1_000`
+was L0107 and `1000` was required. Decided: from four digits,
+`1_000__count_i`, `9_999__count_i`, `2_015__count_i`; `999` stays as it
+is. A fraction's digits group from four too (`0.000_5`). Hex and binary
+numbers keep their rule (more than four digits, by fours). To build:
+L0107 both ways, its help, R105, the grammar, the card, the editors'
+colouring, and every program migrated by the compiler's help.
+
+#### LN-1403: Whole numbers wider than 64 bits
+- Status: decision needed
+- Source: owner, 2026-11-30, on LN-1343
+- Rules: R6, R61, R105; LN-1343
+
+A whole number (`_i`) is held in 64 bits on every engine, so the
+largest is 9_223_372_036_854_775_807, and a literal beyond it is L0106
+(LN-1343). The owner asks whether Lane can have 128-bit numbers. Since
+a range already says how big a value gets (5.2), the Lane way is for a
+range beyond 64 bits to choose 128 bits, as Ada lets a range choose
+its type, rather than a new letter or type name. C has
+`__int128` as an extension and C23's `_BitInt(128)`; Rust has
+`i128`/`u128`; Zig any width. Cost: both engines, every operator's
+overflow check, division, text holes and parsing at 128 bits; x86-64
+does it with register pairs. Options: (a) a range beyond 64 bits gives
+128 bits; (b) a `_w` (wide) letter; (c) keep 64 bits.
 
 ## Consistency audit, 2026-11-29
 
@@ -5699,7 +5729,7 @@ bits is now L0106 too, where it was L0722. Neither lexer changes, so
 the stage 1 token listings still match.
 
 #### LN-1370: A `range ?` passes over a store whose interval isn't known
-- Status: open
+- Status: decided (owner, 2026-11-30): the point of `?` is that its range is an error if it can't be worked out, so give `eval` an unknown distinct from empty, and a `?` stored from an unknown value is L0723; not built
 - Source: fixing LN-1342, 2026-11-30
 - Rules: R22, R98, R100; LN-1342
 
@@ -6331,7 +6361,7 @@ carries its own `dependencies/` folder, as npm nests. Recommended: (a).
 ---
 
 #### LN-1380: Editors tell a type's name only where it is declared
-- Status: open
+- Status: closed (owner, 2026-11-30): accepted; colouring a type only where it is declared may read better
 - Source: building LN-1317, 2026-11-30
 - Rules: R31; LN-1317
 
@@ -8573,7 +8603,7 @@ kit writes `>=` in every such guard. Expected: a field's declared range is
 a fact, as a local's is.
 
 #### LN-1107: A `check` start that gives a status must be called `check__verdict`
-- Status: decision needed (owner, 2026-11-30: torn between (a) and (c), where (c) is "the bakery names a program's several starts", which fits Lane better; and (d) `lane test` makes sense for testing)
+- Status: decided (owner, 2026-11-30): (c) and (d): the bakery names a program's several starts, and `lane test` runs a project's tests; not built
 - Source: AoC starter kit, 2026-11-29
 - Rules: R45, R122; related LN-666
 
@@ -8871,7 +8901,7 @@ file` instead of the first lines that differ. It now takes the first
 engine named.
 
 #### LN-1330: The main procedure can be called, through a recursion cycle, so its locals can't simply be static
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) the main procedure may not be called, so it is in no recursion cycle (an error), and its locals are static (LN-1125); not built
 - Source: building LN-1125, 2026-11-30
 - Rules: R5, R37, R45; related LN-1125, LN-065, LN-773
 
@@ -8957,7 +8987,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decision needed
+- Status: decision needed (owner, 2026-11-30: is `--keep-checks` the opposite of `--proven`? prefers no mode be the silent default of an absent flag, so every mode has a name)
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -8972,7 +9002,7 @@ evaluated) and `--proven` (none kept). Other names: `--all-checks`;
 Recommend keeping `--keep-checks`.
 
 #### LN-1335: The IR reader takes only the text `lane ir` writes
-- Status: decision needed
+- Status: decided (owner, 2026-11-30): (a) only the canonical text, as built
 - Source: building LN-1129, 2026-11-30
 - Rules: R15, R52; related LN-1129, LN-1332
 
@@ -9583,7 +9613,7 @@ budget running out (the order the health step is told). Recommended:
 (a).
 
 #### LN-1363: A test program is a `program` block with `tests`
-- Status: decision needed (built as (a), f236d10)
+- Status: decided (owner, 2026-11-30): (a) as built (f236d10)
 - Source: concurrency build, 2026-11-30; LN-1265
 - Rules: R34, R43, R45; LN-068, LN-527
 
@@ -9637,7 +9667,7 @@ compared with text (`==`, `!=`) is a text of one, as it already is where
 text is stored or passed (`typed.rs`, `ir/lower.rs`).
 
 #### LN-1201: A character array becomes text only through a hole
-- Status: decision needed (built as (a), b9c0352)
+- Status: decided (owner, 2026-11-30): (a) as built (b9c0352)
 - Source: text type build, 2026-11-30; proposal 1.9
 - Rules: R85; LN-234
 
@@ -9651,7 +9681,7 @@ and into a `name__character[]` parameter, with no word; (b) also
 proposal had them. Built: (a).
 
 #### LN-1202: A call's text result has the largest capacity its `return`s give
-- Status: decision needed (built as (a), 29a675c)
+- Status: decision needed (owner, 2026-11-30: should the capacity instead be written out explicitly?)
 - Source: text type build, 2026-11-30
 - Rules: R58, R109; LN-195, LN-452
 
