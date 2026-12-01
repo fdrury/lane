@@ -3,7 +3,8 @@
 Lane as the stage 0 compiler accepts it today (LN-480). Every code block below passes
 `lane check` (`.lane` files; a `.liner` through them); together they make one project.
 `lane run f.lane [--main proc] [-- args]` runs; `lane build f.lane [-o out]` writes native
-code with the same output for every checked program. `lane explain L0301` explains a code.
+code with the same output for every checked program; `lane test` runs the tests the bakery
+names. `lane explain L0301` explains a code.
 
 The owner has decided some changes that are not built yet; the card shows the form the
 compiler accepts, and the design notes list the changes in section 3.1. Short sketches
@@ -136,7 +137,15 @@ function parsed__parsed_leg(line__log_line);
   `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a
   status choice its name ends in (`flights__flights_status`). `encoding flights_status exit_code` gives
   each member its code; a failed run-time check exits 70. One program per file (LN-665):
-  a second program that shares code is its own file, importing what it shares.
+  a second program that shares code is its own file, importing what it shares. Nothing
+  calls the main procedure (L0640), so its locals are static memory: a large table is its
+  local, passed down (LN-1125).
+- A program's other starts have short names in its bakery block (LN-1107, L0895):
+  `program 2026::day07 {` with `main: solve,`, `main_example: example,` and
+  `test_check: check__verdict,`. `lane run day07.lane` runs `solve`, `--main check` runs
+  `check__verdict`, and `lane test` runs every `test_` start in the project (or `lane test
+  day07.lane`, one program's), each passing when it exits 0. A folder may be named by
+  digits in a program's path (`2026`, LN-666).
 
 ## 2. Names
 

@@ -124,6 +124,9 @@ pub struct Loaded {
     /// The program's main procedure, from its bakery `program` block
     /// (R45, K10), if it has one.
     pub main: Option<String>,
+    /// The program's other starts, each with its short name, from its
+    /// bakery `program` block (LN-1107).
+    pub starts: Vec<bakery::Start>,
     /// The program's tasks, checked against its bakery (LN-500 to LN-512),
     /// if it is a program with tasks and they check.
     pub system: Option<crate::tasks::System>,
@@ -138,6 +141,34 @@ pub struct Loaded {
     pub tests: Option<String>,
     /// The project's bakery, read and checked, and its file.
     pub bakery: Option<(Rc<Bakery>, String)>,
+}
+
+impl Loaded {
+    /// The procedure a run starts at (R45, LN-1107): the start of the
+    /// program's bakery block that `--main` names by its short name
+    /// (`--main check` for `test_check: check__verdict,`), else the
+    /// procedure `--main` names, else the block's `main`.
+    pub fn entry(&self, requested: Option<&str>) -> Option<String> {
+        match requested {
+            Some(r) => Some(
+                self.starts
+                    .iter()
+                    .find(|s| s.name.value.eq_ignore_ascii_case(r))
+                    .map_or(r.to_string(), |s| s.procedure.value.clone()),
+            ),
+            None => self.main.clone(),
+        }
+    }
+
+    /// The starts the bakery names, as `lane run` lists them when there is
+    /// no main (LN-1107): `` `--main check` ``, ...
+    pub fn starts_shown(&self) -> String {
+        self.starts
+            .iter()
+            .map(|s| format!("`--main {}`", s.name.value))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// How a program is loaded: the target chosen with `--target`, and
@@ -419,6 +450,10 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     let target = ld.select_target(options)?;
     ld.limits.memory_mebibytes = target.memory_mebibytes;
     let mut main = None;
+    let mut starts = Vec::new();
+    // The bakery's own names for where the program starts, each checked
+    // against the program once it checks (LN-1107).
+    let mut block: Option<(bakery::Program, String)> = None;
     let mut has_tasks = false;
     let mut name = None;
     // The program whose tasks the build has: the file's, or for a test
@@ -453,10 +488,11 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         ld.check_lane_version(&b, &file, options.proven);
         ld.check_programs(&b, &file);
         ld.check_dependencies(&b, &file)?;
-        main = ld
-            .program_of(&b, path)
-            .and_then(|p| p.main.as_ref())
-            .map(|m| m.value.clone());
+        if let Some(p) = ld.program_of(&b, path) {
+            main = p.main.as_ref().map(|m| m.value.clone());
+            starts = p.starts.clone();
+            block = Some((p.clone(), file.clone()));
+        }
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
@@ -562,6 +598,9 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         system = s;
         diags.extend(wiring);
     }
+    if let (true, Some((p, file))) = (clean, &block) {
+        diags.extend(check_starts(&program, p, file, system.as_ref()));
+    }
     let mut all = std::mem::take(&mut ld.diags);
     all.append(&mut diags);
     all.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
@@ -574,12 +613,87 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         sources: ld.sources,
         target,
         main,
+        starts,
         system,
         has_tasks,
         name,
         tests,
         bakery: ld.bakery.clone(),
     })
+}
+
+/// L0895 (LN-1107): each start a program's bakery block names is a
+/// procedure of the program where a program may start (`start::find`), or
+/// for a test program a scenario (LN-1265), and no start's short name is
+/// another procedure's, so `--main check` means one thing.
+fn check_starts(
+    program: &Program,
+    p: &bakery::Program,
+    file: &str,
+    system: Option<&crate::tasks::System>,
+) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    let mut report = |span: Span, message: String, help: String| {
+        let mut d = Diagnostic::error("L0895", span, message).with_help(help);
+        d.file = Some(file.to_string());
+        diags.push(d);
+    };
+    // A test program's `main` is checked as its scenario when it loads.
+    let main = p.main.iter().filter(|_| p.tests.is_none());
+    let named = main.map(|m| ("main".to_string(), m)).chain(
+        p.starts
+            .iter()
+            .map(|s| (s.name.value.clone(), &s.procedure)),
+    );
+    // LN-1330: nothing calls a start, as nothing calls the main procedure.
+    let mut called = Vec::new();
+    for (name, procedure) in named {
+        let why = match (&p.tests, system) {
+            (Some(_), Some(s)) => crate::tasks::run::scenario(program, s, &procedure.value)
+                .err()
+                .map(|d| d.message),
+            // A test program whose system doesn't check is reported there.
+            (Some(_), None) => None,
+            // A call to it is L0640, reported below at each call.
+            (None, _) => match crate::start::find(program, &procedure.value) {
+                Err(d) if d.code != "L0640" => Some(d.message),
+                _ => None,
+            },
+        };
+        if p.tests.is_none() {
+            called.extend(crate::start::calls_to(program, &procedure.value));
+        }
+        if let Some(why) = why {
+            report(
+                procedure.span,
+                format!("the start `{name}` of program `{}` can't start: {why}", p.shown()),
+                "a start names a procedure of the program's file with no parameters (R45), and a test program's a scenario (LN-1265): `test_check: check__verdict,` runs `procedure check__verdict(void)` (LN-1107)".to_string(),
+            );
+        }
+    }
+    for s in &p.starts {
+        let norm = s.name.value.to_ascii_lowercase();
+        let other = program.items.iter().find_map(|i| match i {
+            crate::ast::Item::Function(f)
+                if f.name.norm == norm && f.name.norm != s.procedure.value.to_ascii_lowercase() =>
+            {
+                Some(f)
+            }
+            _ => None,
+        });
+        if let Some(f) = other {
+            report(
+                s.name.span,
+                format!(
+                    "`--main {}` would name both the start `{}` (`{}`) and the routine `{}`",
+                    s.name.value, s.name.value, s.procedure.value, f.name.text
+                ),
+                "a start's short name is what `--main` takes, so it names no other routine (LN-1107): rename the start, or the routine".to_string(),
+            );
+        }
+    }
+    diags.append(&mut called);
+    diags
 }
 
 /// The content hash of a dependency's folder (LN-522): SHA-256 over its

@@ -555,6 +555,11 @@ impl<'p> Cg<'p> {
                 crate::types::Type::Text(crate::types::Dim::Dynamic) => Some(None),
                 _ => None,
             },
+            // LN-1125: the main procedure runs once and nothing calls it
+            // (L0640), so each of its locals, and each temporary it
+            // needs, is static memory, as a module-level value is; its
+            // frame holds the 8-byte temporaries and what it passes.
+            static_frame: self.entry == Some(idx),
             ..self.fn_state(f.entry, f.end, &f.locals)
         };
         let (kind, file) = (

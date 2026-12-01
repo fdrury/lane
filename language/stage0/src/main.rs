@@ -5,6 +5,7 @@
 //!   lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
 //!   lane timing <file.lane> [--target <target>] [--proven]
+//!   lane test [<file.lane> | <folder>]...
 //!   lane fetch [<folder>]
 //!   lane ir <file.lane> --main <procedure>
 //!   lane units <file.lane>
@@ -57,6 +58,7 @@ mod tasks;
 mod taster;
 #[cfg(test)]
 mod test_projects;
+mod testrun;
 #[cfg(test)]
 mod tests_arrays;
 #[cfg(test)]
@@ -779,6 +781,8 @@ fn ir_command(args: &[String]) -> ExitCode {
     if loaded.diags.iter().any(|d| d.severity == Severity::Error) {
         return ExitCode::from(diag::exit::COMPILE);
     }
+    // `--main check` names the bakery's start `check` (LN-1107).
+    let entry = &loaded.entry(Some(entry)).unwrap_or_default();
     if let Err(d) = start::find(&loaded.program, entry) {
         eprint!("{}", loaded.sources.render(&d));
         return ExitCode::from(diag::exit::COMPILE);
@@ -827,8 +831,8 @@ fn run_scenario(
         (Some(s), false) => s.clone(),
         _ => return ExitCode::from(diag::exit::COMPILE),
     };
-    let Some(entry) = entry.map(str::to_string).or(loaded.main.clone()) else {
-        eprintln!("{}", no_main("lane run"));
+    let Some(entry) = loaded.entry(entry) else {
+        eprintln!("{}", no_main_of(&loaded, "lane run"));
         return ExitCode::from(diag::exit::USAGE);
     };
     let stdout = std::io::stdout();
@@ -948,9 +952,22 @@ pub fn no_main(command: &str) -> String {
     format!("{command} needs a main procedure: write `--main <procedure>`, or give the program a block in the bakery, `program head {{` with `main: head__head_status,` (no procedure is the main one by its name)")
 }
 
+/// `no_main`, for a program whose bakery block names starts but no `main`
+/// (LN-1107): it lists them.
+pub fn no_main_of(loaded: &project::Loaded, command: &str) -> String {
+    if loaded.starts.is_empty() {
+        return no_main(command);
+    }
+    let name = loaded.name.as_deref().unwrap_or("?");
+    format!(
+        "{command} needs a main procedure: program `{name}` has no `main` in the bakery, so name one of its starts, {}, or a procedure, `--main <procedure>`",
+        loaded.starts_shown()
+    )
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -1108,8 +1125,8 @@ fn command() -> ExitCode {
             }
             // R45: the main procedure is the bakery's for this program,
             // unless `--main` names another.
-            let Some(entry) = entry.or(loaded.main.clone()) else {
-                eprintln!("{}", no_main("lane run"));
+            let Some(entry) = loaded.entry(entry.as_deref()) else {
+                eprintln!("{}", no_main_of(&loaded, "lane run"));
                 return ExitCode::from(diag::exit::USAGE);
             };
             let stdout = std::io::stdout();
@@ -1203,7 +1220,7 @@ fn command() -> ExitCode {
                     };
                 // R45: the main procedure is the bakery's for this program,
                 // unless `--main` names another.
-                let start = entry.clone().or(loaded.main.clone());
+                let start = loaded.entry(entry.as_deref());
                 // LN-1310: a program with tasks has no main; its steps'
                 // WCET bounds need no timing model, so `lane check` reports
                 // a step with none (L0875), an error in a proven build.
@@ -1220,6 +1237,21 @@ fn command() -> ExitCode {
                 }
                 // R115: compile it as a proven build would, and report
                 // every run-time check that remains unproven (L0853).
+                let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
+                // LN-1330: nothing calls the main procedure `--main` names
+                // (the bakery's starts are checked when the program loads).
+                if let (true, Some(_), Some(start)) = (clean, &entry, &start) {
+                    let calls: Vec<Diagnostic> = start::calls_to(&loaded.program, start)
+                        .into_iter()
+                        .filter(|d| {
+                            !loaded
+                                .diags
+                                .iter()
+                                .any(|e| e.code == d.code && e.span == d.span)
+                        })
+                        .collect();
+                    loaded.diags.extend(calls);
+                }
                 let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
                 if let (true, true, Some(entry)) = (proven, clean, &start) {
                     match native::codegen::build_files_for(
@@ -1273,6 +1305,7 @@ fn command() -> ExitCode {
         }
         "build" => native::build_command(&args[1..]),
         "timing" => timing_command(&args[1..]),
+        "test" => testrun::command(&args[1..]),
         "fetch" => fetch::command(&args[1..]),
         "ir" => ir_command(&args[1..]),
         "taste" => taster::command(&args[1..]),

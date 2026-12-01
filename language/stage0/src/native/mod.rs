@@ -338,8 +338,8 @@ pub fn build_command(args: &[String]) -> ExitCode {
     }
     // R45: the main procedure is the bakery's for this program, unless
     // `--main` names another.
-    let Some(entry) = entry.or(loaded.main.clone()) else {
-        eprintln!("{}", crate::no_main("lane build"));
+    let Some(entry) = loaded.entry(entry.as_deref()) else {
+        eprintln!("{}", crate::no_main_of(&loaded, "lane build"));
         return ExitCode::from(crate::diag::exit::USAGE);
     };
     // By default the executable goes next to the source, where the files
@@ -391,7 +391,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 loaded.target.stack_kibibytes
             ),
         )
-        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block), or keep less in each procedure's locals (large arrays belong at the top level, in static memory)");
+        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block), or keep less in each procedure's locals (a large array belongs in the main procedure, whose locals are static memory, LN-1125, passed down to the routines that use it)");
         d.file = file;
         report(&loaded.sources, &[d], json && proven);
         return ExitCode::from(crate::diag::exit::COMPILE);

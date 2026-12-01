@@ -41,8 +41,13 @@ COMMANDS
       A program starts at its main procedure, which you name with
       `--main` or in the bakery (`program head {` with
       `main: head__head_status,`, see BAKERY below); no procedure is the
-      main one by its name. It is always a procedure (a function is
-      pure, so it can't read or write). If the main procedure gives a
+      main one by its name. The bakery may name a program's other
+      starts too, each by a short name (`main_example: example,`, and
+      `test_check: check__verdict,` for a test, LN-1107): `--main
+      check` runs the start `check`, and `--main` with no such start
+      names a procedure. It is always a procedure (a function is
+      pure, so it can't read or write), and nothing calls it (L0640),
+      so its locals are static memory, not stack. If the main procedure gives a
       result, it is a status the program declares, a choice, and its
       recipe gives each member an exit code (R122):
         choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
@@ -74,6 +79,19 @@ COMMANDS
       test program runs it, `lane run idle_speed_test.lane`, its
       scenario driving the tasks in logical time (`--main` picks
       another scenario).
+
+  test [<file.lane> | <folder>]...
+      Runs the project's tests on the VM and says which pass: each start
+      a program's bakery block names with `test_` (`test_check:
+      check__verdict,`), and each test program's scenarios (its `main`
+      and its `test_` starts). A test passes when it ends normally with
+      exit code 0: a status whose exit code is 0, or no status and no
+      failed check. Each runs in its own file's folder with no arguments
+      and nothing on standard input; what it writes is shown only when
+      it fails. With no path, every test of the project whose bakery is
+      at or above this folder; with paths, the tests of the programs in
+      those files and folders (a path with none is an error). Exits 1
+      when a test fails.
 
   timing <file.lane> [--target <target>] [--proven]
       Checks the program, then writes each function's worst-case
@@ -221,7 +239,11 @@ COMMANDS
       `system`, `memory__mebibytes` (every array must fit), and
       `stack__kibibytes`; `--target server` picks it. `program
       tools::compare_routes {` names `tools/compare_routes.lane` and its
-      `main` procedure. `limits {` sets `nesting`, `operators`, and `dimensions`;
+      `main` procedure (a folder may be named by digits, `program
+      2026::day07 {`), and its other starts, `main_example: example,`
+      and the tests `lane test` runs, `test_check: check__verdict,`, each
+      run with `--main` and its short name (`lane explain L0895`).
+      `limits {` sets `nesting`, `operators`, and `dimensions`;
       `lints {` the complexity thresholds; `format money {` a named
       format, which a hole names as `{x:money}` (`lane explain L0340`).
       `lane explain L0883` lists every key.

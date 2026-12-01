@@ -2938,9 +2938,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       back end computes the most stack the program can use: each routine's frame and the \
       deepest chain of calls, with a recursive cycle counted at its stated depth, `N + 1` \
       frames of its largest (R5, LN-065); and `lane build` refuses a program that needs \
-      more than its target has.\n\
+      more than its target has. The main procedure's locals are static memory, not stack: \
+      nothing calls it (L0640, LN-1125).\n\
       Fix: give the target more stack, keep less in each procedure's locals (a large array \
-      belongs at the top level, in static memory), or lower a recursion's depth.",
+      belongs in the main procedure, passed down to the routines that use it), or lower a \
+      recursion's depth.",
     ),
     (
         "L0889",
@@ -2953,6 +2955,48 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       goes in its own file and imports what it shares, as coreutils' `bracket.lane` (the \
       program `bracket`, built as `[`) imports `evaluated__test_status` from `test`.\n\
       Fix: name the program by its file, or create the file.",
+    ),
+    (
+        "L0640",
+        "Nothing calls the main procedure",
+        "The main procedure is where a program starts (R45): it runs once, and nothing may \
+      call it, not itself, not another routine, not through a recursion cycle (LN-1330). \
+      So it is in no cycle, its body never runs twice at once, and its locals live in \
+      static memory rather than on the stack (LN-1125): a program's large tables are its \
+      main procedure's locals, passed down to the routines that fill and read them, and \
+      the stack holds only the routines it calls. Every start the bakery names \
+      (`main`, `main_<name>`, `test_<name>`, L0895) is checked, and `--main` checks the \
+      one it names.\n\n\
+      procedure solve(void) {\n\
+      \x20   ...\n\
+      \x20   solve();        // L0640\n\
+      }\n\n\
+      Compared: C++ forbids using `main` at all (\"shall not be used within a program\"); \
+      C and Rust let a program call it, and Ada's main subprogram is an ordinary one.\n\
+      Fix: move what both need into a procedure the main procedure calls, and call that \
+      instead.",
+    ),
+    (
+        "L0895",
+        "A program's starts",
+        "A program's bakery block may name its starts beside `main`, each by a short name \
+      (LN-1107): `main_example: example,` is run with `--main example`, and \
+      `test_check: check__verdict,` is a test, run with `--main check` and by `lane test`. \
+      An Advent of Code day has three:\n\n\
+      program 2026::day07 {\n\
+      \x20   main: solve,\n\
+      \x20   main_example: example,\n\
+      \x20   test_check: check__verdict,\n\
+      }\n\n\
+      `lane run day07.lane` runs `solve`, and `lane run day07.lane --main check` runs \
+      `check__verdict`, whose name must end in its status's unit (L0507). `--main` with \
+      no start of that name names a procedure. Each start names a procedure of the \
+      program's file where a program may start, with no parameters (L0623), or for a test \
+      program a scenario (LN-1265); and a start's short name is no other routine's, so \
+      `--main check` means one thing. A test passes when it ends normally with exit code \
+      0.\n\
+      Fix: name the procedure as the file declares it, or rename the start or the \
+      routine.",
     ),
     (
         "L0854",

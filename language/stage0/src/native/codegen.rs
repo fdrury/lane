@@ -643,6 +643,10 @@ struct FnState<'p> {
     stubs: Vec<Stub>,
     /// Compiling module-level declarations: they go to static memory.
     is_init: bool,
+    /// Compiling the main procedure, which nothing calls (L0640): its
+    /// locals go to static memory too (LN-1125), and its frame holds only
+    /// what its calls pass.
+    static_frame: bool,
     result: Option<Ty>,
     /// `FnEntry::result_cap`, while the function compiles.
     result_cap: Option<u64>,
@@ -729,6 +733,9 @@ enum StoreMode {
 }
 
 struct Cg<'p> {
+    /// The main procedure, by its index in the IR's functions, once known:
+    /// its locals are static memory (LN-1125).
+    entry: Option<usize>,
     /// Each cycle's state in static memory, once a routine of it enters
     /// (`RecursionEnter`): calls running, then the innermost measure.
     cycle_state: HashMap<u32, Symbol>,
@@ -889,6 +896,7 @@ pub fn build_ir(
     let fmt = FormatRuntime::new(&mut a);
     let listed_files = files.clone();
     let mut cg = Cg {
+        entry: None,
         cycle_state: HashMap::new(),
         widths: ir.widths.clone(),
         a,
@@ -975,6 +983,19 @@ pub fn build_ir(
         Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
     };
     let entry_index = entry_index as usize;
+    // LN-1330: nothing calls the main procedure, so its locals can be
+    // static memory (LN-1125). The checker refuses a call to it (L0640);
+    // IR read back from text (`lane build --ir`) is checked here.
+    if let Some(at) = (0..ir.code.len())
+        .find(|&at| matches!(ir.code[at], Op::Call(f, ..) if f as usize == entry_index))
+    {
+        return Err(Diagnostic::error(
+            "L0640",
+            ir.spans[at],
+            format!("`{entry}` is the main procedure, and nothing may call it"),
+        ));
+    }
+    cg.entry = Some(entry_index);
     let init = cg.a.new_label();
     unwrap(cg.compile_init(init))?;
     let init_stack = cg.f.callee_stack;
@@ -1638,7 +1659,7 @@ impl<'p> Cg<'p> {
     }
 
     fn alloc(&mut self, size: u64, align: u64, span: Span) -> CR<Loc> {
-        if self.f.is_init {
+        if self.f.is_init || self.f.static_frame {
             if size > MAX_OBJECT {
                 return Err(unsupported(
                     span,
