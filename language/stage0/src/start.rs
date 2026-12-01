@@ -72,7 +72,59 @@ pub fn find<'p>(program: &'p Program, entry: &str) -> Result<&'p Function, Diagn
     if f.result.is_some() {
         exit_codes_of(program, f)?;
     }
+    if let Some(d) = calls_to(program, entry).into_iter().next() {
+        return Err(d);
+    }
     Ok(f)
+}
+
+/// L0640 (LN-1330): every call to the main procedure `entry`. Nothing may
+/// call it, so it is in no recursion cycle, runs once, and its locals are
+/// static memory (LN-1125). C++ forbids using `main` at all; C and Rust
+/// let a program call it, and Ada's main subprogram is an ordinary one.
+pub fn calls_to(program: &Program, entry: &str) -> Vec<Diagnostic> {
+    struct Calls<'a> {
+        norm: &'a str,
+        found: Vec<Span>,
+    }
+    impl crate::walk::VisitMut for Calls<'_> {
+        fn expr(&mut self, e: &mut crate::ast::Expr) {
+            if let crate::ast::ExprKind::Call { callee, .. } = &e.kind {
+                if callee.norm == self.norm {
+                    self.found.push(callee.span);
+                }
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
+    let norm = entry.to_ascii_lowercase();
+    let mut diags = Vec::new();
+    for item in &program.items {
+        let Item::Function(f) = item else { continue };
+        let mut calls = Calls {
+            norm: &norm,
+            found: Vec::new(),
+        };
+        crate::walk::walk_function(&mut calls, &mut f.clone());
+        for span in calls.found {
+            diags.push(
+                Diagnostic::error(
+                    "L0640",
+                    span,
+                    format!(
+                        "`{}` calls `{entry}`, the main procedure, which nothing may call",
+                        f.name.text
+                    ),
+                )
+                .with_help(format!(
+                    "the main procedure runs once, where the program starts, so its locals are \
+                     static memory (LN-1330, LN-1125): move what both need into a procedure \
+                     `{entry}` calls, and call that instead"
+                )),
+            );
+        }
+    }
+    diags
 }
 
 /// The exit code of each member of the main procedure's status, in member order,

@@ -105,6 +105,20 @@ impl<'a> Vm<'a> {
                 format!("the entry point must be `procedure {entry}(void)`"),
             ));
         }
+        // LN-1330: nothing calls the main procedure (L0640, checked in the
+        // checker; IR read back from text is checked here, as native code
+        // checks it), so its frame is the first in `locals` and stays there
+        // for the whole run: static memory, as native code puts it in
+        // `.bss` (LN-1125).
+        if let Some(at) = (0..self.ir.code.len())
+            .find(|&at| matches!(self.ir.code[at], Op::Call(c, ..) if c == index))
+        {
+            return Err(rt(
+                "L0640",
+                self.ir.spans[at],
+                format!("`{entry}` is the main procedure, and nothing may call it"),
+            ));
+        }
         let gives = f.gives;
         self.run(f.entry, Some(index))?;
         let _ = self.out.flush();

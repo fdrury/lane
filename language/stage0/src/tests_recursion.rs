@@ -280,6 +280,95 @@ fn recursion_lines_on_a_routine_that_doesnt_recurse() {
 }
 
 #[test]
+fn nothing_calls_the_main_procedure() {
+    // LN-1330: the main procedure in a declared cycle checked clean and
+    // stopped only when it ran (L1040). A call to it is L0640, before it
+    // runs, on the VM and natively.
+    let cycle = "constant MAX_DEPTH__COUNT_I := 5__count_i;
+constant START__COUNT_I := 3__count_i;
+
+procedure helper(n__count_i range 0 .. 9__count_i)
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases n__count_i;
+{
+    main();
+    return;
+}
+
+procedure main(void)
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases START__COUNT_I;
+{
+    helper(START__COUNT_I);
+    return;
+}
+";
+    assert_eq!(run(cycle), Err(vec!["L0640"]));
+    // Another procedure may be called; started at that procedure, the
+    // same program is refused, since `main` calls it: whichever procedure
+    // a run starts at is the one nothing may call.
+    let direct = "procedure again(void) {
+    write_output(\"again\\n\");
+    return;
+}
+
+procedure main(void) {
+    again();
+    return;
+}
+";
+    assert_eq!(run(direct).unwrap(), "again\n");
+    assert_eq!(
+        run_in(&[], direct, "again", std::env::temp_dir()),
+        Err(vec!["L0640"])
+    );
+    let (program, _) = crate::front_end(direct);
+    let calls = crate::start::calls_to(&program, "again");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].code, "L0640");
+    assert!(
+        calls[0].message.contains("`main` calls `again`"),
+        "{}",
+        calls[0].message
+    );
+}
+
+#[test]
+fn the_main_procedures_locals_are_static_memory() {
+    // LN-1125: nothing calls the main procedure, so native code keeps its
+    // locals in static memory: a 16 MiB array in it costs no stack, and
+    // the same array in a procedure it calls does.
+    let src = |body_in_main: bool| {
+        let table =
+            "    variable cells__count_i[SIZE__COUNT_I] range 0 .. 9__count_i := { all := 7__count_i };
+    constant LAST__COUNT_I := cells__count_i[last];
+    write_output(\"{LAST__COUNT_I}\\n\");
+";
+        let (main, fill) = if body_in_main {
+            (table.to_string(), "    return;\n".to_string())
+        } else {
+            ("    fill();\n".to_string(), format!("{table}    return;\n"))
+        };
+        format!(
+            "constant SIZE__COUNT_I := 2_097_152__count_i;
+
+procedure fill(void) {{
+{fill}}}
+
+procedure main(void) {{
+{main}    return;
+}}
+"
+        )
+    };
+    let static_stack = stack_of(&src(true));
+    let frame_stack = stack_of(&src(false));
+    assert!(static_stack < 1 << 20, "{static_stack}");
+    assert!(frame_stack > 16 << 20, "{frame_stack}");
+    assert_eq!(run(&src(true)).unwrap(), "7\n");
+}
+
+#[test]
 fn the_stack_holds_the_cycle_at_its_depth() {
     // Native code reserves the stack the deepest recursion needs: a
     // hundred times the depth takes more, by about a frame per call.

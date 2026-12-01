@@ -46,7 +46,8 @@ COMMANDS
       `test_check: check__verdict,` for a test, LN-1107): `--main
       check` runs the start `check`, and `--main` with no such start
       names a procedure. It is always a procedure (a function is
-      pure, so it can't read or write). If the main procedure gives a
+      pure, so it can't read or write), and nothing calls it (L0640),
+      so its locals are static memory, not stack. If the main procedure gives a
       result, it is a status the program declares, a choice, and its
       recipe gives each member an exit code (R122):
         choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }

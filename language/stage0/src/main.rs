@@ -1238,6 +1238,21 @@ fn command() -> ExitCode {
                 // R115: compile it as a proven build would, and report
                 // every run-time check that remains unproven (L0853).
                 let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
+                // LN-1330: nothing calls the main procedure `--main` names
+                // (the bakery's starts are checked when the program loads).
+                if let (true, Some(_), Some(start)) = (clean, &entry, &start) {
+                    let calls: Vec<Diagnostic> = start::calls_to(&loaded.program, start)
+                        .into_iter()
+                        .filter(|d| {
+                            !loaded
+                                .diags
+                                .iter()
+                                .any(|e| e.code == d.code && e.span == d.span)
+                        })
+                        .collect();
+                    loaded.diags.extend(calls);
+                }
+                let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
                 if let (true, true, Some(entry)) = (proven, clean, &start) {
                     match native::codegen::build_files_for(
                         &native::proven_program(&loaded.program),

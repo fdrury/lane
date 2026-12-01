@@ -391,7 +391,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 loaded.target.stack_kibibytes
             ),
         )
-        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block), or keep less in each procedure's locals (large arrays belong at the top level, in static memory)");
+        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block), or keep less in each procedure's locals (a large array belongs in the main procedure, whose locals are static memory, LN-1125, passed down to the routines that use it)");
         d.file = file;
         report(&loaded.sources, &[d], json && proven);
         return ExitCode::from(crate::diag::exit::COMPILE);

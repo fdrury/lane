@@ -645,6 +645,8 @@ fn check_starts(
             .iter()
             .map(|s| (s.name.value.clone(), &s.procedure)),
     );
+    // LN-1330: nothing calls a start, as nothing calls the main procedure.
+    let mut called = Vec::new();
     for (name, procedure) in named {
         let why = match (&p.tests, system) {
             (Some(_), Some(s)) => crate::tasks::run::scenario(program, s, &procedure.value)
@@ -652,10 +654,15 @@ fn check_starts(
                 .map(|d| d.message),
             // A test program whose system doesn't check is reported there.
             (Some(_), None) => None,
-            (None, _) => crate::start::find(program, &procedure.value)
-                .err()
-                .map(|d| d.message),
+            // A call to it is L0640, reported below at each call.
+            (None, _) => match crate::start::find(program, &procedure.value) {
+                Err(d) if d.code != "L0640" => Some(d.message),
+                _ => None,
+            },
         };
+        if p.tests.is_none() {
+            called.extend(crate::start::calls_to(program, &procedure.value));
+        }
         if let Some(why) = why {
             report(
                 procedure.span,
@@ -685,6 +692,7 @@ fn check_starts(
             );
         }
     }
+    diags.append(&mut called);
     diags
 }
 
