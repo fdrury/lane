@@ -1039,17 +1039,23 @@ BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
 BakeryName = BakeryWord { ":" ":" BakeryWord } .
 
 (* A part of a block's name: a name, or `true` or `false`, so that
-   `true.lane` and `false.lane` can be programs. Checked: not one of the
-   bakery's scheduling words (L0883, LN-512). A shared value's or
-   channel's name is its connection's, as a step's parameter names it,
-   ending in `_shared` or `_channel` (L0884). *)
-BakeryWord = name | "true" | "false" .
+   `true.lane` and `false.lane` can be programs, or, in a program's
+   path, a folder or file named by digits alone, `2026` in
+   `program 2026::day07` (LN-666), written as plain digits (`2_015` and
+   `0x7DF` name no folder). Checked: not one of the bakery's scheduling
+   words (L0883, LN-512). A shared value's or channel's name is its
+   connection's, as a step's parameter names it, ending in `_shared` or
+   `_channel` (L0884). *)
+BakeryWord = name | "true" | "false" | whole_number .
 
 (* One setting, with its comma, the last one too (L0602). *)
 BakeryPair = BakeryKey ":" BakeryValue "," .
 
 (* A key: a name, such as `main` (a program's main procedure, R45,
-   K10), `clock` (a program with tasks' unit of time, LN-509), or
+   K10), `main_<name>` and `test_<name>` (a program's other starts and
+   its tests, each run with `--main <name>`, LN-1107; the name is a word
+   with no unit, no other start's, L0884, and no other routine's,
+   L0895), `clock` (a program with tasks' unit of time, LN-509), or
    `tests` (the program with tasks a test program drives, whose `main`
    is its scenario, LN-1265), the
    keyword `unit` (a format's unit), or the keyword `on` (the channel

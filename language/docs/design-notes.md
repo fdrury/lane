@@ -147,7 +147,7 @@ a real name carries its unit (L0406).
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
 | R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, the types and units they use (LN-664), and the encodings of the choices it declares, which go with the choice (LN-1161); an importer lists the constants, types, and units by name like the functions (`use local common::parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); one variant built, a test program of a program with tasks, which adds a file and replaces no body (11.1, LN-1265); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); a path joins its names with `::` (LN-006, L0300) |
 | R44 | Counts use the dimensionless unit `count`, and positions the built-in unit `index` (LN-011, LN-1013). In `first__count_i`, `first` is description and `count` is the type and unit. `count` is how many (a length, a size, a total, an offset); `index` is where (what `find`, `find_last` and `index_of` give, and the anchors `first` and `last`). `index` is a reading of `count` (R101): an index minus an index is a count, an index plus or minus a count is an index, and adding two indexes, or scaling one, is L0716. | Decided; implemented (`count` only scales other units; `index` in stage 0, LN-1013) |
-| R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
+| R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). A program's other starts have short names in its block (`main_example: example,`, and for a test `test_check: check__verdict,`, LN-1107). On the command line, `lane run file.lane --main <name>` runs the start of that name, else the procedure (`--start` is refused with the new spelling); `lane test` runs the tests. The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure and its other starts (13.2, LN-527, K10, LN-1107, L0895), `--main` chooses another, and `lane test` runs the tests |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is retired (LN-009, wontfix); `on` with arms is the one way; The one return point after the guards is decided, not yet built (LN-483) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are package specs, and **Cookbook** is the documentation tool. | Decided |
@@ -2425,7 +2425,15 @@ no procedure is the main one by its name, and packages have none. A program with
 the steps its tasks and interrupt handlers name (11.1). `lane run head.lane` starts
 where the bakery says; `--main solve` chooses another, and runs a file
 the bakery doesn't name (`--start`, its name before K10, is refused
-with the new spelling). A main procedure may give the program's status
+with the new spelling). A program with several starts names each in
+its block by a short name (LN-1107): an Advent of Code day is
+`program 2026::day07 {` with `main: solve,`, `main_example: example,`
+and `test_check: check__verdict,`, so `lane run day07.lane` runs
+`solve` and `--main check` runs `check__verdict`, whose name ends in
+its status's unit. `--main` takes a start's short name first, then a
+procedure's; a short name that is also another routine's name is
+L0895, so `--main` never means two things. A `test_` start is a test,
+which `lane test` runs (13.2). A main procedure may give the program's status
 (R122, 13.10). A project that builds many programs names each main
 procedure after its program, with the program's status as its result
 (`procedure head__head_status(void)` in `head.lane`, LN-260); one that
@@ -4380,8 +4388,49 @@ for the owner (LN-833).
 - **`program`** is named by its file's path from the root, with `::`
   between folders (`program tools::compare_routes` is
   `tools/compare_routes.lane`, LN-527), and names its `main` procedure
-  (R45, K10), or, for a program with tasks, its `clock` (below). A test
-  program names the program with tasks it `tests` and its scenario as
+  (R45, K10), or, for a program with tasks, its `clock` (below). A
+  folder or file named by digits alone is a part of the path as it is
+  (`program 2026::day07` is `2026/day07.lane`, LN-666): the path names
+  files, and the digits are a name there, not a number, so how code
+  groups a number's digits doesn't apply to them; `2_015` and `0x7DF`
+  are no folder's name.
+  **Starts (LN-1107).** A program's other starts have short names:
+  `main_<name>: <procedure>,` is a start, and `test_<name>:
+  <procedure>,` a start that is a test. `--main <name>` runs the start
+  of that name, else the procedure of that name; `main` is what runs
+  with no `--main`. A block may name only tests (`test_check:
+  check__verdict,`), with no `main`. Each start is a procedure of the
+  file where a program may start (L0623), and its short
+  name is a word with no unit, no other start's and no other routine's
+  (L0884, L0895). An Advent of Code day:
+
+  ```
+  program 2026::day07 {
+      main: solve,
+      main_example: example,
+      test_check: check__verdict,
+  }
+  ```
+
+  **`lane test`** runs the project's tests on the VM: every `test_`
+  start, and a test program's `main` and `test_` scenarios (LN-1265).
+  A test passes when it ends normally with exit code 0 (its status's
+  code, R122, or 0 with no status); each runs in its file's folder
+  with no arguments and nothing on standard input, and what it writes
+  is shown only when it fails. With no path it runs the whole
+  project's, with files or folders only theirs; a path that holds no
+  test is an error, so a misspelt one never passes. It exits 1 when a
+  test fails. Compared: Cargo builds each `[[bin]]` (found in
+  `src/bin/` by default) and `cargo test` runs the `#[test]` functions
+  and `tests/` programs it finds by name; Go runs a package's
+  `TestXxx` functions from its `_test.go` files; npm runs the one
+  command `scripts.test` names; GNAT's project file lists its mains
+  (`for Main use (...)`) and tests are a separate harness
+  (`gnattest`). Lane takes Cargo's and GNAT's list of programs and
+  their starts, written in the build file, and Go's pass-or-fail by
+  exit status, but finds nothing by its name: a test is a start the
+  bakery calls one, as the main procedure is (R45).
+  A test program names the program with tasks it `tests` and its scenario as
   its `main` (`program idle_speed_test {` with `tests: idle_speed,` and
   `main: idled,`, 11.1, LN-1265); it has no clock of its own (L0883),
   and what it tests has one (L0884).
@@ -4533,8 +4582,9 @@ for the owner (LN-833).
 - **Migration.** `language/stage0/tools/migrate_bakery.sh` turned the
   comment-only bakeries into this form: it keeps their comments and adds
   a `project` block and, for coreutils, a `program` block per tool. The
-  Advent of Code bakery has no program blocks: its folders (`2015`) are
-  not names, and each day has several starts (LN-666).
+  Advent of Code bakery has a block per day (`program 2015::day07 {`),
+  with its starts by short name (LN-666, LN-1107), and `new-day.sh`
+  adds each new day's.
 - Declarative escape hatches, not built yet:
   - variants, by package substitution at `.liner` boundaries (a test
     program, which adds a file to a program with tasks and replaces no
