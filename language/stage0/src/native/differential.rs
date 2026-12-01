@@ -657,7 +657,7 @@ procedure main(void) {
     fails("to_bits", to_bits, &[], "L1017", 4);
     let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3__count_i;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(\"{to_count(a__bits32 << n__count_i)}\");\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 5);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 0 };\n    variable i__count_i range ? := -1__count_i;\n    write_output(\"{grid__count_i[x: first + 1__count_i, y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 0 };\n    variable i__count_i range -9__count_i .. 9__count_i := -1__count_i;\n    write_output(\"{grid__count_i[x: first + 1__count_i, y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     // Text compares by its characters in use (`"ab" == "abc"` is false);
     // character arrays compare only at equal lengths (LN-233).
@@ -1692,7 +1692,7 @@ fn record_errors_match_the_vm() {
         name__text := \"car\",
         best__count_i_n := null,
     };
-    variable i__count_i range ? := PAST_HISTORY__COUNT_I;
+    variable i__count_i range 0 .. 99__count_i := PAST_HISTORY__COUNT_I;
     my__car.history__count_i[first + i__count_i] := 1__count_i;
 ",
     );
@@ -3343,8 +3343,8 @@ fn anchored_positions_match_the_vm() {
         shared::ANCHORS_OUTPUT,
     );
     let src = shared::main_with(
-        "    variable xs__count_i[2__count_i] range ? := { all := 0 };
-    write_output(\"{xs__count_i[first - 1__count_i]}\");
+        "    variable xs__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    write_output(\"{xs__count_i[first - xs__count_i[first]]}\");
     write_output(\"\\n\");
 ",
     );
@@ -3361,13 +3361,18 @@ fn last_and_return_guards_match_the_vm() {
         &shared::more(),
         shared::LAST_AND_GUARDS_OUTPUT,
     );
-    for (k, index) in ["last + 1__count_i", "last - XS_LENGTH__COUNT_I"]
-        .into_iter()
-        .enumerate()
+    // A position read from the array, so that it is known only when the
+    // program runs (one known when compiling is L0726).
+    for (k, index) in [
+        "last + xs__count_i[first]",
+        "last - (XS_LENGTH__COUNT_I * xs__count_i[first])",
+    ]
+    .into_iter()
+    .enumerate()
     {
         let src = shared::main_with(&format!(
             "    constant XS_LENGTH__COUNT_I := 2__count_i;
-    variable xs__count_i[2__count_i] range ? := {{ all := 0 }};
+    variable xs__count_i[2__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};
     write_output(\"{{xs__count_i[{index}]}}\");
 "
         ));
@@ -4592,7 +4597,7 @@ fn no_value_refill_and_escapes_match_the_vm() {
     let row = "constant SIZE__COUNT_I := 2__count_i;
 procedure main(void) {
     variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9__count_i;
-    variable at__count_i range ? := SIZE__COUNT_I;
+    variable at__count_i range 0 .. 9__count_i := SIZE__COUNT_I;
     grid__count_i := { all := 0 };
     grid__count_i[x: first + at__count_i, y: all] := { all := 1__count_i };
     return;

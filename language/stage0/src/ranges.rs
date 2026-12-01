@@ -4507,6 +4507,16 @@ impl<'p, 'g> Fa<'p, 'g> {
             let site = &self.sites[s];
             (show(site.value), site.value.span)
         });
+        // The loop a store is in, if any: a store outside one runs once
+        // (LN-1495).
+        let in_loop = s.and_then(|s| {
+            self.sites[s]
+                .ctxs
+                .iter()
+                .rev()
+                .find(|&&c| !self.ctxs[c].restarts.is_empty() || self.ctxs[c].each.is_some())
+                .map(|&c| self.ctxs[c].name.text.clone())
+        });
         let (msg, help) = match (why, &store) {
             (Why::UnboundedLoop, Some((text, span))) => {
                 let ctx = culprit.map_or("a context".to_string(), |c| {
@@ -4524,10 +4534,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 )
             }
             (Why::Growth, Some((text, span))) => (
-                format!(
-                    "the range of `{name}` can't be calculated: `{text}` (line {}) can make it grow each time it runs",
-                    span.line
-                ),
+                // A store outside a loop runs once (LN-1495).
+                match in_loop {
+                    Some(l) => format!(
+                        "the range of `{name}` can't be calculated: `{text}` (line {}) can make it grow on every pass of `{l}`",
+                        span.line
+                    ),
+                    None => format!(
+                        "the range of `{name}` can't be calculated: `{text}` (line {}) computes it from itself by other than `+` or `-`",
+                        span.line
+                    ),
+                },
                 format!(
                     "declare a range, `variable {name} range LOW .. HIGH := ...;`, checked where it is stored; only `x + d` and `x - d` (or a clamp with `minimum`/`maximum`) in a bounded loop are calculated"
                 ),
@@ -4801,7 +4818,21 @@ impl<'p, 'g> Fa<'p, 'g> {
                     // procedure may show (prover phase 3).
                     Err(w) => match self.decide_line(c, &sub, facts, true) {
                         Ok((p, cert)) => (Some(p), String::new(), Some(cert)),
-                        Err(v) => (None, format!("{w}; {v}"), None),
+                        Err(v) => {
+                            // The condition in the caller's own words
+                            // (LN-1496), when its arguments aren't the
+                            // parameters' names.
+                            let here = shown(&substituted(c, &sub));
+                            if here == shown(c) {
+                                (None, format!("{w}; {v}"), None)
+                            } else {
+                                (
+                                    None,
+                                    format!("with this call's arguments it is `{here}`: {w}; {v}"),
+                                    None,
+                                )
+                            }
+                        }
                     },
                 };
                 report.contracts.push(ContractEntry {
@@ -5288,7 +5319,11 @@ impl<'p, 'g> Fa<'p, 'g> {
         found
     }
 
-    fn decide_proofs(&self, report: &mut Report) {
+    /// The checks each obligation needs, and the failures that are
+    /// certain (R100, LN-1487): an index always outside an array whose
+    /// length is known whatever the program does, a divisor always 0.
+    fn decide_proofs(&self, report: &mut Report) -> Vec<Diagnostic> {
+        let mut certain = Vec::new();
         let i64_min = i128::from(semantics::MIN);
         *self.memo.borrow_mut() = Some(HashMap::new());
         for (e, facts) in &self.obligations {
@@ -5344,6 +5379,20 @@ impl<'p, 'g> Fa<'p, 'g> {
                         report.add_proof(entry(Obligation::Fits, e.span, text.clone(), fits));
                     }
                     if matches!(op, BinOp::Div(_) | BinOp::Rem | BinOp::Mod) {
+                        if b.is_some_and(|b| b.lo == 0 && b.hi == 0) {
+                            certain.push(
+                                Diagnostic::error(
+                                    "L0727",
+                                    rhs.span,
+                                    format!(
+                                        "the divisor `{}` is always 0, so `{}` always stops the program (L1002)",
+                                        show(rhs),
+                                        op.symbol()
+                                    ),
+                                )
+                                .with_help("divide by a value that can't be 0, or guard the division: `leave context_x if d__count_i == 0;`"),
+                            );
+                        }
                         let verdict = match b {
                             Some(b) if b.lo > 0 || b.hi < 0 => Ok(format!(
                                 "the divisor `{}` is {}, never 0",
@@ -5416,18 +5465,21 @@ impl<'p, 'g> Fa<'p, 'g> {
                         kind: ExprKind::Name(base.clone()),
                         span: base.span,
                     };
-                    self.index_proofs(e, &array, indices, facts, report);
+                    self.index_proofs(e, &array, indices, facts, report, &mut certain);
                 }
                 ExprKind::Element { base, indices } => {
-                    self.index_proofs(e, base, indices, facts, report);
+                    self.index_proofs(e, base, indices, facts, report, &mut certain);
                 }
                 _ => {}
             }
         }
         *self.memo.borrow_mut() = None;
+        certain
     }
 
     /// The bounds checks of `array[indices...]`, one for each index.
+    /// (`from_first` shows a position from the anchor, so a message never
+    /// asks whether counting starts at 0 or 1, R99.)
     fn index_proofs(
         &self,
         whole: &Expr,
@@ -5435,6 +5487,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         indices: &[Expr],
         facts: &[Fact],
         report: &mut Report,
+        certain: &mut Vec<Diagnostic>,
     ) {
         let dims = self.dim_ivs(array, facts);
         let name = show(array);
@@ -5449,6 +5502,30 @@ impl<'p, 'g> Fa<'p, 'g> {
                 a.and_then(|a| self.sum_within(&[ix], a, -1, facts))
                     .or_else(|| self.rel_within(&[ix], array, -1, facts))
             };
+            // Always outside a dimension whose length is known whatever
+            // the program does (R100, LN-1487), as a view's is (L0726).
+            if let Some(i) = self.eval(ix, facts) {
+                let known = size.lo == size.hi && size.hi < i128::from(semantics::MAX);
+                if known && i.bounded() && (i.lo >= size.lo || i.hi < 0) {
+                    certain.push(
+                        Diagnostic::error(
+                            "L0726",
+                            whole.span,
+                            format!(
+                                "the index `{}` is always outside `{name}`: it is {}, and {}",
+                                show(ix),
+                                from_first(i),
+                                if size.lo == 0 {
+                                    format!("`{name}` has no elements")
+                                } else {
+                                    format!("the last position is {}", from_first(Iv::point(size.lo - 1)))
+                                }
+                            ),
+                        )
+                        .with_help("index inside the array, from `first` to `last`, or declare the array large enough"),
+                    );
+                }
+            }
             let verdict = match self.eval(ix, facts) {
                 None => Err(self.unknown_why(ix, facts)),
                 Some(i) if i.lo >= 0 && i.hi < size.lo => Ok(format!(
@@ -5608,7 +5685,13 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.ub_cache.borrow_mut().clear();
         let past = self.decide_views(report);
         self.diags.extend(past);
-        self.decide_proofs(report);
+        let mut certain = self.decide_proofs(report);
+        // One for each place, however many paths reach it.
+        certain.sort_by_key(|d| (d.span.file, d.span.line, d.span.col));
+        certain.dedup_by_key(|d| (d.span.file, d.span.line, d.span.col));
+        if !self.quiet {
+            self.diags.extend(certain);
+        }
         let before = report.contracts.len();
         self.decide_contracts(report);
         // A precondition not shown at its call is an error in every build
@@ -5863,6 +5946,34 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 }
 
+/// `e` with each parameter named in `sub` replaced by its argument (`show`
+/// puts an operation in parentheses).
+fn substituted(e: &Expr, sub: &HashMap<String, &Expr>) -> Expr {
+    let mut out = e.clone();
+    fn walk(e: &mut Expr, sub: &HashMap<String, &Expr>) {
+        match &mut e.kind {
+            ExprKind::Name(n) => {
+                if let Some(a) = sub.get(&n.norm) {
+                    *e = (*a).clone();
+                }
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                walk(lhs, sub);
+                walk(rhs, sub);
+            }
+            ExprKind::Unary { operand, .. } => walk(operand, sub),
+            ExprKind::Call { args, .. } => {
+                for a in args {
+                    walk(a, sub);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&mut out, sub);
+    out
+}
+
 /// A checked expression as written, for a proof: a chain of more than
 /// four operands shows its last three (`… + x + y + z`), so the proofs of
 /// an n-operand chain take n steps to write, not n² (LN-474).
@@ -6113,7 +6224,7 @@ impl Validator<'_> {
             _ if module_level => self.required(
                 &d.name,
                 &d.range,
-                "a module-level variable",
+                "a file-level variable",
                 &format!("variable {} range LOW .. HIGH := ...;", d.name.text),
                 none,
             ),
@@ -7377,4 +7488,19 @@ fn text_named(norm: &str, _text_sizes: &HashMap<String, i128>) -> bool {
         return false;
     };
     unit.strip_suffix("_n").unwrap_or(unit) == "text"
+}
+
+/// A position, or positions, from `first`: `first + 5`, `first - 1`, or
+/// `first + 5 to first + 7`.
+fn from_first(i: Iv) -> String {
+    let one = |n: i128| match n {
+        0 => "`first`".to_string(),
+        n if n < 0 => format!("`first - {}`", -n),
+        n => format!("`first + {n}`"),
+    };
+    if i.lo == i.hi {
+        one(i.lo)
+    } else {
+        format!("{} to {}", one(i.lo), one(i.hi))
+    }
 }

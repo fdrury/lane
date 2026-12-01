@@ -56,8 +56,10 @@ fn prepare(seed: u64, engines: Engines) -> Case {
     for _ in 0..8 {
         let src = prog.render();
         let o = oracle::evaluate(&src, &prog.recipe, engines);
-        let only_ranges =
-            !o.rejected.is_empty() && o.rejected.iter().all(|(c, _)| c == "L0724" || c == "L0726");
+        let only_ranges = !o.rejected.is_empty()
+            && o.rejected
+                .iter()
+                .all(|(c, _)| matches!(c.as_str(), "L0724" | "L0726" | "L0727"));
         if only_ranges {
             let n = reduce::repair(&mut prog, &o.errors);
             if n > 0 {
@@ -82,6 +84,15 @@ fn prepare(seed: u64, engines: Engines) -> Case {
     }
 }
 
+/// Whether the checker rejected a program only for failures it found
+/// certain: an index always past its array or a divisor always 0.
+fn certain_only(o: &Outcome) -> bool {
+    !o.rejected.is_empty()
+        && o.rejected
+            .iter()
+            .all(|(c, _)| matches!(c.as_str(), "L0726" | "L0727"))
+}
+
 /// What a run of many seeds found.
 #[derive(Default)]
 struct Summary {
@@ -94,6 +105,9 @@ struct Summary {
     windows_runs: u64,
     /// Programs the checker rejected: seed and error codes.
     rejected: Vec<(u64, String)>,
+    /// Programs the checker rejected only for a certain failure (L0726,
+    /// L0727) the repair didn't take out.
+    certain: Vec<u64>,
     /// Run-time stops by code, on the VM.
     stops: BTreeMap<String, u64>,
     /// Why native code didn't build a program (L0701), with names
@@ -124,6 +138,10 @@ impl Summary {
             self.windows_runs,
             self.linux_runs,
             self.lines,
+        );
+        s += &format!(
+            "certain failures left in (L0726, L0727): {} programs\n",
+            self.certain.len()
         );
         s += &format!("programs with floats: {}\n", self.floats);
         s += &format!("programs with fixed point: {}\n", self.fixed);
@@ -290,7 +308,12 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
         sum.repairs += c.repairs;
         sum.repaired_programs += u64::from(c.repairs > 0);
         let o = &c.outcome;
-        if !o.rejected.is_empty() {
+        if certain_only(o) {
+            // A failure the checker finds certain (R100, LN-1487) that the
+            // repair couldn't take out: both engines would stop there, so
+            // nothing is compared, and nothing is wrong (LN-1505).
+            sum.certain.push(c.seed);
+        } else if !o.rejected.is_empty() {
             let mut codes: Vec<&str> = o.rejected.iter().map(|(c, _)| c.as_str()).collect();
             codes.dedup();
             sum.rejected.push((c.seed, codes.join(" ")));
@@ -324,7 +347,9 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
     }
     // Reduce and save every disagreement and each rejection.
     for c in &cases {
-        if !c.outcome.mismatches.is_empty() || !c.outcome.rejected.is_empty() {
+        if !c.outcome.mismatches.is_empty()
+            || (!c.outcome.rejected.is_empty() && !certain_only(&c.outcome))
+        {
             let report = reduce_and_save(c, reduce_time);
             eprintln!("{report}");
         }

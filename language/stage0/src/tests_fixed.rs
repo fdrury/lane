@@ -256,7 +256,7 @@ function bumped__metres_q(v__metres_q range -2.0__metres_q .. 2.0__metres_q delt
     );
     let zero = program(
         "constant A__METRES_Q delta 0.01 := 1.0__metres_q;",
-        "    variable b__seconds_q range ? delta 0.01 := 0;
+        "    variable b__seconds_q range 0.0 .. 9.0__seconds_q delta 0.01 := 0;
     variable v__metres_per_second_q range ? delta 0.01 := (A__METRES_Q / b__seconds_q).round_toward_zero();
     write_output(\"{v__metres_per_second_q}\\n\");
 ",
