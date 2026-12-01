@@ -476,10 +476,12 @@ CAPITALS
   types included (`record wheel_state {`, L0906), as a type is where it
   is a value's unit (`front__wheel_state`).
 
-  A context's name says whether it loops: a context a `restart` names
-  is `loop_` (`start loop_items for item__count_i in items__count_i {`),
-  and any other `context_` (`start context_found on comma__count_i_n {`),
-  so the start line shows whether the block can run again (L0307).
+  A context's name says whether it loops: every for-each, and any
+  context a `restart` names, is `loop_` (`start loop_items for
+  item__count_i in items__count_i {`), and any other `context_` (`start
+  context_found on comma__count_i_n {`), so the start line shows whether
+  the block can run again (L0307). A for-each that never restarts reads
+  only its first item (L0918, a warning).
 
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)

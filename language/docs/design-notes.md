@@ -141,7 +141,7 @@ a real name carries its unit (L0406).
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
-| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, one a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other, whatever its form (LN-311, LN-1012). They are written `start context_x { ... } end context_x` and `start loop_x if c { ... restart loop_x; } end loop_x`, so the start line shows whether the block can run again. | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402) |
+| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x`, `start loop_x if c { ... restart loop_x; } end loop_x` and `start loop_x for item__unit in items__unit { ... } end loop_x`, so the start line shows whether the block can run again. | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a for-each that never restarts, so reads one item, is L0918, a warning |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
@@ -2085,15 +2085,18 @@ start loop_walk if position__count_i < INPUT_LENGTH__COUNT_I {
 - `start context_x if a { ... } end context_x` is an if. With `restart`
   it is a while loop, `start loop_x if a { ... }`, because arms are
   re-checked on every entry.
-- **A loop is named `loop_` (R39, LN-311, LN-1012).** A context loops
-  when a `restart` names it, from any arm or from a context inside it;
-  then its name starts with `loop_`, and any other context's with
-  `context_`, whatever its form: a for-each that only ever leaves runs
-  at most once and is a `context_`, and an `on` or `compare` that looks
-  at its value again is a `loop_`. The wrong prefix is L0307, whose help
-  gives the right name. A reader sees from the start line whether the
-  block can run again, as `loop` and `while` show it in Ada and C,
-  without reading every arm for a `restart`.
+- **A loop is named `loop_` (R39, LN-311, LN-1012, LN-1383).** Every
+  for-each is a loop, whatever its body, as Ada's and C's `for` is; any
+  other context loops when a `restart` names it, from any arm or from a
+  context inside it. A loop's name starts with `loop_`, and any other
+  context's with `context_`: an `on` or `compare` that looks at its
+  value again is a `loop_`. The wrong prefix is L0307, whose help gives
+  the right name. A reader sees from the start line whether the block
+  can run again, as `loop`, `while` and `for` show it in Ada and C,
+  without reading every arm for a `restart`. A for-each whose every path
+  leaves or returns reads only its first item: it is still a `loop_`,
+  and L0918 warns of it, as a linter flags a C `for` whose body always
+  exits.
 - `if a { } else if b { } else { }` on the start line is a choice. Arms
   are tried in order and the first true one runs (R55). If none is true
   and there is no `else`, the context is skipped.
@@ -3460,7 +3463,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   a changed copy, without the copy. Elsewhere (`variable r[8] :=
   q.add(x);`, `total__count_i(q.without_first())`) the method gives a changed copy
   with the receiver's capacity.
-- **Iteration.** `start context_x for item__point in seen__point_set
+- **Iteration.** `start loop_x for item__point in seen__point_set
   {…}` visits the items in sorted order; a queue gives its items oldest
   first; **a map gives its keys in sorted order** (read the value with
   `m[key]`). The items are copied when the context starts, so changing

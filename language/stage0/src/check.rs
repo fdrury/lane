@@ -4574,9 +4574,9 @@ impl Checker {
         }
     }
 
-    /// Naming rules shared by every context. `loops`: a `restart` names
-    /// it, so it is named `loop_x`; any other is `context_x` (R39,
-    /// LN-1012).
+    /// Naming rules shared by every context. `loops`: it is a for-each,
+    /// or a `restart` names it, so it is named `loop_x`; any other is
+    /// `context_x` (R39, LN-1012, LN-1383).
     fn check_context_names(&mut self, name: &Name, end_name: &Name, loops: bool) {
         let (want, other) = if loops {
             (names::LOOP_PREFIX, names::CONTEXT_PREFIX)
@@ -4600,7 +4600,7 @@ impl Checker {
             let rest = &name.text[other.len()..];
             let msg = if loops {
                 format!(
-                    "`{}` loops, since a `restart` names it, so it is named `loop_{rest}`",
+                    "`{}` loops, since it is a for-each or a `restart` names it, so it is named `loop_{rest}`",
                     name.text
                 )
             } else {
@@ -4611,7 +4611,7 @@ impl Checker {
             };
             self.diags.push(
                 Diagnostic::error("L0307", name.span, msg).with_help(format!(
-                    "rename it `{want}{rest}`, here and wherever it is named: a context that loops is named `loop_`, any other `context_` (LN-1012)"
+                    "rename it `{want}{rest}`, here and wherever it is named: a for-each, or a context a `restart` names, is named `loop_`, any other `context_` (LN-1012, LN-1383)"
                 )),
             );
         } else {
@@ -4913,7 +4913,32 @@ impl Checker {
                 end_name,
             } => {
                 let blocks: Vec<&Block> = arms.iter().map(|a| &a.body).chain(default).collect();
-                self.check_context_names(name, end_name, restarts_in(&blocks, &name.norm));
+                let restarts = restarts_in(&blocks, &name.norm);
+                // Every for-each is a loop, whatever its body (LN-1383);
+                // one that never restarts reads only its first item.
+                let loops = restarts || each.is_some();
+                self.check_context_names(name, end_name, loops);
+                if let (Some(each), false) = (each, restarts) {
+                    let loop_name = match name.text.get(..names::CONTEXT_PREFIX.len()) {
+                        Some(p) if p.eq_ignore_ascii_case(names::CONTEXT_PREFIX) => {
+                            format!("{}{}", names::LOOP_PREFIX, &name.text[p.len()..])
+                        }
+                        _ => name.text.clone(),
+                    };
+                    self.diags.push(
+                        Diagnostic::warning(
+                            "L0918",
+                            name.span,
+                            format!(
+                                "`{}` never restarts, so `{}` is only ever its first item",
+                                name.text, each.item.text
+                            ),
+                        )
+                        .with_help(format!(
+                            "a for-each moves to the next item at `restart {loop_name}`: restart it where the next item should be read, or read the one item it needs without a loop (LN-1383)"
+                        )),
+                    );
+                }
                 if !arms.is_empty() {
                     match default {
                         // R49 (narrowed): only chains with `else if` need a final `else`.

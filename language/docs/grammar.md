@@ -596,7 +596,8 @@ Statement = Context | Exit | Return | Discard | CallOrAssignment .
 
 (* `leave context_x;` or `restart loop_x;`, with an optional guard
    (R8, R47). Checked: the name is an enclosing context (R8); a context
-   a `restart` names is a loop, named `loop_` (L0307). *)
+   a `restart` names, and every for-each, is a loop, named `loop_`
+   (L0307). *)
 Exit = ( "leave" | "restart" ) name [ "if" Expression ] ";" .
 
 (* `return`, with a value in a function or a procedure that gives one,
@@ -624,10 +625,11 @@ PlaceStep = Bracket | "." name .
 ```ebnf
 (* A named context (R7, R39): `start context_x ... end context_x`, with
    no `;` after it, or `start loop_x ... end loop_x` for one that loops.
-   Checked: the name starts with `loop_` when a `restart` names the
-   context, from any arm or a context inside it, and with `context_`
-   otherwise, whatever the body (L0401, L0307, LN-1012); `end` repeats
-   it (L0404). *)
+   Checked: the name starts with `loop_` for a for-each, whatever its
+   body, and when a `restart` names the context, from any arm or a
+   context inside it, and with `context_` otherwise (L0401, L0307,
+   LN-1012, LN-1383); a for-each that never restarts is L0918, a
+   warning; `end` repeats it (L0404). *)
 Context = "start" name ContextBody "end" name .
 
 (* What a context does: run a block, take one of its arms (R46, R47),

@@ -1949,9 +1949,10 @@ procedure scan(void) {
         assert!(codes("variable loop__count_i range 0 .. 9__count_i := 0;\n").is_empty());
     }
 
-    /// LN-1012: a context a `restart` names, from any arm or from a
-    /// context inside it, loops and is named `loop_`; any other is
-    /// `context_` (L0307), whatever its form.
+    /// LN-1012, LN-1383: a for-each, and a context a `restart` names,
+    /// from any arm or from a context inside it, loops and is named
+    /// `loop_`; any other is `context_` (L0307). A for-each that never
+    /// restarts reads one item (L0918, a warning).
     #[test]
     fn a_context_that_loops_is_named_loop() {
         let diags_of = |src: &str| super::front_end_with(src, &test_units()).1;
@@ -1963,7 +1964,6 @@ procedure scan(void) {
         let fine = [
             "    start loop_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1__count_i;\n        restart loop_a;\n    } end loop_a\n",
             "    start loop_a for item__count_i in items__count_i {\n        start context_b if item__count_i > 0 {\n            restart loop_a;\n        } end context_b\n        restart loop_a;\n    } end loop_a\n",
-            "    start context_a for item__count_i in items__count_i {\n        leave context_a;\n    } end context_a\n",
             "    start context_a if n__count_i < LIMIT__COUNT_I {\n        leave context_a;\n    } end context_a\n",
         ];
         for body in fine {
@@ -1973,6 +1973,26 @@ procedure scan(void) {
                 codes(&wrap(body))
             );
         }
+        let once_each = wrap("    start loop_a for item__count_i in items__count_i {\n        leave loop_a;\n    } end loop_a\n");
+        let d = diags_of(&once_each);
+        assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0918"]);
+        assert_eq!(d[0].severity, crate::diag::Severity::Warning);
+        assert!(d[0]
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("`restart loop_a`"));
+        let each_named_context = wrap("    start context_a for item__count_i in items__count_i {\n        leave context_a;\n    } end context_a\n");
+        let d = diags_of(&each_named_context);
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0307", "L0918"]
+        );
+        assert!(d[0]
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("rename it `loop_a`"));
         let looping = wrap("    start context_a if n__count_i < LIMIT__COUNT_I {\n        n__count_i := n__count_i + 1__count_i;\n        restart context_a;\n    } end context_a\n");
         let d = diags_of(&looping);
         assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0307"]);

@@ -845,8 +845,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A loop that is one reduction (warning)",
         "A loop over an array whose body only adds each element to a total, counts the \
       elements equal to a value, keeps the largest or the smallest, or folds flags with \
-      `and` or `or`, is one reduction (LN-592, LN-598): `start context_rows for row__flag \
-      in grid__flag { start context_cells for cell__flag in row__flag { ... } ... }` that \
+      `and` or `or`, is one reduction (LN-592, LN-598): `start loop_rows for row__flag \
+      in grid__flag { start loop_cells for cell__flag in row__flag { ... } ... }` that \
       counts the lit cells is `lit__count_i := lit__count_i + grid__flag.count_of(true);`. \
       The reduction's range is worked out from the declarations, where the loop's total \
       needs a bound for each pass (R98). A warning, never an error (LN-597); a loop that \
@@ -972,13 +972,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0307",
         "A loop is named `loop_`",
         "A context that loops is named `loop_`, and any other `context_` (R39, LN-311, \
-      LN-1012), so a reader knows from the start line whether the block can run again, \
-      without reading every arm for a `restart`. A context loops when a `restart` names \
-      it, from any of its arms or from a context inside it: a for-each that moves to the \
-      next item, a context whose arms are tested again (a while loop), and an `on` that \
-      looks at its value again. A context no `restart` names runs at most once, a block, \
-      an `if`, or a dispatch, whatever its form, so a for-each that only ever leaves is a \
-      `context_` too. `leave` and `return` don't make a loop. Ada and C mark a loop by its \
+      LN-1012, LN-1383), so a reader knows from the start line whether the block can run \
+      again, without reading every arm for a `restart`. Every for-each is a loop, whatever \
+      its body, as Ada's and C's `for` is; any other context loops when a `restart` names \
+      it, from any of its arms or from a context inside it: a context whose arms are \
+      tested again (a while loop), and an `on` that looks at its value again. A context \
+      no `restart` names and no `for` drives runs at most once, a block, an `if`, or a \
+      dispatch. `leave` and `return` don't make a loop. A for-each that never restarts \
+      reads only its first item, which is L0918, a warning. Ada and C mark a loop by its \
       keyword (`loop`, `while`, `for`); in Lane one construct is both the block and the \
       loop, so the name carries the mark.\n\
       Fix: rename the context as the help says, at `start`, at `end`, and wherever a \
@@ -1970,6 +1971,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       predicate after every store (phase 3), and a recursion's measure and depth where \
       the ranges show them. A development build checks each one when the program runs \
       (L1014, L1023, L1024, L1025).",
+    ),
+    (
+        "L0918",
+        "A for-each that never restarts (warning)",
+        "A for-each moves to its next item at `restart`, so one whose every path leaves or \
+      returns reads only its first item (LN-1383). It is still a loop, named `loop_` \
+      (L0307), as a C or Ada `for` whose body always exits is a loop; C and Ada compilers \
+      accept that body, and their linters flag it, as this warning does.\n\
+      Fix: `restart` the loop where the next item should be read; or, if only one item is \
+      wanted, read it without a loop (`items__count_i[first]`, after checking the array is \
+      not empty).",
     ),
     (
         "L0950",

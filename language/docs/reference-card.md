@@ -406,8 +406,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1000__count_i) {
   false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
   or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
 - Every path through a context ends in `leave context_x;`, `restart loop_x;` (run it
-  again: `if` is tested again, `for` takes the next item), or `return` (L0502). A context
-  a `restart` names is a loop, named `loop_x`; any other is `context_x` (L0307).
+  again: `if` is tested again, `for` takes the next item), or `return` (L0502). A for-each,
+  and a context a `restart` names, is a loop, named `loop_x`; any other is `context_x`
+  (L0307). A for-each that never restarts reads one item (L0918, a warning).
   Any enclosing context may be named; when every path returns, nothing follows (L0508).
   There is no bare `if`, `while`, or `for`.
 - Guards: `leave context_x if c;`, `restart loop_x if c;`, `return if c;`,

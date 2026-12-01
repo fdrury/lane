@@ -555,18 +555,24 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
     }
 }
 
-/// A context that loops, one a `restart` names, is named `loop_`, and any
-/// other `context_` (LN-1012, L0307). The generator names each context
-/// `context_` when it starts it and learns only later whether a `restart`
-/// names it, so the names are settled on the text: every context's name
-/// is unique in a program, and a `restart` always starts its line.
+/// A context that loops, one a `restart` names, is named `loop_`, and so
+/// is every for-each; any other is `context_` (LN-1012, LN-1383, L0307).
+/// The generator names each context `context_` when it starts it and
+/// learns only later whether a `restart` names it, so the names are
+/// settled on the text: every context's name is unique in a program, and
+/// a `restart` and a `start` always start their lines.
 fn name_loops(text: &str) -> String {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let loops: Vec<String> = text
+    let restarted = text
         .lines()
         .filter_map(|l| l.trim_start().strip_prefix("restart context_"))
-        .map(|rest| rest.chars().take_while(|c| word(*c)).collect())
-        .collect();
+        .map(|rest| rest.chars().take_while(|c| word(*c)).collect::<String>());
+    let for_each = text.lines().filter_map(|l| {
+        let rest = l.trim_start().strip_prefix("start context_")?;
+        let name: String = rest.chars().take_while(|c| word(*c)).collect();
+        rest[name.len()..].starts_with(" for ").then_some(name)
+    });
+    let loops: Vec<String> = restarted.chain(for_each).collect();
     if loops.is_empty() {
         return text.to_string();
     }
