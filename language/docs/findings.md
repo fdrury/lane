@@ -54,9 +54,9 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1403 | 100 | 26 | 71 | 188 | 7 | 1 | 2 | 395 |
+| Language design | 001-1432 | 100 | 29 | 69 | 190 | 7 | 1 | 2 | 398 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
-| Compiler and checker | 079-1386 | 18 | 0 | 1 | 20 | 0 | 0 | 0 | 39 |
+| Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
 | Tooling | 140-1380 | 5 | 1 | 3 | 8 | 0 | 0 | 0 | 17 |
@@ -76,7 +76,7 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1335 | 13 | 1 | 3 | 6 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **270** | **44** | **105** | **339** | **8** | **1** | **2** | **769** |
+| **Total** | | **270** | **47** | **102** | **342** | **8** | **1** | **2** | **772** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4286,7 +4286,7 @@ Recommended: (a) until expressions use `::` (`other_module::f(x)`,
 LN-006), then (b).
 
 #### LN-1383: A for-each that never restarts is a `context_`
-- Status: decided (owner, 2026-11-30): (b) every for-each is a `loop_`, whatever its body, as C's and Ada's `for` is always a loop; a for-each that never restarts gets a warning, since it reads one item; not built
+- Status: fixed (59baa81, 711ad6f), as decided (owner, 2026-11-30): (b) every for-each is a `loop_`, whatever its body, as C's and Ada's `for` is always a loop; the wrong prefix is L0307, and a for-each that never restarts is L0918, a warning, since it reads one item. R39, the grammar, the card, `lane help` and `lane explain` say so; the one program it changed is coreutils `join` (LN-1431); old logs keep `context_` (LN-1432)
 - Source: building LN-1012, 2026-11-30
 - Rules: R39, R76; LN-311, LN-1012
 
@@ -4492,7 +4492,7 @@ the digits, so `5__metres_i` is one number, and a glued suffix such as
 `3ab`, which the compiler refuses (L0106), is coloured as a number too.
 
 #### LN-1402: A four-digit number takes `_` too
-- Status: decided (owner, 2026-11-30, on LN-1105's `1_000`); not built
+- Status: fixed (c4ef9cc, 2fa5916), as decided (owner, 2026-11-30, on LN-1105's `1_000`): L0107 both ways, its help, `lane explain`, `lane help`, R105, the grammar, the card and the editors' README; numbers the compiler writes as source (bit-packing literals, a unit's factor in `lane units` and conversion messages, a bakery time's help) group as R105 does; every program, recipe, module and bakery migrated by a script from L0107's messages, and no `.expected` or `.answer` file changed. The editors colour any grouping and leave R105 to the compiler, so they needed no change; the stage 1 lexer checks no grouping, so neither did it. A grouped format's output is LN-1430; old logs are LN-1432
 - Source: owner, 2026-11-30
 - Rules: R105; LN-063, L0107
 
@@ -4520,6 +4520,61 @@ its type, rather than a new letter or type name. C has
 overflow check, division, text holes and parsing at 128 bits; x86-64
 does it with register pairs. Options: (a) a range beyond 64 bits gives
 128 bits; (b) a `_w` (wide) letter; (c) keep 64 bits.
+
+#### LN-1430: A grouped format still groups from five digits
+- Status: decision needed (built as: unchanged, `grouped: true` groups a decimal from five digits)
+- Source: building LN-1402, 2026-11-30
+- Rules: R105; LN-961, LN-1402
+
+LN-1402 moved R105's literals to group from four digits (`1_234`), but
+a bakery format's `grouped: true` still groups a decimal number from
+five digits and its places from five, on both engines (`formats.rs`,
+`native/format_runtime.rs`). So `{n__count_i:grouped}` of 1234 prints
+`1234`, which no longer reads back as a Lane literal, though the format
+was made to (LN-961: "the text reads back as a Lane literal"). Left
+alone so that no program's output changes tonight; no tracked program
+prints a four-digit number through a grouped format (number-formats
+groups only its prices, the smallest shown 49.99), so changing it would
+change no `.expected` file. Options: (a) as built, output groups from
+five; (b) output follows R105, from four, in the VM's `formats.rs` and
+the native runtime's two thresholds (whole digits and places). Python's
+`{:_}` and `{:,}` group from four (`1_234`, `1,234`), as do Java's
+`DecimalFormat("#,###")` and C's `%'d` in an English locale; Rust has
+no grouping. Recommended: (b), so a grouped number always reads back.
+
+#### LN-1431: coreutils `join` reads one option letter with a for-each
+- Status: decision needed (built as: renamed `loop_letters`, L0918 kept as a warning)
+- Source: building LN-1383, 2026-11-30
+- Rules: R39, R76; LN-1383, L0918
+
+`join.lane`'s `context_letters` was a for-each over an option word's
+letters that every path leaves: an option letter of `join` always takes
+a value (`-a1`, `-t,`), so only the first letter is read. LN-1383 makes
+it `loop_letters`, and L0918 warns that it reads one item; `lane check`
+of `join.lane` now shows that one warning, its only one besides L0955.
+Options: (a) as built, keep the for-each and the warning; (b) read the
+letter without a loop (`argument(k__count_i)[first + 1__count_i]`,
+which the size check before it already guards), so `join` has no
+warning. Rust's Clippy has the same lint, `never_loop`, deny by default,
+and its fix is (b); C compilers say nothing, and a reviewer flags it.
+Recommended: (b).
+
+#### LN-1432: Historical logs keep the old spellings
+- Status: decision needed (built as: not migrated)
+- Source: building LN-1383 and LN-1402, 2026-11-30
+- Rules: R39, R105; LN-1383, LN-1402
+
+LN-1383 and LN-1402 migrated every program, recipe, module, bakery,
+the design notes, grammar, card, proposals, `lane help` and `lane
+explain`, and the Rust tests' Lane sources. Left as written: the Advent
+of Code READMEs' findings (2015 item 15's `start context_rows for`,
+2016 item 47's `start context_legs for`), the projects' WRITING-LOG
+files and decision-sheet.md, which quote code as it was when written
+(`unit kilometres equals 1000 * metres;`), as the register itself does.
+Options: (a) as built, a log keeps what was written then, as git
+history does; (b) migrate their code too, so no quoted code is refused
+today. A changelog in Rust's or Python's repository keeps the old
+syntax it quotes. Recommended: (a).
 
 ## Consistency audit, 2026-11-29
 
@@ -5729,7 +5784,7 @@ bits is now L0106 too, where it was L0722. Neither lexer changes, so
 the stage 1 token listings still match.
 
 #### LN-1370: A `range ?` passes over a store whose interval isn't known
-- Status: decided (owner, 2026-11-30): the point of `?` is that its range is an error if it can't be worked out, so give `eval` an unknown distinct from empty, and a `?` stored from an unknown value is L0723; not built
+- Status: fixed (7c915e4), as decided (owner, 2026-11-30): the point of `?` is that its range is an error if it can't be worked out, so `ranges.rs` tells an unknown value from an empty one (`unknown`, beside `eval`), and a `range ?` stored from an unknown value is L0723; one stored from a value that never exists (an empty queue's item, a quotient by a `?` that is only 0) adds nothing, as before. No tracked program changed. A store into a declared range keeps LN-1342's rule, any whole number for either
 - Source: fixing LN-1342, 2026-11-30
 - Rules: R22, R98, R100; LN-1342
 
