@@ -471,5 +471,8 @@ fn an_unknown_start_names_the_file_and_the_starts() {
     let d = crate::start::find(&program, "nothere").unwrap_err();
     assert!(d.help.as_deref().unwrap_or("").contains("`main`"), "{d:#?}");
     let shown = crate::diag::render_human(&d, "p.lane", "procedure main(void) {");
-    assert!(shown.contains("--> p.lane\n") && !shown.contains(":0:0"), "{shown}");
+    assert!(
+        shown.contains("--> p.lane\n") && !shown.contains(":0:0"),
+        "{shown}"
+    );
 }
