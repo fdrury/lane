@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 1 | 20 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1380 | 6 | 1 | 2 | 8 | 0 | 0 | 0 | 17 |
+| Tooling | 140-1380 | 5 | 1 | 3 | 8 | 0 | 0 | 0 | 17 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -76,7 +76,7 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1335 | 13 | 1 | 3 | 6 | 0 | 0 | 0 | 23 |
 | Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
-| **Total** | | **271** | **44** | **104** | **339** | **8** | **1** | **2** | **769** |
+| **Total** | | **270** | **44** | **105** | **339** | **8** | **1** | **2** | **769** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6361,7 +6361,7 @@ carries its own `dependencies/` folder, as npm nests. Recommended: (a).
 ---
 
 #### LN-1380: Editors tell a type's name only where it is declared
-- Status: closed (owner, 2026-11-30): accepted; colouring a type only where it is declared may read better
+- Status: decided (owner, 2026-11-30): accepted as built; colouring a type only where it is declared may read better
 - Source: building LN-1317, 2026-11-30
 - Rules: R31; LN-1317
 
