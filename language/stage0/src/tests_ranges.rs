@@ -120,7 +120,7 @@ fn ranges_only_where_they_belong() {
         ),
         (
             "variable g__count_i range ? := 0;\n",
-            "`range ?` is only for local variables; a module-level variable declares its range",
+            "`range ?` is only for local variables; a file-level variable declares its range",
         ),
         (
             "procedure p(void) range 0 .. 9__count_i {\n    return;\n}\n",

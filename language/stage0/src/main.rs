@@ -72,6 +72,8 @@ mod tests_decide;
 #[cfg(test)]
 mod tests_dims;
 #[cfg(test)]
+mod tests_explain;
+#[cfg(test)]
 mod tests_findings_2016;
 #[cfg(test)]
 mod tests_fixed;
@@ -79,6 +81,8 @@ mod tests_fixed;
 mod tests_floats;
 #[cfg(test)]
 mod tests_formats;
+#[cfg(test)]
+mod tests_help;
 #[cfg(test)]
 mod tests_holes;
 #[cfg(test)]
@@ -198,7 +202,20 @@ pub fn parse_file_with(source: &str, file: u16, limits: &limits::Limits) -> Pars
         .with_source(source)
         .with_limits(limits);
     let program = p.parse_program();
-    diags.extend(p.diags);
+    // A text left open swallows what closed the statement (`)`, `;`):
+    // the syntax errors on its line and the next follow from it, and are
+    // not reported again (LN-1499).
+    let open_text: Vec<u32> = diags
+        .iter()
+        .filter(|d| d.code == "L0102")
+        .map(|d| d.span.line)
+        .collect();
+    diags.extend(p.diags.into_iter().filter(|d| {
+        !(d.code.starts_with("L02")
+            && open_text
+                .iter()
+                .any(|l| d.span.line == *l || d.span.line == l + 1))
+    }));
     Parsed {
         program,
         comment_lines,
@@ -373,6 +390,24 @@ pub fn check_parsed_in(
     c.limits = *limits;
     c.clock.clone_from(&program.clock);
     c.check_program(&program);
+    // A position in brackets L0633 rewrites, each from an anchor, isn't
+    // reported again (LN-1456).
+    let rewritten: Vec<span::Span> = diags
+        .iter()
+        .filter(|d| d.code == "L0633")
+        .map(|d| d.span)
+        .collect();
+    c.diags
+        .retain(|d| d.code != "L0827" || !rewritten.iter().any(|r| r.contains(&d.span)));
+    // A list on one line is one error, whose help names its numbers
+    // (LN-1494): not each number again, nor its missing last comma.
+    let one_line: Vec<span::Span> = c
+        .diags
+        .iter()
+        .filter(|d| d.code == "L0603" && d.message == check::ONE_LINE_LIST)
+        .map(|d| d.span)
+        .collect();
+
     // R112: a variable declared with no value is assigned before any read.
     c.diags.extend(definite::check(&program));
     // Type errors certain from the program alone (L0834) are reported
@@ -395,6 +430,9 @@ pub fn check_parsed_in(
     // L0311's help names the number as the unit checker found it, from
     // the unit of where it stands (LN-1144).
     units::name_bare(&mut diags[bare_at..], &unit_report);
+    diags.retain(|d| {
+        !(matches!(d.code, "L0311" | "L0602") && one_line.iter().any(|r| r.contains(&d.span)))
+    });
     units::apply(&mut program, &unit_report);
     // Every name resolved and every expression typed (LN-320, LN-325),
     // for the checks below; again at the end, once range checks and
@@ -441,7 +479,11 @@ pub fn check_parsed_in(
         })
         .filter(|(a, b)| syntax_lines.iter().any(|l| l >= a && l <= b))
         .collect();
-    const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605", "L0860"];
+    // A loop whose `restart` was in a statement that didn't parse isn't
+    // said never to restart (LN-1463).
+    const CASCADE: &[&str] = &[
+        "L0307", "L0502", "L0503", "L0504", "L0508", "L0605", "L0860",
+    ];
     // An `encoded` or `decoded` left as written (its encoding has errors,
     // or the call does) is reported once, by `bitpack`, not again as an
     // unknown name.
@@ -450,6 +492,23 @@ pub fn check_parsed_in(
             && (s.line, s.col) >= (o.line, o.col)
             && (s.end_line, s.end_col) <= (o.end_line, o.end_col)
     };
+    // A `leave` or `restart` of a context that isn't there (L0501) leaves
+    // nothing, so what follows it isn't unreachable (LN-1499).
+    let lost_lines: Vec<u32> = c
+        .diags
+        .iter()
+        .filter(|d| d.file.is_none() && d.code == "L0501")
+        .map(|d| d.span.line)
+        .collect();
+    let lost: Vec<(u32, u32)> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            ast::Item::Function(f) => Some((f.span.line, f.span.end_line)),
+            _ => None,
+        })
+        .filter(|(a, b)| lost_lines.iter().any(|l| l >= a && l <= b))
+        .collect();
     diags.extend(c.diags.into_iter().filter(|d| {
         !(d.file.is_none()
             && CASCADE.contains(&d.code)
@@ -457,6 +516,11 @@ pub fn check_parsed_in(
                 .iter()
                 .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
             && !(d.file.is_none() && expanded.untouched.iter().any(|o| inside(d.span, o)))
+            && !(d.file.is_none()
+                && matches!(d.code, "L0502" | "L0503" | "L0504" | "L0508")
+                && lost
+                    .iter()
+                    .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
     }));
     diags.extend(expanded.diags);
     // LN-620: a float rounded by another method where binary32 is wanted
@@ -521,7 +585,25 @@ pub fn check_parsed_in(
     // Every name resolved and every expression typed, on the program the
     // engines get (LN-320, LN-325).
     program.typed = typed::analyse(&mut program);
+    recipe_errors_first(&mut diags);
     (program, diags)
+}
+
+/// A recipe's errors come first, and the program's errors that a type it
+/// failed to declare would cause (an unknown type, record, or field) are
+/// left for after it is fixed (LN-1489).
+fn recipe_errors_first(diags: &mut Vec<Diagnostic>) {
+    let in_recipe = |d: &Diagnostic| d.file.as_deref().is_some_and(|f| f.ends_with(".recipe"));
+    if !diags
+        .iter()
+        .any(|d| d.severity == Severity::Error && in_recipe(d))
+    {
+        return;
+    }
+    diags
+        .retain(|d| !(d.file.is_none() && matches!(d.code, "L0409" | "L0805" | "L0807" | "L0811")));
+    // A stable sort: each file's in their order.
+    diags.sort_by_key(|d| !in_recipe(d));
 }
 
 pub fn check_source(source: &str) -> Vec<Diagnostic> {
@@ -967,7 +1049,7 @@ pub fn no_main_of(loaded: &project::Loaded, command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -1040,13 +1122,21 @@ fn command() -> ExitCode {
             let Some(code) = args.get(1) else {
                 return usage();
             };
-            match diag::explain(code) {
+            if code == "--list" {
+                print!("{}", diag::list());
+                return ExitCode::SUCCESS;
+            }
+            match diag::explain(code)
+                .or_else(|| diag::normalized(code).and_then(|c| diag::explain(&c)))
+            {
                 Some(text) => {
                     print!("{text}");
                     ExitCode::SUCCESS
                 }
                 None => {
-                    eprintln!("unknown error code `{code}`");
+                    // The codes near it, and where the rest are (LN-1498).
+                    eprintln!("unknown error code `{code}`{}", diag::near(code));
+                    eprintln!("`lane explain --list` lists every code with its title");
                     ExitCode::from(diag::exit::USAGE)
                 }
             }
@@ -1491,11 +1581,11 @@ procedure main(void) {
 }
 "#;
 
-    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    write_output(\"{a__count_i[first + SIZE__COUNT_I]}\");\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2__count_i;\n";
+    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range 0 .. 9__count_i := { all := SIZE__COUNT_I };\n    write_output(\"{a__count_i[first + a__count_i[first]]}\");\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2__count_i;\n";
 
     pub(crate) const CHECK_DIVIDE: &str = "constant DIVIDEND__COUNT_I := 7__count_i;\nconstant DIVISOR__COUNT_I := 3__count_i;\nconstant HALVING__COUNT_I := 2__count_i;\nprocedure main(void) {\n    start context_written_53 {\n        constant SHOWN_53__COUNT_I := (DIVIDEND__COUNT_I / HALVING__COUNT_I).round_toward_zero();\n        write_output(\"{SHOWN_53__COUNT_I}\");\n        leave context_written_53;\n    } end context_written_53\n    write_output(\"\\n\");\n    start context_written_54 {\n        constant SHOWN_54__COUNT_I := DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_54__COUNT_I}\");\n        leave context_written_54;\n    } end context_written_54\n    write_output(\"\\n\");\n    start context_written_55 {\n        constant SHOWN_55__COUNT_I := -DIVIDEND__COUNT_I rem DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_55__COUNT_I}\");\n        leave context_written_55;\n    } end context_written_55\n    write_output(\"\\n\");\n    start context_written_56 {\n        constant SHOWN_56__COUNT_I := DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_56__COUNT_I}\");\n        leave context_written_56;\n    } end context_written_56\n    write_output(\"\\n\");\n    start context_written_57 {\n        constant SHOWN_57__COUNT_I := -DIVIDEND__COUNT_I mod DIVISOR__COUNT_I;\n        write_output(\"{SHOWN_57__COUNT_I}\");\n        leave context_written_57;\n    } end context_written_57\n    write_output(\"\\n\");\n    return;\n}\n";
 
-    pub(crate) const CHECK_ZERO: &str = "procedure main(void) {\n    variable z__count_i range ? := 0;\n    constant SHOWN_60__COUNT_I := (DIVIDEND__COUNT_I / z__count_i).round_toward_zero();\n    write_output(\"{SHOWN_60__COUNT_I}\");\n    return;\n}\nconstant DIVIDEND__COUNT_I := 7__count_i;\n";
+    pub(crate) const CHECK_ZERO: &str = "procedure main(void) {\n    variable z__count_i range 0 .. 9__count_i := 0;\n    constant SHOWN_60__COUNT_I := (DIVIDEND__COUNT_I / z__count_i).round_toward_zero();\n    write_output(\"{SHOWN_60__COUNT_I}\");\n    return;\n}\nconstant DIVIDEND__COUNT_I := 7__count_i;\n";
 
     pub(crate) const CHECK_ORDERED: &str = "constant START__COUNT_I := 5__count_i;
 constant LOW_BAR__COUNT_I := 3__count_i;
@@ -5127,12 +5217,12 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000__count_i .. 1_
         // A row index out of range is reported at the row, the window at
         // the view, identically on both engines.
         // The numbers are named after `main`, which keeps the view on line
-        // 4; the window's start is a variable, since a constant one past
-        // the row is a check error (L0726).
+        // 4; the row and the window's start are variables, since a
+        // constant one past the row is a check error (L0726).
         let names = "constant ROWS__COUNT_I := 3__count_i;\nconstant LAST_COLUMN__COUNT_I := 4__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n";
         for (view, message) in [
             (
-                "[x: first + ROWS__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
+                "[x: first + (at__count_i - 1__count_i), y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
                 "index 3 is outside 0..2",
             ),
             (
@@ -5283,7 +5373,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000__count_i .. 1_
                 .unwrap_or_default()
         };
         let sizeless = "procedure main(void) {\n    variable word__text := \"abc\";\n    write_output(word__text[first + 1__count_i]);\n    return;\n}\n";
-        assert!(help(sizeless, "L0609").contains("declare it as `word__text[N]`"));
+        assert!(help(sizeless, "L0609").contains("`variable word__text[80__count_i] := ...;`"));
         // A constant takes its size from its text (R109), so it indexes.
         let sized = "constant ABC__TEXT := \"abc\";\nprocedure main(void) {\n    write_output(ABC__TEXT[first + 1__count_i]);\n    return;\n}\n";
         let d = check_source(sized);
@@ -6408,8 +6498,8 @@ c
     pub(crate) fn row_errors() -> Vec<(String, &'static str, u32)> {
         let row_of = "function row_of__count_i(first__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    variable row__count_i[2__count_i] range ? := { all := first__count_i };\n    return row__count_i;\n}\n";
         [
-            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
-            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    write_output(\"{g__count_i[x: first + at__count_i, y: first]}\");\n", "L1001", 8),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range 0 .. 9__count_i := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
+            ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    variable at__count_i range 0 .. 9__count_i := ROWS__COUNT_I;\n    write_output(\"{g__count_i[x: first + at__count_i, y: first]}\");\n", "L1001", 8),
             ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 1__count_i };\n    g__count_i[x: first, y: all] := row_of__count_i(1__count_i);\n", "L1011", 7),
             ("    variable g__character[x: 2__count_i, y: 3__count_i] := { all := \" \" };\n    g__character[x: first + 1__count_i, y: all] := \"abcd\";\n", "L1011", 7),
             ("    variable g__count_i[x: 2__count_i, y: 3__count_i] range ? := {\n        row_of__count_i(0),\n        row_of__count_i(1__count_i),\n    };\n    write_output(\"{g__count_i[x: first, y: first]}\");\n", "L1011", 7),
@@ -6625,7 +6715,8 @@ procedure main(void) {
             let src = main_with(&format!(
                 "    constant XS_LENGTH__COUNT_I := 2__count_i;\n    constant FAR_BACK__COUNT_I := 9__count_i;\n    variable xs__count_i[2__count_i] range ? := {{ all := 0 }};\n    write_output(\"{{xs__count_i[{index}]}}\");\n"
             ));
-            assert_eq!(run(&src), Err(vec!["L1001"]), "{index}");
+            // Known when compiling, it is an error then (R100, LN-1487).
+            assert_eq!(codes(&src), vec!["L0726"], "{index}");
         }
     }
 
@@ -7095,7 +7186,7 @@ procedure main(void) {
             ),
             (
                 "    write_output(xs__count_i[-1__count_i]);\n",
-                "xs__count_i[first - 1__count_i]",
+                "xs__count_i[last]",
             ),
             (
                 "    write_output(xs__count_i[i__count_i + first]);\n",
@@ -7143,12 +7234,16 @@ procedure main(void) {
         }
         // Every anchor, with and without a count; a chain of `+` counts.
         assert_eq!(run(&anchors_program()).unwrap(), ANCHORS_OUTPUT);
-        // A position before `first` stops, never wrapping around.
+        // A position before `first` is an error, never wrapping around:
+        // known when compiling, it is reported then (R100, LN-1487).
         assert_eq!(
-            run(&body(
+            check_source(&body(
                 "    write_output(\"{xs__count_i[first - 1__count_i]}\");\n"
-            )),
-            Err(vec!["L1001"])
+            ))
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+            vec!["L0726"]
         );
         // Map keys are keys, not positions; array sizes are capacities.
         assert!(check_source(&main_with(

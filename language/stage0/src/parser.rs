@@ -314,11 +314,26 @@ impl<'a> Parser<'a> {
         }
         let found = self.peek().describe();
         let span = self.span();
-        self.diags.push(Diagnostic::error(
-            "L0201",
-            span,
-            format!("expected {what}, found {found}"),
-        ));
+        let d = Diagnostic::error("L0201", span, format!("expected {what}, found {found}"));
+        // Operators from other languages (LN-1480).
+        let prev = &self.toks[self.pos.saturating_sub(1)].tok;
+        let help = match (prev, self.peek()) {
+            (Tok::Star, Tok::Star) => Some(
+                "Lane has no power operator `**`: multiply, `(x * x) * x`",
+            ),
+            (Tok::Lt, Tok::Gt) => Some("Lane writes `!=` for differ"),
+            (_, Tok::Question) => Some(
+                "Lane has no `? :`: choose in a context, `start context_x if c {` with one assignment in each arm, then `} else {`, each arm ending `leave context_x;`",
+            ),
+            (_, Tok::DotDot) if what == "`{`" => Some(
+                "a `for` takes an array or a collection; to count, write `start loop_i if loop_i.restarts() < 10__count_i {`, where `loop_i.restarts()` counts the passes from 0, and end the body with `restart loop_i;`",
+            ),
+            _ => None,
+        };
+        self.diags.push(match help {
+            Some(h) => d.with_help(h),
+            None => d,
+        });
     }
 
     fn expect(&mut self, t: Tok, what: &str) -> PResult<Span> {
@@ -337,9 +352,21 @@ impl<'a> Parser<'a> {
                 end_col: prev.end_col + 1,
                 file: prev.file,
             };
+            // `a // b;` is code cut short by a comment (LN-1490).
+            let cut = self.source.and_then(|src| {
+                let line = src.lines().nth(prev.end_line.saturating_sub(1) as usize)?;
+                let rest = line.get(prev.end_col.saturating_sub(1) as usize..)?;
+                let comment = rest.trim_start().strip_prefix("//")?;
+                comment.trim_end().ends_with(';').then_some(())
+            });
+            let help = if cut.is_some() {
+                "`//` starts a comment, so the rest of this line isn't code: whole-number division is `(a / b).round_toward_negative()`, as Python's `//` is (L0717)"
+            } else {
+                "every statement ends with `;`"
+            };
             self.diags.push(
                 Diagnostic::error("L0213", at, "missing `;` at the end of this line")
-                    .with_help("every statement ends with `;`"),
+                    .with_help(help),
             );
             Ok(at)
         } else {
@@ -363,8 +390,27 @@ impl<'a> Parser<'a> {
                 "Lane writes `for` on a context's start line",
                 "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each",
             ),
-            "break" => ("Lane has no `break`", "write `leave loop_name;`"),
-            "continue" => ("Lane has no `continue`", "write `restart loop_name;`"),
+            "break" => (
+                "Lane has no `break`",
+                "write `leave loop_name;`, naming the loop to leave (a loop is `start loop_name ... end loop_name`)",
+            ),
+            "continue" => (
+                "Lane has no `continue`",
+                "write `restart loop_name;`, naming the loop to run again",
+            ),
+            // LN-1493: types live in recipes, and imports are `use`.
+            "struct" | "class" | "union" | "interface" | "typedef" => (
+                "Lane declares records in a `.recipe` file, not in a `.lane` file",
+                "write `record point {` in a recipe, then one field per line, `x__count_i range 0 .. 99__count_i;`, then `}`; a value of it is named `here__point`",
+            ),
+            "enum" => (
+                "Lane declares an enumeration as a `choice`, in a `.recipe` file",
+                "write `choice heading {` in a recipe, then one member per line, `NORTH__HEADING,`, then `}`",
+            ),
+            "import" | "include" | "require" | "from" | "using" => (
+                "Lane imports with `use`",
+                "write `use local module_name { item__unit };` at the top of the file, listing what you use; a path is written with `::`, `use local common::parsing { ... };`",
+            ),
             "elif" | "elsif" | "elseif" => (
                 "Lane writes `else if`",
                 "start context_name if a { ... } else if b { ... } else { ... } end context_name",
@@ -391,18 +437,14 @@ impl<'a> Parser<'a> {
     fn check_foreign(&mut self) -> bool {
         if let Tok::Ident(text) = self.peek().clone() {
             let next = self.peek_at(1).clone();
+            let lower = text.to_ascii_lowercase();
+            // `break;` and `continue;` are the words themselves (LN-1492).
             let used_as_name = matches!(
                 next,
-                Tok::Assign
-                    | Tok::LParen
-                    | Tok::LBracket
-                    | Tok::PlusPlus
-                    | Tok::MinusMinus
-                    | Tok::Semi
-            );
-            if let (Some((msg, help)), false) =
-                (Self::foreign_hint(&text.to_ascii_lowercase()), used_as_name)
-            {
+                Tok::Assign | Tok::LParen | Tok::LBracket | Tok::PlusPlus | Tok::MinusMinus
+            ) || (next == Tok::Semi
+                && !matches!(lower.as_str(), "break" | "continue"));
+            if let (Some((msg, help)), false) = (Self::foreign_hint(&lower), used_as_name) {
                 let span = self.span();
                 self.diags.push(
                     Diagnostic::error("L0212", span, format!("{msg} (found `{text}`)"))
@@ -761,7 +803,7 @@ impl<'a> Parser<'a> {
         let name = self.name("a type name, such as `wire_name`")?;
         self.expect_kw(
             Kw::Is,
-            "`is` (a named text type is `type Name is text[N];`)",
+            "`is` (a named text type is `type wire_name is text[2__count_i];`)",
         )?;
         let base = self.name("`text`")?;
         self.expect(Tok::LBracket, "`[` and the number of characters")?;
@@ -1519,12 +1561,11 @@ impl<'a> Parser<'a> {
         if crate::names::unit(&name.norm).and_then(crate::names::letter) != Some('i') {
             return;
         }
-        // A variable's value other than 0 or 1 is named by a constant
-        // (R108, L0851), which reports it as written.
-        if !is_const && v > 1 {
-            return;
-        }
+        let _ = is_const;
         match i64::try_from(v) {
+            // A bare one other than 0 stays as written, so L0311 shows it
+            // as written, `0xFF`, and names it `0xFF__count_i` (LN-1459).
+            Ok(_) if v != 0 => {}
             Ok(n) => e.kind = ExprKind::Int(n.to_string().into()),
             Err(_) => self.diags.push(
                 Diagnostic::error(
@@ -3536,8 +3577,11 @@ impl<'a> Parser<'a> {
         }
         // A collection has one capacity, which the checker says (L0820).
         if dims.len() > 1 && crate::names::collection_of(&name.norm).is_none() {
+            // `grid[H][W]` is rows, then columns, as C writes it: the last
+            // bracket runs along `x` (LN-1464).
             let sizes: Vec<String> = dims
                 .iter()
+                .rev()
                 .zip(DIMENSION_EXAMPLES)
                 .map(|(d, n)| format!("{n}: {}", self.text_of(d.span)))
                 .collect();

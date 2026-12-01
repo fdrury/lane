@@ -362,7 +362,7 @@ fn a_size_known_only_when_running_is_l0852() {
         assert!(
             e.help
                 .as_deref()
-                .is_some_and(|h| h.contains("R109") && h.contains("[N]")),
+                .is_some_and(|h| h.contains("R109") && h.contains("[64__count_i]")),
             "{e:#?}"
         );
     }

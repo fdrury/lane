@@ -120,9 +120,20 @@ pub fn bare(e: &Expr, shown: &str) -> Diagnostic {
         e.span,
         format!("`{shown}` is a number without its name"),
     )
-    .with_help(format!(
-        "write it with its unit and letter after `__`, the unit of where it stands: `{shown}__count_i` for how many, `{shown}__metres_i` beside metres; only `0` is written bare (LN-1144)"
-    ))
+    .with_help({
+        // One wording with `bare_named`'s (LN-1485).
+        let digits = shown.strip_suffix('f').unwrap_or(shown);
+        let letter = if shown.ends_with('f') {
+            'f'
+        } else if shown.contains('.') {
+            'q'
+        } else {
+            'i'
+        };
+        format!(
+            "write `{digits}__count_{letter}` if it counts, or `{digits}__metres_{letter}` beside metres: the number with the unit and letter of where it stands; only `0` is written bare (LN-1144)"
+        )
+    })
 }
 
 struct Checker {
@@ -400,7 +411,7 @@ impl Checker {
                             format!("`{}` is a bit pattern in an expression: name it", show_bits(*v)),
                         )
                         .with_help(format!(
-                            "declare it once and use its name, e.g. `constant MEANING__BITS32 := {};`, named for what it selects; a bit pattern has no unit to carry, so only `0x0` and `0x1` are written in expressions (R108)",
+                            "declare it once and use its name, e.g. `constant MEANING__BITS32 := {0};`, named for what it selects; a bit pattern has no unit to carry, so only `0x0` and `0x1` are written in expressions (R108); a whole number written in hex carries its name, `{0}__count_i` (LN-994)",
                             show_bits(*v)
                         )),
                     );

@@ -22,4 +22,11 @@ impl Span {
             file: self.file,
         }
     }
+
+    /// Whether `inner` lies within this span, in the same file.
+    pub fn contains(&self, inner: &Span) -> bool {
+        self.file == inner.file
+            && (self.line, self.col) <= (inner.line, inner.col)
+            && (inner.end_line, inner.end_col) <= (self.end_line, self.end_col)
+    }
 }

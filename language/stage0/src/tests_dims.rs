@@ -213,18 +213,19 @@ fn every_dimension_is_named_in_declaration_order() {
         help.unwrap(),
         "write `grid__count_i[x: last, y: first + 1__count_i]`: one order, so each element is written one way"
     );
-    // Positions in brackets of their own, and a row.
+    // Positions in brackets of their own, and a row: as C writes them,
+    // `grid[y][x]`, the last bracket runs along `x` (LN-1464).
     let (code, _, help) = one("    grid__count_i[first + 1__count_i][first] := 1__count_i;\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `grid__count_i[x: first + 1__count_i, y: first]`"));
+        .starts_with("write `grid__count_i[x: first, y: first + 1__count_i]`"));
     let (code, _, help) =
         one("    grid__count_i[all][first + 1__count_i] := { all := 1__count_i };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `grid__count_i[x: all, y: first + 1__count_i]`"));
+        .starts_with("write `grid__count_i[x: first + 1__count_i, y: all]`"));
     // A length says whose.
     let (code, _, help) = one("    write_output(\"{grid__count_i.capacity()}\");\n");
     assert_eq!(code, "L0633");
@@ -255,12 +256,13 @@ fn every_dimension_is_named_in_declaration_order() {
     );
     assert_eq!(code, "L0638");
     assert!(help.unwrap().starts_with("write `row__count_i[first]`"));
-    // A declaration names every dimension, each once, never a keyword.
+    // A declaration names every dimension, each once, never a keyword;
+    // `[H][W]` is rows, then columns, so `x` runs along `W` (LN-1464).
     let (code, _, help) = one("    variable old__count_i[4__count_i][3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
-        .starts_with("write `old__count_i[x: 4__count_i, y: 3__count_i]`"));
+        .starts_with("write `old__count_i[x: 3__count_i, y: 4__count_i]`"));
     let (code, _, _) = one("    variable dup__count_i[x: 4__count_i, x: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n");
     assert_eq!(code, "L0635");
     let (code, message, _) =

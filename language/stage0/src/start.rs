@@ -155,8 +155,9 @@ pub fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnos
                 ),
             )
             .with_help(format!(
-                "declare `choice {stem}_status {{ SUCCESS__{STEM}_STATUS, FAILED__{STEM}_STATUS, }}` \
-                 and its `encoding {stem}_status exit_code {{ ... }}` in a recipe, then write \
+                "declare in a recipe `choice {stem}_status {{`, then `SUCCESS__{STEM}_STATUS,` and \
+                 `FAILED__{STEM}_STATUS,` on lines of their own, then `}}` (one member per line, \
+                 L0603), and its `encoding {stem}_status exit_code {{` likewise, then write \
                  `procedure {stem}__{stem}_status(void)`; or give nothing, to exit with 0",
                 STEM = stem.to_ascii_uppercase(),
             )));

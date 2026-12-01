@@ -50,9 +50,14 @@ COMMANDS
       so its locals are static memory, not stack. If the main procedure gives a
       result, it is a status the program declares, a choice, and its
       recipe gives each member an exit code (R122):
-        choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
-        encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0,
-            FAILED__HEAD_STATUS := 1, }
+        choice head_status {
+            SUCCESS__HEAD_STATUS,
+            FAILED__HEAD_STATUS,
+        }
+        encoding head_status exit_code {
+            SUCCESS__HEAD_STATUS := 0,
+            FAILED__HEAD_STATUS := 1,
+        }
       (one member per line), and `procedure head__head_status(void)`
       ends with `return FAILED__HEAD_STATUS;` to fail. A main procedure
       that gives nothing exits with 0; a failed run-time check exits
@@ -321,7 +326,7 @@ COMMANDS
 
   floats <file.lane>
       Lists every float literal that isn't exact in binary, with the
-      float it names, its exact decimal value: `0.1f` (binary64) names
+      float it names, its exact decimal value: `0.1__count_f` (binary64) names
       0.1000000000000000055511151231257827021181583404541015625. Each is
       accepted, rounded once to nearest even at its width (binary32 in a
       unit whose recipe says `float 32`), and listed for review.
@@ -384,7 +389,10 @@ COMMANDS
       are in language/docs/certification.md (sections 1 and 7).
 
   explain <CODE>
-      Full explanation of an error code, with how to fix it.
+      Full explanation of an error code, with how to fix it (`L0311`;
+      `311` and `L311` work too).
+  explain --list
+      Every error code with its title.
 
   keywords [--json]
       Lists every keyword with its kind, marked current or planned, and
@@ -411,7 +419,7 @@ RANGES OF WHOLE NUMBERS
       variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };
       function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000__count_i {
       procedure visit(x__count_i range 0 .. 511__count_i) {
-  Parameters, results, record fields, and module-level variables declare
+  Parameters, results, record fields, and file-level variables declare
   their range: they are where values cross from one part of a program to
   another. A local variable may write `range ?` instead, and the compiler
   calculates it from everything stored in it:
@@ -427,17 +435,20 @@ RANGES OF WHOLE NUMBERS
   Long numbers group their digits with `_`, by threes (or by fours in
   hex and binary), so a missing digit shows: 4_294_967_295, 0xFFFF_FFFF.
   Five digits or more must be grouped this way, four or fewer never are
-  (L0107). Hex and binary are bit patterns; a whole number is decimal,
-  except that a raw code may be binary or hex as the whole value of its
-  constant or variable (LN-994):
-      constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111; Division says how it rounds unless it is exact (L0717):
+  (L0107). Every number but 0 carries its name, its unit and letter
+  after `__` (L0311): `1__count_i`, `2.5__volts_q`, `0.5__count_f`. Bare
+  hex and binary are bit patterns; a whole number may be written in
+  binary or hex too, a raw code, named as any number is (LN-994):
+      constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;
+  Division says how it rounds unless it is exact (L0717):
       variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
 
   A float (`_f`) is an IEEE 754 binary64 number (binary32 where its
   unit's recipe says `unit volts float 32;`), never NaN or infinite:
   a divisor of zero stops the program (L1002), and so does a result too
-  large (L1009). Its literals show their fraction and end in `f` (`0.5f`);
-  an exponent always shows its sign (`6.022e+23f`, `1.0e-300f`).
+  large (L1009). Its literals show their fraction (`0.5__count_f`,
+  `1.0__metres_f`); an exponent always shows its sign
+  (`6.022e+23__count_f`, `1.0e-300__count_f`).
   It meets a whole number only through `to_float(n)` and a rounding
   method (`x__metres_f.round_nearest_even()`). `square_root(x)` is
   correctly rounded, in the root of x's unit (`square_metres` gives
@@ -547,7 +558,7 @@ TWO RULES THAT SHAPE EVERY BLOCK
   assignment to write). Methods never change their receiver, so
   collections are updated by assignment too (L0809):
       todo__point_queue := todo__point_queue.add(next__point);
-      constant NEXT__POINT_N := todo__point_queue.first();
+      next__point_n := todo__point_queue.first();
       todo__point_queue := todo__point_queue.without_first();
   It is a rule of the language that `x := x.method(...)`, with the same
   variable on both sides, updates `x` in place: no copy is made, so
@@ -645,7 +656,6 @@ POSITIONS: ANCHORED INDICES
       x[first]            the first position
       x[first + i]        i positions after it (`first + y + 1__count_i`)
       x[last]             the last position; `x[last - 1__count_i]` too
-      line__text[line__text.used()]      just after the used text
       x[first + loop_walk.restarts()]    the pass number of a loop
       x[at__index_i + 1__count_i]   after a position in an `index` value
       line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]
@@ -709,7 +719,7 @@ VIEWS: WINDOWS INTO ARRAYS
   the block writes the array later, it holds a copy (as large as the
   array); otherwise it reads the array in place and copies nothing
   (`lane ir` says which). A view is never stored in a variable, a field,
-  or a module-level constant. Its bounds are checked when it is made
+  or a file-level constant. Its bounds are checked when it is made
   (L1001), unless constants or ranges prove them (`lane ranges`).
 
 ARRAY OPERATIONS
@@ -736,7 +746,7 @@ ARRAYS INDEXED BY A CHOICE
           SOUTH__HEADING := WEST__HEADING,
           WEST__HEADING := NORTH__HEADING,
       };
-      variable registers__count_i[register] := { all := 0 };
+      variable registers__count_i[register] range ? := { all := 0 };
   The list names every member exactly once, or starts with `all := 0,`
   and names only the members that differ. Index it with a value of
   the choice: `RIGHT_OF__HEADING[facing__heading]`. A for-each visits
@@ -773,6 +783,9 @@ LEARN MORE
   - Example programs: language/examples/, and the showcase programs at
     https://github.com/fdrury/lane-examples
 "#;
+
+/// The program `lane preheat` runs on the virtual machine: it writes 42.
+const PREHEAT_PROGRAM: &str = "constant SIX__COUNT_I := 6__count_i;\nconstant SEVEN__COUNT_I := 7__count_i;\nprocedure preheat(void) {\n    constant ANSWER__COUNT_I := SIX__COUNT_I * SEVEN__COUNT_I;\n    write_output(\"{ANSWER__COUNT_I}\\n\");\n    return;\n}\n";
 
 /// Run the installation checks, explaining each result.
 pub fn preheat() -> ExitCode {
@@ -829,15 +842,27 @@ pub fn preheat() -> ExitCode {
 
     // 3. The virtual machine.
     let mut out = Vec::new();
-    let src = "constant SIX__COUNT_I := 6;\nconstant SEVEN__COUNT_I := 7;\nprocedure preheat(void) {\n    constant ANSWER__COUNT_I := SIX__COUNT_I * SEVEN__COUNT_I;\n    write_output(\"{ANSWER__COUNT_I}\\n\");\n    return;\n}\n";
-    match crate::run_source(src, "preheat", PathBuf::from("."), &mut out) {
+    match crate::run_source(PREHEAT_PROGRAM, "preheat", PathBuf::from("."), &mut out) {
         Ok(_) if out == b"42\n" => {
-            ok("The Lane virtual machine runs programs (this is how `lane run` works today).")
+            ok("The Lane virtual machine runs programs (this is how `lane run` works).")
         }
-        _ => {
+        result => {
             problems += 1;
+            // What went wrong, so a report can say (LN-1467).
+            let codes: Vec<&str> = match &result {
+                Ok(_) => Vec::new(),
+                Err(diags) => diags.iter().map(|d| d.code).collect(),
+            };
             bad(
-                "The Lane virtual machine didn't run a test program correctly.",
+                &format!(
+                    "The Lane virtual machine didn't run a test program correctly: it wrote {:?}{}.",
+                    String::from_utf8_lossy(&out),
+                    if codes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" and reported {}", codes.join(", "))
+                    }
+                ),
                 "Please report this, including the output of `lane preheat`.",
             );
         }
@@ -853,7 +878,7 @@ pub fn preheat() -> ExitCode {
         match result {
             Some(o) if o.status.success() => ok(
                 "Native target \"this Windows PC\" (x86-64): Lane can build and run a \
-                 real .exe on this machine. (Compiling Lane programs to it is in progress.)",
+                 real .exe on this machine (`lane build`).",
             ),
             _ => {
                 problems += 1;
@@ -908,5 +933,22 @@ fn normalize(p: &Path) -> String {
         s.to_ascii_lowercase()
     } else {
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `lane preheat`'s own program checks and runs (LN-1467).
+    #[test]
+    fn the_preheat_program_runs() {
+        let mut out = Vec::new();
+        let result = crate::run_source(
+            super::PREHEAT_PROGRAM,
+            "preheat",
+            std::path::PathBuf::from("."),
+            &mut out,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(out, b"42\n");
     }
 }

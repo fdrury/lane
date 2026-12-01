@@ -888,6 +888,8 @@ fn lex_in(
     let mut proof_line = 0u32;
     // The line of the last token, to see where a line starts.
     let mut last_line = 0u32;
+    // The second character of `&&` or `||`, reported with the first.
+    let mut paired = false;
     loop {
         // Skip whitespace and comments.
         loop {
@@ -1753,11 +1755,41 @@ fn lex_in(
                 // statement in the parser.
                 if b.is_ascii() && !b.is_ascii_control() {
                     let t = make(&c, Tok::Error);
-                    diags.push(Diagnostic::error(
-                        "L0101",
-                        t.span,
-                        format!("unexpected character `{}`", b as char),
-                    ));
+                    // C's operators get Lane's word (LN-1480); `&&` and
+                    // `||` are reported once, at their first character.
+                    let second = std::mem::take(&mut paired);
+                    let pair = matches!(b, b'&' | b'|') && c.peek() == Some(b);
+                    paired = pair;
+                    let word = match b {
+                        b'&' => Some(("and", "`(a > 0) and p__flag`; `and` stops early, as `&&` does, and is bitwise on bit patterns")),
+                        b'|' => Some(("or", "`(a > 0) or p__flag`; `or` stops early, as `||` does, and is bitwise on bit patterns")),
+                        b'^' => Some(("xor", "`a__flag xor b__flag`, or bitwise on bit patterns; there is no power operator: multiply")),
+                        b'~' => Some(("not", "`not p__flag`, or bitwise on bit patterns")),
+                        _ => None,
+                    };
+                    if !second {
+                        let shown = if pair {
+                            format!("{0}{0}", b as char)
+                        } else {
+                            (b as char).to_string()
+                        };
+                        diags.push(match word {
+                            Some((w, example)) => Diagnostic::error(
+                                "L0101",
+                                t.span,
+                                format!(
+                                    "unexpected character `{}`: Lane writes `{w}`, not `{shown}`",
+                                    b as char
+                                ),
+                            )
+                            .with_help(format!("write `{w}`: {example}")),
+                            None => Diagnostic::error(
+                                "L0101",
+                                t.span,
+                                format!("unexpected character `{}`", b as char),
+                            ),
+                        });
+                    }
                     out.push(t);
                 } else if !(0x80..0xC0).contains(&b) {
                     out.push(make(&c, Tok::Error));

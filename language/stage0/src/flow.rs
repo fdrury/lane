@@ -846,7 +846,7 @@ pub fn report(flows: &[Flow], file_of: &dyn Fn(Span) -> String) -> String {
         }
         if !f.globals.is_empty() {
             out.push_str(&format!(
-                "      reads module-level {} (being removed, LN-545)\n",
+                "      reads file-level {} (being removed, LN-545)\n",
                 f.globals.iter().cloned().collect::<Vec<_>>().join(", ")
             ));
         }

@@ -162,6 +162,27 @@ pub fn check(program: &Program, table: &Table) -> Vec<Diagnostic> {
     p.diags
 }
 
+/// The help for an operator on types it never takes, where a habit from
+/// another language explains it (LN-1468).
+fn binary_help(op: BinOp, l: T, r: T) -> Option<&'static str> {
+    let shift = matches!(
+        op,
+        BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+    );
+    match (op, l, r) {
+        (BinOp::Add, T::Char, _) | (BinOp::Add, _, T::Char) => Some(
+            "`+` adds numbers; text is built with holes, `\"{a__text}{b__text}\"` (LN-234), and a character's code is `character_code(c)`",
+        ),
+        (BinOp::Sub, T::Char, T::Char) => Some(
+            "a character isn't a number: a digit's value is `character_code(c__character) - character_code(\"0\")`, a whole number",
+        ),
+        _ if shift && (l == T::Number || r == T::Number) && !matches!(l, T::Bits(_)) => Some(
+            "`<<`, `>>`, `<<%` and `>>%` shift a bit pattern (`bits8` to `bits64`) by a count, `to_bits64(n) << 2__count_i`; to scale a whole number, multiply it, `n * 4__count_i`",
+        ),
+        _ => None,
+    }
+}
+
 impl Pass<'_> {
     fn err(&mut self, span: Span, msg: String) {
         self.diags
@@ -421,7 +442,7 @@ impl Pass<'_> {
                 // a whole-number constant's or variable's whole value.
                 self.diags.push(
                     Diagnostic::error("L0834", e.span, f.message).with_help(
-                        "a binary or hex literal is a bit pattern (R61); a whole number takes one only as the whole value of its constant's or variable's declaration (`constant NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`, LN-994), so name the code as a constant there, or write it in decimal",
+                        "a bare binary or hex literal is a bit pattern (R61); a whole number written in binary or hex carries its name, as any number does: `0b1111_1111_1111__kilopascals_i` (LN-994, LN-1144)",
                     ),
                 );
             } else if matches!(f.code, "L1010" | "L1017") {
@@ -624,7 +645,12 @@ impl Pass<'_> {
         match result {
             Ok(o) => T::of(o),
             Err(f) if matches!(f.code, "L1010" | "L1017") => {
-                self.err(e.span, f.message);
+                match binary_help(*op, l, r) {
+                    Some(help) => self
+                        .diags
+                        .push(Diagnostic::error("L0834", e.span, f.message).with_help(help)),
+                    None => self.err(e.span, f.message),
+                }
                 T::Unknown
             }
             Err(_) => T::Unknown,
