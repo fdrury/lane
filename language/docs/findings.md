@@ -76,8 +76,8 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1499 | 45 | 5 | 0 | 0 | 0 | 0 | 0 | 50 |
-| **Total** | | **318** | **54** | **102** | **342** | **8** | **1** | **2** | **827** |
+| Help audit, 2026-11-30 | 1450-1505 | 6 | 5 | 0 | 45 | 0 | 0 | 0 | 56 |
+| **Total** | | **279** | **54** | **102** | **387** | **8** | **1** | **2** | **833** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -9954,140 +9954,140 @@ single character says `char_as_text L0 text` or `characters`.
 An agent with no design history learned Lane from `lane --help`, the README, the reference card, STARTER.md, the AoC template and the errors alone, wrote about 35 programs and 60 one-line probes, and checked every `lane explain` entry and every card block. It found the reference card right (every block checks), and praised the unit messages (L0710, L0712, L0713, L0715, L0717), the hints for common habits (`let`, `+=`, `%`, `print`), the module messages and the run-time errors. The problems:
 
 #### LN-1450: `argument(k)` stored in a text constant checks clean and always stops
-- Status: open
+- Status: fixed (697a889): `argument(k)` stored in text or characters is L0818 when checking, and L0852's help says to pass it straight to a `name__byte[]` parameter or `write_output`
 - Source: fresh-eyes help audit (an agent with no design history, learning Lane from `--help`, the README, the reference card, STARTER.md and the errors alone), 2026-11-30
 - Rules: L1010, L1011, L0852
 
 `constant ARG__TEXT[64__count_i] := argument(k);` passes `lane check` and stops at run time with L1010; following L0852's help (`ARG__BYTE[64__count_i]`) stops with L1011. A certain failure must be reported when checking (R100), and the help should say that `argument(k)` is bytes of run-time length, passed straight to a `name[]` parameter or `write_output`.
 
 #### LN-1451: L0502's help offers `restart` for an `if` context
-- Status: open
+- Status: fixed (697a889): L0502 on a context that isn't a loop offers `leave` (or `return`), never `restart`
 - Source: help audit, 2026-11-30
 - Rules: L0502, L0307
 
 On an `if` context that falls off its end, the help says to end every path with `leave` or `restart`; `restart` gives L0307 and would loop. Offer `leave` (or `return`) only.
 
 #### LN-1452: L0627's help writes a declaration that is L0902 and L0720
-- Status: open
+- Status: fixed (697a889): L0627's help writes `variable a__count_i_n range ?;`, lower case with a whole number's range, and its, L0628's and L0629's explanations do too
 - Source: help audit, 2026-11-30
 - Rules: L0627, L0902, L0720
 
 The help and explanation give `variable A__COUNT_I_N;`; it should be `variable a__count_i_n range ?;`.
 
 #### LN-1453: Recipe text-type examples use bare sizes
-- Status: open
+- Status: fixed (697a889): L0243's help names the text type's size and the array (`type word is text[3__count_i];`, `WORDS__WORD`), and every `text[N]` in help and explanations is named
 - Source: help audit, 2026-11-30
 - Rules: L0243, L0821, L0801, L0819, L0829, L0311
 
 `type word is text[8];` and `WORDS__word[N]` in L0243's help, `text[2]` in L0821's help and L0801, L0819, L0829's explanations, `text[80]` in L0243's: each is L0311 now; should be `text[8__count_i]` and `WORDS__WORD`.
 
 #### LN-1454: L0311 suggests a fixed-point number in float code
-- Status: open
+- Status: fixed (697a889): L0311 names a bare number beside a float `_f`, and a bare decimal gets no L0305 beside its L0311
 - Source: help audit, 2026-11-30
 - Rules: L0311, L0305
 
 In `d__metres_f * 0.5` the help gives `0.5__count_q`, which is L0305; it should be `0.5__count_f`.
 
 #### LN-1455: `xs[-1]`'s help points before the start
-- Status: open
+- Status: fixed (697a889): `xs[-1]` gets `xs[last]`, and `-k` gets `last - (k - 1)`
 - Source: help audit, 2026-11-30
 - Rules: L0827
 
 The help gives `xs__count_i[first - 1]`, always out of range and with a bare `1`; someone writing `-1` means the last item, `xs[last]`.
 
 #### LN-1456: L0827's help keeps or adds errors
-- Status: open
+- Status: fixed (697a889): L0827's help names its bare numbers, takes an index value as the anchor, and L0633 rewrites `g[y][x]` with each position anchored, the inner L0827s not reported again
 - Source: help audit, 2026-11-30
 - Rules: L0827, L0716, L0826, L0633
 
 `xs[i + 1]` gets `xs[first + i + 1]` (bare `i` and `1` remain); `t[first + a * b + c]` gets two anchors (L0716, L0826); `g[y][x]` gets `g[loop_y.restarts()][...]`, keeping the `[][]` form L0633 refuses.
 
 #### LN-1457: L0716's help mixes `+` and `-`
-- Status: open
+- Status: fixed (697a889): L0716's help puts an operation in parentheses before `- start__index_i`
 - Source: help audit, 2026-11-30
 - Rules: L0716, L0301
 
 The help gives `i__count_i + j__index_i - start__index_i`, which is L0301.
 
 #### LN-1458: L0303's explanation example is L0311
-- Status: open
+- Status: fixed (697a889): L0303's example is `1.5__count_q`
 - Source: help audit, 2026-11-30
 - Rules: L0303, L0311
 
 `constant GAIN__COUNT_Q delta 1/256 := 1.5;` gets L0311.
 
 #### LN-1459: L0834's explanation calls a bare hex constant valid
-- Status: open
+- Status: fixed (697a889): a bare hex constant's L0311 shows `0xFF` and names it `0xFF__count_i`; L0834's explanation and help, and L0851's help, say a hex whole number carries its name
 - Source: help audit, 2026-11-30
 - Rules: L0834, L0311
 
 It calls `constant MASK__COUNT_I := 0xFF;` valid, but it is L0311, whose message shows `255` and suggests `255__count_i` instead of `0xFF__count_i`.
 
 #### LN-1460: The retired `for all` view form is still taught
-- Status: open
+- Status: fixed (697a889): L0891, L0826, L0852, L0823 and L0927 write views to `last`, never `for all`
 - Source: help audit, 2026-11-30
 - Rules: L0891, L0826, L0852, L0231
 
 L0891 uses `bits[first + 15 for all]`, which L0231 refuses; L0826 and L0852 still describe the old form as current.
 
 #### LN-1461: L0631's help puts a choice on one line
-- Status: open
+- Status: fixed (697a889): L0631's and L0836's help, and `lane help`, give a choice one member per line
 - Source: help audit, 2026-11-30
 - Rules: L0631, L0603
 
 It suggests `choice status_status { SUCCESS__..., FAILED__..., }`, which in a recipe is L0603 three times; show one member per line.
 
 #### LN-1462: L0606 on a constant blames parameters
-- Status: open
+- Status: fixed (697a889): L0606 on a constant says it is a constant, and to declare a variable
 - Source: help audit, 2026-11-30
 - Rules: L0606
 
 `K__COUNT_I := 5__count_i;` gets "parameters are read-only copies"; the value is a constant.
 
 #### LN-1463: L0307 says a loop never restarts when a parse error hid its `restart`
-- Status: open
+- Status: fixed (697a889): L0307 is a follow-on error, left out in a routine with a syntax error
 - Source: help audit, 2026-11-30
 - Rules: L0307
 
 After a parse error in the body (an `if` without `start`, an unterminated text), L0307 says `loop_each` never restarts though `restart loop_each;` is there; error recovery should suppress it.
 
 #### LN-1464: L0633's help names a grid's dimensions backwards
-- Status: open
+- Status: fixed (697a889): L0633 reads `grid[H][W]` and `g[y][x]` as C writes them: the last bracket runs along `x`
 - Source: help audit, 2026-11-30
 - Rules: L0633
 
 For `grid[H][W]` it suggests `grid__flag[x: H__COUNT_I, y: W__COUNT_I]`, putting the height on `x`.
 
 #### LN-1465: L0860 says a name has no unit after an earlier error
-- Status: open
+- Status: fixed (697a889): L0860 is not reported for a hole whose name or call is unknown
 - Source: help audit, 2026-11-30
 - Rules: L0860
 
 After an unknown record or an undeclared function, `{x__count_i}` and `{doubled__count_i(...)}` get "its name has no unit" (seen four times); it should be suppressed.
 
 #### LN-1466: An unknown `--main` reports line 0
-- Status: open
+- Status: fixed (3c57b95): an unknown `--main` names the file without a line 0, and its help lists the procedures the file can start at
 - Source: help audit, 2026-11-30
 - Rules: L0623
 
 `lane run p22.lane --main nothere` reports `p22.lane:0:0`, shows line 1 labelled 0, and doesn't list the procedures that exist.
 
 #### LN-1467: `lane preheat` fails its own VM test
-- Status: open
+- Status: fixed (697a889): `lane preheat`'s program names its numbers, a failure says what the VM wrote and reported, and the native line says `lane build` works
 - Source: help audit, 2026-11-30
 - Rules: none
 
 It always says the virtual machine didn't run a test program correctly, with no detail, though `lane run` works; and it says native compiling is in progress, though `lane build` works.
 
 #### LN-1468: L0834's help doesn't fit type mistakes
-- Status: open
+- Status: fixed (697a889): L0834's help on `+` of text says text is built with holes, on `-` of characters how to get a digit's value, and on a shift of a number that shifts need bit patterns
 - Source: help audit, 2026-11-30
 - Rules: L0834, L1010, L1017
 
 On `"a" + "b"`, `"7" - "0"` and `i << 2` it says the program would stop every time; it should say text is built with holes (`"{a}{b}"`), how to get a digit's value, and that shifts need `bits`.
 
 #### LN-1469: L0881's skeleton has no `leave`s
-- Status: open
+- Status: fixed (697a889): L0881's skeleton ends each arm with `leave`
 - Source: help audit, 2026-11-30
 - Rules: L0881, L0502
 
@@ -10101,70 +10101,70 @@ The one-line `on compare` skeleton, copied, is L0502.
 About 150 of 296 explanations, and many help lines, cite `LN-...` and `R..` (L1011 cites "design notes 13.10"); `lane explain R22` and `lane explain LN-1144` say "unknown error code". Options: (a) drop them from user-facing text; (b) make `lane explain` show a rule (R..) from the design notes; (c) both: keep R.. with (b), drop LN-....
 
 #### LN-1471: L0631 says a run-time error exits with 1
-- Status: open
+- Status: fixed (697a889): L0631 says a failed run-time check exits with 70
 - Source: help audit, 2026-11-30
 - Rules: L0631
 
 `--help`, the reference card and the program say 70.
 
 #### LN-1472: L1010's explanation and the README say there are no static types
-- Status: open
+- Status: fixed (697a889): L1010's explanation and the README say what is built: types and units from names, recipes, ranges, the bakery, proofs
 - Source: help audit, 2026-11-30
 - Rules: L1010
 
 "Stage 0 has no static types yet" and "Types, units, .recipe files, the bakery, and proofs are not implemented yet" are stale.
 
 #### LN-1473: L1011's explanation and STARTER.md say text must be the same length
-- Status: open
+- Status: fixed (697a889): L1011's explanation and STARTER.md say text compares at any length and stops only past its capacity
 - Source: help audit, 2026-11-30
 - Rules: L1011
 
 Text of different lengths compares (false) and assigns into a larger capacity; STARTER.md repeats the old rule.
 
 #### LN-1474: STARTER.md's "Other traps" is out of date
-- Status: open
+- Status: fixed (697a889): STARTER.md's other traps: a constant holds a view, `.used()` and `.capacity()`, text compares at any length, a long input is L1011
 - Source: help audit, 2026-11-30
 - Rules: L0311, L0240, L0241, L0620, L1011
 
 Bare numbers in `variable word__text[16] := ...(LENGTH__COUNT_I - 1)`, `.size()` and `.length` recommended though retired, and an over-long input called L0620 where it is L1011.
 
 #### LN-1475: Two meanings of `last` on text
-- Status: open
+- Status: fixed (697a889): L0826 says `last` on text is its last character in use, as L0246 does
 - Source: help audit, 2026-11-30
 - Rules: L0826, L0246
 
 L0826 says `last` on padded text is the last slot; L0246 says it is the last character used.
 
 #### LN-1476: L0106 teaches bare float numbers
-- Status: open
+- Status: fixed (697a889): L0106 and `lane help` teach named floats (`0.5__count_f`), with `0`, `0.0`, `0.0f` the only bare numbers
 - Source: help audit, 2026-11-30
 - Rules: L0106, L0311
 
 It presents `0.5f` and `6.022e+23f`; L0311 now refuses every bare float but `0.0f`.
 
 #### LN-1477: Retired words in explanations
-- Status: open
+- Status: fixed (697a889): L0815 drops `print`, L0504 and L0507 drop "void function", and user-facing text says "file-level" (the IR text keeps its word, LN-1502)
 - Source: help audit, 2026-11-30
 - Rules: L0815, L0504, L0507
 
 L0815 mentions `print` (there is none, L0862); L0504 and L0507 say "void function"; ten explanations say "module-level" where the card says "file-level".
 
 #### LN-1478: L0710 undercounts the built-in units
-- Status: open
+- Status: fixed (697a889): L0710's message and explanation list every built-in unit
 - Source: help audit, 2026-11-30
 - Rules: L0710
 
 It says there are none but `count` and `index`; the card also lists flag, character, text, byte and bits8 to bits64.
 
 #### LN-1479: L0409 offers `_r`, which isn't built, and fires on missing types
-- Status: open
+- Status: fixed (697a889): L0409 drops `_r` from its help and explanation, and on a missing type says no record, choice, outcome or text type of that name is declared (an import's missing type is L0849)
 - Source: help audit, 2026-11-30
 - Rules: L0409
 
 It lists `_r` (fraction) as a representation; on a record, outcome or `text_span` whose type is missing it says a number's name ends with its representation.
 
 #### LN-1480: Only some C and Rust operators get a hint
-- Status: open
+- Status: fixed (697a889): `&&`, `||`, `^`, `~`, `**`, `<>`, `? :` and a `for` over numbers get Lane's word; `&&` and `||` are one error each
 - Source: help audit, 2026-11-30
 - Rules: L0105, L0116, L0201
 
@@ -10185,7 +10185,7 @@ Keywords ignore case, so `True` is `true` with no warning, while a type's case i
 `{AT__INDEX_I_N}` prints `2` and L1001 says "index 5 is outside 0..2", which answers R99's 0-or-1 question. Goes with LN-1392: refuse printing an index (print `at - first`), or print from 1; L1001 should say "first + 5 is past last (first + 2)".
 
 #### LN-1483: Text with no capacity gets three different errors
-- Status: open
+- Status: fixed (697a889): a text variable with no capacity is one error at its declaration (L0609), with its help
 - Source: help audit, 2026-11-30
 - Rules: L0412, L0609
 
@@ -10199,21 +10199,21 @@ Keywords ignore case, so `True` is `true` with no warning, while a type's case i
 An unused import is L0845, but an unused parameter, local, constant, for-each item, private function, a dead store (`x := 5; x := a;`) or a self-assignment gets nothing, though L0508's explanation says dead code is an error. Rust, GCC `-Wall`, SPARK and MISRA C rule 2.2 flag these. Options: (a) each is an error, as L0845; (b) a warning; (c) as now.
 
 #### LN-1485: Two wordings of L0311's help
-- Status: open
+- Status: fixed (697a889): L0311's help has one wording: the named number, then "the number with the unit and letter of where it stands"
 - Source: help audit, 2026-11-30
 - Rules: L0311
 
 Sometimes "the number with the unit of where it stands", sometimes a generic "`1__count_i` for how many, `1__metres_i` beside metres".
 
 #### LN-1486: L0609 misreads joining text
-- Status: open
+- Status: fixed (697a889): L0609 on text in arithmetic says text is built with holes, `out__text := "{out__text}x";`
 - Source: help audit, 2026-11-30
 - Rules: L0609
 
 Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an array; index it"; it should say text is built with holes, `t := "{t}x";`.
 
 #### LN-1487: Certain failures checked clean and stop at run time
-- Status: open
+- Status: fixed (bd272df): an index always past an array of known length is L0726, a divisor always 0 L0727, and `==` of arrays of different known lengths L0922, when checking; the loop case is LN-1500
 - Source: help audit, 2026-11-30
 - Rules: R100, L0834
 
@@ -10227,78 +10227,120 @@ Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an ar
 `if i > 20` when `i` is 0..9, `if true`, `n == n`, identical `if` and `else` arms, `x * 0`, `x + 0` get nothing (MISRA C 14.3, GCC `-Wtype-limits`). Options: (a) an error, as dead code; (b) a warning; (c) as now.
 
 #### LN-1489: Errors in a recipe come last, after a cascade
-- Status: open
+- Status: fixed (697a889): a recipe's errors come first, and the program's unknown-type errors wait for it (LN-1504); a type an imported item uses is already L0849 at the `use` line
 - Source: help audit, 2026-11-30
 - Rules: L0409, L0605, L0807, L0860, L0811
 
 A typo in a recipe gives 10 to 12 misleading errors in the `.lane` file first; leaving `text_span` out of an import reports L0409 inside `common/parsing.liner`. Recipe errors should come first and suppress what depends on them.
 
 #### LN-1490: `//` is read as a comment with no hint
-- Status: open
+- Status: fixed (697a889): `a // b;` gets L0213's help that `//` starts a comment, and division is `(a / b).round_toward_negative()`
 - Source: help audit, 2026-11-30
 - Rules: L0213
 
 `i := i // 2;` gets "missing `;`"; say `//` starts a comment and division is `(a / b).round_toward_negative()`.
 
 #### LN-1491: Familiar built-in names get a bare "not declared"
-- Status: open
+- Status: fixed (697a889): `len`, `abs`, `min`, `max`, `sort`, `sorted`, `None` and others get Lane's word, and `i` for `i__count_i` gets "did you mean"
 - Source: help audit, 2026-11-30
 - Rules: L0605
 
 `len`, `abs`, `min`, `max`, `sort`, `sorted`, `None` get no suggestion (`.used()`, `absolute_value`, `minimum`, `maximum`, Lane has no sort, `null`); and no near-miss hint (`i` for `i__count_i`).
 
 #### LN-1492: `break;` and `continue;` get a syntax error
-- Status: open
+- Status: fixed (697a889): `break;` and `continue;` get L0212 with `leave loop_name;` and `restart loop_name;`
 - Source: help audit, 2026-11-30
 - Rules: L0307
 
 They get "expected `:=` or a function call"; suggest `leave loop_x;` and `restart loop_x;`.
 
 #### LN-1493: `struct`, `enum`, `import`, `class` get L0201
-- Status: open
+- Status: fixed (697a889): `struct`, `class`, `enum` and `import` get L0212 pointing to `record` and `choice` in a recipe, and to `use local`
 - Source: help audit, 2026-11-30
 - Rules: L0201
 
 Point to `record` and `choice` in a recipe, and to `use local`.
 
 #### LN-1494: A one-line array literal gives 12 errors
-- Status: open
+- Status: fixed (697a889): a list on one line is one L0603 whose help shows the form, its numbers named, with no L0311 or L0602 for it
 - Source: help audit, 2026-11-30
 - Rules: L0311, L0603, L0602
 
 `{5, 3, 9, 1, 4}` gives L0311 and L0603 for each item, then L0602; one error showing the one-per-line form would do, and L0603 has no help.
 
 #### LN-1495: L0723 says a single store grows each time
-- Status: open
+- Status: fixed (697a889): L0723 says a store outside a loop computes the value from itself by other than `+` or `-`, and one in a loop grows on every pass of it (the certain overflow is LN-1501)
 - Source: help audit, 2026-11-30
 - Rules: L0723
 
 `variable x range ? := 9e18; x := x * 2;` says the store can grow each time it runs; it runs once, and the problem is a certain overflow.
 
 #### LN-1496: L0909 shows the precondition in the callee's names
-- Status: open
+- Status: fixed (697a889): L0909 says the precondition in the caller's arguments too: "with this call's arguments it is `(k__count_i rem 2__count_i) == 0`"
 - Source: help audit, 2026-11-30
 - Rules: L0909
 
 It shows `(n__count_i rem 2__count_i) == 0`, not the caller's `k__count_i`.
 
 #### LN-1497: A map read during its own for-each needs a null guard, unexplained
-- Status: open
+- Status: fixed (697a889): L0815's help on a map lookup says it may be null even in a `for` over the map, that there is no `for (key, value)`, and how to guard it
 - Source: help audit, 2026-11-30
 - Rules: L0815
 
 In `for k in map`, `map[k]` is always present but still needs a guard; there is no `for (k, v)` form and the help doesn't say so.
 
 #### LN-1498: `lane explain` of an unknown code gives no help
-- Status: open
+- Status: fixed (697a889): `lane explain` reads `311` and `L311` as `L0311`, names the nearest codes of an unknown one, and `lane explain --list` lists every code
 - Source: help audit, 2026-11-30
 - Rules: none
 
 `lane explain 311`, `L311`, `L0113` print only "unknown error code": no list, no `--list`, no nearest code.
 
 #### LN-1499: Follow-on errors after one mistake
-- Status: open
+- Status: fixed (697a889): an unknown `leave` target doesn't make what follows unreachable, and text left open swallows no second syntax error
 - Source: help audit, 2026-11-30
 - Rules: L0508, L0102
 
 `leave context_b` with an unknown name also gives L0508 on the next `return`; one unterminated text gives L0102 twice.
+
+#### LN-1500: A store certain to leave its range in a bounded loop is still found only when running
+- Status: open
+- Source: help fixes, 2026-12-01 (the fifth case of LN-1487)
+- Rules: R100, L0724, L1020
+
+A loop bounded at 20 passes that adds 1 to a value of range 0..10 on every pass always stops on its eleventh pass, but the range checker works out only which values a store may take, not that the loop runs at least that many passes, so it is checked when running (L1020). Reporting it needs the least number of passes a loop makes (the counter's start and its bound), as Frama-C's value analysis and SPARK's flow analysis find a loop's least iteration count.
+
+#### LN-1501: A single store that overflows for certain is L0723, not an overflow
+- Status: open
+- Source: help fixes, 2026-12-01 (LN-1495)
+- Rules: R100, L0723, L1009
+
+`variable x range ? := 9e18; x := x * 2;` now says the store computes `x` from itself by other than `+` or `-` (LN-1495), which is true, but the store always overflows (L1009 when running). The range calculation could follow one store outside a loop through any operator, and report a certain overflow when checking.
+
+#### LN-1502: `lane flow` and the IR text still say "module-level"
+- Status: open
+- Source: help fixes, 2026-12-01 (LN-1477)
+- Rules: none
+
+User-facing explanations and messages now say "file-level", as the card does. `lane flow`'s listing and the Lane IR text (`module-level values`, `initialization of module-level values`) keep the old word: the IR text is a format stage 1 must write byte for byte (LN-1129), so changing it is a format change for both stages at once.
+
+#### LN-1503: The explanation test checks whole examples only
+- Status: open
+- Source: help fixes, 2026-12-01
+- Rules: none
+
+`tests_explain.rs` checks every whole example in `lane explain` and `lane help` (a declaration, statement, or recipe line, with its units declared for it), with the prose saying which must fail (`is this error`, `is L0nnn`). Fragments (`0.5f`, `x[i]`, `text[8]` alone) and sketches with bare names or `...` are not checked, so a stale fragment can still be taught; about 110 examples are checked of some 2,150 backticked spans. A fragment could be checked by the lexer alone (a bare number, a retired form), with the prose's "never" and "not" marking those shown as wrong.
+
+#### LN-1504: A recipe's error drops some of the program's errors with it
+- Status: open
+- Source: help fixes, 2026-12-01 (LN-1489)
+- Rules: L0409, L0805, L0807, L0811
+
+Since LN-1489, a recipe's errors come first, and while a recipe has an error the program's unknown-type, unknown-record and unknown-field errors (L0409, L0805, L0807, L0811) are left out, since a type the recipe failed to declare causes them. One that a recipe error doesn't cause (a program naming a type no recipe declares) is then reported only after the recipe is fixed. Telling the two apart needs the recipe's declarations that failed: the names of the records and choices it couldn't declare.
+
+#### LN-1505: The fuzzer can't repair every certain failure it generates
+- Status: open
+- Source: help fixes, 2026-12-01 (LN-1487)
+- Rules: R100, L0726, L0727
+
+The random-program generator writes divisors and indices the range checker now proves always 0 or always past their array (L0727, L0726). The repair replaces a divisor with one clamped to 1, as it clamps a store, but only where the expression renders as the source writes it; about 15 of 200 seeds keep one and are counted as "certain failures left in", not compared on the engines. The generator could avoid them, as it avoids stores always outside their range (`gen.rs`, L0724), or the repair could find the expression by its span.
