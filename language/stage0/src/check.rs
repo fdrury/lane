@@ -58,6 +58,10 @@ fn scalar_of_unit(unit: &str) -> Type {
     }
 }
 
+/// L0603's message for a list written all on one line (LN-1494), whose
+/// numbers and commas aren't reported again.
+pub const ONE_LINE_LIST: &str = "a list's items go one per line, and this one is on one line";
+
 /// The call-graph node of module-level initializers (`constant X :=
 /// f(3);`). It can't be a function's name, and it is never a root of the
 /// recursion check, since nothing calls it.
@@ -1372,7 +1376,7 @@ impl Checker {
         }
         if unit == "text" {
             return Some(
-                "text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                "text needs a length: declare a named text type in a recipe, `type wire_name is text[2__count_i];`"
                     .into(),
             );
         }
@@ -2030,7 +2034,7 @@ impl Checker {
         true
     }
 
-    /// `type wire_name is text[2];` (R95): a type name, lower case like
+    /// `type wire_name is text[2__count_i];` (R95): a type name, lower case like
     /// every type (LN-1317, a warning otherwise), that reads as a unit
     /// (`name__wire_name`), made from `text` with a positive size.
     fn check_text_type(&mut self, t: &TextTypeDecl) {
@@ -2057,7 +2061,7 @@ impl Checker {
                 "L0819",
                 t.name.span,
                 msg,
-                "e.g. `type wire_name is text[2];`, then `name__wire_name`",
+                "e.g. `type wire_name is text[2__count_i];`, then `name__wire_name`",
             );
             return;
         }
@@ -2078,7 +2082,7 @@ impl Checker {
                 "L0819",
                 t.base.span,
                 format!("a named type is made from `text`, not `{}`", t.base.text),
-                "named number types with ranges come later; for now write `type name is text[N];`",
+                "named number types with ranges come later; for now write `type name is text[16__count_i];`",
             );
         }
         let size = match &t.size.kind {
@@ -2090,7 +2094,7 @@ impl Checker {
                 "L0819",
                 t.size.span,
                 "a named text type's size is a positive whole number",
-                "recipes have no constants yet: write the size, e.g. `text[16]`",
+                "recipes have no constants yet: write the size, e.g. `text[16__count_i]`",
             );
         }
         self.texts.insert(norm.clone(), size.unwrap_or(1));
@@ -2449,7 +2453,7 @@ impl Checker {
                     "`{}` {what}: an encoding encodes a choice or a record",
                     e.of.text
                 ),
-                "declare the choice in a recipe, `choice head_status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`, then its encoding",
+                "declare the choice in a recipe, `choice head_status {`, then each member on a line of its own (`SUCCESS__HEAD_STATUS,`), then `}`, and then its encoding",
             );
             return;
         };
@@ -2777,7 +2781,7 @@ impl Checker {
             ))
         } else if unit == "text" {
             Some(
-                "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2__count_i];`"
                     .to_string(),
             )
         } else if before.iter().any(|f| f.name.norm == p.norm) {
@@ -2993,7 +2997,7 @@ impl Checker {
                             span,
                             format!("`{}` is used before it is initialized{how}", n.text),
                             format!(
-                                "module-level values are initialized in order: declare `{}` before `{}`",
+                                "file-level values are initialized in order: declare `{}` before `{}`",
                                 n.text, d.name.text
                             ),
                         );
@@ -3385,7 +3389,7 @@ impl Checker {
                         format!("{} items don't fit in a capacity of {c}", items.len()),
                     );
                 }
-                self.check_list_layout(items, *open, *close);
+                self.check_list_layout(items, *open, *close, None);
                 let item_ty = self.coll_of(&want).map(|(_, item, _)| item);
                 for item in items {
                     match item {
@@ -3421,8 +3425,46 @@ impl Checker {
         }
     }
 
-    /// Layout (R42): one item per line, closing brace on its own line.
-    fn check_list_layout(&mut self, items: &[Init], open: Span, close: Span) {
+    /// Layout (R42): one item per line, closing brace on its own line. A
+    /// list all on one line is one error, with the form to write
+    /// (LN-1494); `unit` names its bare numbers there.
+    fn check_list_layout(&mut self, items: &[Init], open: Span, close: Span, unit: Option<&str>) {
+        if items.len() > 1
+            && items.iter().all(|i| i.span().line == open.line)
+            && close.line == open.line
+        {
+            let shown: Vec<String> = items
+                .iter()
+                .take(2)
+                .map(|i| match i {
+                    Init::Expr(Expr {
+                        kind: ExprKind::Int(k),
+                        ..
+                    }) if k.unit.is_none() && k.parse::<i128>() != Ok(0) => {
+                        let u = unit
+                            .filter(|u| names::number_unit(u).is_some())
+                            .unwrap_or("count_i");
+                        format!(
+                            "`{}`",
+                            crate::lexer::Num::named(k.digits.clone(), u).written(false)
+                        )
+                    }
+                    Init::Expr(e) => format!("`{}`", crate::units::show(e)),
+                    _ => "`...`".to_string(),
+                })
+                .map(|t| format!("{},`", &t[..t.len() - 1]))
+                .collect();
+            self.err_help(
+                "L0603",
+                open.to(close),
+                ONE_LINE_LIST,
+                format!(
+                    "write `{{` at the end of the line, then each item on a line of its own, ending in `,` ({}, ...), then `}}` on a line of its own; only a fill, `{{ all := 0 }}`, stays on one line",
+                    shown.join(", then ")
+                ),
+            );
+            return;
+        }
         let mut prev_line = open.line;
         for item in items {
             let s = item.span();
@@ -3440,13 +3482,65 @@ impl Checker {
         }
     }
 
+    /// L0605, with a hint where a familiar name from another language, or
+    /// a declared name without its unit, explains it (LN-1491).
+    fn not_declared(&mut self, name: &Name) {
+        let familiar = match name.norm.as_str() {
+            "len" | "length" | "size" | "count" => Some(
+                "Lane writes the length as a method: `x.capacity()` for an array, `t.used()` for the characters text holds",
+            ),
+            "abs" => Some("Lane writes `absolute_value(x)`"),
+            "min" => Some("Lane writes `minimum(a, b)`, and an array's least item is `xs.minimum()`"),
+            "max" => Some("Lane writes `maximum(a, b)`, and an array's greatest item is `xs.maximum()`"),
+            "sort" | "sorted" => Some(
+                "Lane has no sort: a set keeps its items sorted (`seen__count_i_set`, R88), or sort an array with a loop",
+            ),
+            "none" | "nil" | "nothing" => Some("a missing value is `null`, held by a nullable name (`_n`)"),
+            "sum" => Some("an array's sum is `xs.sum()`"),
+            "input" | "readline" | "read" | "open" => Some(
+                "a procedure reads with `read_file(\"input.txt\")` or `read_chunk(standard_input())`",
+            ),
+            _ => None,
+        };
+        // A declared name whose part before `__` this is (`i` for
+        // `i__count_i`): a value's name carries its unit (R1).
+        let near = if name.norm.contains("__") {
+            None
+        } else {
+            let mut found: Vec<&String> = self
+                .scopes
+                .iter()
+                .flat_map(|s| s.keys())
+                .chain(self.globals.keys())
+                .filter(|k| {
+                    k.split_once("__")
+                        .is_some_and(|(head, _)| head == name.norm)
+                })
+                .collect();
+            found.sort();
+            found.dedup();
+            found.first().map(|k| (*k).clone())
+        };
+        let message = format!("`{}` is not declared", name.text);
+        match (familiar, near) {
+            (_, Some(k)) => self.err_help(
+                "L0605",
+                name.span,
+                message,
+                format!("did you mean `{k}`? A value's name carries its unit after `__` (R1)"),
+            ),
+            (Some(h), None) => self.err_help("L0605", name.span, message, h),
+            (None, None) => self.err("L0605", name.span, message),
+        }
+    }
+
     /// `.capacity()` or `.used()` of `base`: an array, a row of one, text,
     /// or a collection (R58).
     fn length_of(&mut self, base: &Expr) {
         match &base.kind {
             // A bare array name is allowed here (it is not indexed).
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
-                None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                None => self.not_declared(n),
                 // A collection's capacity and size (R58).
                 Some(sym) if matches!(sym.ty, Kind::Collection(..)) => {}
                 Some(sym) if sym.dims == 0 => self.err(
@@ -3460,7 +3554,7 @@ impl Checker {
             ExprKind::Index { base: arr, indices } => {
                 self.name_indices(arr, indices);
                 match self.lookup(&arr.norm).cloned() {
-                    None => self.err("L0605", arr.span, format!("`{}` is not declared", arr.text)),
+                    None => self.not_declared(arr),
                     Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self.err(
                         "L0609",
                         arr.span,
@@ -3499,7 +3593,7 @@ impl Checker {
                 base.span,
                 format!("{} is an array, so it has no `.used()`", self.show(base)),
                 format!(
-                    "an array is always full: its length is `{}.capacity()`; text that may hold fewer characters is `name__text[N]` (LN-006, LN-195)",
+                    "an array is always full: its length is `{}.capacity()`; text that may hold fewer characters is `name__text[80__count_i]` (LN-006, LN-195)",
                     crate::units::show(base)
                 ),
             );
@@ -3656,7 +3750,7 @@ impl Checker {
                     "L0245",
                     *span,
                     format!("`{what}` is text, and text isn't filled: it holds the characters it is given"),
-                    format!("start it empty, `{what} := \"\";`, or from text; a row of characters filled with one is a character array, `name__character[N] := {{ all := \" \" }}` (LN-195)"),
+                    format!("start it empty, `{what} := \"\";`, or from text; a row of characters filled with one is a character array, `name__character[80__count_i] := {{ all := \" \" }}` (LN-195)"),
                 );
             }
             (Init::Fill { value, .. }, Some(_)) => {
@@ -3700,7 +3794,7 @@ impl Checker {
                         .with_help("list every item, or use a fill form such as `{ all := 0 }`"),
                     );
                 }
-                self.check_list_layout(items, *open, *close);
+                self.check_list_layout(items, *open, *close, want.unit.as_deref());
                 for item in items {
                     self.check_init(
                         item,
@@ -3879,6 +3973,36 @@ impl Checker {
             );
             return;
         }
+        // Bytes are not text or characters (LN-1450): every engine would
+        // stop where they are stored (L1010), so it is reported here
+        // (R100). `argument(k)` gives bytes.
+        if (texty(&want.unit) || want.unit.as_deref() == Some("character"))
+            && want.dims.is_none_or(|d| d <= 1)
+            && got.unit.as_deref() == Some("byte")
+            && got.dims == Some(1)
+        {
+            let argument =
+                matches!(&e.kind, ExprKind::Call { callee, .. } if callee.norm == "argument");
+            self.err_help(
+                "L0818",
+                e.span,
+                format!(
+                    "{} is bytes, and `{what}` holds {}",
+                    if argument {
+                        format!("`{}`", crate::units::show(e))
+                    } else {
+                        self.show(e)
+                    },
+                    if texty(&want.unit) { "text" } else { "characters" }
+                ),
+                if argument {
+                    "`argument(k)` is bytes, as many as the argument has: pass it straight where it is used, to a `name__byte[]` parameter or to `write_output(argument(k));`"
+                } else {
+                    "bytes are raw data, never text: keep them in a `__byte` array, pass them to a `name__byte[]` parameter, or write them with `write_output`"
+                },
+            );
+            return;
+        }
         let mismatch = match (&want.kind, &got.kind) {
             (Kind::Unknown, _) | (_, Kind::Unknown) => false,
             (Kind::Scalar(_), Kind::Scalar(_)) => false,
@@ -3949,6 +4073,18 @@ impl Checker {
                 expr_text(e)
             );
         }
+        // A map's lookup (LN-1497): nullable even with a key a `for` over
+        // the same map gave, since the map may change; there is no
+        // `for (key, value)` form.
+        if let ExprKind::Index { base, .. } = &e.kind {
+            if self.is_collection_name(&base.norm) {
+                return format!(
+                    "a map lookup may be null, even with a key from a `for` over `{0}` (Lane has no `for (key, value)` form): copy it into a constant and check that, `constant VALUE__..._N := {1};`, then `restart loop_x if VALUE__..._N is null;` or `on`",
+                    base.text,
+                    expr_text(e)
+                );
+            }
+        }
         match path_of(e) {
             Some(_) => format!(
                 "check it first: `on {0} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {0} is not null`, or a guard `leave context_x if {0} is null;` (or `restart`, or `return ... if`), after which it is present",
@@ -4003,6 +4139,12 @@ impl Checker {
                 self.need_value(h);
                 continue;
             }
+            // A value of no known kind and no unit is a name or a call
+            // already reported (L0605, an unknown record): no follow-on
+            // error (LN-1465).
+            if t.kind == Kind::Unknown && t.unit.is_none() {
+                continue;
+            }
             if let Some(hf) = format {
                 // A format not found is L0340 (`formats::resolve`).
                 if let Some(f) = &hf.format {
@@ -4037,7 +4179,7 @@ impl Checker {
                 "L0861",
                 e.span,
                 format!("a literal with holes is text, and `{what}` holds a single value"),
-                "store it in text (`name__text[N]`), even when it has one hole: it is never a character",
+                "store it in text (`name__text[80__count_i]`), even when it has one hole: it is never a character",
             );
         }
     }
@@ -4509,12 +4651,20 @@ impl Checker {
                         "`{}` is declared after this block's logic starts (line {}): declarations come first in every block (R97)",
                         d.name.text, first.line
                     ),
-                    format!(
-                        "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare it at the top with no value (`variable {};`, R112) and assign it here",
-                        if d.is_const { "constant" } else { "variable" },
-                        d.name.text,
-                        d.name.text
-                    ),
+                    {
+                        // A variable's name is lower case, and a whole
+                        // number's declares its range (LN-1452).
+                        let variable = d.name.text.to_ascii_lowercase();
+                        let whole = names::unit(&d.name.norm)
+                            .and_then(names::letter)
+                            == Some('i');
+                        format!(
+                            "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare it at the top with no value (`variable {variable}{};`, R112) and assign it here",
+                            if d.is_const { "constant" } else { "variable" },
+                            d.name.text,
+                            if whole { " range ?" } else { "" }
+                        )
+                    },
                 ),
                 (StmtKind::Decl(_), None) => {}
                 (_, None) => logic = Some(s.span),
@@ -4644,14 +4794,28 @@ impl Checker {
                     "L0502",
                     body.close,
                     format!(
-                        "context `{}` can reach the end of this block without `leave` or `restart`",
-                        name.text
+                        "context `{}` can reach the end of this block without {}",
+                        name.text,
+                        if name.norm.starts_with("loop_") {
+                            "`leave`, `restart`, or `return`"
+                        } else {
+                            "`leave` or `return`"
+                        }
                     ),
                 )
-                .with_help(format!(
-                    "end every path with `leave {0};` or `restart {0};`",
-                    name.text
-                )),
+                .with_help(if name.norm.starts_with("loop_") {
+                    format!(
+                        "end every path with `leave {0};`, `restart {0};`, or `return`",
+                        name.text
+                    )
+                } else {
+                    // `restart` would make it a loop (L0307) and run it
+                    // again (LN-1451).
+                    format!(
+                        "end every path with `leave {0};` (or `return`): `leave` goes on after `end {0}`",
+                        name.text
+                    )
+                }),
             );
         }
     }
@@ -4748,15 +4912,25 @@ impl Checker {
                 } else {
                     SymKind::Variable
                 };
-                let sym = Sym::value(
-                    kind,
-                    self.value_dims(&d.name.norm, d.dims.len()),
-                    false,
-                    const_value,
-                )
-                .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
-                .indexed_by(self.dim_choices(&d.dims))
-                .sized(sizes);
+                // A text variable states its capacity (LN-1483): one error
+                // here, not one at each use.
+                let mut dims = self.value_dims(&d.name.norm, d.dims.len());
+                if !d.is_const && d.dims.is_empty() && names::is_text_unit(&d.name.norm) {
+                    self.err_help(
+                        "L0609",
+                        d.name.span,
+                        format!("`{}` is text with no capacity", d.name.text),
+                        format!(
+                            "text holds up to its capacity, written in brackets, the most it holds: `variable {}[80__count_i] := ...;` (a whole input file may need `[20_000__count_i]`)",
+                            d.name.text
+                        ),
+                    );
+                    dims = usize::MAX;
+                }
+                let sym = Sym::value(kind, dims, false, const_value)
+                    .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
+                    .indexed_by(self.dim_choices(&d.dims))
+                    .sized(sizes);
                 self.declare_local(&d.name, sym);
             }
             StmtKind::AssignList { target, init } => self.assign_list(target, init),
@@ -5689,11 +5863,7 @@ impl Checker {
         };
         self.name_indices(name, indices);
         let Some(sym) = self.lookup(&name.norm).cloned() else {
-            self.err(
-                "L0605",
-                name.span,
-                format!("`{}` is not declared", name.text),
-            );
+            self.not_declared(name);
             return;
         };
         self.writable(name);
@@ -5715,7 +5885,21 @@ impl Checker {
             return;
         }
         match sym.kind {
-            SymKind::Constant | SymKind::Param => {
+            SymKind::Constant => {
+                // LN-1462: a constant is its value.
+                let variable = name.text.to_ascii_lowercase();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0606",
+                        name.span,
+                        format!("`{}` is a constant, so it is never assigned", name.text),
+                    )
+                    .with_help(format!(
+                        "a constant is its value; to change a value, declare it a variable, `variable {variable} ...`, lower case"
+                    )),
+                );
+            }
+            SymKind::Param => {
                 self.diags.push(
                     Diagnostic::error("L0606", name.span, format!("`{}` is read-only", name.text))
                         .with_help("parameters are read-only copies; declare a local variable"),
@@ -5755,12 +5939,12 @@ impl Checker {
             if names::unit(&name.norm) == Some("text") {
                 d = d.with_help(if sym.kind == SymKind::Constant {
                     format!(
-                        "text is indexed as an array of characters, so it needs a size: a constant takes it from its value when that has one known when compiling (R109); otherwise write it, `{}[N]`",
+                        "text is indexed as an array of characters, so it needs a size: a constant takes it from its value when that has one known when compiling (R109); otherwise write the most it holds, `{}[80__count_i]`",
                         name.text
                     )
                 } else {
                     format!(
-                        "text is indexed as an array of characters, so it needs a size: declare it as `{}[N]`",
+                        "text is indexed as an array of characters, so it needs a size: declare it as `{}[80__count_i]`",
                         name.text
                     )
                 });
@@ -5823,11 +6007,7 @@ impl Checker {
             } if !self.is_collection_name(&array.norm) => {
                 self.name_indices(array, indices);
                 match self.lookup(&array.norm).cloned() {
-                    None => self.err(
-                        "L0605",
-                        array.span,
-                        format!("`{}` is not declared", array.text),
-                    ),
+                    None => self.not_declared(array),
                     Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self.err(
                         "L0609",
                         array.span,
@@ -6305,11 +6485,7 @@ impl Checker {
                 );
                 return;
             }
-            self.err(
-                "L0605",
-                callee.span,
-                format!("`{}` is not declared", callee.text),
-            );
+            self.not_declared(callee);
             return;
         };
         if sym.kind != SymKind::Function {
@@ -6790,7 +6966,7 @@ impl Checker {
                 );
             }
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
-                None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                None => self.not_declared(n),
                 // A value named like a function was already reported (L0410).
                 Some(sym) if sym.kind == SymKind::Function && self.clashed.contains(&n.norm) => {}
                 Some(sym) if sym.kind == SymKind::Function => self.err(
@@ -6805,11 +6981,24 @@ impl Checker {
                         && sym.dims != usize::MAX
                         && !(sym.dims == 1 && self.text_size(&n.norm).is_some()) =>
                 {
-                    self.err(
-                        "L0609",
-                        n.span,
-                        format!("`{}` is an array; index it", n.text),
-                    )
+                    if names::is_text_unit(&n.norm) {
+                        // Text in arithmetic: joined, most likely
+                        // (LN-1486).
+                        let t = n.text.to_ascii_lowercase();
+                        self.err_help(
+                            "L0609",
+                            n.span,
+                            format!("`{}` is text, which is no single value here", n.text),
+                            format!("text is built with holes, not operators: `{t} := \"{{{t}}}x\";` adds to its end (LN-234); one character of it is `{}[first + i__count_i]`", n.text),
+                        )
+                    } else {
+                        self.err_help(
+                            "L0609",
+                            n.span,
+                            format!("`{}` is an array, and this needs a single value", n.text),
+                            format!("index it, `{}[first + i__count_i]`, or pass it whole to a `name[]` parameter or a reduction such as `.sum()`", n.text),
+                        )
+                    }
                 }
                 Some(_) => {}
             },
@@ -6828,11 +7017,7 @@ impl Checker {
             ExprKind::Index { base, indices } => {
                 self.name_indices(base, indices);
                 match self.lookup(&base.norm).cloned() {
-                    None => self.err(
-                        "L0605",
-                        base.span,
-                        format!("`{}` is not declared", base.text),
-                    ),
+                    None => self.not_declared(base),
                     Some(sym) => self.check_index_count(base, &sym, indices.len()),
                 }
             }
@@ -7003,7 +7188,7 @@ impl Checker {
             // were checked by `dims.rs`.
             ExprKind::DimLength { base, dim, .. } => match &base.kind {
                 ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
-                    None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                    None => self.not_declared(n),
                     Some(sym) if sym.dims != usize::MAX && *dim >= sym.dims => self.err(
                         "L0609",
                         n.span,
@@ -7922,41 +8107,93 @@ fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
 /// `first +`, a chain that ends in an anchor starts with it, a chain that
 /// starts with `first` keeps it once (`first + w - 1__count_i` is `first + (w -
 /// 1__count_i)`), and anything else is grouped: `first + (i - 1)`.
-fn anchored_text(i: &Expr) -> String {
+fn anchored_text(written: &Expr) -> String {
+    // Every bare number in it is a count (LN-1144, LN-1456).
+    let mut named = written.clone();
+    name_counts(&mut named);
+    let i = &named;
     let show = crate::units::show;
+    let grouped = |e: &Expr| match &e.kind {
+        ExprKind::Binary { .. } => format!("({})", show(e)),
+        _ => show(e),
+    };
     if let Some((negative, rest)) = strip_first(i) {
         let sign = if negative { "-" } else { "+" };
-        return match &rest.kind {
-            ExprKind::Binary { .. } => format!("first {sign} ({})", show(&rest)),
-            _ => format!("first {sign} {}", show(&rest)),
-        };
+        return format!("first {sign} {}", grouped(&rest));
     }
     match &i.kind {
         ExprKind::Int(k) if k.parse::<i128>() == Ok(0) => "first".to_string(),
-        // A number counts from `first`, as how many (LN-1013, LN-1144).
-        ExprKind::Int(k) if k.unit.is_some() => {
-            format!(
-                "first + {}",
-                crate::lexer::Num::named(k.digits.clone(), "count_i").written(false)
-            )
-        }
+        ExprKind::Int(k) => format!(
+            "first + {}",
+            crate::lexer::Num::named(k.digits.clone(), "count_i").written(false)
+        ),
+        // `x[-1]` means the last item, as in Python (LN-1455): `-k` is
+        // `last - (k - 1)`.
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
         } => match &operand.kind {
-            ExprKind::Binary { .. } => format!("first - ({})", show(operand)),
-            _ => format!("first - {}", show(operand)),
+            ExprKind::Int(k) => match k.parse::<i128>() {
+                Ok(1) => "last".to_string(),
+                Ok(n) if n > 1 => format!(
+                    "last - {}",
+                    crate::lexer::Num::named((n - 1).to_string(), "count_i").written(false)
+                ),
+                _ => format!("last - {}", show(operand)),
+            },
+            _ => format!("last - ({} - 1__count_i)", grouped(operand)),
         },
         ExprKind::Binary {
             op: BinOp::Add,
             lhs,
             rhs,
-        } if matches!(rhs.kind, ExprKind::First | ExprKind::Last { .. }) => {
-            format!("{} + {}", show(rhs), show(lhs))
+        } if matches!(rhs.kind, ExprKind::First | ExprKind::Last { .. }) || is_index_name(rhs) => {
+            // A position already in it is the anchor (LN-1456): two
+            // positions never add (L0716).
+            format!("{} + {}", show(rhs), grouped(lhs))
         }
         ExprKind::Binary { op: BinOp::Add, .. } => format!("first + {}", show(i)),
         ExprKind::Binary { .. } => format!("first + ({})", show(i)),
         _ => format!("first + {}", show(i)),
+    }
+}
+
+/// A position as written, or from an anchor if it has none (for L0633's
+/// help, LN-1456).
+pub(crate) fn anchored_position(e: &Expr) -> String {
+    let mut left = e;
+    while let ExprKind::Binary {
+        op: BinOp::Add | BinOp::Sub,
+        lhs,
+        ..
+    } = &left.kind
+    {
+        left = lhs;
+    }
+    if matches!(left.kind, ExprKind::First | ExprKind::Last { .. }) || is_index_name(left) {
+        crate::units::show(e)
+    } else {
+        anchored_text(e)
+    }
+}
+
+/// Whether a value is a name of a position (`at__index_i`).
+fn is_index_name(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Name(n) if names::is_index_name(&n.norm))
+}
+
+/// Name every bare number in an expression a count (`1` is `1__count_i`).
+fn name_counts(e: &mut Expr) {
+    match &mut e.kind {
+        ExprKind::Int(k) if k.unit.is_none() && k.parse::<i128>() != Ok(0) => {
+            k.unit = Some("count_i".into());
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            name_counts(lhs);
+            name_counts(rhs);
+        }
+        ExprKind::Unary { operand, .. } => name_counts(operand),
+        _ => {}
     }
 }
 

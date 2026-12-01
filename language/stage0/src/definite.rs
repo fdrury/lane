@@ -87,7 +87,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                 Diagnostic::error(
                     "L0629",
                     d.name.span,
-                    format!("module-level variable `{}` needs its value", d.name.text),
+                    format!("file-level variable `{}` needs its value", d.name.text),
                 )
                 .with_help(format!(
                     "write `variable {} := ...;`: any procedure may read it, so no path can show it assigned first; only a variable in a block may be declared with no value (R112)",

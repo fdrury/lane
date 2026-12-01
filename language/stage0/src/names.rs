@@ -397,12 +397,14 @@ pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Opt
         (true, _) => None,
         (false, Some("i" | "q" | "r" | "f")) => None,
         (false, Some(l)) => Some(format!(
-            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f` (then `_n` if nullable, `_i_n`)"
+            "`_{l}` is not a representation letter; use `_i`, `_q`, or `_f` (then `_n` if nullable, `_i_n`)"
         )),
         (false, None) => {
             let marker = if nullable { "_n" } else { "" };
+            // No such type is declared (LN-1479): a record, choice,
+            // outcome, or text type comes from a recipe or an import.
             Some(format!(
-                "a number's name ends with its representation, then `_n` if nullable: `__{unit}_i{marker}` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float); records and choices come from a `.recipe` file"
+                "no record, choice, outcome, or text type `{unit}` is declared, and a number's name ends with its representation: declare the type in a `.recipe` file or list it in the `use` line of the `.liner` that declares it, or, for a number, write `__{unit}_i{marker}` (whole), `_q` (fixed point), or `_f` (float)"
             ))
         }
     }

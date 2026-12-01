@@ -15,7 +15,10 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     crate::typed::each_expr(program, &mut |e| {
         if let ExprKind::Binary { op, lhs, rhs } = &e.kind {
-            if elementwise(*op) {
+            // `==` and `!=` compare whole arrays of one shape: of lengths
+            // known to differ, they stop every time (L1011), so it is
+            // reported now (R100, LN-1487).
+            if elementwise(*op) || matches!(op, BinOp::Eq | BinOp::Ne) {
                 if let (Some((_, a)), Some((_, b))) = (elements(t.ty(lhs)), elements(t.ty(rhs))) {
                     let what = format!("the arrays of `{}` have", op.symbol());
                     if let Some(d) = differ(&a, &b, e, &what) {

@@ -110,6 +110,7 @@ pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 .. 9__c
 procedure main(void) {
     variable x__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     at(x__count_i[first .. first - 1__count_i]);
+    at(x__count_i);
     return;
 }
 ";

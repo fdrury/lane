@@ -258,6 +258,34 @@ fn count_u() -> U {
     }
 }
 
+/// `count`, scaling a value of `x`'s kind: a float's factor is a float
+/// (LN-1454).
+fn scaling(x: &U) -> U {
+    match (count_u(), x) {
+        (
+            U::Dim {
+                dim,
+                scale,
+                zero,
+                how,
+                null,
+                den,
+                ..
+            },
+            U::Dim { fw, .. },
+        ) => U::Dim {
+            dim,
+            scale,
+            zero,
+            how,
+            null,
+            den,
+            fw: *fw,
+        },
+        (c, _) => c,
+    }
+}
+
 /// Where a position's zero is: `index` is a reading of `count` whose 0 is
 /// `first` (LN-1013).
 const INDEX_ZERO: Ratio = Ratio { num: 0, den: 1 };
@@ -2286,7 +2314,7 @@ impl UnitChecker {
                 "L0710",
                 name.span,
                 format!(
-                    "unit `{word}` (in `{}`) is not declared: Lane has no built-in units except `count` and `index`",
+                    "unit `{word}` (in `{}`) is not declared: Lane's only built-in units are `count`, `index`, `flag`, `character`, `text`, `byte`, and `bits8` to `bits64`",
                     name.text
                 ),
                 help,
@@ -3163,25 +3191,28 @@ impl UnitChecker {
                 "`{}` is {gk} ({from}), but {dest} is {wk} ({to})",
                 show(value)
             );
+            // An operation takes parentheses beside another (L0301,
+            // LN-1457).
+            let grouped = match &value.kind {
+                ExprKind::Binary { .. } => format!("({})", show(value)),
+                _ => show(value),
+            };
             let help = if from == "index" && to == "count" {
                 format!(
-                    "a position is an `index` (LN-1013): name the destination `__index_i`, or take how far it is from another position (`{0} - start__index_i` is a count); `to_count({0})` is its count from `first`",
+                    "a position is an `index` (LN-1013): name the destination `__index_i`, or take how far it is from another position (`{grouped} - start__index_i` is a count); `to_count({})` is its count from `first`",
                     show(value)
                 )
             } else if from == "count" && to == "index" {
                 format!(
-                    "a position is written from another position and a count (LN-1013): `start__index_i + {0}`; if the destination holds how many, name it `__count_i`",
-                    show(value)
+                    "a position is written from another position and a count (LN-1013): `start__index_i + {grouped}`; if the destination holds how many, name it `__count_i`"
                 )
             } else if gz.is_some() {
                 format!(
-                    "a difference is one reading minus another (`{} - start__{from}_i` is {to}); if the destination holds a reading, name it in a reading unit",
-                    show(value)
+                    "a difference is one reading minus another (`{grouped} - start__{from}_i` is {to}); if the destination holds a reading, name it in a reading unit"
                 )
             } else {
                 format!(
-                    "a reading plus a difference is a reading (`start__{to}_i + {}`); if the destination holds a difference, name it in a difference unit",
-                    show(value)
+                    "a reading plus a difference is a reading (`start__{to}_i + {grouped}`); if the destination holds a difference, name it in a difference unit"
                 )
             };
             self.err("L0716", value.span, msg, help);
@@ -3922,7 +3953,9 @@ impl UnitChecker {
                     if crate::literals::is_zero(n) {
                         return;
                     }
-                    let letter = if float {
+                    // A number beside a float is a float (LN-1454).
+                    let beside_float = matches!(u, U::Dim { fw, .. } if *fw != Fw::No);
+                    let letter = if float || beside_float {
                         'f'
                     } else if matches!(e.kind, ExprKind::Decimal(_)) || u.den() > 0 {
                         'q'
@@ -3963,7 +3996,7 @@ impl UnitChecker {
                 rhs,
             } => {
                 self.settle(lhs, u);
-                self.settle(rhs, &count_u());
+                self.settle(rhs, &scaling(u));
             }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.settle(lhs, u);
@@ -4457,7 +4490,10 @@ impl UnitChecker {
             // A decimal number is fixed point: it needs a delta from where it
             // is stored or what it meets (LN-108, L0305 if nothing gives one).
             ExprKind::Decimal(n) => {
-                self.decimals.insert(e as *const Expr as usize, e.span);
+                // A bare one other than 0 is already L0311 (LN-1454).
+                if n.unit.is_some() || crate::literals::is_zero(n) {
+                    self.decimals.insert(e as *const Expr as usize, e.span);
+                }
                 if n.unit.is_some() {
                     // A named fixed-point number takes its delta from
                     // where it stands, and checks its unit there (LN-1144).
@@ -4865,11 +4901,11 @@ impl UnitChecker {
                     (U::Skip, _) | (_, U::Skip) => U::Skip,
                     (U::Flex, U::Flex) => U::Flex,
                     (x @ U::Dim { .. }, U::Flex) => {
-                        self.settle(rhs, &count_u());
+                        self.settle(rhs, &scaling(&x));
                         not_null(x)
                     }
                     (U::Flex, x @ U::Dim { .. }) if sign == 1 => {
-                        self.settle(lhs, &count_u());
+                        self.settle(lhs, &scaling(&x));
                         not_null(x)
                     }
                     (

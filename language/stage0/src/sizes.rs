@@ -591,10 +591,16 @@ impl Pass {
                             d.name.text
                         ),
                     )
-                    .with_help(format!(
-                        "a constant takes its size from a value whose size is known when compiling (R109); otherwise write the size: `constant {}[N] := ...;`",
-                        d.name.text
-                    )),
+                    .with_help(if is_argument(init) {
+                        // LN-1450: no size fits every argument, and bytes
+                        // are never text.
+                        "`argument(k)` is bytes, never text, and no size fits every argument: pass it straight where it is used, to a `name__byte[]` parameter or to `write_output(argument(k));`".to_string()
+                    } else {
+                        format!(
+                            "a constant takes its size from a value whose size is known when compiling (R109); otherwise write the size it holds at most: `constant {}[64__count_i] := ...;`",
+                            d.name.text
+                        )
+                    }),
                 );
             }
             _ => {}
@@ -805,6 +811,12 @@ impl Pass {
                 s => s,
             };
         }
+        if callee.norm == "argument" {
+            return Shape::Unsized(
+                "`argument` gives bytes, as many as the argument has, known only when the program runs".into(),
+                1,
+            );
+        }
         if text {
             return Shape::Unsized(
                 format!(
@@ -927,5 +939,19 @@ impl Pass {
             }
         }
         self.scopes.pop();
+    }
+}
+
+/// Whether an initializer is a call to `argument`, or a view of one.
+fn is_argument(init: &Init) -> bool {
+    let Init::Expr(e) = init else {
+        return false;
+    };
+    match &e.kind {
+        ExprKind::Call { callee, .. } => callee.norm == "argument",
+        ExprKind::View { base, .. } => {
+            matches!(&base.kind, ExprKind::Call { callee, .. } if callee.norm == "argument")
+        }
+        _ => false,
     }
 }

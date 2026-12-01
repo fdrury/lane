@@ -400,7 +400,7 @@ procedure main(void) {
     assert_eq!(codes, vec!["L0629", "L0629"]);
     assert!(ds[0]
         .message
-        .contains("module-level variable `shared__count_i` needs its value"));
+        .contains("file-level variable `shared__count_i` needs its value"));
     assert!(ds[1]
         .message
         .contains("constant `LIMIT__COUNT_I` needs its value"));
@@ -430,7 +430,8 @@ fn refills_are_checked_as_declarations_are() {
             grid,
             "    grid__count_i := { 1__count_i, 0, 1__count_i, };\n"
         )),
-        vec!["L0603", "L0603", "L0603", "L0603"]
+        // A list on one line is one error (LN-1494).
+        vec!["L0603"]
     );
     assert_eq!(
         codes(&main(

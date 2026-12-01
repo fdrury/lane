@@ -313,7 +313,7 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
     // text in the statement it is, and the range (`None`: a view).
     let mut fixes: Vec<(u32, String, usize, Option<(i128, i128)>)> = Vec::new();
     for d in errors {
-        let fixable = d.code == "L0724" || d.code == "L0726";
+        let fixable = matches!(d.code, "L0724" | "L0726" | "L0727");
         if !fixable || d.file.is_some() || d.span.line != d.span.end_line {
             continue;
         }
@@ -326,6 +326,10 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
         };
         let range = if d.code == "L0726" {
             None
+        } else if d.code == "L0727" {
+            // A divisor always 0 (LN-1487) becomes 1: `Some((1, 1))`
+            // clamps it there.
+            Some((1, 1))
         } else {
             let Some(range) = d.message.rsplit_once("and the range is ") else {
                 continue;
@@ -350,9 +354,18 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
         before += line[..a].matches(shown).count();
         // The text names a loop `loop_c7`; the program, which names its
         // contexts before it knows which loop, `context_c7` (`name_loops`).
-        let unnamed = shown
+        let mut unnamed = shown
             .replace("loop_c", "context_c")
             .replace("loop_w", "context_w");
+        // A divisor's span takes in its parentheses; the expression
+        // renders without them (L0727).
+        while d.code == "L0727"
+            && unnamed.starts_with('(')
+            && unnamed.ends_with(')')
+            && balanced(&unnamed[1..unnamed.len() - 1])
+        {
+            unnamed = unnamed[1..unnamed.len() - 1].to_string();
+        }
         fixes.push((id, unnamed, before, range));
     }
     let mut done = 0;
@@ -452,4 +465,20 @@ fn constant(prog: &mut Prog, v: i128) -> E {
     let name = format!("KR{n}__COUNT_I");
     prog.consts.push((name.clone(), text));
     E::raw(name)
+}
+
+/// Whether every `(` in `s` closes, in order, within it.
+fn balanced(s: &str) -> bool {
+    let mut depth = 0i32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    depth == 0
 }

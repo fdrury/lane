@@ -470,9 +470,29 @@ impl Resolver {
         // A list of texts (`constant WORDS__TEXT := { "ab", "c", };`) is
         // an array of texts, which takes a named text type (LN-231).
         let unit = crate::names::unit(&d.name.norm).unwrap_or("");
-        if let (true, Some(Init::List { open, .. })) = (matches!(unit, "text" | "text_n"), &d.init)
+        if let (true, Some(Init::List { open, items, .. })) =
+            (matches!(unit, "text" | "text_n"), &d.init)
         {
             let base = d.name.text.rsplit_once("__").map_or("name", |(b, _)| b);
+            // The text type holds the longest item; a constant takes its
+            // size from its list, a variable states it (LN-1453).
+            let longest = items
+                .iter()
+                .filter_map(|i| match i {
+                    Init::Expr(Expr {
+                        kind: ExprKind::Str(t),
+                        ..
+                    }) => Some(t.len()),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(8)
+                .max(1);
+            let array = format!(
+                "{base}__{}[{}__count_i]",
+                if d.is_const { "WORD" } else { "word" },
+                items.len()
+            );
             self.diags.push(
                 Diagnostic::error(
                     "L0243",
@@ -480,7 +500,7 @@ impl Resolver {
                     format!("`{}` is text, and a list makes an array of texts", d.name.text),
                 )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type word is text[8];`, then `{base}__word[N]`); a grid of characters is a character array (`{base}__character[row: 2__count_i, column: 3__count_i]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type word is text[{longest}__count_i];`, then `{array}`); a grid of characters is a character array (`{base}__character[row: 2__count_i, column: 3__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -550,7 +570,7 @@ impl Resolver {
                     ),
                     )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type line is text[80];`, then `{base}__line[100__count_i]`); a grid of characters is a character array (`{base}__character[row: 5__count_i, column: 5__count_i]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type line is text[80__count_i];`, then `{base}__line[100__count_i]`); a grid of characters is a character array (`{base}__character[row: 5__count_i, column: 5__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -987,13 +1007,21 @@ impl Resolver {
     ) {
         let Shape::Named(names) = array else { return };
         let show = crate::units::show;
+        // `grid[y][x]` is a row, then a column, as C writes it: named `x`
+        // and `y`, the last bracket is `x` (LN-1464).
+        let xyz = names.len() > 1
+            && names.iter().zip(["x", "y", "z"]).all(|(n, w)| n.norm == w)
+            && names.len() <= 3
+            && brackets.len() == names.len();
         let parts: Vec<String> = names
             .iter()
             .enumerate()
             .map(|(k, n)| {
-                let part = match brackets.get(k) {
+                let at = if xyz { names.len() - 1 - k } else { k };
+                let part = match brackets.get(at) {
                     None => "all".to_string(),
-                    Some((e, None)) => show(e),
+                    // Each position from an anchor (LN-1456).
+                    Some((e, None)) => crate::check::anchored_position(e),
                     Some((e, Some(None))) if matches!(e.kind, ExprKind::First) => "all".into(),
                     Some((e, Some(l))) => {
                         format!("{} .. {}", show(e), crate::view_ends::end_text(e, *l))
