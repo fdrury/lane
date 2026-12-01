@@ -72,12 +72,12 @@ sits in the section where it was registered, whatever its ID):
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 9 | 1 | 0 | 4 | 0 | 0 | 0 | 14 |
-| Advent of Code starter kit | 1100-1108 | 1 | 1 | 1 | 6 | 0 | 0 | 0 | 9 |
-| Stage 1 | 1120-1335 | 13 | 1 | 3 | 6 | 0 | 0 | 0 | 23 |
+| Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
+| Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1499 | 45 | 5 | 0 | 0 | 0 | 0 | 0 | 50 |
-| **Total** | | **315** | **49** | **105** | **339** | **8** | **1** | **2** | **819** |
+| **Total** | | **318** | **54** | **102** | **342** | **8** | **1** | **2** | **827** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6279,7 +6279,7 @@ which keeps one rule. (`[` isn't a name either, so its executable is
 named by the build script.)
 
 #### LN-666: Advent of Code programs can't be named in the bakery
-- Status: decision needed
+- Status: decision needed (built as (b), bec0961): a part of a program's path may be digits alone, `program 2026::day07 {`, and each day's several starts have short names (LN-1107)
 - Source: bakery build (d0992d0), 2026-11-27
 - Rules: R45; related LN-527
 
@@ -6291,6 +6291,15 @@ blocks, and every day is run with `--start`. Options: (a) folders named
 `year_2015`; (b) path parts may start with a digit in the bakery only;
 (c) leave practice projects on `--start`. Recommended: (c) for the
 several starts, and (a) if the days are to be programs.
+
+Built as (b), since LN-1107 needs each day to have a block: renaming the
+folders would leave every owner's untracked `input_dayNN.txt` behind in
+the old ones, and tomorrow's days go in `2026/`. A part is digits as
+written (`2_015` and `0x7DF` name no folder), and a path names files,
+so how code groups a number's digits doesn't apply: the bakery drops a
+lexer diagnostic at such a part (L0107 now; LN-1402's `_` in four-digit
+numbers, once built, would otherwise refuse `2015`). Cargo's `[[bin]]`
+and GNAT's `for Main use` name programs by file path, digits and all.
 
 #### LN-667: An array's memory counts 8 bytes an element
 - Status: open
@@ -8604,7 +8613,7 @@ kit writes `>=` in every such guard. Expected: a field's declared range is
 a fact, as a local's is.
 
 #### LN-1107: A `check` start that gives a status must be called `check__verdict`
-- Status: decided (owner, 2026-11-30): (c) and (d): the bakery names a program's several starts, and `lane test` runs a project's tests; not built
+- Status: fixed (bec0961, 4c07fb1): (c) and (d), decided by the owner 2026-11-30: a program's bakery block names its other starts by short name, `main_example: example,` and the test `test_check: check__verdict,`, so `lane run day07.lane --main check` runs `check__verdict` (L0895); `lane test` runs every `test_` start and each test program's scenarios. The form is LN-1410, what `lane test` runs LN-1411 to LN-1413
 - Source: AoC starter kit, 2026-11-29
 - Rules: R45, R122; related LN-666
 
@@ -8616,6 +8625,23 @@ long one every day. Options: (a) `--start check` also finds a start
 named `check__...` when exactly one exists; (b) keep the rule; the
 template and `tools/new-day.sh` print the command. Recommended: (a), for
 `--start` only, since the name in the source stays exact.
+
+Built: (c) and (d). Each Advent of Code day has a block, and
+`new-day.sh` adds the new day's:
+
+```
+program 2026::day07 {
+    main: solve,
+    main_example: example,
+    test_check: check__verdict,
+}
+```
+
+so a day runs with `lane run day07.lane` (its `solve`), `--main
+example`, `--main check`, and `lane test` (every check in the project:
+the day's, the helpers' and the demos'), where the owner typed `--main
+solve` and `--main check__verdict`. The procedure keeps its full name,
+and the bakery says which short name runs it.
 
 #### LN-1108: `.size()` on the whole input in a line loop is 250 times slower than a view
 - Status: open
@@ -8630,6 +8656,103 @@ size passed in instead, and 0.06 s through `line_length__count_i(
 input__text[first + start for all])`. The kit calls `.size()` once per text and passes views. LN-230's
 stored length (decided) fixes it; this measures how much it matters to
 any text loop.
+
+#### LN-1410: How the bakery names a program's starts
+- Status: decision needed (built as (a), bec0961)
+- Source: building LN-1107, 2026-11-30
+- Rules: R34, R45; LN-527, LN-1107
+
+A program's block names its other starts by keys with a prefix, as a
+target's `cost_<opcode>` does: `main_example: example,` is a start run
+with `--main example`, and `test_check: check__verdict,` a start that is
+a test, run with `--main check` and by `lane test`. `--main` takes a
+start's short name first, else a procedure's name; a short name that is
+also another routine's name is L0895, so `--main` never means two
+things, and a short name has no `__` (L0884). A block may name tests
+alone, with no `main` (`common/tests/grid_check`). Options: (a) prefixed
+keys, built: the bakery's grammar is unchanged, and a day is four
+lines; (b) a block per start, `start check {` with `program:
+2026::day07,`, `main: check__verdict,` and `test: true,`, which says
+"start" where it is declared, as tasks name their program, but takes
+three blocks a day; (c) `--test` instead of `--main` for a test, so a
+short name says what kind of start it is. Elsewhere: Cargo lists
+`[[bin]]` and `[[test]]` targets by name and path, npm names scripts,
+GNAT's project file lists mains. I recommend (a).
+
+#### LN-1411: What `lane test` runs, and where
+- Status: decision needed (built as: the VM, the whole project, bec0961)
+- Source: building LN-1107, 2026-11-30
+- Rules: R34; LN-1107, LN-1265
+
+`lane test` runs each test on the VM, as `lane run` does, in its file's
+folder, with no arguments and nothing on standard input; it shows a
+test's output only when it fails, prints one line per test (`ok` or
+`FAILED`, then the file and `--main <name>`, a command that reruns it)
+and a count, and exits 1 when one fails. With no path it runs the whole
+project's tests, from any folder in it (as `cargo test` does); with
+paths, only the tests of the programs in those files and folders, and a
+path that holds no test is an error (exit 64), so a misspelt path never
+passes. Open: (a) the VM only, built; (b) natively too, `lane test
+--native` or both engines by default, since the engines must agree (a
+test that builds natively needs a target and a temporary executable,
+and reads its files beside the executable, so its folder); (c) Go's
+default, the current folder's tests only. I recommend (a) now and (b)
+as a named mode once the owner says which is the default (LN-1334's
+"every mode has a name").
+
+#### LN-1412: A test program's scenario is a test without a `test_` key
+- Status: decision needed (built as: its `main` is a test, bec0961)
+- Source: building LN-1107, 2026-11-30
+- Rules: R45; LN-1265, LN-1363
+
+A test program (`tests: idle_speed,`) exists to test, so `lane test`
+runs its `main`, its scenario, and each `test_` start
+(`test_faulted: faulted,` in idle speed's bakery). An ordinary program's
+`main` is never a test: coreutils' tools would read standard input.
+Options: (a) built; (b) every test named with `test_`, a test program's
+scenario too (`main: idled,` and `test_idled: idled,`), so a test is
+always written as one. I recommend (a): a test program's block already
+says it tests.
+
+#### LN-1413: A test that gives no status passes unless it stops
+- Status: decision needed (built as: allowed, bec0961)
+- Source: building LN-1107, 2026-11-30
+- Rules: R122; LN-1265
+
+A test passes when it ends normally with exit code 0: a status whose
+exit code is 0, or no status and no failed run-time check. Idle speed's
+two scenarios give none, so they pass unless they stop; what they print
+is compared with `idle_speed.expected` only by stage 0's own test.
+Options: (a) built; (b) a test must give a status (L0895 otherwise), so
+it can fail by saying so; (c) a test names the output it must print,
+`expected_faulted: "idle_speed_faults.expected",`, which `lane test`
+compares, as the coreutils' and stage 1's scripts do. I recommend (c)
+for scenarios, which print a trace, and (b) otherwise.
+
+#### LN-1414: A program's block can't name a file with a capital in its name
+- Status: open
+- Source: building LN-1107, 2026-11-30
+- Rules: R28, R45; LN-527
+
+A bakery block's name is lowercased as it is read, as names ignore case
+(R28), and its file is that path: `program template::dayNN` names
+`template/daynn.lane`, which a case-sensitive file system (Linux) doesn't
+find, so the template, `template/dayNN.lane`, has no block and `lane
+test` doesn't check that it runs (`template/demo/run.sh` checks its four
+demos, and each new day's check is a test). Expected: the path keeps
+its case for the file and compares names ignoring it, or a program's
+file name is lower case (L0889 saying so).
+
+#### LN-1415: The 2015 and 2016 days have no tests
+- Status: open
+- Source: building LN-1107, 2026-11-30
+- Rules: R122; LN-1107
+
+Their `example` and `check` starts print the answers for the puzzles'
+examples and give no status, so they are `main_example` and `main_check`
+starts, not tests, and `lane test` runs only the helpers' checks, the
+demos' and each 2026 day's. Expected: each day's example answers in a
+`check__verdict` start, as the template has, named `test_check`.
 
 ---
 
@@ -8719,7 +8842,7 @@ guard on `x.length` as a fact about a view parameter's length, as SPARK
 does for an index guarded by `I in X'Range`.
 
 #### LN-1125: With no package-level variables, a compiler's tables are one start procedure's locals
-- Status: decided (owner, 2026-11-30): (a) the start procedure's locals live in static memory, since it runs once and nothing calls it; the tables are still passed explicitly and the stack stays small. Not built: a program can call its main procedure today, through a recursion cycle (LN-1330)
+- Status: fixed (8695226): (a), decided by the owner 2026-11-30: nothing calls the main procedure (LN-1330), so native code gives each of its locals and temporaries a place in `.bss`, as a module-level value has, and its frame holds only small temporaries and what its calls pass; on the VM its frame is the first and lives for the whole run. 2015 day 6 needs 320 KiB of stack, not 9 MiB; 2016 day 7 320 KiB. The stage 1 lexer's tables are still a called procedure's locals (LN-1417)
 - Source: stage 1 lexer, 2026-11-29
 - Rules: R5, R53; related LN-545, LN-400, LN-1006
 
@@ -8902,7 +9025,7 @@ file` instead of the first lines that differ. It now takes the first
 engine named.
 
 #### LN-1330: The main procedure can be called, through a recursion cycle, so its locals can't simply be static
-- Status: decided (owner, 2026-11-30): (a) the main procedure may not be called, so it is in no recursion cycle (an error), and its locals are static (LN-1125); not built
+- Status: fixed (8695226): (a), decided by the owner 2026-11-30: a call to the main procedure is L0640, at each call. Every start a program's bakery block names is checked when it loads (LN-1416), and the one `--main` names when it runs, is built, or `lane check --main` checks it; the VM and native code refuse IR read back from text that calls it. Its locals are static (LN-1125)
 - Source: building LN-1125, 2026-11-30
 - Rules: R5, R37, R45; related LN-1125, LN-065, LN-773
 
@@ -9018,6 +9141,34 @@ spacing and ignore the notes, `%n` and templates, checking only what
 they are derived from. Recommend (a) while stage 1's IR is compared
 with stage 0's; (b) only if a tool other than a Lane compiler writes
 IR.
+
+#### LN-1416: Every start the bakery names may not be called, not only `main`
+- Status: decision needed (built as: every start, 8695226)
+- Source: building LN-1330, 2026-11-30
+- Rules: R45; LN-1107, LN-1330
+
+A run starts at one procedure, and nothing may call that one (L0640).
+When a program loads, each start its bakery block names (`main`,
+`main_<name>`, `test_<name>`) is checked so, since any of them may be
+the one a run starts at: a day whose `example` called `solve` would be
+refused, though a run of `example` never calls itself. Options: (a)
+every start, built: a start is a place a program begins, and `lane
+check` reports what `lane run --main` would; (b) only the block's
+`main` when the program loads, and the chosen start when it runs. No
+Advent of Code day, coreutils tool, or example calls one of its starts.
+I recommend (a).
+
+#### LN-1417: The stage 1 lexer's tables are still on the stack
+- Status: open
+- Source: building LN-1125, 2026-11-30
+- Rules: R53; LN-1125
+
+The main procedure's locals are static now (LN-1125), but the lexer's
+tables (1 MiB of source and 262_144 tokens) are locals of
+`from_file__tokens_status`, which its main procedure calls, so its
+native build still needs `stack 20416 KiB`. Expected: the tables move
+into the main procedure and are passed down, as LN-1125 says, when the
+lexer is next changed.
 
 ## Concurrency build
 
