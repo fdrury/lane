@@ -96,16 +96,33 @@ pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
     if d.is_quiet() {
         return String::new();
     }
-    let mut out = format!(
-        "{}[{}]: {}\n  --> {}:{}:{}\n",
-        d.severity.as_str(),
-        d.code,
-        d.message,
-        file,
-        d.span.line,
-        d.span.col
-    );
-    if let Some(text) = source.lines().nth(d.span.line.saturating_sub(1) as usize) {
+    // A diagnostic about the whole file (an unknown start, LN-1466) has
+    // no line of its own: it names the file alone.
+    let mut out = if d.span.line == 0 {
+        format!(
+            "{}[{}]: {}\n  --> {}\n",
+            d.severity.as_str(),
+            d.code,
+            d.message,
+            file
+        )
+    } else {
+        format!(
+            "{}[{}]: {}\n  --> {}:{}:{}\n",
+            d.severity.as_str(),
+            d.code,
+            d.message,
+            file,
+            d.span.line,
+            d.span.col
+        )
+    };
+    let line = if d.span.line == 0 {
+        None
+    } else {
+        source.lines().nth(d.span.line.saturating_sub(1) as usize)
+    };
+    if let Some(text) = line {
         let gutter = d.span.line.to_string();
         let pad = " ".repeat(gutter.len());
         let start = d.span.col.max(1) as usize;

@@ -463,3 +463,13 @@ fn lane_explain_finds_a_code_written_another_way() {
         .lines()
         .any(|l| l.starts_with("L0311  ")));
 }
+
+#[test]
+fn an_unknown_start_names_the_file_and_the_starts() {
+    // LN-1466.
+    let (program, _) = crate::front_end_with(&main_with(""), &[]);
+    let d = crate::start::find(&program, "nothere").unwrap_err();
+    assert!(d.help.as_deref().unwrap_or("").contains("`main`"), "{d:#?}");
+    let shown = crate::diag::render_human(&d, "p.lane", "procedure main(void) {");
+    assert!(shown.contains("--> p.lane\n") && !shown.contains(":0:0"), "{shown}");
+}
