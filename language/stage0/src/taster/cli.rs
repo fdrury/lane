@@ -189,7 +189,8 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     }
     let mut code = ExitCode::SUCCESS;
-    if let Some(entry) = &o.start {
+    // `--main check` names the bakery's start `check` (LN-1107).
+    if let Some(entry) = &o.start.as_deref().and_then(|e| loaded.entry(Some(e))) {
         // Exactly as `lane run` runs it (main.rs), with the probes counting.
         let base = std::path::Path::new(&program)
             .parent()

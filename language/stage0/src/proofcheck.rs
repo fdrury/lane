@@ -1039,6 +1039,8 @@ pub fn command(args: &[String]) -> std::process::ExitCode {
     {
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
+    // `--main check` names the bakery's start `check` (LN-1107).
+    let entry = loaded.entry(Some(&entry)).unwrap_or(entry);
     if let Err(d) = crate::start::find(&loaded.program, &entry) {
         eprint!("{}", loaded.sources.render(&d));
         return ExitCode::from(crate::diag::exit::COMPILE);

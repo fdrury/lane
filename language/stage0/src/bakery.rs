@@ -350,6 +350,25 @@ pub struct Program {
     /// its file is compiled with that program's, and its `main` is a
     /// scenario that drives it.
     pub tests: Option<Written<String>>,
+    /// The program's other starts, each with a short name (LN-1107):
+    /// `main_example: example,` and `test_check: check__verdict,`, in
+    /// bakery order. `--main check` runs the one named `check`, and `lane
+    /// test` runs the tests.
+    pub starts: Vec<Start>,
+}
+
+/// A start the bakery names beside `main` (LN-1107): `main_<name>:
+/// <procedure>,` or, for a test, `test_<name>: <procedure>,`.
+#[derive(Debug, Clone)]
+pub struct Start {
+    /// The short name, the key after `main_` or `test_`: what `--main`
+    /// takes.
+    pub name: Written<String>,
+    /// The procedure it runs.
+    pub procedure: Written<String>,
+    /// A test, which `lane test` runs: it passes when it ends normally
+    /// with exit code 0.
+    pub test: bool,
 }
 
 impl Program {
@@ -360,6 +379,28 @@ impl Program {
 
     pub fn shown(&self) -> String {
         self.path.value.join("::")
+    }
+
+    /// The start whose short name is `name` (LN-1107), if the block names
+    /// one.
+    pub fn start(&self, name: &str) -> Option<&Start> {
+        self.starts
+            .iter()
+            .find(|s| s.name.value.eq_ignore_ascii_case(name))
+    }
+
+    /// The tests `lane test` runs (LN-1107): a test program's `main`, its
+    /// scenario, by its procedure's name, then each `test_<name>` start, as
+    /// (what `--main` takes, procedure).
+    pub fn tests(&self) -> Vec<(String, String)> {
+        let mut all = Vec::new();
+        if let (Some(_), Some(m)) = (&self.tests, &self.main) {
+            all.push((m.value.clone(), m.value.clone()));
+        }
+        for s in self.starts.iter().filter(|s| s.test) {
+            all.push((s.name.value.clone(), s.procedure.value.clone()));
+        }
+        all
     }
 }
 
@@ -448,6 +489,10 @@ struct Reader<'a> {
     toks: &'a [Token],
     pos: usize,
     diags: Vec<Diagnostic>,
+    /// The numbers read as a folder's or file's name in a program's path
+    /// (`2015`, LN-666): they are names, so how code groups a number's
+    /// digits (L0107) doesn't apply to them.
+    path_numbers: Vec<Span>,
 }
 
 const FORM_HELP: &str = "a bakery is blocks of `key: value` pairs, one per line, each with a comma: `format money {` on one line, then `    places: 2,`, then `}`";
@@ -603,13 +648,23 @@ impl Reader<'_> {
     /// program.
     fn block_name(&mut self) -> Option<Written<Vec<String>>> {
         let first = self.peek().clone();
-        let word = |t: &Tok| match t {
+        let word = |t: &Token| match &t.tok {
             Tok::Ident(s) => Some(s.to_ascii_lowercase()),
             Tok::Keyword(Kw::True) => Some("true".to_string()),
             Tok::Keyword(Kw::False) => Some("false".to_string()),
+            // A folder or file named by digits alone, `2015` (LN-666): a
+            // path names files, and a folder named by a year is common.
+            // Only plain digits, as written: `2_015` or `0x7DF` is no
+            // folder's name.
+            Tok::Int(n) if n.unit.is_none() && written_digits(t, &n.digits) => {
+                Some(n.digits.clone())
+            }
             _ => None,
         };
-        let w = word(&first.tok)?;
+        let w = word(&first)?;
+        if matches!(first.tok, Tok::Int(_)) {
+            self.path_numbers.push(first.span);
+        }
         self.next();
         let mut parts = vec![w];
         let mut span = first.span;
@@ -629,8 +684,11 @@ impl Reader<'_> {
                 }
             }
             let seg = self.next();
-            match word(&seg.tok) {
+            match word(&seg) {
                 Some(w) => {
+                    if matches!(seg.tok, Tok::Int(_)) {
+                        self.path_numbers.push(seg.span);
+                    }
                     parts.push(w);
                     span = span.to(seg.span);
                 }
@@ -825,6 +883,9 @@ enum Want {
     /// An opcode's cycles: `cost_<opcode>: 3,`, any opcode of
     /// `timing::COSTS`, at most this many.
     Cost(u64),
+    /// A program's start with a short name (LN-1107): `main_example:
+    /// example,` or `test_check: check__verdict,`, a procedure's name.
+    Start,
 }
 
 /// One key a block may hold.
@@ -934,11 +995,14 @@ const KINDS: &[Kind] = &[
         name: "program",
         naming: Naming::Path,
         many: true,
-        // `main`, or for a program with tasks `clock` (checked in `fill`).
+        // `main` or a start, or for a program with tasks `clock`
+        // (checked in `fill`).
         keys: &[
             key("main", Want::Name),
             key("clock", Want::Name),
             key("tests", Want::Name),
+            key(START, Want::Start),
+            key(TEST, Want::Start),
         ],
     },
     Kind {
@@ -1040,9 +1104,21 @@ const KINDS: &[Kind] = &[
     },
 ];
 
+/// Whether the number token `t` is written as its plain `digits`, with no
+/// `_` and no base prefix: a folder named `2015` (LN-666).
+fn written_digits(t: &Token, digits: &str) -> bool {
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && t.span.end_line == t.span.line
+        && (t.span.end_col.saturating_sub(t.span.col)) as usize == digits.len()
+}
+
 /// Whether `written` is `key`: the same word, or for a core's speed the
 /// word, `__`, and a unit (`cycles_per__microseconds` is `cycles_per`).
 fn is_key(k: &Key, written: &str) -> bool {
+    if matches!(k.want, Want::Start) {
+        return written.strip_prefix(k.name).is_some_and(|n| !n.is_empty());
+    }
     if matches!(k.want, Want::Cost(_)) {
         return written
             .strip_prefix("cost_")
@@ -1056,6 +1132,11 @@ fn is_key(k: &Key, written: &str) -> bool {
         .and_then(|r| r.strip_prefix("__"))
         .is_some_and(|u| !u.is_empty())
 }
+
+/// A program's start with a short name, `main_example: example,`, and a
+/// test, `test_check: check__verdict,` (LN-1107).
+const START: &str = "main_";
+const TEST: &str = "test_";
 
 /// The one key that names its unit after `__`: a core's speed,
 /// `cycles_per__microseconds: 100,`, cycles in one unit of time, which is
@@ -1153,8 +1234,12 @@ pub fn parse(source: &str) -> (Bakery, Vec<Diagnostic>) {
         toks: &toks,
         pos: 0,
         diags,
+        path_numbers: Vec::new(),
     };
     let blocks = r.blocks();
+    // A folder named `2015` is a name, not a number written in code.
+    let numbers = std::mem::take(&mut r.path_numbers);
+    r.diags.retain(|d| !numbers.contains(&d.span));
     let mut c = Checker {
         diags: r.diags,
         bakery: Bakery::default(),
@@ -1441,7 +1526,7 @@ impl Checker {
                 continue;
             };
             let same = |q: &&Pair| match k.want {
-                Want::Cost(_) => q.key.value == p.key.value,
+                Want::Cost(_) | Want::Start => q.key.value == p.key.value,
                 _ => is_key(k, &q.key.value),
             };
             if let Some(first) = kept.iter().find(same) {
@@ -1455,7 +1540,7 @@ impl Checker {
             }
             let ok = match (k.want, &p.value.value) {
                 (Want::Text, Value::Text(_)) => true,
-                (Want::Name, Value::Name(_)) => true,
+                (Want::Name | Want::Start, Value::Name(_)) => true,
                 (Want::Flag, Value::Flag(_)) => true,
                 (
                     Want::Initial,
@@ -1537,6 +1622,7 @@ impl Checker {
                 let want = match k.want {
                     Want::Text => "text, in quotes",
                     Want::Name => "a name, with no quotes",
+                    Want::Start => "a procedure's name, with no quotes",
                     Want::Flag => "`true` or `false`",
                     Want::Number(..) | Want::Cost(_) => "a whole number",
                     Want::Duration(_) => "a whole number of the unit it names",
@@ -1705,16 +1791,22 @@ impl Checker {
             "program" => {
                 let main = v.text("main");
                 let clock = v.text("clock");
-                match (&main, &clock) {
-                    (None, None) => self.form(
+                let starts = self.starts(&v);
+                match (&main, &clock, starts.first()) {
+                    (None, None, None) => self.form(
                         b.kind.span,
                         "this `program` block needs `main`".to_string(),
-                        "write `main: head__head_status,`; a program with tasks names its `clock` instead (LN-509)",
+                        "write `main: head__head_status,`, or name its starts, `test_check: check__verdict,` (LN-1107); a program with tasks names its `clock` instead (LN-509)",
                     ),
-                    (Some(_), Some(c)) => self.form(
+                    (Some(_), Some(c), _) => self.form(
                         c.span,
                         "a program with tasks has no main procedure".to_string(),
                         "its entry points are the steps its tasks name (R45, LN-500): remove `main`, or remove `clock` and the tasks",
+                    ),
+                    (None, Some(c), Some(_)) => self.form(
+                        c.span,
+                        "a program with tasks has no starts".to_string(),
+                        "its entry points are the steps its tasks name (R45, LN-500); a test program, `tests: idle_speed,`, names its scenarios (LN-1107): remove `clock`, or the starts",
                     ),
                     _ => {}
                 }
@@ -1731,6 +1823,7 @@ impl Checker {
                     main,
                     clock,
                     tests,
+                    starts,
                 });
             }
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
@@ -1755,6 +1848,55 @@ impl Checker {
             }
             _ => unreachable!("every kind is filled"),
         }
+    }
+
+    /// A program's starts with short names (LN-1107), `main_example:
+    /// example,` and `test_check: check__verdict,`: each name one word
+    /// (what `--main` takes), and no two alike.
+    fn starts(&mut self, v: &Values) -> Vec<Start> {
+        let mut starts: Vec<Start> = Vec::new();
+        for p in &v.pairs {
+            let (name, test) = match (
+                p.key.value.strip_prefix(START),
+                p.key.value.strip_prefix(TEST),
+            ) {
+                (Some(n), _) => (n, false),
+                (_, Some(n)) => (n, true),
+                _ => continue,
+            };
+            let Value::Name(procedure) = &p.value.value else {
+                continue;
+            };
+            if name.contains("__") || name.starts_with('_') || name.ends_with('_') {
+                self.value(
+                    p.key.span,
+                    format!("`{name}` is not a start's name"),
+                    "a start's name is what `--main` takes, a word or words joined by single `_`, with no unit: `test_check: check__verdict,` is run with `--main check` (LN-1107)",
+                );
+                continue;
+            }
+            if let Some(first) = starts.iter().find(|s| s.name.value == name) {
+                let line = first.name.span.line;
+                self.value(
+                    p.key.span,
+                    format!("two starts are named `{name}`"),
+                    format!("the first is on line {line}: `--main {name}` names one start, so give each a name of its own"),
+                );
+                continue;
+            }
+            starts.push(Start {
+                name: Written {
+                    value: name.to_string(),
+                    span: p.key.span,
+                },
+                procedure: Written {
+                    value: procedure.clone(),
+                    span: p.value.span,
+                },
+                test,
+            });
+        }
+        starts
     }
 
     /// A task or interrupt block: its keys suit its release (one of
@@ -2274,6 +2416,8 @@ fn example(kind: &str, key: &str) -> String {
         (_, "url") => "url: \"file:../geodesy\",",
         (_, "system") => "system: \"linux-x86-64\",",
         (_, "main") => "main: head__head_status,",
+        (_, START) => "main_example: example,",
+        (_, TEST) => "test_check: check__verdict,",
         (_, "unit") => "unit: feet,",
         (_, "rounding") => "rounding: nearest_even,",
         (_, "align") => "align: left,",
@@ -2754,6 +2898,56 @@ program ecus::rear {{
         let (c, m) = one("program t {\n    tests: sys,\n    clock: ticks,\n}\n");
         assert_eq!(c, "L0883");
         assert_eq!(m, "a test program has no clock of its own");
+    }
+
+    #[test]
+    fn a_program_names_its_starts() {
+        // LN-1107: a start beside `main` has a short name, and a `test_`
+        // start is a test; LN-666: a folder may be named by digits.
+        let (b, d) = parse(
+            "program 2026::day07 {\n    main: solve,\n    main_example: example,\n    test_check: check__verdict,\n}\n\nprogram common::tests::grid_check {\n    test_check: check__verdict,\n}\n",
+        );
+        assert!(d.is_empty(), "{d:#?}");
+        let p = b.program("2026::day07").unwrap();
+        assert_eq!(p.file(), "2026/day07.lane");
+        assert_eq!(p.main.as_ref().unwrap().value, "solve");
+        assert_eq!(p.start("check").unwrap().procedure.value, "check__verdict");
+        assert!(!p.start("example").unwrap().test);
+        assert_eq!(
+            p.tests(),
+            vec![("check".to_string(), "check__verdict".to_string())]
+        );
+        // A block of tests alone needs no `main`.
+        assert!(b
+            .program("common::tests::grid_check")
+            .unwrap()
+            .main
+            .is_none());
+        let one = |block: &str| {
+            let d = parse(block).1;
+            assert_eq!(d.len(), 1, "{block}\n{d:#?}");
+            (d[0].code, d[0].message.clone())
+        };
+        let (c, m) = one("program p {\n    main: s,\n    main_a__b: s,\n}\n");
+        assert_eq!((c, m.as_str()), ("L0884", "`a__b` is not a start's name"));
+        let (c, m) = one("program p {\n    main_a: s,\n    test_a: t,\n}\n");
+        assert_eq!((c, m.as_str()), ("L0884", "two starts are named `a`"));
+        let (c, m) = one("program p {\n    main_a: s,\n    main_a: t,\n}\n");
+        assert_eq!((c, m.as_str()), ("L0883", "`main_a` is written twice"));
+        let (c, m) = one("program p {\n    main: s,\n    test_a: \"s\",\n}\n");
+        assert_eq!(c, "L0883");
+        assert!(m.contains("a procedure's name"), "{m}");
+        let (c, m) = one("program p {\n    clock: ticks,\n    test_a: s,\n}\n");
+        assert_eq!(
+            (c, m.as_str()),
+            ("L0883", "a program with tasks has no starts")
+        );
+        // Only plain digits name a folder: `2_015` is a number as code
+        // writes it, not a folder's name.
+        let d = parse("program 2_015::day07 {\n    main: s,\n}\n").1;
+        assert!(d.iter().any(|d| d.code == "L0883"), "{d:#?}");
+        let d = parse("program 0x7DF::day07 {\n    main: s,\n}\n").1;
+        assert!(d.iter().any(|d| d.code == "L0883"), "{d:#?}");
     }
 
     #[test]

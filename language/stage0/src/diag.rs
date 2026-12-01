@@ -2941,6 +2941,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: name the program by its file, or create the file.",
     ),
     (
+        "L0895",
+        "A program's starts",
+        "A program's bakery block may name its starts beside `main`, each by a short name \
+      (LN-1107): `main_example: example,` is run with `--main example`, and \
+      `test_check: check__verdict,` is a test, run with `--main check` and by `lane test`. \
+      An Advent of Code day has three:\n\n\
+      program 2026::day07 {\n\
+      \x20   main: solve,\n\
+      \x20   main_example: example,\n\
+      \x20   test_check: check__verdict,\n\
+      }\n\n\
+      `lane run day07.lane` runs `solve`, and `lane run day07.lane --main check` runs \
+      `check__verdict`, whose name must end in its status's unit (L0507). `--main` with \
+      no start of that name names a procedure. Each start names a procedure of the \
+      program's file where a program may start, with no parameters (L0623), or for a test \
+      program a scenario (LN-1265); and a start's short name is no other routine's, so \
+      `--main check` means one thing. A test passes when it ends normally with exit code \
+      0.\n\
+      Fix: name the procedure as the file declares it, or rename the start or the \
+      routine.",
+    ),
+    (
         "L0854",
         "A connection is not a value",
         "A step's connections are its parameters, named as the bakery names them, with what \

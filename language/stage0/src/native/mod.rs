@@ -338,8 +338,8 @@ pub fn build_command(args: &[String]) -> ExitCode {
     }
     // R45: the main procedure is the bakery's for this program, unless
     // `--main` names another.
-    let Some(entry) = entry.or(loaded.main.clone()) else {
-        eprintln!("{}", crate::no_main("lane build"));
+    let Some(entry) = loaded.entry(entry.as_deref()) else {
+        eprintln!("{}", crate::no_main_of(&loaded, "lane build"));
         return ExitCode::from(crate::diag::exit::USAGE);
     };
     // By default the executable goes next to the source, where the files

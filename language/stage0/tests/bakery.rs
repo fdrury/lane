@@ -111,6 +111,118 @@ fn a_program_block_gives_the_main_procedure() {
     );
 }
 
+const DAY: &str = "procedure solve(void) {
+    write_output(\"solve\\n\");
+    return;
+}
+
+procedure example(void) {
+    write_output(\"example\\n\");
+    return;
+}
+
+procedure check__verdict(void) {
+    write_output(\"checked\\n\");
+    return PASSED__VERDICT;
+}
+";
+
+const VERDICT: &str = "choice verdict {
+    PASSED__VERDICT,
+    FAILED__VERDICT,
+}
+
+encoding verdict exit_code {
+    PASSED__VERDICT := 0,
+    FAILED__VERDICT := 1,
+}
+";
+
+const DAY_BLOCK: &str = "program 2026::day07 {
+    main: solve,
+    main_example: example,
+    test_check: check__verdict,
+}
+";
+
+#[test]
+fn a_program_names_its_starts_and_lane_test_runs_its_tests() {
+    // LN-1107: the bakery names a program's starts, each by a short name,
+    // and `lane test` runs the ones that are tests; LN-666: a folder named
+    // `2026` is part of a program's path.
+    let f = Folder::new(
+        "starts",
+        &[
+            ("lane.bakery", DAY_BLOCK),
+            ("days.recipe", VERDICT),
+            ("2026/day07.lane", DAY),
+        ],
+    );
+    let (out, err, code) = f.lane("2026", &["run", "day07.lane"]);
+    assert_eq!((out.as_str(), code), ("solve\n", 0), "{err}");
+    let (out, _, _) = f.lane("2026", &["run", "day07.lane", "--main", "example"]);
+    assert_eq!(out, "example\n");
+    // `--main check` is the start `check`, `check__verdict`; the
+    // procedure's own name still works.
+    let (out, err, code) = f.lane("2026", &["run", "day07.lane", "--main", "check"]);
+    assert_eq!((out.as_str(), code), ("checked\n", 0), "{err}");
+    let (out, _, _) = f.lane("2026", &["run", "day07.lane", "--main", "check__verdict"]);
+    assert_eq!(out, "checked\n");
+    // `lane test`, from anywhere in the project, runs each test and shows
+    // what it wrote only when it fails.
+    let (out, err, code) = f.lane("2026", &["test"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("ok      day07.lane --main check"), "{out}");
+    assert!(out.contains("1 test: 1 passed, 0 failed"), "{out}");
+    assert!(!out.contains("checked"), "{out}");
+    let (out, _, code) = f.lane(".", &["test", "2026/day07.lane"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("ok      2026/day07.lane --main check"),
+        "{out}"
+    );
+    f.write(
+        "2026/day07.lane",
+        &DAY.replace("return PASSED__VERDICT;", "return FAILED__VERDICT;"),
+    );
+    let (out, _, code) = f.lane(".", &["test"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("FAILED  2026/day07.lane --main check"),
+        "{out}"
+    );
+    assert!(out.contains("    checked\n    (exit code 1)"), "{out}");
+    assert!(out.contains("1 test: 0 passed, 1 failed"), "{out}");
+    // A path with no test is an error, so a misspelt one never passes.
+    f.write("2026/notes.lane", DAY);
+    let (_, err, code) = f.lane(".", &["test", "2026/notes.lane"]);
+    assert_eq!(code, 64);
+    assert!(err.contains("holds no test"), "{err}");
+    // L0895: each start names a procedure where a program may start, and
+    // its short name is no other routine's.
+    f.write("2026/day07.lane", DAY);
+    f.write(
+        "lane.bakery",
+        &DAY_BLOCK.replace("main_example: example,", "main_example: exampel,"),
+    );
+    let (_, err, code) = f.lane("2026", &["check", "day07.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0895]") && err.contains("the start `example`") && err.contains("exampel"),
+        "{err}"
+    );
+    f.write(
+        "lane.bakery",
+        &DAY_BLOCK.replace("main_example: example,", "main_example: solve,"),
+    );
+    let (_, err, code) = f.lane("2026", &["check", "day07.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0895]") && err.contains("`--main example` would name both"),
+        "{err}"
+    );
+}
+
 const GEODESY_SPEC: &str =
     "function doubled__count_i(x__count_i range 0 .. 1000__count_i) range 0 .. 2000__count_i;\n";
 const GEODESY_BODY: &str =
