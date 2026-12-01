@@ -137,7 +137,9 @@ function parsed__parsed_leg(line__log_line);
   `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a
   status choice its name ends in (`flights__flights_status`). `encoding flights_status exit_code` gives
   each member its code; a failed run-time check exits 70. One program per file (LN-665):
-  a second program that shares code is its own file, importing what it shares.
+  a second program that shares code is its own file, importing what it shares. Nothing
+  calls the main procedure (L0640), so its locals are static memory: a large table is its
+  local, passed down (LN-1125).
 - A program's other starts have short names in its bakery block (LN-1107, L0895):
   `program 2026::day07 {` with `main: solve,`, `main_example: example,` and
   `test_check: check__verdict,`. `lane run day07.lane` runs `solve`, `--main check` runs
