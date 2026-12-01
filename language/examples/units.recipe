@@ -1,12 +1,12 @@
 // Units for the examples in this folder (Lane ships none, R96). A unit
 // declared with `equals` and an exact factor converts to the units of the
 // same dimension (R25); one built from scaled units gets its scale from
-// them, so a knot is 1852/3600 metres per second.
+// them, so a knot is 1_852/3_600 metres per second.
 unit metres;
 unit seconds;
-unit kilometres equals 1000 * metres;
-unit feet equals 0.3048 * metres;
-unit nautical_miles equals 1852 * metres;
+unit kilometres equals 1_000 * metres;
+unit feet equals 0.304_8 * metres;
+unit nautical_miles equals 1_852 * metres;
 unit minutes equals 60 * seconds;
 unit hours equals 60 * minutes;
 unit metres_per_second is metres / seconds;

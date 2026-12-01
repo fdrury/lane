@@ -2,7 +2,7 @@
 // file is not a valid program: it holds what stage 0's lexer reports
 // errors for, to see that stage 1 makes the same tokens of it.
 CONSTANT If eNd Descending descendingx _x x_ a1_b2
-0 1 -1 1000 20_000 1_0 1__0 10_ 1. 1.5 1.5f 1f 1.5fx 12ab 3_x 0.000_001 1.0e
+0 1 -1 1_000 20_000 1_0 1__0 10_ 1. 1.5 1.5f 1f 1.5fx 12ab 3_x 0.000_001 1.0e
 1..5 1.5..2 1...2 x..y .. ... 0.0..1.0f 1..f [first .. last] 9_9..1_0
 requires ensures from -- requires from x;
 from derives

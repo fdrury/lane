@@ -4,4 +4,4 @@
 constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;
 constant SPEED_NOT_AVAILABLE__COUNT_I := 0xFFFF__count_i;
 constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF__count_i;
-variable zero__count_i range 0 .. 4095__count_i := 0b0;
+variable zero__count_i range 0 .. 4_095__count_i := 0b0;

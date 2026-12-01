@@ -24,7 +24,7 @@ procedure main(void) {
     // A ten o'clock takeoff, as seconds after midnight, and a flight of
     // two and a half hours.
     constant TEN_OCLOCK__TIMESTAMP_SECONDS_I := 36_000__timestamp_seconds_i;
-    constant FLIGHT_TIME__SECONDS_I := 9000__seconds_i;
+    constant FLIGHT_TIME__SECONDS_I := 9_000__seconds_i;
     variable rise__kelvin_i range ? := warming__kelvin_i(MORNING__CELSIUS_I, NOON__CELSIUS_I);
     // A difference converts by the scale only: 15 kelvin is 27 rankine.
     variable rise__rankine_i range ? := rise__kelvin_i.round_nearest_even();
