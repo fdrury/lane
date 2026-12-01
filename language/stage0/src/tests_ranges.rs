@@ -533,3 +533,61 @@ fn a_value_with_no_known_range_is_checked_where_it_is_stored() {
     let byte = "constant MASK__BITS8 := 0xFF;\n\nprocedure main(void) {\n    variable n__count_i range 300__count_i .. 400__count_i := to_count(MASK__BITS8);\n    write_output(\"{n__count_i}\");\n    return;\n}\n";
     assert_eq!(codes(byte), vec!["L0724"]);
 }
+
+/// LN-1370: a `range ?` stored from a value the ranges know nothing of
+/// can't be worked out, so it is L0723; one stored from a value that never
+/// exists (an empty queue's item, a quotient by a `?` that is only 0) adds
+/// nothing to the range, as before.
+#[test]
+fn a_calculated_range_stored_from_an_unknown_value_is_an_error() {
+    let src = main_with(
+        "    variable x__count_i range -5__count_i .. 5__count_i := 0;\n    variable n__count_i range ? := 0;\n    n__count_i := absolute_value(x__count_i);\n    write_output(\"{n__count_i}\");\n",
+    );
+    let (mut program, d) = crate::front_end_with(&src, &types());
+    assert!(d.is_empty(), "{d:#?}");
+    struct Rename;
+    impl crate::walk::VisitMut for Rename {
+        fn expr(&mut self, e: &mut crate::ast::Expr) {
+            crate::walk::walk_expr(self, e);
+            if let crate::ast::ExprKind::Call { callee, .. } = &mut e.kind {
+                if callee.norm == "absolute_value" {
+                    callee.norm = "absolute_value_unlisted".into();
+                    callee.text = "absolute_value_unlisted".into();
+                }
+            }
+        }
+    }
+    crate::walk::walk_items(&mut Rename, &mut program.items);
+    let (d, _, _) = crate::ranges::check(&program, false);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0723"],
+        "{d:#?}"
+    );
+    assert!(d[0].message.contains("n__count_i"), "{}", d[0].message);
+    // No value ever exists: an empty queue's item, and a quotient whose
+    // divisor is a `?` that is only 0.
+    let empty = main_with(
+        "    variable q__count_i_queue[2__count_i] range ? := {};\n    variable zero__count_i range ? := 0;\n    variable six__count_i range ? := 6__count_i;\n    variable item__count_i range ? := 0;\n    variable quotient__count_i range ? := 0;\n    start context_some if q__count_i_queue.used() > 0 {\n        constant FIRST__COUNT_I_N := q__count_i_queue.first();\n        start context_present if FIRST__COUNT_I_N is not null {\n            item__count_i := FIRST__COUNT_I_N;\n            leave context_present;\n        } end context_present\n        leave context_some;\n    } end context_some\n    quotient__count_i := (six__count_i / zero__count_i).round_toward_zero();\n    write_output(\"{item__count_i} {quotient__count_i}\");\n",
+    );
+    let (program, d) = crate::front_end_with(&empty, &types());
+    assert!(d.is_empty(), "{d:#?}");
+    let (d, report, _) = crate::ranges::check(&program, false);
+    assert!(d.is_empty(), "{d:#?}");
+    let range_of = |name: &str| {
+        report
+            .sections
+            .iter()
+            .flat_map(|s| s.vars.iter())
+            .find(|v| v.name == name)
+            .map(|v| v.range)
+    };
+    assert_eq!(
+        range_of("item__count_i"),
+        Some(Some(crate::ranges::Iv::point(0)))
+    );
+    assert_eq!(
+        range_of("quotient__count_i"),
+        Some(Some(crate::ranges::Iv::point(0)))
+    );
+}

@@ -1244,9 +1244,12 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   (`to_fixed(y)` of a float, LN-923), or no whole number; one without an
   entry gives any 64-bit number. A value stored into a declared range
   whose interval isn't known may be any whole number (LN-1342): its store
-  is checked, never proved, not even by an inferred invariant. (In a
-  `range ?`, no interval also means no value ever reaches the store, an
-  empty queue's item, so such a store is passed over there; LN-1370.)
+  is checked, never proved, not even by an inferred invariant. A
+  `range ?` tells the two apart (LN-1370): a store of a value that never
+  exists (an empty queue's item, a quotient whose divisor is only 0)
+  adds nothing to its range, and a store of a value whose interval isn't
+  known (a call the ranges know nothing of, a field they can't place)
+  means its range can't be worked out, which is L0723.
   Inside an arm,
   its condition narrows the variables (and array elements) it compares
   (`if i < 10` gives `i` at most 9), and so does a guard after it (`leave

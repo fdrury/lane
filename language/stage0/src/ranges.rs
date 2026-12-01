@@ -3998,6 +3998,105 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// Whether `e`, whose interval `eval` doesn't give, has none because
+    /// part of its value isn't known (a call whose result isn't known, a
+    /// value that isn't a whole number), rather than because no value of
+    /// it ever exists (an empty queue's item, a quotient whose divisor is
+    /// always 0, a `range ?` no value reaches): `eval`'s `None` is both,
+    /// and this tells them apart (LN-1370). A part with an interval adds
+    /// nothing; one with none is unknown if any such part is unknown.
+    fn unknown(&self, e: &Expr, facts: &[Fact]) -> bool {
+        let none = |x: &Expr| self.eval(x, facts).is_none();
+        let part = |x: &Expr| none(x) && self.unknown(x, facts);
+        match &e.kind {
+            ExprKind::Null => false,
+            ExprKind::Int(s) => s.parse::<i128>().is_err(),
+            ExprKind::Name(n) => self.name_unknown(n),
+            ExprKind::Index { base, .. } => self.name_unknown(base),
+            ExprKind::Element { base, .. }
+            | ExprKind::View { base, .. }
+            | ExprKind::Transposed { base, .. } => part(base),
+            ExprKind::Field { .. } => true,
+            ExprKind::Call { callee, args } => match callee.norm.as_str() {
+                "minimum" | "maximum" | "absolute_value" | "latest" | "received" | "to_count" => {
+                    args.iter().any(part)
+                }
+                c if crate::builtins::find(c).is_some() => true,
+                c => self.g.fns.get(c).is_none_or(|f| !f.result_whole),
+            },
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                use crate::builtins::Method;
+                if let Some(iv) = self.array_method_iv(receiver, method, args, facts) {
+                    return iv.is_none() && (method.norm == crate::arrays::EACH || part(receiver));
+                }
+                match crate::builtins::Method::find(&method.norm) {
+                    Some(
+                        Method::First | Method::Last | Method::WithoutFirst | Method::WithoutLast,
+                    ) => part(receiver),
+                    Some(Method::Add) => part(receiver) || args.iter().any(part),
+                    Some(_) => true,
+                    None => self.g.fns.get(&method.norm).is_none_or(|f| !f.result_whole),
+                }
+            }
+            ExprKind::Restarts(n) => self.ctx_of(n).is_none(),
+            ExprKind::Unary { operand, .. } => part(operand),
+            // A chain, down its left side in a loop (LN-758): unknown if a
+            // side with no interval is.
+            ExprKind::Binary { .. } => {
+                let mut cur = e;
+                loop {
+                    match &cur.kind {
+                        ExprKind::Binary {
+                            op:
+                                BinOp::Add
+                                | BinOp::Sub
+                                | BinOp::Mul
+                                | BinOp::Div(_)
+                                | BinOp::Rem
+                                | BinOp::Mod,
+                            lhs,
+                            rhs,
+                        } => {
+                            if part(rhs) {
+                                return true;
+                            }
+                            if !none(lhs) {
+                                return false;
+                            }
+                            cur = lhs;
+                        }
+                        ExprKind::Binary { .. } => return true,
+                        _ => return self.unknown(cur, facts),
+                    }
+                }
+            }
+            ExprKind::First => false,
+            ExprKind::Last { length } => part(length),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => part(value),
+            _ => true,
+        }
+    }
+
+    /// `unknown` for a name: a variable's own stores decide its interval,
+    /// so one with none holds no value, unless it isn't a whole number;
+    /// an item has its array's; a module's name with none isn't known.
+    fn name_unknown(&self, n: &Name) -> bool {
+        match self.var_of(n) {
+            Some(v) => match &self.vars[v].kind {
+                VarKind::Plain => true,
+                VarKind::Item(array, facts) => {
+                    self.eval(array, facts).is_none() && self.unknown(array, facts)
+                }
+                VarKind::Declared(_) | VarKind::Calc => false,
+            },
+            None => !self.g.consts.contains_key(&n.norm),
+        }
+    }
+
     /// The range of the operator `e` of a chain, given the range `left` of
     /// its left side.
     fn eval_step(&self, e: &Expr, left: Option<Iv>, facts: &[Fact]) -> Option<Iv> {
@@ -4156,9 +4255,15 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// The interval of a store into a `range ?`: none where no value
+    /// reaches it, and any whole number where its value isn't known
+    /// (LN-1370), so the range can't be worked out and is L0723.
     fn site_iv(&self, s: usize) -> Option<Iv> {
         let site = &self.sites[s];
-        self.eval(site.value, &site.facts)
+        match self.eval(site.value, &site.facts) {
+            None if self.unknown(site.value, &site.facts) => Some(Iv::full()),
+            j => j,
+        }
     }
 
     /// The hull of a variable's stores, evaluated with the current ranges.
@@ -4378,8 +4483,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             // Into a declared range, a store whose interval isn't known
             // may be any whole number (LN-1342), so it is never passed
             // over: an invariant inferred here leaves its check out. (For
-            // `range ?`, no interval is also a store no value reaches,
-            // such as an empty queue's item; LN-1370.)
+            // `range ?`, `site_iv` gives a store no value reaches, such as
+            // an empty queue's item, no interval, and one whose value isn't
+            // known any whole number; LN-1370.)
             let site = &self.sites[s];
             let j = match self.vars[v].kind {
                 VarKind::Declared(_) => self.store_iv(site.value, &site.facts),
