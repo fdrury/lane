@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1581 | 102 | 27 | 78 | 193 | 7 | 1 | 2 | 410 |
+| Language design | 001-1582 | 103 | 27 | 78 | 193 | 7 | 1 | 2 | 411 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **289** | **57** | **124** | **415** | **8** | **1** | **2** | **896** |
+| **Total** | | **290** | **57** | **124** | **415** | **8** | **1** | **2** | **897** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4752,6 +4752,22 @@ constant arithmetic that leaves 64 bits or divides by zero (L0625: seeds
 1131, 1781, 2234) and a store always outside its range (L0724: seeds
 1589, 1745, 3955, 4626). The main branch's compiler at 72f5103 refuses them too: the generator, not
 the compiler, as in LN-1505. To do: repair them as LN-1505 says.
+
+#### LN-1582: The VM runs 64-bit code about 4% slower since a value may hold 128 bits
+- Status: open
+- Source: comparing Advent of Code 2015 day 4 on the VM with main's compiler while building LN-1403, 2026-12-03
+- Rules: LN-1403
+
+The VM's value may now be a 128-bit number, so an operation the fast
+path doesn't take looks up its width, a store of a whole number takes
+either form, and a range check compares in 128 bits. Mining 49,043 MD5
+hashes of 2015 day 4 on the VM takes about 3.45 s against main's 3.3 s
+(about 4%; it was 10% before the 128-bit handling moved off the fast
+path in ff7c20a, when the whole example took 714 s against 603 s, both beside
+other runs).
+Native code is unchanged: a 64-bit range compiles as before. To do,
+when a program's VM speed matters: separate 128-bit opcodes chosen when
+lowering, so a 64-bit operation carries no width at all.
 
 ## Consistency audit, 2026-11-29
 
