@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1432 | 100 | 29 | 69 | 190 | 7 | 1 | 2 | 398 |
+| Language design | 001-1432 | 98 | 20 | 80 | 190 | 7 | 1 | 2 | 398 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -71,13 +71,14 @@ sits in the section where it was registered, whatever its ID):
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
-| Fixed point | 920-1346 | 9 | 1 | 0 | 4 | 0 | 0 | 0 | 14 |
+| Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
 | Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
-| Concurrency build | 1260-1364 | 12 | 12 | 5 | 7 | 0 | 0 | 0 | 36 |
-| Text type build | 1200-1210 | 6 | 1 | 1 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1505 | 6 | 5 | 0 | 45 | 0 | 0 | 0 | 56 |
-| **Total** | | **279** | **57** | **99** | **390** | **8** | **1** | **2** | **836** |
+| Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
+| Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
+| Help audit, 2026-11-30 | 1450-1513 | 6 | 5 | 4 | 45 | 0 | 0 | 0 | 60 |
+| Advent of Code 2026 feedback | 1514-1535 | 18 | 4 | 0 | 0 | 0 | 0 | 0 | 22 |
+| **Total** | | **295** | **47** | **119** | **390** | **8** | **1** | **2** | **862** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -839,7 +840,7 @@ one parameter; (c) registers by name from any procedure. Recommended:
 are in its signature.
 
 #### LN-562: Register fields with effects, and read-modify-write
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) a read record and a write record per register, and every write names every field; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.4; related LN-278
 - Rules: R87, R100
 
@@ -855,7 +856,7 @@ from reading registers that change on a read. Recommended: (a): nothing
 hidden, no new word.
 
 #### LN-563: Who may use a register
-- Status: decision needed
+- Status: decision needed (owner, 2026-12-02: can something make GPIOs safe and consistent with the rest, such as one owner per pin?)
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
 - Rules: R53
 
@@ -4192,7 +4193,7 @@ library in one image need two reviews and can disagree. Recommended:
 
 
 #### LN-1340: Renaming a type with `as`
-- Status: decision needed (built as: refused, L0260)
+- Status: decided (owner, 2026-12-02): (b) a type may be renamed with `as`, and with it every name in the importing file whose unit is the type, mapped back to the type's own name before the program is merged; not built
 - Source: building LN-668, 2026-11-30
 - Rules: R119, R31; LN-1011, LN-1317, LN-470
 
@@ -4215,7 +4216,7 @@ case type names are built, if a clash between two packages' type names
 appears.
 
 #### LN-1344: Where a whole number may be written in binary or hex
-- Status: decision needed (built as: a binary or hex number with a name is a whole number wherever a named number stands, and a bare one is a bit pattern, LN-1395)
+- Status: decided (owner, 2026-12-02): a bare number is never a bit pattern's value: a bit pattern is written in hex or binary (`0xFF`, `0b1010`), and a decimal number into a `bits` value is an error; a named hex or binary number is a whole number anywhere (LN-1395); not built
 - Source: building LN-994, 2026-11-30
 - Rules: R61, R105, R108; LN-994, LN-985
 
@@ -4247,7 +4248,7 @@ Recommended: (a): one more reserved word costs nothing, and a scope of
 one line would be the only one smaller than a file.
 
 #### LN-1347: What a new name on a `use` line may be
-- Status: decision needed (built as: the unit and the case kept, L0260)
+- Status: decided (owner, 2026-12-02): (a) as built, the unit and the case kept
 - Source: building LN-668, 2026-11-30
 - Rules: R3, R119, R31; LN-668
 
@@ -4272,7 +4273,7 @@ Expected: the encoding names the register or the bus
 (`timer_control_register`), as `chassis_can` does for a bus.
 
 #### LN-1382: `::` in a `use` path is two `:` tokens
-- Status: decision needed
+- Status: decided (owner left it to me, 2026-12-02): (a) as built, two `:` tokens, until expressions use `::`, then (b)
 - Source: building LN-006 and LN-1001, 2026-11-30
 - Rules: R26; LN-006, LN-527
 
@@ -4349,7 +4350,7 @@ loops that walk text. Recommended: (a), which changes no subscript
 that was right.
 
 #### LN-1392: A position `find` gives in a view is a position in the view
-- Status: decision needed (owner, 2026-11-30: `find` and `index_of` must not commit Lane to 0- or 1-based positions; could their result be usable only as a position, and if printed, shown counted from 1?)
+- Status: decided (owner, 2026-12-02): a position `find` gives in a view is a position in the view, since a view is a copy, not a window on the original; how the checker keeps one array's positions from indexing another is LN-1510
 - Source: migrating the programs to LN-1013, 2026-11-30
 - Rules: R99, R101; LN-1013
 
@@ -4398,7 +4399,7 @@ name the encodings' and the bakery's numbers in `count`. Recommended:
 (a) for now; (b) is worth a look when fixed point has more users.
 
 #### LN-1395: Bit patterns and binary or hex whole numbers, named
-- Status: decision needed (built as: a bit pattern has no name; a binary or hex number with a name is a whole number, wherever a named number stands)
+- Status: decided (owner, 2026-12-02): with LN-1344: a bit pattern only in hex or binary
 - Source: building LN-1144, 2026-11-30
 - Rules: R61, R105, R108; LN-994, LN-1344, LN-985
 
@@ -4456,7 +4457,7 @@ letters only, as a value's unit is written (L0902 warns on a capital).
 Recommended: (b), when the case warnings are next looked at.
 
 #### LN-1399: A position written as a number
-- Status: decision needed (built as: `3__index_i` is allowed in a value, and a number alone in brackets is L0827)
+- Status: decided (owner, 2026-12-02): (b) an `index` number is refused everywhere but `0`; a position is always `first` plus a count; not built (the owner may add to it)
 - Source: building LN-1013 and LN-1144, 2026-11-30
 - Rules: R99; LN-1013, LN-1144
 
@@ -4470,7 +4471,7 @@ Options: (a) as built; (b) an `index` number is refused everywhere but
 which keeps R99's rule whole.
 
 #### LN-1400: A named fixed-point number in a product is a `count`
-- Status: open
+- Status: decided (owner, 2026-12-02): a named fixed-point number in a product keeps its unit, with a delta from its digits; not built
 - Source: building LN-1144, 2026-11-30
 - Rules: R108; LN-108, LN-1144
 
@@ -4482,7 +4483,7 @@ through a constant (`constant GAIN__VOLTS_Q delta 0.01 :=
 unit and a delta of its own (its digits'), as a constant would have.
 
 #### LN-1401: Notepad++ colours a named number whole
-- Status: open
+- Status: decided (owner, 2026-12-02): accepted as is
 - Source: building LN-1144, 2026-11-30
 - Rules: LN-1144
 
@@ -4506,7 +4507,7 @@ L0107 both ways, its help, R105, the grammar, the card, the editors'
 colouring, and every program migrated by the compiler's help.
 
 #### LN-1403: Whole numbers wider than 64 bits
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) a range beyond 64 bits gives 128 bits; not built
 - Source: owner, 2026-11-30, on LN-1343
 - Rules: R6, R61, R105; LN-1343
 
@@ -8488,7 +8489,7 @@ known to be a float. `to_float(x)` is now a float in its argument's
 unit, so a hole of it takes a float's format.
 
 #### LN-1346: `lane units` doesn't list conversions between fixed point and floats
-- Status: decision needed (built as: not listed)
+- Status: decided (owner, 2026-12-02): (b) `lane units` lists each `to_float` and `to_fixed`; not built
 - Source: building LN-923, 2026-11-30
 - Rules: R25; LN-923
 
@@ -9166,7 +9167,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decision needed (owner, 2026-11-30: is `--keep-checks` the opposite of `--proven`? prefers no mode be the silent default of an absent flag, so every mode has a name)
+- Status: decision needed (owner, 2026-12-02: likes one named option for the mode, not the wording; do we need that many modes?)
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -9748,7 +9749,7 @@ member of `Task_Part` (LN-1301), not a position, and the script is gone
 (`END__RELEASE_MICROSECONDS_I`), the clock's own unit. Item 3 remains.
 
 #### LN-1360: A connection written by another program of the project
-- Status: decision needed (not built: `from` and `to` are refused, naming this entry)
+- Status: decided (owner, 2026-12-02): (b) a `link` block names both ends and the medium; not built
 - Source: concurrency build, 2026-11-30; LN-1261 (the owner: think about connections between two programs)
 - Rules: R34, R100; LN-502, LN-1262, LN-035
 
@@ -9775,7 +9776,7 @@ when it stops arriving (proposal section 11, stale data). Both (a) and
 reads (an actuator, a bus frame), which L0857 refuses today.
 
 #### LN-1361: The name and members of `Task_Part`
-- Status: decision needed (built as below, 99f3fcb)
+- Status: decided (owner, 2026-12-02): as built; tests raise a `task_part` member
 - Source: concurrency build, 2026-11-30; LN-1301
 - Rules: R31, R80; LN-1301, LN-1265
 
@@ -9799,7 +9800,7 @@ name with `__` made `_`, `FAULTS_FAULT_EVENT_CHANNEL__TASK_PART`, which
 needs no L0290 between channels but reads worse. Recommended: as built.
 
 #### LN-1362: At one instant, the scenario acts first
-- Status: decision needed (built as (a), f236d10)
+- Status: decided (owner, 2026-12-02): (a) the scenario first, as built; unique priorities are LN-1512
 - Source: concurrency build, 2026-11-30; LN-1265
 - Rules: R110; LN-503, LN-1266
 
@@ -9888,7 +9889,7 @@ and into a `name__character[]` parameter, with no word; (b) also
 proposal had them. Built: (a).
 
 #### LN-1202: A call's text result has the largest capacity its `return`s give
-- Status: decision needed (owner, 2026-11-30: should the capacity instead be written out explicitly?)
+- Status: decided (owner, 2026-12-02): the capacity of a function's text result is written in its signature, as a collection payload's is (`gives ranges__ip_range_set[1_000]`); returning longer text is an error; not built
 - Source: text type build, 2026-11-30
 - Rules: R58, R109; LN-195, LN-452
 
@@ -10149,7 +10150,7 @@ On `"a" + "b"`, `"7" - "0"` and `i << 2` it says the program would stop every ti
 The one-line `on compare` skeleton, copied, is L0502.
 
 #### LN-1470: Help cites rule and finding numbers a newcomer can't look up
-- Status: decision needed
+- Status: decision needed (owner, 2026-12-02: asked what R and LN numbers are, and whether this ties to a requirements database, LN-1513)
 - Source: help audit, 2026-11-30
 - Rules: none
 
@@ -10226,14 +10227,14 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 `!`, `%`, `+=`, `++`, `let`, `fn`, `while` get exact fixes; `&&`, `||` get "unexpected character"; `struct`, `enum`, `import`, `break`, `continue`, `**`, `?:`, `<>`, `for i in 0 .. 10` get generic syntax errors.
 
 #### LN-1481: `True` is accepted silently
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) a keyword not in lower case is a warning, as a name's case is; not built
 - Source: help audit, 2026-11-30
 - Rules: K11, L0901
 
 Keywords ignore case, so `True` is `true` with no warning, while a type's case is warned of (L0901). Options: (a) warn on a keyword not in lower case, as names are warned; (b) leave it.
 
 #### LN-1482: A position prints counted from 0
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): no distinction is visible: printing a position is refused (print `at - first`, a count), and run-time messages name positions from `first` (`first + 5 is past last, first + 2`); the owner notes 1 would fit Lane's other choices best as the hidden base (LN-1511); not built
 - Source: help audit, 2026-11-30
 - Rules: R99, L1001; LN-1392, LN-1399
 
@@ -10247,7 +10248,7 @@ Keywords ignore case, so `True` is `true` with no warning, while a type's case i
 `variable t__text := read_file(...)` is accepted; then `for c in t__text` is L0412 with no help, `t.used()` says "has no length" (a retired word), and `t[first]` gets good help. It should be one error at the declaration.
 
 #### LN-1484: Unused imports are errors, other unused code is silent
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) each is an error, as an unused import is (L0845); not built
 - Source: help audit, 2026-11-30
 - Rules: L0845, L0508
 
@@ -10275,7 +10276,7 @@ Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an ar
 `a[first + 5__count_i]` on a size-3 array, `xs[last + 1__count_i]`, `(i / 0).round_toward_zero()`, `xs == ys` with lengths 3 and 4, and a loop bounded at 20 adding 1 to a value of range 0..10 each check clean and always stop; R100 says a certain failure is reported when checking.
 
 #### LN-1488: No warning for a condition that is always true or false
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): an error, Lane's style for dead code (the owner: defensive code would make it a warning, but Lane treats it as an error); not built
 - Source: help audit, 2026-11-30
 - Rules: R100
 
@@ -10399,3 +10400,207 @@ Since LN-1489, a recipe's errors come first, and while a recipe has an error the
 - Rules: R100, L0726, L0727
 
 The random-program generator writes divisors and indices the range checker now proves always 0 or always past their array (L0727, L0726). The repair replaces a divisor with one clamped to 1, as it clamps a store, but only where the expression renders as the source writes it; about 15 of 200 seeds keep one and are counted as "certain failures left in", not compared on the engines. The generator could avoid them, as it avoids stores always outside their range (`gen.rs`, L0724), or the repair could find the expression by its span.
+
+#### LN-1510: Which array a position belongs to
+- Status: decision needed
+- Source: owner, 2026-12-02 (AoC 2026 day 2: `variable previous__index_i range first .. last := first;`, "how do we know which array first and last belong to?"); LN-1392
+- Rules: R99, R101; LN-1013, LN-1392
+
+A position is an `index`, and the checker can't tell one array's
+positions from another's, so a position found in a view checks when it
+indexes the whole line, and `range first .. last` in a declaration
+names no array. Options: (a) a position's name says its array:
+`at__line_index_i`, where `line` is the array's description; (b) the
+range says it: `range line__text.first .. line__text.last`; (c) as
+now. Ada ties an array to an index subtype; SPARK proves indices in
+range; Rust and C don't track it.
+
+#### LN-1511: The hidden base of a position
+- Status: decision needed
+- Source: owner, 2026-12-02 (AoC 2026 day 2: "internal representation needs to be 1-indexed instead of zero for matching with for-each"; LN-1482: 1 fits Lane's other choices)
+- Rules: R99; LN-1482
+
+With LN-1482 and LN-1399 no program sees the base. What "matching with
+for-each" needs is to be asked: a for-each's `.restarts()` counts from
+0; a position counts from `first`.
+
+#### LN-1512: Unique priorities for every task
+- Status: decision needed
+- Source: owner, 2026-12-02, on LN-1362
+- Rules: R100; LN-506, LN-1362
+
+Priorities are computed from deadlines, the shorter first, ties in
+bakery order (LN-506), so two tasks with one deadline get an order the
+bakery's line order picks silently. Options: (a) as now; (b) two tasks
+with one deadline are an error unless the bakery orders them
+explicitly; (c) every priority written in the bakery and unique.
+ARINC 653 schedules partitions by a fixed table; OSEK allows shared
+priorities (FIFO among them); rate-monotonic analysis assumes unique.
+
+#### LN-1513: Requirements and findings as linked records
+- Status: decision needed
+- Source: owner, 2026-12-02 (would a vector database help? how could requirements be more relational?)
+- Rules: none
+
+The rules (R..) and findings (LN-...) are Markdown, linked by text.
+Options: (a) structured records in git (one file per item, as
+Doorstop, StrictDoc or sphinx-needs keep them) with typed links (a
+finding changes a rule; a rule is checked by an error code and a
+test), a generated Markdown view and a trace report; (b) a SQLite
+index built from the Markdown on each commit, queried by tools; (c)
+embeddings for search, to find duplicates (LN-1319 duplicated LN-470);
+(a) and (c) together are possible.
+
+## Advent of Code 2026 feedback
+
+The owner's notes from days 1 and 2.
+
+#### LN-1514: A map read through a range looks odd
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92
+
+The owner found using a `range` with a map weird (day 1). To be shown with the code.
+
+#### LN-1515: Should a context's end take `;`?
+- Status: decision needed
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R39
+
+`end loop_walk;` or `end loop_walk`. A `;` there today gives two errors (LN-1534).
+
+#### LN-1516: The collections are clunky for a day 1 task
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92
+
+To be detailed with the owner's code.
+
+#### LN-1517: The reference card has no map for-each
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92
+
+`for k in map` (and reading `map[k]` in it) is not on the card.
+
+#### LN-1518: Editor colours: some underscores coloured, some not; lint in red
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: LN-1144, LN-1380
+
+The VS Code colouring of `__` and unit parts is inconsistent; warnings and lints should not be red.
+
+#### LN-1519: A map index is an error with and without `first`
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92, L0827
+
+The owner hit an error both ways; to reproduce.
+
+#### LN-1520: A map lookup may be null, and the key check should prove the value
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92, L0815
+
+After checking that a key is present, reading its value still asks for a null check.
+
+#### LN-1521: `??` and `value not null`
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: L0815
+
+The owner expected `??` to give a default; `value not null` has no descriptive text.
+
+#### LN-1522: A null check across `if` / `else if` branches
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: L0815
+
+A null check in an earlier branch isn't counted in a later one; should one check cover a whole context?
+
+#### LN-1523: `leave loop_walk if x is null;` isn't counted as a guard
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: L0815
+
+After `leave loop_walk if each__count_i_n is null;` the value is still treated as possibly null.
+
+#### LN-1524: Adding to a map looks the same as updating it
+- Status: decision needed
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R92
+
+`m[key] := value;` both adds and updates. Options: (a) as now; (b) `m := m.add(key, value);` to add, `m[key] :=` only to update an existing key; (c) a warning.
+
+#### LN-1525: Must the bakery be called `lane.bakery`?
+- Status: decision needed
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R45
+
+Options: (a) only `lane.bakery`, found by walking up; (b) any `*.bakery`, one per folder.
+
+#### LN-1526: Reading a text file one line at a time into a number
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R85
+
+A day needed each line read as a multi-digit number; there is no short form.
+
+#### LN-1527: A repeated context name isn't reported
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R39, L0402
+
+Two contexts named alike in one procedure get no error.
+
+#### LN-1528: `'a'` for a character, or `"` for everything
+- Status: decision needed
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R85
+
+Options: (a) `'a'` for a character, `"..."` for text, as built; (b) `"a"` only.
+
+#### LN-1529: The editor could add a context's end
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: none
+
+When `{` opens a context, VS Code could add its `end`.
+
+#### LN-1530: Storing a nullable value into a nullable asks for a null check
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: L0815
+
+#### LN-1531: Printing null in a text hole
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R85, L0815
+
+For quick debugging, `"{x__count_i_n}"` should print `null` without a check.
+
+#### LN-1532: A range bound can't be a text's capacity or a declared constant
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R22
+
+`range first .. WAYPOINT__TEXT.capacity()` and `.used()` are refused, and so is a declared constant variable.
+
+#### LN-1533: L0918 after a missing nested context end
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: L0918
+
+A missing nested `end` makes the outer for-each look as if it never restarts.
+
+#### LN-1534: A `;` after a context's end gives two errors
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: R39
+
+#### LN-1535: A value's unit in a smaller font
+- Status: open
+- Source: owner, AoC 2026 days 1 and 2, 2026-12-02
+- Rules: none
+
+The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
