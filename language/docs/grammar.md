@@ -193,9 +193,11 @@ reserved_word = "map" | "queue" | "set" .
    LN-994). Any other letter or `_` straight after a number is L0106:
    there are no other suffixes. Checked: the name's unit is one the
    recipes declare (L0710) and the one where the number stands (L0712,
-   L0713, L0313); and it is a 64-bit whole number, at most
-   9_223_372_036_854_775_807, or 9_223_372_036_854_775_808 straight after
-   a unary `-` (LN-1343, L0106). *)
+   L0713, L0313); and it is a whole number of at most 128 bits, at most
+   170_141_183_460_469_231_731_687_303_715_884_105_727, or
+   170_141_183_460_469_231_731_687_303_715_884_105_728 straight after a
+   unary `-`; one beyond 64 bits is a 128-bit number (LN-1343, LN-1403,
+   L0106). *)
 whole_number = ( short_digits | grouped_digits ) [ "__" number_name "_i" ]
              | bit_pattern "__" number_name "_i" .
 

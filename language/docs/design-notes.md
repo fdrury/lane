@@ -124,7 +124,7 @@ a real name carries its unit (L0406).
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`, and `xor`. A flag is never compared with `==` or `!=`: it is tested as it is (`p__flag`, `not p__flag`, never `p__flag == true`), and two flags differ by `xor` (`a__flag xor b__flag`; the same is `not (a__flag xor b__flag)`) (LN-144, L0838). | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is 7-bit ASCII and its own type: a capacity, declared in brackets (`line__text[80__count_i]`), and the characters in use, every one of them data, trailing spaces too. A character array (`row__character[5__count_i]`) is a plain array, all of its characters data. Text compares by its characters in use (`"ab" == "ab "` is false); a character array only with one of its length; text against characters through a window as long as the text. Text too long for where it is stored is a compile error when its length is known (L0620), and otherwise checked when it runs (L1011) and refused by a proven build. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented in stage 0, on every engine and natively (LN-195, LN-230 to LN-234; L0242 to L0247); adjacent literals on one line are L0117 |
-| R22 | Integers declare only a range: `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); a range beyond 64 bits holds 128 bits on every engine (LN-1403), narrower widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1_250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
@@ -163,7 +163,7 @@ a real name carries its unit (L0406).
 | R58 | `.capacity()` is the fixed capacity: an array's length (`array.capacity()`, also on a row, `grid[first].capacity()`, and a named dimension, `grid__flag.x.capacity()`), a text's capacity, a collection's. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.used()` is how much is in use now: a text's characters, a collection's items (R92). An array is always full, so it has no `.used()` (L0242). Both take parentheses (L0215). The spellings before LN-006, `.capacity()` and `.used()`, are L0240 and L0241, whose help writes the new one. | Decided; implemented (LN-006, LN-231) |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals are named numbers ending `_f` (`0.5__count_f`; zero is `0.0f`, LN-1144), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; implemented in stage 0 on every engine and natively (5.1): binary64, and binary32 where a unit's recipe says `float 32` (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
 | R60 | Float literals always show a fractional part: `1.0__count_f`, never `1__count_f` (L0312), and a bare zero `0.0f`, never `0f` or `0.f`. | Decided; implemented (L0106, L0312), with an exponent whose sign is always written, `6.022e+23__count_f` (LN-621); the name replaces the `f` suffix (LN-1144) |
-| R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`), never in decimal (LN-985). A whole number (`_i`) is written in decimal, or in binary or hex where it stands for a raw code, as the whole value of its constant's or variable's declaration: `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` (LN-994). | Decided; implemented in stage 0 (a whole number's binary or hex value beyond 2^63 - 1 is L0106, as a decimal one beyond the 64-bit range is, LN-1343; one anywhere else stays a bit pattern, L0834) |
+| R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`), never in decimal (LN-985, LN-1344): a whole-number literal where a bit pattern is held, passed or compared is L0315, whose help writes it in hex (`constant LOW_BYTE__BITS32 := 0xFF;`, `flags__bits8 == 0x0`). A whole number (`_i`) is written in decimal, or in binary or hex where it stands for a raw code, named as every number is: `0b1111_1111_1111__kilopascals_i` is the whole number 4095 in kilopascals wherever it stands (LN-994, LN-1395). | Decided; implemented in stage 0 (a bare binary or hex number is always a bit pattern, L0311 where a whole number is wanted; a named one is at most 2^63 - 1, L0106, LN-1576; a decimal one at most 2^127 - 1, LN-1403) |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
@@ -188,7 +188,7 @@ a real name carries its unit (L0406).
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6__count_i .. first + 12__count_i]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6__count_i .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 block, `grid[x: all, y: first + 2__count_i]` a column, `grid[x: first + 1__count_i, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6__count_i for 7__count_i]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. A whole number whose declared range goes beyond 64 bits is held in 128 bits on every engine (LN-1403), as Ada lets a range choose its type: no new letter or type name. So is a literal or constant beyond 64 bits, an operation with a 128-bit operand, and a `range ?` local a 128-bit value is stored in (LN-1570); every other whole number is held in 64. Every intermediate fits its width or stops with L1009 (`semantics.rs` and `semantics::wide`, the one definition the VM, native code, constant folding, and the ranges share). A 64-bit operand meeting a 128-bit one widens, exactly (LN-1572); a 128-bit value narrows only where it is stored into a declared range of 64 bits, which is checked (L1020) or proved, and anywhere else a 64-bit number is needed it is L0866 (LN-1575). Narrower widths following from ranges are the next step. `lane ranges` shows the width each range implies. | Decided; 64 and 128 bits implemented on every engine, and the overflow checks the ranges prove left out natively (5.2a); narrower widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -207,7 +207,7 @@ a real name carries its unit (L0406).
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5__count_i, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 | R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
-| R105 | Digit separators: `_` between digits. A decimal literal of four or more digits must group by threes from the right (`1_000`, `2_015`, `4_294_967_295`), and a fraction of four or more digits by threes from the point (`0.000_5`, `0.000_25`); three or fewer have no `_` (`999`, `0.125`) (LN-1402). Hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`), and four or fewer have no `_` (`0xFFFF`) (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
+| R105 | Digit separators: `_` between digits. A decimal literal of four or more digits must group by threes from the right (`1_000`, `2_015`, `4_294_967_295`, a 128-bit `170_141_183_460_469_231_731_687_303_715_884_105_727`), and a fraction of four or more digits by threes from the point (`0.000_5`, `0.000_25`); three or fewer have no `_` (`999`, `0.125`) (LN-1402). Hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`), and four or fewer have no `_` (`0xFFFF`) (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
 | R106 | `and` and `or` evaluate left to right and stop as soon as the result is known, so a safety or null test can guard the comparison after it: `(x is not null) and (x > LIMIT)`. Coverage uses masking MC/DC (certification D1). | Decided; implemented |
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 | R108 | Every number but `0` carries its name, the unit and letter of a value's name after `__` (`1__count_i`, `5__metres_i`, `2.5__volts_q`, `0.5__count_f`, LN-317, LN-1144), in every use: expressions, constants' and variables' values, range bounds, sizes, contracts, and proof lines. A named number stands anywhere without a constant, and its unit is the one where it stands, so renaming a value into a new unit leaves a number the checker refuses. Written bare: `0`, a fixed-point `delta`, a recipe's unit declarations and encodings, and bit patterns, which have no unit and are named by a constant (`LOW_BYTE__BITS32 := 0xFF`). Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0311, L0312, L0313, L0851 for bit patterns; LN-1144), and every program, test program, and code block of the current docs carries named numbers, renamed by the compiler's own L0311 help; before LN-1144, numbers were named constants (LN-188) |
@@ -714,7 +714,11 @@ test, so the checker, the VM and native code can't disagree.
 **The types.** A name's unit (R1, R3) gives its type; a name without a
 unit (stage 0 allows `variable x := 1__count_i;`) takes its starting value's.
 - **Whole number** (`_i`, R70): 64 bits, signed, on every engine
-  (LN-350). Its **unit** (`metres`, `count`) is part of its type for the
+  (LN-350), or 128 bits where its declared range goes beyond 64 bits
+  (LN-1403, R86; `whole128` in the IR, `Type::Wide`): a literal or
+  constant beyond 64 bits is one, so is an operation with one as an
+  operand (a 64-bit operand widens), and so is a `range ?` local a
+  128-bit value is stored in. Its **unit** (`metres`, `count`) is part of its type for the
   unit checker (R96, 4.3): `+`, `-`, comparison and storing need one
   dimension, and a different scale or offset converts (R25, R101);
   `*` and `/` combine units. Its **range** (R22, R98) is part of its
@@ -1237,7 +1241,8 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   `character_code` gives 0 to 127; `loop_x.restarts()` gives 0 to the
   context's pass bound; `parse_integer()` gives any 64-bit number, or
   null for digits that don't fit 64 bits (a value from outside is
-  validated where it is stored, R100); a division by its rounding (every
+  validated where it is stored, R100), and stored straight into a 128-bit
+  whole number any 128-bit one (LN-1571); a division by its rounding (every
   rounding is monotonic, so the bounds are the rounded quotients of the
   corners). Every built-in has an entry (`ranges::builtin_range`, which a
   test holds to `builtins::ALL`): a rule of its own, any 64-bit number
@@ -1296,11 +1301,19 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
 - **`lane ranges <file>`** lists every range, declared or calculated
   (with the stores each `?` came from), the width it implies, the `?`
   that couldn't be calculated and why, and every check, kept or omitted.
-- **Widths (next step, R86).** Storage doesn't follow ranges yet: every
-  engine stores every whole number in 64 bits (`semantics.rs`). By a fixed
-  rule in the spec, the compiler will store a value as signed only if its
-  range includes negatives, in the smallest of 8/16/32/64 bits that holds
-  it; `lane ranges` already shows that width.
+- **Widths (R86).** A range beyond 64 bits chooses 128 bits (LN-1403):
+  every engine holds such a whole number in 128 bits, and every other in
+  64 (`semantics.rs`). Bounds may be any 128-bit numbers; beyond is
+  L0106 for a literal and L0722 for arithmetic. A fixed-point range stays
+  within 64 bits at its delta (L0305, LN-1573). The intervals themselves
+  are kept in 256 bits (`ranges/big.rs`), so a sum or product of two
+  128-bit bounds is exact up to where it saturates (`2^200`, beyond any
+  value), as `2^100` was beyond every 64-bit one; a 64-bit expression's
+  bound of `2^100` or more counts as unbounded, as before. Narrower
+  widths are next: by a fixed rule in the spec, the compiler will store a
+  value as signed only if its range includes negatives, in the smallest
+  of 8/16/32/64/128 bits that holds it; `lane ranges` already shows that
+  width ("signed 128" for one beyond 64 bits).
 - Because overflow is ruled out by proof and arithmetic is exact, width
   affects memory and speed, not meaning. The compiler report lists every
   chosen layout.
@@ -1653,12 +1666,15 @@ it can't prove stays, and `--proven` refuses it (R115).
 - Every expression means its exact mathematical value. A
   subexpression's range follows from its operands' ranges.
 - Each intermediate is stored at a width chosen by a fixed spec rule,
-  at most 64 bits (R86). A subexpression that can't be shown to fit is a
+  at most 64 bits, or 128 where an operand is a 128-bit number (R86,
+  LN-1403). A subexpression that can't be shown to fit is a
   compile error: there is no wraparound and no saturation. Until the
   prover exists, stage 0 checks it while running instead: every
-  intermediate fits 64 bits or stops with L1009, on every engine
-  (`semantics.rs`; Ada's rule with a 64-bit base range, where Java and
-  Go wrap and C leaves overflow undefined). `rem` and `mod` always fit
+  intermediate fits its width or stops with L1009, on every engine
+  (`semantics.rs`, `semantics::wide`; Ada's rule with a 64-bit base
+  range, or 128 for a range beyond it, where Java and Go wrap and C
+  leaves overflow undefined). A 128-bit unit conversion's product must
+  fit 128 bits too (LN-1574). `rem` and `mod` always fit
   (`MIN rem -1` is 0); a unit conversion is one operation whose product
   is exact and only its rounded result must fit.
 - No reassociation: evaluation order is exactly as written.
@@ -1696,8 +1712,10 @@ it can't prove stays, and `--proven` refuses it (R115).
   exact division is one proved when compiling, not checked while
   running.
 - **Run time:** the VM divides with
-  `semantics::divide` (64-bit operands, rounded as written); native
-  code divides with `idiv` and
+  `semantics::divide` (64-bit operands, rounded as written) or
+  `semantics::wide::divide` (128-bit ones); native code divides 128-bit
+  numbers by shifting and subtracting (`wide_runtime.rs`, the quotient
+  rounded on its magnitude), and 64-bit ones with `idiv` and
   adjusts the truncated quotient by the remainder's sign against the
   divisor's (and, for nearest, `|r|` against `|d| - |r|`). A remainder
   means a divisor of at least 2, so the adjustment can't overflow.
@@ -1833,14 +1851,17 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   when it is a raw code a sender reserves (LN-994): `constant
   OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;` is the whole
   number 4095 in kilopascals, compared with a field as it is. Anywhere
-  else (an assignment, an operand, an array's items) a binary or hex
-  literal is a bit pattern, so storing it in a whole number is L0834,
-  and one beyond 2^63 - 1 (`0xFFFF_FFFF_FFFF_FFFF`) has no whole number
-  (L0106). So the base still says what a number is: decimal is never
-  bits, and binary or hex in a whole number is a code. A decimal whole
-  number has the same bound (LN-1343): beyond 2^63 - 1, or 2^63 anywhere
-  but straight after a unary `-` (the least whole number), it is L0106
-  when checking, never a stop when the program runs.
+  else (an assignment, an operand, an array's items) a bare binary or
+  hex literal is a bit pattern, so storing it in a whole number is L0834;
+  named, `0xFFF__kilopascals_i`, it is a whole number anywhere (LN-1395).
+  A named one beyond 2^63 - 1 (`0xFFFF_FFFF_FFFF_FFFF__count_i`) is
+  L0106 (LN-1576). So the base still says what a number is: decimal is
+  never bits (a decimal number where a bit pattern is held, passed or
+  compared is L0315, whose help writes it in hex, LN-1344), and binary or
+  hex in a whole number is a code. A decimal whole number is at most
+  2^127 - 1 (LN-1343, LN-1403; one beyond 64 bits is a 128-bit number),
+  or 2^127 straight after a unary `-` (the least whole number); beyond,
+  it is L0106 when checking, never a stop when the program runs.
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
 - Every shift amount is defined: by the width or more gives 0, and rotations use the amount mod width. Only a negative amount is an error (L1015), since amounts are counts.
@@ -3211,7 +3232,7 @@ constant LABEL__TEXT := "volts";
     value (stored, passed, compared), it is text of its longest length:
     its characters, each whole number's longest decimal form from its
     range or constant value (20, the widest 64-bit number, with no
-    range), 1 for a character, each text's capacity, and a formatted
+    range; 20 more for a 128-bit number, LN-1403), 1 for a character, each text's capacity, and a formatted
     hole's longest layout (its width, if wider: a float's 309 whole
     digits, a converted number's range converted, or 39 digits with no
     range, LN-964): its capacity, holding as many characters as the
@@ -5543,15 +5564,16 @@ design"):
     arithmetic (add-with-carry chains, multiplication and division
     routines), as C compilers do for `uint64_t` on AVR. Slower, but the
     results are identical on every target. Ranges keep most values
-    narrow. 128-bit math on x86-64 uses register pairs (`add`/`adc`;
-    `mul` gives a 128-bit product).
+    narrow. 128-bit whole numbers are built (LN-1403): on x86-64 a sum is
+    `add`/`adc`, and a product, a quotient and a number's text are
+    routines (`wide_runtime.rs`), on numbers kept in memory (LN-1577).
 14x. Integer width rule (LN-106, LN-026). Direction: width follows from the declared range
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
-    Ranges exist (5.2), but storage doesn't follow them yet: stage 0's
-    engines store every whole number in 64 bits (`semantics.rs`),
-    stopping with an error on overflow; widths from ranges are the next
-    step. Open: frozen widths and atomicity for shared or persisted data
+    Ranges exist (5.2), and choose 128 bits beyond 64 (LN-1403); below
+    that, storage doesn't follow them yet: stage 0's engines store every
+    other whole number in 64 bits (`semantics.rs`), stopping with an error
+    on overflow; narrower widths from ranges are the next step. Open: frozen widths and atomicity for shared or persisted data
     (the hardware and calibration proposal, LN-565 and LN-566).
 
 **Verification**

@@ -156,7 +156,7 @@ function parsed__parsed_leg(line__log_line);
   index, and two indexes never add (`x[first + at__index_i]` is L0716). `first` stands anywhere:
   `at__index_i - first` is how far a position is from the start.
   Declare every other unit in a recipe (L0710).
-- A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
+- A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), or `_f` (float,
   binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
   `found__flag_n`; on an array it marks the elements (`signals__count_i_n[729__count_i]`). A choice, record, outcome, or text type value has its
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
@@ -180,8 +180,8 @@ function parsed__parsed_leg(line__log_line);
   fewer never (`999`); hex and binary of five or more by fours (`0xFFFF_FFFF`), four or fewer
   never (`0xFFFF`). A byte's
   literal is hex, never decimal: `constant DASH__BYTE := 0x2D;`, or a constant array's items.
-  A bit pattern is never decimal and has no name; one other than 0 and 1 is a constant's
-  value (L0851). A raw code is a whole number in binary or hex, named:
+  A bit pattern is never decimal (L0315, whose help writes it in hex) and has no name; one
+  other than 0 and 1 is a constant's value (L0851). A raw code is a whole number in binary or hex, named:
   `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;` (LN-994).
 - A pure number is in `count`: `0.5__count_f`, `2__count_i`. `count` scales any
   unit (`HALF__COUNT_F * width__metres_f` is metres), and a quotient of one unit is `count`
@@ -223,7 +223,11 @@ procedure declarations(void) {
 - Declarations come first in every block (L0627). A local `variable` may start with no
   value, a float too (`share__count_f`), if every path assigns it before a read (L0628).
 - Only whole numbers declare `range LOW .. HIGH`; a local may write `range ?` (calculated,
-  or L0723). Whole-number parameters, results, fields, payloads, and file-level variables
+  or L0723). A range beyond 64 bits holds 128 bits, `range 0 ..
+  170_141_183_460_469_231_731_687_303_715_884_105_727__count_i` (as does a literal or constant
+  beyond 64 bits, and `?` holding one); a 64-bit number widens to meet one, and one narrows
+  only where it is stored into a 64-bit range, which is checked (an index, a size, or a
+  built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count` is L0866). Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
 - An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[gear_state]`.
