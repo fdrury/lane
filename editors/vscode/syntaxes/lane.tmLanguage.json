@@ -16,12 +16,23 @@
   ],
   "repository": {
     "type-declaration": {
-      "comment": "A type's name where it is declared, after `record`, `choice`, `outcome`, `type`, or `encoding`. Type names are lower case like units (LN-1317), so nothing else tells one from a variable.",
-      "match": "\\b(record|choice|outcome|type|encoding)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
-      "captures": {
-        "1": { "name": "storage.type.declaration.lane" },
-        "2": { "name": "entity.name.type.lane" }
-      }
+      "comment": "A type's name where it is declared, after `record`, `choice`, `outcome`, `type`, or `encoding`, and a unit's after `unit`. Type names are lower case like units (LN-1317), so nothing else tells one from a variable. Both take the colour of a name's unit part (LN-1518): a type is the unit of its values.",
+      "patterns": [
+        {
+          "match": "\\b(record|choice|outcome|type|encoding)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "storage.type.declaration.lane" },
+            "2": { "name": "entity.name.type.lane" }
+          }
+        },
+        {
+          "match": "\\b(unit)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "storage.type.declaration.lane" },
+            "2": { "name": "entity.name.type.unit.lane" }
+          }
+        }
+      ]
     },
     "proof-lines": {
       "comment": "A proof line (LN-206): `-- ` first on a line, to its `;`; each line it goes on to starts with `-- ` too. It is code, not a comment: its words keep their scopes inside meta.annotation.proof.lane, and the marks are scoped as contract keywords.",
@@ -74,15 +85,26 @@
             { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"ntrabefv]" },
             { "name": "constant.character.escape.lane", "match": "\\{\\{|\\}\\}" },
             {
+              "comment": "A hole (LN-253, LN-1240): `{name}`, `{record.field}`, `{grid__character[first + k__count_i]}`, `{total__count_i(xs__count_i)}`, `{x__metres_f:column}`. It is code and is coloured as code, so its names split as names do. It holds no brace and no quote, so a `{` opens one only if a `}` comes before either.",
               "name": "meta.interpolation.lane",
-              "match": "(\\{)([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*)(?:(:)([A-Za-z][A-Za-z0-9_]*))?(\\})",
-              "captures": {
-                "1": { "name": "punctuation.section.interpolation.begin.lane" },
-                "2": { "name": "variable.other.interpolation.lane" },
-                "3": { "name": "punctuation.separator.format.lane" },
-                "4": { "name": "support.type.format.lane" },
-                "5": { "name": "punctuation.section.interpolation.end.lane" }
-              }
+              "begin": "\\{(?=[^\"{}]*\\})",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lane" } },
+              "end": "\\}",
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lane" } },
+              "patterns": [
+                {
+                  "match": "(:)([A-Za-z][A-Za-z0-9_]*)(?=\\s*\\})",
+                  "captures": {
+                    "1": { "name": "punctuation.separator.format.lane" },
+                    "2": { "name": "support.type.format.lane" }
+                  }
+                },
+                { "include": "#numbers" },
+                { "include": "#keywords" },
+                { "include": "#names" },
+                { "include": "#operators" },
+                { "include": "#punctuation" }
+              ]
             },
             { "name": "invalid.illegal.hole.lane", "match": "[{}]" },
             { "name": "invalid.illegal.escape.lane", "match": "\\\\." }
@@ -92,7 +114,7 @@
     },
     "numbers": {
       "patterns": [
-        { "comment": "A named number (LN-1144): the number, `__`, its unit, `_` and its letter, coloured as a name's parts are.", "match": "\\b(0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0b[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:e[+-][0-9]+)?)(__)([A-Za-z][A-Za-z0-9_]*?)(_)([iqfIQF])\\b", "captures": { "1": { "name": "constant.numeric.named.lane" }, "2": { "name": "comment.separator.unit.lane" }, "3": { "name": "entity.name.type.unit.lane" }, "4": { "name": "comment.separator.representation.lane" }, "5": { "name": "storage.type.representation.lane" } } },
+        { "comment": "A named number (LN-1144): the number, then its unit part (`__`, unit, `_`, letter), scoped as a name's unit part is (LN-1518).", "match": "\\b(0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0b[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:e[+-][0-9]+)?)(__)([A-Za-z][A-Za-z0-9_]*?)(_)([iqfIQF])\\b", "captures": { "1": { "name": "constant.numeric.named.lane" }, "2": { "name": "entity.name.type.unit.separator.lane" }, "3": { "name": "entity.name.type.unit.lane" }, "4": { "name": "entity.name.type.unit.separator.lane" }, "5": { "name": "entity.name.type.unit.representation.lane" } } },
         { "comment": "A bare float is zero, `0.0f` (LN-1144).", "name": "constant.numeric.float.lane", "match": "\\b[0-9]+(?:_[0-9]+)*\\.[0-9]+(?:_[0-9]+)*(?:e[+-][0-9]+)?f\\b" },
         { "comment": "Digits may be grouped with `_` between them (R105); the compiler checks the grouping.", "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*\\b" },
         { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+(?:_[01]+)*\\b" },
@@ -113,7 +135,7 @@
       ]
     },
     "names": {
-      "comment": "Lane names have parts: description, `__`, unit or type, then `_` + representation letter (i, q, r, f) for a number, then `_n`, always last, if nullable (LN-005). Order matters: at the same position the first pattern wins.",
+      "comment": "Lane names have parts (LN-005): the description, then the unit part: `__`, the unit or type, `_` + representation letter (i, q, r, f) for a number, and `_n`, always last, if nullable. One scheme for every form (LN-1518): the description takes the colour of what the name is (value, constant or member, routine, context), its underscores too; the whole unit part, `__`, `_`, letter and `n` included, takes the unit's colour, through sub-scopes of entity.name.type.unit that a theme colours alike unless told otherwise. Order matters: at the same position the first pattern wins.",
       "patterns": [
         { "include": "#context-name" },
         { "include": "#constant-with-unit" },
@@ -124,9 +146,10 @@
       ]
     },
     "context-name": {
-      "match": "\\b(context_|loop_)([A-Za-z0-9_]+)\\b",
+      "comment": "A context's or loop's name (LN-1012) is one name in one colour: `context_` or `loop_` has a sub-scope of the name's scope. No `__` follows the prefix: `loop__count_i` is a value's name.",
+      "match": "\\b(context_|loop_)([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)\\b",
       "captures": {
-        "1": { "name": "keyword.control.context.lane" },
+        "1": { "name": "entity.name.tag.context.prefix.lane" },
         "2": { "name": "entity.name.tag.context.lane" }
       }
     },
@@ -134,36 +157,36 @@
       "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)(?:(_)([IQRF]))?(?:(_)(N))?\\b",
       "captures": {
         "1": { "name": "variable.other.constant.lane" },
-        "2": { "name": "comment.separator.unit.lane" },
+        "2": { "name": "entity.name.type.unit.separator.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
-        "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "storage.type.representation.lane" },
-        "6": { "name": "comment.separator.representation.lane" },
-        "7": { "name": "invalid.deprecated.nullable.lane" }
+        "4": { "name": "entity.name.type.unit.separator.lane" },
+        "5": { "name": "entity.name.type.unit.representation.lane" },
+        "6": { "name": "entity.name.type.unit.separator.lane" },
+        "7": { "name": "entity.name.type.unit.nullable.lane" }
       }
     },
     "function-with-unit": {
       "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b(?=\\s*\\()",
       "captures": {
         "1": { "name": "entity.name.function.lane" },
-        "2": { "name": "comment.separator.unit.lane" },
+        "2": { "name": "entity.name.type.unit.separator.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
-        "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "storage.type.representation.lane" },
-        "6": { "name": "comment.separator.representation.lane" },
-        "7": { "name": "invalid.deprecated.nullable.lane" }
+        "4": { "name": "entity.name.type.unit.separator.lane" },
+        "5": { "name": "entity.name.type.unit.representation.lane" },
+        "6": { "name": "entity.name.type.unit.separator.lane" },
+        "7": { "name": "entity.name.type.unit.nullable.lane" }
       }
     },
     "name-with-unit": {
       "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b",
       "captures": {
         "1": { "name": "variable.other.lane" },
-        "2": { "name": "comment.separator.unit.lane" },
+        "2": { "name": "entity.name.type.unit.separator.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
-        "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "storage.type.representation.lane" },
-        "6": { "name": "comment.separator.representation.lane" },
-        "7": { "name": "invalid.deprecated.nullable.lane" }
+        "4": { "name": "entity.name.type.unit.separator.lane" },
+        "5": { "name": "entity.name.type.unit.representation.lane" },
+        "6": { "name": "entity.name.type.unit.separator.lane" },
+        "7": { "name": "entity.name.type.unit.nullable.lane" }
       }
     },
     "constant-name": {

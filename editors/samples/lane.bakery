@@ -1,0 +1,14 @@
+// The colouring sample's project (editors/README.md).
+project colours {
+    lane: "0.0.1",
+}
+
+program colours {
+    main: colours__colours_status,
+}
+
+format column {
+    places: 2,
+    rounding: nearest_even,
+    width: 8,
+}
