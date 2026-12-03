@@ -2870,7 +2870,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       that can never work together, whatever the input: `\"a\" + 1`, a number as a \
       condition (`if 5`), `+` on bit patterns (they use `+%`), a built-in given an \
       argument of a type it never takes (`to_count(c__character)`, or a flag to \
-      `write_output`), a bit-pattern literal too wide for its name, a bit pattern stored \
+      `write_output`), an argument of another kind than its parameter's name says (a \
+      number or a flag passed to `symbol__character`, a character to `n__count_i`, \
+      LN-1567; a byte is L0835), a bit-pattern literal too wide for its name, a bit pattern stored \
       in a whole number (`x__count_i := LOW_BYTE__BITS32;`; a whole number written in \
       hex carries its name, `constant MASK__COUNT_I := 0xFF__count_i;`, LN-994), or a \
       single value as an array's starting value (`variable g__count_i[x: 2__count_i, y: \
