@@ -3444,7 +3444,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - a flag, a choice, and a record have no default form;\n\
       - an array or a collection is written item by item, and an outcome is read only \
       with `on`.\n\
-      A nullable value is shown only where it is known present (R82, L0815).\n\
+      A nullable number or character in a plain hole, `\"{count__count_i_n}\"`, shows \
+      `null` when it is null (LN-1531), for a quick look while debugging; with a format, \
+      a nullable value is shown only where it is known present (R82, L0815).\n\
       A bakery format (`{x:money}`, L0340) shows whole numbers, floats, characters, and \
       text so far; the other kinds wait (LN-962). Until then, write what the value means \
       with literals: a branch per member in `start context_shown on heading__heading { \

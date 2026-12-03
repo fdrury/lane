@@ -4156,10 +4156,24 @@ impl Checker {
             };
             self.read(h);
             let t = self.ty_of(h, true);
-            if t.kind == Kind::Null || t.nullable {
+            // A nullable number or character in a plain hole shows `null`
+            // when it is null, for a quick look while debugging (LN-1531);
+            // with a format it is checked first, as everywhere.
+            let unit = t.unit.as_deref().unwrap_or("");
+            let shows_null = t.nullable
+                && t.kind != Kind::Null
+                && t.dims == Some(0)
+                && format.is_none()
+                && (matches!(names::letter(unit), Some('i' | 'q' | 'f'))
+                    || names::strip_nullable(unit) == "character");
+            if (t.kind == Kind::Null || t.nullable) && !shows_null {
                 self.need_value(h);
                 continue;
             }
+            let t = Ty {
+                nullable: false,
+                ..t
+            };
             // A value of no known kind and no unit is a name or a call
             // already reported (L0605, an unknown record): no follow-on
             // error (LN-1465).

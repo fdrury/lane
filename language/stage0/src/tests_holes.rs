@@ -268,9 +268,20 @@ fn a_float_names_a_format() {
 }
 
 #[test]
-fn a_nullable_hole_is_known_present() {
+fn a_nullable_hole_shows_null_or_is_known_present() {
+    // A nullable number or character shows `null` when it is null
+    // (LN-1531), on both engines.
+    let src = main_with(
+        "    variable n__count_i_n range 0 .. 9__count_i := null;\n    write_output(\"{n__count_i_n}\\n\");\n",
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(
+        run_in(&holes_types(), &src, "main", ".".into()),
+        Ok("null\n".to_string())
+    );
+    // Any other kind is known present first, as everywhere.
     let d = diags(&main_with(
-        "    variable n__count_i_n range 0 .. 9__count_i := null;\n    write_output(\"{n__count_i_n}\");\n",
+        "    variable h__heading_n := null;\n    write_output(\"{h__heading_n}\");\n",
     ));
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0815"]);
 }

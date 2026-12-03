@@ -350,10 +350,23 @@ impl Pass {
         })
     }
 
-    /// The longest form of one hole's value: a whole number's from its
-    /// value or range (else 20 characters, the widest 64-bit number), a
-    /// character's 1, and text's its capacity.
+    /// The longest form of one hole's value, at least `null` for a
+    /// nullable one, which shows `null` when it is null (LN-1531).
     fn hole_len(&self, h: &Expr) -> Option<usize> {
+        let len = self.present_hole_len(h)?;
+        let norm = match &h.kind {
+            ExprKind::Name(n) => &n.norm,
+            ExprKind::Field { field, .. } => &field.norm,
+            _ => return Some(len),
+        };
+        let nullable = names::unit(norm).is_some_and(|u| names::nullable_base(u).is_some());
+        Some(if nullable { len.max("null".len()) } else { len })
+    }
+
+    /// The longest form of one hole's value when present: a whole
+    /// number's from its value or range (else 20 characters, the widest
+    /// 64-bit number), a character's 1, and text's its capacity.
+    fn present_hole_len(&self, h: &Expr) -> Option<usize> {
         let (norm, val) = match &h.kind {
             ExprKind::Name(n) => (n.norm.clone(), self.lookup(&n.norm).cloned()),
             ExprKind::Field { field, .. } => {
