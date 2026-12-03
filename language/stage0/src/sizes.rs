@@ -614,11 +614,15 @@ impl Pass {
     }
 
     /// Write each `x.capacity()` and `x.used()` known when compiling as
-    /// its number in a declaration's range and in a constant's value
-    /// (LN-1532), so that every fold of a constant reads it:
-    /// `range 0 .. WAYPOINT__TEXT.capacity()`.
+    /// its number in a declaration's sizes and range and in a constant's
+    /// value (LN-1532), so that every fold of a constant reads it:
+    /// `range 0 .. WAYPOINT__TEXT.capacity()`, `row__character[LINE__TEXT.used()]`.
     fn fold_lengths(&self, d: &mut Decl) {
         let mut l = Lengths(self);
+        // A size, or a collection's or text's capacity, too.
+        for dim in &mut d.dims {
+            l.expr(dim);
+        }
         if let Some(RangeSpec::Bounds { low, high, .. }) = &mut d.range {
             l.expr(low);
             l.expr(high);

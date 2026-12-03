@@ -579,3 +579,54 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
         .unwrap()
         .starts_with("add the key with its value, `m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 4__count_i);`"));
 }
+
+#[test]
+fn a_size_may_be_a_capacity_or_a_constant_texts_used() {
+    // LN-1532 for sizes: what a range bound may be, an array's size, a
+    // collection's capacity and a text's capacity may be too.
+    let src = "constant GLOBAL__TEXT := \"abcdefgh\";
+constant G__COUNT_I := GLOBAL__TEXT.capacity() - 2__count_i;
+procedure main(void) {
+    constant LINE__TEXT := \"abcde\";
+    constant W__COUNT_I := LINE__TEXT.used();
+    constant H__COUNT_I := W__COUNT_I * 2__count_i;
+    variable row__character[W__COUNT_I] := { all := \" \" };
+    variable grid__character[x: W__COUNT_I, y: H__COUNT_I] := { all := \".\" };
+    variable q__count_i_queue[H__COUNT_I] range 0 .. 9__count_i := {};
+    variable t__text[LINE__TEXT.capacity()] := \"\";
+    variable g__character[G__COUNT_I] := { all := \"a\" };
+    variable u__text[GLOBAL__TEXT.used()] := \"\";
+    write_output(\"{W__COUNT_I} {H__COUNT_I} {row__character}|\\n\");
+    return;
+}
+";
+    assert!(codes(src).is_empty(), "{:#?}", diags(src));
+    assert_eq!(run(src).unwrap(), "5 10      |\n");
+    // One worked out while the program runs says so, and how to size it.
+    let late = "procedure main(void) {
+    constant INPUT__TEXT[100__count_i] := read_file(\"x.txt\");
+    constant W__COUNT_I := INPUT__TEXT.used();
+    variable row__character[W__COUNT_I] := { all := \" \" };
+    variable col__character[INPUT__TEXT.used()] := { all := \" \" };
+    return;
+}
+";
+    let d = diags(late);
+    assert_eq!(d.len(), 2, "{d:#?}");
+    assert!(
+        d[0].message
+            .contains("`W__COUNT_I` is a constant worked out while the program runs"),
+        "{}",
+        d[0].message
+    );
+    assert!(
+        d[1].message.contains("known only while the program runs"),
+        "{}",
+        d[1].message
+    );
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("[MAX_WIDTH__COUNT_I]"));
+}

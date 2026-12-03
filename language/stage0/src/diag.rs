@@ -1327,8 +1327,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       literals, constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` \
       (exact, or rounded as written, R104), `rem`, `mod`, negation, and parentheses, \
       e.g. `ways__count_i[CAPACITY__LITRES_I + 1__litres_i]` or `constant SIZE__LITRES_I \
-      := CAPACITY__LITRES_I + 1__litres_i;`. Variables, calls, and `.capacity()` are not \
-      constant. A constant declared later in the file can't be used yet.",
+      := CAPACITY__LITRES_I + 1__litres_i;`. An array's or a text's `.capacity()` whose \
+      size is known, a constant text's `.used()`, and constants made from them are known \
+      too (LN-1532): `constant WIDTH__COUNT_I := LINE__TEXT.used();` sizes \
+      `row__character[WIDTH__COUNT_I]`. Variables, calls, and a constant worked out while \
+      the program runs (from its input, an argument, or a call) are not: declare the most \
+      the input can need as a constant, `[MAX_WIDTH__COUNT_I]`, and use the part in use. \
+      A constant declared later in the file can't be used yet.",
     ),
     (
         "L0616",

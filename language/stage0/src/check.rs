@@ -1662,12 +1662,42 @@ impl Checker {
         match self.fold(dim) {
             Some(v) if v > 0 => return Some(v as usize),
             _ if self.diags.len() > before => {}
-            _ => self.err_help(
-                "L0615",
-                dim.span,
-                format!("{what} must be a positive constant"),
-                "write a whole number, a constant, or arithmetic on them: `CAPACITY__LITRES_I + 1`",
-            ),
+            _ => {
+                // A constant worked out while the program runs, from its
+                // input, an argument or a call, has no value when compiling
+                // (LN-1532): say so, and how a size is written then.
+                let mut names = Vec::new();
+                names_in_expr(dim, &mut names);
+                let late = names.iter().find(|n| {
+                    self.lookup(&n.norm).is_some_and(|s| {
+                        s.kind == SymKind::Constant && s.int_value.is_none() && s.dims == 0
+                    })
+                });
+                let used = matches!(&dim.kind, ExprKind::Length { used: true, .. });
+                match (late, used) {
+                    (Some(n), _) => self.err_help(
+                        "L0615",
+                        dim.span,
+                        format!(
+                            "{what} must be known when compiling, and `{}` is a constant worked out while the program runs",
+                            n.text
+                        ),
+                        "a size can't come from the input: declare the most the input can need, a constant known when compiling (`constant MAX_WIDTH__COUNT_I := 200__count_i;`, then `[MAX_WIDTH__COUNT_I]`), and use the part in use; a constant text's `.capacity()` or `.used()`, and constants made from them, are known (LN-1532)",
+                    ),
+                    (None, true) => self.err_help(
+                        "L0615",
+                        dim.span,
+                        format!("{what} must be known when compiling, and this text's `.used()` is known only while the program runs"),
+                        "use a constant text's `.used()`, or its `.capacity()`, which are known when compiling, or declare the most the input can need, a constant (`[MAX_WIDTH__COUNT_I]`) (LN-1532)",
+                    ),
+                    (None, false) => self.err_help(
+                        "L0615",
+                        dim.span,
+                        format!("{what} must be a positive constant"),
+                        "write a whole number, a constant, an array's or a constant text's `.capacity()` or `.used()`, or arithmetic on them: `CAPACITY__LITRES_I + 1`",
+                    ),
+                }
+            }
         }
         None
     }
