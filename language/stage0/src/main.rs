@@ -438,6 +438,9 @@ pub fn check_parsed_in(
     // for the checks below; again at the end, once range checks and
     // starting values are in.
     program.typed = typed::analyse(&mut program);
+    // A number beside a bit pattern (`flags__bits8 or 16`) is meant as a
+    // pattern: L0315, whose help writes it in hex (R61, LN-1344).
+    c.diags.extend(literals::beside_bits(&program));
     // The type errors the VM would stop at every time (R100).
     if certain {
         let found = scalars::check(&program, &program.typed);
@@ -532,6 +535,14 @@ pub fn check_parsed_in(
         .map(|d| d.span)
         .collect();
     diags.retain(|d| d.code != "L0834" || !narrowed.iter().any(|n| inside(*n, &d.span)));
+    // A bare number where a bit pattern is wanted is L0315, which says
+    // how to write it, and not L0311 too (R61, LN-1344).
+    let decimal: Vec<(Option<String>, span::Span)> = diags
+        .iter()
+        .filter(|d| d.code == "L0315")
+        .map(|d| (d.file.clone(), d.span))
+        .collect();
+    diags.retain(|d| d.code != "L0311" || !decimal.contains(&(d.file.clone(), d.span)));
     // LN-668: an item renamed on its `use` line has its new name alone in
     // this file, so its old name is not declared here; say what to write.
     for u in &program.uses {

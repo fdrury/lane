@@ -111,6 +111,89 @@ pub fn is_zero(digits: &str) -> bool {
         .all(|b| b == b'0' || b == b'.' || b == b'_')
 }
 
+/// The value of a whole-number literal, as written (`255`, `-1`,
+/// `255__count_i`, `0xFF__count_i`, whose digits the lexer gives in
+/// decimal), with how it was written for a message: `None` for anything
+/// else.
+fn whole_literal(e: &Expr) -> Option<(i128, String)> {
+    match &e.kind {
+        ExprKind::Int(n) => {
+            let v = n.digits.replace('_', "").parse::<i128>().ok()?;
+            Some((v, n.written(false)))
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => {
+            let (v, shown) = whole_literal(operand)?;
+            Some((-v, format!("-{shown}")))
+        }
+        _ => None,
+    }
+}
+
+/// LN-1344, LN-1395, R61: a whole-number literal where a bit pattern of
+/// `width` bits is held or compared (`variable mask__bits8 := 255;`,
+/// `flags__bits8 == 0`). A bit pattern is written in hex or binary,
+/// never in decimal; a named number is a whole number wherever it stands.
+/// L0315, whose help writes the pattern in hex (its two's complement in
+/// `width` bits, for a negative number). `None` if `e` is no such literal.
+/// `constant`: the place is a constant, whose value may be any pattern.
+pub fn decimal_bits(e: &Expr, width: u8, place: &str, constant: bool) -> Option<Diagnostic> {
+    let (v, shown) = whole_literal(e)?;
+    let bits = (v as u128) & u128::from(crate::types::mask(width.max(8)));
+    let hex = format!("0x{}", crate::lexer::grouped(&format!("{bits:X}"), 4));
+    let what = if shown.contains("__") {
+        "a whole number"
+    } else {
+        "a decimal number"
+    };
+    let write = if bits > 1 && !constant {
+        format!("declare a constant, `constant MASK__BITS{width} := {hex};`, and write its name (L0851)")
+    } else {
+        format!("write `{hex}`")
+    };
+    Some(
+        Diagnostic::error(
+            "L0315",
+            e.span,
+            format!("`{shown}` is {what}, and {place} is a bit pattern, written in hex or binary"),
+        )
+        .with_help(format!(
+            "{write}: a bit pattern is written in hex (`0xFF`) or binary (`0b1010`), never in decimal, and a named number is a whole number (R61, LN-1344); `to_bits{width}(n)` makes a pattern of a whole number"
+        )),
+    )
+}
+
+/// L0315 for each whole-number literal beside a bit pattern in an operator
+/// (`flags__bits8 or 16`, `word__bits32 == 0`): it is meant as a pattern,
+/// so its help writes it in hex (a bare one's L0311 is dropped for it, in
+/// `main.rs`).
+pub fn beside_bits(program: &Program) -> Vec<Diagnostic> {
+    let table = &program.typed;
+    let mut found: Vec<Diagnostic> = Vec::new();
+    crate::typed::each_expr(program, &mut |e| {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return;
+        };
+        // A shift's or rotation's amount is a count of bits.
+        if matches!(
+            op,
+            BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+        ) {
+            return;
+        }
+        for (number, other) in [(lhs, rhs), (rhs, lhs)] {
+            if let crate::types::Type::Bits(w @ 8..) = table.ty(other).present() {
+                if let Some(d) = decimal_bits(number, *w, "the other side", false) {
+                    found.push(d);
+                }
+            }
+        }
+    });
+    found
+}
+
 /// A bare number other than `0` (L0311), at `e`, written `shown`. The help
 /// is filled in from the unit checker's work (`main.rs`); this one stands
 /// when no unit is known there.

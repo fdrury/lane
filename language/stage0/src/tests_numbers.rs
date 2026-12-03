@@ -529,9 +529,9 @@ procedure main(void) {
         "{:?}",
         d[0].help
     );
-    // A bit pattern is never decimal, and a fixed-point or float value
-    // never takes binary or hex.
-    assert_eq!(codes("constant M__BITS8 := 5;\n"), vec!["L0834"]);
+    // A bit pattern is never decimal (L0315, LN-1344), and a fixed-point
+    // or float value never takes binary or hex.
+    assert_eq!(codes("constant M__BITS8 := 5;\n"), vec!["L0315"]);
     assert!(codes("constant M__COUNT_F := 0x1;\n").contains(&"L0834"));
 }
 

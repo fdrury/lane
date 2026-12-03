@@ -634,6 +634,26 @@ impl Pass<'_> {
             self.float_err(e.span, &format!("`{}` on a float", op.symbol()));
             return T::Flag;
         }
+        // R61, LN-1344: a whole-number literal beside a bit pattern is
+        // L0315 (`literals::beside_bits`), not reported again here.
+        let shift = matches!(
+            op,
+            BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+        );
+        if let (ExprKind::Binary { lhs, .. }, false) = (&e.kind, shift) {
+            let beside = match (l, r) {
+                (T::Bits(w), T::Number) if w != 0 => {
+                    crate::literals::decimal_bits(rhs, w, "", false)
+                }
+                (T::Number, T::Bits(w)) if w != 0 => {
+                    crate::literals::decimal_bits(lhs, w, "", false)
+                }
+                _ => None,
+            };
+            if beside.is_some() {
+                return T::Unknown;
+            }
+        }
         let (Some(ls), Some(rs)) = (l.operand(), r.operand()) else {
             return T::Unknown;
         };

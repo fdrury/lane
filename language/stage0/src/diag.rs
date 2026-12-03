@@ -3365,6 +3365,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: move the unit from the key into the number: `every: 10__milliseconds_i,`.",
     ),
     (
+        "L0315",
+        "A bit pattern written in decimal",
+        "A bit pattern (`bits8` to `bits64`) is written in hex or binary, never in decimal \
+      (R61, LN-1344): its digits show its bits. `constant LOW_BYTE__BITS32 := 255;` is this \
+      error, and so is a decimal number beside a pattern in an operator, `x__bits8 == 0`. A \
+      named number is a whole number wherever it stands, in decimal or not: \
+      `0xFF__count_i` is 255, a count, so it is no pattern either (LN-1395). C, Rust and Ada \
+      take an integer literal in any base for a bit type; Lane keeps decimal for numbers so \
+      that the base says which is meant.\n\
+      Fix: write the pattern in hex, as the help shows it: `constant LOW_BYTE__BITS32 := \
+      0xFF;`, and `x__bits8 == 0x0`. One other than `0x0` and `0x1` is a constant's value \
+      (L0851); `to_bits32(n)` makes a pattern of a whole number.",
+    ),
+    (
         "L0852",
         "A constant's size isn't known when compiling",
         "A constant written without a size takes its size from its value (R109): `constant \

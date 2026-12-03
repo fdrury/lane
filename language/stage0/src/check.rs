@@ -3925,6 +3925,21 @@ impl Checker {
             );
             return;
         }
+        // R61, LN-1344: a bit pattern is never written in decimal.
+        if let Some(width) = want
+            .unit
+            .as_deref()
+            .and_then(|u| u.strip_prefix("bits"))
+            .and_then(|w| w.parse::<u8>().ok())
+        {
+            let constant = what.bytes().any(|b| b.is_ascii_uppercase())
+                && !what.bytes().any(|b| b.is_ascii_lowercase());
+            if let Some(d) = crate::literals::decimal_bits(e, width, &format!("`{what}`"), constant)
+            {
+                self.diags.push(d);
+                return;
+            }
+        }
         if !kinds {
             return;
         }

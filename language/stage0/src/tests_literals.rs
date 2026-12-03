@@ -390,3 +390,76 @@ fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
         Ok("ello 4\n".to_string())
     );
 }
+
+// ----- R61, LN-1344, LN-1395: a bit pattern is never decimal ------------
+
+#[test]
+fn a_bit_pattern_written_in_decimal_is_l0315_with_its_hex_form() {
+    let src = "constant LOW__BITS32 := 255;
+constant NEG__BITS16 := -1;
+constant NAMED__BITS8 := 0xFF__count_i;
+
+procedure take(m__bits8) {
+    return;
+}
+
+procedure main(void) {
+    variable e__bits8 := 0;
+    variable x__bits32 := 0x0;
+    e__bits8 := 3;
+    take(1);
+    x__bits32 := x__bits32 or 16;
+    start context_a if e__bits8 == 0 {
+        leave context_a;
+    } end context_a
+    return;
+}
+";
+    let d = diags(src);
+    let found: Vec<(&str, u32, String)> = d
+        .iter()
+        .map(|d| {
+            let help = d.help.clone().unwrap_or_default();
+            let hex = help
+                .split('`')
+                .find(|s| s.starts_with("0x") || s.starts_with("constant"))
+                .unwrap_or("")
+                .to_string();
+            (d.code, d.span.line, hex)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("L0315", 1, "0xFF".to_string()),
+            ("L0315", 2, "0xFFFF".to_string()),
+            ("L0315", 3, "0xFF".to_string()),
+            ("L0315", 10, "0x0".to_string()),
+            ("L0315", 12, "constant MASK__BITS8 := 0x3;".to_string()),
+            ("L0315", 13, "0x1".to_string()),
+            ("L0315", 14, "constant MASK__BITS32 := 0x10;".to_string()),
+            ("L0315", 15, "0x0".to_string()),
+        ],
+        "{d:#?}"
+    );
+    // Written in hex, it checks; a named hex number is a whole number
+    // anywhere (LN-1395).
+    let fixed = "constant LOW__BITS32 := 0xFF;
+constant CODE__COUNT_I := 0xFF__count_i;
+
+procedure main(void) {
+    variable e__bits8 := 0x0;
+    variable n__count_i range ? := CODE__COUNT_I + 0x10__count_i;
+    start context_a if (e__bits8 == 0x0) and (to_count(LOW__BITS32) == CODE__COUNT_I) {
+        write_output(\"{n__count_i}\\n\");
+        leave context_a;
+    } end context_a
+    return;
+}
+";
+    assert!(diags(fixed).is_empty(), "{:#?}", diags(fixed));
+    assert_eq!(
+        run_in(&[], fixed, "main", ".".into()),
+        Ok("271\n".to_string())
+    );
+}
