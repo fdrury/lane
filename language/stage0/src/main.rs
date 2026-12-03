@@ -430,6 +430,8 @@ pub fn check_parsed_in(
     // R102: arrays indexed by a choice become plain arrays for the unit
     // checker and the engines (member counts, lists in member order).
     check::lower_choice_arrays(&mut program);
+    // LN-1524: a map's `add` is a store under its key from here on.
+    check::lower_map_adds(&mut program);
     // R38: outcomes become records and choices the engines already run.
     outcomes::lower(&mut program);
     // Units (R96) are checked at compile time; the only thing that reaches
@@ -588,6 +590,8 @@ pub fn check_parsed_in(
     // the VM and native code run the same loops.
     if !diags.iter().any(|d| d.severity == Severity::Error) {
         arrays::lower(&mut program);
+        // LN-1524: an update of a map's key checks that it is there.
+        check::guard_map_updates(&mut program);
     }
     // R112: the engines give a variable declared with no value a starting
     // value nobody reads.
@@ -4676,9 +4680,9 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
     } end loop_shown_56
     write_output(\"}}\");
     write_output(\"\\n\");
-    signals__wire_name_to_count_i_map[\"x\"] := 1__count_i;
-    signals__wire_name_to_count_i_map[\"ab\"] := AB_SIGNAL__COUNT_I;
-    signals__wire_name_to_count_i_map[\"x\"] := X_SIGNAL__COUNT_I;
+    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"x\", 1__count_i);
+    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"ab\", AB_SIGNAL__COUNT_I);
+    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"x\", X_SIGNAL__COUNT_I);
     write_output(\"{{\");
     start loop_shown_69 for shown_69__wire_name in signals__wire_name_to_count_i_map {
         constant SHOWN_VALUE_69__COUNT_I_N := signals__wire_name_to_count_i_map[shown_69__wire_name];
@@ -4833,9 +4837,10 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
         // Methods belong to the right kinds. They change nothing, so a
         // change is an assignment, and the old takes and peeks name their
         // replacements.
+        // A map's `add` takes a key and its value (LN-1524).
         assert_eq!(
             with("    m__wire_name_to_point_map := m__wire_name_to_point_map.add(1__count_i);\n"),
-            vec!["L0822"]
+            vec!["L0618"]
         );
         assert_eq!(
             with("    write_output(q__count_i_queue.index_of(1__count_i) is null);\n"),
@@ -4925,7 +4930,7 @@ function f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__c
         [
             ("    variable q__count_i_queue[1__count_i] range ? := {};\n    q__count_i_queue := q__count_i_queue.add(1__count_i);\n    q__count_i_queue := q__count_i_queue.add(0);\n", 4),
             ("    variable s__count_i_set[1__count_i] range ? := {};\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(0);\n", 5),
-            ("    variable m__count_i_to_count_i_map[1__count_i] range ? := {};\n    m__count_i_to_count_i_map[1__count_i] := 1__count_i;\n    m__count_i_to_count_i_map[1__count_i] := 0;\n    m__count_i_to_count_i_map[0] := 1__count_i;\n", 5),
+            ("    variable m__count_i_to_count_i_map[1__count_i] range ? := {};\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 1__count_i);\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 0);\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(0, 1__count_i);\n", 5),
             ("    variable big__count_i_queue[3__count_i] range ? := {\n        1__count_i,\n        0,\n        1__count_i,\n    };\n    variable small__count_i_queue[2__count_i] range ? := big__count_i_queue;\n", 7),
         ]
         .into_iter()
@@ -6019,18 +6024,18 @@ procedure main(void) {
     } end loop_shown_48_4
     write_output("}}");
     write_output("\n");
-    m__count_i_to_count_i_map[MIDDLE_JOB__COUNT_I] := MIDDLE_JOB__COUNT_I * COST_SCALE__COUNT_I;
-    m__count_i_to_count_i_map[1__count_i] := COST_SCALE__COUNT_I;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(MIDDLE_JOB__COUNT_I, MIDDLE_JOB__COUNT_I * COST_SCALE__COUNT_I);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, COST_SCALE__COUNT_I);
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);
-    m__count_i_to_count_i_map[URGENT_JOB__COUNT_I] := URGENT_JOB__COUNT_I * COST_SCALE__COUNT_I;
-    m__count_i_to_count_i_map[IDLE_JOB__COUNT_I] := IDLE_JOB__COUNT_I * COST_SCALE__COUNT_I;
-    m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := SOON_JOB__COUNT_I * COST_SCALE__COUNT_I;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(URGENT_JOB__COUNT_I, URGENT_JOB__COUNT_I * COST_SCALE__COUNT_I);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(IDLE_JOB__COUNT_I, IDLE_JOB__COUNT_I * COST_SCALE__COUNT_I);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(SOON_JOB__COUNT_I, SOON_JOB__COUNT_I * COST_SCALE__COUNT_I);
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);
-    m__count_i_to_count_i_map[REFILL_HIGH_JOB__COUNT_I] := REFILL_HIGH_JOB__COUNT_I * COST_SCALE__COUNT_I;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(REFILL_HIGH_JOB__COUNT_I, REFILL_HIGH_JOB__COUNT_I * COST_SCALE__COUNT_I);
     write_output("{{");
     start loop_shown_55 for shown_55__count_i in m__count_i_to_count_i_map {
         constant SHOWN_VALUE_55__COUNT_I_N := m__count_i_to_count_i_map[shown_55__count_i];
@@ -6055,14 +6060,14 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     show_count(m__count_i_to_count_i_map[SOON_JOB__COUNT_I], -1__count_i);
-    m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := REVISED_COST__COUNT_I;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(SOON_JOB__COUNT_I, REVISED_COST__COUNT_I);
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);
-    m__count_i_to_count_i_map[NEXT_SOON_JOB__COUNT_I] := NEXT_SOON_JOB__COUNT_I * COST_SCALE__COUNT_I;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(NEXT_SOON_JOB__COUNT_I, NEXT_SOON_JOB__COUNT_I * COST_SCALE__COUNT_I);
     write_output("{{");
     start loop_shown_55_2 for shown_55__count_i in m__count_i_to_count_i_map {
         constant SHOWN_VALUE_55__COUNT_I_N := m__count_i_to_count_i_map[shown_55__count_i];
@@ -6271,7 +6276,7 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_68;
     } end context_shown_68
-    signals__wire_name_to_count_i_map["ab"] := SIGNAL__COUNT_I;
+    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add("ab", SIGNAL__COUNT_I);
     start context_shown_70 if signals__wire_name_to_count_i_map.contains("ab") {
         write_output("true\n");
         leave context_shown_70;
@@ -7277,7 +7282,7 @@ procedure main(void) {
         );
         // Map keys are keys, not positions; array sizes are capacities.
         assert!(check_source(&main_with(
-            "    constant KEY__COUNT_I := 5__count_i;\n    variable m__count_i_to_count_i_map[4__count_i] range ? := {};\n    variable v__count_i_n range ? := null;\n    m__count_i_to_count_i_map[KEY__COUNT_I] := 1__count_i;\n    v__count_i_n := m__count_i_to_count_i_map[KEY__COUNT_I];\n"
+            "    constant KEY__COUNT_I := 5__count_i;\n    variable m__count_i_to_count_i_map[4__count_i] range ? := {};\n    variable v__count_i_n range ? := null;\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(KEY__COUNT_I, 1__count_i);\n    v__count_i_n := m__count_i_to_count_i_map[KEY__COUNT_I];\n"
         ))
         .is_empty());
     }

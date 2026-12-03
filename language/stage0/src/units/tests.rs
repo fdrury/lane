@@ -298,8 +298,8 @@ fn stores_need_the_destination_unit() {
         "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    variable g__metres_i[x: 2__count_i, y: 2__count_i] range ? := { all := 0 };\n    g__metres_i[x: first + 1__count_i, y: all] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_i_n range ? := \"a-b\".find_last(\"-\");\n",
-        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1__count_i;\n",
-        "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    m__count_i_to_metres_i_map[1__count_i] := t__seconds_i;\n",
+        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(t__seconds_i, 1__count_i);\n",
+        "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    m__count_i_to_metres_i_map := m__count_i_to_metres_i_map.add(1__count_i, t__seconds_i);\n",
         "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    variable v__seconds_i_n range ? := m__count_i_to_metres_i_map.first();\n",
     ] {
         assert_eq!(errors(body), vec!["L0713"], "{body}");
@@ -586,7 +586,7 @@ procedure main(void) {
         write_output(\"{item__metres_i}\\n\");
         restart loop_items;
     } end loop_items
-    map__count_i_to_metres_i_map[1__count_i] := k__kilometres_i;
+    map__count_i_to_metres_i_map := map__count_i_to_metres_i_map.add(1__count_i, k__kilometres_i);
     show_metres(map__count_i_to_metres_i_map[1__count_i]);
     write_output(\"{trip__leg.length__metres_i}\\n\");
     return;
@@ -791,7 +791,7 @@ fn conversions_only_where_a_value_is_stored() {
     // from a value that may be null into one that may be null.
     for line in [
         "    variable s__metres_i_set[2__count_i] range ? := {\n        a__feet_i,\n    };\n",
-        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map[a__feet_i] := 1__count_i;\n",
+        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(a__feet_i, 1__count_i);\n",
         "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(a__feet_i));\n",
         "    variable bs__metres_i[2__count_i] range ? := fs__feet_i;\n",
         "    start loop_each for x__metres_i in fs__feet_i {\n        restart loop_each;\n    } end loop_each\n",
@@ -800,7 +800,7 @@ fn conversions_only_where_a_value_is_stored() {
         assert_eq!(check(line), vec!["L0713"], "{line}");
     }
     let d = conversion_diags(&crate::tests::main_with(&format!(
-        "{decls}    variable m__metres_i_to_count_i_map[2__count_i] range ? := {{}};\n    m__metres_i_to_count_i_map[a__feet_i] := 1__count_i;\n"
+        "{decls}    variable m__metres_i_to_count_i_map[2__count_i] range ? := {{}};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(a__feet_i, 1__count_i);\n"
     )));
     assert!(
         d[0].message

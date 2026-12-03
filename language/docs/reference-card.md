@@ -213,7 +213,7 @@ procedure declarations(void) {
     total__count_i := tally__count_i[first] + tally__count_i[last];
     here__point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
-    age__log_line_to_count_i_map["ann"] := LAST__COUNT_I;
+    age__log_line_to_count_i_map := age__log_line_to_count_i_map.add("ann", LAST__COUNT_I);
     share__count_f := mean__count_f;
     trips__kilometres_i := LONGEST__KILOMETRES_I;
     return;
@@ -234,7 +234,8 @@ procedure declarations(void) {
   Build it with holes: `t := "{t}{word__text} ";`. `row__character[5__count_i]` is a plain array, filled
   by a literal of exactly 5. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
-  `q := q.add(x);`, `q := q.without_first();`, `m[key] := v;`. `first()`, `last()`,
+  `q := q.add(x);`, `q := q.without_first();`, `m := m.add(key, v);` (adds a key, or gives
+  a present one `v`), `m[key] := v;` (updates a key known present, L0839). `first()`, `last()`,
   `m[key]`, `s.index_of(x)` (a position, `index`) are nullable; `s.contains(x)` is a flag. Sets and maps sort.
 
 ```lane
@@ -242,7 +243,7 @@ procedure tally(words__log_line[]) {
     variable seen__log_line_to_count_i_map[16__count_i] range 0 .. 99__count_i := {};
     start loop_words for word__log_line in words__log_line {
         start context_new if not seen__log_line_to_count_i_map.contains(word__log_line) {
-            seen__log_line_to_count_i_map[word__log_line] := 0;
+            seen__log_line_to_count_i_map := seen__log_line_to_count_i_map.add(word__log_line, 0);
             leave context_new;
         } end context_new
         seen__log_line_to_count_i_map[word__log_line] := seen__log_line_to_count_i_map[word__log_line] + 1__count_i;
@@ -259,7 +260,7 @@ procedure tally(words__log_line[]) {
 
 - `for key in m` gives a map's keys in order. A lookup `m[k]` whose key is a name, a field, or
   a literal is checked as a name is (L0815): it is present after `m.contains(k)`,
-  `m[k] is not null`, or a store `m[k] := v;`, until `m` is assigned whole, and inside a
+  `m[k] is not null`, or `m := m.add(k, v);`, until `m` is assigned whole, and inside a
   `for k in m` that never assigns `m` whole. A key worked out (`m[k + 1__count_i]`) goes in
   a constant first. Never `m[first + k]` (L0826): a map is indexed by its key.
 

@@ -178,7 +178,7 @@ fn null_checks_follow_every_path_through_a_context() {
 const MAP: &str = "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
     variable k__count_i range 0 .. 9__count_i := 2__count_i;
     variable total__count_i range 0 .. 999__count_i := 0;
-    m__count_i_to_count_i_map[2__count_i] := 5__count_i;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(2__count_i, 5__count_i);
 ";
 
 #[test]
@@ -210,7 +210,7 @@ fn a_maps_lookup_is_checked_as_a_name_is() {
         }}
     }} end context_on
     start context_new if not m__count_i_to_count_i_map.contains(7__count_i) {{
-        m__count_i_to_count_i_map[7__count_i] := 0;
+        m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(7__count_i, 0);
         leave context_new;
     }} end context_new
     m__count_i_to_count_i_map[7__count_i] := m__count_i_to_count_i_map[7__count_i] + 1__count_i;
@@ -304,7 +304,7 @@ procedure main(void) {
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     assert_eq!(run(src).unwrap(), "null\n");
     let d = diags(&main_with(&format!(
-        "{MAP}    m__count_i_to_count_i_map[1__count_i] := m__count_i_to_count_i_map[3__count_i];\n"
+        "{MAP}    m__count_i_to_count_i_map[2__count_i] := m__count_i_to_count_i_map[3__count_i];\n"
     )));
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(
@@ -513,4 +513,66 @@ fn a_map_indexed_from_first_is_one_error_naming_the_key() {
         help.starts_with("write the key alone, `m__count_i_to_count_i_map[k__count_i]`"),
         "{help}"
     );
+}
+
+#[test]
+fn an_argument_of_another_kind_than_its_parameter_is_refused_when_checking() {
+    // LN-1567: these stopped `lane run` with L1010 inside the function.
+    let src = "constant DASH__BYTE := 0x2D;
+constant LETTER__CHARACTER := \"a\";
+function is_zero__flag(symbol__character) {
+    return symbol__character == \"0\";
+}
+function twice__count_i(n__count_i range 0 .. 99__count_i) range 0 .. 198__count_i {
+    return n__count_i * 2__count_i;
+}
+procedure main(void) {
+    constant A__FLAG := is_zero__flag(DASH__BYTE);
+    constant B__FLAG := is_zero__flag(5__count_i);
+    constant C__COUNT_I := twice__count_i(LETTER__CHARACTER);
+    constant D__FLAG := LETTER__CHARACTER.is_zero__flag();
+    return;
+}
+";
+    assert_eq!(codes(src), vec!["L0835", "L0834", "L0834"]);
+}
+
+#[test]
+fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
+    // LN-1524: `m := m.add(k, v);` adds (or gives a present key `v`),
+    // and `m[k] := v;` updates a key known present, on both engines.
+    let src = main_with(
+        "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
+    variable k__count_i range 0 .. 9__count_i := 2__count_i;
+    variable total__count_i range 0 .. 999__count_i := 0;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(k__count_i, 5__count_i);
+    m__count_i_to_count_i_map[k__count_i] := m__count_i_to_count_i_map[k__count_i] + 1__count_i;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 7__count_i);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 8__count_i);
+    start loop_keys for key__count_i in m__count_i_to_count_i_map {
+        m__count_i_to_count_i_map[key__count_i] := m__count_i_to_count_i_map[key__count_i] * 2__count_i;
+        total__count_i := total__count_i + m__count_i_to_count_i_map[key__count_i];
+        restart loop_keys;
+    } end loop_keys
+    write_output(\"{total__count_i}\\n\");
+",
+    );
+    assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(run(&src).unwrap(), "28\n");
+    // An update of a key that may be missing, and `add` anywhere but its
+    // own statement.
+    let d = diags(&main_with(
+        "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
+    variable n__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
+    m__count_i_to_count_i_map[1__count_i] := 4__count_i;
+    n__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 4__count_i);
+",
+    ));
+    let found: Vec<&str> = d.iter().map(|d| d.code).collect();
+    assert_eq!(found, vec!["L0839", "L0822"], "{d:#?}");
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .starts_with("add the key with its value, `m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 4__count_i);`"));
 }

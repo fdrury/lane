@@ -361,6 +361,9 @@ pub struct Checker {
     /// The contexts named so far in the routine being checked, with where
     /// each is (LN-1527, L0414).
     routine_contexts: HashMap<String, Span>,
+    /// The value of `m := m.add(key, value);` being checked, the one place
+    /// a map's `add` stands (LN-1524).
+    map_add: Option<Span>,
     /// Named text types (R95) and their sizes.
     texts: HashMap<String, usize>,
     /// Value names reported as clashing with a function (L0410). They are
@@ -413,6 +416,7 @@ impl Checker {
             entry: Vec::new(),
             joined: None,
             routine_contexts: HashMap::new(),
+            map_add: None,
             texts: HashMap::new(),
             clashed: HashSet::new(),
             array_at: None,
@@ -3397,7 +3401,7 @@ impl Checker {
                         "L0820",
                         open.to(*close),
                         "a map starts empty: `{}`",
-                        "add its entries with `m[key] := value;`",
+                        "add its entries with `m := m.add(key, value);`",
                     );
                     return;
                 }
@@ -4916,6 +4920,15 @@ impl Checker {
     /// known present after it (LN-1522): `x := 0;`, a declaration with a
     /// value, `m[k] := v;`.
     fn stored_present(&self, s: &Stmt) -> Option<String> {
+        // `m := m.add(k, v);` makes `m[k]` present (LN-1524).
+        if let StmtKind::Assign { target, value } = &s.kind {
+            if let Some((m, Method::Add, [k, _])) = crate::builtins::in_place_method(target, value)
+            {
+                if is_map_name(&m.norm) {
+                    return map_key(k).map(|k| format!("{}[{k}]", m.norm));
+                }
+            }
+        }
         let (path, value) = match &s.kind {
             StmtKind::Assign { target, value } => (path_of(target)?, value),
             StmtKind::Decl(Decl {
@@ -5070,6 +5083,39 @@ impl Checker {
             }
             StmtKind::Assign { target, value } => {
                 self.place(target);
+                // `m := m.add(key, value);` is where a map's `add` stands
+                // (LN-1524).
+                self.map_add = match crate::builtins::in_place_method(target, value) {
+                    Some((m, Method::Add, _)) if is_map_name(&m.norm) => Some(value.span),
+                    _ => None,
+                };
+                // `m[key] := value;` updates a key that is present: one
+                // the checker can't show present is added with `add`.
+                if let ExprKind::Index { base, indices } = &target.kind {
+                    let present = path_of(target).is_some_and(|p| self.proven.contains(&p));
+                    // A key from `first` is L0826 alone (LN-1519).
+                    let from_first = indices.first().is_some_and(starts_with_first);
+                    if is_map_name(&base.norm) && !present && !from_first {
+                        let key = indices.first().map(crate::units::show).unwrap_or_default();
+                        let v = crate::units::show(value);
+                        self.err_help(
+                            "L0839",
+                            target.span,
+                            format!(
+                                "`{}[{key}] :=` updates a key that is present, and `{key}` may be missing from `{}`",
+                                base.text, base.text
+                            ),
+                            format!(
+                                "add the key with its value, `{0} := {0}.add({key}, {v});` (LN-1524); or update it where it is known present: after `{0}.contains({key})` or `{0}[{key}] is not null`{1}, or after the key was added",
+                                base.text,
+                                match indices.first().map(|k| &k.kind) {
+                                    Some(ExprKind::Name(_)) => format!(", inside `for {key} in {}`", base.text),
+                                    _ => String::new(),
+                                }
+                            ),
+                        );
+                    }
+                }
                 // A whole array may be assigned (`b := a;`), as from a call,
                 // and a view copied into an array (R84).
                 self.read(value);
@@ -6491,9 +6537,9 @@ impl Checker {
             match &coll {
                 Some((kind, ..)) => {
                     let problem = match (m, kind) {
-                        (Method::Add, CollKind::Map) => Some((
-                            "a map has no `add`".to_string(),
-                            "store a value under its key: `m[key] := value;`",
+                        (Method::Add, CollKind::Map) if self.map_add != Some(span) => Some((
+                            format!("a map's `add` is a statement of its own, `{shown} := {shown}.add(key, value);`"),
+                            "it adds the key with its value to the map it is called on, or gives a present key that value (LN-1524)",
                         )),
                         (Method::IndexOf, CollKind::Queue | CollKind::Map) => Some((
                             format!("`index_of` is for sets, and `{shown}` is a {}", kind.word()),
@@ -6526,18 +6572,25 @@ impl Checker {
                 None => {}
             }
         }
-        if args.len() != m.arity() {
+        // A map's `add` takes the key and its value (LN-1524).
+        let map_add = m == Method::Add && matches!(&coll, Some((CollKind::Map, ..)));
+        let arity = if map_add { 2 } else { m.arity() };
+        if args.len() != arity {
             self.err(
                 "L0618",
                 span,
                 format!(
                     "`{}` takes {} argument(s) but {} were given",
                     m.name(),
-                    m.arity(),
+                    arity,
                     args.len()
                 ),
             );
             ok = false;
+        }
+        if let (true, true, [_, v], Some((_, _, Some(value)))) = (ok, map_add, args, &coll) {
+            let value = value.clone();
+            self.check_store(&value, v, &format!("a value of `{shown}`"), true);
         }
         for a in args {
             self.read(a);
@@ -8577,6 +8630,15 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
 fn stmt_replaces_root(s: &Stmt, root: &str, global: bool) -> bool {
     let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_replaces_root(s, root, global));
     match &s.kind {
+        // `m := m.add(k, v);` adds a key, and removes none (LN-1524).
+        StmtKind::Assign { target, value }
+            if matches!(
+                crate::builtins::in_place_method(target, value),
+                Some((_, Method::Add, _))
+            ) =>
+        {
+            false
+        }
         StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
             matches!(&target.kind, ExprKind::Name(n) if n.norm == root)
         }
@@ -8612,6 +8674,140 @@ fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
         }
         StmtKind::On { branches, .. } => branches.iter().any(|br| in_block(&br.body)),
         _ => false,
+    }
+}
+
+/// LN-1524, after checking: `m := m.add(k, v);` stores `v` under `k`, as
+/// the engines' map store does, so everything after the checker sees
+/// `m[k] := v;`. The store's place spans the whole `m.add(k, v)`, after
+/// the `:=`, which is how `guard_map_updates` tells an add from an update.
+pub fn lower_map_adds(program: &mut Program) {
+    struct Adds;
+    impl crate::walk::VisitMut for Adds {
+        fn stmt(&mut self, s: &mut Stmt) {
+            crate::walk::walk_stmt(self, s);
+            let StmtKind::Assign { target, value } = &mut s.kind else {
+                return;
+            };
+            let Some((m, Method::Add, [_, _])) = crate::builtins::in_place_method(target, value)
+            else {
+                return;
+            };
+            if !is_map_name(&m.norm) {
+                return;
+            }
+            let m = m.clone();
+            let ExprKind::MethodCall { args, .. } = &mut value.kind else {
+                return;
+            };
+            let v = args.pop().expect("a value");
+            let k = args.pop().expect("a key");
+            *target = Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::Index {
+                    base: m,
+                    indices: vec![k],
+                },
+                span: value.span,
+            };
+            *value = v;
+        }
+    }
+    for item in &mut program.items {
+        if let Item::Function(f) = item {
+            crate::walk::walk_block(&mut Adds, &mut f.body);
+        }
+    }
+}
+
+/// Is this store `m[k] := v;` an update, written so, rather than an add
+/// lowered by `lower_map_adds` (whose place holds its value)?
+fn map_update(target: &Expr, value: &Expr) -> bool {
+    matches!(&target.kind, ExprKind::Index { base, .. } if is_map_name(&base.norm))
+        && !target.span.contains(&value.span)
+}
+
+/// LN-1524, for the engines: each update `m[k] := v;` is kept by a check
+/// that the key is present, which stops the program (L1026) if it isn't,
+/// on every engine, before the store.
+pub fn guard_map_updates(program: &mut Program) {
+    fn block(b: &mut Block, n: &mut usize) {
+        let stmts = std::mem::take(&mut b.stmts);
+        for mut s in stmts {
+            match &mut s.kind {
+                StmtKind::Context { arms, default, .. } => {
+                    for a in arms.iter_mut() {
+                        block(&mut a.body, n);
+                    }
+                    if let Some(d) = default {
+                        block(d, n);
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for br in branches.iter_mut() {
+                        block(&mut br.body, n);
+                    }
+                }
+                StmtKind::Assign { target, value } if map_update(target, value) => {
+                    *n += 1;
+                    let name = Name {
+                        text: format!("context_key_kept_{n}"),
+                        norm: format!("context_key_kept_{n}"),
+                        span: s.span,
+                        id: crate::ast::NodeId::NONE,
+                    };
+                    let missing = Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::IsNull {
+                            value: Box::new(target.clone()),
+                            negated: false,
+                        },
+                        span: target.span,
+                    };
+                    let stop = Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::Stop {
+                            code: "L1026",
+                            message: format!(
+                                "`{}` updates a key that isn't in the map: add it with `add` (LN-1524)",
+                                crate::units::show(target)
+                            ),
+                        },
+                        span: target.span,
+                    };
+                    let body = Block {
+                        open: s.span,
+                        close: s.span,
+                        stmts: vec![Stmt {
+                            kind: StmtKind::Discard(stop),
+                            span: s.span,
+                        }],
+                        proofs: Vec::new(),
+                    };
+                    b.stmts.push(Stmt {
+                        kind: StmtKind::Context {
+                            name: name.clone(),
+                            each: None,
+                            arms: vec![Branch {
+                                cond: missing,
+                                body,
+                            }],
+                            default: None,
+                            end_name: name,
+                        },
+                        span: s.span,
+                    });
+                }
+                _ => {}
+            }
+            b.stmts.push(s);
+        }
+    }
+    let mut n = 0;
+    for item in &mut program.items {
+        if let Item::Function(f) = item {
+            block(&mut f.body, &mut n);
+        }
     }
 }
 

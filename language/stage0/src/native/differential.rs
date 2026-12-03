@@ -2439,9 +2439,9 @@ procedure main(void) {
     } end loop_shown_219
     write_output("}}");
     write_output("\n");
-    gates__gate_to_entry_map[NOT__GATE] := entry__entry("n", 1__count_i, 1__count_i);
-    gates__gate_to_entry_map[AND__GATE] := entry__entry("a", AND_NUMBER__COUNT_I, AND_NUMBER__COUNT_I);
-    gates__gate_to_entry_map[NOT__GATE] := entry__entry("not", NOT_NUMBER__COUNT_I, NOT_NUMBER__COUNT_I);
+    gates__gate_to_entry_map := gates__gate_to_entry_map.add(NOT__GATE, entry__entry("n", 1__count_i, 1__count_i));
+    gates__gate_to_entry_map := gates__gate_to_entry_map.add(AND__GATE, entry__entry("a", AND_NUMBER__COUNT_I, AND_NUMBER__COUNT_I));
+    gates__gate_to_entry_map := gates__gate_to_entry_map.add(NOT__GATE, entry__entry("not", NOT_NUMBER__COUNT_I, NOT_NUMBER__COUNT_I));
     write_output("{{");
     start loop_shown_242 for shown_242__gate in gates__gate_to_entry_map {
         constant SHOWN_VALUE_242__ENTRY_N := gates__gate_to_entry_map[shown_242__gate];
@@ -2583,8 +2583,8 @@ procedure main(void) {
     } end loop_shown_242_2
     write_output("}}");
     write_output("\n");
-    flags__flag_to_count_i_map[true] := 1__count_i;
-    flags__flag_to_count_i_map[false] := FALSE_COUNT__COUNT_I;
+    flags__flag_to_count_i_map := flags__flag_to_count_i_map.add(true, 1__count_i);
+    flags__flag_to_count_i_map := flags__flag_to_count_i_map.add(false, FALSE_COUNT__COUNT_I);
     write_output("{{");
     start loop_shown_252 for shown_252__flag in flags__flag_to_count_i_map {
         constant SHOWN_VALUE_252__COUNT_I_N := flags__flag_to_count_i_map[shown_252__flag];
@@ -2614,9 +2614,9 @@ procedure main(void) {
     } end loop_shown_252
     write_output("}}");
     write_output("\n");
-    numbers__count_i_to_tag_map[MIDDLE_KEY__COUNT_I] := "x";
-    numbers__count_i_to_tag_map[LARGEST_KEY__COUNT_I] := "ten";
-    numbers__count_i_to_tag_map[SMALLEST_KEY__COUNT_I] := "y";
+    numbers__count_i_to_tag_map := numbers__count_i_to_tag_map.add(MIDDLE_KEY__COUNT_I, "x");
+    numbers__count_i_to_tag_map := numbers__count_i_to_tag_map.add(LARGEST_KEY__COUNT_I, "ten");
+    numbers__count_i_to_tag_map := numbers__count_i_to_tag_map.add(SMALLEST_KEY__COUNT_I, "y");
     write_output("{{");
     start loop_shown_257 for shown_257__count_i in numbers__count_i_to_tag_map {
         constant SHOWN_VALUE_257__TAG_N := numbers__count_i_to_tag_map[shown_257__count_i];
@@ -2995,8 +2995,8 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     show_index(tags__tag_set.index_of("ab"), -1__count_i);
-    counts__tag_to_count_i_map["a"] := 1__count_i;
-    counts__tag_to_count_i_map[line__text[first + WORD_AT__COUNT_I .. first + WORD_AT__COUNT_I]] := A_COUNT__COUNT_I;
+    counts__tag_to_count_i_map := counts__tag_to_count_i_map.add("a", 1__count_i);
+    counts__tag_to_count_i_map := counts__tag_to_count_i_map.add(line__text[first + WORD_AT__COUNT_I .. first + WORD_AT__COUNT_I], A_COUNT__COUNT_I);
     show_count(counts__tag_to_count_i_map["a"], 0);
     write_output("{{");
     start loop_shown_147 for shown_147__tag in counts__tag_to_count_i_map {
@@ -3168,7 +3168,7 @@ fn text_and_collection_errors_match_the_vm() {
             "fit_key",
             format!(
                 "    constant TURN_LENGTH__COUNT_I := 4__count_i;\n    variable m__tag_to_count_i_map[2__count_i] range ? := {{}};\n{line}    \
-                 m__tag_to_count_i_map[line__text[first .. first + (TURN_LENGTH__COUNT_I - 1__count_i)]] := 1__count_i;\n"
+                 m__tag_to_count_i_map := m__tag_to_count_i_map.add(line__text[first .. first + (TURN_LENGTH__COUNT_I - 1__count_i)], 1__count_i);\n"
             ),
             "L1011",
             5,
@@ -4109,8 +4109,8 @@ procedure main(void) {
         q__count_i_queue := q__count_i_queue.add(SEVEN__COUNT_I);
         s__count_i_set := s__count_i_set.add(SEVEN__COUNT_I);
         s__count_i_set := s__count_i_set.add(THREE__COUNT_I);
-        m__count_i_to_count_i_map[SEVEN__COUNT_I] := THREE__COUNT_I;
-        m__count_i_to_count_i_map[THREE__COUNT_I] := SEVEN__COUNT_I;
+        m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(SEVEN__COUNT_I, THREE__COUNT_I);
+        m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(THREE__COUNT_I, SEVEN__COUNT_I);
         start loop_items for x__count_i in s__count_i_set {
             write_output(\"{x__count_i}\");
             restart loop_items;

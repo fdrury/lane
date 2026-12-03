@@ -1766,10 +1766,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1018",
         "Collection full (run time)",
         "An item was added to a collection that already holds as many items as its \
-      capacity (R92): `add` on a full queue or set, a new key stored in a full map, or a \
-      collection copied into a smaller one. The prover will show this can't happen; until \
-      then stage 0 checks it while running. Declare a larger capacity, or take items out \
-      first.",
+      capacity (R92): `add` on a full queue, set or map, or a collection copied into a \
+      smaller one. The prover will show this can't happen; until then stage 0 checks it \
+      while running. Declare a larger capacity, or take items out first.",
+    ),
+    (
+        "L1026",
+        "A map's update of a missing key (run time)",
+        "`m[k] := v;` updates a key that is in the map (LN-1524); a key is added with `m := \
+      m.add(k, v);`. The checker refuses an update it can't show present (L0839), so this \
+      stop is the run-time check behind that proof, on every engine: it can't happen in a \
+      program that checks.",
     ),
     (
         "L1019",
@@ -2243,7 +2250,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       an enclosing context, `x` is present.\n\
       A map's lookup whose key is a name, a field, or a literal (`m[k]`, \
       `m[2__count_i]`) is checked as a name is (LN-1520): it is present after \
-      `m.contains(k)` is true, after `m[k] is not null`, and after a store `m[k] := v;`, \
+      `m.contains(k)` is true, after `m[k] is not null`, and after `m := m.add(k, v);`, \
       until `m` is assigned whole (`m := ...;`) or `k` changes; storing another item never \
       removes a key. In a `for k in m` that never assigns `m` whole, `m[k]` is present.\n\
       There is no default (R91, L0825).\n\
@@ -2468,6 +2475,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (LN-919).",
     ),
     (
+        "L0839",
+        "A map's update of a key that may be missing",
+        "A map's key is added with `add`, and updated by a store (LN-1524): `m := m.add(k, \
+      v);` adds `k` with the value `v`, or gives a present `k` that value, and `m[k] := \
+      v;` only updates a key that is in the map. So the store needs the key known present, \
+      as a lookup is (L0815): after `m.contains(k)` is true, after `m[k] is not null`, after \
+      `m := m.add(k, v);`, or inside a `for k in m` that never assigns `m` whole. Counting \
+      words: `start context_new if not seen__word_to_count_i_map.contains(w__word) { \
+      ... } end context_new` adds the key with 0 first, and then \
+      `seen__word_to_count_i_map[w__word] := ... + 1__count_i;` updates it. Writing the store first, where the key may be missing, is \
+      this error, since a store that silently adds a key hides a key misspelled or never \
+      expected. A run that reaches an update of a missing key anyway stops (L1026).",
+    ),
+    (
         "L0838",
         "A flag compared with `==` or `!=`",
         "A flag is a condition already, so it is tested as it is, never compared with `true` \
@@ -2619,7 +2640,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `variable todo__point_queue[256__count_i] := {};`. The one number in brackets is its \
       capacity, a positive constant: all memory is static (R5). It starts empty (`{}`), \
       with its items one per line (a queue or set), or as a copy of another collection of \
-      the same kind. A map starts empty; add entries with `m[key] := value;`. A \
+      the same kind. A map starts empty; add entries with `m := m.add(key, value);`. A \
       collection is one value: a parameter takes no brackets (the capacity travels with \
       it), and collections can't be record fields or array elements yet.",
     ),
@@ -2640,7 +2661,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Collection method",
         "Collections have the same methods (R92), and none of them changes the collection: \
       a change is an assignment (R37). `q := q.add(x);` puts an item at the end of a \
-      queue or in its place in a set (a map stores with `m[key] := value;`). `first()` / \
+      queue or in its place in a set (a map's is `m := m.add(key, value);`, LN-1524). `first()` / \
       `last()` give the first or last item, or null when empty; `q := q.without_first();` \
       / `q := q.without_last();` remove it (an empty collection stays empty). \
       `index_of(x)` gives an item's position in a set, or null; `contains(x)` gives a \

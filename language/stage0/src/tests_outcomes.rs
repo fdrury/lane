@@ -502,8 +502,8 @@ function counted__counted(n__count_i range 0 .. 10__count_i) {
         q__count_i_queue := q__count_i_queue.add(1__count_i);
         return QUEUE__COUNTED(q__count_i_queue);
     } end context_q
-    m__character_to_count_i_map["a"] := n__count_i;
-    m__character_to_count_i_map["b"] := 1__count_i;
+    m__character_to_count_i_map := m__character_to_count_i_map.add("a", n__count_i);
+    m__character_to_count_i_map := m__character_to_count_i_map.add("b", 1__count_i);
     return WORDS__COUNTED(m__character_to_count_i_map, n__count_i);
 }
 
