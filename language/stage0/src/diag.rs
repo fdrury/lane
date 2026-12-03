@@ -2685,21 +2685,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0825",
         "No null default",
-        "Lane has no null default and no shorthand for one (R91): `otherwise` was removed, \
+        "Lane has no null default and no shorthand for one (R91): no `??` as in C# and \
+      JavaScript, no `?:` as in Kotlin (LN-1521), and `otherwise` was removed, \
       because `x otherwise 0` silently turns \"absent\" into a plausible value, and a \
       missing comma in a line of input became position 0 without a word. Handle the null \
-      case where it happens, in one of two ways:\n\
+      case where it happens, in one of three ways:\n\
       - act on both cases, when absence means something: `start context_x on x { null { \
       ... } not null { ... } } end context_x`; inside `not null`, `x` is present (R81, \
       R82);\n\
       - or guard it, when absence means the input is malformed or the work is done: \
       `leave context_x if x is null;`, `restart context_x if x is null;`, or, in a \
       function, `return null if x is null;` (the result is nullable then). After the \
-      guard, `x` is known present for the rest of the block.\n\
-      A guard or `on` covers a name: copy a call's result or an array element into a \
-      constant first (`constant COMMA__INDEX_I_N := line__text.find(\",\");`). When a value \
-      is genuinely right for the null case (a count of things not seen is 0), write it in \
-      the `null` branch, where a reader can see the decision.",
+      guard, `x` is known present for the rest of the block;\n\
+      - or, when a value is right for the null case, give a variable that value where it \
+      is null: `start context_x if count__count_i_n is null { count__count_i_n := 0; leave \
+      context_x; } end context_x`; after it, `count__count_i_n` is present (LN-1522), and \
+      a reader sees the default where it is chosen.\n\
+      A guard or `on` covers a name, or a map's lookup with a plain key (`m[k]`, L0815): \
+      copy a call's result or an array element into a constant first (`constant \
+      COMMA__INDEX_I_N := line__text.find(\",\");`). When a value is genuinely right for \
+      the null case (a count of things not seen is 0), write it in the `null` branch, or \
+      in the context that gives the variable its default, where a reader can see the \
+      decision.",
     ),
     (
         "L0826",

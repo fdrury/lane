@@ -2788,6 +2788,7 @@ impl<'a> Parser<'a> {
             nots.push(self.span());
         }
         let (first, height) = self.measured(Self::operand)?;
+        let first = self.missing_is(first);
         let mut heights = vec![height];
         self.no_null_default(&first)?;
         let mut operands = vec![first];
@@ -2818,6 +2819,7 @@ impl<'a> Parser<'a> {
                 nots.push(self.span());
             }
             let (operand, height) = self.measured(Self::operand)?;
+            let operand = self.missing_is(operand);
             heights.push(height);
             operands.push(operand);
         }
@@ -2895,21 +2897,69 @@ impl<'a> Parser<'a> {
         Ok(acc)
     }
 
+    /// `x not null` or `x null`, written without `is` (R94, LN-1521): one
+    /// error, and read on as the test it means, so nothing after it is
+    /// lost.
+    fn missing_is(&mut self, value: Expr) -> Expr {
+        let same_line = self.span().line == value.span.end_line;
+        let negated = match (self.peek(), self.peek_at(1)) {
+            (Tok::Keyword(Kw::Not), Tok::Keyword(Kw::Null)) if same_line => true,
+            (Tok::Keyword(Kw::Null), _) if same_line => false,
+            _ => return value,
+        };
+        let shown = self.text_of(value.span);
+        let test = if negated { "is not null" } else { "is null" };
+        let written = if negated { "not null" } else { "null" };
+        let at = self.span();
+        if negated {
+            self.bump();
+        }
+        let end = self.bump().span;
+        self.diags.push(
+            Diagnostic::error(
+                "L0814",
+                at.to(end),
+                format!("a null test is written `{shown} {test}`, with `is`"),
+            )
+            .with_help(format!(
+                "write `{shown} {test}` (R94): `{written}` after a value is not a test without `is`, as in `start context_x if {shown} {test} {{`"
+            )),
+        );
+        let span = value.span.to(end);
+        Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::IsNull {
+                value: Box::new(value),
+                negated,
+            },
+            span,
+        }
+    }
+
     /// There is no null default (R91): `otherwise` is not a word of Lane any
     /// more, so in `x otherwise 0` it is a name where an operator or `;`
     /// belongs. Say how to handle the null case instead.
     fn no_null_default(&mut self, value: &Expr) -> PResult<()> {
-        let Tok::Ident(word) = self.peek() else {
-            return Ok(());
+        // C#'s and JavaScript's `??`, Kotlin's `?:` (LN-1521).
+        let foreign = match (self.peek(), self.peek_at(1)) {
+            (Tok::Question, Tok::Question) => Some("??"),
+            (Tok::Question, Tok::Colon) => Some("?:"),
+            (Tok::Ident(word), _) if word.eq_ignore_ascii_case("otherwise") => None,
+            _ => return Ok(()),
         };
-        if !word.eq_ignore_ascii_case("otherwise") {
-            return Ok(());
-        }
         let span = self.span();
         let shown = self.text_of(value.span);
-        let checked = match &value.kind {
-            ExprKind::Name(_) | ExprKind::Field { .. } if self.source.is_some() => shown.clone(),
-            _ => "x".to_string(),
+        // A map's lookup with a plain key is checked as a name is (LN-1520).
+        let lookup = matches!(&value.kind, ExprKind::Index { base, indices }
+            if indices.len() == 1
+                && matches!(crate::names::collection_of(&base.norm), Some((crate::names::CollKind::Map, _)))
+                && matches!(indices[0].kind, ExprKind::Name(_) | ExprKind::Field { .. }
+                    | ExprKind::Int(_) | ExprKind::Str(_)));
+        let named = matches!(&value.kind, ExprKind::Name(_) | ExprKind::Field { .. });
+        let checked = if (named || lookup) && self.source.is_some() {
+            shown.clone()
+        } else {
+            "x".to_string()
         };
         let mut help = String::new();
         if checked != shown && self.source.is_some() {
@@ -2917,19 +2967,24 @@ impl<'a> Parser<'a> {
                 "`{shown}` is not a name: copy it into a constant first (`constant X__COUNT_I_N := {shown};`), then handle that\n"
             ));
         }
+        // The default, written where a reader sees it: a variable given
+        // its value when it is null, which is present after (LN-1522).
+        let variable = match &value.kind {
+            ExprKind::Name(n) if !n.text.chars().any(|c| c.is_ascii_uppercase()) => n.text.clone(),
+            _ => "value__count_i_n".to_string(),
+        };
         help.push_str(&format!(
-            "handle the null case in one of two ways:\n\
+            "handle the null case in one of three ways:\n\
              - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x`;\n\
+             - or give a variable its default where it is null: `start context_x if {variable} is null {{ {variable} := 0; leave context_x; }} end context_x`, after which `{variable}` is present;\n\
              - or guard it: `leave context_x if {checked} is null;` (or `restart`, or `return ... if` in a function); after it, `{checked}` is known present for the rest of the block"
         ));
-        self.diags.push(
-            Diagnostic::error(
-                "L0825",
-                span,
-                "there is no null default: `otherwise` was removed (R91)",
-            )
-            .with_help(help),
-        );
+        let message = match foreign {
+            Some(op) => format!("there is no null default: Lane has no `{op}` (R91)"),
+            None => "there is no null default: `otherwise` was removed (R91)".to_string(),
+        };
+        self.diags
+            .push(Diagnostic::error("L0825", span, message).with_help(help));
         Err(())
     }
 
@@ -3061,9 +3116,43 @@ impl<'a> Parser<'a> {
                     );
                     return Err(());
                 } else {
-                    labels.push(OnLabel::Member(
-                        self.name("a choice member, `null`, or `not null`")?,
-                    ));
+                    let member = self.name("a choice member, `null`, or `not null`")?;
+                    // `value not null {`: the value is named on the start
+                    // line, and a branch only by its case (LN-1521).
+                    let negated = match (self.peek(), self.peek_at(1)) {
+                        (Tok::Keyword(Kw::Not), Tok::Keyword(Kw::Null)) => Some(true),
+                        (Tok::Keyword(Kw::Null), _) => Some(false),
+                        _ => None,
+                    };
+                    match negated {
+                        Some(negated) => {
+                            if negated {
+                                self.bump();
+                            }
+                            let end = self.bump().span;
+                            let case = if negated { "not null" } else { "null" };
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "L0201",
+                                    member.span.to(end),
+                                    format!(
+                                        "an `on` branch is labelled `{case}`, not `{} {case}`",
+                                        member.text
+                                    ),
+                                )
+                                .with_help(format!(
+                                    "`on` names its value on the start line, `start context_x on {} {{`, and each branch only its case: `null {{ ... }}` and `not null {{ ... }}`; inside `not null`, the value is present",
+                                    member.text
+                                )),
+                            );
+                            labels.push(if negated {
+                                OnLabel::NotNull(member.span.to(end))
+                            } else {
+                                OnLabel::Null(member.span.to(end))
+                            });
+                        }
+                        None => labels.push(OnLabel::Member(member)),
+                    }
                 }
                 if !self.eat(&Tok::Comma) {
                     break;
