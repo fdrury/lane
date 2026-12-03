@@ -6,7 +6,7 @@ compiler (see [Keeping the editors in sync](#keeping-the-editors-in-sync)).
 
 | Folder | Editor | What it is |
 |--------|--------|------------|
-| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, smaller unit parts, context ends, and `lane check` on save |
+| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, context ends, and `lane check` on save |
 | `vim/` | Vim and Neovim | A syntax file and a file-type detector |
 | `notepad++/` | Notepad++ | A User Defined Language (UDL) file |
 
@@ -97,10 +97,10 @@ speaks LSP, including the parts these grammars can only guess at.
 
 The extension is a plain folder of JSON and JavaScript with no
 dependencies, so there is nothing to build. Besides the colours it shows
-each unit part in a smaller font, adds a context's `} end loop_x` line when
+each unit part dimmed, adds a context's `} end loop_x` line when
 you type its `{`, and runs `lane check` on save, its warnings as warnings;
 [`vscode/README.md`](vscode/README.md) lists its settings
-(`lane.units.smaller`, `lane.units.size`, `lane.contexts.addEnd`,
+(`lane.units.dim`, `lane.units.opacity`, `lane.contexts.addEnd`,
 `lane.check.onSave`, `lane.path`). It colours `.recipe` and `.liner` files
 too.
 

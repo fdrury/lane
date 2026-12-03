@@ -3365,6 +3365,49 @@ impl<'a> Parser<'a> {
             self.name("a field, a function, `capacity()`, `used()`, or `restarts()` after `.`")?
         };
         let has_parens = *self.peek() == Tok::LParen;
+        // A context's name followed by any other member: one error naming
+        // `.restarts()`, read as it so nothing cascades (LN-1538).
+        if member.norm != "restarts" {
+            if let ExprKind::Name(ctx) = &e.kind {
+                if (ctx.norm.starts_with("loop_") || ctx.norm.starts_with("context_"))
+                    && !ctx.norm.contains("__")
+                {
+                    let ctx = ctx.clone();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0249",
+                            member.span,
+                            format!(
+                                "`{}` is a context, whose one method is `.restarts()`, not `.{}`",
+                                ctx.text, member.text
+                            ),
+                        )
+                        .with_help(format!(
+                            "write `{}.restarts()`: the number of times it has restarted, from 0",
+                            ctx.text
+                        )),
+                    );
+                    if has_parens {
+                        self.bump();
+                        let mut depth = 1usize;
+                        while depth > 0 && *self.peek() != Tok::Eof {
+                            match self.peek() {
+                                Tok::LParen => depth += 1,
+                                Tok::RParen => depth -= 1,
+                                _ => {}
+                            }
+                            self.bump();
+                        }
+                    }
+                    let span = e.span.to(self.prev_span());
+                    return Ok(Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::Restarts(ctx),
+                        span,
+                    });
+                }
+            }
+        }
         if member.norm == "restarts" {
             let ExprKind::Name(ctx) = e.kind.clone() else {
                 self.diags.push(Diagnostic::error(

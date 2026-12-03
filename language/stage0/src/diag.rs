@@ -682,6 +682,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       with `String::from_utf8`; Lane's hole is the one way to build text.",
     ),
     (
+        "L0249",
+        "A context has one method, `.restarts()`",
+        "A context's name (`loop_walk`, `context_find`) is not a value, so it has no fields \
+      and one method: `.restarts()`, the number of times the context has restarted so far, \
+      from 0 on its first pass (R39). `loop_walk.repeats()` or `loop_walk.count()` is \
+      this error, and its help writes `loop_walk.restarts()`. Compared: C, Rust and Ada \
+      have no count of a loop's passes; a Lane loop counts them itself, so no counter \
+      variable is needed. Example: `write_output(\"{loop_walk.restarts()}\");` prints 0, \
+      1, 2, ... on each pass.",
+    ),
+    (
         "L0291",
         "A scenario runs back in time (run time)",
         "A test program's scenario drives the system in logical time (LN-1265): \
