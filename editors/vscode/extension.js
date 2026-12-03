@@ -23,6 +23,12 @@ function config() {
   return vscode.workspace.getConfiguration('lane');
 }
 
+/** A document's length in characters, without copying its text. */
+function lengthOf(doc) {
+  const last = doc.lineCount - 1;
+  return doc.offsetAt(new vscode.Position(last, doc.lineAt(last).text.length));
+}
+
 // ---------------------------------------------------------------- units
 
 class UnitSizer {
@@ -51,9 +57,8 @@ class UnitSizer {
     if (!this.decoration) return;
     const doc = editor.document;
     const ranges = [];
-    const text = doc.getText();
-    if (text.length <= WHOLE_DOCUMENT_CHARS) {
-      for (const [a, b] of unitRanges(text)) {
+    if (lengthOf(doc) <= WHOLE_DOCUMENT_CHARS) {
+      for (const [a, b] of unitRanges(doc.getText())) {
         ranges.push(new vscode.Range(doc.positionAt(a), doc.positionAt(b)));
       }
     } else {
@@ -253,7 +258,7 @@ function activate(context) {
     checker,
     vscode.window.onDidChangeVisibleTextEditors(() => sizer.refreshAll()),
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
-      if (e.textEditor.document.getText().length > WHOLE_DOCUMENT_CHARS) sizer.later(e.textEditor, 50);
+      if (lengthOf(e.textEditor.document) > WHOLE_DOCUMENT_CHARS) sizer.later(e.textEditor, 50);
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       addContextEnd(e);
