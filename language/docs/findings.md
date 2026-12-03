@@ -10593,7 +10593,7 @@ When `{` opens a context, VS Code could add its `end`.
 For quick debugging, `"{x__count_i_n}"` should print `null` without a check.
 
 #### LN-1532: A range bound can't be a text's capacity or a declared constant
-- Status: fixed (cdf0863): a range bound may be an array's or text's `.capacity()`, a constant text's `.used()`, and a constant set from them; the "declared constant variable" was `constant SIZE__COUNT_I := TEXT.capacity();`; one worked out while running is L0722, which now says "known when compiling"
+- Status: fixed (cdf0863, 2d67349): a range bound, an array size, and a collection's or text's capacity may be an array's or text's `.capacity()`, a constant text's `.used()`, and a constant set from them; the "declared constant variable" was `constant SIZE__COUNT_I := TEXT.capacity();`; one worked out while running is L0722 for a bound and L0615 for a size, each saying it is worked out while the program runs, with a declared maximum as the fix
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R22
 
