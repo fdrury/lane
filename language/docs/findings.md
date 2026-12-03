@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1536 | 6 | 5 | 5 | 45 | 0 | 0 | 0 | 61 |
-| Advent of Code 2026 feedback | 1514-1567 | 16 | 3 | 7 | 4 | 0 | 0 | 0 | 30 |
-| **Total** | | **293** | **44** | **129** | **394** | **8** | **1** | **2** | **871** |
+| Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
+| **Total** | | **285** | **49** | **127** | **410** | **8** | **1** | **2** | **882** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -10476,7 +10476,7 @@ The owner's notes from days 1 and 2.
 The owner found using a `range` with a map weird (day 1). To be shown with the code.
 
 #### LN-1515: Should a context's end take `;`?
-- Status: decided (owner, 2026-12-02): (c) a context's end takes a `;`, as every statement does (Ada's `end loop;`); every program migrated; not built
+- Status: fixed (d6e582e, fcb4bd6): as decided, (c): a context's end takes a `;`; a missing one is one error, L0219, whose help gives `} end context_x;`; every tracked program, the tests' programs, the generated code (bit encodings, the fuzzer), the docs, the card, the template, the grammar and VS Code's added end migrated by script
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
@@ -10490,7 +10490,7 @@ The owner found using a `range` with a map weird (day 1). To be shown with the c
 To be detailed with the owner's code.
 
 #### LN-1517: The reference card has no map for-each
-- Status: open
+- Status: fixed (eb63d32): the card shows a map's for-each, `contains`, a default stored where a key is missing, and `m[k]` read in the loop, checked by its test; its common mistakes add `??`, `x not null`, `m[first + k]` and L0414
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
@@ -10504,42 +10504,42 @@ To be detailed with the owner's code.
 The VS Code colouring of `__` and unit parts is inconsistent; warnings and lints should not be red.
 
 #### LN-1519: A map index is an error with and without `first`
-- Status: open
+- Status: fixed (b705004): `m[first + k]` is one error, L0826, whose help writes `m[k]` (the position's L0716 is gone); `m[k]` read where it may be null is L0815, whose help gives the checks that cover a lookup (LN-1520)
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92, L0827
 
 The owner hit an error both ways; to reproduce.
 
 #### LN-1520: A map lookup may be null, and the key check should prove the value
-- Status: open
+- Status: fixed (f7f31f7): a lookup `m[k]` (key a name, a field, or a literal) is checked as a name is: present after `m.contains(k)`, `m[k] is not null`, `on m[k]`, or a store (now `m := m.add(k, v);`, LN-1524), and inside a `for k in m` that never assigns `m` whole; decision LN-1541
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92, L0815
 
 After checking that a key is present, reading its value still asks for a null check.
 
 #### LN-1521: `??` and `value not null`
-- Status: open
+- Status: fixed (eef833c): `??` and `?:` are L0825, whose help gives `on`, a guard, and a context that stores a default; `x not null` is one L0814 and read as `x is not null`; `value not null` as an `on` branch is one error saying a branch is labelled by its case; whether to add a default is LN-1542
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 The owner expected `??` to give a default; `value not null` has no descriptive text.
 
 #### LN-1522: A null check across `if` / `else if` branches
-- Status: open
+- Status: fixed (f7f31f7): what every path out of a context knows holds after it (each `leave`, and passing it by with no arm taken), and a store of a value that is never null proves its place, so `if x is null { x := 0; leave }` gives a default; decision LN-1540
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 A null check in an earlier branch isn't counted in a later one; should one check cover a whole context?
 
 #### LN-1523: `leave loop_walk if x is null;` isn't counted as a guard
-- Status: open
+- Status: fixed (f7f31f7): a guard inside a nested context counts after it when every way out passes it; the one-line guard in the same block already counted
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 After `leave loop_walk if each__count_i_n is null;` the value is still treated as possibly null.
 
 #### LN-1524: Adding to a map looks the same as updating it
-- Status: decided (owner, 2026-12-02): (b) `m := m.add(key, value);` adds a key, and `m[key] := value;` only updates a key that is there; not built
+- Status: fixed (6ff2a89, 62438b6): as decided, (b): `m := m.add(key, value);` adds a key (on a statement of its own), `m[key] := value;` updates a key the checker knows present, else L0839 with the `add` in its help; an update of a missing key stops on every engine (L1026); the four programs that added with a store migrated; what `add` does to a present key is LN-1550
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
@@ -10553,14 +10553,14 @@ After `leave loop_walk if each__count_i_n is null;` the value is still treated a
 Options: (a) only `lane.bakery`, found by walking up; (b) any `*.bakery`, one per folder.
 
 #### LN-1526: Reading a text file one line at a time into a number
-- Status: open
+- Status: fixed (064ba62): `line_numbers__line_number_list_n(text)` gives the number on each line (up to 10000), `line_number__count_i_n(line)` one line's, in common::parsing with checks in `parsing_check.lane`, shown in STARTER.md
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85
 
 A day needed each line read as a multi-digit number; there is no short form.
 
 #### LN-1527: A repeated context name isn't reported
-- Status: open
+- Status: fixed (d7adb84): two contexts of one name in a routine are L0414; the 161 such contexts in 34 tracked Lane files, and 44 in the tests' programs, were renamed `_2`, `_3` (LN-1544)
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39, L0402
 
@@ -10581,33 +10581,33 @@ Options: (a) `'a'` for a character, `"..."` for text, as built; (b) `"a"` only.
 When `{` opens a context, VS Code could add its `end`.
 
 #### LN-1530: Storing a nullable value into a nullable asks for a null check
-- Status: open
+- Status: fixed (f7f31f7): a nullable stored in a nullable variable, field, element, parameter or result needs no check (tested); the store that did ask, `m[k] := m[j];`, now says a map holds no null; a nullable converted to another scale still asks, and is LN-1545
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 #### LN-1531: Printing null in a text hole
-- Status: open
+- Status: fixed (456fdde): a nullable number or character in a plain hole shows `null` when it is null, on both engines; decision LN-1543
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85, L0815
 
 For quick debugging, `"{x__count_i_n}"` should print `null` without a check.
 
 #### LN-1532: A range bound can't be a text's capacity or a declared constant
-- Status: open
+- Status: fixed (cdf0863): a range bound may be an array's or text's `.capacity()`, a constant text's `.used()`, and a constant set from them; the "declared constant variable" was `constant SIZE__COUNT_I := TEXT.capacity();`; one worked out while running is L0722, which now says "known when compiling"
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R22
 
 `range first .. WAYPOINT__TEXT.capacity()` and `.used()` are refused, and so is a declared constant variable.
 
 #### LN-1533: L0918 after a missing nested context end
-- Status: open
+- Status: fixed (52e967b): the error names the context to close (`expected `end context_big``), and L0918 waits for a file that parses
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0918
 
 A missing nested `end` makes the outer for-each look as if it never restarts.
 
 #### LN-1534: A `;` after a context's end gives two errors
-- Status: open
+- Status: fixed (52e967b), then reversed by LN-1515 (d6e582e): a context's end now takes a `;`, and a missing one is one error, L0219
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
@@ -10617,6 +10617,169 @@ A missing nested `end` makes the outer for-each look as if it never restarts.
 - Rules: none
 
 The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
+
+#### LN-1540: Null checks follow every path, and a store of a present value counts
+- Status: decision needed (built as flow narrowing, as Kotlin's and TypeScript's: what every path out of a context knows holds after it, and a store of a value that is never null makes its place present until the next store)
+- Source: AoC 2026 feedback (LN-1522, LN-1523), 2026-12-02
+- Rules: R82, L0815
+
+The fixes of LN-1522 and LN-1523 go further than the old rule, which
+counted only `on`, a context's condition, a one-line guard in the same
+block, and a context that acts as a guard. Built: the checker records
+what is known at each `leave` of a context and where it is passed by
+with no arm taken (an `if` with no `else`, a for-each whose items run
+out), and the lines after it know what all of those know. A store of a
+value that is never null (`x := 0;`, a declaration with such a value)
+makes the place present until it is assigned again. So a default is
+written as a context:
+`start context_d if x is null { x := 0; leave context_d; } end context_d;`,
+after which `x` is present. Other languages:
+- Kotlin: smart casts narrow a local `var` after `if (x == null) x = 0`
+  and after `x = 5`, and join at the end of `if`/`when`; a property
+  that may change is never narrowed.
+- TypeScript: control flow analysis narrows by every assignment and
+  joins the branches, as built here.
+- C#: nullable flow analysis does the same, but only warns.
+- Swift and Rust: no narrowing; the value is bound to a new name that is
+  never null (`if let x = x`, `guard let`, `if let Some(x) = x`, `match`).
+- Ada: no null for numbers at all; SPARK proves an access value non-null
+  where it is read.
+Options: (a) as built; (b) the old rule only, so each use is near its
+test (a reader never follows a join); (c) bind a new name, as Swift and
+Rust do (`on x as present__count_i { ... }`), and drop narrowing; (d)
+as built, with narrowing by a store left out (a reviewer can then find
+every check by its `is null`).
+
+#### LN-1541: A map's lookup is checked as a name is
+- Status: decision needed (built as: `m[k]` with a key that is a name, a field, or a literal is present after `m.contains(k)`, `m[k] is not null`, `on m[k]`, or `m := m.add(k, v);` (LN-1524), until the map is assigned whole or the key changes, and inside a `for k in m` that never assigns `m` whole)
+- Source: AoC 2026 feedback (LN-1520), 2026-12-02
+- Rules: R82, R92, L0815
+
+A map's item is never removed by a store, and Lane has no way to take a
+key out except assigning the whole map (LN-1547), so these proofs are
+sound. Other languages: Kotlin's `map[k]` stays nullable even after
+`containsKey(k)` (it uses `getValue` or `?.`); Java's `get` likewise;
+Swift's subscript gives an Optional; Rust's `m[&k]` panics on a missing
+key and `get` gives an `Option`; Python's `m[k]` raises; Go gives the
+zero value and a second `ok` result; Rust, Python and Go walk a map as
+key and value together (`for (k, v) in &m`), so no lookup is needed.
+Options: (a) as built; (b) a `for (key, value) in m` form, the value
+present, and lookups always nullable (as Kotlin); (c) both; (d) a lookup
+that stops the program on a missing key (`m[k]`, as Rust), with `get`
+for the nullable form.
+
+#### LN-1542: Is there a default for null?
+- Status: decision needed (built as none: `??`, `?:` and `otherwise` are L0825, whose help gives the forms)
+- Source: AoC 2026 feedback (LN-1521), 2026-12-02
+- Rules: R91, L0825
+
+The owner expected `x ?? 0`. R91 removed `otherwise` after 2015's days
+turned malformed input into plausible zeros (LN-031). Built: L0825 for
+`??` and `?:`, its help giving `on`, a guard, and the context that
+stores a default where the value is null (LN-1540). Other languages:
+C#, JavaScript and Swift `x ?? 0`; Kotlin `x ?: 0`; Rust
+`x.unwrap_or(0)`; Python `x if x is not None else 0`; Ada and SPARK have
+none. Options: (a) none, as built; (b) `x ?? 0`; (c) a method,
+`x.or(0)`, which reads as a call and is easy to search for; (d) (b) or
+(c) only where the default is a constant, with `lane check` listing
+every use for review.
+
+#### LN-1543: A plain hole shows `null`
+- Status: decision needed (built as: a nullable whole number, fixed-point value or character in a hole with no format shows `null` when it is null, written or as text, on both engines)
+- Source: AoC 2026 feedback (LN-1531), 2026-12-02
+- Rules: R82, R85, L0860
+
+For a quick look while debugging, `"{x__count_i_n}"` needs no check now.
+A nullable value with a format, a float (which always names a format),
+text, a choice, a flag or a record is still checked first (L0815). The
+risk: a program's real output can now say `null` where a check was
+forgotten. Other languages: Kotlin and Java print `null`; C# prints
+nothing; Python prints `None`; Rust has no plain form for an `Option`
+(`{:?}` prints `None` or `Some(3)`). Options: (a) as built; (b) a check
+always, as before; (c) as built, with a warning in a build marked for
+release; (d) a debug form only, `{x__count_i_n:debug}`.
+
+#### LN-1544: The contexts renamed for L0414 want names of their own
+- Status: open
+- Source: LN-1527's fix, 2026-12-02
+- Rules: R39, L0414
+
+Giving each context in a routine its own name (L0414) renamed 161
+contexts in 34 tracked Lane files (the coreutils most, the 2016 days,
+the showcase's state machine, and stage 1's `tokens.lane`) and 44 in the
+tests' programs, each later one of a name `context_x_2`, `context_x_3`,
+by script and with no change to what runs. Each could be named after what it does instead
+(`context_check_width`), a rewrite for a small model.
+
+#### LN-1545: A nullable value isn't converted into a nullable of another scale
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: R25, L0713
+
+`distance__metres_i_n := length__feet_i_n;` is L0713 ("a value that may
+be null is never converted"), whose help asks for a check first, so a
+nullable stored into a nullable of another scale still asks for one.
+Worse, the check doesn't help: inside `on length__feet_i_n { ... not
+null { ... } }` the store is refused the same way, since the units
+checker reads nullness from the names. The conversion could pass null
+through, as a range check does (the engines' `Convert` would need to),
+or the units checker could read the null checker's proofs.
+
+#### LN-1546: Two messages show a literal receiver as `x`, and say "a array"
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: L0822, L0824
+
+`"3".parse_integer()` is L0824 "`parse_integer` works on text, and `x`
+is a plain value": a one-character literal is a character, and the
+message shows `x` for it. `"ab".first()` says "`x` is a array of plain
+values" (L0822): the literal, and "an array".
+
+#### LN-1547: A map has no way to take out a key
+- Status: open
+- Source: LN-1541, 2026-12-02
+- Rules: R92
+
+A queue has `without_first()` and `without_last()`, but a map keeps
+every key it was given until it is emptied whole (`m := {};`). A day
+that forgets a key copies the map. A `without(k)` method would also end
+`m[k]`'s proof, as assigning the whole map does.
+
+#### LN-1548: A range bound can't be an element of a constant array
+- Status: open
+- Source: LN-1532's fix, 2026-12-02
+- Rules: R22, L0722
+
+`range 0 .. LIMITS__COUNT_I[first]`, where `LIMITS__COUNT_I` is a
+constant array of literals, is L0722, though its value is known when
+compiling. `.capacity()` and a constant text's `.used()` now fold
+(LN-1532); an element doesn't yet.
+
+#### LN-1549: A map of records keyed by a whole number asks for a range
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: R22, L0720
+
+`variable seen__count_i_to_point_map[8__count_i] := {};` is L0720 ("is
+a whole number, so it declares a range"), and with `range 0 ..
+9__count_i` it checks, though the values are records. Whether the range
+bounds the keys, or nothing, isn't said.
+
+#### LN-1550: What `m.add(key, value)` does to a key already there
+- Status: decision needed (built as: it gives the present key the new value, as the store before it did)
+- Source: LN-1524's build, 2026-12-02
+- Rules: R92, L0839
+
+LN-1524 split adding a key (`m := m.add(k, v);`) from updating one
+(`m[k] := v;`), but didn't say what `add` does when the key is there.
+Built: it replaces the value, so every program migrated from a store
+runs as before. Other languages: Python's `d[k] = v` and Java's `put`
+replace; Rust's `insert` replaces and gives back the old value; C++'s
+`insert` keeps the old one and `insert_or_assign` replaces; Ada's
+`Insert` raises `Constraint_Error` on a present key and `Include`
+replaces. Options: (a) replace, as built; (b) an error when the checker
+can't show the key missing, and a stop at run time (as Ada's `Insert`),
+so `add` only adds; (c) keep the old value (as C++'s `insert`).
 
 #### LN-1560: A name's unit part is one colour, its separators too
 - Status: decided (owner, 2026-12-02): (a) as built
@@ -10740,7 +10903,7 @@ knows only their declarations;
 (c) leave Vim's `.recipe` alone.
 
 #### LN-1567: `lane check` passes an argument of another kind than its parameter
-- Status: open
+- Status: fixed (bb9337d): each argument of a call of the program's routines is stored into its parameter as a declaration is: a byte to a character is L0835, a number or a flag to a character and a character to a count are L0834, when checking
 - Source: building the editors' colouring sample, 2026-12-02
 - Rules: L0713, L1010
 
