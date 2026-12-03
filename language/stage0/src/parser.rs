@@ -384,15 +384,15 @@ impl<'a> Parser<'a> {
         Some(match word {
             "while" | "loop" | "do" => (
                 "Lane has no `while`: loops are contexts",
-                "start loop_name if condition { ...; restart loop_name; } end loop_name (count passes with loop_name.restarts())",
+                "start loop_name if condition { ...; restart loop_name; } end loop_name; (count passes with loop_name.restarts())",
             ),
             "foreach" => (
                 "Lane writes `for` on a context's start line",
-                "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each",
+                "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each;",
             ),
             "break" => (
                 "Lane has no `break`",
-                "write `leave loop_name;`, naming the loop to leave (a loop is `start loop_name ... end loop_name`)",
+                "write `leave loop_name;`, naming the loop to leave (a loop is `start loop_name ... end loop_name;`)",
             ),
             "continue" => (
                 "Lane has no `continue`",
@@ -413,11 +413,11 @@ impl<'a> Parser<'a> {
             ),
             "elif" | "elsif" | "elseif" => (
                 "Lane writes `else if`",
-                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name;",
             ),
             "switch" | "case" | "match" => (
                 "Lane has no `switch`: use the arms of a context",
-                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name;",
             ),
             "def" | "fn" | "func" | "fun" | "sub" => (
                 "Lane declares functions with `function` or `procedure`",
@@ -2365,6 +2365,56 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A context's `end`, its name, and its `;`, after its last block
+    /// (R39, LN-1515). A missing `end` names the context it closes
+    /// (LN-1533), and a missing `;` is one error (L0219).
+    fn context_end(&mut self, name: &Name) -> PResult<Name> {
+        if !self.at_kw(Kw::End) {
+            // The lexer reported a bad character already (LN-358).
+            if *self.peek() != Tok::Error {
+                let found = self.peek().describe();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0201",
+                        self.span(),
+                        format!("expected `end {};` after its last `}}`, found {found}", name.text),
+                    )
+                    .with_help(format!(
+                        "the `}}` before this closes `{0}`, so `end {0};` follows it: `}} end {0};`; if these lines belong inside `{0}`, move its `}}` below them",
+                        name.text
+                    )),
+                );
+            }
+            return Err(());
+        }
+        self.bump();
+        let end_name = self.name("the context name after `end`")?;
+        // A context's end takes a `;`, as every statement does (LN-1515,
+        // as Ada's `end loop;`). A missing one is one error, and the
+        // statement is read as if it were there.
+        if !self.eat(&Tok::Semi) {
+            let at = Span {
+                line: end_name.span.end_line,
+                col: end_name.span.end_col,
+                end_line: end_name.span.end_line,
+                end_col: end_name.span.end_col + 1,
+                file: end_name.span.file,
+            };
+            self.diags.push(
+                Diagnostic::error(
+                    "L0219",
+                    at,
+                    format!("`end {}` ends with `;`", end_name.text),
+                )
+                .with_help(format!(
+                    "write `}} end {};`: a context's end is a statement, and takes a `;` as every statement does (LN-1515)",
+                    end_name.text
+                )),
+            );
+        }
+        Ok(end_name)
+    }
+
     fn opt_if(&mut self) -> PResult<Option<Expr>> {
         if self.eat_kw(Kw::If) {
             Ok(Some(self.expr()?))
@@ -2409,8 +2459,7 @@ impl<'a> Parser<'a> {
                     if compare {
                         compare_labels(&mut branches);
                     }
-                    self.expect_kw(Kw::End, "`end` followed by the context name")?;
-                    let end_name = self.name("the context name after `end`")?;
+                    let end_name = self.context_end(&name)?;
                     let span = start.to(end_name.span);
                     return Ok(Stmt {
                         kind: StmtKind::On {
@@ -2438,8 +2487,7 @@ impl<'a> Parser<'a> {
                 } else {
                     default = Some(self.block()?);
                 }
-                self.expect_kw(Kw::End, "`end` followed by the context name")?;
-                let end_name = self.name("the context name after `end`")?;
+                let end_name = self.context_end(&name)?;
                 let span = start.to(end_name.span);
                 Ok(Stmt {
                     kind: StmtKind::Context {
@@ -2455,7 +2503,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::For) => {
                 self.diags.push(
                     Diagnostic::error("L0212", start, "`for` goes on a context's start line")
-                        .with_help("start loop_each for item__unit in array { ...; restart loop_each; } end loop_each"),
+                        .with_help("start loop_each for item__unit in array { ...; restart loop_each; } end loop_each;"),
                 );
                 Err(())
             }
@@ -2463,7 +2511,7 @@ impl<'a> Parser<'a> {
                 self.diags.push(
                     Diagnostic::error("L0209", start, "a condition must belong to a named context")
                         .with_help(
-                            "write `start context_name if condition { ... } end context_name`",
+                            "write `start context_name if condition { ... } end context_name;`",
                         ),
                 );
                 Err(())
@@ -2516,7 +2564,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Compare) => {
                 self.diags.push(
                     Diagnostic::error("L0202", start, "`compare` goes on a context's start line")
-                        .with_help("start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x"),
+                        .with_help("start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x;"),
                 );
                 Err(())
             }
@@ -2788,6 +2836,7 @@ impl<'a> Parser<'a> {
             nots.push(self.span());
         }
         let (first, height) = self.measured(Self::operand)?;
+        let first = self.missing_is(first);
         let mut heights = vec![height];
         self.no_null_default(&first)?;
         let mut operands = vec![first];
@@ -2818,6 +2867,7 @@ impl<'a> Parser<'a> {
                 nots.push(self.span());
             }
             let (operand, height) = self.measured(Self::operand)?;
+            let operand = self.missing_is(operand);
             heights.push(height);
             operands.push(operand);
         }
@@ -2895,21 +2945,69 @@ impl<'a> Parser<'a> {
         Ok(acc)
     }
 
+    /// `x not null` or `x null`, written without `is` (R94, LN-1521): one
+    /// error, and read on as the test it means, so nothing after it is
+    /// lost.
+    fn missing_is(&mut self, value: Expr) -> Expr {
+        let same_line = self.span().line == value.span.end_line;
+        let negated = match (self.peek(), self.peek_at(1)) {
+            (Tok::Keyword(Kw::Not), Tok::Keyword(Kw::Null)) if same_line => true,
+            (Tok::Keyword(Kw::Null), _) if same_line => false,
+            _ => return value,
+        };
+        let shown = self.text_of(value.span);
+        let test = if negated { "is not null" } else { "is null" };
+        let written = if negated { "not null" } else { "null" };
+        let at = self.span();
+        if negated {
+            self.bump();
+        }
+        let end = self.bump().span;
+        self.diags.push(
+            Diagnostic::error(
+                "L0814",
+                at.to(end),
+                format!("a null test is written `{shown} {test}`, with `is`"),
+            )
+            .with_help(format!(
+                "write `{shown} {test}` (R94): `{written}` after a value is not a test without `is`, as in `start context_x if {shown} {test} {{`"
+            )),
+        );
+        let span = value.span.to(end);
+        Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::IsNull {
+                value: Box::new(value),
+                negated,
+            },
+            span,
+        }
+    }
+
     /// There is no null default (R91): `otherwise` is not a word of Lane any
     /// more, so in `x otherwise 0` it is a name where an operator or `;`
     /// belongs. Say how to handle the null case instead.
     fn no_null_default(&mut self, value: &Expr) -> PResult<()> {
-        let Tok::Ident(word) = self.peek() else {
-            return Ok(());
+        // C#'s and JavaScript's `??`, Kotlin's `?:` (LN-1521).
+        let foreign = match (self.peek(), self.peek_at(1)) {
+            (Tok::Question, Tok::Question) => Some("??"),
+            (Tok::Question, Tok::Colon) => Some("?:"),
+            (Tok::Ident(word), _) if word.eq_ignore_ascii_case("otherwise") => None,
+            _ => return Ok(()),
         };
-        if !word.eq_ignore_ascii_case("otherwise") {
-            return Ok(());
-        }
         let span = self.span();
         let shown = self.text_of(value.span);
-        let checked = match &value.kind {
-            ExprKind::Name(_) | ExprKind::Field { .. } if self.source.is_some() => shown.clone(),
-            _ => "x".to_string(),
+        // A map's lookup with a plain key is checked as a name is (LN-1520).
+        let lookup = matches!(&value.kind, ExprKind::Index { base, indices }
+            if indices.len() == 1
+                && matches!(crate::names::collection_of(&base.norm), Some((crate::names::CollKind::Map, _)))
+                && matches!(indices[0].kind, ExprKind::Name(_) | ExprKind::Field { .. }
+                    | ExprKind::Int(_) | ExprKind::Str(_)));
+        let named = matches!(&value.kind, ExprKind::Name(_) | ExprKind::Field { .. });
+        let checked = if (named || lookup) && self.source.is_some() {
+            shown.clone()
+        } else {
+            "x".to_string()
         };
         let mut help = String::new();
         if checked != shown && self.source.is_some() {
@@ -2917,19 +3015,24 @@ impl<'a> Parser<'a> {
                 "`{shown}` is not a name: copy it into a constant first (`constant X__COUNT_I_N := {shown};`), then handle that\n"
             ));
         }
+        // The default, written where a reader sees it: a variable given
+        // its value when it is null, which is present after (LN-1522).
+        let variable = match &value.kind {
+            ExprKind::Name(n) if !n.text.chars().any(|c| c.is_ascii_uppercase()) => n.text.clone(),
+            _ => "value__count_i_n".to_string(),
+        };
         help.push_str(&format!(
-            "handle the null case in one of two ways:\n\
-             - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x`;\n\
+            "handle the null case in one of three ways:\n\
+             - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x;`;\n\
+             - or give a variable its default where it is null: `start context_x if {variable} is null {{ {variable} := 0; leave context_x; }} end context_x;`, after which `{variable}` is present;\n\
              - or guard it: `leave context_x if {checked} is null;` (or `restart`, or `return ... if` in a function); after it, `{checked}` is known present for the rest of the block"
         ));
-        self.diags.push(
-            Diagnostic::error(
-                "L0825",
-                span,
-                "there is no null default: `otherwise` was removed (R91)",
-            )
-            .with_help(help),
-        );
+        let message = match foreign {
+            Some(op) => format!("there is no null default: Lane has no `{op}` (R91)"),
+            None => "there is no null default: `otherwise` was removed (R91)".to_string(),
+        };
+        self.diags
+            .push(Diagnostic::error("L0825", span, message).with_help(help));
         Err(())
     }
 
@@ -3061,9 +3164,43 @@ impl<'a> Parser<'a> {
                     );
                     return Err(());
                 } else {
-                    labels.push(OnLabel::Member(
-                        self.name("a choice member, `null`, or `not null`")?,
-                    ));
+                    let member = self.name("a choice member, `null`, or `not null`")?;
+                    // `value not null {`: the value is named on the start
+                    // line, and a branch only by its case (LN-1521).
+                    let negated = match (self.peek(), self.peek_at(1)) {
+                        (Tok::Keyword(Kw::Not), Tok::Keyword(Kw::Null)) => Some(true),
+                        (Tok::Keyword(Kw::Null), _) => Some(false),
+                        _ => None,
+                    };
+                    match negated {
+                        Some(negated) => {
+                            if negated {
+                                self.bump();
+                            }
+                            let end = self.bump().span;
+                            let case = if negated { "not null" } else { "null" };
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "L0201",
+                                    member.span.to(end),
+                                    format!(
+                                        "an `on` branch is labelled `{case}`, not `{} {case}`",
+                                        member.text
+                                    ),
+                                )
+                                .with_help(format!(
+                                    "`on` names its value on the start line, `start context_x on {} {{`, and each branch only its case: `null {{ ... }}` and `not null {{ ... }}`; inside `not null`, the value is present",
+                                    member.text
+                                )),
+                            );
+                            labels.push(if negated {
+                                OnLabel::NotNull(member.span.to(end))
+                            } else {
+                                OnLabel::Null(member.span.to(end))
+                            });
+                        }
+                        None => labels.push(OnLabel::Member(member)),
+                    }
                 }
                 if !self.eat(&Tok::Comma) {
                     break;
@@ -3228,6 +3365,49 @@ impl<'a> Parser<'a> {
             self.name("a field, a function, `capacity()`, `used()`, or `restarts()` after `.`")?
         };
         let has_parens = *self.peek() == Tok::LParen;
+        // A context's name followed by any other member: one error naming
+        // `.restarts()`, read as it so nothing cascades (LN-1538).
+        if member.norm != "restarts" {
+            if let ExprKind::Name(ctx) = &e.kind {
+                if (ctx.norm.starts_with("loop_") || ctx.norm.starts_with("context_"))
+                    && !ctx.norm.contains("__")
+                {
+                    let ctx = ctx.clone();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0249",
+                            member.span,
+                            format!(
+                                "`{}` is a context, whose one method is `.restarts()`, not `.{}`",
+                                ctx.text, member.text
+                            ),
+                        )
+                        .with_help(format!(
+                            "write `{}.restarts()`: the number of times it has restarted, from 0",
+                            ctx.text
+                        )),
+                    );
+                    if has_parens {
+                        self.bump();
+                        let mut depth = 1usize;
+                        while depth > 0 && *self.peek() != Tok::Eof {
+                            match self.peek() {
+                                Tok::LParen => depth += 1,
+                                Tok::RParen => depth -= 1,
+                                _ => {}
+                            }
+                            self.bump();
+                        }
+                    }
+                    let span = e.span.to(self.prev_span());
+                    return Ok(Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::Restarts(ctx),
+                        span,
+                    });
+                }
+            }
+        }
         if member.norm == "restarts" {
             let ExprKind::Name(ctx) = e.kind.clone() else {
                 self.diags.push(Diagnostic::error(

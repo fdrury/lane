@@ -403,7 +403,7 @@ pub fn float_order() -> Fault {
         "L1010",
         "a float is compared only with `compare`, never with `==`, `!=`, `<`, `<=`, `>` or `>=`",
     )
-    .help("`start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x` (R20)")
+    .help("`start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x;` (R20)")
 }
 
 /// `l and r`, `l or r`: on conditions they stop early and give a

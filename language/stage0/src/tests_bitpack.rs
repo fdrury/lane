@@ -161,7 +161,7 @@ const SHOW: &str = "procedure show(frame__byte[]) {
         write_output(\"{to_count(byte__byte)}\");
         write_output(\" \");
         restart loop_bytes;
-    } end loop_bytes
+    } end loop_bytes;
     write_output(\"\\n\");
     return;
 }
@@ -331,16 +331,16 @@ procedure main(void) {
         start context_check if not wheel_round_trips__flag(loop_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
             failures__count_i := failures__count_i + 1__count_i;
             leave context_check;
-        } end context_check
+        } end context_check;
         restart loop_speed;
-    } end loop_speed
+    } end loop_speed;
     start loop_angle if loop_angle.restarts() < ANGLES__COUNT_I {
-        start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
+        start context_check_2 if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
             failures__count_i := failures__count_i + 1__count_i;
-            leave context_check;
-        } end context_check
+            leave context_check_2;
+        } end context_check_2;
         restart loop_angle;
-    } end loop_angle
+    } end loop_angle;
     write_output(\"{failures__count_i}\\n\");
     return;
 }
@@ -385,7 +385,7 @@ fn a_register_has_a_bias_a_null_code_and_reserved_bits() {
     } else {
         write_output(\"a mode\\n\");
         leave context_mode;
-    } end context_mode
+    } end context_mode;
     show(encoded(read__timer_control, timer_register));
     return;
 }

@@ -891,7 +891,7 @@ function sum__count_i(void) range 0 .. 1_000__count_i {
     start loop_sum for value__count_i in values__count_i {
         total__count_i := total__count_i + value__count_i;
         restart loop_sum;
-    } end loop_sum
+    } end loop_sum;
     return total__count_i;
 }
 
@@ -900,7 +900,7 @@ function count__count_i(void) range 0 .. 10__count_i {
     start loop_count if loop_count.restarts() < N__COUNT_I {
         k__count_i := k__count_i + 1__count_i;
         restart loop_count;
-    } end loop_count
+    } end loop_count;
     return k__count_i;
 }
 
@@ -909,7 +909,7 @@ function spin__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 100__count
     start loop_spin if y__count_i > 0 {
         y__count_i := y__count_i - 1__count_i;
         restart loop_spin;
-    } end loop_spin
+    } end loop_spin;
     return y__count_i;
 }
 ",
@@ -934,7 +934,7 @@ function digits__count_i(x__count_i range 0 .. 1_000_000__count_i) range 0 .. 1_
     start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return y__count_i;
 }
 ",

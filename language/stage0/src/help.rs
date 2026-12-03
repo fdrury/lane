@@ -460,7 +460,7 @@ RANGES OF WHOLE NUMBERS
       start context_speed on compare(speed__knots_f, LIMIT__KNOTS_F) {
           above, overlap { ...; leave context_speed; }
           below { ...; leave context_speed; }
-      } end context_speed
+      } end context_speed;
 
   A fixed-point value (`_q`) is a whole number of steps of its delta,
   which every `_q` declaration states (L0303), decimal or binary:
@@ -610,7 +610,7 @@ VALUES THAT MAY BE MISSING
               ...
               leave context_found;
           }
-      } end context_found
+      } end context_found;
   When absence means the input is malformed or the work is done, guard
   it; after the guard the value is known present:
       leave loop_lines if COMMA__COUNT_I_N is null;
@@ -619,7 +619,15 @@ VALUES THAT MAY BE MISSING
       start context_missing if COMMA__COUNT_I_N is null {
           print_malformed_line(line__count_i);
           return;
-      } end context_missing
+      } end context_missing;
+  When a value is right for the missing case, store it there; after the
+  context the value is present (Lane has no `??`):
+      start context_default if best__count_i_n is null {
+          best__count_i_n := 0;
+          leave context_default;
+      } end context_default;
+  A map's lookup `m[k]` is checked in the same ways, and is present
+  after `m.contains(k)` and inside `for k in m`.
 
 RESULTS THAT MAY HAVE FAILED: OUTCOMES
   Absence is a nullable value; a failure is an outcome. An outcome,
@@ -642,7 +650,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
               ...
               leave context_line;
           }
-      } end context_line
+      } end context_line;
   A member may carry a collection, its capacity in brackets, so a
   parsing function gives "these ranges, or malformed" (a collection is
   never null, so `_set_n` is no name):

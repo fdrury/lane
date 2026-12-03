@@ -270,7 +270,7 @@ function turned__heading(facing__heading) {
         SOUTH__HEADING, WEST__HEADING {
             return NORTH__HEADING;
         }
-    } end context_turn
+    } end context_turn;
 }
 
 procedure main(void) {
@@ -286,21 +286,21 @@ procedure main(void) {
         steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1__count_i;
         total__count_i := total__count_i + 1__count_i;
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
     start loop_count if loop_count.restarts() < COUNTED__COUNT_I {
         write_output(\"{loop_count.restarts()}\");
         write_output(\"\\n\");
         restart loop_count;
-    } end loop_count
+    } end loop_count;
     write_output(\"{{\");
     start loop_steps for step__count_i in steps__count_i {
         start context_comma if loop_steps.restarts() > 0 {
             write_output(\", {step__count_i}\");
             restart loop_steps;
-        } end context_comma
+        } end context_comma;
         write_output(\"{step__count_i}\");
         restart loop_steps;
-    } end loop_steps
+    } end loop_steps;
     write_output(\"}}\\n\");
     write_output(\"{squares__count_i(LARGER_SIDE__COUNT_I)[last]}\");
     write_output(\"\\n\");
@@ -451,11 +451,11 @@ function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
             start context_lit if light__flag {
                 lit__count_i := lit__count_i + 1__count_i;
                 leave context_lit;
-            } end context_lit
+            } end context_lit;
             restart loop_lights;
-        } end loop_lights
+        } end loop_lights;
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     return lit__count_i;
 }
 function corner__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
@@ -467,7 +467,7 @@ procedure main(void) {
         write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1__count_i), y: first + 1__count_i .. first + NEAR__COUNT_I])}\");
         write_output(\"\\n\");
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     write_output(\"{lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I])}\");
     write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
@@ -479,9 +479,9 @@ function lit_on__count_i(line__flag[]) range 0 .. 100__count_i {
         start context_lit if light__flag {
             lit__count_i := lit__count_i + 1__count_i;
             leave context_lit;
-        } end context_lit
+        } end context_lit;
         restart loop_lights;
-    } end loop_lights
+    } end loop_lights;
     return lit__count_i;
 }
 ";

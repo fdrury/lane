@@ -4550,6 +4550,11 @@ impl UnitChecker {
                 if let Some((CollKind::Map, key, value)) = self.collection(&base.norm) {
                     for i in indices {
                         let got = self.expr(i);
+                        // A key written from `first` is L0826 alone
+                        // (LN-1519): no position against the key's unit.
+                        if starts_from_first(i) {
+                            continue;
+                        }
                         self.store(
                             &key,
                             &got,
@@ -5465,6 +5470,15 @@ fn exact_root(n: i128) -> Option<i128> {
         y = (x + n / x) / 2;
     }
     (x * x == n).then_some(x)
+}
+
+/// Does a key start from `first`, as an array's position does (L0826)?
+fn starts_from_first(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::First => true,
+        ExprKind::Binary { lhs, .. } => starts_from_first(lhs),
+        _ => false,
+    }
 }
 
 fn may_be_null(u: U) -> U {

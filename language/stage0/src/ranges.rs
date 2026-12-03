@@ -6350,8 +6350,8 @@ impl Validator<'_> {
             bad(
                 self,
                 at,
-                format!("a range bound must be a constant: `{}` isn't", show(if l.is_none() { low } else { high })),
-                "write numbers, constants, and arithmetic on them: `range 0 .. GRID_SIZE__COUNT_I - 1__count_i`",
+                format!("a range bound must be known when compiling: `{}` isn't", show(if l.is_none() { low } else { high })),
+                "write numbers, constants whose values are known when compiling, an array's or text's `.capacity()`, a constant text's `.used()`, and arithmetic on them: `range 0 .. GRID_SIZE__COUNT_I - 1__count_i`, `range 0 .. WAYPOINT__TEXT.capacity()` (LN-1532); a constant worked out while the program runs, from its input or a call, can't bound a range, so write the largest value it can reach",
             );
             return None;
         };

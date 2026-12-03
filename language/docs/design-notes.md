@@ -124,7 +124,7 @@ a real name carries its unit (L0406).
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`, and `xor`. A flag is never compared with `==` or `!=`: it is tested as it is (`p__flag`, `not p__flag`, never `p__flag == true`), and two flags differ by `xor` (`a__flag xor b__flag`; the same is `not (a__flag xor b__flag)`) (LN-144, L0838). | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is 7-bit ASCII and its own type: a capacity, declared in brackets (`line__text[80__count_i]`), and the characters in use, every one of them data, trailing spaces too. A character array (`row__character[5__count_i]`) is a plain array, all of its characters data. Text compares by its characters in use (`"ab" == "ab "` is false); a character array only with one of its length; text against characters through a window as long as the text. Text too long for where it is stored is a compile error when its length is known (L0620), and otherwise checked when it runs (L1011) and refused by a proven build. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented in stage 0, on every engine and natively (LN-195, LN-230 to LN-234; L0242 to L0247); adjacent literals on one line are L0117 |
-| R22 | Integers declare only a range: `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); a range beyond 64 bits holds 128 bits on every engine (LN-1403), narrower widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. A bound is known when compiling: numbers, constants with such values, an array's or text's `.capacity()`, a constant text's `.used()` (LN-1532), and arithmetic on them; so is an array's size, a collection's capacity and a text's capacity (L0615 says when a constant is worked out only while the program runs). The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); a range beyond 64 bits holds 128 bits on every engine (LN-1403), narrower widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); package-level variables are removed by decision, not yet built (LN-545) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1_250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
@@ -141,7 +141,7 @@ a real name carries its unit (L0406).
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1_000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
-| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x`, `start loop_x if c { ... restart loop_x; } end loop_x` and `start loop_x for item__unit in items__unit { ... } end loop_x`, so the start line shows whether the block can run again. | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a for-each that never restarts, so reads one item, is L0918, a warning |
+| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x;`, `start loop_x if c { ... restart loop_x; } end loop_x;` and `start loop_x for item__unit in items__unit { ... } end loop_x;`, so the start line shows whether the block can run again. The end is a statement, and takes a `;` as every statement does, as Ada's `end loop;` (LN-1515). Each context in a function or procedure has its own name, even two that don't nest, so `leave`, `restart` and `end` name one place (LN-1527). | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a missing `;` after the end is L0219; a name used twice in a routine is L0414 (one inside another of its name, L0607); a for-each that never restarts, so reads one item, is L0918, a warning, not given in a file that doesn't parse (LN-1533) |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
@@ -149,7 +149,7 @@ a real name carries its unit (L0406).
 | R44 | Counts use the dimensionless unit `count`, and positions the built-in unit `index` (LN-011, LN-1013). In `first__count_i`, `first` is description and `count` is the type and unit. `count` is how many (a length, a size, a total, an offset); `index` is where (what `find`, `find_last` and `index_of` give, and the anchors `first` and `last`). `index` is a reading of `count` (R101): an index minus an index is a count, an index plus or minus a count is an index, and adding two indexes, or scaling one, is L0716. | Decided; implemented (`count` only scales other units; `index` in stage 0, LN-1013) |
 | R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). A program's other starts have short names in its block (`main_example: example,`, and for a test `test_check: check__verdict,`, LN-1107). On the command line, `lane run file.lane --main <name>` runs the start of that name, else the procedure (`--start` is refused with the new spelling); `lane test` runs the tests. The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Nothing calls it (L0640, LN-1330), so its locals are static memory (LN-1125). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure and its other starts (13.2, LN-527, K10, LN-1107, L0895), `--main` chooses another, and `lane test` runs the tests; a call to the main procedure is L0640, and its locals are static memory on both engines (7.5) |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
-| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is retired (LN-009, wontfix); `on` with arms is the one way; The one return point after the guards is decided, not yet built (LN-483) |
+| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x;`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is retired (LN-009, wontfix); `on` with arms is the one way; The one return point after the guards is decided, not yet built (LN-483) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are package specs, and **Cookbook** is the documentation tool. | Decided |
 | R49 | Only a chain containing `else if` must end with an `else` arm (L0211), matching MISRA C Rule 15.7. An `else` that only exits must carry a comment saying why (L0210). | Decided; implemented |
 | R50 | License: Apache-2.0. | Decided |
@@ -178,13 +178,13 @@ a real name carries its unit (L0406).
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A text parameter (`line__text[]`) takes any text, its characters in use and its capacity. A required size is a precondition (`-- requires name.capacity() == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented (LN-006, LN-231) |
-| R76 | For-each contexts: `start loop_each for item__unit in array { ...; restart loop_each; } end loop_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
+| R76 | For-each contexts: `start loop_each for item__unit in array { ...; restart loop_each; } end loop_each;`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `.restarts()`, `loop_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start loop_x if loop_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are lower case (`wheel_state`), records, choices, outcomes, and named text types alike, as a type is where it is a value's unit (L0906, LN-1317). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). A choice declared `ordered choice gear { ... }` compares its members by their order (`<`, `<=`, `>`, `>=`, `minimum`, `maximum`, LN-300); any other refuses ordering (L0810). An outside encoding is declared in a recipe, apart from the choice, or in the `.liner` that declares the choice, which it then goes with (LN-1161): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too, `ordered` choices too (LN-300); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
-| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
-| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729__count_i]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
+| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply;`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
+| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729__count_i]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block; the lines after a context know what every path out of it knows, a store of a value that is never null proves its place, and a map's lookup with a plain key is checked as a name is (section 8, LN-1520, LN-1522). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6__count_i .. first + 12__count_i]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6__count_i .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 block, `grid[x: all, y: first + 2__count_i]` a column, `grid[x: first + 1__count_i, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6__count_i for 7__count_i]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
@@ -193,8 +193,8 @@ a real name carries its unit (L0406).
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
-| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
-| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
+| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no `??` or `?:`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82), or a context that stores a default where it is null (`start context_d if x is null { x := 0; leave context_d; } end context_d;`, LN-1522). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it, `??` or `?:` is L0825, which names the three ways; whether to add a default is LN-1542) |
+| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map's is `m := m.add(key, value);`, which adds the key or gives a present one the value, and `m[key] := value;` only updates a key known present, L0839, LN-1524). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
 | R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members); every other name, a type's included, is lower case (R31, LN-1317). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
@@ -1459,7 +1459,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   after it, each arm's condition is false (the facts of its negation),
   as after a `while` loop, since nothing is stored between the last test
   and the end. A guard written as a context (`start context_long if n >
-  LIMIT { return; } end context_long`) bounds what follows it.
+  LIMIT { return; } end context_long;`) bounds what follows it.
 - **Loop invariants inferred (LN-549).** A variable with a declared
   range whose stores, by the closed form `range ?` uses (each step times
   the passes it can run), all stay inside that range needs no check at
@@ -1544,7 +1544,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   blocks are LN-865.
 - **Checked narrowing (LN-547, `narrow.rs`).** `start context_x on
   narrow(raw to dest) { FITS__NARROWED { ... } TOO_LOW__NARROWED,
-  TOO_HIGH__NARROWED { ... } } end context_x` becomes, before the checks
+  TOO_HIGH__NARROWED { ... } } end context_x;` becomes, before the checks
   are decided, `if raw < LOW { ... } else if raw > HIGH { ... } else {
   dest := raw; ... }` with `dest`'s declared bounds: the compares are the
   validation where an outside value enters (R100), and the store needs no
@@ -1799,7 +1799,7 @@ approximations, as in every finite number system.
           overspeed_warning__flag := false;
           leave context_overspeed;
       }
-  } end context_overspeed
+  } end context_overspeed;
   ```
   It compares two whole numbers or two floats of one unit (L0834,
   L0712), and is written nowhere else (`compare` is a keyword). The arms
@@ -2100,15 +2100,15 @@ start loop_walk if position__count_i < INPUT_LENGTH__COUNT_I {
     } else {
         // other characters do not move
         leave context_move;
-    } end context_move
+    } end context_move;
     restart loop_walk;
-} end loop_walk
+} end loop_walk;
 ```
 
-- `start context_x { ... } end context_x` always runs. With `restart`
+- `start context_x { ... } end context_x;` always runs. With `restart`
   it is an unconditional loop, `start loop_x { ... restart loop_x; }
-  end loop_x`.
-- `start context_x if a { ... } end context_x` is an if. With `restart`
+  end loop_x;`.
+- `start context_x if a { ... } end context_x;` is an if. With `restart`
   it is a while loop, `start loop_x if a { ... }`, because arms are
   re-checked on every entry.
 - **A loop is named `loop_` (R39, LN-311, LN-1012, LN-1383).** Every
@@ -2160,12 +2160,12 @@ needs a hand-written bound:
 start loop_each for symbol__character in line__text {
     ...
     restart loop_each;
-} end loop_each
+} end loop_each;
 
 start loop_count if loop_count.restarts() < ROUNDS__COUNT_I {
     ...
     restart loop_count;
-} end loop_count
+} end loop_count;
 ```
 - `for x in array` visits each element (a read-only copy). `restart`
   moves to the next element and `leave` stops early. No index is needed,
@@ -2587,7 +2587,7 @@ One family, each a generalization of the last:
          STALE__AIRSPEED_READING, FAILED__AIRSPEED_READING {
              leave context_reading;
          }
-     } end context_reading
+     } end context_reading;
      ```
    - An outcome can't be compared with `==` or `!=` (nor can a record
      holding one), tested with `is null`, made nullable, written, kept in
@@ -2630,24 +2630,42 @@ One family, each a generalization of the last:
      of the block, since those lines run only when the condition was
      false; also through `or` (`leave context_x if (x is null) or (y is
      null);` proves both);
-   - after a context that acts as such a guard, for the rest of the
-     block: one arm, no `else`, not a for-each, and every path through
-     the arm ends in `return`, in leaving or restarting an enclosing
-     context, or in restarting this one (which tests the condition
-     again), never in leaving it. The lines after it run only when the
-     condition was false, so a guard that needs statements first is
-     written as one:
+   - after a store of a value that is never null (`x := 0;`, or a
+     declaration with such a value), until the next store (LN-1522), as
+     Kotlin's and TypeScript's narrowing by assignment (LN-1540 asks the
+     owner);
+   - after a context, what every path out of it knows (LN-1522): each
+     `leave` of it, with what is known there (a `leave ... if c` adds
+     what `c` true proves), and passing it by with no arm taken (an `if`
+     with no `else`, with what every condition false proves; a for-each
+     whose items run out). So a default is a context that stores it:
+     `start context_d if x is null { x := 0; leave context_d; } end
+     context_d`, after which `x` is present (L0825 shows this for
+     `??`), and a guard inside a nested context counts after it when
+     every way out passes the guard (LN-1523). A context that acts as a
+     guard is the case with no way out: one arm, no `else`, not a
+     for-each, and every path through the arm ends in `return`, in
+     leaving or restarting an enclosing context, or in restarting this
+     one (which tests the condition again), never in leaving it. The
+     lines after it run only when the condition was false, so a guard
+     that needs statements first is written as one:
      ```
      start context_stuck if (LEFT__CHIP_VALUES_I_N is null) or (RULE__BOT_RULE_N is null) {
          next__factory.faulty__flag := true;
          return next__factory;
-     } end context_stuck
+     } end context_stuck;
      // both are present here
      ```
 
    A proof covers a variable, parameter, or field path
-   (`route.best__cost_i_n`), never an array element or a call (copy those
-   into a constant first). It holds in statement order, at most to the
+   (`route.best__cost_i_n`), or a map's lookup whose key is one of those
+   or a literal (`m[k]`, LN-1520), never an array element or a call
+   (copy those into a constant first). A lookup is present after
+   `m.contains(k)` is true, after `m[k] is not null` or `on m[k]`, and
+   after `m := m.add(k, v);`, and inside a `for k in m` that never
+   assigns `m` whole: a store of an item never removes a key, so only
+   assigning the whole map, or the key, ends its proof (LN-1541 asks the
+   owner). It holds in statement order, at most to the
    end of its block, until the first statement that may assign to that
    variable: an assignment, a method statement `x.f();`, or a nested context with an
    assignment anywhere inside it (for a package-level variable, also a
@@ -2673,7 +2691,7 @@ start context_apply on kind__gate {
         ...
         leave context_apply;
     }
-} end context_apply
+} end context_apply;
 
 start context_found on best__position_i_n {
     null {
@@ -2685,7 +2703,7 @@ start context_found on best__position_i_n {
         ...
         leave context_found;
     }
-} end context_found
+} end context_found;
 ```
 - Over a choice, every member appears exactly once across the branches;
   over a nullable value, `null` and `not null` each appear once. A
@@ -3223,8 +3241,12 @@ constant LABEL__TEXT := "volts";
     `Put (X, Fore => 5, Aft => 2, Exp => 0)` names the widths, and
     Ada's `'Image` has none. Lane names the rounding and the layout in
     one place, by key, and never reads a locale.
-  - A nullable value is shown only where it is known present (R82,
-    L0815).
+  - A nullable whole number, fixed-point value, or character in a hole
+    with no format shows `null` when it is null (LN-1531, LN-1543), on
+    every engine, so a value can be looked at while debugging with no
+    check; the literal's length counts the 4 characters. Any other
+    nullable value, and one with a format, is shown only where it is
+    known present (R82, L0815).
   - `{{` and `}}` write a brace. A literal with holes is never a
     character, even with one hole.
   - **Its length is known when compiling.** Written by `write_output` or
@@ -3807,7 +3829,7 @@ listed at the end.
               ...
           }
           ...
-      } end context_source
+      } end context_source;
       return new__health_log;
   }
   ```

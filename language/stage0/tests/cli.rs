@@ -297,7 +297,7 @@ fn ir_prints_the_lowered_program() {
 fn ir_text_runs_and_builds_like_its_source() {
     let p = Program::new(
         "ir_back",
-        "constant LIMIT__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable total__count_i range 0 .. 100__count_i := 1__count_i;\n    start loop_more if total__count_i < LIMIT__COUNT_I {\n        total__count_i := total__count_i + 1__count_i;\n        restart loop_more;\n    } end loop_more\n    write_output(\"total {total__count_i}\\n\");\n    return;\n}\n",
+        "constant LIMIT__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable total__count_i range 0 .. 100__count_i := 1__count_i;\n    start loop_more if total__count_i < LIMIT__COUNT_I {\n        total__count_i := total__count_i + 1__count_i;\n        restart loop_more;\n    } end loop_more;\n    write_output(\"total {total__count_i}\\n\");\n    return;\n}\n",
     );
     let lane = env!("CARGO_BIN_EXE_lane");
     let ir = p.0.join("main.ir");
@@ -401,7 +401,7 @@ fn wsl() -> bool {
 fn a_failed_write_exits_1_quietly_on_every_engine() {
     let p = Program::new(
         "closed_pipe",
-        "constant TIMES__COUNT_I := 200_000__count_i;\nprocedure main(void) {\n    start loop_write if loop_write.restarts() < TIMES__COUNT_I {\n        write_output(\"a line of output\\n\");\n        restart loop_write;\n    } end loop_write\n    write_error(\"finished\\n\");\n    return;\n}\n",
+        "constant TIMES__COUNT_I := 200_000__count_i;\nprocedure main(void) {\n    start loop_write if loop_write.restarts() < TIMES__COUNT_I {\n        write_output(\"a line of output\\n\");\n        restart loop_write;\n    } end loop_write;\n    write_error(\"finished\\n\");\n    return;\n}\n",
     );
     let file = p.file();
     let vm = into_closed_pipe(

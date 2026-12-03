@@ -338,66 +338,72 @@ fn textmate_keywords_match_shared_list() {
 const NAME_EXAMPLES: &[(&str, &str)] = &[
     (
         "floor__count_i",
-        "floor=variable.other __=comment.separator.unit count=entity.name.type.unit \
-         _=comment.separator.representation i=storage.type.representation",
+        "floor=variable.other __=entity.name.type.unit.separator count=entity.name.type.unit \
+         _=entity.name.type.unit.separator i=entity.name.type.unit.representation",
     ),
     (
         "speed__metres_per_second_q",
-        "speed=variable.other __=comment.separator.unit metres_per_second=entity.name.type.unit \
-         _=comment.separator.representation q=storage.type.representation",
+        "speed=variable.other __=entity.name.type.unit.separator metres_per_second=entity.name.type.unit \
+         _=entity.name.type.unit.separator q=entity.name.type.unit.representation",
     ),
     (
         "best__position_i_n",
-        "best=variable.other __=comment.separator.unit position=entity.name.type.unit \
-         _=comment.separator.representation i=storage.type.representation \
-         _=comment.separator.representation n=invalid.deprecated.nullable",
+        "best=variable.other __=entity.name.type.unit.separator position=entity.name.type.unit \
+         _=entity.name.type.unit.separator i=entity.name.type.unit.representation \
+         _=entity.name.type.unit.separator n=storage.modifier.nullable",
     ),
     (
         "LOW__COUNT_I_N",
-        "LOW=variable.other.constant __=comment.separator.unit \
-         COUNT=entity.name.type.unit _=comment.separator.representation \
-         I=storage.type.representation _=comment.separator.representation \
-         N=invalid.deprecated.nullable",
+        "LOW=variable.other.constant __=entity.name.type.unit.separator \
+         COUNT=entity.name.type.unit _=entity.name.type.unit.separator \
+         I=entity.name.type.unit.representation _=entity.name.type.unit.separator \
+         N=storage.modifier.nullable",
     ),
     (
         "found__flag_n",
-        "found=variable.other __=comment.separator.unit flag=entity.name.type.unit \
-         _=comment.separator.representation n=invalid.deprecated.nullable",
+        "found=variable.other __=entity.name.type.unit.separator flag=entity.name.type.unit \
+         _=entity.name.type.unit.separator n=storage.modifier.nullable",
     ),
     (
         "drag__newtons_f",
-        "drag=variable.other __=comment.separator.unit newtons=entity.name.type.unit \
-         _=comment.separator.representation f=storage.type.representation",
+        "drag=variable.other __=entity.name.type.unit.separator newtons=entity.name.type.unit \
+         _=entity.name.type.unit.separator f=entity.name.type.unit.representation",
     ),
     (
         "INPUT_CAPACITY__COUNT_I",
-        "INPUT_CAPACITY=variable.other.constant __=comment.separator.unit \
-         COUNT=entity.name.type.unit _=comment.separator.representation \
-         I=storage.type.representation",
+        "INPUT_CAPACITY=variable.other.constant __=entity.name.type.unit.separator \
+         COUNT=entity.name.type.unit _=entity.name.type.unit.separator \
+         I=entity.name.type.unit.representation",
     ),
     (
         "AND__GATE",
-        "AND=variable.other.constant __=comment.separator.unit GATE=entity.name.type.unit",
+        "AND=variable.other.constant __=entity.name.type.unit.separator GATE=entity.name.type.unit",
     ),
     (
         "word__bits32",
-        "word=variable.other __=comment.separator.unit bits32=entity.name.type.unit",
+        "word=variable.other __=entity.name.type.unit.separator bits32=entity.name.type.unit",
     ),
     (
         "line__text",
-        "line=variable.other __=comment.separator.unit text=entity.name.type.unit",
+        "line=variable.other __=entity.name.type.unit.separator text=entity.name.type.unit",
     ),
     (
         "context_walk",
-        "context_=keyword.control.context walk=entity.name.tag.context",
+        "context_=entity.name.tag.context.prefix walk=entity.name.tag.context",
     ),
     (
         "loop_walk",
-        "loop_=keyword.control.context walk=entity.name.tag.context",
+        "loop_=entity.name.tag.context.prefix walk=entity.name.tag.context",
+    ),
+    // A value whose description is `loop` is no context (LN-1518).
+    (
+        "loop__count_i",
+        "loop=variable.other __=entity.name.type.unit.separator count=entity.name.type.unit \
+         _=entity.name.type.unit.separator i=entity.name.type.unit.representation",
     ),
     (
         "front__wheel_state",
-        "front=variable.other __=comment.separator.unit wheel_state=entity.name.type.unit",
+        "front=variable.other __=entity.name.type.unit.separator wheel_state=entity.name.type.unit",
     ),
     // A type's name is lower case (LN-1317): it reads as a type where it
     // is declared, and as a plain name elsewhere.
@@ -407,17 +413,24 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
          {=punctuation.section.braces",
     ),
     ("wheel_state", ""),
+    // A unit where it is declared takes the colour of a name's unit part.
+    (
+        "unit metres_per_second is metres / seconds;",
+        "unit=storage.type.declaration metres_per_second=entity.name.type.unit \
+         is=keyword.operator.word /=keyword.operator.arithmetic \
+         ;=punctuation.terminator.statement",
+    ),
     ("GATE_AND", "GATE_AND=variable.other.constant"),
     (
         "digit_value__count_i(x)",
-        "digit_value=entity.name.function __=comment.separator.unit count=entity.name.type.unit \
-         _=comment.separator.representation i=storage.type.representation \
+        "digit_value=entity.name.function __=entity.name.type.unit.separator count=entity.name.type.unit \
+         _=entity.name.type.unit.separator i=entity.name.type.unit.representation \
          (=punctuation.section.parens )=punctuation.section.parens",
     ),
     (
         "end_time__seconds_q",
-        "end_time=variable.other __=comment.separator.unit seconds=entity.name.type.unit \
-         _=comment.separator.representation q=storage.type.representation",
+        "end_time=variable.other __=entity.name.type.unit.separator seconds=entity.name.type.unit \
+         _=entity.name.type.unit.separator q=entity.name.type.unit.representation",
     ),
     (
         "x := 0x1f; // note",
@@ -443,9 +456,9 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
     // A named number (LN-1144): coloured as a name's parts are.
     (
         "x := 5__metres_i + 0.0f;",
-        ":==keyword.operator.assignment 5=constant.numeric.named __=comment.separator.unit \
-         metres=entity.name.type.unit _=comment.separator.representation \
-         i=storage.type.representation +=keyword.operator.arithmetic \
+        ":==keyword.operator.assignment 5=constant.numeric.named __=entity.name.type.unit.separator \
+         metres=entity.name.type.unit _=entity.name.type.unit.separator \
+         i=entity.name.type.unit.representation +=keyword.operator.arithmetic \
          0.0f=constant.numeric.float ;=punctuation.terminator.statement",
     ),
     (

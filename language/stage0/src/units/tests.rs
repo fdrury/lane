@@ -289,7 +289,7 @@ fn stores_need_the_destination_unit() {
         // A count destination takes no other unit.
         "    variable n__count_i range ? := t__seconds_i;\n",
         // For-each items, collection items, and map keys and values.
-        "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    start loop_each for d__metres_i in ts__seconds_i {\n        restart loop_each;\n    } end loop_each\n",
+        "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    start loop_each for d__metres_i in ts__seconds_i {\n        restart loop_each;\n    } end loop_each;\n",
         "    variable q__metres_i_queue[2__count_i] range ? := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
         "    variable q__metres_i_set[2__count_i] range ? := {};\n    variable found__flag := q__metres_i_set.index_of(t__seconds_i) is null;\n",
         "    variable q__metres_i_set[2__count_i] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
@@ -298,8 +298,8 @@ fn stores_need_the_destination_unit() {
         "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    variable g__metres_i[x: 2__count_i, y: 2__count_i] range ? := { all := 0 };\n    g__metres_i[x: first + 1__count_i, y: all] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_i_n range ? := \"a-b\".find_last(\"-\");\n",
-        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1__count_i;\n",
-        "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    m__count_i_to_metres_i_map[1__count_i] := t__seconds_i;\n",
+        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(t__seconds_i, 1__count_i);\n",
+        "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    m__count_i_to_metres_i_map := m__count_i_to_metres_i_map.add(1__count_i, t__seconds_i);\n",
         "    variable m__count_i_to_metres_i_map[2__count_i] range ? := {};\n    variable v__seconds_i_n range ? := m__count_i_to_metres_i_map.first();\n",
     ] {
         assert_eq!(errors(body), vec!["L0713"], "{body}");
@@ -569,24 +569,24 @@ procedure main(void) {
         m__metres_i := half__half_metres_i.round_toward_positive();
         write_output(\"{m__metres_i}\\n\");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     write_output(\"{{\");
     start loop_shown_53 for shown_53__metres_i in row__metres_i {
         start context_shown_55 if loop_shown_53.restarts() > 0 {
             write_output(\", \");
             leave context_shown_55;
-        } end context_shown_55
+        } end context_shown_55;
         write_output(\"{shown_53__metres_i}\");
         restart loop_shown_53;
-    } end loop_shown_53
+    } end loop_shown_53;
     write_output(\"}}\");
     write_output(\"\\n\");
     show_metres(n__metres_i_n);
     start loop_items for item__metres_i in q__metres_i_queue {
         write_output(\"{item__metres_i}\\n\");
         restart loop_items;
-    } end loop_items
-    map__count_i_to_metres_i_map[1__count_i] := k__kilometres_i;
+    } end loop_items;
+    map__count_i_to_metres_i_map := map__count_i_to_metres_i_map.add(1__count_i, k__kilometres_i);
     show_metres(map__count_i_to_metres_i_map[1__count_i]);
     write_output(\"{trip__leg.length__metres_i}\\n\");
     return;
@@ -603,7 +603,7 @@ procedure show_metres(d__metres_i_n range -1_000_000_000__metres_i .. 1_000_000_
             write_output(\"{d__metres_i_n}\\n\");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 ";
@@ -791,16 +791,16 @@ fn conversions_only_where_a_value_is_stored() {
     // from a value that may be null into one that may be null.
     for line in [
         "    variable s__metres_i_set[2__count_i] range ? := {\n        a__feet_i,\n    };\n",
-        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map[a__feet_i] := 1__count_i;\n",
+        "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(a__feet_i, 1__count_i);\n",
         "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(a__feet_i));\n",
         "    variable bs__metres_i[2__count_i] range ? := fs__feet_i;\n",
-        "    start loop_each for x__metres_i in fs__feet_i {\n        restart loop_each;\n    } end loop_each\n",
+        "    start loop_each for x__metres_i in fs__feet_i {\n        restart loop_each;\n    } end loop_each;\n",
         "    variable n__feet_i_n range ? := null;\n    variable o__metres_i_n range ? := n__feet_i_n;\n",
     ] {
         assert_eq!(check(line), vec!["L0713"], "{line}");
     }
     let d = conversion_diags(&crate::tests::main_with(&format!(
-        "{decls}    variable m__metres_i_to_count_i_map[2__count_i] range ? := {{}};\n    m__metres_i_to_count_i_map[a__feet_i] := 1__count_i;\n"
+        "{decls}    variable m__metres_i_to_count_i_map[2__count_i] range ? := {{}};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(a__feet_i, 1__count_i);\n"
     )));
     assert!(
         d[0].message
@@ -1002,7 +1002,7 @@ procedure main(void) {
         write_output(\"{absolute__absolute_kelvin_i(t__celsius_i)}\");
         write_output(\"\\n\");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     d__kelvin_i := warming__kelvin_i(MORNING__CELSIUS_I, AFTERNOON__CELSIUS_I);
     r__rankine_i := d__kelvin_i.round_nearest_even();
     write_output(\"{r__rankine_i}\\n\");
@@ -1022,7 +1022,7 @@ procedure main(void) {
         constant SHOWN_2__KELVIN_I := BOILING__CELSIUS_I - c__celsius_i;
         write_output(\"{SHOWN_2__KELVIN_I}\");
         leave context_written_2;
-    } end context_written_2
+    } end context_written_2;
     write_output(\"\\n\");
     start loop_stamps for s__timestamp_seconds_i in stamps__timestamp_seconds_i {
         m__clock_minutes_i := s__timestamp_seconds_i.round_nearest_even();
@@ -1034,7 +1034,7 @@ procedure main(void) {
         e__early_seconds_i := s__timestamp_seconds_i;
         write_output(\"{e__early_seconds_i}\\n\");
         restart loop_stamps;
-    } end loop_stamps
+    } end loop_stamps;
     write_output(\"{flight__seconds_i}\\n\");
     return;
 }

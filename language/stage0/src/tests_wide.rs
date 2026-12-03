@@ -116,7 +116,7 @@ procedure main(void) {{
     start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{
         show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);
         restart loop_each;
-    }} end loop_each
+    }} end loop_each;
     return;
 }}
 "
@@ -158,7 +158,7 @@ fn every_operator_stops_where_128_bits_overflow() {
         ["L1009"]
     );
     let second = |e: &str| {
-        format!("    start context_a if b__count_i == 0 {{\n        constant R__COUNT_I := {e};\n        write_output(\"{{R__COUNT_I}}\\n\");\n        leave context_a;\n    }} end context_a")
+        format!("    start context_a if b__count_i == 0 {{\n        constant R__COUNT_I := {e};\n        write_output(\"{{R__COUNT_I}}\\n\");\n        leave context_a;\n    }} end context_a;")
     };
     assert_eq!(stops(&second("-a__count_i")), ["L1009"]);
     assert_eq!(stops(&second("absolute_value(a__count_i)")), ["L1009"]);
@@ -201,7 +201,7 @@ fn sums_products_and_comparisons_meet_64_bit_numbers() {
         product__count_i := product__count_i * k__count_i;
         k__count_i := k__count_i + 1__count_i;
         restart loop_k;
-    }} end loop_k
+    }} end loop_k;
     return product__count_i;
 }}
 
@@ -219,12 +219,12 @@ function power_mod__count_i(base__count_i range 0 .. 999_999_999_999_999_999__co
             wide__count_i := result__count_i;
             result__count_i := (wide__count_i * square__count_i) rem modulus__count_i;
             leave context_odd;
-        }} end context_odd
+        }} end context_odd;
         wide__count_i := square__count_i;
         square__count_i := (wide__count_i * square__count_i) rem modulus__count_i;
         left__count_i := (left__count_i / 2__count_i).round_toward_zero();
         restart loop_bits;
-    }} end loop_bits
+    }} end loop_bits;
     return result__count_i;
 }}
 
@@ -237,7 +237,7 @@ procedure main(void) {{
     start context_c if (f__count_i > small__count_i) and (MIN__COUNT_I < small__count_i) and (small__count_i != f__count_i) {{
         write_output(\"{{f__count_i}} {{g__count_i}} {{p__count_i}}\\n\");
         leave context_c;
-    }} end context_c
+    }} end context_c;
     write_output(\"{{MAX__COUNT_I}} {{MIN__COUNT_I}}\\n\");
     return;
 }}
@@ -315,25 +315,25 @@ procedure main(void) {{
     s__count_i_set := s__count_i_set.add(MAX__COUNT_I);
     s__count_i_set := s__count_i_set.add(MIN__COUNT_I);
     s__count_i_set := s__count_i_set.add(-1__count_i);
-    m__count_i_to_count_i_map[BIG__COUNT_I] := MIN__COUNT_I;
-    m__count_i_to_count_i_map[-1__count_i] := 4__count_i;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(BIG__COUNT_I, MIN__COUNT_I);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(-1__count_i, 4__count_i);
     acc__account.cents__count_i := acc__account.cents__count_i * 2__count_i;
     write_output(\"{{xs__count_i[first]}} {{xs__count_i[first + 1__count_i]}} {{xs__count_i[last]}} {{ys__count_i[last]}}\\n\");
     start loop_each for v__count_i in s__count_i_set {{
         write_output(\"{{v__count_i}}\\n\");
         restart loop_each;
-    }} end loop_each
+    }} end loop_each;
     start loop_keys for k__count_i in m__count_i_to_count_i_map {{
         constant V__COUNT_I_N := m__count_i_to_count_i_map[k__count_i];
         restart loop_keys if V__COUNT_I_N is null;
         write_output(\"{{k__count_i}} {{V__COUNT_I_N}}\\n\");
         restart loop_keys;
-    }} end loop_keys
+    }} end loop_keys;
     write_output(\"{{top__account.id__count_i}} {{acc__account.cents__count_i}}\\n\");
     start context_same if acc__account != other__account {{
         write_output(\"different\\n\");
         leave context_same;
-    }} end context_same
+    }} end context_same;
     return;
 }}
 "
@@ -416,7 +416,7 @@ fn parse_integer_stored_into_128_bits_parses_128_bits() {
     for k in 0..cases.len() {
         let l = letter(k);
         body.push_str(&format!(
-            "    start context_{l} on n{l}__count_i_n {{\n        null {{\n            write_output(\"null\\n\");\n            leave context_{l};\n        }}\n        not null {{\n            write_output(\"{{n{l}__count_i_n}}\\n\");\n            leave context_{l};\n        }}\n    }} end context_{l}\n"
+            "    start context_{l} on n{l}__count_i_n {{\n        null {{\n            write_output(\"null\\n\");\n            leave context_{l};\n        }}\n        not null {{\n            write_output(\"{{n{l}__count_i_n}}\\n\");\n            leave context_{l};\n        }}\n    }} end context_{l};\n"
         ));
     }
     // A 64-bit destination parses 64 bits, as before.
@@ -424,7 +424,7 @@ fn parse_integer_stored_into_128_bits_parses_128_bits() {
         "    variable small__count_i_n range ? := \"9223372036854775808\".parse_integer();\n",
     );
     let src = format!(
-        "{LIMITS}procedure main(void) {{\n{decls}{body}    start context_s if small__count_i_n is null {{\n        write_output(\"null\\n\");\n        leave context_s;\n    }} end context_s\n    return;\n}}\n"
+        "{LIMITS}procedure main(void) {{\n{decls}{body}    start context_s if small__count_i_n is null {{\n        write_output(\"null\\n\");\n        leave context_s;\n    }} end context_s;\n    return;\n}}\n"
     );
     out.push_str("null\n");
     assert_eq!(run(&src), Ok(out));
@@ -525,7 +525,7 @@ fn a_record_field_of_128_bits_reads_back_from_the_ir_text() {
 }
 
 #[test]
-fn a_128_bit_number_shows_in_text_errors_and_a_set_of_records() {
+fn a_128_bit_number_shows_in_text_and_orders_a_set_of_records() {
     let recipe = vec![Recipe {
         file: "wide.recipe".into(),
         source: "record entry {
@@ -554,12 +554,11 @@ fn a_128_bit_number_shows_in_text_errors_and_a_set_of_records() {
     }});
     line__text := \"w={{w__count_i}}!\";
     write_output(line__text);
-    write_output(\"\n\");
-    write_error(\"{{w__count_i}}\n\");
+    write_output(\"\\n\");
     start loop_each for e__entry in s__entry_set {{
-        write_output(\"{{e__entry.tag__count_i}} {{e__entry.key__count_i}}\n\");
+        write_output(\"{{e__entry.tag__count_i}} {{e__entry.key__count_i}}\\n\");
         restart loop_each;
-    }} end loop_each
+    }} end loop_each;
     return;
 }}
 "

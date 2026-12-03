@@ -69,7 +69,7 @@ function sign__count_i(x__count_i range -9__count_i .. 9__count_i) range -1__cou
         result__count_i := 0;
         leave context_sign;
     }
-    end context_sign
+    end context_sign;
     return result__count_i;
 }
 
@@ -83,7 +83,7 @@ function last_even__count_i_n(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9_
         found__count_i_n := x__count_i;
         restart loop_each;
     }
-    end loop_each
+    end loop_each;
     return found__count_i_n;
 }
 
@@ -100,7 +100,7 @@ function flipped__shade(s__shade) {
             leave context_flip;
         }
     }
-    end context_flip
+    end context_flip;
     return other__shade;
 }
 
@@ -163,7 +163,7 @@ procedure main(void) {
             write_output("DARK__SHADE");
             leave context_shown_29;
         }
-    } end context_shown_29
+    } end context_shown_29;
     write_output("\n");
     write_output("{word__code}\n");
     start context_shown_34 if maybe__count_i_n is null {
@@ -172,7 +172,7 @@ procedure main(void) {
     } else {
         write_output("false\n");
         leave context_shown_34;
-    } end context_shown_34
+    } end context_shown_34;
     write_output("{line__text}\n");
     write_hex(to_bits64(to_count(masks__bits8[last])), DIGITS8__COUNT_I);
     write_output("{by_shade__count_i[DARK__SHADE]}");
@@ -289,15 +289,15 @@ fn a_variable_assigned_on_every_path_may_be_read() {
         // Assigned straight away, and after a guard.
         "    return 0 if a__count_i > LIMIT__COUNT_I;\n    x__count_i := a__count_i;\n    return x__count_i;\n",
         // Every arm, with an `else`.
-        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    } else {\n        // the rest\n        x__count_i := 0;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
+        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    } else {\n        // the rest\n        x__count_i := 0;\n        leave context_c;\n    }\n    end context_c;\n    return x__count_i;\n",
         // An arm that doesn't assign it returns instead.
-        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        return 0;\n    }\n    end context_c\n    x__count_i := a__count_i;\n    return x__count_i;\n",
+        "    start context_c if a__count_i > LIMIT__COUNT_I {\n        return 0;\n    }\n    end context_c;\n    x__count_i := a__count_i;\n    return x__count_i;\n",
         // A loop that assigns it before it reads it, on every pass.
-        "    start context_l {\n        x__count_i := a__count_i;\n        leave context_l if x__count_i > 0;\n        leave context_l;\n    }\n    end context_l\n    return x__count_i;\n",
+        "    start context_l {\n        x__count_i := a__count_i;\n        leave context_l if x__count_i > 0;\n        leave context_l;\n    }\n    end context_l;\n    return x__count_i;\n",
         // A for-each that reads it only after assigning it in the pass.
-        "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e if x__count_i > 0;\n        restart loop_e;\n    }\n    end loop_e\n    return 0;\n",
+        "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e if x__count_i > 0;\n        restart loop_e;\n    }\n    end loop_e;\n    return 0;\n",
         // A guard context that always returns, then the assignment.
-        "    start context_g if a__count_i == 0 {\n        return 0;\n    }\n    end context_g\n    x__count_i := a__count_i;\n    return x__count_i;\n",
+        "    start context_g if a__count_i == 0 {\n        return 0;\n    }\n    end context_g;\n    x__count_i := a__count_i;\n    return x__count_i;\n",
     ];
     for body in fine {
         assert!(
@@ -318,28 +318,28 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
         ),
         // In a condition.
         (
-            "    start context_c if x__count_i > 0 {\n        return 1__count_i;\n    }\n    end context_c\n    return 0;\n",
+            "    start context_c if x__count_i > 0 {\n        return 1__count_i;\n    }\n    end context_c;\n    return 0;\n",
             "between its declaration",
         ),
         // One arm and no `else`.
         (
-            "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    }\n    end context_c\n    return x__count_i;\n",
+            "    start context_c if a__count_i > LIMIT__COUNT_I {\n        x__count_i := 1__count_i;\n        leave context_c;\n    }\n    end context_c;\n    return x__count_i;\n",
             "when no arm of `context_c` (line 4) is taken, nothing assigns it",
         ),
         // Left before the assignment.
         (
-            "    start context_l {\n        leave context_l if a__count_i == 0;\n        x__count_i := a__count_i;\n        leave context_l;\n    }\n    end context_l\n    return x__count_i;\n",
+            "    start context_l {\n        leave context_l if a__count_i == 0;\n        x__count_i := a__count_i;\n        leave context_l;\n    }\n    end context_l;\n    return x__count_i;\n",
             "on the path that leaves `context_l` at line 5, nothing has assigned it",
         ),
         // A for-each with no items.
         (
-            "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e;\n    }\n    end loop_e\n    return x__count_i;\n",
+            "    start loop_e for item__count_i in items__count_i {\n        x__count_i := item__count_i;\n        restart loop_e;\n    }\n    end loop_e;\n    return x__count_i;\n",
             "when `loop_e` (line 4) has no items",
         ),
         // Assigned later in the loop's body than it is read: the first
         // pass reads it unassigned.
         (
-            "    start loop_l {\n        leave loop_l if x__count_i > 0;\n        x__count_i := a__count_i;\n        restart loop_l;\n    }\n    end loop_l\n    return 0;\n",
+            "    start loop_l {\n        leave loop_l if x__count_i > 0;\n        x__count_i := a__count_i;\n        restart loop_l;\n    }\n    end loop_l;\n    return 0;\n",
             "between its declaration",
         ),
         // Its own right side.
@@ -511,31 +511,31 @@ fn the_control_escapes_are_one_character_each() {
         constant SHOWN_1__COUNT_I := character_code(\"\\a\");
         write_output(\"{SHOWN_1__COUNT_I}\");
         leave context_written_1;
-    } end context_written_1
+    } end context_written_1;
     write_output(\"\\n\");
     start context_written_2 {
         constant SHOWN_2__COUNT_I := character_code(\"\\b\");
         write_output(\"{SHOWN_2__COUNT_I}\");
         leave context_written_2;
-    } end context_written_2
+    } end context_written_2;
     write_output(\"\\n\");
     start context_written_3 {
         constant SHOWN_3__COUNT_I := character_code(\"\\e\");
         write_output(\"{SHOWN_3__COUNT_I}\");
         leave context_written_3;
-    } end context_written_3
+    } end context_written_3;
     write_output(\"\\n\");
     start context_written_4 {
         constant SHOWN_4__COUNT_I := character_code(\"\\f\");
         write_output(\"{SHOWN_4__COUNT_I}\");
         leave context_written_4;
-    } end context_written_4
+    } end context_written_4;
     write_output(\"\\n\");
     start context_written_5 {
         constant SHOWN_5__COUNT_I := character_code(\"\\v\");
         write_output(\"{SHOWN_5__COUNT_I}\");
         leave context_written_5;
-    } end context_written_5
+    } end context_written_5;
     write_output(\"\\n\");
     return;
 }

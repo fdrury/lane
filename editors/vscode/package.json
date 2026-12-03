@@ -1,8 +1,8 @@
 {
   "name": "lane-language",
   "displayName": "Lane",
-  "description": "Syntax colouring for the Lane programming language",
-  "version": "0.0.1",
+  "description": "Syntax colouring, dimmed unit parts, context ends, and lane check on save for the Lane programming language",
+  "version": "0.1.1",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,
@@ -10,14 +10,26 @@
     "vscode": "^1.60.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Linters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:lane"
   ],
   "contributes": {
     "languages": [
       {
         "id": "lane",
-        "aliases": ["Lane", "lane"],
-        "extensions": [".lane"],
+        "aliases": [
+          "Lane",
+          "lane"
+        ],
+        "extensions": [
+          ".lane",
+          ".recipe",
+          ".liner"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -27,6 +39,38 @@
         "scopeName": "source.lane",
         "path": "./syntaxes/lane.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Lane",
+      "properties": {
+        "lane.units.dim": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the unit part of a name, from `__` to its end (`__metres_i` in `distance__metres_i`, `__count_i` in `5__count_i`), dimmed, so the description stands out (LN-1535, LN-1537)."
+        },
+        "lane.units.opacity": {
+          "type": "number",
+          "default": 0.6,
+          "minimum": 0.2,
+          "maximum": 1,
+          "markdownDescription": "How strongly `#lane.units.dim#` dims the unit part: 1 is not at all, 0.2 the faintest."
+        },
+        "lane.contexts.addEnd": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "When you type the `{` that opens a context (`start loop_walk for c__character in line__text {`), add its end line, `} end loop_walk`, unless it is already there (LN-1529)."
+        },
+        "lane.check.onSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `lane check` on a `.lane` file when it is opened or saved, and show what it reports: errors as errors, warnings as warnings."
+        },
+        "lane.path": {
+          "type": "string",
+          "default": "lane",
+          "markdownDescription": "The `lane` program `#lane.check.onSave#` runs: `lane` if it is on your PATH, or its full path, for example `C:\\lane\\language\\stage0\\target\\release\\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder."
+        }
+      }
+    }
   }
 }

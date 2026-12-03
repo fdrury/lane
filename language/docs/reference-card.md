@@ -213,7 +213,7 @@ procedure declarations(void) {
     total__count_i := tally__count_i[first] + tally__count_i[last];
     here__point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
-    age__log_line_to_count_i_map["ann"] := LAST__COUNT_I;
+    age__log_line_to_count_i_map := age__log_line_to_count_i_map.add("ann", LAST__COUNT_I);
     share__count_f := mean__count_f;
     trips__kilometres_i := LONGEST__KILOMETRES_I;
     return;
@@ -238,8 +238,35 @@ procedure declarations(void) {
   Build it with holes: `t := "{t}{word__text} ";`. `row__character[5__count_i]` is a plain array, filled
   by a literal of exactly 5. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
-  `q := q.add(x);`, `q := q.without_first();`, `m[key] := v;`. `first()`, `last()`,
+  `q := q.add(x);`, `q := q.without_first();`, `m := m.add(key, v);` (adds a key, or gives
+  a present one `v`), `m[key] := v;` (updates a key known present, L0839). `first()`, `last()`,
   `m[key]`, `s.index_of(x)` (a position, `index`) are nullable; `s.contains(x)` is a flag. Sets and maps sort.
+
+```lane
+procedure tally(words__log_line[]) {
+    variable seen__log_line_to_count_i_map[16__count_i] range 0 .. 99__count_i := {};
+    start loop_words for word__log_line in words__log_line {
+        start context_new if not seen__log_line_to_count_i_map.contains(word__log_line) {
+            seen__log_line_to_count_i_map := seen__log_line_to_count_i_map.add(word__log_line, 0);
+            leave context_new;
+        } end context_new;
+        seen__log_line_to_count_i_map[word__log_line] := seen__log_line_to_count_i_map[word__log_line] + 1__count_i;
+        restart loop_words;
+    } end loop_words;
+    start loop_seen for word__log_line in seen__log_line_to_count_i_map {
+        constant TIMES__COUNT_I := seen__log_line_to_count_i_map[word__log_line];
+        write_output("{word__log_line}: {TIMES__COUNT_I}\n");
+        restart loop_seen;
+    } end loop_seen;
+    return;
+}
+```
+
+- `for key in m` gives a map's keys in order. A lookup `m[k]` whose key is a name, a field, or
+  a literal is checked as a name is (L0815): it is present after `m.contains(k)`,
+  `m[k] is not null`, or `m := m.add(k, v);`, until `m` is assigned whole, and inside a
+  `for k in m` that never assigns `m` whole. A key worked out (`m[k + 1__count_i]`) goes in
+  a constant first. Never `m[first + k]` (L0826): a map is indexed by its key.
 
 ## 4. Expressions
 
@@ -268,7 +295,7 @@ function clamped__metres_f(x__metres_f, limit__metres_f) {
         overlap, below {
             return x__metres_f;
         }
-    } end context_clamp
+    } end context_clamp;
 }
 
 function hundredths__count_i(x__metres_f, area__square_metres_f)
@@ -381,7 +408,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         -- decreases ROUNDS__COUNT_I - loop_count.restarts();
         i__count_i := i__count_i + 1__count_i;
         restart loop_count;
-    } end loop_count
+    } end loop_count;
     start loop_walk for symbol__character in input__text {
         leave loop_walk if symbol__character == "#";
         start context_kind if symbol__character == "(" {
@@ -390,9 +417,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         } else {
             // other characters are ignored
             leave context_kind;
-        } end context_kind
+        } end context_kind;
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
     start context_number on NUMBER__COUNT_I_N {
         null {
             write_output("no number\n");
@@ -402,7 +429,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
             write_output("{NUMBER__COUNT_I_N} after {i__count_i} rounds\n");
             leave context_number;
         }
-    } end context_number
+    } end context_number;
     start context_narrow on narrow(raw__count_i to speed__count_i) {
         FITS__NARROWED {
             write_output("{speed__count_i} fits\n");
@@ -411,12 +438,12 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         TOO_LOW__NARROWED, TOO_HIGH__NARROWED {
             leave context_narrow;
         }
-    } end context_narrow
+    } end context_narrow;
     return;
 }
 ```
 
-- `start context_x ... end context_x` is the only block, branch, and loop: `{ }` (runs
+- `start context_x ... end context_x;` is the only block, branch, and loop: `{ }` (runs
   once), `if a { } else if b { } else { }` (an `if` with no `else` skips to the end when
   false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
   or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
@@ -434,8 +461,12 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
   with a range and no `-- invariant`. `FITS__NARROWED` runs with `dest` set; the other
   two arms run otherwise (L0950 to L0954).
 - A nullable value is used only where it is known present (L0815): in `on`'s `not null`
-  branch, in `if x is not null`, or after `return if x is null;` (`legs.lane`), where a
-  nullable choice's `on` lists members (section 9). Test `x is null`, never `== null`.
+  branch, in `if x is not null` (and later arms after `if x is null`), after
+  `return if x is null;` (`legs.lane`), after a store of a present value, and after a
+  context every path out of which knows it, where a nullable choice's `on` lists members
+  (section 9). There is no `??` (L0825): give a default with
+  `start context_d if x is null { x := 0; leave context_d; } end context_d;`. Test
+  `x is null`, never `== null` or `x not null`. A plain hole shows a null number as `null`.
 - A choice compares with `==` and `!=`. One declared `ordered choice` (`flights_status`,
   best first) also takes `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order its
   members are listed: `maximum(status__flights_status, BAD_LINE__FLIGHTS_STATUS)` (L0810).
@@ -512,7 +543,7 @@ procedure io__flights_status(void) {
         FAILED__READ_RESULT {
             return BAD_LINE__FLIGHTS_STATUS;
         }
-    } end loop_read
+    } end loop_read;
     return OK__FLIGHTS_STATUS;
 }
 ```
@@ -618,7 +649,7 @@ function reversing__flag(frame__engine_frame) {
         REVERSE__GEAR_STATE {
             return true;
         }
-    } end context_gear
+    } end context_gear;
 }
 
 // The sender's code for "not available".
@@ -676,9 +707,9 @@ procedure flights__flights_status(void) {
                 status__flights_status := BAD_LINE__FLIGHTS_STATUS;
                 leave context_leg;
             }
-        } end context_leg
+        } end context_leg;
         restart loop_lines;
-    } end loop_lines
+    } end loop_lines;
     total__metres_i := total__kilometres_i;
     write_output("{total__kilometres_i} km = {total__metres_i} m\n");
     return status__flights_status;
@@ -788,6 +819,10 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 | L0245, L0244 | `line__text[80__count_i] := { all := " " };`, `row__character[5__count_i] := "ab";` | `line__text[80__count_i] := "";`, `row__character[5__count_i] := "ab   ";` |
 | L0247, L0246 | text from a character array; `t[t.used() - 1]` | `t := "{row__character}";`; `t[last]` |
 | L0815 | `a + found__count_i_n` | `return if found__count_i_n is null;`, or `on` |
+| L0825, L0814 | `x ?? 0`, `if x not null` | a context that stores the default when `x is null`; `x is not null` |
+| L0826 | `m[first + k]` on a map | `m[k]`, checked (L0815) |
+| L0414 | two contexts named `context_read` in one procedure | `context_read_rows`, `context_read_columns` |
+| L0219 | `} end loop_walk` | `} end loop_walk;` |
 | L0413, L0504 | `frame__byte[8__count_i]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
 | L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |

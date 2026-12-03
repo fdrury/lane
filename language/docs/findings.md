@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1432 | 98 | 20 | 80 | 190 | 7 | 1 | 2 | 398 |
+| Language design | 001-1432 | 98 | 19 | 81 | 190 | 7 | 1 | 2 | 398 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -73,12 +73,12 @@ sits in the section where it was registered, whatever its ID):
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
-| Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
+| Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1513 | 6 | 5 | 4 | 45 | 0 | 0 | 0 | 60 |
-| Advent of Code 2026 feedback | 1514-1535 | 18 | 4 | 0 | 0 | 0 | 0 | 0 | 22 |
-| **Total** | | **295** | **47** | **119** | **390** | **8** | **1** | **2** | **862** |
+| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
+| Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
+| **Total** | | **285** | **49** | **127** | **412** | **8** | **1** | **2** | **884** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -856,7 +856,7 @@ from reading registers that change on a read. Recommended: (a): nothing
 hidden, no new word.
 
 #### LN-563: Who may use a register
-- Status: decision needed (owner, 2026-12-02: can something make GPIOs safe and consistent with the rest, such as one owner per pin?)
+- Status: decided (owner, 2026-12-02): one task per pin, as the bakery hands each pin to one task, writes going to the set and clear registers with no lock, and each pin's mode fixed in the bakery at start-up; registers the runtime owns are refused to steps; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
 - Rules: R53
 
@@ -9167,7 +9167,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decision needed (owner, 2026-12-02: likes one named option for the mode, not the wording; do we need that many modes?)
+- Status: decided (owner, 2026-12-02): one option, `--checks needed|all|none`, `needed` the default; `all` always reports a proven check that fires as a bug in `lane`, so there is no separate audit mode; `none` builds only if every check is proven; not built
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -10425,7 +10425,7 @@ for-each" needs is to be asked: a for-each's `.restarts()` counts from
 0; a position counts from `first`.
 
 #### LN-1512: Unique priorities for every task
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (b) two tasks with one deadline are an error unless the bakery orders them explicitly; not built
 - Source: owner, 2026-12-02, on LN-1362
 - Rules: R100; LN-506, LN-1362
 
@@ -10438,7 +10438,7 @@ ARINC 653 schedules partitions by a fixed table; OSEK allows shared
 priorities (FIFO among them); rate-monotonic analysis assumes unique.
 
 #### LN-1513: Requirements and findings as linked records
-- Status: decision needed
+- Status: decision needed (owner, 2026-12-02: can (a), (b) and (c) all be had together?)
 - Source: owner, 2026-12-02 (would a vector database help? how could requirements be more relational?)
 - Rules: none
 
@@ -10450,6 +10450,41 @@ test), a generated Markdown view and a trace report; (b) a SQLite
 index built from the Markdown on each commit, queried by tools; (c)
 embeddings for search, to find duplicates (LN-1319 duplicated LN-470);
 (a) and (c) together are possible.
+
+#### LN-1536: A fixed-point step written as a fraction, and steps of thirds
+- Status: decision needed (owner, 2026-12-02: the step written as a fraction; are fractions already a type of their own, apart from fixed point? See bounded fractions `_r`, LN-066)
+- Source: owner, 2026-12-02
+- Rules: R61; L0303, L0304
+
+Today a delta is written `0.01` or `1/256`, and must be 1/N with N's only
+prime factors 2 and 5 (L0304), so every value has an exact decimal.
+Decided in part: the delta is written only as a fraction. Open: (a) any
+N, so `delta 1/3` holds thirds exactly, and a value is printed as a
+fraction or rounded (a third has no exact decimal); (b) N of 2s and 5s
+only, as now. Ada's `small` may be any real; C and Rust's fixed-point
+libraries are binary only.
+
+#### LN-1537: The cursor is one place off on lines with errors
+- Status: fixed (owner, 2026-12-02: drop the smaller font, dim instead): the unit part is dimmed with a decoration's opacity (`lane.units.dim`, `lane.units.opacity`, 0.6), which leaves every character's width alone; extension 0.1.1
+- Source: owner, 2026-12-02, after installing the VS Code extension 0.1.0
+- Rules: LN-1535, LN-1562
+
+The compiler's columns are right (1-based, end exclusive, checked with
+tabs, CRLF and holes), and the extension converts them right. The likely
+cause is the smaller font for unit parts (LN-1535): VS Code has no font
+size for a decoration, so the extension sets one through CSS after
+`textDecoration: none;`, which VS Code doesn't know changes a
+character's width, so it places the cursor as if every character were
+full width. To confirm: set `lane.units.smaller` to false. Options if
+so: (a) dim the unit part (opacity) instead of shrinking it, which
+doesn't move the cursor; (b) keep the smaller font, off by default;
+(c) a font whose small characters keep the full width (letter spacing
+to match), fragile across fonts.
+
+#### LN-1538: A misspelled loop method said the loop wasn't declared
+- Status: fixed (main, 2026-12-02): `loop_each.repeats()` was two L0605 errors, "`loop_each` is not declared" and "`repeats` is not declared"; it is now one error, L0249, "`loop_each` is a context, whose one method is `.restarts()`", whose help writes `loop_each.restarts()`, read as that so nothing cascades
+- Source: owner, AoC 2026, 2026-12-02
+- Rules: R39; L0605, L0249
 
 ## Advent of Code 2026 feedback
 
@@ -10463,7 +10498,7 @@ The owner's notes from days 1 and 2.
 The owner found using a `range` with a map weird (day 1). To be shown with the code.
 
 #### LN-1515: Should a context's end take `;`?
-- Status: decision needed
+- Status: fixed (d6e582e, fcb4bd6): as decided, (c): a context's end takes a `;`; a missing one is one error, L0219, whose help gives `} end context_x;`; every tracked program, the tests' programs, the generated code (bit encodings, the fuzzer), the docs, the card, the template, the grammar and VS Code's added end migrated by script
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
@@ -10477,77 +10512,77 @@ The owner found using a `range` with a map weird (day 1). To be shown with the c
 To be detailed with the owner's code.
 
 #### LN-1517: The reference card has no map for-each
-- Status: open
+- Status: fixed (eb63d32): the card shows a map's for-each, `contains`, a default stored where a key is missing, and `m[k]` read in the loop, checked by its test; its common mistakes add `??`, `x not null`, `m[first + k]` and L0414
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
 `for k in map` (and reading `map[k]` in it) is not on the card.
 
 #### LN-1518: Editor colours: some underscores coloured, some not; lint in red
-- Status: open
+- Status: fixed (1cbc61c, fb19c79): one scheme for every name in VS Code and Vim: the description in the colour of what the name is, underscores and all, and the unit part, from `__` to the end, in the unit's colour, its `__`, `_`, letter and `_n` included (they were comment-green and, for `_n`, red); context names one colour; holes coloured as code, so a valid `{grid__character[first + k]}` or `{f__count_i(x)}` is no longer red; checked token by token with VS Code's own engine and Dark+ and Light+ on a sample of every form and on all 225 `.lane`, `.recipe` and `.liner` files in the repository but the deliberately wrong ones (`language/examples/mistakes.lane`, stage 1's lexer tests): no name split wrongly, nothing red, and the same for Vim (before: the unit part of every name split in two colours, and 2,245 red characters in Dark+, 2,165 of them `_n` markers and 80 the braces of valid holes). The extension had no diagnostics; it now runs `lane check` on save, warnings as warnings (yellow), errors as errors. Decisions: LN-1560, LN-1561, LN-1564, LN-1565, LN-1566
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: LN-1144, LN-1380
 
 The VS Code colouring of `__` and unit parts is inconsistent; warnings and lints should not be red.
 
 #### LN-1519: A map index is an error with and without `first`
-- Status: open
+- Status: fixed (b705004): `m[first + k]` is one error, L0826, whose help writes `m[k]` (the position's L0716 is gone); `m[k]` read where it may be null is L0815, whose help gives the checks that cover a lookup (LN-1520)
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92, L0827
 
 The owner hit an error both ways; to reproduce.
 
 #### LN-1520: A map lookup may be null, and the key check should prove the value
-- Status: open
+- Status: fixed (f7f31f7): a lookup `m[k]` (key a name, a field, or a literal) is checked as a name is: present after `m.contains(k)`, `m[k] is not null`, `on m[k]`, or a store (now `m := m.add(k, v);`, LN-1524), and inside a `for k in m` that never assigns `m` whole; decision LN-1541
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92, L0815
 
 After checking that a key is present, reading its value still asks for a null check.
 
 #### LN-1521: `??` and `value not null`
-- Status: open
+- Status: fixed (eef833c): `??` and `?:` are L0825, whose help gives `on`, a guard, and a context that stores a default; `x not null` is one L0814 and read as `x is not null`; `value not null` as an `on` branch is one error saying a branch is labelled by its case; whether to add a default is LN-1542
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 The owner expected `??` to give a default; `value not null` has no descriptive text.
 
 #### LN-1522: A null check across `if` / `else if` branches
-- Status: open
+- Status: fixed (f7f31f7): what every path out of a context knows holds after it (each `leave`, and passing it by with no arm taken), and a store of a value that is never null proves its place, so `if x is null { x := 0; leave }` gives a default; decision LN-1540
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 A null check in an earlier branch isn't counted in a later one; should one check cover a whole context?
 
 #### LN-1523: `leave loop_walk if x is null;` isn't counted as a guard
-- Status: open
+- Status: fixed (f7f31f7): a guard inside a nested context counts after it when every way out passes it; the one-line guard in the same block already counted
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 After `leave loop_walk if each__count_i_n is null;` the value is still treated as possibly null.
 
 #### LN-1524: Adding to a map looks the same as updating it
-- Status: decision needed
+- Status: fixed (6ff2a89, 62438b6): as decided, (b): `m := m.add(key, value);` adds a key (on a statement of its own), `m[key] := value;` updates a key the checker knows present, else L0839 with the `add` in its help; an update of a missing key stops on every engine (L1026); the four programs that added with a store migrated; what `add` does to a present key is LN-1550
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
 `m[key] := value;` both adds and updates. Options: (a) as now; (b) `m := m.add(key, value);` to add, `m[key] :=` only to update an existing key; (c) a warning.
 
 #### LN-1525: Must the bakery be called `lane.bakery`?
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) only `lane.bakery`
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R45
 
 Options: (a) only `lane.bakery`, found by walking up; (b) any `*.bakery`, one per folder.
 
 #### LN-1526: Reading a text file one line at a time into a number
-- Status: open
+- Status: fixed (064ba62): `line_numbers__line_number_list_n(text)` gives the number on each line (up to 10000), `line_number__count_i_n(line)` one line's, in common::parsing with checks in `parsing_check.lane`, shown in STARTER.md
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85
 
 A day needed each line read as a multi-digit number; there is no short form.
 
 #### LN-1527: A repeated context name isn't reported
-- Status: open
+- Status: fixed (d7adb84): two contexts of one name in a routine are L0414; the 161 such contexts in 34 tracked Lane files, and 44 in the tests' programs, were renamed `_2`, `_3` (LN-1544)
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39, L0402
 
@@ -10558,49 +10593,349 @@ Two contexts named alike in one procedure get no error.
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85
 
-Options: (a) `'a'` for a character, `"..."` for text, as built; (b) `"a"` only.
+As built, a character is written in double quotes, a one-character text stored in a character (`c__character := "a";`), and `'` is not a Lane character (L0101). Options: (a) as built, `"` for everything; (b) add `'a'` for a single character, as C, Rust and Ada write one, so `'ab'` is an error and `"a"` stays text. (Corrected 2026-12-02: an earlier report to the owner said `'a'` was built.)
 
 #### LN-1529: The editor could add a context's end
-- Status: open
+- Status: fixed (fb19c79): typing the `{` that opens a `start context_x` or `start loop_x` (on its line or a long condition's last) adds ` end loop_x` after the closing brace, so Enter leaves `} end loop_x` under the `start`; never when the end is already there, never on undo or redo; setting `lane.contexts.addEnd`. Decision: LN-1563
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: none
 
 When `{` opens a context, VS Code could add its `end`.
 
 #### LN-1530: Storing a nullable value into a nullable asks for a null check
-- Status: open
+- Status: fixed (f7f31f7): a nullable stored in a nullable variable, field, element, parameter or result needs no check (tested); the store that did ask, `m[k] := m[j];`, now says a map holds no null; a nullable converted to another scale still asks, and is LN-1545
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0815
 
 #### LN-1531: Printing null in a text hole
-- Status: open
+- Status: fixed (456fdde): a nullable number or character in a plain hole shows `null` when it is null, on both engines; decision LN-1543
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85, L0815
 
 For quick debugging, `"{x__count_i_n}"` should print `null` without a check.
 
 #### LN-1532: A range bound can't be a text's capacity or a declared constant
-- Status: open
+- Status: fixed (cdf0863, 2d67349): a range bound, an array size, and a collection's or text's capacity may be an array's or text's `.capacity()`, a constant text's `.used()`, and a constant set from them; the "declared constant variable" was `constant SIZE__COUNT_I := TEXT.capacity();`; one worked out while running is L0722 for a bound and L0615 for a size, each saying it is worked out while the program runs, with a declared maximum as the fix
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R22
 
 `range first .. WAYPOINT__TEXT.capacity()` and `.used()` are refused, and so is a declared constant variable.
 
 #### LN-1533: L0918 after a missing nested context end
-- Status: open
+- Status: fixed (52e967b): the error names the context to close (`expected `end context_big``), and L0918 waits for a file that parses
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: L0918
 
 A missing nested `end` makes the outer for-each look as if it never restarts.
 
 #### LN-1534: A `;` after a context's end gives two errors
-- Status: open
+- Status: fixed (52e967b), then reversed by LN-1515 (d6e582e): a context's end now takes a `;`, and a missing one is one error, L0219
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
 #### LN-1535: A value's unit in a smaller font
-- Status: open
+- Status: fixed (fb19c79): VS Code shows every name's and named number's unit part, from `__` to its end, at 85% through a decoration; settings `lane.units.smaller` (on) and `lane.units.size`; refreshed 100 ms after an edit, the whole file at once up to a million characters, beyond that only around the screen. Vim and Notepad++ can't change a font's size within a line. Decision: LN-1562
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: none
 
 The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
+
+#### LN-1540: Null checks follow every path, and a store of a present value counts
+- Status: decision needed (built as flow narrowing, as Kotlin's and TypeScript's: what every path out of a context knows holds after it, and a store of a value that is never null makes its place present until the next store)
+- Source: AoC 2026 feedback (LN-1522, LN-1523), 2026-12-02
+- Rules: R82, L0815
+
+The fixes of LN-1522 and LN-1523 go further than the old rule, which
+counted only `on`, a context's condition, a one-line guard in the same
+block, and a context that acts as a guard. Built: the checker records
+what is known at each `leave` of a context and where it is passed by
+with no arm taken (an `if` with no `else`, a for-each whose items run
+out), and the lines after it know what all of those know. A store of a
+value that is never null (`x := 0;`, a declaration with such a value)
+makes the place present until it is assigned again. So a default is
+written as a context:
+`start context_d if x is null { x := 0; leave context_d; } end context_d;`,
+after which `x` is present. Other languages:
+- Kotlin: smart casts narrow a local `var` after `if (x == null) x = 0`
+  and after `x = 5`, and join at the end of `if`/`when`; a property
+  that may change is never narrowed.
+- TypeScript: control flow analysis narrows by every assignment and
+  joins the branches, as built here.
+- C#: nullable flow analysis does the same, but only warns.
+- Swift and Rust: no narrowing; the value is bound to a new name that is
+  never null (`if let x = x`, `guard let`, `if let Some(x) = x`, `match`).
+- Ada: no null for numbers at all; SPARK proves an access value non-null
+  where it is read.
+Options: (a) as built; (b) the old rule only, so each use is near its
+test (a reader never follows a join); (c) bind a new name, as Swift and
+Rust do (`on x as present__count_i { ... }`), and drop narrowing; (d)
+as built, with narrowing by a store left out (a reviewer can then find
+every check by its `is null`).
+
+#### LN-1541: A map's lookup is checked as a name is
+- Status: decision needed (built as: `m[k]` with a key that is a name, a field, or a literal is present after `m.contains(k)`, `m[k] is not null`, `on m[k]`, or `m := m.add(k, v);` (LN-1524), until the map is assigned whole or the key changes, and inside a `for k in m` that never assigns `m` whole)
+- Source: AoC 2026 feedback (LN-1520), 2026-12-02
+- Rules: R82, R92, L0815
+
+A map's item is never removed by a store, and Lane has no way to take a
+key out except assigning the whole map (LN-1547), so these proofs are
+sound. Other languages: Kotlin's `map[k]` stays nullable even after
+`containsKey(k)` (it uses `getValue` or `?.`); Java's `get` likewise;
+Swift's subscript gives an Optional; Rust's `m[&k]` panics on a missing
+key and `get` gives an `Option`; Python's `m[k]` raises; Go gives the
+zero value and a second `ok` result; Rust, Python and Go walk a map as
+key and value together (`for (k, v) in &m`), so no lookup is needed.
+Options: (a) as built; (b) a `for (key, value) in m` form, the value
+present, and lookups always nullable (as Kotlin); (c) both; (d) a lookup
+that stops the program on a missing key (`m[k]`, as Rust), with `get`
+for the nullable form.
+
+#### LN-1542: Is there a default for null?
+- Status: decision needed (built as none: `??`, `?:` and `otherwise` are L0825, whose help gives the forms)
+- Source: AoC 2026 feedback (LN-1521), 2026-12-02
+- Rules: R91, L0825
+
+The owner expected `x ?? 0`. R91 removed `otherwise` after 2015's days
+turned malformed input into plausible zeros (LN-031). Built: L0825 for
+`??` and `?:`, its help giving `on`, a guard, and the context that
+stores a default where the value is null (LN-1540). Other languages:
+C#, JavaScript and Swift `x ?? 0`; Kotlin `x ?: 0`; Rust
+`x.unwrap_or(0)`; Python `x if x is not None else 0`; Ada and SPARK have
+none. Options: (a) none, as built; (b) `x ?? 0`; (c) a method,
+`x.or(0)`, which reads as a call and is easy to search for; (d) (b) or
+(c) only where the default is a constant, with `lane check` listing
+every use for review.
+
+#### LN-1543: A plain hole shows `null`
+- Status: decision needed (built as: a nullable whole number, fixed-point value or character in a hole with no format shows `null` when it is null, written or as text, on both engines)
+- Source: AoC 2026 feedback (LN-1531), 2026-12-02
+- Rules: R82, R85, L0860
+
+For a quick look while debugging, `"{x__count_i_n}"` needs no check now.
+A nullable value with a format, a float (which always names a format),
+text, a choice, a flag or a record is still checked first (L0815). The
+risk: a program's real output can now say `null` where a check was
+forgotten. Other languages: Kotlin and Java print `null`; C# prints
+nothing; Python prints `None`; Rust has no plain form for an `Option`
+(`{:?}` prints `None` or `Some(3)`). Options: (a) as built; (b) a check
+always, as before; (c) as built, with a warning in a build marked for
+release; (d) a debug form only, `{x__count_i_n:debug}`.
+
+#### LN-1544: The contexts renamed for L0414 want names of their own
+- Status: open
+- Source: LN-1527's fix, 2026-12-02
+- Rules: R39, L0414
+
+Giving each context in a routine its own name (L0414) renamed 161
+contexts in 34 tracked Lane files (the coreutils most, the 2016 days,
+the showcase's state machine, and stage 1's `tokens.lane`) and 44 in the
+tests' programs, each later one of a name `context_x_2`, `context_x_3`,
+by script and with no change to what runs. Each could be named after what it does instead
+(`context_check_width`), a rewrite for a small model.
+
+#### LN-1545: A nullable value isn't converted into a nullable of another scale
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: R25, L0713
+
+`distance__metres_i_n := length__feet_i_n;` is L0713 ("a value that may
+be null is never converted"), whose help asks for a check first, so a
+nullable stored into a nullable of another scale still asks for one.
+Worse, the check doesn't help: inside `on length__feet_i_n { ... not
+null { ... } }` the store is refused the same way, since the units
+checker reads nullness from the names. The conversion could pass null
+through, as a range check does (the engines' `Convert` would need to),
+or the units checker could read the null checker's proofs.
+
+#### LN-1546: Two messages show a literal receiver as `x`, and say "a array"
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: L0822, L0824
+
+`"3".parse_integer()` is L0824 "`parse_integer` works on text, and `x`
+is a plain value": a one-character literal is a character, and the
+message shows `x` for it. `"ab".first()` says "`x` is a array of plain
+values" (L0822): the literal, and "an array".
+
+#### LN-1547: A map has no way to take out a key
+- Status: open
+- Source: LN-1541, 2026-12-02
+- Rules: R92
+
+A queue has `without_first()` and `without_last()`, but a map keeps
+every key it was given until it is emptied whole (`m := {};`). A day
+that forgets a key copies the map. A `without(k)` method would also end
+`m[k]`'s proof, as assigning the whole map does.
+
+#### LN-1548: A range bound can't be an element of a constant array
+- Status: open
+- Source: LN-1532's fix, 2026-12-02
+- Rules: R22, L0722
+
+`range 0 .. LIMITS__COUNT_I[first]`, where `LIMITS__COUNT_I` is a
+constant array of literals, is L0722, though its value is known when
+compiling. `.capacity()` and a constant text's `.used()` now fold
+(LN-1532); an element doesn't yet.
+
+#### LN-1549: A map of records keyed by a whole number asks for a range
+- Status: open
+- Source: LN-1530's investigation, 2026-12-02
+- Rules: R22, L0720
+
+`variable seen__count_i_to_point_map[8__count_i] := {};` is L0720 ("is
+a whole number, so it declares a range"), and with `range 0 ..
+9__count_i` it checks, though the values are records. Whether the range
+bounds the keys, or nothing, isn't said.
+
+#### LN-1550: What `m.add(key, value)` does to a key already there
+- Status: decision needed (built as: it gives the present key the new value, as the store before it did)
+- Source: LN-1524's build, 2026-12-02
+- Rules: R92, L0839
+
+LN-1524 split adding a key (`m := m.add(k, v);`) from updating one
+(`m[k] := v;`), but didn't say what `add` does when the key is there.
+Built: it replaces the value, so every program migrated from a store
+runs as before. Other languages: Python's `d[k] = v` and Java's `put`
+replace; Rust's `insert` replaces and gives back the old value; C++'s
+`insert` keeps the old one and `insert_or_assign` replaces; Ada's
+`Insert` raises `Constraint_Error` on a present key and `Include`
+replaces. Options: (a) replace, as built; (b) an error when the checker
+can't show the key missing, and a stop at run time (as Ada's `Insert`),
+so `add` only adds; (c) keep the old value (as C++'s `insert`).
+
+#### LN-1560: A name's unit part is one colour, its separators too
+- Status: decided (owner, 2026-12-02): (a) as built
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-005, LN-1518
+
+The grammars coloured `__` and the `_` before a letter as comments, on
+purpose, so they were dim in every theme; to the owner they read as
+underscores coloured at random, since a description's underscores
+(`max_seen`) and a unit's (`metres_per_second`) were not. Built: the
+whole unit part takes the unit's colour, so `max_seen__count_i` is two
+colours, `max_seen` and `__count_i`. Options:
+(a) one colour from `__` to the end, as built;
+(b) the unit part in the unit colour but its `__` and `_` dim again,
+which brings back the split the owner disliked;
+(c) as (a), with the letter (`i`, `q`, `f`) in a second colour, to tell
+a whole number from a fixed-point one at a glance.
+Each piece keeps its own scope (`entity.name.type.unit.separator`,
+`.representation`, `.nullable`), so a user can still set one apart.
+
+#### LN-1561: A nullable `_n` is no longer set apart
+- Status: fixed (owner chose (b), 2026-12-02): the nullable `n` has a scope of its own, `storage.modifier.nullable.lane` (blue in Dark+ and Light+, never red), and Vim links `laneNullable` to `StorageClass`
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-005, LN-1518
+
+The `n` of `_n` had the scope `invalid.deprecated`, which Dark+ and Light+
+show red: over 2,000 red letters in the repository's valid programs, the
+"lint in red" the owner saw. Built: it is part of the unit part, one
+colour with it. Options:
+(a) as built, the same colour as the unit;
+(b) its own colour that no theme gives errors, such as the keyword
+colour (`storage.modifier`), so `best__count_i_n` still shows it may be
+null;
+(c) as (a), bold or underlined, which a grammar can't ask for (a theme
+or the user's settings can, `editor.tokenColorCustomizations`).
+
+#### LN-1562: The smaller unit part starts at `__`, on by default
+- Status: decided (owner, 2026-12-02): the smaller font is dropped for dimming (LN-1537)
+- Source: building LN-1535, 2026-12-02
+- Rules: LN-1535
+
+The owner asked for the part after `__` in a smaller font. Built: the
+`__` is smaller too, so the small part is exactly the part coloured as
+the unit (LN-1560): `distance` then a small `__metres_i`. Options:
+(a) as built;
+(b) only after `__`, the `__` at full size between the two;
+(c) off by default, turned on in the settings.
+Cursor movement and selection still work by character; the line keeps
+its height.
+
+#### LN-1563: How a context's end is added
+- Status: decision needed (owner, 2026-12-02: asked what the options mean)
+- Source: building LN-1529, 2026-12-02
+- Rules: R39, LN-1515, LN-1529
+
+Built: typing `{` at the end of `start loop_walk for c__character in
+t__text` gives `{|} end loop_walk` (VS Code closes the brace, the
+extension adds the rest), and Enter then gives
+
+```
+start loop_walk for c__character in t__text {
+    |
+} end loop_walk
+```
+
+It is its own undo step, so one Ctrl+Z takes it away. It follows the
+card's form, no `;` (LN-1515 asks whether one belongs there). Options:
+(a) as built;
+(b) the whole block at once, the body line and the end line, the cursor
+in the body;
+(c) only when Enter is pressed after the `{`, so a one-line context
+(`start context_x { leave context_x; } end context_x`) is never touched;
+(d) a completion or a snippet the user picks (`start loop` + Tab), with
+nothing automatic.
+
+#### LN-1564: `lane check` runs on open and save, by default
+- Status: decision needed (owner, 2026-12-02: (c), checking as you type, would be incredible, (a) acceptable; asked for the consequences of each)
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-1518
+
+The extension reported nothing before, so the red the owner saw was the
+grammar's (LN-1561). Built: `lane check --format json` runs on a `.lane`
+file when it is opened or saved; `error` is an Error, `warning` a Warning
+(yellow), anything else Information; the help is in the message. A file
+that can't be loaded (no bakery, a missing recipe) shows why on its
+first line, as an error. If `lane` can't be run, VS Code says so once and
+stops until `lane.path` changes. Options:
+(a) as built;
+(b) off by default;
+(c) as the user types, which needs `lane check` to read the text from
+standard input, since it reads only files on disk today.
+
+#### LN-1565: The grammar's error marks stay in the theme's error colour
+- Status: decided (owner, 2026-12-02): (a) as built: the grammar's marks for code that is surely wrong stay red, as errors are
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-316, R105
+
+The grammars still mark what the compiler refuses and a pattern can see:
+`x++`, `y += 1`, a lone `=`, `!` or `%`, `12ab`, `12_`, `"\q"`, a lone
+brace in a string. No valid program in the repository shows one now.
+Options:
+(a) keep them, as built: they are errors, not lint, and show before a
+save;
+(b) drop them, and leave every error to `lane check` (LN-1564), so red
+only ever comes from the compiler;
+(c) give them a scope themes don't colour red (`markup.underline`).
+
+#### LN-1566: `.recipe` and `.liner` files open as Lane
+- Status: decided (owner, 2026-12-02): (a) as built
+- Source: building LN-1518, 2026-12-02
+- Rules: K11
+
+One grammar serves `.lane`, `.recipe` and `.liner` (the README says
+so), but only `.lane` was Lane: a recipe opened as plain text, and in
+Vim as a Conary recipe (Python). Built: all three are Lane in each
+editor, Vim's guess overridden. `lane.bakery` is not, as its syntax
+differs. Options:
+(a) as built;
+(b) a language of their own for recipes and liners, for a grammar that
+knows only their declarations;
+(c) leave Vim's `.recipe` alone.
+
+#### LN-1567: `lane check` passes an argument of another kind than its parameter
+- Status: fixed (bb9337d): each argument of a call of the program's routines is stored into its parameter as a declaration is: a byte to a character is L0835, a number or a flag to a character and a character to a count are L0834, when checking
+- Source: building the editors' colouring sample, 2026-12-02
+- Rules: L0713, L1010
+
+`lane check` reports nothing for `is_zero__flag(DASH__BYTE)`, with
+`DASH__BYTE` a `byte` constant (`0x2D`) and the parameter
+`symbol__character`, nor for `is_zero__flag(5__count_i)`, nor for
+`twice__count_i(LETTER__CHARACTER)` into `n__count_i`; `lane run` then
+stops inside the function with L1010 ("cannot compare a bit pattern and
+a character", "arithmetic needs numbers, found a character and a
+character"). Metres into a count parameter is refused (L0713), so the
+check compares units of numbers but not a value's kind. Expected: each
+call refused when checking. Found while writing
+`editors/samples/colours.lane`, which no longer does it.

@@ -42,7 +42,7 @@ function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
         not null {
             return NEWLINE__INDEX_I_N - first;
         }
-    } end context_end
+    } end context_end;
 }
 
 function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) range 0 .. CAP__COUNT_I {
@@ -52,10 +52,10 @@ function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) rang
         start context_x if line__text[first + index__count_i] == \"x\" {
             found__count_i := found__count_i + 1__count_i;
             leave context_x;
-        } end context_x
+        } end context_x;
         index__count_i := index__count_i + 1__count_i;
         restart loop_scan;
-    } end loop_scan
+    } end loop_scan;
     return found__count_i;
 }
 
@@ -66,12 +66,12 @@ procedure main(void) {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i .. last]);
         start context_long if LENGTH__COUNT_I > CAP__COUNT_I {
             return;
-        } end context_long
+        } end context_long;
         write_output(\"{xs__count_i(input__text[first + start__count_i .. first + start__count_i + (LENGTH__COUNT_I - 1__count_i)], LENGTH__COUNT_I)}\");
         write_output(\"\\n\");
         start__count_i := start__count_i + LENGTH__COUNT_I + 1__count_i;
         restart loop_lines;
-    } end loop_lines
+    } end loop_lines;
     return;
 }
 ";
@@ -111,7 +111,7 @@ function rest__count_i(n__count_i range 0 .. MAX__COUNT_I, used__count_i range 0
     start context_fits if used__count_i <= n__count_i {
         remaining__count_i := n__count_i - used__count_i;
         leave context_fits;
-    } end context_fits
+    } end context_fits;
     return remaining__count_i;
 }
 
@@ -141,7 +141,7 @@ function down__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__C
         left__count_i := left__count_i - 1__count_i;
         steps__count_i := minimum(steps__count_i + 1__count_i, LIMIT__COUNT_I);
         restart loop_down;
-    } end loop_down
+    } end loop_down;
     return steps__count_i;
 }
 
@@ -152,7 +152,7 @@ function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__C
         left__count_i := (left__count_i / THREE__COUNT_I).round_toward_zero();
         digits__count_i := minimum(digits__count_i + 1__count_i, LIMIT__COUNT_I);
         restart loop_bits;
-    } end loop_bits
+    } end loop_bits;
     return digits__count_i;
 }
 
@@ -198,7 +198,7 @@ function travel__count_i(raw__count_i range -32_768__count_i .. 32_767__count_i)
             kept__count_i := 0;
             leave context_raw;
         }
-    } end context_raw
+    } end context_raw;
     return kept__count_i;
 }
 
@@ -214,7 +214,7 @@ function side__count_i(raw__count_i range -32_768__count_i .. 32_767__count_i) r
         TOO_HIGH__NARROWED {
             return 1__count_i;
         }
-    } end context_side
+    } end context_side;
 }
 
 procedure main(void) {
@@ -256,7 +256,7 @@ fn narrowing_is_refused_where_it_cant_work() {
     };
     let shape = |value: &str, dest: &str, branches: &str| {
         wrap(&format!(
-            "    start context_n on narrow({value} to {dest}) {{\n{branches}\n    }} end context_n"
+            "    start context_n on narrow({value} to {dest}) {{\n{branches}\n    }} end context_n;"
         ))
     };
     let all = "        FITS__NARROWED {\n            leave context_n;\n        }\n        TOO_LOW__NARROWED, TOO_HIGH__NARROWED {\n            leave context_n;\n        }";

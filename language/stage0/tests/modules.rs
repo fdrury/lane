@@ -131,7 +131,7 @@ procedure show(line__text[]) {
             write_output(\"{LINE__PARSED_POINT.column__count_i}\\n\");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 
@@ -927,13 +927,13 @@ function numbers_of__parsed_numbers(line__text[]) {
     start loop_each for c__character in line__text {
         start context_digit if character_code(c__character) < ZERO_CODE__COUNT_I {
             return MALFORMED__PARSED_NUMBERS;
-        } end context_digit
+        } end context_digit;
         start context_high if character_code(c__character) > NINE_CODE__COUNT_I {
             return MALFORMED__PARSED_NUMBERS;
-        } end context_high
+        } end context_high;
         found__count_i_set := found__count_i_set.add(character_code(c__character) - ZERO_CODE__COUNT_I);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     return NUMBERS__PARSED_NUMBERS(found__count_i_set);
 }
 ";
@@ -950,7 +950,7 @@ procedure show(line__text[]) {
             write_output(\"malformed\\n\");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 

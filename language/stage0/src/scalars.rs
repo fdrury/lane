@@ -126,7 +126,22 @@ struct Pass<'t> {
     /// What this pass relies on for each value symbol, from its
     /// declaration.
     vars: HashMap<SymbolId, Var>,
+    /// What each routine's single-value parameters hold, by the routine's
+    /// name, from their names (`symbol__character`); `None` for a
+    /// parameter that is an array or says nothing here (LN-1567).
+    params: HashMap<String, Vec<Option<T>>>,
     diags: Vec<Diagnostic>,
+}
+
+/// What a routine's parameters hold, for its calls (LN-1567).
+fn param_types(f: &Function) -> Vec<Option<T>> {
+    f.params
+        .iter()
+        .map(|prm| match unit_type(&prm.name.norm) {
+            Some((t, 0)) if prm.dims.is_empty() => Some(t),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Report every certain type error in `program` (L0834), whose names and
@@ -135,8 +150,16 @@ pub fn check(program: &Program, table: &Table) -> Vec<Diagnostic> {
     let mut p = Pass {
         table,
         vars: HashMap::new(),
+        params: HashMap::new(),
         diags: Vec::new(),
     };
+    let own = program.items.iter();
+    let imported = program.imported.iter().map(|i| &i.item);
+    for item in own.chain(imported) {
+        if let Item::Function(f) = item {
+            p.params.insert(f.name.norm.clone(), param_types(f));
+        }
+    }
     for item in &program.items {
         if let Item::Decl(d) = item {
             p.decl(d);
@@ -447,6 +470,21 @@ impl Pass<'_> {
                 );
             } else if matches!(f.code, "L1010" | "L1017") {
                 self.err(e.span, f.message);
+            }
+        }
+    }
+
+    /// The arguments of a call of one of the program's routines, each
+    /// stored into its parameter (LN-1567): a byte, a count or a flag
+    /// passed for a character, or a character for a count, is refused
+    /// here, not when the program runs (L1010).
+    fn arguments<'a>(&mut self, callee: &str, args: impl Iterator<Item = (&'a Expr, &'a T)>) {
+        let Some(params) = self.params.get(callee).cloned() else {
+            return;
+        };
+        for ((arg, &t), want) in args.zip(params) {
+            if let Some(want) = want {
+                self.store(want, t, arg, false);
             }
         }
     }
@@ -771,6 +809,7 @@ impl Pass<'_> {
             ExprKind::Call { callee, args } => {
                 let ts: Vec<T> = args.iter().map(|a| self.ty(a)).collect();
                 self.builtin_arguments(e.span, &callee.norm, &ts);
+                self.arguments(&callee.norm, args.iter().zip(&ts));
                 if let ([arg], [T::Number]) = (args.as_slice(), ts.as_slice()) {
                     self.number_written(&callee.norm, arg);
                 }
@@ -818,9 +857,12 @@ impl Pass<'_> {
                 args,
             } => {
                 let r = self.ty(receiver);
-                for a in args {
-                    self.ty(a);
-                }
+                let ts: Vec<T> = args.iter().map(|a| self.ty(a)).collect();
+                // `x.f(a)` is `f(x, a)` (R85).
+                self.arguments(
+                    &method.norm,
+                    std::iter::once((&**receiver, &r)).chain(args.iter().zip(&ts)),
+                );
                 // A float rounded is a whole number (LN-202).
                 if r == T::Float && Rounding::from_method(&method.norm).is_some() {
                     return T::Number;
@@ -897,7 +939,7 @@ mod tests {
             ("    constant TOO_WIDE__BITS8 := 0x1ff;\n", 2),
             ("    variable c__character := \"a\";\n    write_output(c__character < 1__count_i);\n", 3),
             (
-                "    variable n__count_i range ? := 1__count_i;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
+                "    variable n__count_i range ? := 1__count_i;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x;\n",
                 3,
             ),
         ] {
@@ -915,7 +957,7 @@ mod tests {
             "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    variable same__flag := a__bits8 == LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n",
             "    constant START__COUNT_I := 3__count_i;\n    constant LIMIT__COUNT_I := 4__count_i;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1__count_i);\n",
             "    variable t__text[4__count_i] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
-            "    constant SAMPLE__COUNT_I := 7__count_i;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1__count_i;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1\n",
+            "    constant SAMPLE__COUNT_I := 7__count_i;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1__count_i;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1;\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);

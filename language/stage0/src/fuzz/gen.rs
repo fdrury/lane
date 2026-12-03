@@ -525,7 +525,7 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
             Ctx::Block(b) => {
                 out.line(indent, &format!("start {name} {{"), *id);
                 render_block(out, indent + 1, b);
-                out.line(indent, &format!("}} end {name}"), *id);
+                out.line(indent, &format!("}} end {name};"), *id);
             }
             Ctx::If(arms, otherwise) => {
                 for (k, (cond, b)) in arms.iter().enumerate() {
@@ -541,7 +541,7 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
                     out.line(indent, "} else {", *id);
                     render_block(out, indent + 1, b);
                 }
-                out.line(indent, &format!("}} end {name}"), *id);
+                out.line(indent, &format!("}} end {name};"), *id);
             }
             Ctx::For(item, over, b) => {
                 out.line(
@@ -550,7 +550,7 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
                     *id,
                 );
                 render_block(out, indent + 1, b);
-                out.line(indent, &format!("}} end {name}"), *id);
+                out.line(indent, &format!("}} end {name};"), *id);
             }
             Ctx::On(subject, branches) => {
                 out.line(
@@ -563,7 +563,7 @@ fn render_stmt(out: &mut Out, indent: usize, s: &S) {
                     render_block(out, indent + 2, b);
                     out.line(indent + 1, "}", *id);
                 }
-                out.line(indent, &format!("}} end {name}"), *id);
+                out.line(indent, &format!("}} end {name};"), *id);
             }
         },
     }

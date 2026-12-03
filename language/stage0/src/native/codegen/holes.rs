@@ -1,7 +1,8 @@
 //! Text literals with holes (LN-253): `"Flew {distance__kilometres_i} km"`.
 //! The semantics are `crate::collections::holes_text`, which the VM uses:
-//! a whole number in decimal, a character as it is, and text without its
-//! padding (R21).
+//! a whole number in decimal, a character as it is, text without its
+//! padding (R21), and `null` for a nullable single value that is null
+//! (LN-1531).
 //!
 //! Written by `write_output` or `write_error`, each part is written in
 //! turn, so nothing is built. Used as a value, the text is built in fresh
@@ -174,72 +175,140 @@ impl<'p> Cg<'p> {
                         self.a.call(self.rt.out_text);
                     }
                 }
-                // A 128-bit whole number's decimal (LN-1403).
+                // A 128-bit whole number's decimal (LN-1403); a nullable
+                // one's `null` when it is null (LN-1531).
                 HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
-                    let o = self.wide_obj(h)?;
+                    let (null, done) = (self.a.new_label(), self.a.new_label());
+                    let nullable = *self.ir.ty(h) != Type::Wide;
+                    let o = if nullable {
+                        let o = self.obj(h)?;
+                        self.addr_of(Rax, o.base);
+                        self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                        self.a.test_rr(W32, Rcx, Rcx);
+                        self.a.jcc(Cond::E, null);
+                        let w = self.wide_sc();
+                        ObjRef {
+                            base: o.base,
+                            sc: w,
+                        }
+                    } else {
+                        self.wide_obj(h)?
+                    };
                     self.wide_text(&o);
                     self.a.mov_rr(W64, Rcx, Rax);
                     self.a.alu_rr(Alu::Sub, W64, Rdx, Rax);
                     self.holes_out(error);
-                }
-                // A fixed-point value's exact decimal (`fixed::show`).
-                HolePart::Value(h, den) if den > 0 => {
-                    self.expr(h)?;
-                    let text = self.rt.float_text;
-                    self.a.mov_rr(W64, Rcx, Rax);
-                    self.a.lea(Rdx, Mem::Symbol(text, 0));
-                    self.fixed_args(den);
-                    self.a.call(self.rt.fmt_fixed);
-                    self.a.lea(Rcx, Mem::Symbol(text, 0));
-                    self.a.mov_rr(W64, Rdx, Rax);
-                    self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
-                    self.holes_out(error);
-                }
-                HolePart::Value(h, _) => {
-                    let v = self.expr(h)?;
-                    match v.sc {
-                        Sc::Int => {
-                            self.a.mov_rr(W64, Rcx, Rax);
-                            let routine = if error {
-                                self.io_routine(|io| io.err_i64)
-                            } else {
-                                self.rt.out_i64
-                            };
-                            self.a.call(routine);
-                        }
-                        Sc::Char => {
-                            let byte = self.temp();
-                            self.a.store(W64, byte.mem(0), Rax);
-                            self.a.lea(Rcx, byte.mem(0));
-                            self.a.mov_ri(W32, Rdx, 1);
-                            self.holes_out(error);
-                        }
-                        // Its exact decimal (`floats::show`).
-                        Sc::Float | Sc::Float32 if error => {
-                            let text = self.rt.float_text;
-                            self.a.mov_rr(W64, Rcx, Rax);
-                            self.a.lea(Rdx, Mem::Symbol(text, 0));
-                            self.a.call(self.rt.fmt_f64);
-                            self.a.lea(Rcx, Mem::Symbol(text, 0));
-                            self.a.mov_rr(W64, Rdx, Rax);
-                            self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
-                            self.holes_out(true);
-                        }
-                        Sc::Float | Sc::Float32 => {
-                            self.a.mov_rr(W64, Rcx, Rax);
-                            self.a.call(self.rt.out_f64);
-                        }
-                        other => {
-                            return Err(unsupported(
-                                self.sp(h),
-                                format!(
-                                    "a hole shows a whole number, a float, a character, or text, not {}",
-                                    other.describe()
-                                ),
-                            ))
-                        }
+                    self.a.jmp(done);
+                    self.a.bind(null);
+                    if nullable {
+                        let sym = self.string(b"null");
+                        self.a.lea(Rcx, Mem::Symbol(sym, 0));
+                        self.imm(Rdx, 4);
+                        self.holes_out(error);
                     }
+                    self.a.bind(done);
                 }
+                // A nullable single value: `null` when it is null
+                // (LN-1531), else its value, as below.
+                HolePart::Value(h, den) if self.hole_nullable(h)?.is_some() => {
+                    let base = self.hole_nullable(h)?.expect("checked");
+                    let (null, done) = (self.a.new_label(), self.a.new_label());
+                    let v = self.hole_present(h, base, null)?;
+                    self.hole_write_value(error, h, v, den)?;
+                    self.a.jmp(done);
+                    self.a.bind(null);
+                    let sym = self.string(b"null");
+                    self.a.lea(Rcx, Mem::Symbol(sym, 0));
+                    self.imm(Rdx, 4);
+                    self.holes_out(error);
+                    self.a.bind(done);
+                }
+                HolePart::Value(h, den) => {
+                    let v = self.expr(h)?;
+                    self.hole_write_value(error, h, v, den)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Is the hole `h` a nullable single value (LN-1531)? The type it
+    /// holds when present, if so.
+    fn hole_nullable(&mut self, h: X) -> CR<Option<Sc>> {
+        Ok(match self.shape(h)? {
+            Shape::Obj(s) => self.nullable_base(s).filter(|b| !b.is_agg()),
+            _ => None,
+        })
+    }
+
+    /// The nullable single value `h`, holding a `base`: jumps to `null`
+    /// when it is null, else leaves its value in rax, as `expr` does.
+    fn hole_present(&mut self, h: X, base: Sc, null: Label) -> CR<Val> {
+        let o = self.obj(h)?;
+        self.addr_of(Rax, o.base);
+        // The presence byte, after the value: 1 when present.
+        self.a.load_u8(Rcx, Mem::Base(Rax, base.size() as i32));
+        self.a.test_rr(W32, Rcx, Rcx);
+        self.a.jcc(Cond::E, null);
+        self.load_value(base, self.sp(h))
+    }
+
+    /// Write the single value `v` of the hole `h`, in rax: a whole
+    /// number, a fixed-point value's exact decimal (`fixed::show`, `den`
+    /// the N of its delta 1/N), a character, or a float's exact decimal.
+    fn hole_write_value(&mut self, error: bool, h: X, v: Val, den: u64) -> CR<()> {
+        if den > 0 {
+            let text = self.rt.float_text;
+            self.a.mov_rr(W64, Rcx, Rax);
+            self.a.lea(Rdx, Mem::Symbol(text, 0));
+            self.fixed_args(den);
+            self.a.call(self.rt.fmt_fixed);
+            self.a.lea(Rcx, Mem::Symbol(text, 0));
+            self.a.mov_rr(W64, Rdx, Rax);
+            self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+            self.holes_out(error);
+            return Ok(());
+        }
+        match v.sc {
+            Sc::Int => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                let routine = if error {
+                    self.io_routine(|io| io.err_i64)
+                } else {
+                    self.rt.out_i64
+                };
+                self.a.call(routine);
+            }
+            Sc::Char => {
+                let byte = self.temp();
+                self.a.store(W64, byte.mem(0), Rax);
+                self.a.lea(Rcx, byte.mem(0));
+                self.a.mov_ri(W32, Rdx, 1);
+                self.holes_out(error);
+            }
+            // Its exact decimal (`floats::show`).
+            Sc::Float | Sc::Float32 if error => {
+                let text = self.rt.float_text;
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.lea(Rdx, Mem::Symbol(text, 0));
+                self.a.call(self.rt.fmt_f64);
+                self.a.lea(Rcx, Mem::Symbol(text, 0));
+                self.a.mov_rr(W64, Rdx, Rax);
+                self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+                self.holes_out(true);
+            }
+            Sc::Float | Sc::Float32 => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.call(self.rt.out_f64);
+            }
+            other => {
+                return Err(unsupported(
+                    self.sp(h),
+                    format!(
+                        "a hole shows a whole number, a float, a character, or text, not {}",
+                        other.describe()
+                    ),
+                ))
             }
         }
         Ok(())
@@ -297,6 +366,60 @@ impl<'p> Cg<'p> {
         Ok((p, len))
     }
 
+    /// Write the single value `v` of the hole `h`, in rax, at `cursor`,
+    /// and move it on: a whole number (formatted backwards in `digits`), a
+    /// fixed-point value's exact decimal, a character, or a float's exact
+    /// decimal.
+    fn hole_place_value(&mut self, h: X, v: Val, den: u64, cursor: Loc, digits: &ArrRef) -> CR<()> {
+        if den > 0 {
+            self.a.mov_rr(W64, Rcx, Rax);
+            self.a.load(W64, Rdx, cursor.mem(0));
+            self.fixed_args(den);
+            self.a.call(self.rt.fmt_fixed);
+            self.a.store(W64, cursor.mem(0), Rax);
+            return Ok(());
+        }
+        match v.sc {
+            Sc::Int => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.addr_of(Rdx, digits.base);
+                self.a.alu_ri(Alu::Add, W64, Rdx, 32);
+                self.a.call(self.rt.fmt_i64);
+                self.a.mov_rr(W64, Rsi, Rax);
+                self.addr_of(Rcx, digits.base);
+                self.a.alu_ri(Alu::Add, W64, Rcx, 32);
+                self.a.alu_rr(Alu::Sub, W64, Rcx, Rax);
+                // rsi = the digits, rcx = how many: copy them on.
+                self.a.load(W64, Rdi, cursor.mem(0));
+                self.a.rep_movsb();
+                self.a.store(W64, cursor.mem(0), Rdi);
+            }
+            Sc::Char => {
+                self.a.load(W64, Rdi, cursor.mem(0));
+                self.a.store8(Mem::Base(Rdi, 0), Rax);
+                self.a.alu_ri(Alu::Add, W64, Rdi, 1);
+                self.a.store(W64, cursor.mem(0), Rdi);
+            }
+            // Its exact decimal, written in place.
+            Sc::Float | Sc::Float32 => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.load(W64, Rdx, cursor.mem(0));
+                self.a.call(self.rt.fmt_f64);
+                self.a.store(W64, cursor.mem(0), Rax);
+            }
+            other => {
+                return Err(unsupported(
+                    self.sp(h),
+                    format!(
+                        "a hole shows a whole number, a float, a character, or text, not {}",
+                        other.describe()
+                    ),
+                ))
+            }
+        }
+        Ok(())
+    }
+
     /// Write rcx = pointer, rdx = length to standard output or error.
     fn holes_out(&mut self, error: bool) {
         let routine = if error {
@@ -343,62 +466,64 @@ impl<'p> Cg<'p> {
                     self.a.load(W64, Rsi, p.mem(0));
                     self.a.load(W64, Rcx, n.mem(0));
                 }
-                // A 128-bit whole number's decimal (LN-1403).
+                // A 128-bit whole number's decimal (LN-1403); a nullable
+                // one's `null` when it is null (LN-1531).
                 HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
-                    let o = self.wide_obj(h)?;
+                    let (null, done) = (self.a.new_label(), self.a.new_label());
+                    let nullable = *self.ir.ty(h) != Type::Wide;
+                    let o = if nullable {
+                        let o = self.obj(h)?;
+                        self.addr_of(Rax, o.base);
+                        self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                        self.a.test_rr(W32, Rcx, Rcx);
+                        self.a.jcc(Cond::E, null);
+                        let w = self.wide_sc();
+                        ObjRef {
+                            base: o.base,
+                            sc: w,
+                        }
+                    } else {
+                        self.wide_obj(h)?
+                    };
                     self.wide_text(&o);
                     self.a.mov_rr(W64, Rsi, Rax);
                     self.a.mov_rr(W64, Rcx, Rdx);
                     self.a.alu_rr(Alu::Sub, W64, Rcx, Rax);
-                }
-                // A fixed-point value's exact decimal, written in place.
-                HolePart::Value(h, den) if den > 0 => {
-                    self.expr(h)?;
-                    self.a.mov_rr(W64, Rcx, Rax);
-                    self.a.load(W64, Rdx, cursor.mem(0));
-                    self.fixed_args(den);
-                    self.a.call(self.rt.fmt_fixed);
-                    self.a.store(W64, cursor.mem(0), Rax);
+                    self.a.jmp(done);
+                    self.a.bind(null);
+                    if nullable {
+                        let sym = self.string(b"null");
+                        self.a.lea(Rsi, Mem::Symbol(sym, 0));
+                        self.imm(Rcx, 4);
+                    }
+                    self.a.bind(done);
+                    self.a.load(W64, Rdi, cursor.mem(0));
+                    self.a.rep_movsb();
+                    self.a.store(W64, cursor.mem(0), Rdi);
                     continue;
                 }
-                HolePart::Value(h, _) => {
+                // A nullable single value: `null` when it is null
+                // (LN-1531), else its value, as below.
+                HolePart::Value(h, den) if self.hole_nullable(h)?.is_some() => {
+                    let base = self.hole_nullable(h)?.expect("checked");
+                    let (null, done) = (self.a.new_label(), self.a.new_label());
+                    let v = self.hole_present(h, base, null)?;
+                    self.hole_place_value(h, v, den, cursor, &digits)?;
+                    self.a.jmp(done);
+                    self.a.bind(null);
+                    let sym = self.string(b"null");
+                    self.a.lea(Rsi, Mem::Symbol(sym, 0));
+                    self.imm(Rcx, 4);
+                    self.a.load(W64, Rdi, cursor.mem(0));
+                    self.a.rep_movsb();
+                    self.a.store(W64, cursor.mem(0), Rdi);
+                    self.a.bind(done);
+                    continue;
+                }
+                HolePart::Value(h, den) => {
                     let v = self.expr(h)?;
-                    match v.sc {
-                        Sc::Int => {
-                            self.a.mov_rr(W64, Rcx, Rax);
-                            self.addr_of(Rdx, digits.base);
-                            self.a.alu_ri(Alu::Add, W64, Rdx, 32);
-                            self.a.call(self.rt.fmt_i64);
-                            self.a.mov_rr(W64, Rsi, Rax);
-                            self.addr_of(Rcx, digits.base);
-                            self.a.alu_ri(Alu::Add, W64, Rcx, 32);
-                            self.a.alu_rr(Alu::Sub, W64, Rcx, Rax);
-                        }
-                        Sc::Char => {
-                            self.a.load(W64, Rdi, cursor.mem(0));
-                            self.a.store8(Mem::Base(Rdi, 0), Rax);
-                            self.a.alu_ri(Alu::Add, W64, Rdi, 1);
-                            self.a.store(W64, cursor.mem(0), Rdi);
-                            continue;
-                        }
-                        // Its exact decimal, written in place.
-                        Sc::Float | Sc::Float32 => {
-                            self.a.mov_rr(W64, Rcx, Rax);
-                            self.a.load(W64, Rdx, cursor.mem(0));
-                            self.a.call(self.rt.fmt_f64);
-                            self.a.store(W64, cursor.mem(0), Rax);
-                            continue;
-                        }
-                        other => {
-                            return Err(unsupported(
-                                self.sp(h),
-                                format!(
-                                    "a hole shows a whole number, a float, a character, or text, not {}",
-                                    other.describe()
-                                ),
-                            ))
-                        }
-                    }
+                    self.hole_place_value(h, v, den, cursor, &digits)?;
+                    continue;
                 }
             }
             // rsi = the characters, rcx = how many: copy them on.

@@ -4,7 +4,7 @@
 //! start context_raw on narrow(raw__millimetres_i to travel__millimetres_i) {
 //!     FITS__NARROWED { ... }
 //!     TOO_LOW__NARROWED, TOO_HIGH__NARROWED { ... }
-//! } end context_raw
+//! } end context_raw;
 //! ```
 //!
 //! A value from outside enters with its raw range (R100) and is validated
@@ -19,7 +19,7 @@
 //!
 //! ```text
 //! start context_raw if raw < LOW { TOO_LOW } else if raw > HIGH { TOO_HIGH }
-//! else { travel := raw; FITS } end context_raw
+//! else { travel := raw; FITS } end context_raw;
 //! ```
 //!
 //! (`(raw < LOW) or (raw > HIGH)` when the two share a branch.) The bounds

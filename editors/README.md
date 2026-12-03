@@ -1,40 +1,56 @@
 # Editor support for Lane
 
-This folder adds syntax colouring for Lane (`.lane` files) to several
+This folder adds syntax colouring for Lane (`.lane`, `.recipe` and `.liner` files) to several
 editors. All of them use one shared keyword list, which lives in the
 compiler (see [Keeping the editors in sync](#keeping-the-editors-in-sync)).
 
 | Folder | Editor | What it is |
 |--------|--------|------------|
-| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension with a TextMate grammar |
+| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, context ends, and `lane check` on save |
 | `vim/` | Vim and Neovim | A syntax file and a file-type detector |
 | `notepad++/` | Notepad++ | A User Defined Language (UDL) file |
 
 ## What gets coloured
 
-Lane names have a fixed structure, and the VS Code and Vim files colour
-each part on its own:
+Every name is coloured by one scheme (LN-1518), in VS Code and Vim alike:
+a name's **description** takes the colour of what the name is, its
+underscores too, and its **unit part**, from `__` to the end, takes the
+unit's colour, the `__`, the `_` before the letter and the letter
+included, except a nullable `n`, which has a colour of its own, never red
+(LN-1561). So no underscore is coloured apart from the word it belongs to.
 
 ```
-best__position_i_n         best | __ | position | _ | i                     | _ | n
-                           description, separator, unit, `_`, representation letter, `_`, nullable
-INPUT_CAPACITY__COUNT_I    INPUT_CAPACITY | __ | COUNT | _ | I
-context_walk               context_ | walk
-loop_walk                  loop_ | walk
+max_seen__count_i          max_seen | __count_i          a value, then its unit part
+INPUT_CAPACITY__COUNT_I    INPUT_CAPACITY | __COUNT_I    a constant (or a choice member, OK__COLOURS_STATUS)
+digit_value__count_i(c)    digit_value | __count_i       a routine
+best__position_i_n         best | __position_i_n         nullable: the `n` has its own colour
+5__metres_i                5 | __metres_i                a named number (LN-1144)
+loop_walk, context_kind    loop_walk                     a context: one name, one colour
+record wheel_state {       wheel_state                   a type where it is declared, in the unit colour
+unit metres;               metres                        a unit where it is declared, in the unit colour
 ```
 
 | Part | Example | VS Code scope | Vim group |
 |------|---------|---------------|-----------|
-| Description | `floor` in `floor__count_i` | `variable.other.lane` | `laneDescription` (normal colour) |
-| `__` separator | `__` | `comment.separator.unit.lane` (dim) | `laneUnitSep` (Comment) |
-| Unit or type | `count`, `metres_per_second`, `flag`, `bits32` | `entity.name.type.unit.lane` | `laneUnit` (Type) |
-| `_` before the letter or the nullable marker | `_` in `_i` and `_n` | `comment.separator.representation.lane` (dim) | `laneRepSep` (Comment) |
-| Nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `invalid.deprecated.nullable.lane` (stands out) | `laneNullable` (WarningMsg) |
-| Representation letter | `i`, `q`, `r`, `f` after the unit | `storage.type.representation.lane` | `laneRep` (StorageClass) |
-| Constant or choice member | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
-| Type name, where it is declared (type names are lower case, LN-1317) | `wheel_state` in `record wheel_state {` | `entity.name.type.lane` | `laneType` |
-| Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
-| Context prefix and name | `context_` + `walk`, or `loop_` + `walk` for a context that loops (LN-1012) | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
+| A value's description | `max_seen` in `max_seen__count_i` | `variable.other.lane` | `laneDescription` (normal colour) |
+| A constant's or choice member's description | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` (Constant) |
+| A routine's name or description | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` (Function) |
+| A context's name, prefix and all (LN-1012) | `loop_walk`, `context_kind` | `entity.name.tag.context.lane`, its prefix `entity.name.tag.context.prefix.lane` | `laneContextName`, `laneContextPrefix` (Label) |
+| The unit or type in a unit part | `count`, `metres_per_second`, `flag`, `wheel_state` | `entity.name.type.unit.lane` | `laneUnit` (Type) |
+| The `__`, and the `_` before the letter or the `n` | `__`, `_` | `entity.name.type.unit.separator.lane` | `laneUnitSep`, `laneRepSep`, `laneNullSep` (as `laneUnit`) |
+| The representation letter | `i`, `q`, `r`, `f` | `entity.name.type.unit.representation.lane` | `laneRep` (as `laneUnit`) |
+| The nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `storage.modifier.nullable.lane` | `laneNullable` (as `StorageClass`) |
+| A type's name where it is declared (type names are lower case, LN-1317) | `wheel_state` in `record wheel_state {` | `entity.name.type.lane` | `laneType` (Type) |
+| A unit's name where it is declared | `metres` in `unit metres;` | `entity.name.type.unit.lane` | `laneUnitDeclared` (as `laneUnit`) |
+| A named number's digits | `5` in `5__metres_i` | `constant.numeric.named.lane` | `laneNumber` (Number) |
+
+The pieces of a unit part have their own scopes and groups so that you can
+set one apart (see [Optional: change the colours](#install-in-visual-studio-code));
+every theme colours them alike unless told otherwise, as VS Code themes
+match a scope by its first words (`entity.name.type`).
+
+`samples/colours.lane` (with its recipe and bakery, a project that passes
+`lane check`) holds every form, to see the scheme in an editor.
 
 **Proof lines** (LN-206), `-- requires ...;`, `-- ensures ...;`,
 `-- decreases ...;`, `-- invariant ...;`, `-- recursion <= N;`, and
@@ -51,24 +67,27 @@ contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
 reading scale among the declarations), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
 escapes (`\\ \" \n \t \r \a \b \e \f \v`; a bad escape such as `\q` shows as an error)
-and holes (`{distance__kilometres_i}`, `{car.speed__count_i}`, `{total__cents_i:money}`; `{{` and `}}` as
+and holes, whose code is coloured as code (`{distance__kilometres_i}`,
+`{car.speed__count_i}`, `{grid__character[first + k__count_i]}`,
+`{total__count_i(xs__count_i)}`, `{total__cents_i:money}`; `{{` and `}}` as
 escapes, and a lone brace as an error; VS Code and Vim only),
 numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`: `1_000`,
 `4_294_967_295`, `0xFFFF_FFFF`), and operators. Things the compiler
-rejects show as errors: a lone `=`, `!` or `%`, and numbers with letters
-or a trailing `_` stuck on (`12ab`, `12_`). Whether the digits are grouped
-as R105 says is left to the compiler (L0107).
-
-The `__` and `_` separators use a `comment` scope on purpose: it is the
-only way to make them dim in every colour theme. The side effect is that
-VS Code treats those two characters as comment text, which only matters
-for features such as auto-closing quotes typed right after them.
+rejects show as errors, in the theme's error colour (red in most): a lone
+`=`, `!` or `%`, and numbers with letters or a trailing `_` stuck on
+(`12ab`, `12_`). Nothing valid does: no error mark appears in the
+repository's projects and examples. Whether the
+digits are grouped as R105 says is left to the compiler (L0107).
 
 **Notepad++ cannot colour parts of a word.** Its UDL format only matches
 whole words or word prefixes, so in Notepad++ a name like
 `floor__count_i` is one colour. It colours keywords by kind, comments,
 strings, numbers, operators, and every `context_...` and `loop_...` name (by prefix).
-It cannot tell constants from other names.
+It cannot tell constants from other names. So its scheme is the nearest
+it can come to the one above: each name is one colour, the normal one, a
+context's (by its prefix), or a number's for a named number (LN-1401),
+and no underscore is coloured apart from its word. It opens `.recipe` and
+`.liner` files as Lane too.
 
 **Later:** the Lane language server (planned) will send *semantic
 tokens*, which give exact, part-by-part colouring in every editor that
@@ -76,7 +95,14 @@ speaks LSP, including the parts these grammars can only guess at.
 
 ## Install in Visual Studio Code
 
-The extension is a plain folder, so there is nothing to build.
+The extension is a plain folder of JSON and JavaScript with no
+dependencies, so there is nothing to build. Besides the colours it shows
+each unit part dimmed, adds a context's `} end loop_x` line when
+you type its `{`, and runs `lane check` on save, its warnings as warnings;
+[`vscode/README.md`](vscode/README.md) lists its settings
+(`lane.units.dim`, `lane.units.opacity`, `lane.contexts.addEnd`,
+`lane.check.onSave`, `lane.path`). It colours `.recipe` and `.liner` files
+too.
 
 1. Close VS Code.
 2. Copy the whole `editors/vscode` folder into your VS Code extensions
@@ -94,8 +120,15 @@ The extension is a plain folder, so there is nothing to build.
    If it says "Plain Text", click it and choose **Lane**, or check that
    step 2 put `package.json` directly inside `lane-language`.
 
-To update, copy the folder again and restart VS Code (or run
-**Developer: Reload Window** from the Command Palette, `Ctrl+Shift+P`).
+To update, close VS Code, delete the old `lane-language` folder, copy the
+new one in its place, and start VS Code again (or run **Developer: Reload
+Window** from the Command Palette, `Ctrl+Shift+P`). The Extensions view
+then shows version 0.1.0.
+
+For `lane check` on save, VS Code must find the `lane` program: put it on
+your PATH, or set **lane.path** in the settings (`Ctrl+,`, search for
+`lane`) to its full path, such as
+`C:\lane\language\stage0\target\release\lane.exe`.
 
 To see which scope a character gets, put the cursor on it and run
 **Developer: Inspect Editor Tokens and Scopes** from the Command Palette.
@@ -107,7 +140,7 @@ To see which scope a character gets, put the cursor on it and run
 "editor.tokenColorCustomizations": {
   "textMateRules": [
     { "scope": "entity.name.type.unit.lane", "settings": { "fontStyle": "italic" } },
-    { "scope": "invalid.deprecated.nullable.lane", "settings": { "foreground": "#ff5555", "fontStyle": "bold underline" } }
+    { "scope": "storage.modifier.nullable.lane", "settings": { "fontStyle": "bold underline" } }
   ]
 }
 ```
@@ -149,7 +182,12 @@ the one to submit.
 3. Make sure your vimrc (or Neovim's `init.vim`) contains `syntax on`
    and `filetype on`. Neovim turns both on by default.
 4. Open a `.lane` file and type `:set filetype?`. It should print
-   `filetype=lane`.
+   `filetype=lane`. The detector makes `.recipe` and `.liner` files Lane
+   too, over Vim's own guess for `.recipe` (a Conary recipe).
+
+A name's unit part is one colour, `Type`. To set a piece apart, link its
+group elsewhere in your vimrc, for example `hi link laneNullable Special`
+for the `n` of `_n` (the groups are in the table above).
 
 To see the syntax group under the cursor, type
 `:echo synIDattr(synID(line('.'), col('.'), 1), 'name')`.

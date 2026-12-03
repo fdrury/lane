@@ -255,7 +255,7 @@ start context_band if speed__knots_i < 100 {
     return 1;
 } else {
     return 2;
-} end context_band
+} end context_band;
 ```
 Two decisions, one condition each. Speeds 50, 120 and 170 give
 decision coverage and MC/DC: arm 1 true; arm 1 false and arm 2 true;
@@ -276,7 +276,7 @@ function first_big__count_i_n(values__count_i[], limit__count_i) {
     start loop_scan for value__count_i in values__count_i {
         return loop_scan.restarts() if value__count_i > limit__count_i;
         restart loop_scan;
-    } end loop_scan
+    } end loop_scan;
     return null;
 }
 ```
@@ -291,7 +291,7 @@ final exit used).
 start loop_count if loop_count.restarts() < 3 {
     leave loop_count if values__count_i[first + loop_count.restarts()] > 8;
     restart loop_count;
-} end loop_count
+} end loop_count;
 ```
 If every test leaves before three passes, the arm's false outcome is
 never seen. Taster reports it, and 6.4.4.3 decides what it is: a missing
@@ -309,7 +309,7 @@ start context_gear on gear__gear_state {
         write_output("1\n");
         leave context_gear;
     }
-} end context_gear
+} end context_gear;
 ```
 Decision coverage: two tests (one per branch). With D5 at Level A:
 three tests, one per member, because the first branch means

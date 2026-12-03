@@ -103,7 +103,7 @@ procedure move_tower(n__count_i range 1__count_i .. 3__count_i, from__character,
         write_output(\"{from__character}{to__character} \");
         move_tower(n__count_i - 1__count_i, via__character, to__character, from__character);
         leave context_move;
-    } end context_move
+    } end context_move;
     return;
 }
 
@@ -155,14 +155,14 @@ procedure main(void) {
     } else {
         write_output(\"8 isn't there\\n\");
         leave context_eight;
-    } end context_eight
+    } end context_eight;
     start context_nine if holds__flag(VALUES__COUNT_I, 0, NINE__COUNT_I) {
         write_output(\"9 is there\\n\");
         leave context_nine;
     } else {
         write_output(\"9 isn't there\\n\");
         leave context_nine;
-    } end context_nine
+    } end context_nine;
     return;
 }
 ";
@@ -553,7 +553,7 @@ procedure main(void) {
         -- decreases n__count_i, n__count_i;
         n__count_i := n__count_i - 1__count_i;
         restart loop_down;
-    } end loop_down
+    } end loop_down;
     return;
 }
 ";

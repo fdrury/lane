@@ -1754,7 +1754,7 @@ fn decode_text(l: &Layout, name: &str, length: &str) -> String {
                     )
                 };
                 stmts.push_str(&format!(
-                    "    start {context} if {raw} >= {half} {{\n        {var} := {neg};\n        leave {context};\n    }} else {{\n        {var} := {pos};\n        leave {context};\n    }} end {context}\n"
+                    "    start {context} if {raw} >= {half} {{\n        {var} := {neg};\n        leave {context};\n    }} else {{\n        {var} := {pos};\n        leave {context};\n    }} end {context};\n"
                 ));
                 format!("{var} * {}", n.one(unit))
             }
@@ -1774,7 +1774,7 @@ fn decode_text(l: &Layout, name: &str, length: &str) -> String {
                     }
                 }
                 stmts.push_str(&format!(
-                    "    start {context} {} end {context}\n",
+                    "    start {context} {} end {context};\n",
                     arms.concat()
                 ));
                 var
@@ -1808,7 +1808,7 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
                 let raw = format!("encoding_raw_{k}__count_i");
                 vars.push_str(&format!("    variable {raw} range 0 .. 1 := 0;\n"));
                 stmts.push_str(&format!(
-                    "    start {context} if {field} {{\n        {raw} := 1;\n        leave {context};\n    }} end {context}\n"
+                    "    start {context} if {field} {{\n        {raw} := 1;\n        leave {context};\n    }} end {context};\n"
                 ));
                 raw
             }
@@ -1880,7 +1880,7 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
                         }
                     }
                     stmts.push_str(&format!(
-                        "    start {context} {} end {context}\n",
+                        "    start {context} {} end {context};\n",
                         arms.concat()
                     ));
                 }

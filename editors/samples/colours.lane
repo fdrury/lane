@@ -1,0 +1,64 @@
+// The editors' colouring sample (editors/README.md): every form of name,
+// so each editor can be checked against one scheme (LN-1518). A name's
+// description takes the colour of what it is, underscores and all; its
+// unit part, from `__` to the end, takes the unit's colour.
+constant MAX__COUNT_I := 26__count_i;
+constant INPUT_CAPACITY__COUNT_I := 1_000__count_i;
+constant GREETING__TEXT := "hello";
+constant DASH__BYTE := 0x2D;
+constant SEVEN__CHARACTER := "7";
+constant HALF__COUNT_F := 0.5__count_f;
+constant AVOGADRO__COUNT_F := 6.022e+23__count_f;
+constant STEP__VOLTS_Q delta 0.01 := 2.5__volts_q;
+constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;
+variable trips__metres_i range 0 .. 20_000__metres_i := 0;
+
+/// A routine whose name carries its result's unit.
+function digit_value__count_i(symbol__character) range 0 .. 9__count_i {
+    return 0 if symbol__character == "0";
+    return 1__count_i;
+}
+
+function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i)
+        range 0 .. 1_000__metres_i
+-- requires d__metres_i > -1_000__metres_i;
+-- ensures clamped__metres_i <= 1_000__metres_i;
+{
+    return minimum(maximum(d__metres_i, 0), 1_000__metres_i);
+}
+
+procedure colours__colours_status(void) {
+    variable max_seen__count_i range 0 .. 9__count_i := 0;
+    -- invariant max_seen__count_i <= 9__count_i;
+    variable best__count_i_n range 0 .. 9__count_i;
+    variable found__flag_n;
+    variable front__wheel_state := wheel_state {
+        turns__count_i := 0,
+        slipping__flag := false,
+    };
+    variable line__text[80__count_i] := GREETING__TEXT;
+    variable todo__count_i_queue[64__count_i] range 0 .. 99__count_i := {};
+    variable grid__character[x: 4__count_i, y: 3__count_i] := { all := "." };
+    variable status__colours_status := OK__COLOURS_STATUS;
+    start loop_walk for symbol__character in line__text {
+        max_seen__count_i := maximum(max_seen__count_i, digit_value__count_i(symbol__character));
+        leave loop_walk if loop_walk.restarts() > MAX__COUNT_I;
+        restart loop_walk;
+    } end loop_walk;
+    start context_kind if front__wheel_state.slipping__flag {
+        status__colours_status := BAD_LINE__COLOURS_STATUS;
+        leave context_kind;
+    } else {
+        // nothing to change
+        leave context_kind;
+    } end context_kind;
+    todo__count_i_queue := todo__count_i_queue.add(max_seen__count_i);
+    best__count_i_n := todo__count_i_queue.first();
+    found__flag_n := null;
+    write_output("{max_seen__count_i} of {MAX__COUNT_I}, {{braces}}\n");
+    write_output("{front__wheel_state.turns__count_i} turns\n");
+    write_output("{grid__character[x: first + 1__count_i, y: last]} here\n");
+    write_output("{digit_value__count_i(SEVEN__CHARACTER)}\n");
+    write_output("{HALF__COUNT_F:column}\n");
+    return status__colours_status;
+}

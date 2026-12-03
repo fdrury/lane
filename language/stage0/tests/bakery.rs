@@ -750,7 +750,7 @@ fn limits_up_to_the_ceilings_hold() {
     let chain = vec!["x__count_i"; 99_990].join(" + ");
     f.write(
         "deep.lane",
-        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {parens};\n    write_output(\"{{y__count_i}}\");\n    write_output(\"\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {chain};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n    return;\n}}\n"),
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {parens};\n    write_output(\"{{y__count_i}}\");\n    write_output(\"\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {chain};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum;\n    return;\n}}\n"),
     );
     let (out, err, code) = f.lane(".", &["run", "deep.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("1\n99990\n", 0), "{err}");

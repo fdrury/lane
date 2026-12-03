@@ -369,7 +369,7 @@ function gear_code__count_i(g__gear_state) range 0 .. 9__count_i {
         DRIVE__GEAR_STATE, REVERSE__GEAR_STATE {
             return 1__count_i;
         }
-    } end context_c
+    } end context_c;
 }
 
 function present__gear_state(g__gear_state_n) {
@@ -398,7 +398,7 @@ procedure show(f__frame) {
                     write_output("moving");
                     leave context_member;
                 }
-            } end context_member
+            } end context_member;
             start context_nested on f__frame.gear__gear_state_n {
                 PARK__GEAR_STATE {
                     write_output(" park");
@@ -412,17 +412,17 @@ procedure show(f__frame) {
                     write_output(" reverse");
                     leave context_nested;
                 }
-            } end context_nested
+            } end context_nested;
             start context_same if SAME__FLAG {
                 write_output(" same ");
                 leave context_same;
             } else {
                 // never: a value is the same as itself
                 leave context_same;
-            } end context_same
+            } end context_same;
             leave context_gear;
         }
-    } end context_gear
+    } end context_gear;
     write_output("{tally__count_i.sum()}");
     write_output("\n");
     last__gear_state_n := f__frame.gear__gear_state_n;
@@ -440,7 +440,7 @@ procedure guarded(g__gear_state_n) {
             write_output("guarded reverse\n");
             leave context_g;
         }
-    } end context_g
+    } end context_g;
     return;
 }
 
@@ -463,7 +463,7 @@ procedure main(void) {
         show(f__frame);
         guarded(f__frame.gear__gear_state_n);
         restart loop_frames;
-    } end loop_frames
+    } end loop_frames;
     start context_last if last__gear_state_n is not null {
         start context_l on last__gear_state_n {
             PARK__GEAR_STATE {
@@ -474,12 +474,12 @@ procedure main(void) {
                 write_output("last moving\n");
                 leave context_l;
             }
-        } end context_l
+        } end context_l;
         leave context_last;
     } else {
         // nothing was shown
         leave context_last;
-    } end context_last
+    } end context_last;
     return;
 }
 "#;
@@ -529,7 +529,7 @@ procedure show(s__run_status) {
             write_output("failure");
             leave context_s;
         }
-    } end context_s
+    } end context_s;
     return;
 }
 
@@ -549,10 +549,10 @@ procedure main(void) {
         start context_late if (last__run_status_n is not null) and (last__run_status_n < step__run_status) {
             write_output("up ");
             leave context_late;
-        } end context_late
+        } end context_late;
         last__run_status_n := step__run_status;
         restart loop_steps;
-    } end loop_steps
+    } end loop_steps;
     show(status__run_status);
     write_output(" ");
     show(best__run_status);
@@ -561,7 +561,7 @@ procedure main(void) {
             and (status__run_status > best__run_status) and (best__run_status <= best__run_status) {
         write_output("in order\n");
         leave context_order;
-    } end context_order
+    } end context_order;
     return;
 }
 "#;
@@ -632,7 +632,7 @@ procedure main(void) {
         };
         for body in [
             "    g__gear_state := maximum(g__gear_state, DRIVE__GEAR_STATE);\n",
-            "    start context_x if g__gear_state < DRIVE__GEAR_STATE {\n        leave context_x;\n    } end context_x\n",
+            "    start context_x if g__gear_state < DRIVE__GEAR_STATE {\n        leave context_x;\n    } end context_x;\n",
         ] {
             let d = diags(body);
             let errors: Vec<_> = d.iter().filter(|d| d.code == "L0810").collect();
@@ -647,12 +647,12 @@ procedure main(void) {
         }
         for body in [
             "    s__run_status := maximum(s__run_status, PARK__GEAR_STATE);\n",
-            "    start context_x if s__run_status < g__gear_state {\n        leave context_x;\n    } end context_x\n",
+            "    start context_x if s__run_status < g__gear_state {\n        leave context_x;\n    } end context_x;\n",
         ] {
             let codes: Vec<_> = diags(body).iter().map(|d| d.code).collect();
             assert!(codes.contains(&"L0810"), "{body}: {codes:?}");
         }
-        let ok = "    s__run_status := maximum(s__run_status, WARNING__RUN_STATUS);\n    start context_x if s__run_status >= WARNING__RUN_STATUS {\n        leave context_x;\n    } end context_x\n";
+        let ok = "    s__run_status := maximum(s__run_status, WARNING__RUN_STATUS);\n    start context_x if s__run_status >= WARNING__RUN_STATUS {\n        leave context_x;\n    } end context_x;\n";
         assert!(diags(ok).is_empty(), "{:#?}", diags(ok));
         let record = vec![crate::Recipe {
             file: "types.recipe".into(),
@@ -693,7 +693,7 @@ procedure main(void) {
         REVERSE__GEAR_STATE {
             leave context_g;
         }
-    } end context_g
+    } end context_g;
 ";
         let unknown = codes(members);
         assert!(
@@ -749,12 +749,12 @@ procedure main(void) {
             write_output("\n");
             leave context_at;
         }
-    } end context_at
+    } end context_at;
     start context_letter if LETTER__CHARACTER_N is not null {
         word__text := LETTER__CHARACTER_N;
         write_output("{word__text}\n");
         leave context_letter;
-    } end context_letter
+    } end context_letter;
     return;
 }
 "#;
@@ -782,12 +782,12 @@ procedure main(void) {
         xs__count_i[first + 1__count_i] := xs__count_i[first + 1__count_i] + x__count_i;
         write_output("{x__count_i}");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i), col: last] {
         grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
         write_output("{g__count_i}");
         restart loop_column;
-    } end loop_column
+    } end loop_column;
     write_output(" ");
     write_output("{xs__count_i.sum()}");
     write_output(" ");
@@ -869,7 +869,7 @@ procedure show_bits(b__bits8_n) {
             last__bits8_n := b__bits8_n;
             leave context_m;
         }
-    } end context_m
+    } end context_m;
     return;
 }
 
@@ -904,7 +904,7 @@ procedure main(void) {
         write_output("{to_count(b__byte)}");
         write_output(" ");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     write_output("{data__byte.capacity()}");
     write_output("\n");
     return;

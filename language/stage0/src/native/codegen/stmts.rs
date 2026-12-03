@@ -1776,6 +1776,9 @@ impl<'p> Cg<'p> {
             (None, Shape::Obj(s)) => match self.nullable_base(s) {
                 Some(b) if !b.is_agg() => None,
                 Some(b) => Some(b),
+                // A 128-bit value from a 64-bit function: narrowed, its
+                // range checked or proved (LN-1403).
+                None if self.is_wide(s) => None,
                 None => Some(s),
             },
             (None, Shape::Null) => {

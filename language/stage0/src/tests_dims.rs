@@ -58,9 +58,9 @@ function total__count_i(block__count_i[row:, column:] range 0 .. 99__count_i) ra
         start loop_columns for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
             restart loop_columns;
-        } end loop_columns
+        } end loop_columns;
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     return sum__count_i;
 }
 
@@ -70,7 +70,7 @@ function line_total__count_i(line__count_i[] range 0 .. 99__count_i) range 0 .. 
     start loop_cells for cell__count_i in line__count_i {
         sum__count_i := sum__count_i + cell__count_i;
         restart loop_cells;
-    } end loop_cells
+    } end loop_cells;
     return sum__count_i;
 }
 
@@ -83,9 +83,9 @@ function made_grid__count_i(void) range 0 .. 99__count_i {
         start loop_columns if loop_columns.restarts() < made__count_i.column.capacity() {
             made__count_i[row: first + loop_rows.restarts(), column: first + loop_columns.restarts()] := (loop_rows.restarts() * TEN__COUNT_I) + loop_columns.restarts();
             restart loop_columns;
-        } end loop_columns
+        } end loop_columns;
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     return made__count_i;
 }
 
@@ -139,7 +139,7 @@ procedure main(void) {
         at__count_i := GRID__COUNT_I[row: first + loop_walk.restarts(), column: first];
         write_output(\"{at__count_i} \");
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
     write_output(\"\\n\");
     return;
 }
@@ -388,9 +388,9 @@ function total__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) ran
         start loop_cells for cell__count_i in line__count_i {
             sum__count_i := sum__count_i + cell__count_i;
             restart loop_cells;
-        } end loop_cells
+        } end loop_cells;
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     return sum__count_i;
 }
 function corner__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
