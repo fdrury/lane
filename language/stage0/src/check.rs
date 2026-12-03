@@ -5957,14 +5957,32 @@ impl Checker {
             // A key is not a position (R99): `first` and `last` belong to
             // arrays.
             if starts_with_first(i) {
+                // `m[first + k]` for `m[k]` (LN-1519): the key alone.
+                let help = match (kind, strip_first(i)) {
+                    (CollKind::Map, Some((false, key))) => format!(
+                        "write the key alone, `{0}[{1}]` (R92): a map is indexed by its key, as written, and `first` counts positions in an array; the lookup gives the key's value, or null when the key is missing, so check it before using it (`leave context_x if {0}[{1}] is null;`, L0815)",
+                        base.text,
+                        crate::units::show(&key)
+                    ),
+                    (CollKind::Map, _) => format!(
+                        "write the key alone, `{}[key]` (R92): a map is indexed by its key, as written, and `first` counts positions in an array",
+                        base.text
+                    ),
+                    _ => "a queue or a set isn't indexed; its first item is `first()` (R92)".into(),
+                };
                 self.err_help(
                     "L0826",
                     i.span,
                     format!(
-                        "`first` is a position in an array, and `{}` is a collection",
-                        base.text
+                        "`first` is a position in an array, and `{}` is a collection{}",
+                        base.text,
+                        if kind == CollKind::Map {
+                            ", a map indexed by its key"
+                        } else {
+                            ""
+                        }
                     ),
-                    "a map is indexed by key; a collection's first item is `first()` (R92)",
+                    help,
                 );
             }
         }
