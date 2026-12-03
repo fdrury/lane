@@ -407,6 +407,21 @@ fn the_generator_writes_bit_literals() {
     assert!(with >= 5, "{with}");
 }
 
+/// Some programs compute with 128-bit whole numbers (LN-1403): constants
+/// beyond 64 bits, a variable of the full 128-bit range, and a narrowing
+/// into 64 bits.
+#[test]
+fn the_generator_writes_128_bit_numbers() {
+    // Every program of the generator checks and agrees on every engine
+    // (`random_programs_agree_on_every_engine`); here, enough of them hold
+    // a 128-bit context.
+    let with = (0..300)
+        .map(|s| Gen::program(s).render())
+        .filter(|t| t.contains("170_141_183_460_469_231_731_687_303_715_884_105_727__count_i"))
+        .count();
+    assert!(with >= 5, "{with}");
+}
+
 /// Some programs name a view with a constant (LN-1103), some of them
 /// views the block writes to later, which are copied, and some it
 /// doesn't, which are read in place.

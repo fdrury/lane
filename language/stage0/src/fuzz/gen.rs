@@ -214,6 +214,20 @@ pub struct Prog {
 /// A whole number as Lane writes it (R105), named in `count` (LN-1144),
 /// as every value the generator makes is; `0` bare. The smallest 64-bit
 /// number, which has no literal, as an expression.
+/// A whole number of any 128-bit value as a program writes it (LN-1403):
+/// named and grouped, the smallest straight after its `-`.
+pub fn wide_lit(v: i128) -> String {
+    if v == 0 {
+        return "0".to_string();
+    }
+    let digits = crate::lexer::grouped(&v.unsigned_abs().to_string(), 3);
+    if v < 0 {
+        format!("-{digits}__count_i")
+    } else {
+        format!("{digits}__count_i")
+    }
+}
+
 pub fn lit(v: i128) -> String {
     if v == MIN {
         return "-9_223_372_036_854_775_807__count_i - 1__count_i".to_string();
@@ -2622,7 +2636,214 @@ impl Gen {
             73..=79 if self.kind == Kind::Procedure => self.proc_call(),
             80..=83 if !deep && self.kind == Kind::Procedure => Some(self.float_ctx()),
             84..=86 if !deep && self.kind == Kind::Procedure => Some(self.fixed_ctx()),
+            87..=89 if !deep && self.kind == Kind::Procedure => Some(self.wide_ctx()),
             _ => self.assign_stmt(),
+        }
+    }
+
+    /// A 128-bit value worth testing (LN-1403): near the 128-bit limits,
+    /// near 2^64 and 2^63, a power of ten, or small.
+    fn wide_value(&mut self) -> i128 {
+        let v = match self.rng.below(10) {
+            0 => i128::MAX - self.rng.between(0, 3),
+            1 => i128::MIN + self.rng.between(0, 3),
+            2 => (1i128 << 64) + self.rng.between(-3, 3),
+            3 => (1i128 << 63) + self.rng.between(-3, 3),
+            4 => 10i128.pow(self.rng.below(38) as u32 + 1),
+            5 => self.rng.between(-1_000, 1_000),
+            6 => (1i128 << (64 + self.rng.below(60))) + self.rng.between(0, 99),
+            _ => self.rng.between(i128::MIN / 4, i128::MAX / 4),
+        };
+        if self.rng.chance(30) {
+            v.checked_neg().unwrap_or(v)
+        } else {
+            v
+        }
+    }
+
+    /// A 128-bit expression over `pool` (names of 128-bit whole numbers)
+    /// and the 64-bit numbers in scope, which widen to meet them: `+ - *`,
+    /// a division by each rounding, `rem`, `mod`, negation, `minimum`,
+    /// `maximum`, `absolute_value`.
+    fn wide_expr(&mut self, pool: &[String], depth: u32) -> E {
+        if depth == 0 || self.rng.chance(35) {
+            return match self.rng.below(10) {
+                0 | 1 => self.int_leaf().0,
+                _ => E::raw(self.rng.pick(pool).clone()),
+            };
+        }
+        let a = self.wide_expr(pool, depth - 1);
+        let b = self.wide_expr(pool, depth - 1);
+        match self.rng.below(10) {
+            0 => E::Bin("-", Box::new(a), Box::new(b)),
+            1 => E::Chain("+", vec![a, b]),
+            2 => E::Chain("*", vec![a, b]),
+            3 => {
+                let method = *self.rng.pick(&[
+                    "round_toward_negative",
+                    "round_toward_positive",
+                    "round_toward_zero",
+                    "round_away_from_zero",
+                    "round_nearest_even",
+                ]);
+                // Mostly by a named constant, so most divisions go on.
+                let d = if self.rng.chance(80) {
+                    E::raw(self.rng.pick(pool).clone())
+                } else {
+                    b
+                };
+                E::Div(Box::new(a), Box::new(d), method)
+            }
+            4 => E::Bin(
+                "rem",
+                Box::new(a),
+                Box::new(E::raw(self.rng.pick(pool).clone())),
+            ),
+            5 => E::Bin(
+                "mod",
+                Box::new(a),
+                Box::new(E::raw(self.rng.pick(pool).clone())),
+            ),
+            6 => E::Un("-", Box::new(a)),
+            7 => E::Call("minimum".into(), vec![a, b]),
+            8 => E::Call("maximum".into(), vec![a, b]),
+            _ => E::Call("absolute_value".into(), vec![a]),
+        }
+    }
+
+    /// A context of 128-bit whole numbers (LN-1403): named constants
+    /// beyond 64 bits (and some within), a variable of the full 128-bit
+    /// range computed from them and the 64-bit numbers in scope, written,
+    /// compared, and narrowed into a 64-bit variable, whose range check
+    /// may stop it (L1020). Overflow (L1009) and division by zero (L1002)
+    /// stop it as they stop 64-bit numbers, on every engine.
+    fn wide_ctx(&mut self) -> S {
+        let id = self.id();
+        let name = format!("context_c{}", self.fresh());
+        self.enter_ctx(&name, false, None);
+        let n = self.fresh();
+        let mut b = Block::default();
+        let mut pool = Vec::new();
+        for k in 0..2 + self.rng.below(3) {
+            let c = format!("W{n}_{k}__COUNT_I");
+            let v = self.wide_value();
+            // A constant of 0 or 1 is no divisor worth having.
+            let v = if (-1..=1).contains(&v) { v + 7 } else { v };
+            b.decls.push(S::Decl {
+                id: self.id(),
+                kw: "constant",
+                name: c.clone(),
+                shape: String::new(),
+                range: String::new(),
+                init: Some(Init::E(E::raw(wide_lit(v)))),
+            });
+            pool.push(c);
+        }
+        let x = format!("x{n}__count_i");
+        let first = self.wide_expr(&pool, 1);
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: x.clone(),
+            shape: String::new(),
+            range: format!(" range {} .. {}", wide_lit(i128::MIN), wide_lit(i128::MAX)),
+            init: Some(Init::E(first)),
+        });
+        let w = format!("w{n}__count_i");
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: w.clone(),
+            shape: String::new(),
+            range: int_range_text((MIN, MAX)),
+            init: Some(Init::E(E::raw("0"))),
+        });
+        pool.push(x.clone());
+        for _ in 0..2 + self.rng.below(5) {
+            let id = self.id();
+            match self.rng.below(5) {
+                0 | 1 => {
+                    let e = self.wide_expr(&pool, 2);
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(x.clone()),
+                        value: Init::E(e),
+                    });
+                }
+                2 => {
+                    let word = self.rng.pick(WORDS);
+                    b.stmts.push(S::Write {
+                        id,
+                        value: E::raw(format!("\"{word}={{{x}}}\\n\"")),
+                    });
+                }
+                3 => {
+                    // Narrowed into 64 bits: checked where it is stored.
+                    let e = if self.rng.chance(50) {
+                        E::Bin(
+                            "rem",
+                            Box::new(E::raw(x.clone())),
+                            Box::new(self.k(1_000_000_007)),
+                        )
+                    } else {
+                        self.wide_expr(&pool, 1)
+                    };
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(w.clone()),
+                        value: Init::E(e),
+                    });
+                    b.stmts.push(S::Write {
+                        id: self.id(),
+                        value: E::raw(format!("\"{w}={{{w}}}\\n\"")),
+                    });
+                }
+                _ => {
+                    let other = self.wide_expr(&pool, 1);
+                    let op = *self.rng.pick(&["<", "<=", ">", ">=", "==", "!="]);
+                    let cname = format!("context_c{}", self.fresh());
+                    self.enter_ctx(&cname, false, None);
+                    let mut arm = Block::default();
+                    arm.stmts.push(S::Write {
+                        id: self.id(),
+                        value: E::raw(format!("\"{op}\\n\"")),
+                    });
+                    arm.stmts.push(S::Exit {
+                        id: self.id(),
+                        kw: "leave",
+                        target: Some(cname.clone()),
+                        value: None,
+                        guard: None,
+                    });
+                    self.exit_ctx();
+                    b.stmts.push(S::Ctx {
+                        id,
+                        name: cname,
+                        body: Ctx::If(
+                            vec![(
+                                E::Bin(op, Box::new(E::raw(x.clone())), Box::new(other)),
+                                arm,
+                            )],
+                            None,
+                        ),
+                    });
+                }
+            }
+        }
+        b.stmts.push(S::Exit {
+            id: self.id(),
+            kw: "leave",
+            target: Some(name.clone()),
+            value: None,
+            guard: None,
+        });
+        self.ctxs.last_mut().unwrap().left = true;
+        let left = self.exit_ctx();
+        self.last_falls = left;
+        S::Ctx {
+            id,
+            name,
+            body: Ctx::Block(b),
         }
     }
 
