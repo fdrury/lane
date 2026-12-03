@@ -76,9 +76,9 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1513 | 6 | 5 | 4 | 45 | 0 | 0 | 0 | 60 |
+| Help audit, 2026-11-30 | 1450-1536 | 6 | 6 | 4 | 45 | 0 | 0 | 0 | 61 |
 | Advent of Code 2026 feedback | 1514-1535 | 18 | 4 | 0 | 0 | 0 | 0 | 0 | 22 |
-| **Total** | | **295** | **47** | **119** | **390** | **8** | **1** | **2** | **862** |
+| **Total** | | **295** | **48** | **119** | **390** | **8** | **1** | **2** | **863** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -10450,6 +10450,19 @@ test), a generated Markdown view and a trace report; (b) a SQLite
 index built from the Markdown on each commit, queried by tools; (c)
 embeddings for search, to find duplicates (LN-1319 duplicated LN-470);
 (a) and (c) together are possible.
+
+#### LN-1536: A fixed-point step written as a fraction, and steps of thirds
+- Status: decision needed (owner, 2026-12-02: prefers the step written as a fraction, `delta 1/100`, `delta 1/256`, "even thirds")
+- Source: owner, 2026-12-02
+- Rules: R61; L0303, L0304
+
+Today a delta is written `0.01` or `1/256`, and must be 1/N with N's only
+prime factors 2 and 5 (L0304), so every value has an exact decimal.
+Decided in part: the delta is written only as a fraction. Open: (a) any
+N, so `delta 1/3` holds thirds exactly, and a value is printed as a
+fraction or rounded (a third has no exact decimal); (b) N of 2s and 5s
+only, as now. Ada's `small` may be any real; C and Rust's fixed-point
+libraries are binary only.
 
 ## Advent of Code 2026 feedback
 
