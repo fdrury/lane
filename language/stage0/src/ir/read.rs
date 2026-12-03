@@ -456,6 +456,7 @@ impl<'a> Cur<'a> {
         let word = self.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
         Ok(match word {
             "whole" => Type::Whole,
+            "whole128" => Type::Wide,
             "float" => Type::Float,
             "binary32" => {
                 if !self.eat_here(" float") {
@@ -794,6 +795,7 @@ impl<'t> Reader<'t> {
                 self.ir.record_types.push(RecordType {
                     name: name_of(name, span),
                     fields: Vec::new(),
+                    wide: Vec::new(),
                 });
                 self.within = In::Record;
             }
@@ -913,9 +915,11 @@ impl<'t> Reader<'t> {
                         return Err("expected `]`".into());
                     }
                 }
+                let wide = c.eat("wide");
                 c.end()?;
                 let r = self.ir.record_types.last_mut().expect("a record");
                 r.fields.push((name_of(name, span), dims));
+                r.wide.push(wide);
                 Ok(())
             }
             In::Choice => {
@@ -2248,7 +2252,7 @@ fn range(c: &mut Cur) -> R<(u32, u32)> {
 }
 
 /// `lo..hi`.
-fn range_values(c: &mut Cur) -> R<(i64, i64)> {
+fn range_values(c: &mut Cur) -> R<(i128, i128)> {
     c.spaces();
     let lo = c.number_here()?;
     if !c.eat_here("..") {
@@ -2435,6 +2439,12 @@ fn value(c: &mut Cur) -> R<Value> {
         w if w.starts_with('<') => {
             return Err(format!("a constant `{w}` can't be read back"));
         }
+        // A 128-bit whole number (LN-1403).
+        w if w.ends_with('w') => Value::Wide(
+            w[..w.len() - 1]
+                .parse()
+                .map_err(|_| format!("`{w}` is no constant"))?,
+        ),
         w => Value::Int(w.parse().map_err(|_| format!("`{w}` is no constant"))?),
     })
 }

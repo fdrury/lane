@@ -163,7 +163,7 @@ pub struct Certificate {
     pub ir_hash: String,
     pub start: String,
     /// Each claimed range: of the value, or of each element of an array.
-    pub claims: BTreeMap<Target, (i64, i64)>,
+    pub claims: BTreeMap<Target, (i128, i128)>,
     /// Each obligation: its number, kind, and instruction.
     pub obligations: Vec<(u32, String, u32)>,
     /// Each decided line: its number, and its lines after the header.
@@ -316,7 +316,7 @@ pub fn read(text: &str) -> Result<Certificate, String> {
         Some((k, l)) => return Err(format!("line {k}: `{l}` isn't `lane-proof {FORMAT}`")),
         None => return Err("an empty certificate".into()),
     }
-    let range = |s: &str| -> Option<(i64, i64)> {
+    let range = |s: &str| -> Option<(i128, i128)> {
         let (lo, hi) = s.split_once("..")?;
         Some((lo.parse().ok()?, hi.parse().ok()?))
     };
@@ -667,7 +667,7 @@ pub fn check(ir: &Program, ir_text: &str, cert: &Certificate) -> Result<Verdict,
             ));
         }
     }
-    let mut kept: BTreeMap<Target, (i64, i64)> = cert.claims.clone();
+    let mut kept: BTreeMap<Target, (i128, i128)> = cert.claims.clone();
     let mut avs;
     loop {
         let mut c = Checker {
@@ -779,7 +779,7 @@ fn arith(op: BinOp, a: I, b: I) -> Option<I> {
 
 struct Checker<'a> {
     ir: &'a Program,
-    claims: &'a BTreeMap<Target, (i64, i64)>,
+    claims: &'a BTreeMap<Target, (i128, i128)>,
     avs: Vec<Av>,
     broken: Vec<Target>,
 }
@@ -806,9 +806,11 @@ impl Checker<'_> {
     }
 
     fn claim(&self, t: Target) -> Option<I> {
+        // A claim beyond what the intervals hold is none (LN-1403).
         self.claims
             .get(&t)
-            .map(|(lo, hi)| I::new(*lo as i128, *hi as i128))
+            .filter(|(lo, hi)| lo.unsigned_abs() < BIG as u128 && hi.unsigned_abs() < BIG as u128)
+            .map(|(lo, hi)| I::new(*lo, *hi))
     }
 
     fn target(func: Option<u32>, slot: Slot) -> Option<Target> {
@@ -834,7 +836,18 @@ impl Checker<'_> {
         }
     }
 
+    /// The abstract value of instruction `at`. A 128-bit whole number
+    /// (LN-1403) is anything to this checker: its intervals stop at
+    /// `2^100`, so it verifies no claim about one.
     fn step(&mut self, func: Option<u32>, at: u32, args: &[Av]) -> Av {
+        let v = self.step_value(func, at, args);
+        if *self.ir.ty(at).present() == crate::types::Type::Wide {
+            return Av::Any;
+        }
+        v
+    }
+
+    fn step_value(&mut self, func: Option<u32>, at: u32, args: &[Av]) -> Av {
         let ir = self.ir;
         let int = |k: usize| match args.get(k) {
             Some(Av::Int(i)) => Some(*i),

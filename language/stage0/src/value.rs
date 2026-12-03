@@ -18,9 +18,14 @@ use crate::span::Span;
 /// copies first only if the value is shared (`Rc::make_mut`). Parameters
 /// are read-only (R37), so an argument is never copied at all; a copy is
 /// still a copy as far as any program can tell.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
+    /// A whole number whose range goes beyond 64 bits (LN-1403): 128 bits.
+    /// It is the same number as an `Int` of the same value (`==`, order,
+    /// display); the static type of an operation, not which of the two
+    /// holds its operands, says how wide its arithmetic is.
+    Wide(i128),
     /// A float (`_f`, R59): binary64, never NaN or infinite (`floats.rs`).
     Float(f64),
     /// A float of a unit whose recipe says `float 32` (LN-620): binary32,
@@ -49,7 +54,68 @@ pub enum Value {
     Collection(Rc<Collection>),
 }
 
+impl PartialEq for Value {
+    fn eq(&self, o: &Value) -> bool {
+        use Value::*;
+        match (self, o) {
+            (Int(a), Int(b)) => a == b,
+            (Wide(a), Wide(b)) => a == b,
+            (Int(a), Wide(b)) | (Wide(b), Int(a)) => i128::from(*a) == *b,
+            (Float(a), Float(b)) => a == b,
+            (Float32(a), Float32(b)) => a == b,
+            (Char(a), Char(b)) => a == b,
+            (Bool(a), Bool(b)) => a == b,
+            (Bits { value: a, width: x }, Bits { value: b, width: y }) => a == b && x == y,
+            (Array(a), Array(b)) => a == b,
+            (Null, Null) => true,
+            (
+                Choice {
+                    index: a,
+                    member: m,
+                },
+                Choice {
+                    index: b,
+                    member: n,
+                },
+            ) => a == b && m == n,
+            (Record(a), Record(b)) => a == b,
+            (Collection(a), Collection(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 impl Value {
+    /// A whole number's value, as 128 bits (an `Int` or a `Wide`).
+    pub(crate) fn whole(&self) -> Option<i128> {
+        match self {
+            Value::Int(i) => Some(i128::from(*i)),
+            Value::Wide(w) => Some(*w),
+            _ => None,
+        }
+    }
+
+    /// The value as 128 bits if it is a whole number (LN-1403), else as it
+    /// is.
+    pub(crate) fn widened(self) -> Value {
+        match self {
+            Value::Int(i) => Value::Wide(i128::from(i)),
+            v => v,
+        }
+    }
+
+    /// A whole number as 64 bits if it fits (a `Wide` stored where a
+    /// 64-bit range is checked), else as it is.
+    pub(crate) fn narrowed(self) -> Value {
+        match self {
+            Value::Wide(w) => match i64::try_from(w) {
+                Ok(i) => Value::Int(i),
+                Err(_) => Value::Wide(w),
+            },
+            v => v,
+        }
+    }
+
     /// An array of these items.
     pub(crate) fn array(items: Vec<Value>) -> Value {
         Value::Array(Arr::new(items))
@@ -404,7 +470,7 @@ pub(crate) fn bits_width(norm: &str) -> Option<u8> {
 impl Value {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
-            Value::Int(_) => "number",
+            Value::Int(_) | Value::Wide(_) => "number",
             Value::Float(_) => "float",
             Value::Float32(_) => "binary32 float",
             Value::Char(_) => "character",
@@ -422,6 +488,7 @@ impl Value {
     pub fn display(&self) -> String {
         match self {
             Value::Int(i) => i.to_string(),
+            Value::Wide(w) => w.to_string(),
             Value::Float(x) => crate::floats::show(*x),
             Value::Float32(x) => crate::floats::show(f64::from(*x)),
             Value::Char(c) => (*c as char).to_string(),
@@ -710,9 +777,15 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
     }
     let value = match (&*v, value) {
         (Value::Bits { width, .. }, b @ Value::Bits { .. }) => size_bits(b, *width, span)?,
+        // A whole number is held as 64 or 128 bits, whichever it fits
+        // (LN-1403): the static type of an operation, not the form, says
+        // how wide its arithmetic is.
+        (Value::Wide(_) | Value::Int(_), w @ Value::Wide(_)) => w.narrowed(),
+        (Value::Wide(_), Value::Int(i)) => Value::Int(i),
         (_, other) => other,
     };
-    if std::mem::discriminant(v) != std::mem::discriminant(&value) {
+    let whole = v.whole().is_some() && value.whole().is_some();
+    if std::mem::discriminant(v) != std::mem::discriminant(&value) && !whole {
         return Err(rt(
             "L1010",
             span,

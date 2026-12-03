@@ -45,9 +45,49 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{
-    add_b, mul_b, show, shown, Bound, ContractEntry, ContractKind, Fa, Fact, FnSig, Iv, LoopBound,
-    PTerm, Rel, Report, Subject, UnboundedLoop, ARGUMENTS, INF,
+    show, shown, Big, Bound, ContractEntry, ContractKind, Fa, Fact, FnSig, Iv, LoopBound, PTerm,
+    Rel, Report, Subject, UnboundedLoop, ARGUMENTS,
 };
+
+/// Relations keep `i128` coefficients and constants: one of `2^100` or
+/// more in size is unbounded to them, as an interval's bound of `INF` is
+/// to the intervals. A 128-bit value's bound beyond it is unbounded here,
+/// so no relation is drawn from it (LN-1403).
+pub(super) const INF: i128 = 1 << 100;
+
+fn add_b(a: i128, b: i128) -> i128 {
+    if a.unsigned_abs() >= INF as u128 {
+        return a.signum() * INF;
+    }
+    if b.unsigned_abs() >= INF as u128 {
+        return b.signum() * INF;
+    }
+    (a + b).clamp(-INF, INF)
+}
+
+fn mul_b(a: i128, b: i128) -> i128 {
+    if a == 0 || b == 0 {
+        return 0;
+    }
+    let sign = a.signum() * b.signum();
+    if a.unsigned_abs() >= INF as u128 || b.unsigned_abs() >= INF as u128 {
+        return sign * INF;
+    }
+    match a.checked_mul(b) {
+        Some(p) => p.clamp(-INF, INF),
+        None => sign * INF,
+    }
+}
+
+/// An interval's bound as the relations hold it: `INF` in size if it is
+/// that large or larger.
+fn small(b: Big) -> i128 {
+    match b.to_i128() {
+        Some(v) if v.unsigned_abs() < INF as u128 => v,
+        _ if b.is_negative() => -INF,
+        _ => INF,
+    }
+}
 use crate::ast::*;
 
 /// A value a relation can name (see the module comment).
@@ -144,7 +184,11 @@ impl Lin {
     }
 
     fn usable(&self) -> bool {
-        self.k.abs() < INF && self.terms.iter().all(|(_, c)| c.abs() < INF)
+        self.k.unsigned_abs() < INF as u128
+            && self
+                .terms
+                .iter()
+                .all(|(_, c)| c.unsigned_abs() < INF as u128)
     }
 }
 
@@ -390,15 +434,17 @@ impl<'p> Fa<'p, '_> {
         // subject - bound <= -gap, or bound - subject <= -gap.
         let mut push = |upper: bool, gap: i128| {
             let lin = if upper {
-                if rest.hi >= INF {
+                if small(rest.hi) >= INF {
                     return;
                 }
-                s.plus(&bl, -1).plus(&Lin::konst(add_b(gap, -rest.hi)), 1)
+                s.plus(&bl, -1)
+                    .plus(&Lin::konst(add_b(gap, -small(rest.hi))), 1)
             } else {
-                if rest.lo <= -INF {
+                if small(rest.lo) <= -INF {
                     return;
                 }
-                bl.plus(&s, -1).plus(&Lin::konst(add_b(gap, rest.lo)), 1)
+                bl.plus(&s, -1)
+                    .plus(&Lin::konst(add_b(gap, small(rest.lo))), 1)
             };
             if lin.terms.is_empty() || !lin.usable() {
                 return;
@@ -505,10 +551,10 @@ impl<'p> Fa<'p, '_> {
     /// Show `value <= limit` by the relations, with a reason, or `None`.
     pub(super) fn rel_le(&self, value: &Linear, limit: i128, facts: &[Fact]) -> Option<String> {
         let (lin, rest) = value;
-        if rest.hi >= INF || lin.terms.is_empty() {
+        if small(rest.hi) >= INF || lin.terms.is_empty() {
             return None;
         }
-        let want = add_b(limit, -rest.hi);
+        let want = add_b(limit, -small(rest.hi));
         let (ub, used) = self.rel_ub(lin, want, facts);
         if ub > want || used.is_empty() {
             return None;
@@ -555,8 +601,8 @@ impl Search<'_, '_, '_> {
         let mut ub = goal.k;
         for &(t, c) in &goal.terms {
             let iv = self.iv(t);
-            let b = if c > 0 { iv.hi } else { iv.lo };
-            if b.abs() >= INF {
+            let b = if c > 0 { small(iv.hi) } else { small(iv.lo) };
+            if b.unsigned_abs() >= INF as u128 {
                 return INF;
             }
             ub = add_b(ub, mul_b(c, b));
@@ -639,9 +685,9 @@ impl<'p> Fa<'p, '_> {
             };
             // c·x_old = c·x_new - c·added - c·r, and -c·r is at least m.
             let m = if c > 0 {
-                mul_b(-c, rest.hi)
+                mul_b(-c, small(rest.hi))
             } else {
-                mul_b(-c, rest.lo)
+                mul_b(-c, small(rest.lo))
             };
             let lin = r.lin.plus(&added, -c).plus(&Lin::konst(m), 1);
             if !lin.usable() || lin.terms.is_empty() {
@@ -676,15 +722,15 @@ impl<'p> Fa<'p, '_> {
         if let Some((l, r)) = self.lin_of(e, facts) {
             if !l.terms.is_empty() {
                 let why = format!("`{name} = {}`", show(e));
-                if r.hi < INF {
+                if small(r.hi) < INF {
                     out.push(Relation {
-                        lin: x.plus(&l, -1).plus(&Lin::konst(-r.hi), 1),
+                        lin: x.plus(&l, -1).plus(&Lin::konst(-small(r.hi)), 1),
                         why: why.clone(),
                     });
                 }
-                if r.lo > -INF {
+                if small(r.lo) > -INF {
                     out.push(Relation {
-                        lin: l.plus(&x, -1).plus(&Lin::konst(r.lo), 1),
+                        lin: l.plus(&x, -1).plus(&Lin::konst(small(r.lo)), 1),
                         why,
                     });
                 }
@@ -705,9 +751,11 @@ impl<'p> Fa<'p, '_> {
                             Some(ExprKind::Str(s)) => s.len() as i128,
                             _ => 0,
                         };
-                        if r.lo > -INF {
+                        if small(r.lo) > -INF {
                             out.push(Relation {
-                                lin: x.plus(&len, -1).plus(&Lin::konst(add_b(p, -r.lo)), 1),
+                                lin: x
+                                    .plus(&len, -1)
+                                    .plus(&Lin::konst(add_b(p, -small(r.lo))), 1),
                                 why: format!(
                                     "`{name}` is where `{}` is found in `{}`, so it ends inside",
                                     args.first().map(show).unwrap_or_default(),
@@ -762,19 +810,21 @@ impl<'p> Fa<'p, '_> {
                 }
                 let why = format!("`{}`'s `-- ensures {}` (LN-600)", callee.text, show(c));
                 let upper = |gap: i128| Relation {
-                    lin: x.plus(&l, -1).plus(&Lin::konst(add_b(gap, -r.hi)), 1),
+                    lin: x
+                        .plus(&l, -1)
+                        .plus(&Lin::konst(add_b(gap, -small(r.hi))), 1),
                     why: why.clone(),
                 };
                 let lower = |gap: i128| Relation {
-                    lin: l.plus(&x, -1).plus(&Lin::konst(add_b(gap, r.lo)), 1),
+                    lin: l.plus(&x, -1).plus(&Lin::konst(add_b(gap, small(r.lo))), 1),
                     why: why.clone(),
                 };
                 match rel {
-                    Rel::Lt if r.hi < INF => out.push(upper(1)),
-                    Rel::Le if r.hi < INF => out.push(upper(0)),
-                    Rel::Gt if r.lo > -INF => out.push(lower(1)),
-                    Rel::Ge if r.lo > -INF => out.push(lower(0)),
-                    Rel::Eq if r.hi < INF && r.lo > -INF => {
+                    Rel::Lt if small(r.hi) < INF => out.push(upper(1)),
+                    Rel::Le if small(r.hi) < INF => out.push(upper(0)),
+                    Rel::Gt if small(r.lo) > -INF => out.push(lower(1)),
+                    Rel::Ge if small(r.lo) > -INF => out.push(lower(0)),
+                    Rel::Eq if small(r.hi) < INF && small(r.lo) > -INF => {
                         out.push(upper(0));
                         out.push(lower(0));
                     }
@@ -963,8 +1013,8 @@ impl<'p> Fa<'p, '_> {
                         continue;
                     }
                     let goal = la.plus(lb, -1);
-                    let extra = add_b(ra.hi, -rb.lo);
-                    if extra.abs() >= INF {
+                    let extra = add_b(small(ra.hi), -small(rb.lo));
+                    if extra.unsigned_abs() >= INF as u128 {
                         continue;
                     }
                     let ub = if goal.terms.is_empty() {
@@ -973,7 +1023,7 @@ impl<'p> Fa<'p, '_> {
                         self.rel_ub_with(&rels, &goal, -1, facts).0
                     };
                     let c = add_b(ub, extra);
-                    if c.abs() < INF {
+                    if c.unsigned_abs() < INF as u128 {
                         out.push((a, b, c));
                     }
                 }
@@ -1027,11 +1077,11 @@ impl Fa<'_, '_> {
         let v = self.lin_of(value, facts)?;
         let mut whys = Vec::new();
         if j.hi > range.hi {
-            whys.push(self.rel_le(&v, range.hi, facts)?);
+            whys.push(self.rel_le(&v, small(range.hi), facts)?);
         }
         if j.lo < range.lo {
             let neg = (v.0.scaled(-1), v.1.neg());
-            whys.push(self.rel_le(&neg, -range.lo, facts)?);
+            whys.push(self.rel_le(&neg, small(-range.lo), facts)?);
         }
         (!whys.is_empty()).then(|| whys.join("; "))
     }
@@ -1053,10 +1103,10 @@ impl<'p> Fa<'p, '_> {
         let why = format!("`{} {} {}`", show(lhs), rel_word(rel), show(rhs));
         let mut rels = Vec::new();
         let mut upper = |gap: i128| {
-            if r.lo > -INF {
+            if small(r.lo) > -INF {
                 // d + r <= -gap, with r at least r.lo: d + r.lo + gap <= 0.
                 rels.push(Relation {
-                    lin: d.plus(&Lin::konst(add_b(r.lo, gap)), 1),
+                    lin: d.plus(&Lin::konst(add_b(small(r.lo), gap)), 1),
                     why: why.clone(),
                 });
             }
@@ -1067,10 +1117,10 @@ impl<'p> Fa<'p, '_> {
             _ => {}
         }
         match rel {
-            Rel::Gt | Rel::Ge | Rel::Eq if r.hi < INF => {
+            Rel::Gt | Rel::Ge | Rel::Eq if small(r.hi) < INF => {
                 let gap = if rel == Rel::Gt { 1 } else { 0 };
                 rels.push(Relation {
-                    lin: d.scaled(-1).plus(&Lin::konst(add_b(gap, -r.hi)), 1),
+                    lin: d.scaled(-1).plus(&Lin::konst(add_b(gap, -small(r.hi))), 1),
                     why: why.clone(),
                 });
             }
@@ -1148,7 +1198,7 @@ impl Fa<'_, '_> {
     /// the bound holds on every run that doesn't stop.
     fn loop_bound(&self, c: usize) -> LoopBound {
         let ctx = &self.ctxs[c];
-        let built = self.ctx_ub(c);
+        let built = small(self.ctx_ub(c));
         let measured = ctx
             .blocks
             .iter()
@@ -1157,7 +1207,7 @@ impl Fa<'_, '_> {
             .and_then(|p| {
                 let start = ctx.start.as_ref()?;
                 let iv = self.eval(&p.expr, start)?;
-                (iv.hi < INF).then(|| (iv.hi.max(0), shown(&p.expr)))
+                (small(iv.hi) < INF).then(|| (small(iv.hi).max(0), shown(&p.expr)))
             });
         let (restarts, how) = match (built < INF, measured) {
             (true, Some((m, e))) if m < built => {
@@ -1254,9 +1304,14 @@ impl Fa<'_, '_> {
                 show(e)
             ));
         };
-        let passes = at.filter(|iv| iv.hi < INF).map_or(String::new(), |iv| {
-            format!(", so the loop makes at most {} passes", add_b(iv.hi, 1))
-        });
+        let passes = at
+            .filter(|iv| small(iv.hi) < INF)
+            .map_or(String::new(), |iv| {
+                format!(
+                    ", so the loop makes at most {} passes",
+                    add_b(small(iv.hi), 1)
+                )
+            });
         Ok(format!(
             "`{}` is at least 0 where the block starts, and `{by}` moves it down on every pass{passes}",
             show(e)

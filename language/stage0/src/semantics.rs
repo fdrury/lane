@@ -59,12 +59,6 @@ impl Fault {
     }
 }
 
-/// Does an exact value fit a whole number? (The ranges and the unit
-/// checker compute exactly in 128 bits and ask this.)
-pub fn fits(v: i128) -> bool {
-    i64::try_from(v).is_ok()
-}
-
 /// An exact value as a whole number, or an overflow.
 pub fn narrow(v: i128) -> Result<i64, Fault> {
     i64::try_from(v).map_err(|_| Fault::Overflow)
@@ -151,6 +145,119 @@ pub fn binary(op: BinOp, a: i64, b: i64) -> Option<Result<i64, Fault>> {
         BinOp::Mod => modulo(a, b),
         _ => return None,
     })
+}
+
+/// Whole numbers whose range goes beyond 64 bits (LN-1403): held in 128
+/// bits, with the same operators and the same faults, every intermediate
+/// fitting 128 bits. A 64-bit value meeting a 128-bit one is widened
+/// first, which is exact.
+pub mod wide {
+    use super::Fault;
+    use crate::ast::{BinOp, Rounding};
+
+    /// A literal's digits as a 128-bit whole number.
+    pub fn literal(digits: &str) -> Option<i128> {
+        digits.replace('_', "").parse::<i128>().ok()
+    }
+
+    /// `-digits`, where `2^127` gives `MIN`.
+    pub fn negative_literal(digits: &str) -> Option<i128> {
+        format!("-{}", digits.replace('_', "")).parse::<i128>().ok()
+    }
+
+    /// `a / b`, rounded as written (R104). Only `MIN / -1` overflows.
+    pub fn divide(a: i128, b: i128, rounding: Rounding) -> Result<i128, Fault> {
+        if b == 0 {
+            return Err(Fault::DivideByZero);
+        }
+        let q = a.checked_div(b).ok_or(Fault::Overflow)?;
+        let r = a.checked_rem(b).ok_or(Fault::Overflow)?;
+        if r == 0 {
+            return Ok(q);
+        }
+        // The exact quotient's sign; the remainder has the dividend's.
+        let negative = (r < 0) != (b < 0);
+        let away = match rounding {
+            Rounding::Exact | Rounding::TowardZero => false,
+            Rounding::AwayFromZero => true,
+            Rounding::TowardNegative => negative,
+            Rounding::TowardPositive => !negative,
+            Rounding::NearestEven => {
+                let (r, d) = (r.unsigned_abs(), b.unsigned_abs());
+                match r.cmp(&(d - r)) {
+                    std::cmp::Ordering::Less => false,
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Equal => q % 2 != 0,
+                }
+            }
+        };
+        if !away {
+            return Ok(q);
+        }
+        let s = if negative { -1 } else { 1 };
+        q.checked_add(s).ok_or(Fault::Overflow)
+    }
+
+    /// `a rem b` (R64): `MIN rem -1` is 0.
+    pub fn remainder(a: i128, b: i128) -> Result<i128, Fault> {
+        if b == 0 {
+            return Err(Fault::DivideByZero);
+        }
+        Ok(a.checked_rem(b).unwrap_or(0))
+    }
+
+    /// `a mod b` (R64): with `b`'s sign.
+    pub fn modulo(a: i128, b: i128) -> Result<i128, Fault> {
+        let r = remainder(a, b)?;
+        Ok(if r != 0 && ((r < 0) != (b < 0)) {
+            r + b
+        } else {
+            r
+        })
+    }
+
+    pub fn negate(a: i128) -> Result<i128, Fault> {
+        a.checked_neg().ok_or(Fault::Overflow)
+    }
+
+    pub fn absolute(a: i128) -> Result<i128, Fault> {
+        a.checked_abs().ok_or(Fault::Overflow)
+    }
+
+    /// A whole-number operator on two 128-bit whole numbers. `None` for an
+    /// operator that isn't arithmetic.
+    pub fn binary(op: BinOp, a: i128, b: i128) -> Option<Result<i128, Fault>> {
+        Some(match op {
+            BinOp::Add => a.checked_add(b).ok_or(Fault::Overflow),
+            BinOp::Sub => a.checked_sub(b).ok_or(Fault::Overflow),
+            BinOp::Mul => a.checked_mul(b).ok_or(Fault::Overflow),
+            BinOp::Div(rounding) => divide(a, b, rounding),
+            BinOp::Rem => remainder(a, b),
+            BinOp::Mod => modulo(a, b),
+            _ => return None,
+        })
+    }
+
+    /// A unit conversion of a 128-bit value: `(x * num + add) / den`,
+    /// rounded once. Its product and sum must fit 128 bits too (LN-1574):
+    /// a 64-bit value's conversion is exact inside because 128 bits hold
+    /// its product; a 128-bit one's would need 192.
+    pub fn convert(
+        x: i128,
+        num: i64,
+        add: i64,
+        den: i64,
+        rounding: Rounding,
+    ) -> Result<i128, Fault> {
+        if den == 0 {
+            return Err(Fault::DivideByZero);
+        }
+        let p = x
+            .checked_mul(i128::from(num))
+            .and_then(|p| p.checked_add(i128::from(add)))
+            .ok_or(Fault::Overflow)?;
+        divide(p, i128::from(den), rounding)
+    }
 }
 
 /// A unit conversion (R25, R101): `(x * num + add) / den`, exact inside

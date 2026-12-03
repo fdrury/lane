@@ -25,12 +25,14 @@ pub(super) struct Cong {
     pub r: i128,
 }
 
-fn gcd(a: i128, b: i128) -> i128 {
-    let (mut a, mut b) = (a.abs(), b.abs());
+/// The greatest common divisor; `None` if it is 2^127, which no `i128`
+/// holds (two 128-bit bounds' difference, LN-1403).
+fn gcd(a: i128, b: i128) -> Option<i128> {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a
+    i128::try_from(a).ok()
 }
 
 impl Cong {
@@ -52,20 +54,26 @@ impl Cong {
     }
 
     pub fn join(self, o: Cong) -> Cong {
-        let m = gcd(gcd(self.m, o.m), self.r - o.r);
-        Cong { m, r: self.r }.norm()
+        let m = gcd(self.m, o.m).and_then(|g| gcd(g, self.r.checked_sub(o.r)?));
+        match m {
+            Some(m) => Cong { m, r: self.r }.norm(),
+            None => Cong::TOP,
+        }
     }
 
+    /// A sum beyond 128 bits says nothing.
     fn add(self, o: Cong) -> Cong {
-        Cong {
-            m: gcd(self.m, o.m),
-            r: self.r.saturating_add(o.r),
+        match (gcd(self.m, o.m), self.r.checked_add(o.r)) {
+            (Some(m), Some(r)) => Cong { m, r }.norm(),
+            _ => Cong::TOP,
         }
-        .norm()
     }
 
     fn scale(self, k: i128) -> Cong {
-        match (self.m.checked_mul(k.abs()), self.r.checked_mul(k)) {
+        match (
+            k.checked_abs().and_then(|a| self.m.checked_mul(a)),
+            self.r.checked_mul(k),
+        ) {
             (Some(m), Some(r)) => Cong { m, r }.norm(),
             _ => Cong::TOP,
         }

@@ -351,7 +351,7 @@ pub struct FuncInfo {
     /// Its static type: what it returns (`Void` for nothing).
     pub ty: Type,
     /// A whole-number result's declared range (R22).
-    pub result_range: Option<(i64, i64)>,
+    pub result_range: Option<(i128, i128)>,
     /// The cycle of routines it is in, if it recurses (R5, LN-065): an
     /// index into `Program::cycles`.
     pub cycle: Option<u32>,
@@ -391,7 +391,7 @@ pub struct SlotInfo {
     /// value, or of each element of an array. Every store into the slot is
     /// checked or proved to keep it (5.2a), so a certificate may claim it
     /// (`proofcheck.rs`).
-    pub range: Option<(i64, i64)>,
+    pub range: Option<(i128, i128)>,
 }
 
 impl SlotInfo {
@@ -420,6 +420,9 @@ impl SlotInfo {
 pub struct RecordType {
     pub name: Name,
     pub fields: Vec<(Name, Vec<Option<u64>>)>,
+    /// Each field that holds 128-bit whole numbers (LN-1403): its range
+    /// goes beyond 64 bits, which its name doesn't say.
+    pub wide: Vec<bool>,
 }
 
 /// What became of a run-time check (R100): emitted, or left out because
@@ -466,7 +469,7 @@ pub type Conversion = (
 /// Each range check: low, high, the destination (for messages), for an
 /// audited one its proof, and the N of a fixed-point destination's delta
 /// 1/N (0: a whole number, LN-108).
-pub type RangeSpec = (i64, i64, String, Option<String>, u64);
+pub type RangeSpec = (i128, i128, String, Option<String>, u64);
 /// Each text literal with holes: its parts (`None` for a hole) and the
 /// capacity of the text it gives (`None`: its length, LN-195), and the N
 /// of each hole's fixed-point delta 1/N (0: not fixed point, LN-108).
@@ -853,7 +856,9 @@ impl Program {
         let last = operands.last().map(|&o| self.ty(o));
         let ty = match op {
             // An operator's template is chosen by what it works on (a
-            // comparison's result is always a flag).
+            // comparison's result is always a flag): 128 bits if either
+            // operand is (LN-1403).
+            Op::Binary(_) if last.is_some_and(|t| *t == Type::Wide) => last,
             Op::Binary(_) | Op::LogicEnd(_) => first,
             // A store's by what it stores: the value comes first ...
             Op::StorePath(..) | Op::MapStore(_) | Op::ViewStore(..) => first,
@@ -1002,6 +1007,8 @@ fn binop_name(op: BinOp) -> &'static str {
 pub fn machine_type(t: &Type) -> String {
     match t {
         Type::Whole => "i64".into(),
+        // Two words, kept in memory (LN-1403).
+        Type::Wide => "i128".into(),
         Type::Float => "f64".into(),
         // Held as the binary64 value equal to it, computed at binary32
         // (LN-620).

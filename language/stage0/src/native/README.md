@@ -146,6 +146,7 @@ Each value's machine type is fixed when compiling:
 | Type | Machine form |
 |------|--------------|
 | whole number (`_i`, or a name with no type) | 64-bit signed whatever its declared range (widths from ranges come next, R86), every `+ - *` and `/` checked for overflow (L1009) |
+| 128-bit whole number (`_i` whose declared range goes beyond 64 bits, LN-1403) | its low word, then its high word, two's complement, kept in memory as a record is (`AggKind::Wide`, `codegen/wide.rs`): stored, copied, passed by address and returned through a result slot by the record code; `+ -` and negation in place (`add`/`adc`, `sub`/`sbb`, the high word's overflow flag), `*`, `/` by each rounding, `rem`, `mod`, comparison, text and `parse_integer` by the routines of `wide_runtime.rs`; a 64-bit operand widens (`cqo`), and a 128-bit value narrows to its low word only where a 64-bit range is checked or proved |
 | float (`_f`, R116) | the 64 bits of an IEEE 754 binary64 value, held like a whole number and computed in `xmm0` and `xmm1` by SSE2 scalar instructions only (no x87, no FMA; `codegen/floats.rs`); a divisor of zero is L1002 and an infinite result L1009; shown by `fmt_f64` (`runtime.rs`) as its exact decimal, as `floats::show` |
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
@@ -313,7 +314,7 @@ register:
   far as they need, so a view to the end of a long input costs no more
   than a short one.
   `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` gives
-  null beyond 64 bits, as the VM does (the value is built negative, so
+  null beyond 64 bits (beyond 128 where it is stored straight into a 128-bit number, LN-1571), as the VM does (the value is built negative, so
   `-9_223_372_036_854_775_808` parses). `character_from_code` checks
   0..127 (L1019).
 - **Collection layout:** one block, `[count][head][capacity]` (8 bytes

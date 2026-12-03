@@ -76,20 +76,26 @@ pub fn print_with(ir: &Program, header: &Header) -> String {
     }
     for r in &ir.record_types {
         let _ = writeln!(out, "\nrecord {} {}", name_full(&r.name), span(r.name.span));
-        for (f, dims) in &r.fields {
+        for (k, (f, dims)) in r.fields.iter().enumerate() {
             let dims: String = dims
                 .iter()
                 .map(|d| d.map_or("[?]".to_string(), |n| format!("[{n}]")))
                 .collect();
             let _ = writeln!(
                 out,
-                "  field {} {}{}",
+                "  field {} {}{}{}",
                 name_full(f),
                 span(f.span),
                 if dims.is_empty() {
                     String::new()
                 } else {
                     format!(" {dims}")
+                },
+                // Its whole numbers are 128 bits (LN-1403).
+                if r.wide.get(k).copied().unwrap_or(false) {
+                    " wide"
+                } else {
+                    ""
                 }
             );
         }
@@ -646,6 +652,8 @@ fn decl_info(info: &DeclInfo) -> String {
 pub(super) fn constant(v: &Value) -> String {
     match v {
         Value::Int(i) => i.to_string(),
+        // A 128-bit whole number (LN-1403).
+        Value::Wide(i) => format!("{i}w"),
         // The shortest decimal that reads back as the same float.
         Value::Float(x) => format!("{x:?}"),
         Value::Float32(x) => format!("{x:?}f32"),
@@ -1038,6 +1046,7 @@ fn shape_words(s: &[CutKind]) -> String {
 pub(super) fn type_text(t: &Type) -> String {
     match t {
         Type::Whole => "whole".into(),
+        Type::Wide => "whole128".into(),
         Type::Float => "float".into(),
         Type::Float32 => "binary32 float".into(),
         Type::Character => "character".into(),

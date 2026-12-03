@@ -13,6 +13,10 @@ use crate::value::{mask, rt, Value, R};
 pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Ok(x < y),
+        // A 128-bit whole number on either side (LN-1403).
+        (Value::Int(_) | Value::Wide(_), Value::Int(_) | Value::Wide(_)) => {
+            Ok(a.whole() < b.whole())
+        }
         (Value::Char(x), Value::Char(y)) => Ok(x < y),
         // Members of an ordered choice, by position (LN-300).
         (Value::Choice { index: x, .. }, Value::Choice { index: y, .. }) => Ok(x < y),
@@ -36,6 +40,10 @@ pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
         (Value::Null, _) | (_, Value::Null) => Ok(false),
         (Value::Float(_) | Value::Float32(_), _) | (_, Value::Float(_) | Value::Float32(_)) => {
             Err(fault(crate::types::float_order(), span))
+        }
+        // A 64-bit and a 128-bit whole number (LN-1403).
+        (Value::Int(_) | Value::Wide(_), Value::Int(_) | Value::Wide(_)) => {
+            Ok(a.whole() == b.whole())
         }
         (Value::Record(x), Value::Record(y)) => {
             if x.info.name != y.info.name {
@@ -123,11 +131,13 @@ fn fault(f: crate::types::Fault, span: Span) -> crate::diag::Diagnostic {
 /// overlap means equal.
 pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {
     match (a, b) {
-        (Value::Int(x), Value::Int(y)) => Ok(match x.cmp(y) {
-            std::cmp::Ordering::Greater => 0,
-            std::cmp::Ordering::Equal => 1,
-            std::cmp::Ordering::Less => 2,
-        }),
+        (Value::Int(_) | Value::Wide(_), Value::Int(_) | Value::Wide(_)) => {
+            Ok(match a.whole().cmp(&b.whole()) {
+                std::cmp::Ordering::Greater => 0,
+                std::cmp::Ordering::Equal => 1,
+                std::cmp::Ordering::Less => 2,
+            })
+        }
         (Value::Float(x), Value::Float(y)) => Ok(crate::floats::compare(*x, *y)),
         // Every binary32 value is a binary64 value (LN-620).
         (Value::Float32(x), Value::Float32(y)) => {
@@ -136,8 +146,8 @@ pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {
         (Value::Float(_) | Value::Float32(_), Value::Float(_) | Value::Float32(_)) => {
             Err(fault(crate::types::widths(operand(a), operand(b)), span))
         }
-        (Value::Int(_), Value::Float(_) | Value::Float32(_))
-        | (Value::Float(_) | Value::Float32(_), Value::Int(_)) => {
+        (Value::Int(_) | Value::Wide(_), Value::Float(_) | Value::Float32(_))
+        | (Value::Float(_) | Value::Float32(_), Value::Int(_) | Value::Wide(_)) => {
             Err(fault(crate::types::mixed(operand(a), operand(b)), span))
         }
         _ => Err(rt(
@@ -278,22 +288,20 @@ pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
 
 /// A range check (R22, R98): a whole number
 /// stored into `dest`, whose range is `low..=high`, must lie in it
-/// (L1020). `null` passes.
+/// (L1020). `null` passes. A 128-bit whole number checked against a range
+/// of 64 bits comes out as 64 bits, which it then fits (LN-1403).
 pub(crate) fn range_check(
     v: Value,
-    (low, high, den): (i64, i64, u64),
+    (low, high, den): (i128, i128, u64),
     dest: &str,
     span: Span,
 ) -> R<Value> {
-    if let Value::Int(n) = v {
+    if let Some(n) = v.whole() {
         if n < low || n > high {
             // A fixed-point value and its bounds show as decimals (LN-108).
-            let show = |k: i64| {
-                if den > 0 {
-                    crate::fixed::show(k, den)
-                } else {
-                    k.to_string()
-                }
+            let show = |k: i128| match i64::try_from(k) {
+                Ok(k) if den > 0 => crate::fixed::show(k, den),
+                _ => k.to_string(),
             };
             return Err(rt(
                 "L1020",
@@ -306,6 +314,9 @@ pub(crate) fn range_check(
                 ),
             ));
         }
+        if i64::try_from(low).is_ok() && i64::try_from(high).is_ok() {
+            return Ok(v.narrowed());
+        }
     }
     Ok(v)
 }
@@ -314,6 +325,7 @@ pub(crate) fn range_check(
 fn operand(v: &Value) -> crate::types::Operand {
     match v {
         Value::Int(_) => crate::types::Operand::Whole,
+        Value::Wide(_) => crate::types::Operand::Wide,
         Value::Float32(_) => crate::types::Operand::Float32,
         _ => crate::types::Operand::Float,
     }
@@ -347,6 +359,12 @@ pub(crate) fn convert(
     };
     let x = match v {
         Value::Int(x) => x,
+        // A 128-bit whole number (LN-1403): its product must fit 128 bits.
+        Value::Wide(x) => {
+            return crate::semantics::wide::convert(x, num, add, den, rounding)
+                .map(Value::Wide)
+                .map_err(fail)
+        }
         Value::Null => return Ok(Value::Null),
         // A float: times the factor's nearest binary64 (LN-900), or
         // binary32's (LN-620).
@@ -415,10 +433,18 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
             }
             if matches!(
                 (&l, &r),
-                (Value::Int(_), Value::Float(_) | Value::Float32(_))
-                    | (Value::Float(_) | Value::Float32(_), Value::Int(_))
+                (
+                    Value::Int(_) | Value::Wide(_),
+                    Value::Float(_) | Value::Float32(_)
+                ) | (
+                    Value::Float(_) | Value::Float32(_),
+                    Value::Int(_) | Value::Wide(_)
+                )
             ) {
                 return Err(fault(crate::types::mixed(operand(&l), operand(&r)), span));
+            }
+            if let (Some(a), Some(b), true) = (l.whole(), r.whole(), is_wide(&l, &r)) {
+                return wide_arithmetic(*op, a, b, span);
             }
             let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
                 return Err(rt(
@@ -436,6 +462,9 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
             arithmetic(*op, *a, *b, span)
         }
         BinOp::Rem | BinOp::Mod => {
+            if let (Some(a), Some(b), true) = (l.whole(), r.whole(), is_wide(&l, &r)) {
+                return wide_arithmetic(*op, a, b, span);
+            }
             let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
                 return Err(rt(
                     "L1010",
@@ -483,6 +512,32 @@ pub(crate) fn arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> R<Value> {
             format!("`{}` is not whole-number arithmetic", op.symbol()),
         )),
     }
+}
+
+/// Is either whole number a 128-bit one (LN-1403)? Then the operation is
+/// done in 128 bits.
+fn is_wide(l: &Value, r: &Value) -> bool {
+    matches!(l, Value::Wide(_)) || matches!(r, Value::Wide(_))
+}
+
+/// A whole-number operator in 128 bits (`semantics::wide`, LN-1403).
+pub(crate) fn wide_arithmetic(op: BinOp, a: i128, b: i128, span: Span) -> R<Value> {
+    match crate::semantics::wide::binary(op, a, b) {
+        Some(Ok(v)) => Ok(Value::Wide(v)),
+        Some(Err(f)) => Err(rt(f.code(), span, f.message())),
+        None => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` is not whole-number arithmetic", op.symbol()),
+        )),
+    }
+}
+
+/// `-a` on a 128-bit whole number (LN-1403).
+pub(crate) fn negate_wide(a: i128, span: Span) -> R<Value> {
+    crate::semantics::wide::negate(a)
+        .map(Value::Wide)
+        .map_err(|f| rt(f.code(), span, f.message()))
 }
 
 /// A float operator on two binary32 floats (`floats::binary32`, LN-620).

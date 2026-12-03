@@ -327,10 +327,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whole number written in binary or hex and named (LN-994, LN-1144) is at most 2^63 \
       - 1 (`0x7FFF_FFFF_FFFF_FFFF__count_i`): `constant ALL_ONES__COUNT_I := \
       0xFFFF_FFFF_FFFF_FFFF__count_i;` is this error, and a 64-bit raw code belongs in a \
-      bit pattern (`ALL_ONES__BITS64`). A whole number written in decimal is a 64-bit \
-      one too (LN-1343): at most `9_223_372_036_854_775_807`, and \
-      `9_223_372_036_854_775_808` only straight after a `-`, the least whole number; \
-      `constant BIG__COUNT_I := 9_999_999_999_999_999_999__count_i;` is this error when \
+      bit pattern (`ALL_ONES__BITS64`). A whole number written in decimal is at most 128 \
+      bits (LN-1343, LN-1403): one beyond 64 bits is a 128-bit one, as a range beyond 64 \
+      bits makes a value one (L0866), up to \
+      `170_141_183_460_469_231_731_687_303_715_884_105_727`, and \
+      `170_141_183_460_469_231_731_687_303_715_884_105_728` only straight after a `-`, \
+      the least whole number; `constant BIG__COUNT_I := \
+      999_999_999_999_999_999_999_999_999_999_999_999_999__count_i;` is this error when \
       checking, never a stop when the program runs.",
     ),
     (
@@ -3790,6 +3793,27 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Rust's `map` and Python's `map` take a closure; Ada and C write the loop.\n\
       Fix: declare the function, `function clamped__volts_i(v__volts_i range ..., \
       limit__volts_i range ...) range ... { ... }`, and pass its name.",
+    ),
+    (
+        "L0866",
+        "A 128-bit whole number where a 64-bit one is needed",
+        "A whole number whose declared range goes beyond 64 bits is held in 128 (LN-1403), \
+      as Ada lets a range choose its type: a literal or a constant beyond 64 bits is one \
+      too, and so is an operation with one as an operand. It is computed with, compared, \
+      stored, passed, returned, kept in arrays, records and collections, shown in a hole, \
+      and parsed (`parse_integer()` stored straight into one). A 64-bit number widens to it \
+      exactly wherever they meet. It narrows to 64 bits only where it is stored into a \
+      declared range of 64 bits, which is checked (L1020). Anywhere else a 64-bit number is \
+      needed, a 128-bit one is this error: an index or a view's bracket, an array's size, \
+      the argument of a built-in other than `minimum`, `maximum`, `absolute_value`, \
+      `to_count` and `compare`, a shift's amount, the value an `on` chooses by, a \
+      recursion's measure, a hole with a bakery format, and an array operation on 128-bit \
+      elements. `variable c__character := character_from_code(100_000_000_000_000_000_000__count_i);` \
+      is this error. Rust and Ada convert explicitly; C and `_BitInt(128)` narrow silently; \
+      Zig refuses a narrowing at compile time and asks for `@intCast`.\n\
+      Fix: store the value first in a variable whose declared range fits 64 bits, which \
+      checks that it fits: `variable code__count_i range 0 .. 127__count_i := 100__count_i;`, \
+      then use that name.",
     ),
     (
         "L0870",

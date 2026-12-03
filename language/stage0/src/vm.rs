@@ -221,6 +221,15 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Is the value the instruction at `at` gives a 128-bit whole number
+    /// (LN-1403), or a nullable one?
+    fn gives_wide(&self, at: usize) -> bool {
+        self.ir
+            .types
+            .get(at)
+            .is_some_and(|&t| *self.ir.type_table[t as usize].present() == crate::types::Type::Wide)
+    }
+
     fn pop(&mut self) -> Value {
         self.stack.pop().expect("stack underflow")
     }
@@ -443,6 +452,16 @@ impl<'a> Vm<'a> {
                 Op::Binary(op) => {
                     let r = self.pop();
                     let l = self.pop();
+                    // An operation whose static type is 128 bits is done in
+                    // 128 bits, whichever form holds its operands (LN-1403).
+                    let (l, r) = if self.gives_wide(pc - 1) {
+                        (l.widened(), r.widened())
+                    } else if self.ir.ty(pc as u32 - 1) == &crate::types::Type::Whole {
+                        // A 64-bit operation: its operands fit 64 bits.
+                        (l.narrowed(), r.narrowed())
+                    } else {
+                        (l, r)
+                    };
                     let v = match fast_binary(*op, &l, &r) {
                         Some(v) => v,
                         None => operators::binary(*op, l, r, span)?,
@@ -450,7 +469,17 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::Negate => match self.pop() {
+                    Value::Int(i) if self.gives_wide(pc - 1) => self
+                        .stack
+                        .push(operators::negate_wide(i128::from(i), span)?),
                     Value::Int(i) => self.stack.push(crate::operators::negate(i, span)?),
+                    Value::Wide(i) if self.gives_wide(pc - 1) => {
+                        self.stack.push(operators::negate_wide(i, span)?)
+                    }
+                    Value::Wide(i) => match i64::try_from(i) {
+                        Ok(i) => self.stack.push(crate::operators::negate(i, span)?),
+                        Err(_) => self.stack.push(operators::negate_wide(i, span)?),
+                    },
                     // Exact: only the sign changes.
                     Value::Float(x) => self.stack.push(Value::Float(-x)),
                     Value::Float32(x) => self.stack.push(Value::Float32(-x)),
@@ -552,6 +581,19 @@ impl<'a> Vm<'a> {
                     pc = entry as usize;
                 }
                 Op::CallBuiltin(b, argc) => {
+                    // A 64-bit built-in's whole numbers fit 64 bits
+                    // (LN-1403).
+                    if !self.gives_wide(pc - 1) {
+                        let n = *argc as usize;
+                        let at = self.stack.len() - n;
+                        for v in &mut self.stack[at..] {
+                            if let Value::Wide(w) = v {
+                                if let Ok(i) = i64::try_from(*w) {
+                                    *v = Value::Int(i);
+                                }
+                            }
+                        }
+                    }
                     if let Some(v) = self.builtin(*b, *argc as usize, span)? {
                         self.stack.push(v);
                     }
@@ -742,7 +784,11 @@ impl<'a> Vm<'a> {
                 Op::MethodAt(slot, m, argc) => {
                     let start = self.stack.len() - *argc as usize;
                     let args: Vec<Value> = self.stack.drain(start..).collect();
-                    let v = collections::read(*m, self.slot_ref(*slot), &args, span)?;
+                    let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
+                        wide_parse(self.slot_ref(*slot), span)?
+                    } else {
+                        collections::read(*m, self.slot_ref(*slot), &args, span)?
+                    };
                     self.stack.push(v);
                 }
                 Op::MethodInPlace(slot, m, argc) => {
@@ -754,7 +800,11 @@ impl<'a> Vm<'a> {
                     let start = self.stack.len() - *argc as usize;
                     let args: Vec<Value> = self.stack.drain(start..).collect();
                     let receiver = self.pop();
-                    let v = collections::read(*m, &receiver, &args, span)?;
+                    let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
+                        wide_parse(&receiver, span)?
+                    } else {
+                        collections::read(*m, &receiver, &args, span)?
+                    };
                     self.stack.push(v);
                 }
                 Op::ViewAt(slot, shape) => {
@@ -1119,6 +1169,14 @@ fn length(v: &Value, used: bool, span: Span) -> R<i64> {
 /// Common operations on plain values, without the general checks. Returns
 /// `None` when the general path is needed (errors, mixed kinds, literals).
 #[inline]
+/// `t.parse_integer()` where 128 bits are wanted (LN-1403).
+fn wide_parse(t: &Value, span: Span) -> R<Value> {
+    Ok(match collections::parse_wide(t, span)? {
+        Some(n) => Value::Wide(n),
+        None => Value::Null,
+    })
+}
+
 fn fast_binary(op: BinOp, l: &Value, r: &Value) -> Option<Value> {
     match (l, r) {
         (Value::Int(a), Value::Int(b)) => {

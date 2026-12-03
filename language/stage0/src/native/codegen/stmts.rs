@@ -2022,6 +2022,19 @@ impl<'p> Cg<'p> {
         Ok(want)
     }
 
+    /// The record or nullable type a declaration holds, or a 128-bit whole
+    /// number (LN-1403): what its name says, and its range.
+    fn obj_of(&mut self, info: &SlotInfo) -> CR<Option<Sc>> {
+        let t = match &info.ty {
+            Type::Array(e, _) => e.as_ref(),
+            t => t,
+        };
+        if matches!(t.present(), Type::Wide) {
+            return self.sc_of(t, info.name.span);
+        }
+        self.obj_named(&info.name)
+    }
+
     /// A declaration, read from its `Declare` instruction.
     fn decl_view(&self, at: X, slot: Slot) -> DeclView<'p> {
         let Op::Declare(_, info) = self.op(at) else {
@@ -2050,7 +2063,7 @@ impl<'p> Cg<'p> {
         if names::unit(&d.name().norm) == Some("text_n") {
             return Ok(false);
         }
-        let elem = match self.implied(d.name(), d.name().span)? {
+        let elem = match self.implied_ty(d.name(), d.name().span, &d.info.ty)? {
             Some(Implied::Coll(_)) | Some(Implied::Named(_)) | Some(Implied::Text) => {
                 return Ok(false)
             }
@@ -2121,7 +2134,7 @@ impl<'p> Cg<'p> {
             );
             return Ok(());
         }
-        match self.implied(d.name(), d.name().span)? {
+        match self.implied_ty(d.name(), d.name().span, &d.info.ty)? {
             Some(Implied::Coll(ct)) => {
                 let ct = self.with_order(ct, d.name(), &d.info.order);
                 return self.decl_coll(&d, ct);
@@ -2149,7 +2162,7 @@ impl<'p> Cg<'p> {
                 ));
             };
             let shape = self.shape(e)?;
-            let obj_ty = match (self.obj_named(d.name())?, shape) {
+            let obj_ty = match (self.obj_of(d.info)?, shape) {
                 (Some(s), _) => Some(s),
                 (None, Shape::Obj(s))
                     if matches!(self.implied(d.name(), d.name().span), Ok(None)) =>
@@ -2185,6 +2198,9 @@ impl<'p> Cg<'p> {
                 // A nullable single value known present here (R82,
                 // LN-980): its value is read, as `expr` reads it.
                 Shape::Obj(s) if self.nullable_base(s).is_some_and(|b| !b.is_agg()) => {}
+                // A 128-bit number into a 64-bit one: narrowed, its range
+                // proved (LN-1403).
+                Shape::Obj(s) if self.is_wide(s) => {}
                 Shape::Obj(_) | Shape::Null | Shape::Coll(_) => {
                     return Err(unsupported(
                         self.sp(e),
@@ -2211,7 +2227,7 @@ impl<'p> Cg<'p> {
         let r = match d.init.clone() {
             IInit::Fill { value, .. } => {
                 let shape = self.shape(value)?;
-                let obj_ty = match (self.obj_named(d.name())?, shape) {
+                let obj_ty = match (self.obj_of(d.info)?, shape) {
                     (Some(s), _) => Some(s),
                     (None, Shape::Obj(s))
                         if matches!(self.implied(d.name(), d.name().span), Ok(None)) =>
@@ -2246,7 +2262,7 @@ impl<'p> Cg<'p> {
                 r
             }
             init @ IInit::List { .. } => {
-                let elem = match self.implied(d.name(), d.name().span)? {
+                let elem = match self.implied_ty(d.name(), d.name().span, &d.info.ty)? {
                     Some(Implied::Sc(s)) => s,
                     Some(Implied::Text) | Some(Implied::Named(_)) => Sc::Char,
                     Some(Implied::Coll(_)) => {

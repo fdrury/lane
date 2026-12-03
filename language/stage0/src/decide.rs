@@ -82,7 +82,7 @@ pub struct Lin {
 const BIG: i128 = 1 << 96;
 
 fn small(x: i128) -> Option<i128> {
-    (x.abs() < BIG).then_some(x)
+    (x.unsigned_abs() < BIG as u128).then_some(x)
 }
 
 fn gcd(mut a: i128, mut b: i128) -> i128 {

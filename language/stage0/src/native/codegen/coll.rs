@@ -461,6 +461,22 @@ impl<'p> Cg<'p> {
     pub(super) fn lang_obj(&mut self, e: X, dest: Option<ABase>) -> CR<ObjRef> {
         let span = self.sp(e);
         let (receiver, m, args) = self.method_parts(e);
+        // `parse_integer()` stored straight into a 128-bit whole number
+        // parses 128 bits (LN-1403, LN-1571).
+        if m == Method::ParseInteger && *self.ir.ty(e) == Type::Nullable(Box::new(Type::Wide)) {
+            let w = self.wide_sc();
+            let want = self.nullable(w);
+            let dest = match dest {
+                Some(d) => d,
+                None => ABase::At(self.temp_obj(want, span)?),
+            };
+            let (tp, tn) = self.recv_text(receiver, false, span)?;
+            self.wide_parse(tp, tn, dest);
+            return Ok(ObjRef {
+                base: dest,
+                sc: want,
+            });
+        }
         let Shape::Obj(want) = self.lang_shape(m, receiver)? else {
             return Err(unsupported(
                 span,
@@ -1433,6 +1449,7 @@ impl<'p> Cg<'p> {
             Some(AggKind::Record { text, .. }) => text.clone(),
             Some(AggKind::Text(n)) => format!("text[{n}]"),
             Some(AggKind::Nullable(b)) => format!("nullable {}", self.describe_key(*b)),
+            Some(AggKind::Wide) => "128-bit whole number".to_string(),
             None => sc.describe(),
         }
     }
@@ -1546,6 +1563,22 @@ impl<'p> Cg<'p> {
             Sc::Char | Sc::Bool | Sc::Bits(_) | Sc::Choice(_) => self.cmp_loaded(sc, false),
             Sc::Agg(..) => match self.agg_kind(sc).cloned().expect("a type kept in memory") {
                 AggKind::Text(n) => self.cmp_text(n as u64),
+                // A 128-bit whole number (LN-1403): its high words signed,
+                // then its low words unsigned.
+                AggKind::Wide => {
+                    let done = self.a.new_label();
+                    self.a.load(W64, Rax, Mem::Base(Rsi, 8));
+                    self.a.load(W64, Rcx, Mem::Base(Rdi, 8));
+                    self.a.cmp_rr(W64, Rax, Rcx);
+                    self.sign_of_flags(true);
+                    self.a.test_rr(W64, Rax, Rax);
+                    self.a.jcc(Cond::Ne, done);
+                    self.a.load(W64, Rax, Mem::Base(Rsi, 0));
+                    self.a.load(W64, Rcx, Mem::Base(Rdi, 0));
+                    self.a.cmp_rr(W64, Rax, Rcx);
+                    self.sign_of_flags(false);
+                    self.a.bind(done);
+                }
                 AggKind::Nullable(b) => {
                     // A null value comes first.
                     let (differ, done) = (self.a.new_label(), self.a.new_label());

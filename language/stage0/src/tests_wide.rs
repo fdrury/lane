@@ -1,0 +1,573 @@
+//! Tests of 128-bit whole numbers (LN-1403): a whole number whose range
+//! goes beyond 64 bits is held in 128 on every engine. Every program runs
+//! on the VM and natively here (`tests::run_in`, which must agree, the
+//! IR read back from its text too), and the expected numbers are worked
+//! out independently of both: by Rust's own `i128` and by hand.
+
+use crate::tests::run_in;
+use crate::Recipe;
+
+fn diags(src: &str) -> Vec<crate::diag::Diagnostic> {
+    crate::front_end_with(src, &[]).1
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    diags(src).iter().map(|d| d.code).collect()
+}
+
+fn run(src: &str) -> Result<String, Vec<&'static str>> {
+    run_in(&[], src, "main", ".".into())
+}
+
+/// The largest and smallest 128-bit numbers, as constants a program
+/// declares.
+const LIMITS: &str =
+    "constant MAX__COUNT_I := 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+constant MIN__COUNT_I := -170_141_183_460_469_231_731_687_303_715_884_105_728__count_i;
+";
+
+/// `n` written as a named number, grouped by R105.
+fn named(n: i128) -> String {
+    let digits = crate::lexer::grouped(&n.unsigned_abs().to_string(), 3);
+    if n < 0 {
+        format!("-{digits}__count_i")
+    } else {
+        format!("{digits}__count_i")
+    }
+}
+
+/// `a / b` by each rounding, then `rem` and `mod`, as `i128` gives them
+/// (Rust's `/` truncates and `%` takes the dividend's sign; the others
+/// are worked out from them).
+fn expected(a: i128, b: i128) -> [i128; 7] {
+    let (q, r) = (a / b, a % b);
+    let negative = (r < 0) != (b < 0);
+    let step = if negative { -1 } else { 1 };
+    let floor = if r != 0 && negative { q - 1 } else { q };
+    let ceil = if r != 0 && !negative { q + 1 } else { q };
+    let away = if r != 0 { q + step } else { q };
+    let nearest = if r == 0 {
+        q
+    } else {
+        let (r2, d2) = (r.unsigned_abs(), b.unsigned_abs() - r.unsigned_abs());
+        if r2 > d2 || (r2 == d2 && q % 2 != 0) {
+            q + step
+        } else {
+            q
+        }
+    };
+    let m = if r != 0 && ((r < 0) != (b < 0)) {
+        r + b
+    } else {
+        r
+    };
+    [floor, ceil, q, away, nearest, r, m]
+}
+
+#[test]
+fn every_division_and_rounding_in_128_bits() {
+    let max = i128::MAX;
+    let min = i128::MIN;
+    let pairs: [(i128, i128); 14] = [
+        (max, 2),
+        (max, -2),
+        (min, 3),
+        (min, -2),
+        (min + 1, -1),
+        (max, max),
+        (min, max),
+        (100_000_000_000_000_000_000_000, 7),
+        (-100_000_000_000_000_000_000_005, 10),
+        (100_000_000_000_000_000_000_005, -10),
+        (-7, 2),
+        (7, 1 << 80),
+        (-(1 << 100) - 3, 1 << 99),
+        (1 << 120, -(1 << 64) - 1),
+    ];
+    let mut dividends = String::new();
+    let mut divisors = String::new();
+    let mut out = String::new();
+    for (a, b) in pairs {
+        dividends.push_str(&format!("    {},\n", named(a)));
+        divisors.push_str(&format!("    {},\n", named(b)));
+        let e = expected(a, b);
+        out.push_str(&format!(
+            "{} {} {} {} {} {} {}\n",
+            e[0], e[1], e[2], e[3], e[4], e[5], e[6]
+        ));
+    }
+    let src = format!(
+        "{LIMITS}constant DIVIDENDS__COUNT_I := {{\n{dividends}}};
+constant DIVISORS__COUNT_I := {{\n{divisors}}};
+
+procedure show(a__count_i range MIN__COUNT_I .. MAX__COUNT_I, b__count_i range MIN__COUNT_I .. MAX__COUNT_I) {{
+    constant FLOOR__COUNT_I := (a__count_i / b__count_i).round_toward_negative();
+    constant CEILING__COUNT_I := (a__count_i / b__count_i).round_toward_positive();
+    constant TRUNCATED__COUNT_I := (a__count_i / b__count_i).round_toward_zero();
+    constant AWAY__COUNT_I := (a__count_i / b__count_i).round_away_from_zero();
+    constant NEAREST__COUNT_I := (a__count_i / b__count_i).round_nearest_even();
+    constant REMAINDER__COUNT_I := a__count_i rem b__count_i;
+    constant MODULO__COUNT_I := a__count_i mod b__count_i;
+    write_output(\"{{FLOOR__COUNT_I}} {{CEILING__COUNT_I}} {{TRUNCATED__COUNT_I}} {{AWAY__COUNT_I}} {{NEAREST__COUNT_I}} {{REMAINDER__COUNT_I}} {{MODULO__COUNT_I}}\\n\");
+    return;
+}}
+
+procedure main(void) {{
+    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{
+        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);
+        restart loop_each;
+    }} end loop_each
+    return;
+}}
+"
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(run(&src), Ok(out));
+}
+
+/// A program whose `main` stops with this code, on both engines.
+fn stops(body: &str) -> Vec<&'static str> {
+    let src = format!(
+        "{LIMITS}procedure work(a__count_i range MIN__COUNT_I .. MAX__COUNT_I, b__count_i range MIN__COUNT_I .. MAX__COUNT_I) {{
+{body}
+    return;
+}}
+
+procedure main(void) {{
+    work(MAX__COUNT_I, -1__count_i);
+    work(MIN__COUNT_I, 0);
+    return;
+}}
+"
+    );
+    run(&src).expect_err("it stops")
+}
+
+#[test]
+fn every_operator_stops_where_128_bits_overflow() {
+    let line = |e: &str| {
+        format!("    constant R__COUNT_I := {e};\n    write_output(\"{{R__COUNT_I}}\\n\");")
+    };
+    // MAX + 1, MAX - (-1)... each first call overflows; `work(MIN, 0)`
+    // divides by zero.
+    assert_eq!(stops(&line("a__count_i + 1__count_i")), ["L1009"]);
+    assert_eq!(stops(&line("a__count_i - b__count_i")), ["L1009"]);
+    assert_eq!(stops(&line("a__count_i * 2__count_i")), ["L1009"]);
+    assert_eq!(
+        stops(&line("-(a__count_i + b__count_i) - 2__count_i")),
+        ["L1009"]
+    );
+    let second = |e: &str| {
+        format!("    start context_a if b__count_i == 0 {{\n        constant R__COUNT_I := {e};\n        write_output(\"{{R__COUNT_I}}\\n\");\n        leave context_a;\n    }} end context_a")
+    };
+    assert_eq!(stops(&second("-a__count_i")), ["L1009"]);
+    assert_eq!(stops(&second("absolute_value(a__count_i)")), ["L1009"]);
+    assert_eq!(
+        stops(&second("(a__count_i / -1__count_i).round_toward_zero()")),
+        ["L1009"]
+    );
+    assert_eq!(
+        stops(&line(
+            "(1__count_i / (b__count_i + 1__count_i)).round_toward_zero()"
+        )),
+        ["L1002"]
+    );
+    assert_eq!(
+        stops(&line("a__count_i rem (b__count_i + 1__count_i)")),
+        ["L1002"]
+    );
+    // `MIN rem -1` is 0.
+    let src = format!(
+        "{LIMITS}procedure main(void) {{
+    variable m__count_i range MIN__COUNT_I .. MAX__COUNT_I := MIN__COUNT_I;
+    variable d__count_i range -1__count_i .. 1__count_i := -1__count_i;
+    constant R__COUNT_I := m__count_i rem d__count_i;
+    constant S__COUNT_I := m__count_i mod d__count_i;
+    write_output(\"{{R__COUNT_I}} {{S__COUNT_I}}\\n\");
+    return;
+}}
+"
+    );
+    assert_eq!(run(&src), Ok("0 0\n".to_string()));
+}
+
+#[test]
+fn sums_products_and_comparisons_meet_64_bit_numbers() {
+    let src = format!(
+        "{LIMITS}function factorial__count_i(n__count_i range 0 .. 33__count_i) range 1__count_i .. MAX__COUNT_I {{
+    variable product__count_i range 1__count_i .. MAX__COUNT_I := 1__count_i;
+    variable k__count_i range 1__count_i .. 34__count_i := 1__count_i;
+    start loop_k if k__count_i <= n__count_i {{
+        product__count_i := product__count_i * k__count_i;
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_k;
+    }} end loop_k
+    return product__count_i;
+}}
+
+function power_mod__count_i(base__count_i range 0 .. 999_999_999_999_999_999__count_i,
+        exponent__count_i range 0 .. 1_000_000__count_i,
+        modulus__count_i range 1__count_i .. 1_000_000_000_000_000_000__count_i)
+        range 0 .. 999_999_999_999_999_999__count_i {{
+    variable result__count_i range 0 .. 999_999_999_999_999_999__count_i := 1__count_i rem modulus__count_i;
+    variable square__count_i range 0 .. 999_999_999_999_999_999__count_i := base__count_i rem modulus__count_i;
+    variable left__count_i range 0 .. 1_000_000__count_i := exponent__count_i;
+    variable wide__count_i range 0 .. MAX__COUNT_I := 0;
+    start loop_bits if left__count_i > 0 {{
+        -- decreases left__count_i;
+        start context_odd if (left__count_i rem 2__count_i) == 1__count_i {{
+            wide__count_i := result__count_i;
+            result__count_i := (wide__count_i * square__count_i) rem modulus__count_i;
+            leave context_odd;
+        }} end context_odd
+        wide__count_i := square__count_i;
+        square__count_i := (wide__count_i * square__count_i) rem modulus__count_i;
+        left__count_i := (left__count_i / 2__count_i).round_toward_zero();
+        restart loop_bits;
+    }} end loop_bits
+    return result__count_i;
+}}
+
+procedure main(void) {{
+    variable f__count_i range 1__count_i .. MAX__COUNT_I := factorial__count_i(30__count_i);
+    variable small__count_i range 0 .. 1_000__count_i := 7__count_i;
+    variable p__count_i range ? := power_mod__count_i(123_456_789__count_i, 1_000_000__count_i, 999_999_999_999_999_989__count_i);
+    variable g__count_i range ? := 0;
+    g__count_i := f__count_i - small__count_i;
+    start context_c if (f__count_i > small__count_i) and (MIN__COUNT_I < small__count_i) and (small__count_i != f__count_i) {{
+        write_output(\"{{f__count_i}} {{g__count_i}} {{p__count_i}}\\n\");
+        leave context_c;
+    }} end context_c
+    write_output(\"{{MAX__COUNT_I}} {{MIN__COUNT_I}}\\n\");
+    return;
+}}
+"
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    // 30! and 123_456_789^1_000_000 mod 999_999_999_999_999_989 (a
+    // prime), as Python's `math.factorial` and `pow` give them.
+    let f: i128 = (1..=30).product();
+    let mut p: u128 = 1;
+    let (mut b, mut e, m) = (123_456_789u128, 1_000_000u32, 999_999_999_999_999_989u128);
+    while e > 0 {
+        if e & 1 == 1 {
+            p = p * b % m;
+        }
+        b = b * b % m;
+        e >>= 1;
+    }
+    assert_eq!(
+        run(&src),
+        Ok(format!(
+            "{f} {} {p}\n170141183460469231731687303715884105727 -170141183460469231731687303715884105728\n",
+            f - 7
+        ))
+    );
+    assert_eq!(f.to_string(), "265252859812191058636308480000000");
+}
+
+#[test]
+fn arrays_records_collections_and_nullable_ones_hold_128_bits() {
+    let recipe = vec![Recipe {
+        file: "wide.recipe".into(),
+        source: "record account {
+    cents__count_i range 0 .. 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+    id__count_i range 0 .. 99__count_i;
+}
+"
+        .into(),
+    }];
+    let src = format!(
+        "{LIMITS}constant BIG__COUNT_I := 100_000_000_000_000_000_000__count_i;
+
+function twice__count_i(x__count_i range 0 .. BIG__COUNT_I) range 0 .. MAX__COUNT_I {{
+    return x__count_i + x__count_i;
+}}
+
+function richer__account(a__account, b__account) {{
+    return a__account if a__account.cents__count_i >= b__account.cents__count_i;
+    return b__account;
+}}
+
+procedure main(void) {{
+    variable xs__count_i[3__count_i] range MIN__COUNT_I .. MAX__COUNT_I := {{ all := 0 }};
+    variable ys__count_i[2__count_i] range 0 .. MAX__COUNT_I := {{
+        2__count_i,
+        MAX__COUNT_I,
+    }};
+    variable s__count_i_set[8__count_i] range MIN__COUNT_I .. MAX__COUNT_I := {{}};
+    variable m__count_i_to_count_i_map[4__count_i] range MIN__COUNT_I .. MAX__COUNT_I := {{}};
+    variable acc__account := account {{
+        cents__count_i := BIG__COUNT_I,
+        id__count_i := 7__count_i,
+    }};
+    variable other__account := account {{
+        cents__count_i := 5__count_i,
+        id__count_i := 8__count_i,
+    }};
+    variable top__account := richer__account(acc__account, other__account);
+    xs__count_i[first + 1__count_i] := twice__count_i(BIG__COUNT_I);
+    xs__count_i[first] := -5__count_i;
+    xs__count_i[last] := MIN__COUNT_I;
+    s__count_i_set := s__count_i_set.add(BIG__COUNT_I);
+    s__count_i_set := s__count_i_set.add(-BIG__COUNT_I);
+    s__count_i_set := s__count_i_set.add(3__count_i);
+    s__count_i_set := s__count_i_set.add(MAX__COUNT_I);
+    s__count_i_set := s__count_i_set.add(MIN__COUNT_I);
+    s__count_i_set := s__count_i_set.add(-1__count_i);
+    m__count_i_to_count_i_map[BIG__COUNT_I] := MIN__COUNT_I;
+    m__count_i_to_count_i_map[-1__count_i] := 4__count_i;
+    acc__account.cents__count_i := acc__account.cents__count_i * 2__count_i;
+    write_output(\"{{xs__count_i[first]}} {{xs__count_i[first + 1__count_i]}} {{xs__count_i[last]}} {{ys__count_i[last]}}\\n\");
+    start loop_each for v__count_i in s__count_i_set {{
+        write_output(\"{{v__count_i}}\\n\");
+        restart loop_each;
+    }} end loop_each
+    start loop_keys for k__count_i in m__count_i_to_count_i_map {{
+        constant V__COUNT_I_N := m__count_i_to_count_i_map[k__count_i];
+        restart loop_keys if V__COUNT_I_N is null;
+        write_output(\"{{k__count_i}} {{V__COUNT_I_N}}\\n\");
+        restart loop_keys;
+    }} end loop_keys
+    write_output(\"{{top__account.id__count_i}} {{acc__account.cents__count_i}}\\n\");
+    start context_same if acc__account != other__account {{
+        write_output(\"different\\n\");
+        leave context_same;
+    }} end context_same
+    return;
+}}
+"
+    );
+    let d = crate::front_end_with(&src, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        run_in(&recipe, &src, "main", ".".into()),
+        Ok("-5 200000000000000000000 -170141183460469231731687303715884105728 170141183460469231731687303715884105727\n\
+-170141183460469231731687303715884105728\n-100000000000000000000\n-1\n3\n100000000000000000000\n170141183460469231731687303715884105727\n\
+-1 4\n100000000000000000000 -170141183460469231731687303715884105728\n\
+7 200000000000000000000\ndifferent\n"
+            .to_string())
+    );
+}
+
+#[test]
+fn a_128_bit_number_narrows_only_where_a_64_bit_range_is_checked() {
+    let src = format!(
+        "{LIMITS}procedure take(n__count_i range 0 .. 1_000__count_i) {{
+    write_output(\"{{n__count_i}}\\n\");
+    return;
+}}
+
+procedure main(void) {{
+    variable w__count_i range 0 .. MAX__COUNT_I := 999__count_i;
+    variable n__count_i range 0 .. 1_000__count_i := w__count_i;
+    take(w__count_i + 1__count_i);
+    w__count_i := w__count_i * 1_000_000_000_000_000_000_000__count_i;
+    write_output(\"{{n__count_i}}\\n\");
+    n__count_i := w__count_i;
+    return;
+}}
+"
+    );
+    // The last store is checked and stops (L1020) on both engines, with
+    // the 128-bit value in the message.
+    let (out, r) = crate::tests::run_shown(&[], &src, "main", ".".into());
+    assert_eq!(out, "1000\n999\n");
+    let d = r.expect_err("it stops");
+    assert_eq!(d[0].code, "L1020");
+    assert!(
+        d[0].message
+            .starts_with("999000000000000000000000 is outside the range 0 to 1000"),
+        "{}",
+        d[0].message
+    );
+}
+
+#[test]
+fn parse_integer_stored_into_128_bits_parses_128_bits() {
+    let cases = [
+        (
+            "170141183460469231731687303715884105727",
+            "170141183460469231731687303715884105727",
+        ),
+        ("170141183460469231731687303715884105728", "null"),
+        (
+            "-170141183460469231731687303715884105728",
+            "-170141183460469231731687303715884105728",
+        ),
+        ("-170141183460469231731687303715884105729", "null"),
+        ("+12 apples", "12"),
+        ("9223372036854775808", "9223372036854775808"),
+        ("- 5", "null"),
+        ("x1", "null"),
+    ];
+    let mut decls = String::new();
+    let mut body = String::new();
+    let mut out = String::new();
+    let letter = |k: usize| (b'a' + k as u8) as char;
+    for (k, (text, want)) in cases.iter().enumerate() {
+        let l = letter(k);
+        decls.push_str(&format!(
+            "    variable n{l}__count_i_n range MIN__COUNT_I .. MAX__COUNT_I := \"{text}\".parse_integer();\n"
+        ));
+        out.push_str(want);
+        out.push('\n');
+    }
+    for k in 0..cases.len() {
+        let l = letter(k);
+        body.push_str(&format!(
+            "    start context_{l} on n{l}__count_i_n {{\n        null {{\n            write_output(\"null\\n\");\n            leave context_{l};\n        }}\n        not null {{\n            write_output(\"{{n{l}__count_i_n}}\\n\");\n            leave context_{l};\n        }}\n    }} end context_{l}\n"
+        ));
+    }
+    // A 64-bit destination parses 64 bits, as before.
+    decls.push_str(
+        "    variable small__count_i_n range ? := \"9223372036854775808\".parse_integer();\n",
+    );
+    let src = format!(
+        "{LIMITS}procedure main(void) {{\n{decls}{body}    start context_s if small__count_i_n is null {{\n        write_output(\"null\\n\");\n        leave context_s;\n    }} end context_s\n    return;\n}}\n"
+    );
+    out.push_str("null\n");
+    assert_eq!(run(&src), Ok(out));
+}
+
+#[test]
+fn minimum_maximum_absolute_value_and_conversions() {
+    let recipe = vec![Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\nunit kilometres equals 1_000 * metres;\n".into(),
+    }];
+    let src = "constant FAR__KILOMETRES_I := 100_000_000_000_000_000_000_000__kilometres_i;
+
+procedure main(void) {
+    variable d__metres_i range 0 .. 170_141_183_460_469_231_731_687_303_715_884_105_727__metres_i := FAR__KILOMETRES_I;
+    variable k__kilometres_i range ? := 0;
+    variable a__count_i range ? := absolute_value(-100_000_000_000_000_000_000__count_i);
+    variable lo__count_i range ? := minimum(a__count_i, 5__count_i);
+    variable hi__count_i range ? := maximum(a__count_i, 5__count_i);
+    k__kilometres_i := (d__metres_i + 1_500__metres_i).round_nearest_even();
+    write_output(\"{d__metres_i} {k__kilometres_i} {a__count_i} {lo__count_i} {hi__count_i}\\n\");
+    return;
+}
+";
+    let d = crate::front_end_with(src, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        run_in(&recipe, src, "main", ".".into()),
+        Ok("100000000000000000000000000 100000000000000000000002 100000000000000000000 5 100000000000000000000\n".to_string())
+    );
+}
+
+#[test]
+fn a_range_question_mark_local_takes_128_bits_from_what_is_stored() {
+    let src = format!(
+        "{LIMITS}procedure main(void) {{
+    variable total__count_i range ? := 0;
+    variable n__count_i range 0 .. 10__count_i := 3__count_i;
+    total__count_i := n__count_i * 100_000_000_000_000_000_000__count_i;
+    write_output(\"{{total__count_i}}\\n\");
+    return;
+}}
+"
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(run(&src), Ok("300000000000000000000\n".to_string()));
+}
+
+#[test]
+fn where_64_bits_are_needed_a_128_bit_number_is_l0839() {
+    let src = |body: &str| {
+        format!(
+            "{LIMITS}procedure main(void) {{
+    variable xs__count_i[4__count_i] range 0 .. 9__count_i := {{ all := 0 }};
+    variable w__count_i range 0 .. MAX__COUNT_I := 1__count_i;
+    variable b__bits8 := 0x1;
+{body}
+    return;
+}}
+"
+        )
+    };
+    for body in [
+        "    xs__count_i[first + w__count_i] := 1__count_i;",
+        "    write_output(character_from_code(w__count_i));",
+        "    b__bits8 := b__bits8 << w__count_i;",
+        "    variable f__count_f := to_float(w__count_i);",
+    ] {
+        assert!(
+            codes(&src(body)).contains(&"L0866"),
+            "{body}: {:?}",
+            codes(&src(body))
+        );
+    }
+    // A fixed-point range stays within 64 bits (L0305 at its delta).
+    assert!(codes("procedure main(void) {\n    variable v__count_q range 0 .. 100_000_000_000_000_000_000__count_q delta 0.5 := 0;\n    return;\n}\n")
+        .contains(&"L0305"));
+}
+
+#[test]
+fn a_record_field_of_128_bits_reads_back_from_the_ir_text() {
+    let recipe = vec![Recipe {
+        file: "wide.recipe".into(),
+        source: "record ledger {\n    total__count_i range 0 .. 100_000_000_000_000_000_000__count_i;\n}\n".into(),
+    }];
+    let src = "procedure main(void) {
+    variable l__ledger := ledger {
+        total__count_i := 99_999_999_999_999_999_999__count_i,
+    };
+    write_output(\"{l__ledger.total__count_i}\\n\");
+    return;
+}
+";
+    assert_eq!(
+        run_in(&recipe, src, "main", ".".into()),
+        Ok("99999999999999999999\n".to_string())
+    );
+}
+
+#[test]
+fn a_128_bit_number_shows_in_text_errors_and_a_set_of_records() {
+    let recipe = vec![Recipe {
+        file: "wide.recipe".into(),
+        source: "record entry {
+    key__count_i range -170_141_183_460_469_231_731_687_303_715_884_105_728__count_i .. 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+    tag__count_i range 0 .. 9__count_i;
+}
+"
+        .into(),
+    }];
+    let src = format!(
+        "{LIMITS}procedure main(void) {{
+    variable s__entry_set[4__count_i] := {{}};
+    variable w__count_i range MIN__COUNT_I .. MAX__COUNT_I := MIN__COUNT_I;
+    variable line__text[60__count_i] := \"\";
+    s__entry_set := s__entry_set.add(entry {{
+        key__count_i := MAX__COUNT_I,
+        tag__count_i := 1__count_i,
+    }});
+    s__entry_set := s__entry_set.add(entry {{
+        key__count_i := -1__count_i,
+        tag__count_i := 2__count_i,
+    }});
+    s__entry_set := s__entry_set.add(entry {{
+        key__count_i := MIN__COUNT_I,
+        tag__count_i := 3__count_i,
+    }});
+    line__text := \"w={{w__count_i}}!\";
+    write_output(line__text);
+    write_output(\"\n\");
+    write_error(\"{{w__count_i}}\n\");
+    start loop_each for e__entry in s__entry_set {{
+        write_output(\"{{e__entry.tag__count_i}} {{e__entry.key__count_i}}\n\");
+        restart loop_each;
+    }} end loop_each
+    return;
+}}
+"
+    );
+    let d = crate::front_end_with(&src, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        run_in(&recipe, &src, "main", ".".into()),
+        Ok("w=-170141183460469231731687303715884105728!\n3 -170141183460469231731687303715884105728\n2 -1\n1 170141183460469231731687303715884105727\n".to_string())
+    );
+}

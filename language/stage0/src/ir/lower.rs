@@ -68,7 +68,7 @@ struct Compiler<'p> {
     /// A proven build: proof lines get no code (LN-150).
     proven: bool,
     /// The ranges calculated for `range ?` (5.2), by the name's position.
-    calculated: HashMap<Span, (i64, i64)>,
+    calculated: HashMap<Span, (i128, i128)>,
     /// The predicates of the variables in scope (LN-546), by name: checked
     /// after every store into one.
     predicates: HashMap<String, (String, Vec<Expr>)>,
@@ -177,13 +177,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             .iter()
             .flat_map(|s| &s.vars)
             .filter(|v| v.how == crate::ranges::How::Calculated)
-            .filter_map(|v| {
-                let iv = v.range?;
-                Some((
-                    v.span,
-                    (i64::try_from(iv.lo).ok()?, i64::try_from(iv.hi).ok()?),
-                ))
-            })
+            .filter_map(|v| Some((v.span, v.range?.bounds128()?)))
             .collect(),
         record_index: HashMap::new(),
         record_decls: HashMap::new(),
@@ -330,9 +324,19 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                         (f.name.clone(), dims)
                     })
                     .collect();
+                let wide = r
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        c.table
+                            .sym(&f.name)
+                            .is_some_and(|s| crate::typed::holds_wide(&s.ty))
+                    })
+                    .collect();
                 c.ir.record_types.push(super::RecordType {
                     name: r.name.clone(),
                     fields,
+                    wide,
                 });
             }
             Item::Choice(ch) => c.ir.choices.push((ch.name.clone(), ch.members.clone())),
@@ -557,6 +561,8 @@ impl Compiler<'_> {
             Op::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
                 Type::Flag
             }
+            // A 64-bit operand meets a 128-bit one in 128 bits (LN-1403).
+            Op::Binary(_) if arg(1) == Type::Wide => Type::Wide,
             Op::Binary(_) | Op::LogicEnd(_) | Op::Negate | Op::Not => arg(0),
             Op::Fit(_) | Op::RangeCheck(_) => arg(args.len().saturating_sub(1)),
             Op::MakeList(n) => arg(0).array(vec![crate::types::Dim::Fixed(*n as u64)]),
@@ -627,6 +633,7 @@ fn items_type(t: &Type) -> Type {
 fn value_type(v: &Value) -> Type {
     match v {
         Value::Int(_) => Type::Whole,
+        Value::Wide(_) => Type::Wide,
         Value::Float(_) => Type::Float,
         Value::Bool(_) => Type::Flag,
         Value::Char(_) => Type::Character,
@@ -799,13 +806,9 @@ impl Compiler<'_> {
 
     /// A whole number's range as numbers: its declared bounds folded, or
     /// the range the ranges calculated for `range ?` (5.2).
-    fn declared_range(&self, range: &Option<RangeSpec>, name: &Name) -> Option<(i64, i64)> {
+    fn declared_range(&self, range: &Option<RangeSpec>, name: &Name) -> Option<(i128, i128)> {
         let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
-        let fold = |e: &Expr| {
-            crate::check::fold_constant(e, &value_of)
-                .and_then(|r| r.ok())
-                .and_then(|v| i64::try_from(v).ok())
-        };
+        let fold = |e: &Expr| crate::check::fold_constant(e, &value_of).and_then(|r| r.ok());
         match range {
             Some(RangeSpec::Bounds { low, high, .. }) => Some((fold(low)?, fold(high)?)),
             Some(RangeSpec::Calculated { .. }) => self.calculated.get(&name.span).copied(),
@@ -2180,6 +2183,11 @@ impl Compiler<'_> {
             }
             ExprKind::Int(s) => match crate::semantics::literal(s) {
                 Some(v) => self.constant(Value::Int(v), e.span),
+                // Beyond 64 bits: a 128-bit literal (LN-1403).
+                None if crate::semantics::wide::literal(s).is_some() => {
+                    let v = crate::semantics::wide::literal(s).expect("checked");
+                    self.constant(Value::Wide(v), e.span)
+                }
                 None => {
                     let id = self.failure("L1009", "number too large".into(), false);
                     self.emit(Op::Fail(id), e.span);
@@ -2396,6 +2404,14 @@ impl Compiler<'_> {
                     if let Some(v) = crate::semantics::negative_literal(s) {
                         self.constant(Value::Int(v), e.span);
                         return;
+                    }
+                    // `-170_141_183_460_469_231_731_687_303_715_884_105_728`,
+                    // the smallest 128-bit number (LN-1403).
+                    if crate::semantics::wide::literal(s).is_none() {
+                        if let Some(v) = crate::semantics::wide::negative_literal(s) {
+                            self.constant(Value::Wide(v), e.span);
+                            return;
+                        }
                     }
                 }
                 self.expr(operand);

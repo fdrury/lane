@@ -48,6 +48,7 @@ mod floats;
 mod holes;
 mod io;
 mod views;
+mod wide;
 
 use coll::{Source, CAPACITY, COUNT};
 
@@ -57,6 +58,7 @@ use super::listing::{self, Item as Ins, Omitted, Tracer, What};
 use super::pe::Image;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::target::Target;
+use super::wide_runtime::WideRuntime;
 use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Symbol, Width};
 use crate::ast::*;
 use crate::builtins::Method;
@@ -309,6 +311,9 @@ enum AggKind {
     /// collection, or what a nullable named text holds. Elsewhere a named
     /// text is an array of characters.
     Text(u32),
+    /// A 128-bit whole number (LN-1403): its low word, then its high word
+    /// (`codegen/wide.rs`).
+    Wide,
 }
 
 #[derive(Clone, Debug)]
@@ -610,6 +615,9 @@ enum Pre {
     /// The fixed-point value in rax (LN-108) at delta 1/N, formatted as its
     /// exact decimal: rdx = the text, r8 = its length.
     Fixed(u64),
+    /// The 128-bit number whose address is in this slot (LN-1403), as its
+    /// decimal text: rdx = the text, r8 = its length.
+    Wide(Loc),
 }
 
 struct Stub {
@@ -750,6 +758,11 @@ struct Cg<'p> {
     /// The routines of named formats in holes (`holes.rs`), emitted only
     /// if used.
     fmt: FormatRuntime,
+    /// The routines of 128-bit whole numbers (LN-1403), emitted only if
+    /// used.
+    wide: WideRuntime,
+    /// The machine type of a 128-bit whole number, once used.
+    wide_type: Option<Sc>,
     /// (path, text) of each source file, numbered as spans number them,
     /// for error reports.
     files: Vec<(String, String)>,
@@ -894,6 +907,7 @@ pub fn build_ir(
     rt.name_labels(&mut a);
     let io = IoRuntime::new(&mut a);
     let fmt = FormatRuntime::new(&mut a);
+    let wide = WideRuntime::new(&mut a);
     let listed_files = files.clone();
     let mut cg = Cg {
         entry: None,
@@ -905,6 +919,8 @@ pub fn build_ir(
         target,
         io,
         fmt,
+        wide,
+        wide_type: None,
         files,
         funcs: Vec::new(),
         globals: HashMap::new(),
@@ -1042,6 +1058,14 @@ pub fn build_ir(
         cg.fmt.name_labels(&mut cg.a);
         cg.fmt.emit(&mut cg.a);
     }
+    if cg.wide.used() {
+        cg.section = cg
+            .tracer
+            .section("runtime routines (128-bit whole numbers)".into());
+        cg.tag(What::Inserted(Ins::Runtime), Span::default());
+        cg.wide.name_labels(&mut cg.a);
+        cg.wide.emit(&mut cg.a);
+    }
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());
@@ -1114,7 +1138,7 @@ impl<'p> Cg<'p> {
     fn nullable_base(&self, sc: Sc) -> Option<Sc> {
         match self.agg_kind(sc)? {
             AggKind::Nullable(b) => Some(*b),
-            AggKind::Record { .. } | AggKind::Text(_) => None,
+            AggKind::Record { .. } | AggKind::Text(_) | AggKind::Wide => None,
         }
     }
 
@@ -1179,7 +1203,7 @@ impl<'p> Cg<'p> {
     fn lay_out(&mut self, decl: &'p ir::RecordType, at: Span) -> CR<Sc> {
         let mut fields = Vec::new();
         let (mut offset, mut align) = (0u64, 1u32);
-        for (name, field_dims) in &decl.fields {
+        for (k, (name, field_dims)) in decl.fields.iter().enumerate() {
             let what = |msg: &str| {
                 unsupported(
                     at,
@@ -1192,7 +1216,14 @@ impl<'p> Cg<'p> {
             let mut text = None;
             let mut field_dims = field_dims.as_slice();
             let mut coll = None;
-            let elem = match self.implied(name, at)? {
+            // A field of 128-bit whole numbers (LN-1403).
+            let implied = self.implied(name, at)?;
+            let implied = if decl.wide.get(k).copied().unwrap_or(false) {
+                self.widen_implied(implied, &Type::Wide)
+            } else {
+                implied
+            };
+            let elem = match implied {
                 Some(Implied::Sc(s)) => s,
                 // Text (LN-195): its one size is its capacity, and it is
                 // kept as one value (its length, then its characters).
@@ -1319,6 +1350,7 @@ impl<'p> Cg<'p> {
     fn sc_of(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
         Ok(Some(match t {
             Type::Whole => Sc::Int,
+            Type::Wide => self.wide_sc(),
             Type::Float => Sc::Float,
             Type::Float32 => Sc::Float32,
             Type::Character => Sc::Char,
@@ -1350,7 +1382,7 @@ impl<'p> Cg<'p> {
     /// The type of a parameter, from its name. Names that say nothing are
     /// whole numbers.
     fn param_ty(&mut self, p: &SlotInfo) -> CR<Ty> {
-        let elem = match self.implied(&p.name, p.name.span)? {
+        let elem = match self.implied_ty(&p.name, p.name.span, &p.ty)? {
             Some(Implied::Coll(c)) => {
                 let c = self.with_order(c, &p.name, &p.order);
                 return Ok(Ty::C(c, None));
@@ -1398,6 +1430,10 @@ impl<'p> Cg<'p> {
     fn result_agg(&mut self, f: &ir::FuncInfo) -> CR<Option<Sc>> {
         if f.result.is_none() {
             return Ok(None);
+        }
+        // A 128-bit whole number, or a nullable one (LN-1403).
+        if matches!(f.ty.present(), Type::Wide) {
+            return self.sc_of(&f.ty, f.span);
         }
         self.obj_named(&f.fname)
     }
@@ -1779,6 +1815,7 @@ impl<'p> Cg<'p> {
                     Pre::Load(r, loc) => self.load_loc(r, loc),
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
                     Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
+                    Pre::Wide(at) => self.wide_text_args(at),
                     Pre::Fixed(den) => {
                         let text = self.rt.float_text;
                         self.a.mov_rr(W64, Rcx, Rax);
@@ -2297,7 +2334,8 @@ impl<'p> Cg<'p> {
             | Type::Byte
             | Type::Choice(_) => Shape::Scalar,
             Type::Null => Shape::Null,
-            Type::Record(_) => match self.sc_of(&ty, span)? {
+            // Two words, kept in memory as a record is (LN-1403).
+            Type::Record(_) | Type::Wide => match self.sc_of(&ty, span)? {
                 Some(sc) => Shape::Obj(sc),
                 None => held,
             },
@@ -2333,6 +2371,17 @@ impl<'p> Cg<'p> {
     }
 
     fn derived_shape_held(&mut self, e: X) -> CR<Shape> {
+        // A 128-bit number (LN-1403), or a nullable one; a range check that
+        // narrows one to 64 bits gives a single value.
+        match self.ir.ty(e).clone() {
+            Type::Wide => return Ok(Shape::Obj(self.wide_sc())),
+            Type::Nullable(t) if *t == Type::Wide => {
+                let w = self.wide_sc();
+                return Ok(Shape::Obj(self.nullable(w)));
+            }
+            Type::Whole if matches!(self.op(e), Op::RangeCheck(_)) => return Ok(Shape::Scalar),
+            _ => {}
+        }
         let of = |sc: Sc| {
             if sc.is_agg() {
                 Shape::Obj(sc)
@@ -2804,6 +2853,12 @@ impl<'p> Cg<'p> {
     /// R82), so its value is read.
     fn load_value(&mut self, sc: Sc, span: Span) -> CR<Val> {
         let s = self.nullable_base(sc).unwrap_or(sc);
+        // A 128-bit number where 64 bits are wanted: its low word, where its
+        // range is checked or proved (LN-1403).
+        if self.is_wide(s) {
+            self.a.load(W64, Rax, Mem::Base(Rax, 0));
+            return Ok(Val::of(Sc::Int));
+        }
         if s.is_agg() {
             return Err(unsupported(span, "a record can't be used here"));
         }
@@ -2815,6 +2870,15 @@ impl<'p> Cg<'p> {
     pub(super) fn obj(&mut self, e: X) -> CR<ObjRef> {
         let span = self.sp(e);
         let not = || unsupported(span, "a record or nullable value is needed here");
+        // A 128-bit value computed here (LN-1403).
+        if self.wide_at(e)
+            && matches!(
+                self.op(e),
+                Op::Const(_) | Op::Binary(_) | Op::Negate | Op::CallBuiltin(..) | Op::Convert(_)
+            )
+        {
+            return self.wide_value(e);
+        }
         match *self.op(e) {
             Op::Load(slot) => match self.var(slot)?.var {
                 Var::Obj(o) => Ok(o),
@@ -2864,7 +2928,33 @@ impl<'p> Cg<'p> {
                 // A nullable whole number: checked when present, as the VM
                 // does (`null` passes).
                 let (low, high, den) = (*low, *high, *den);
+                let dest = dest.clone();
                 let o = self.obj(value)?;
+                // A 128-bit number (LN-1403), or a nullable one.
+                if self.is_wide(o.sc) {
+                    self.wide_range_check(&o, low, high, &dest, span);
+                    return Ok(o);
+                }
+                let w = self.wide_sc();
+                if self.nullable_base(o.sc) == Some(w) {
+                    let skip = self.a.new_label();
+                    self.addr_of(Rax, o.base);
+                    self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                    self.a.test_rr(W32, Rcx, Rcx);
+                    self.a.jcc(Cond::E, skip);
+                    self.wide_range_check(
+                        &ObjRef {
+                            base: o.base,
+                            sc: w,
+                        },
+                        low,
+                        high,
+                        &dest,
+                        span,
+                    );
+                    self.a.bind(skip);
+                    return Ok(o);
+                }
                 if self.nullable_base(o.sc) != Some(Sc::Int) {
                     return Err(trap(
                         "L1010",
@@ -2878,7 +2968,7 @@ impl<'p> Cg<'p> {
                 self.a.test_rr(W32, Rcx, Rcx);
                 self.a.jcc(Cond::E, skip);
                 self.a.load(W64, Rax, Mem::Base(Rax, 0));
-                self.range_check((low, high, den), dest, span);
+                self.range_check((low, high, den), &dest, span);
                 self.a.bind(skip);
                 Ok(o)
             }
@@ -2935,6 +3025,30 @@ impl<'p> Cg<'p> {
             }
             return self.fit_text(dst, n, e, span);
         }
+        // A 128-bit number stored where 64 bits are held: narrowed, its
+        // range checked or proved (LN-1403).
+        if want == Sc::Int && self.wide_at(e) {
+            let v = self.expr(e)?;
+            self.addr_of(Rcx, dst);
+            self.store_elem(want, Mem::Base(Rcx, 0), Rax);
+            let _ = v;
+            return Ok(());
+        }
+        // A 64-bit number stored where 128 bits are held: widened.
+        if self.is_wide(want) && !self.wide_at(e) && self.is_single(e)? {
+            let v = self.expr(e)?;
+            if v.sc != Sc::Int {
+                return Err(unsupported(
+                    self.sp(e),
+                    format!(
+                        "a {} is stored where a whole number is held",
+                        v.sc.describe()
+                    ),
+                ));
+            }
+            self.widen_rax(dst);
+            return Ok(());
+        }
         if !want.is_agg() {
             // A nullable value is known present here (R82).
             if !self.is_single(e)? {
@@ -2978,6 +3092,27 @@ impl<'p> Cg<'p> {
                 self.zero(dst, want.size() as u64);
             }
             self.fit_text(dst, n, e, span)?;
+        } else if self.is_wide(base) && !self.wide_at(e) && self.is_single(e)? {
+            // A 64-bit number into a nullable 128-bit one: widened.
+            let v = self.expr(e)?;
+            if v.sc != Sc::Int {
+                return Err(unsupported(self.sp(e), "a whole number is needed here"));
+            }
+            let t = self.temp();
+            self.a.store(W64, t.mem(0), Rax);
+            self.zero(dst, want.size() as u64);
+            self.a.load(W64, Rax, t.mem(0));
+            self.widen_rax(dst);
+        } else if base == Sc::Int && self.wide_at(e) {
+            // A 128-bit number into a nullable 64-bit one: narrowed.
+            let v = self.expr(e)?;
+            let _ = v;
+            let t = self.temp();
+            self.a.store(W64, t.mem(0), Rax);
+            self.zero(dst, want.size() as u64);
+            self.a.load(W64, Rax, t.mem(0));
+            self.addr_of(Rcx, dst);
+            self.store_elem(base, Mem::Base(Rcx, 0), Rax);
         } else if base.is_agg() {
             let same = match shape {
                 Shape::Obj(s) => s == base || self.nullable_base(s) == Some(base),
@@ -3031,7 +3166,7 @@ impl<'p> Cg<'p> {
                     let key = self.arg(e, 0);
                     return self.map_load(&c, key, dst, self.sp(e));
                 }
-                Op::Call(..) | Op::CallBuiltin(..) if exact => {
+                Op::Call(..) | Op::CallBuiltin(..) if exact && !self.wide_at(e) => {
                     // The callee writes straight into `dst`.
                     self.user_call(e, Some(dst))?;
                     return Ok(());
@@ -3690,6 +3825,12 @@ impl<'p> Cg<'p> {
     /// Evaluate a scalar expression into rax.
     pub(super) fn expr(&mut self, e: X) -> CR<Val> {
         let span = self.sp(e);
+        // A 128-bit number where a 64-bit one is wanted: narrowed, where its
+        // range is checked or proved (LN-1403).
+        if self.wide_at(e) {
+            let o = self.obj(e)?;
+            return Ok(self.narrow_into_rax(&o));
+        }
         match *self.op(e) {
             Op::Convert(id) => {
                 let v = self.expr(self.arg(e, 0))?;
@@ -3728,6 +3869,14 @@ impl<'p> Cg<'p> {
                     return self.expr(value);
                 }
                 let (low, high, den) = (*low, *high, *den);
+                // A 128-bit number stored into a 64-bit range: checked in
+                // 128 bits, then narrowed (LN-1403).
+                if self.wide_at(value) {
+                    let dest = dest.clone();
+                    let o = self.obj(value)?;
+                    self.wide_range_check(&o, low, high, &dest, span);
+                    return Ok(self.narrow_into_rax(&o));
+                }
                 let v = self.expr(value)?;
                 if v.sc != Sc::Int {
                     return Err(trap(
@@ -4140,6 +4289,13 @@ impl<'p> Cg<'p> {
             _ => None,
         };
         let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
+        // A comparison with a 128-bit operand (LN-1403).
+        if self.wide_at(lhs) || self.wide_at(rhs) {
+            if fuse.is_some() {
+                self.f.fuse = Some((e, fuse.expect("fused").0, fuse.expect("fused").1));
+            }
+            return self.wide_compare(op, e);
+        }
         let ls = self.shape(lhs)?;
         let record = match ls {
             Shape::Obj(s) => self.record_part(s),
@@ -4341,13 +4497,23 @@ impl<'p> Cg<'p> {
     /// A fixed-point destination's (`den` above 0, LN-108) shows the value
     /// and its bounds as decimals: the value formatted by `fmt_fixed` in the
     /// stub, as the VM's `fixed::show`.
-    fn range_check(&mut self, (low, high, den): (i64, i64, u64), dest: &str, span: Span) {
+    fn range_check(&mut self, (low, high, den): (i128, i128, u64), dest: &str, span: Span) {
+        // A bound beyond 64 bits can't fail for a 64-bit value: no compare
+        // for it (LN-1403, R100).
+        let compares: Vec<(i64, Cond)> = [(low, Cond::L), (high, Cond::G)]
+            .into_iter()
+            .filter_map(|(b, c)| i64::try_from(b).ok().map(|b| (b, c)))
+            .collect();
+        if compares.is_empty() {
+            return;
+        }
         let stub = if den > 0 {
+            // A fixed-point range is within 64 bits (LN-1573).
             let msg = format!(
                 "{} is outside the range {} to {} of {dest}",
                 ph('t', 0),
-                crate::fixed::show(low, den),
-                crate::fixed::show(high, den)
+                crate::fixed::show(low as i64, den),
+                crate::fixed::show(high as i64, den)
             );
             self.fail_stub("L1020", span, &msg, vec![Pre::Fixed(den)])
         } else {
@@ -4358,7 +4524,7 @@ impl<'p> Cg<'p> {
             self.fail_stub("L1020", span, &msg, vec![Pre::Mov(Rdx, Rax)])
         };
         let old = self.tag_item(Ins::Check("L1020"));
-        for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
+        for (bound, cond) in compares {
             match i32::try_from(bound) {
                 Ok(k) => self.a.cmp_ri(W64, Rax, k),
                 Err(_) => {

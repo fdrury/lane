@@ -7738,20 +7738,14 @@ pub(crate) fn constant_divisions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 /// only of integer literals, integer constants (`value_of` gives their
 /// values), `+`, `-`, `*`, `/` (rounded as written, R104), `rem`, `mod`,
 /// negation, `to_count` (R96), and parentheses. `None` if it is not one.
-/// `Some(Err(...))` if a step divides by zero or an operand or result
-/// leaves the 64-bit range.
+/// `Some(Err(...))` if a step divides by zero or a result leaves its
+/// width: 64 bits, or 128 where an operand is a 128-bit number (one
+/// beyond 64 bits, LN-1403), as the types say.
 /// The engines evaluate the same expression with the same arithmetic.
 pub(crate) fn fold_constant(
     e: &Expr,
     value_of: &dyn Fn(&Name) -> Option<i128>,
 ) -> Option<Result<i128, (Span, String)>> {
-    let fits = |v: i128| i64::try_from(v).is_ok();
-    let out_of_range = |v: i128| {
-        Err((
-            e.span,
-            format!("constant arithmetic leaves the 64-bit range: {v}"),
-        ))
-    };
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok().map(Ok),
         ExprKind::Name(n) => value_of(n).map(Ok),
@@ -7759,15 +7753,30 @@ pub(crate) fn fold_constant(
         ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
             fold_constant(&args[0], value_of)
         }
+        // `-9223372036854775808` and the smallest 128-bit number are in
+        // range, though their digits aren't.
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } if matches!(&operand.kind, ExprKind::Int(s) if s.parse::<i128>().is_err()) => {
+            let ExprKind::Int(s) = &operand.kind else {
+                unreachable!("a literal")
+            };
+            crate::semantics::wide::negative_literal(s).map(Ok)
+        }
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
         } => Some(fold_constant(operand, value_of)?.and_then(|v| {
-            // `-9223372036854775808` is in range, though its digits aren't.
-            if fits(-v) {
-                Ok(-v)
-            } else {
-                out_of_range(-v)
+            // A 64-bit number's negation is one (`MIN` comes from its
+            // literal, above); a 128-bit number's is one unless it is the
+            // smallest.
+            match v.checked_neg() {
+                Some(n) if i64::try_from(v).is_err() || i64::try_from(n).is_ok() => Ok(n),
+                _ => Err((
+                    e.span,
+                    format!("constant arithmetic leaves the whole numbers: -({v})"),
+                )),
             }
         })),
         ExprKind::Binary { op, .. } => {
@@ -7801,19 +7810,10 @@ fn fold_step(
     use BinOp::*;
     let op = &op;
     let fits = |v: i128| i64::try_from(v).is_ok();
-    let out_of_range = |v: i128| {
-        Err((
-            n.span,
-            format!("constant arithmetic leaves the 64-bit range: {v}"),
-        ))
-    };
     let (l, r) = match (l, r) {
         (Err(x), _) | (_, Err(x)) => return Some(Err(x)),
         (Ok(l), Ok(r)) => (l, r),
     };
-    if let Some(v) = [l, r].into_iter().find(|&v| !fits(v)) {
-        return Some(out_of_range(v));
-    }
     if matches!(op, Div(_) | Rem | Mod) && r == 0 {
         return Some(Err((
             n.span,
@@ -7822,6 +7822,19 @@ fn fold_step(
                 op.symbol()
             ),
         )));
+    }
+    // A 128-bit operand: the engines' 128-bit arithmetic (LN-1403).
+    if !fits(l) || !fits(r) {
+        return Some(match crate::semantics::wide::binary(*op, l, r)? {
+            Ok(v) => Ok(v),
+            Err(_) => Err((
+                n.span,
+                format!(
+                    "constant arithmetic leaves the 128-bit range: `{l} {} {r}`",
+                    op.symbol()
+                ),
+            )),
+        });
     }
     // The engines' own arithmetic (`semantics`, LN-350): both
     // sides fit 64 bits, checked above.

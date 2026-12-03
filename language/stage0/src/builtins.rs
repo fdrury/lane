@@ -611,6 +611,15 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
     let int = |v: Value| -> R<i64> {
         match v {
             Value::Int(i) => Ok(i),
+            // LN-1403: as `types::builtin` says.
+            Value::Wide(_) => Err(rt(
+                "L1010",
+                span,
+                "expected a 64-bit number, found one of 128 bits",
+            )
+            .with_help(
+                "store it where a range of 64 bits is declared first, which checks that it fits",
+            )),
             v => Err(rt(
                 "L1010",
                 span,
@@ -658,7 +667,10 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             let a = next();
             let b = next();
             let less = crate::operators::less(&a, &b, span)?;
-            Ok(Some(if (id == Id::Minimum) == less { a } else { b }))
+            // A 128-bit one makes the result 128 bits (LN-1403).
+            let wide = matches!(a, Value::Wide(_)) || matches!(b, Value::Wide(_));
+            let v = if (id == Id::Minimum) == less { a } else { b };
+            Ok(Some(if wide { v.widened() } else { v }))
         }
         Id::ToBits(width) => {
             let n = int(next())?;
@@ -679,6 +691,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 .map_err(|f| rt(f.code(), span, f.message())),
             // A whole number in any unit: the same number, as a count.
             Value::Int(n) => Ok(Some(Value::Int(n))),
+            Value::Wide(n) => Ok(Some(Value::Wide(n))),
             v => Err(rt(
                 "L1010",
                 span,
@@ -686,7 +699,15 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             )),
         },
         Id::AbsoluteValue => {
-            let a = int(next())?;
+            let a = match next() {
+                // LN-1403: in 128 bits.
+                Value::Wide(w) => {
+                    return crate::semantics::wide::absolute(w)
+                        .map(|v| Some(Value::Wide(v)))
+                        .map_err(|f| rt(f.code(), span, f.message()))
+                }
+                v => int(v)?,
+            };
             crate::semantics::absolute(a)
                 .map(|v| Some(Value::Int(v)))
                 .map_err(|f| rt(f.code(), span, f.message()))

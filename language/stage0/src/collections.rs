@@ -195,6 +195,7 @@ pub fn holes_text(
 fn holes_value(out: &mut Vec<u8>, value: Option<Value>) {
     match value {
         Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
+        Some(Value::Wide(n)) => out.extend_from_slice(n.to_string().as_bytes()),
         // Its exact value (`floats::show`).
         Some(Value::Float(x)) => out.extend_from_slice(crate::floats::show(x).as_bytes()),
         Some(Value::Float32(x)) => {
@@ -297,6 +298,10 @@ pub fn order(a: &Value, b: &Value, span: Span) -> R<Ordering> {
         (Value::Null, _) => Ordering::Less,
         (_, Value::Null) => Ordering::Greater,
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        // A 128-bit whole number among them (LN-1403).
+        (Value::Int(_) | Value::Wide(_), Value::Int(_) | Value::Wide(_)) => {
+            a.whole().cmp(&b.whole())
+        }
         (Value::Char(x), Value::Char(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bits { value: x, .. }, Value::Bits { value: y, .. }) => x.cmp(y),
@@ -925,6 +930,19 @@ pub fn starts_with(t: &Value, other: &Value, span: Span) -> R<bool> {
 /// (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807). Only those
 /// characters are read.
 pub fn parse_integer(t: &Value, span: Span) -> R<Option<i64>> {
+    Ok(parse_whole(t, false, span)?.and_then(|v| i64::try_from(v).ok()))
+}
+
+/// `t.parse_integer()` stored straight into a 128-bit whole number
+/// (LN-1403): as `parse_integer`, with `None` only for digits that don't
+/// fit 128 bits.
+pub fn parse_wide(t: &Value, span: Span) -> R<Option<i128>> {
+    parse_whole(t, true, span)
+}
+
+/// The sign and digits at the start of `t`, if they fit 64 bits (or 128,
+/// `wide`).
+fn parse_whole(t: &Value, wide: bool, span: Span) -> R<Option<i128>> {
     let t = TextRef::of(t, span)?;
     let mut bytes = Vec::new();
     for i in 0..t.len() {
@@ -945,15 +963,26 @@ pub fn parse_integer(t: &Value, span: Span) -> R<Option<i64>> {
     // Digits that don't fit 64 bits are not a number: null, so the program
     // validates input where it reads it (R100). Counted exactly (in 128
     // bits) up to just past the 64-bit range.
+    // Built negative, so the smallest number parses.
     let mut value: i128 = 0;
     for d in &digits[..count] {
-        value = value * 10 + i128::from(d - b'0');
-        if value > 1 << 63 {
+        let Some(v) = value
+            .checked_mul(10)
+            .and_then(|v| v.checked_sub(i128::from(d - b'0')))
+        else {
+            return Ok(None);
+        };
+        value = v;
+        if !wide && value < i128::from(i64::MIN) {
             return Ok(None);
         }
     }
-    let value = if negative { -value } else { value };
-    Ok(i64::try_from(value).ok())
+    Ok(if negative {
+        Some(value)
+    } else {
+        value.checked_neg()
+    }
+    .filter(|v| wide || i64::try_from(*v).is_ok()))
 }
 
 /// `character_from_code(n)`: the ASCII character with code `n`.

@@ -174,6 +174,14 @@ impl<'p> Cg<'p> {
                         self.a.call(self.rt.out_text);
                     }
                 }
+                // A 128-bit whole number's decimal (LN-1403).
+                HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
+                    let o = self.wide_obj(h)?;
+                    self.wide_text(&o);
+                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.alu_rr(Alu::Sub, W64, Rdx, Rax);
+                    self.holes_out(error);
+                }
                 // A fixed-point value's exact decimal (`fixed::show`).
                 HolePart::Value(h, den) if den > 0 => {
                     self.expr(h)?;
@@ -334,6 +342,14 @@ impl<'p> Cg<'p> {
                     let (p, n) = self.hole_text(h)?;
                     self.a.load(W64, Rsi, p.mem(0));
                     self.a.load(W64, Rcx, n.mem(0));
+                }
+                // A 128-bit whole number's decimal (LN-1403).
+                HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
+                    let o = self.wide_obj(h)?;
+                    self.wide_text(&o);
+                    self.a.mov_rr(W64, Rsi, Rax);
+                    self.a.mov_rr(W64, Rcx, Rdx);
+                    self.a.alu_rr(Alu::Sub, W64, Rcx, Rax);
                 }
                 // A fixed-point value's exact decimal, written in place.
                 HolePart::Value(h, den) if den > 0 => {

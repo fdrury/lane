@@ -302,8 +302,8 @@ pub enum ExprKind {
     /// numbers of steps, and the message shows them as decimals.
     RangeCheck {
         value: Box<Expr>,
-        low: i64,
-        high: i64,
+        low: i128,
+        high: i128,
         dest: String,
         audit: Option<String>,
         den: u64,

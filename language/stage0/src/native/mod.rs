@@ -28,6 +28,7 @@ mod listing_tests;
 pub mod pe;
 pub mod runtime;
 pub mod target;
+pub mod wide_runtime;
 pub mod windows;
 #[allow(dead_code)]
 pub mod x86;

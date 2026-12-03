@@ -77,21 +77,30 @@ use crate::span::Span;
 use crate::typed::{SymbolId, Table};
 use crate::units::show;
 
+pub mod big;
 mod congruence;
+
+pub use big::Big;
 mod relations;
 mod solve;
 
 /// The "array" `argument_count()` is the length of, in relational bounds.
 const ARGUMENTS: usize = usize::MAX;
 
-/// Beyond any 64-bit value: an interval bound this large is unbounded.
-pub const INF: i128 = 1 << 100;
+/// Beyond any whole number a program holds, 128 bits included (LN-1403):
+/// an interval bound this large is unbounded. Bounds are `Big`s, so the
+/// arithmetic on two 128-bit bounds is exact up to here.
+pub const INF: Big = Big::pow2(200);
 
-fn sat(x: i128) -> i128 {
+/// The bits beyond which a bound saturates.
+const INF_BITS: u32 = 200;
+
+fn sat(x: Big) -> Big {
     x.clamp(-INF, INF)
 }
 
-fn add_b(a: i128, b: i128) -> i128 {
+fn add_b(a: impl Into<Big>, b: impl Into<Big>) -> Big {
+    let (a, b) = (a.into(), b.into());
     if a.abs() >= INF {
         return a.signum() * INF;
     }
@@ -101,50 +110,54 @@ fn add_b(a: i128, b: i128) -> i128 {
     sat(a + b)
 }
 
-fn mul_b(a: i128, b: i128) -> i128 {
+fn mul_b(a: impl Into<Big>, b: impl Into<Big>) -> Big {
+    let (a, b) = (a.into(), b.into());
     if a == 0 || b == 0 {
-        return 0;
+        return Big::ZERO;
     }
-    let sign = a.signum() * b.signum();
+    let negative = a.is_negative() != b.is_negative();
+    let sign = if negative { -INF } else { INF };
     if a.abs() >= INF || b.abs() >= INF {
-        return sign * INF;
+        return sign;
     }
-    match a.checked_mul(b) {
+    match a.checked_mul_below(b, INF_BITS) {
         Some(p) => sat(p),
-        None => sign * INF,
+        None => sign,
     }
 }
 
 /// Division rounded as written (R104), with unbounded operands. An
 /// unbounded divisor leaves a value smaller than 1 in size, with the
 /// quotient's sign, rounded.
-fn div_b(a: i128, b: i128, rounding: Rounding) -> i128 {
+fn div_b(a: Big, b: Big, rounding: Rounding) -> Big {
     if b.abs() >= INF {
-        return rounding.divide(a.signum() * b.signum(), 2);
+        let sign = (a.signum() * b.signum()).to_i128().unwrap_or(0);
+        return Big::from(rounding.divide(sign, 2));
     }
     if a.abs() >= INF {
         return a.signum() * b.signum() * INF;
     }
-    rounding.divide(a, b)
+    Big::divide(a, b, rounding)
 }
 
 /// A closed interval of whole numbers; a bound of `INF` in size is
 /// unbounded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Iv {
-    pub lo: i128,
-    pub hi: i128,
+    pub lo: Big,
+    pub hi: Big,
 }
 
 impl Iv {
-    pub fn new(lo: i128, hi: i128) -> Iv {
+    pub fn new(lo: impl Into<Big>, hi: impl Into<Big>) -> Iv {
         Iv {
-            lo: sat(lo),
-            hi: sat(hi),
+            lo: sat(lo.into()),
+            hi: sat(hi.into()),
         }
     }
 
-    pub fn point(v: i128) -> Iv {
+    pub fn point(v: impl Into<Big>) -> Iv {
+        let v = v.into();
         Iv::new(v, v)
     }
 
@@ -153,7 +166,12 @@ impl Iv {
     }
 
     fn i64_full() -> Iv {
-        Iv::new(i128::from(semantics::MIN), i128::from(semantics::MAX))
+        Iv::new(semantics::MIN, semantics::MAX)
+    }
+
+    /// Every 128-bit whole number (LN-1403).
+    fn i128_full() -> Iv {
+        Iv::new(i128::MIN, i128::MAX)
     }
 
     pub fn hull(self, o: Iv) -> Iv {
@@ -174,7 +192,17 @@ impl Iv {
     }
 
     pub fn fits64(self) -> bool {
-        semantics::fits(self.lo) && semantics::fits(self.hi)
+        self.lo.to_i64().is_some() && self.hi.to_i64().is_some()
+    }
+
+    /// Does every value fit 128 bits (LN-1403)?
+    pub fn fits128(self) -> bool {
+        self.lo.to_i128().is_some() && self.hi.to_i128().is_some()
+    }
+
+    /// The bounds as `i128`s, if they are (a declared range's always are).
+    pub fn bounds128(self) -> Option<(i128, i128)> {
+        Some((self.lo.to_i128()?, self.hi.to_i128()?))
     }
 
     fn add(self, o: Iv) -> Iv {
@@ -206,10 +234,10 @@ impl Iv {
     fn div(self, o: Iv, rounding: Rounding) -> Option<Iv> {
         let mut parts = Vec::new();
         if o.lo <= -1 {
-            parts.push((o.lo, o.hi.min(-1)));
+            parts.push((o.lo, o.hi.min(-Big::ONE)));
         }
         if o.hi >= 1 {
-            parts.push((o.lo.max(1), o.hi));
+            parts.push((o.lo.max(Big::ONE), o.hi));
         }
         let mut out: Option<Iv> = None;
         for (p, q) in parts {
@@ -230,8 +258,16 @@ impl Iv {
         if m < 0 {
             return None;
         }
-        let lo = if self.lo >= 0 { 0 } else { self.lo.max(-m) };
-        let hi = if self.hi <= 0 { 0 } else { self.hi.min(m) };
+        let lo = if self.lo >= 0 {
+            Big::ZERO
+        } else {
+            self.lo.max(-m)
+        };
+        let hi = if self.hi <= 0 {
+            Big::ZERO
+        } else {
+            self.hi.min(m)
+        };
         Some(Iv::new(lo, hi))
     }
 
@@ -239,12 +275,12 @@ impl Iv {
     fn modulo(self, o: Iv) -> Option<Iv> {
         let mut out: Option<Iv> = None;
         if o.hi >= 1 {
-            let hi = add_b(o.hi, -1);
+            let hi = add_b(o.hi, -Big::ONE);
             let hi = if self.lo >= 0 { hi.min(self.hi) } else { hi };
             out = Some(Iv::new(0, hi));
         }
         if o.lo <= -1 {
-            let lo = add_b(o.lo, 1);
+            let lo = add_b(o.lo, Big::ONE);
             let lo = if self.hi <= 0 { lo.max(self.lo) } else { lo };
             let v = Iv::new(lo, 0);
             out = Some(out.map_or(v, |x| x.hull(v)));
@@ -272,7 +308,7 @@ impl Iv {
 
     /// `LOW to HIGH`, with `unbounded` for a missing bound.
     pub fn show(self) -> String {
-        let b = |x: i128| {
+        let b = |x: Big| {
             if x <= -INF {
                 "-unbounded".to_string()
             } else if x >= INF {
@@ -290,15 +326,17 @@ impl Iv {
         if !self.bounded() {
             return "-";
         }
-        if !self.fits64() {
-            return "over 64 bits";
+        if !self.fits128() {
+            return "over 128 bits";
         }
         if self.lo >= 0 {
             match self.hi {
                 h if h <= u8::MAX as i128 => "unsigned 8",
                 h if h <= u16::MAX as i128 => "unsigned 16",
                 h if h <= u32::MAX as i128 => "unsigned 32",
-                _ => "unsigned 64",
+                h if h <= i64::MAX as i128 => "unsigned 64",
+                // Held in 128 bits, signed (LN-1403).
+                _ => "signed 128",
             }
         } else {
             let fits = |lo: i128, hi: i128| self.lo >= lo && self.hi <= hi;
@@ -308,8 +346,10 @@ impl Iv {
                 "signed 16"
             } else if fits(i32::MIN as i128, i32::MAX as i128) {
                 "signed 32"
-            } else {
+            } else if self.fits64() {
                 "signed 64"
+            } else {
+                "signed 128"
             }
         }
     }
@@ -463,10 +503,15 @@ fn record_unit(norm: &str) -> Option<String> {
 fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok(),
+        // `-170_141_183_460_469_231_731_687_303_715_884_105_728`: the
+        // smallest 128-bit number, whose digits alone don't fit.
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
-        } => fold(operand, consts).map(|v| -v),
+        } => match &operand.kind {
+            ExprKind::Int(s) => semantics::wide::negative_literal(s),
+            _ => fold(operand, consts).and_then(i128::checked_neg),
+        },
         // A chain from its left end, in a loop (LN-758).
         ExprKind::Binary { .. } => {
             let (base, nodes) = e.chain();
@@ -495,9 +540,9 @@ fn fold_op(op: BinOp, a: i128, b: i128) -> Option<i128> {
         BinOp::Add => a.checked_add(b),
         BinOp::Sub => a.checked_sub(b),
         BinOp::Mul => a.checked_mul(b),
-        BinOp::Div(rounding) if b != 0 => Some(rounding.divide(a, b)),
-        BinOp::Rem if b != 0 => Some(a % b),
-        BinOp::Mod if b != 0 => Some(((a % b) + b) % b),
+        BinOp::Div(rounding) => semantics::wide::divide(a, b, rounding).ok(),
+        BinOp::Rem => semantics::wide::remainder(a, b).ok(),
+        BinOp::Mod => semantics::wide::modulo(a, b).ok(),
         _ => None,
     }
 }
@@ -935,8 +980,8 @@ pub struct ProofEntry {
 /// For `--audit-checks`, the stores proved in range too, with the proof.
 #[derive(Debug, Default)]
 pub struct Plan {
-    at: HashMap<usize, (i64, i64, String)>,
-    proved: HashMap<usize, (i64, i64, String, String)>,
+    at: HashMap<usize, (i128, i128, String)>,
+    proved: HashMap<usize, (i128, i128, String, String)>,
 }
 
 static AUDIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1274,6 +1319,8 @@ struct Var<'p> {
     /// The contexts around the declaration.
     outer: Vec<usize>,
     sites: Vec<usize>,
+    /// Its whole numbers are held in 128 bits (LN-1403).
+    wide: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1337,7 +1384,7 @@ struct Fa<'p, 'g> {
     /// solved ones too.
     full: Option<usize>,
     unsolved: HashSet<usize>,
-    ub_cache: RefCell<HashMap<usize, i128>>,
+    ub_cache: RefCell<HashMap<usize, Big>>,
     ub_busy: RefCell<HashSet<usize>>,
     diags: Vec<Diagnostic>,
     /// Range-checking messages (L0723-L0725) are reported only for a
@@ -1843,11 +1890,15 @@ impl<'p, 'g> Fa<'p, 'g> {
                 // `x + k rel b` (or `x - k`, `k + x`) with `k` constant:
                 // `x rel b - k`.
                 for (side, other, rel) in [(lhs, rhs, rel), (rhs, lhs, rel.flip())] {
-                    if let Some((s, k)) = self.shifted_subject(side) {
+                    // A shift of the smallest 128-bit number has no negation.
+                    if let Some((s, k)) = self
+                        .shifted_subject(side)
+                        .and_then(|(s, k)| Some((s, k.checked_neg()?)))
+                    {
                         out.push(Fact {
                             subject: s,
                             rel,
-                            bound: Bound::Shifted(other, -k),
+                            bound: Bound::Shifted(other, k),
                             stale: false,
                         });
                     }
@@ -1952,16 +2003,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 .or_else(|| self.shifted_subject(x))
         };
         match op {
+            // A shift beyond 128 bits is no shift the facts use.
             BinOp::Add => match self.fold(rhs) {
-                Some(k) => inner(lhs).map(|(s, j)| (s, add_b(j, k))),
+                Some(k) => inner(lhs).and_then(|(s, j)| Some((s, j.checked_add(k)?))),
                 None => {
                     let k = self.fold(lhs)?;
-                    inner(rhs).map(|(s, j)| (s, add_b(j, k)))
+                    inner(rhs).and_then(|(s, j)| Some((s, j.checked_add(k)?)))
                 }
             },
             BinOp::Sub => {
                 let k = self.fold(rhs)?;
-                inner(lhs).map(|(s, j)| (s, add_b(j, -k)))
+                inner(lhs).and_then(|(s, j)| Some((s, j.checked_sub(k)?)))
             }
             _ => None,
         }
@@ -2118,6 +2170,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     .unwrap_or_else(|| vec![Len::Iv(Iv::new(0, INF)); p.dims.len()]),
                 outer: Vec::new(),
                 sites: Vec::new(),
+                wide: self.holds_wide(&p.name),
             };
             self.declare(var);
         }
@@ -2253,7 +2306,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             _ => None,
         };
         let lens = match text_cap {
-            Some(cap) => vec![Len::Iv(Iv::new(0, cap.unwrap_or(INF))); dims.len()],
+            Some(cap) => vec![Len::Iv(Iv::new(0, cap.map_or(INF, Big::from))); dims.len()],
             None => d
                 .dims
                 .iter()
@@ -2277,6 +2330,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             lens,
             outer: self.stack.clone(),
             sites: Vec::new(),
+            wide: self.holds_wide(&d.name),
         };
         // The initializer is read before the name exists.
         let id = self.vars.len();
@@ -2307,10 +2361,10 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// A declared range's bounds: within 128 bits (LN-1403).
     fn bounds(&self, low: &Expr, high: &Expr) -> Option<Iv> {
         let (l, h) = (self.fold(low)?, self.fold(high)?);
-        let iv = Iv { lo: l, hi: h };
-        (l <= h && iv.fits64()).then_some(iv)
+        (l <= h).then(|| Iv::new(l, h))
     }
 
     /// The local variable a place stores into, if any: the root of
@@ -2532,7 +2586,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 return None;
             }
             let (lin, rest) = self.len_lin(&fe.array, &entry)?;
-            (rest.lo > -INF).then(|| lin.plus(&relations::Lin::konst(rest.lo), 1))
+            rest.lo
+                .to_i128()
+                .map(|lo| lin.plus(&relations::Lin::konst(lo), 1))
         });
         let id = self.ctxs.len();
         if let Some(s) = self.table.symbol_of(name) {
@@ -2570,6 +2626,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 lens,
                 outer: self.stack.clone(),
                 sites: Vec::new(),
+                wide: self.holds_wide(&fe.item),
             };
             self.declare(var);
             if let Some(b) = default {
@@ -3161,7 +3218,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// The most a context's `restarts()` can be inside its body.
-    fn ctx_ub(&self, c: usize) -> i128 {
+    fn ctx_ub(&self, c: usize) -> Big {
         if let Some(&u) = self.ub_cache.borrow().get(&c) {
             return u;
         }
@@ -3169,16 +3226,16 @@ impl<'p, 'g> Fa<'p, 'g> {
             return INF;
         }
         let ctx = &self.ctxs[c];
-        let mut ub: i128 = 0;
+        let mut ub = Big::ZERO;
         for facts in &ctx.restarts {
             let at = self
                 .narrow(Subject::Restarts(c), Iv::new(0, INF), facts)
-                .map_or(-1, |iv| iv.hi);
+                .map_or(-Big::ONE, |iv| iv.hi);
             ub = ub.max(add_b(at, 1));
         }
         if let Some((array, facts)) = &ctx.each {
             let len = self.length(array, facts);
-            ub = ub.min(add_b(len.hi, -1).max(0));
+            ub = ub.min(add_b(len.hi, -1).max(Big::ZERO));
         }
         self.ub_busy.borrow_mut().remove(&c);
         self.ub_cache.borrow_mut().insert(c, ub);
@@ -3191,7 +3248,7 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// A counter's bound on context `c`'s pass number: `var rel bound`
     /// here, and `var` moves at least 1 on each pass (see `counter`).
-    fn induction(&self, c: usize, var: usize, rel: Rel, bound: &Expr, shift: i128) -> i128 {
+    fn induction(&self, c: usize, var: usize, rel: Rel, bound: &Expr, shift: i128) -> Big {
         let up = matches!(rel, Rel::Lt | Rel::Le);
         if !self.counter(c, var, up) {
             return INF;
@@ -3207,7 +3264,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             Rel::Ge => add_b(v.hi, -b.lo),
             Rel::Eq => INF,
         };
-        k.max(0)
+        k.max(Big::ZERO)
     }
 
     /// Is `var` a counter of context `c`: declared outside it, every store
@@ -3513,9 +3570,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 Some((
                     a,
                     if *op == BinOp::Add {
-                        c + k.hi
+                        c.checked_add(k.hi.to_i128()?)?
                     } else {
-                        c - k.lo
+                        c.checked_sub(k.lo.to_i128()?)?
                     },
                 ))
             }
@@ -3557,7 +3614,10 @@ impl<'p, 'g> Fa<'p, 'g> {
                     _ => continue,
                 };
                 if let Some((a, c)) = self.sym(b, 0) {
-                    out.push((a, c + shift - less));
+                    // Beyond 128 bits: no bound worth having.
+                    if let Some(k) = c.checked_add(shift).and_then(|k| k.checked_sub(less)) {
+                        out.push((a, k));
+                    }
                 }
             }
         }
@@ -3627,7 +3687,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         _ => ok = false,
                     }
                 }
-                if ok && c + rest.hi <= limit {
+                if ok && rest.hi + c <= limit {
                     let name = match a {
                         ARGUMENTS => "the arguments",
                         _ => &self.vars[a].name.text,
@@ -3821,7 +3881,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             return self.unknown_len();
         }
         for d in dims {
-            n = n.mul(Iv::new(d.lo.max(0), d.hi));
+            n = n.mul(Iv::new(d.lo.max(Big::ZERO), d.hi));
         }
         n
     }
@@ -3855,15 +3915,47 @@ impl<'p, 'g> Fa<'p, 'g> {
             Reduction::Minimum | Reduction::Maximum => self.eval(receiver, facts),
             Reduction::CountOf => {
                 let n = self.element_count(receiver, facts);
-                Some(Iv::new(0, n.hi.max(0)))
+                Some(Iv::new(0, n.hi.max(Big::ZERO)))
             }
             Reduction::AllOf | Reduction::AnyOf => None,
         })
     }
 
+    /// The interval of `e`. A 64-bit expression's bound of `2^100` or more
+    /// in size is unbounded, as it was before bounds were `Big`s: no 64-bit
+    /// value comes near one, so it says only that the arithmetic leaves 64
+    /// bits (LN-1403). A 128-bit expression keeps its bounds exactly.
     fn eval(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
+        let iv = self.eval_exact(e, facts)?;
+        if crate::typed::holds_wide(self.table.ty(e)) {
+            return Some(iv);
+        }
+        let limit = Big::pow2(100);
+        let cut = |b: Big| {
+            if b >= limit {
+                INF
+            } else if b <= -limit {
+                -INF
+            } else {
+                b
+            }
+        };
+        Some(Iv::new(cut(iv.lo), cut(iv.hi)))
+    }
+
+    fn eval_exact(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
         match &e.kind {
             ExprKind::Int(s) => s.parse::<i128>().ok().map(Iv::point),
+            // The smallest 128-bit number (LN-1403).
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } if matches!(&operand.kind, ExprKind::Int(s) if s.parse::<i128>().is_err()) => {
+                let ExprKind::Int(s) = &operand.kind else {
+                    unreachable!("a literal")
+                };
+                semantics::wide::negative_literal(s).map(Iv::point)
+            }
             ExprKind::Name(n) => self.name_iv(n, facts),
             ExprKind::Index { base, .. } => {
                 let iv = self.name_iv(base, facts)?;
@@ -3896,7 +3988,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     return iv;
                 }
                 match crate::builtins::Method::find(&method.norm) {
-                    Some(m) => self.method_iv(receiver, m, args, facts),
+                    Some(m) => self.method_iv(receiver, m, args, facts, self.wide(e)),
                     None => self.fn_result(&method.norm),
                 }
             }
@@ -3975,16 +4067,16 @@ impl<'p, 'g> Fa<'p, 'g> {
                 ..
             } => {
                 let v = self.eval(value, facts)?;
-                let conv = |x: i128| -> i128 {
+                let conv = |x: Big| -> Big {
                     if x.abs() >= INF {
                         return x.signum() * INF;
                     }
-                    let p = mul_b(x, *num as i128);
-                    let p = add_b(p, *add as i128);
+                    let p = mul_b(x, *num);
+                    let p = add_b(p, *add);
                     if p.abs() >= INF {
                         return p.signum() * INF;
                     }
-                    rounding.divide(p, *den as i128)
+                    Big::divide(p, Big::from(*den), *rounding)
                 };
                 let (a, b) = (conv(v.lo), conv(v.hi));
                 Some(Iv::new(a.min(b), a.max(b)))
@@ -4204,12 +4296,26 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// Does the name hold 128-bit whole numbers (LN-1403)?
+    fn holds_wide(&self, n: &Name) -> bool {
+        self.table
+            .sym(n)
+            .is_some_and(|s| crate::typed::holds_wide(&s.ty))
+    }
+
+    /// Is `e` a 128-bit whole number, or a nullable one (LN-1403)?
+    fn wide(&self, e: &Expr) -> bool {
+        *self.table.ty(e).present() == crate::types::Type::Wide
+    }
+
+    /// `wide`: the call gives 128 bits where it is stored (LN-1403).
     fn method_iv(
         &self,
         receiver: &Expr,
         m: crate::builtins::Method,
         args: &[Expr],
         facts: &[Fact],
+        wide: bool,
     ) -> Option<Iv> {
         use crate::builtins::Method;
         match m {
@@ -4225,8 +4331,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             Method::WithoutFirst | Method::WithoutLast => self.eval(receiver, facts),
             Method::IndexOf | Method::Find | Method::FindLast => {
                 let len = self.length(receiver, facts);
-                Some(Iv::new(0, add_b(len.hi, -1).max(0)))
+                Some(Iv::new(0, add_b(len.hi, -1).max(Big::ZERO)))
             }
+            // 128 bits where its static type is (LN-1403).
+            Method::ParseInteger if wide => Some(Iv::i128_full()),
             Method::ParseInteger => Some(Iv::i64_full()),
             Method::Contains | Method::StartsWith => None,
             // LN-504: a count that only grows, held in 64 bits.
@@ -4369,7 +4477,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                     Ok(_) => (Why::Growth, self.vars[v].sites.last().copied(), None),
                 };
                 self.fail(v, site, why, ctx);
-            } else if !r.fits64() {
+            } else if !r.fits64() && !self.vars[v].wide {
+                // A 64-bit local's; a 128-bit one's always fits (LN-1403).
                 let last = self.vars[v].sites.last().copied();
                 self.fail(v, last, Why::TooWide, None);
             }
@@ -4378,14 +4487,16 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// How many times a store can run in one life of `var`: the product
     /// of the pass bounds of the contexts around it, inside `var`'s block.
-    fn passes(&self, s: usize, var: usize) -> (i128, Option<usize>) {
+    fn passes(&self, s: usize, var: usize) -> (Big, Option<usize>) {
         let site = &self.sites[s];
-        let mut n: i128 = 1;
+        let mut n = Big::ONE;
         for &c in &site.ctxs {
             if self.vars[var].outer.contains(&c) {
                 continue;
             }
-            let ub = self.restarts_iv(c, &site.facts).map_or(0, |iv| iv.hi);
+            let ub = self
+                .restarts_iv(c, &site.facts)
+                .map_or(Big::ZERO, |iv| iv.hi);
             if ub >= INF {
                 return (INF, Some(c));
             }
@@ -4477,7 +4588,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     ) -> Result<(Iv, Vec<(usize, String)>), (Why, Option<usize>, Option<usize>)> {
         let sites = self.vars[v].sites.clone();
         let (mut lo, mut hi) = (INF, -INF);
-        let (mut down, mut up) = (0i128, 0i128);
+        let (mut down, mut up) = (Big::ZERO, Big::ZERO);
         let mut notes = Vec::new();
         for &s in &sites {
             // Into a declared range, a store whose interval isn't known
@@ -4717,7 +4828,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             let mut whys: Vec<String> = Vec::new();
             for (k, (s, l)) in brackets.into_iter().enumerate() {
                 // The fewest elements the dimension can have.
-                let n = dims.get(k).map_or(0, |d| d.lo.min(INF - 1));
+                let n = dims.get(k).map_or(0, |d| d.lo.min(INF - 1).clamp_i128());
                 let related = |parts: &[&Expr], limit: i128| {
                     if k != 0 {
                         return None;
@@ -5382,15 +5493,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                     BinOp::Rem | BinOp::Mod
                         if a.lo == a.hi && b.lo == b.hi && a.lo >= 0 && b.lo > 0 =>
                     {
-                        Some(Iv::point(a.lo % b.lo))
+                        Some(Iv::point(a.lo.to_i128()? % b.lo.to_i128()?))
                     }
                     // A remainder the stride decides (`congruence.rs`).
                     BinOp::Rem | BinOp::Mod
                         if b.lo == b.hi
                             && (*op == BinOp::Mod || a.lo >= 0)
-                            && self.sub_cong(lhs, sub).rem(b.lo).is_some() =>
+                            && b.lo
+                                .to_i128()
+                                .is_some_and(|m| self.sub_cong(lhs, sub).rem(m).is_some()) =>
                     {
-                        self.sub_cong(lhs, sub).rem(b.lo).map(Iv::point)
+                        self.sub_cong(lhs, sub).rem(b.lo.to_i128()?).map(Iv::point)
                     }
                     BinOp::Rem => a.rem(b),
                     BinOp::Mod => a.modulo(b),
@@ -5449,6 +5562,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 };
             let text = shown(e);
+            // The width the operation is done in (LN-1403).
+            let wide = self.wide(e);
+            let (bits, least) = if wide {
+                (128, Big::from(i128::MIN))
+            } else {
+                (64, Big::from(i64_min))
+            };
             match &e.kind {
                 ExprKind::Binary { op, lhs, rhs } => {
                     let (a, b) = (self.eval(lhs, facts), self.eval(rhs, facts));
@@ -5456,16 +5576,16 @@ impl<'p, 'g> Fa<'p, 'g> {
                         (_, None, _) => Err(self.unknown_why(lhs, facts)),
                         (_, _, None) => Err(self.unknown_why(rhs, facts)),
                         (BinOp::Div(_), Some(a), Some(b)) => {
-                            // Only `MIN / -1` overflows a 64-bit quotient.
-                            if a.lo > i64_min || b.lo > -1 || b.hi < -1 {
+                            // Only `MIN / -1` overflows a quotient.
+                            if a.lo > least || b.lo > -1 || b.hi < -1 {
                                 Ok(format!(
-                                    "the dividend is {} and the divisor {}: the quotient fits 64 bits",
+                                    "the dividend is {} and the divisor {}: the quotient fits {bits} bits",
                                     show_iv(a),
                                     show_iv(b)
                                 ))
                             } else {
                                 Err(format!(
-                                    "the quotient may not fit 64 bits: the dividend `{}` may be {} and the divisor `{}` may be -1",
+                                    "the quotient may not fit {bits} bits: the dividend `{}` may be {} and the divisor `{}` may be -1",
                                     show(lhs),
                                     a.show(),
                                     show(rhs)
@@ -5478,7 +5598,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                                 BinOp::Sub => a.sub(b),
                                 _ => a.mul(b),
                             };
-                            self.fits_verdict(r, &[(lhs, a), (rhs, b)], facts)
+                            self.fits_verdict(r, &[(lhs, a), (rhs, b)], facts, wide)
                         }
                     };
                     if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_)) {
@@ -5516,7 +5636,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 }
                 ExprKind::Unary { operand, .. } => {
-                    let verdict = self.negate_verdict(operand, facts);
+                    let verdict = self.negate_verdict(operand, facts, wide);
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
                 }
                 ExprKind::Call { callee, args } if callee.norm == "argument" => {
@@ -5555,12 +5675,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
                 ExprKind::Call { args, .. } => {
                     let Some(arg) = args.first() else { continue };
-                    let verdict = self.negate_verdict(arg, facts);
+                    let verdict = self.negate_verdict(arg, facts, wide);
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
                 }
                 ExprKind::Convert { value, .. } => {
                     let verdict = match (self.eval(value, facts), self.eval(e, facts)) {
-                        (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts),
+                        (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts, wide),
                         _ => Err(self.unknown_why(value, facts)),
                     };
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
@@ -5641,7 +5761,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 )),
                 Some(i) if related(i).is_some() => Ok(format!(
                     "the index is at least {} and below the length of `{name}`: {}",
-                    i.lo.max(0),
+                    i.lo.max(Big::ZERO),
                     related(i).unwrap_or_default()
                 )),
                 Some(i) if i.hi < 0 => Err(format!(
@@ -5682,22 +5802,28 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    /// Whether a result of interval `r` fits 64 bits, computed from these
-    /// operands.
+    /// Whether a result of interval `r` fits 64 bits (128, `wide`),
+    /// computed from these operands.
     fn fits_verdict(
         &self,
         r: Iv,
         operands: &[(&Expr, Iv)],
         facts: &[Fact],
+        wide: bool,
     ) -> Result<String, String> {
-        if r.fits64() {
+        let (fits, bits) = if wide {
+            (r.fits128(), 128)
+        } else {
+            (r.fits64(), 64)
+        };
+        if fits {
             return Ok(format!(
-                "the result is {}, inside 64 bits (`lane ranges`)",
+                "the result is {}, inside {bits} bits (`lane ranges`)",
                 show_iv(r)
             ));
         }
         for (x, iv) in operands {
-            if !iv.fits64() {
+            if !(if wide { iv.fits128() } else { iv.fits64() }) {
                 return Err(format!(
                     "`{}` may be {}: {}",
                     show(x),
@@ -5707,7 +5833,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
         }
         Err(format!(
-            "the result may be {}, beyond 64 bits: the operands' ranges are too wide ({})",
+            "the result may be {}, beyond {bits} bits: the operands' ranges are too wide ({})",
             r.show(),
             operands
                 .iter()
@@ -5718,16 +5844,21 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// Unary minus or `absolute_value` of `x`: only the most negative
-    /// 64-bit number has no 64-bit negation.
-    fn negate_verdict(&self, x: &Expr, facts: &[Fact]) -> Result<String, String> {
+    /// 64-bit number has no 64-bit negation (128, `wide`).
+    fn negate_verdict(&self, x: &Expr, facts: &[Fact], wide: bool) -> Result<String, String> {
+        let (least, bits) = if wide {
+            (Big::from(i128::MIN), 128)
+        } else {
+            (Big::from(semantics::MIN), 64)
+        };
         match self.eval(x, facts) {
-            Some(v) if v.lo > i128::from(semantics::MIN) => Ok(format!(
-                "`{}` is {}: its negation fits 64 bits",
+            Some(v) if v.lo > least => Ok(format!(
+                "`{}` is {}: its negation fits {bits} bits",
                 show(x),
                 show_iv(v)
             )),
             Some(v) => Err(format!(
-                "`{}` may be {}, including the most negative 64-bit number, which has no 64-bit negation",
+                "`{}` may be {}, including the most negative {bits}-bit number, which has no {bits}-bit negation",
                 show(x),
                 v.show()
             )),
@@ -5949,7 +6080,11 @@ impl<'p, 'g> Fa<'p, 'g> {
             if kept {
                 plan.at.insert(
                     site.value as *const Expr as usize,
-                    (range.lo as i64, range.hi as i64, site.what.clone()),
+                    (
+                        range.lo.clamp_i128(),
+                        range.hi.clamp_i128(),
+                        site.what.clone(),
+                    ),
                 );
             } else {
                 rel_note = rel_proof.clone();
@@ -5969,7 +6104,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                 };
                 plan.proved.insert(
                     site.value as *const Expr as usize,
-                    (range.lo as i64, range.hi as i64, site.what.clone(), proof),
+                    (
+                        range.lo.clamp_i128(),
+                        range.hi.clamp_i128(),
+                        site.what.clone(),
+                        proof,
+                    ),
                 );
             }
             report.checks.push(CheckEntry {
@@ -6224,13 +6364,44 @@ impl Validator<'_> {
             );
             return None;
         }
-        let iv = Iv { lo: l, hi: h };
-        if !iv.fits64() {
-            bad(
-                self,
-                *span,
-                format!("the range {} doesn't fit 64 bits", iv.show()),
-                "whole numbers are at most 64 bits wide",
+        // Within 128 bits: `fold` gives none beyond (LN-1403).
+        Some(Iv::new(l, h))
+    }
+
+    /// A range beyond 64 bits is a whole number's alone (LN-1403,
+    /// LN-1573): a fixed-point value's stored whole number stays within 64
+    /// bits.
+    fn wide_fixed(
+        &mut self,
+        name: &Name,
+        iv: Option<Iv>,
+        span: Span,
+        file: &Option<String>,
+    ) -> Option<Iv> {
+        let iv = iv?;
+        // The numbers it holds: its own, a collection's items, a map's
+        // keys and values.
+        let fixed = names::unit(&name.norm).is_some_and(|unit| {
+            let parts = match names::collection(unit) {
+                Some((CollKind::Map, inner)) => names::map_parts(inner)
+                    .map(|(k, v)| vec![k, v])
+                    .unwrap_or_default(),
+                Some((_, inner)) => vec![inner],
+                None => vec![unit],
+            };
+            parts.iter().any(|u| names::letter(u) == Some('q'))
+        });
+        if fixed && !iv.fits64() {
+            self.err(
+                "L0722",
+                span,
+                format!(
+                    "the range {} of `{}` doesn't fit 64 bits, and a fixed-point value's stays within them",
+                    iv.show(),
+                    name.text
+                ),
+                "a whole number (`_i`) whose range goes beyond 64 bits is held in 128 bits; a fixed-point one (`_q`) is not yet (LN-1573): narrow the range, or choose a coarser delta".into(),
+                file,
             );
             return None;
         }
@@ -6291,7 +6462,10 @@ impl Validator<'_> {
                 );
                 None
             }
-            Some(spec) => self.bounds(spec, file),
+            Some(spec) => {
+                let iv = self.bounds(spec, file);
+                self.wide_fixed(name, iv, spec.span(), file)
+            }
         }
     }
 
@@ -6352,7 +6526,10 @@ impl Validator<'_> {
                 );
                 None
             }
-            (Some(spec @ RangeSpec::Bounds { .. }), false) => self.bounds(spec, none),
+            (Some(spec @ RangeSpec::Bounds { .. }), false) => {
+                let iv = self.bounds(spec, none);
+                self.wide_fixed(&d.name, iv, spec.span(), none)
+            }
             _ => None,
         }
     }
@@ -6930,7 +7107,9 @@ fn cycle_depths(
             let mut bounded = true;
             for (k, iv) in ivs.iter().enumerate() {
                 match iv {
-                    Some(iv) if iv.hi < INF => highest[k] = highest[k].max(iv.hi),
+                    Some(iv) if iv.hi < INF && iv.hi.to_i128().is_some() => {
+                        highest[k] = highest[k].max(iv.hi.clamp_i128())
+                    }
                     _ => {
                         bounded = false;
                         why = if ivs.len() == 1 {
@@ -7205,9 +7384,9 @@ pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
         return;
     }
     /// A proved range check: low, high, destination, and the proof.
-    type Proved = (i64, i64, String, String);
+    type Proved = (i128, i128, String, String);
     struct Wrap<'a> {
-        at: &'a HashMap<usize, (i64, i64, String)>,
+        at: &'a HashMap<usize, (i128, i128, String)>,
         proved: Option<&'a HashMap<usize, Proved>>,
         dens: &'a HashMap<usize, u64>,
         keep: bool,
@@ -7504,7 +7683,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     struct Consts<'c> {
         consts: &'c HashMap<String, i128>,
         own: HashSet<String>,
-        results: &'c HashMap<String, (i64, i64)>,
+        results: &'c HashMap<String, (i128, i128)>,
     }
     impl crate::walk::VisitMut for Consts<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -7540,14 +7719,11 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             }
         }
     }
-    let mut results: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut results: HashMap<String, (i128, i128)> = HashMap::new();
     for item in &program.items {
         if let Item::Function(f) = item {
             if let Some(RangeSpec::Bounds { low, high, .. }) = &f.result_range {
-                let get = |x: &Expr| {
-                    fold(x, &|n: &Name| consts.get(&n.norm).copied())
-                        .and_then(|v| i64::try_from(v).ok())
-                };
+                let get = |x: &Expr| fold(x, &|n: &Name| consts.get(&n.norm).copied());
                 if let (Some(lo), Some(hi)) = (get(low), get(high)) {
                     results.insert(f.name.norm.clone(), (lo, hi));
                 }
@@ -7604,9 +7780,10 @@ fn from_first(i: Iv) -> String {
         n if n < 0 => format!("`first - {}`", -n),
         n => format!("`first + {n}`"),
     };
-    if i.lo == i.hi {
-        one(i.lo)
+    let (lo, hi) = (i.lo.clamp_i128(), i.hi.clamp_i128());
+    if lo == hi {
+        one(lo)
     } else {
-        format!("{} to {}", one(i.lo), one(i.hi))
+        format!("{} to {}", one(lo), one(hi))
     }
 }

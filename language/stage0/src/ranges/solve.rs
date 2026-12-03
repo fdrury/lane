@@ -379,11 +379,12 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         if let Some(iv) = iv {
             let x = Lin::atom(a);
             let mut parts = Vec::new();
-            if iv.lo > -INF {
-                parts.push(Formula::le(Lin::konst(iv.lo).plus(&x, -1)?));
+            // A bound beyond 128 bits is no bound the decision uses.
+            if let (true, Some(lo)) = (iv.lo > -INF, iv.lo.to_i128()) {
+                parts.push(Formula::le(Lin::konst(lo).plus(&x, -1)?));
             }
-            if iv.hi < INF {
-                parts.push(Formula::le(x.plus(&Lin::konst(-iv.hi), 1)?));
+            if let (true, Some(hi)) = (iv.hi < INF, iv.hi.to_i128()) {
+                parts.push(Formula::le(x.plus(&Lin::konst(hi.checked_neg()?), 1)?));
             }
             if !parts.is_empty() {
                 self.side.push((
@@ -692,7 +693,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             if b.abs() >= INF {
                 return None;
             }
-            lo = lo.checked_add(c.checked_mul(b)?)?;
+            lo = lo.checked_add(c.checked_mul(b.to_i128()?)?)?;
         }
         if lo < 0 {
             return None;

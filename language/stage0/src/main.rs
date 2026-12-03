@@ -107,6 +107,8 @@ mod tests_relations;
 mod tests_tasks;
 #[cfg(test)]
 mod tests_views;
+#[cfg(test)]
+mod tests_wide;
 mod timing;
 mod typed;
 mod types;
@@ -115,6 +117,7 @@ mod value;
 mod view_ends;
 mod vm;
 mod walk;
+mod wide;
 
 use std::process::ExitCode;
 
@@ -441,6 +444,11 @@ pub fn check_parsed_in(
     // A number beside a bit pattern (`flags__bits8 or 16`) is meant as a
     // pattern: L0315, whose help writes it in hex (R61, LN-1344).
     c.diags.extend(literals::beside_bits(&program));
+    // A 128-bit whole number where a 64-bit one is needed (L0866,
+    // LN-1403).
+    c.diags.extend(wide::check(&program));
+    // A literal with holes holds its 128-bit numbers' longest forms.
+    wide::widen_hole_caps(&mut program);
     // The type errors the VM would stop at every time (R100).
     if certain {
         let found = scalars::check(&program, &program.typed);

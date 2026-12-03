@@ -119,6 +119,8 @@ pub enum Alu {
     Add = 0,
     Or = 1,
     Adc = 2,
+    /// Subtract with borrow (128-bit numbers, LN-1403).
+    Sbb = 3,
     And = 4,
     Sub = 5,
     Xor = 6,
@@ -749,6 +751,11 @@ impl Asm {
     /// `neg r` (two's complement negation).
     pub fn neg(&mut self, w: Width, r: Reg) {
         self.group3(w, 3, r);
+    }
+
+    /// `mul r`: unsigned multiply rax by `r` into the 128-bit rdx:rax.
+    pub fn mul(&mut self, w: Width, r: Reg) {
+        self.group3(w, 4, r);
     }
 
     /// `imul r`: signed multiply rax by `r` into the 128-bit rdx:rax.

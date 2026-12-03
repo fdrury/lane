@@ -4150,13 +4150,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// LN-1343: a whole number written in decimal is a 64-bit one: at
-    /// most 2^63 - 1, or 2^63 straight after a unary `-` (the least whole
-    /// number). One beyond is L0106 when checking, as a binary or hex one
-    /// is (LN-994), never a stop when the program runs; it is read as `0`
-    /// so nothing else reports it.
+    /// LN-1343, LN-1403: a whole number written in decimal is at most
+    /// 2^127 - 1, or 2^127 straight after a unary `-` (the least whole
+    /// number); one beyond 64 bits is a 128-bit one. One beyond 128 bits
+    /// is L0106 when checking, never a stop when the program runs; it is
+    /// read as `0` so nothing else reports it.
     fn whole_literal(&mut self, digits: Num, negated: bool, span: Span) -> Num {
-        const LEAST: u128 = 1 << 63;
+        const LEAST: u128 = 1 << 127;
         let plain = digits.replace('_', "");
         // Not digits alone (`1f`): the lexer has reported it already.
         if !plain.bytes().all(|b| b.is_ascii_digit()) {
@@ -4179,7 +4179,7 @@ impl<'a> Parser<'a> {
                 ),
             )
             .with_help(
-                "whole numbers are 64-bit: -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 (LN-1343); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
+                "a whole number is at most 128 bits: -170_141_183_460_469_231_731_687_303_715_884_105_728 to 170_141_183_460_469_231_731_687_303_715_884_105_727 (LN-1343, LN-1403); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
             ),
         );
         Num {

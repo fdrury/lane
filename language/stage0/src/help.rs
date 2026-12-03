@@ -128,8 +128,9 @@ COMMANDS
       involved. The executable goes next to the .lane file unless you
       name it with -o, and the files read_file reads are relative to its
       folder. It prints the same output and the same errors as `lane
-      run`, much faster. Whole numbers are 64-bit here as on the VM,
-      and an overflow stops both the same way (L1009).
+      run`, much faster. Whole numbers are 64-bit here as on the VM
+      (128-bit where a range goes beyond 64 bits), and an overflow
+      stops both the same way (L1009).
       --target windows-x86-64  a Windows .exe (the default on Windows)
       --target linux-x86-64    a Linux program for x86-64 PCs and
                                servers (and WSL), with no libc

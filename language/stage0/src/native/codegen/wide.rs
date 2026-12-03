@@ -1,0 +1,473 @@
+//! 128-bit whole numbers (LN-1403): a whole number whose range goes beyond
+//! 64 bits. Its value is held in memory, as a record's is (`AggKind::Wide`:
+//! its low word, then its high word, two's complement), so it is stored,
+//! copied, passed by address, returned through a result slot, and kept in
+//! arrays, records and collections by the code that does those for
+//! records. Here are its templates: each value it computes goes to a new
+//! temporary of the frame; a sum, a difference and a negation are written
+//! in place (`add`/`adc`, `sub`/`sbb`, the overflow flag of the high word);
+//! a product, a quotient (every rounding), `rem`, `mod`, a comparison, its
+//! text and its parsing call the routines of `wide_runtime.rs`.
+//!
+//! A 64-bit operand meeting a 128-bit one is widened (`cqo`) into a
+//! temporary, exactly as the VM widens it. A 128-bit value narrows to 64
+//! bits only where it is stored into a 64-bit range: its low word, the
+//! value itself, once the range is checked or proved (no check of its own
+//! is emitted, R100).
+
+use super::*;
+use crate::native::wide_runtime::division_code;
+
+impl<'p> Cg<'p> {
+    /// The machine type of a 128-bit whole number: 16 bytes, aligned to 8.
+    pub(super) fn wide_sc(&mut self) -> Sc {
+        if let Some(s) = self.wide_type {
+            return s;
+        }
+        let id = self.aggs.len() as u16;
+        self.aggs.push(AggInfo {
+            kind: AggKind::Wide,
+            align: 8,
+        });
+        let sc = Sc::Agg(id, 16);
+        self.wide_type = Some(sc);
+        sc
+    }
+
+    pub(super) fn is_wide(&self, sc: Sc) -> bool {
+        matches!(self.agg_kind(sc), Some(AggKind::Wide))
+    }
+
+    /// Does instruction `e` give a 128-bit whole number?
+    pub(super) fn wide_at(&self, e: X) -> bool {
+        *self.ir.ty(e) == Type::Wide
+    }
+
+    /// `imp` (what a name says) with its whole numbers in 128 bits, when
+    /// the static type `ty` holds them so (its range goes beyond 64 bits,
+    /// which the name doesn't say).
+    pub(super) fn widen_implied(&mut self, imp: Option<Implied>, ty: &Type) -> Option<Implied> {
+        if !crate::typed::holds_wide(ty) {
+            return imp;
+        }
+        let w = self.wide_sc();
+        let int = self.nullable(Sc::Int);
+        let wide_n = self.nullable(w);
+        let widen = |s: Sc| {
+            if s == Sc::Int {
+                w
+            } else if s == int {
+                wide_n
+            } else {
+                s
+            }
+        };
+        Some(match imp? {
+            Implied::Sc(s) => Implied::Sc(widen(s)),
+            Implied::Coll(c) => Implied::Coll(CollTy {
+                item: widen(c.item),
+                value: widen(c.value),
+                ..c
+            }),
+            other => other,
+        })
+    }
+
+    /// What a slot's name says of its type, with its 128-bit whole numbers.
+    pub(super) fn implied_ty(&mut self, name: &Name, at: Span, ty: &Type) -> CR<Option<Implied>> {
+        let imp = self.implied(name, at)?;
+        Ok(self.widen_implied(imp, ty))
+    }
+
+    /// `e` as a 128-bit number in memory: one already, or a 64-bit one
+    /// (in rax) widened into a new temporary, exactly.
+    pub(super) fn wide_obj(&mut self, e: X) -> CR<ObjRef> {
+        let w = self.wide_sc();
+        let span = self.sp(e);
+        match self.shape(e)? {
+            Shape::Obj(s) if s == w => return self.obj(e),
+            // A nullable one known present: its value at offset 0.
+            Shape::Obj(s) if self.nullable_base(s) == Some(w) => {
+                let o = self.obj(e)?;
+                return Ok(ObjRef {
+                    base: o.base,
+                    sc: w,
+                });
+            }
+            _ => {}
+        }
+        let v = self.expr(e)?;
+        if v.sc != Sc::Int {
+            return Err(unsupported(
+                span,
+                format!("a {} is no whole number", v.sc.describe()),
+            ));
+        }
+        let t = ABase::At(self.temp_obj(w, span)?);
+        self.widen_rax(t);
+        Ok(ObjRef { base: t, sc: w })
+    }
+
+    /// The 64-bit number in rax, widened, stored at `dst`. Uses rcx, rdx.
+    pub(super) fn widen_rax(&mut self, dst: ABase) {
+        self.addr_of(Rcx, dst);
+        self.a.cqo();
+        self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+        self.a.store(W64, Mem::Base(Rcx, 8), Rdx);
+    }
+
+    /// The 128-bit number at `o`, narrowed: its low word in rax. Only where
+    /// a 64-bit range was checked or proved (see the module comment).
+    pub(super) fn narrow_into_rax(&mut self, o: &ObjRef) -> Val {
+        self.addr_of(Rax, o.base);
+        self.a.load(W64, Rax, Mem::Base(Rax, 0));
+        Val::of(Sc::Int)
+    }
+
+    /// The 128-bit constant `v`, in read-only memory.
+    fn wide_const(&mut self, v: i128) -> ObjRef {
+        let sc = self.wide_sc();
+        let sym = self.img.rdata(&v.to_le_bytes(), 8);
+        ObjRef {
+            base: ABase::At(Loc::Sym(sym, 0)),
+            sc,
+        }
+    }
+
+    /// A 128-bit value an instruction computes, in a new temporary (a
+    /// constant in read-only memory): arithmetic, a negation, `minimum`,
+    /// `maximum`, `absolute_value`, `to_count`, a unit conversion.
+    pub(super) fn wide_value(&mut self, e: X) -> CR<ObjRef> {
+        let span = self.sp(e);
+        match *self.op(e) {
+            Op::Const(k) => match self.ir.consts[k as usize] {
+                Value::Wide(v) => Ok(self.wide_const(v)),
+                Value::Int(v) => Ok(self.wide_const(i128::from(v))),
+                _ => Err(unsupported(span, "this constant is no whole number")),
+            },
+            Op::Binary(op) => self.wide_arith(op, e),
+            Op::Negate => {
+                let x = self.wide_obj(self.arg(e, 0))?;
+                self.wide_negate(e, x)
+            }
+            Op::CallBuiltin(b, _) => {
+                let name = ir::builtin_name(b);
+                let args = self.argv(e);
+                match name.as_str() {
+                    "to_count" => self.wide_obj(args[0]),
+                    "absolute_value" => {
+                        let x = self.wide_obj(args[0])?;
+                        let w = self.wide_sc();
+                        let (dst, done) = (ABase::At(self.temp_obj(w, span)?), self.a.new_label());
+                        self.copy_bytes(x.base, dst, 16);
+                        self.addr_of(Rax, dst);
+                        self.a.load(W64, Rcx, Mem::Base(Rax, 8));
+                        self.a.test_rr(W64, Rcx, Rcx);
+                        self.a.jcc(Cond::Ns, done);
+                        let n = self.wide_negate(e, ObjRef { base: dst, sc: w })?;
+                        self.copy_bytes(n.base, dst, 16);
+                        self.a.bind(done);
+                        Ok(ObjRef { base: dst, sc: w })
+                    }
+                    "minimum" | "maximum" => {
+                        let l = self.wide_obj(args[0])?;
+                        let r = self.wide_obj(args[1])?;
+                        let w = self.wide_sc();
+                        let (dst, take_r, done) = (
+                            ABase::At(self.temp_obj(w, span)?),
+                            self.a.new_label(),
+                            self.a.new_label(),
+                        );
+                        self.wide_call_cmp(&l, &r);
+                        self.a.cmp_ri(W64, Rax, 0);
+                        // As the VM: `minimum` takes the left one only
+                        // when it is less, `maximum` unless it is less.
+                        let cond = if name == "minimum" { Cond::Ge } else { Cond::L };
+                        self.a.jcc(cond, take_r);
+                        self.copy_bytes(l.base, dst, 16);
+                        self.a.jmp(done);
+                        self.a.bind(take_r);
+                        self.copy_bytes(r.base, dst, 16);
+                        self.a.bind(done);
+                        Ok(ObjRef { base: dst, sc: w })
+                    }
+                    other => Err(unsupported(
+                        span,
+                        format!("`{other}` gives no 128-bit whole number"),
+                    )),
+                }
+            }
+            Op::Convert(id) => self.wide_convert(e, id),
+            ref other => Err(unsupported(
+                span,
+                format!(
+                    "`{}` can't give a 128-bit whole number natively",
+                    ir::opcode(other)
+                ),
+            )),
+        }
+    }
+
+    /// `l op r` in 128 bits, into a new temporary.
+    fn wide_arith(&mut self, op: BinOp, e: X) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let l = self.wide_obj(self.arg(e, 0))?;
+        let r = self.wide_obj(self.arg(e, 1))?;
+        let w = self.wide_sc();
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        match op {
+            BinOp::Add | BinOp::Sub => {
+                let stub = (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
+                    .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+                self.addr_of(Rcx, l.base);
+                self.addr_of(Rdx, r.base);
+                self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+                self.a.load(W64, R8, Mem::Base(Rcx, 8));
+                let (lo, hi) = if op == BinOp::Add {
+                    (Alu::Add, Alu::Adc)
+                } else {
+                    (Alu::Sub, Alu::Sbb)
+                };
+                self.a.alu_rm(lo, W64, Rax, Mem::Base(Rdx, 0));
+                self.a.alu_rm(hi, W64, R8, Mem::Base(Rdx, 8));
+                if let Some(stub) = stub {
+                    self.a.jcc(Cond::O, stub);
+                }
+                self.addr_of(Rcx, dst);
+                self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+                self.a.store(W64, Mem::Base(Rcx, 8), R8);
+            }
+            BinOp::Mul => {
+                let stub = (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
+                    .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+                self.wide_routine_args(&l, &r, dst);
+                self.a.call(self.wide.mul);
+                if let Some(stub) = stub {
+                    self.a.test_rr(W32, Rax, Rax);
+                    self.a.jcc(Cond::Ne, stub);
+                }
+            }
+            BinOp::Div(_) | BinOp::Rem | BinOp::Mod => {
+                let zero = (!self.proved_at(e, CheckKind::Division, "L1002 divisor"))
+                    .then(|| self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]));
+                let overflow = (matches!(op, BinOp::Div(_))
+                    && !self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
+                .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+                self.wide_routine_args(&l, &r, dst);
+                self.a.mov_ri(W32, R9, division_code(op));
+                self.a.call(self.wide.div);
+                if let Some(stub) = zero {
+                    self.a.cmp_ri(W32, Rax, 2);
+                    self.a.jcc(Cond::E, stub);
+                }
+                if let Some(stub) = overflow {
+                    self.a.cmp_ri(W32, Rax, 1);
+                    self.a.jcc(Cond::E, stub);
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    span,
+                    format!("`{}` on 128-bit whole numbers", op.symbol()),
+                ))
+            }
+        }
+        Ok(ObjRef { base: dst, sc: w })
+    }
+
+    /// rcx = &l, rdx = &r, r8 = &dst, for a routine, and the routines
+    /// marked used.
+    fn wide_routine_args(&mut self, l: &ObjRef, r: &ObjRef, dst: ABase) {
+        self.wide.text(&mut self.img);
+        self.addr_of(R8, dst);
+        self.addr_of(Rdx, r.base);
+        self.addr_of(Rcx, l.base);
+    }
+
+    /// rax = -1, 0 or 1 as `l` is less than, equal to, or greater than `r`.
+    fn wide_call_cmp(&mut self, l: &ObjRef, r: &ObjRef) {
+        self.wide.text(&mut self.img);
+        self.addr_of(Rdx, r.base);
+        self.addr_of(Rcx, l.base);
+        self.a.call(self.wide.cmp);
+    }
+
+    /// `-x` into a new temporary, stopping when `x` is the smallest number
+    /// (L1009), unless `e`'s overflow check is proved absent.
+    fn wide_negate(&mut self, e: X, x: ObjRef) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let w = self.wide_sc();
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        let stub = (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
+            .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+        // 0 - x: the borrow carries into the high word, whose overflow
+        // flag is the whole subtraction's (only the smallest overflows).
+        self.addr_of(Rcx, x.base);
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        self.a.alu_rr(Alu::Xor, W32, R8, R8);
+        self.a.alu_rm(Alu::Sub, W64, Rax, Mem::Base(Rcx, 0));
+        self.a.alu_rm(Alu::Sbb, W64, R8, Mem::Base(Rcx, 8));
+        if let Some(stub) = stub {
+            self.a.jcc(Cond::O, stub);
+        }
+        self.addr_of(Rcx, dst);
+        self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+        self.a.store(W64, Mem::Base(Rcx, 8), R8);
+        Ok(ObjRef { base: dst, sc: w })
+    }
+
+    /// A comparison with a 128-bit operand (the other widened): rax = 0
+    /// or 1, or a jump when the condition is fused (13.1a, rule 4).
+    pub(super) fn wide_compare(&mut self, op: BinOp, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        if !matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        ) {
+            return Err(unsupported(
+                span,
+                format!("`{}` on 128-bit whole numbers", op.symbol()),
+            ));
+        }
+        let fuse = match self.f.fuse {
+            Some((x, l, when)) if x == e => {
+                self.f.fuse = None;
+                Some((l, when))
+            }
+            _ => None,
+        };
+        let l = self.wide_obj(self.arg(e, 0))?;
+        let r = self.wide_obj(self.arg(e, 1))?;
+        self.wide_call_cmp(&l, &r);
+        self.a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
+        self.f.fuse_now = fuse;
+        self.compare(op, true);
+        self.f.fuse_now = None;
+        Ok(Val::of(Sc::Bool))
+    }
+
+    /// A range check on a 128-bit number (`o`): against bounds of 128
+    /// bits, with the VM's message (L1020). It is kept as it was.
+    pub(super) fn wide_range_check(
+        &mut self,
+        o: &ObjRef,
+        low: i128,
+        high: i128,
+        dest: &str,
+        span: Span,
+    ) {
+        let at = self.temp();
+        self.addr_of(Rax, o.base);
+        self.a.store(W64, at.mem(0), Rax);
+        let msg = format!(
+            "{} is outside the range {low} to {high} of {dest}",
+            ph('t', 0)
+        );
+        self.wide.text(&mut self.img);
+        let stub = self.fail_stub("L1020", span, &msg, vec![Pre::Wide(at)]);
+        let old = self.tag_item(Ins::Check("L1020"));
+        for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
+            let b = self.wide_const(bound);
+            self.a.load(W64, Rcx, at.mem(0));
+            self.addr_of(Rdx, b.base);
+            self.a.call(self.wide.cmp);
+            self.a.cmp_ri(W64, Rax, 0);
+            self.a.jcc(cond, stub);
+        }
+        self.untag(old);
+    }
+
+    /// In a failure path: the text of the 128-bit number whose address is
+    /// in `at`, as the `t` argument (rdx = its first character, r8 = its
+    /// length).
+    pub(super) fn wide_text_args(&mut self, at: Loc) {
+        let text = self.wide.text(&mut self.img);
+        self.a.load(W64, Rcx, at.mem(0));
+        self.a
+            .lea(Rdx, Mem::Symbol(text, crate::native::wide_runtime::TEXT));
+        self.a.call(self.wide.fmt);
+        self.a.mov_rr(W64, Rdx, Rax);
+        self.a
+            .lea(R8, Mem::Symbol(text, crate::native::wide_runtime::TEXT));
+        self.a.alu_rr(Alu::Sub, W64, R8, Rax);
+    }
+
+    /// The text of the 128-bit number at `o`: rax = its first character,
+    /// rdx = one past its last (in the routines' buffer).
+    pub(super) fn wide_text(&mut self, o: &ObjRef) {
+        let text = self.wide.text(&mut self.img);
+        self.addr_of(Rcx, o.base);
+        self.a
+            .lea(Rdx, Mem::Symbol(text, crate::native::wide_runtime::TEXT));
+        self.a.call(self.wide.fmt);
+        self.a
+            .lea(Rdx, Mem::Symbol(text, crate::native::wide_runtime::TEXT));
+    }
+
+    /// `t.parse_integer()` where 128 bits are wanted (LN-1571): the
+    /// nullable 128-bit number at `dest`, from the text in (`tp`, `tn`).
+    pub(super) fn wide_parse(&mut self, tp: Loc, tn: Loc, dest: ABase) {
+        let w = self.wide_sc();
+        let n = self.nullable(w);
+        self.zero(dest, n.size() as u64);
+        self.wide.text(&mut self.img);
+        self.a.load(W64, Rcx, tp.mem(0));
+        self.a.load(W64, Rdx, tn.mem(0));
+        self.addr_of(R8, dest);
+        self.a.call(self.wide.parse);
+        // The presence byte after the value.
+        self.addr_of(Rcx, dest);
+        self.a.store8(Mem::Base(Rcx, 16), Rax);
+    }
+
+    /// A unit conversion (R25) of a 128-bit number: `(x * num + add) /
+    /// den`, rounded as written; its product and sum must fit 128 bits too
+    /// (LN-1574), as on the VM.
+    fn wide_convert(&mut self, e: X, id: u32) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let (num, add, den, rounding, from, to, _) = self.ir.conversions[id as usize].clone();
+        let x = self.wide_obj(self.arg(e, 0))?;
+        let w = self.wide_sc();
+        let overflow = (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow")).then(|| {
+            self.fail_stub(
+                "L1009",
+                span,
+                &format!("arithmetic overflow converting {from} to {to}"),
+                vec![],
+            )
+        });
+        let old = self.tag_item(Ins::Convert);
+        let product = ABase::At(self.temp_obj(w, span)?);
+        let num = self.wide_const(i128::from(num));
+        self.wide_routine_args(&x, &num, product);
+        self.a.call(self.wide.mul);
+        if let Some(o) = overflow {
+            self.a.test_rr(W32, Rax, Rax);
+            self.a.jcc(Cond::Ne, o);
+        }
+        if add != 0 {
+            self.addr_of(Rcx, product);
+            self.imm(Rax, add);
+            self.a.cqo();
+            self.a.alu_rm(Alu::Add, W64, Rax, Mem::Base(Rcx, 0));
+            self.a.alu_rm(Alu::Adc, W64, Rdx, Mem::Base(Rcx, 8));
+            if let Some(o) = overflow {
+                self.a.jcc(Cond::O, o);
+            }
+            self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+            self.a.store(W64, Mem::Base(Rcx, 8), Rdx);
+        }
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        let den = self.wide_const(i128::from(den));
+        let p = ObjRef {
+            base: product,
+            sc: w,
+        };
+        self.wide_routine_args(&p, &den, dst);
+        // The divisor is positive: neither 0 nor -1.
+        self.a.mov_ri(W32, R9, division_code(BinOp::Div(rounding)));
+        self.a.call(self.wide.div);
+        self.untag(old);
+        Ok(ObjRef { base: dst, sc: w })
+    }
+}
