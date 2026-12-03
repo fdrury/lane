@@ -60,6 +60,8 @@ mod taster;
 mod test_projects;
 mod testrun;
 #[cfg(test)]
+mod tests_aoc_2026;
+#[cfg(test)]
 mod tests_arrays;
 #[cfg(test)]
 mod tests_assignment;
