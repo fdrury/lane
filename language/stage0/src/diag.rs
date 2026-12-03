@@ -403,7 +403,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "This construct is reserved for the language but the stage 0 bootstrap compiler does \
       not implement it yet. `compare` is written only on a context's start line: \
       `start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end \
-      context_x` (R20, L0880).",
+      context_x;` (R20, L0880).",
     ),
     (
         "L0208",
@@ -416,8 +416,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0209",
         "Conditions belong to contexts",
         "Every conditional is a named context: `start context_name if condition { ... } \
-      end context_name`. Choices add arms on the start line: \
-      `start context_x if a { ... } else if b { ... } else { ... } end context_x`.",
+      end context_name;`. Choices add arms on the start line: \
+      `start context_x if a { ... } else if b { ... } else { ... } end context_x;`.",
     ),
     (
         "L0210",
@@ -828,7 +828,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A context's name used twice in one routine",
         "Every context in a function or procedure has its own name (R39, LN-1527), even \
       when the two don't nest, so `leave context_x;`, `restart loop_x;` and `end \
-      context_x` each name one place, and a search for the name finds it. Two contexts \
+      context_x;` each name one place, and a search for the name finds it. Two contexts \
       in a row both named `context_read` are this error: name each after what it does, \
       `context_read_rows` and `context_read_columns`. A context inside another of the \
       same name is L0607.",
@@ -873,7 +873,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       arrays at the same position, single values, and the operators that work on arrays \
       is one array operation (LN-590, LN-597): `start loop_add if loop_add.restarts() < \
       N__COUNT_I { c__count_i[first + loop_add.restarts()] := a__count_i[first + \
-      loop_add.restarts()] + 1__count_i; restart loop_add; } end loop_add` is \
+      loop_add.restarts()] + 1__count_i; restart loop_add; } end loop_add;` is \
       `c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. \
       first + (N__COUNT_I - 1__count_i)] + 1__count_i;`. The array form has no counter, \
       no bound to prove, and one statement to cover. A warning, never an error, on in \
@@ -917,7 +917,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0212",
         "Keyword from another language",
         "Lane uses different words for some familiar constructs: loops and `if` are named \
-      contexts (`start context_x if ... { } end context_x`), `break`/`continue` are \
+      contexts (`start context_x if ... { } end context_x;`), `break`/`continue` are \
       `leave`/`restart`, functions are `function`/`procedure`, and variables are \
       declared with `variable`, the type and unit in the name: `variable total__count_i \
       range ? := 0;`.",
@@ -1030,7 +1030,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       loop, so the name carries the mark.\n\
       Fix: rename the context as the help says, at `start`, at `end`, and wherever a \
       `leave`, `restart`, or `.restarts()` names it: `start loop_find for item__count_i \
-      in items__count_i { ... restart loop_find; } end loop_find`.",
+      in items__count_i { ... restart loop_find; } end loop_find;`.",
     ),
     (
         "L0308",
@@ -1097,7 +1097,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Context name must start with `context_` or `loop_`",
         "Every context name starts with a reserved prefix (R39): `loop_` for a context \
       that loops, one a `restart` names (`start loop_scan if ... { ... restart loop_scan; \
-      } end loop_scan`), and `context_` for any other (`start context_check {`). L0307 \
+      } end loop_scan;`), and `context_` for any other (`start context_check {`). L0307 \
       says which one a context needs.",
     ),
     (
@@ -1233,7 +1233,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`variable input__text[20_000__count_i] := read_file(\"input.txt\");`);\n\
       - if its value needs the statements above it, start a nested context there and \
       declare it first inside: `start context_x { constant TOTAL__COUNT_I := ...; ... \
-      leave context_x; } end context_x`;\n\
+      leave context_x; } end context_x;`;\n\
       - or declare it at the top with no value (`variable total__count_i range ?;`, R112) and \
       assign it where it was: the compiler proves it is assigned before it is read \
       (L0628).\n\
@@ -1947,7 +1947,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A loop's proof line on a block that isn't a loop's",
         "`-- decreases` and `-- invariant` first in a block belong to a loop: the block must \
       be the only block of a context that restarts (`start loop_x if c { ... restart \
-      loop_x; } end loop_x`, a plain block, or a for-each). A context with several arms \
+      loop_x; } end loop_x;`, a plain block, or a for-each). A context with several arms \
       would leave unclear which pass a measure belongs to, so it takes none in stage 0; \
       the body of a function takes none either (a function's own lines go before its \
       `{`). Fix: move the line, or give the loop one block.",
@@ -2067,7 +2067,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0950",
         "A narrowing's destination isn't a local variable with a range",
-        "`start context_x on narrow(raw to dest) { ... } end context_x` (LN-547) validates a \
+        "`start context_x on narrow(raw to dest) { ... } end context_x;` (LN-547) validates a \
       value into `dest`, whose declared range is the target: the range is written once, \
       where the value lives. So `dest` is a local variable declared before the narrowing \
       with `range LOW .. HIGH` (not `range ?`, a constant, or a parameter). Ada writes the \
@@ -2204,7 +2204,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0811",
         "`on` must handle every case exactly once",
-        "`start context_x on value { ... } end context_x` (R81) has one branch per group of \
+        "`start context_x on value { ... } end context_x;` (R81) has one branch per group of \
       cases. Over a choice, every member appears exactly once across the branches (several \
       may share one: `OR__GATE, NOT__GATE { ... }`). Over a nullable value the cases are \
       `null` and `not null`. There is no `else` and no fall-through, so adding a member to a \
@@ -2251,10 +2251,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - after a context, when every path out of it knows it (LN-1522): each `leave` of \
       the context, and passing it by when no arm runs (an `if` with no `else`, a \
       for-each whose items run out). So after `start context_c if count__count_i_n is \
-      null { count__count_i_n := 0; leave context_c; } end context_c`, `count__count_i_n` \
+      null { count__count_i_n := 0; leave context_c; } end context_c;`, `count__count_i_n` \
       is present: that is how a default is written (L0825). The same rule makes a \
       context that acts as a guard: after `start context_c if x is null { ...; return ...; } \
-      end context_c`, with every path through the arm ending in `return` or in leaving \
+      end context_c;`, with every path through the arm ending in `return` or in leaving \
       an enclosing context, `x` is present.\n\
       A map's lookup whose key is a name, a field, or a literal (`m[k]`, \
       `m[2__count_i]`) is checked as a name is (LN-1520): it is present after \
@@ -2491,7 +2491,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       as a lookup is (L0815): after `m.contains(k)` is true, after `m[k] is not null`, after \
       `m := m.add(k, v);`, or inside a `for k in m` that never assigns `m` whole. Counting \
       words: `start context_new if not seen__word_to_count_i_map.contains(w__word) { \
-      ... } end context_new` adds the key with 0 first, and then \
+      ... } end context_new;` adds the key with 0 first, and then \
       `seen__word_to_count_i_map[w__word] := ... + 1__count_i;` updates it. Writing the store first, where the key may be missing, is \
       this error, since a store that silently adds a key hides a key misspelled or never \
       expected. A run that reaches an update of a missing key anyway stops (L1026).",
@@ -2734,7 +2734,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       missing comma in a line of input became position 0 without a word. Handle the null \
       case where it happens, in one of three ways:\n\
       - act on both cases, when absence means something: `start context_x on x { null { \
-      ... } not null { ... } } end context_x`; inside `not null`, `x` is present (R81, \
+      ... } not null { ... } } end context_x;`; inside `not null`, `x` is present (R81, \
       R82);\n\
       - or guard it, when absence means the input is malformed or the work is done: \
       `leave context_x if x is null;`, `restart context_x if x is null;`, or, in a \
@@ -2742,7 +2742,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       guard, `x` is known present for the rest of the block;\n\
       - or, when a value is right for the null case, give a variable that value where it \
       is null: `start context_x if count__count_i_n is null { count__count_i_n := 0; leave \
-      context_x; } end context_x`; after it, `count__count_i_n` is present (LN-1522), and \
+      context_x; } end context_x;`; after it, `count__count_i_n` is present (LN-1522), and \
       a reader sees the default where it is chosen.\n\
       A guard or `on` covers a name, or a map's lookup with a plain key (`m[k]`, L0815): \
       copy a call's result or an array element into a constant first (`constant \
@@ -2840,7 +2840,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (R38), as a field of the value `on` acts on: \
       `start context_line on line__parsed_line { WIRE__PARSED_LINE { x := \
       line__parsed_line.instruction__instruction; ... } MALFORMED__PARSED_LINE { ... } } end \
-      context_line`. Reading it anywhere else, in a branch shared by several members, or \
+      context_line;`. Reading it anywhere else, in a branch shared by several members, or \
       after the outcome may have been assigned again in that branch, is this error. A payload \
       is read-only: build a new outcome instead of changing one.",
     ),
@@ -3495,7 +3495,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       A bakery format (`{x:money}`, L0340) shows whole numbers, floats, characters, and \
       text so far; the other kinds wait (LN-962). Until then, write what the value means \
       with literals: a branch per member in `start context_shown on heading__heading { \
-      ... } end context_shown`, writing `write_output(\"north\\n\");` in \
+      ... } end context_shown;`, writing `write_output(\"north\\n\");` in \
       `NORTH__HEADING`'s.",
     ),
     (
@@ -3585,7 +3585,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0880",
         "The arms of `compare`",
-        "`start context_x on compare(a, b) { ... } end context_x` (R20, LN-008) compares two \
+        "`start context_x on compare(a, b) { ... } end context_x;` (R20, LN-008) compares two \
       whole numbers or two floats of one unit, and has exactly three arms: `above` (the \
       first is above the second), `overlap` (they can't be told apart), and `below`. Each \
       appears exactly once; outcomes share an arm only by being listed together (`above, \
@@ -3603,7 +3603,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       three outcomes instead, so the case where the two can't be told apart is decided \
       where it is written: `start context_x on compare(a, b) { above { ...; leave \
       context_x; } overlap { ...; leave context_x; } below { ...; leave context_x; } } \
-      end context_x`, one arm per line (L0880). C and Rust allow `==` on floats and \
+      end context_x;`, one arm per line (L0880). C and Rust allow `==` on floats and \
       leave the trap to linters (`-Wfloat-equal`, Clippy's `float_cmp`); MISRA C:2012 \
       and SPARK reviews flag it; Lane makes it an error.",
     ),

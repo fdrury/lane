@@ -15,7 +15,7 @@
 //! is wrong: `is this error` (the entry's own code), `is L0nnn` or
 //! `gives L0nnn` (that code), or `is an error` (any code). `` `a` or `b` is
 //! this error `` says it of both. A shape that isn't whole Lane is written
-//! with `...` (`start context_x if a { ... } end context_x`) and isn't
+//! with `...` (`start context_x if a { ... } end context_x;`) and isn't
 //! checked; an example in another language, or one that only works in a
 //! place a small program can't give it, is listed in [`NOT_CHECKED`] with
 //! why.

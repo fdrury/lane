@@ -116,12 +116,12 @@ pub(crate) fn division_program() -> (String, String) {
         }
     }
     let mut src = format!(
-        "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);\n        restart loop_each;\n    }} end loop_each\n"
+        "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);\n        restart loop_each;\n    }} end loop_each;\n"
     );
     src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, d__count_i range -4__count_i .. 4__count_i) {\n");
     for m in METHODS {
         src.push_str(&format!(
-            "    start context_{m} {{\n        constant ROUNDED__COUNT_I := (p__count_i / d__count_i).{m}();\n        write_output(\"{{ROUNDED__COUNT_I}}\\n\");\n        leave context_{m};\n    }} end context_{m}\n"
+            "    start context_{m} {{\n        constant ROUNDED__COUNT_I := (p__count_i / d__count_i).{m}();\n        write_output(\"{{ROUNDED__COUNT_I}}\\n\");\n        leave context_{m};\n    }} end context_{m};\n"
         ));
     }
     src.push_str("    return;\n}\n");
@@ -157,7 +157,7 @@ pub(crate) fn conversion_program() -> (String, String) {
         }
     }
     let mut src = format!(
-        "constant HALF_LENGTHS__HALF_METRES_I := {{\n{halves}}};\nconstant FOOT_LENGTHS__FEET_I := {{\n{feet}}};\n\nprocedure main(void) {{\n    start loop_halves for h__half_metres_i in HALF_LENGTHS__HALF_METRES_I {{\n        from_half(h__half_metres_i);\n        restart loop_halves;\n    }} end loop_halves\n    start loop_feet for f__feet_i in FOOT_LENGTHS__FEET_I {{\n        from_feet(f__feet_i);\n        restart loop_feet;\n    }} end loop_feet\n"
+        "constant HALF_LENGTHS__HALF_METRES_I := {{\n{halves}}};\nconstant FOOT_LENGTHS__FEET_I := {{\n{feet}}};\n\nprocedure main(void) {{\n    start loop_halves for h__half_metres_i in HALF_LENGTHS__HALF_METRES_I {{\n        from_half(h__half_metres_i);\n        restart loop_halves;\n    }} end loop_halves;\n    start loop_feet for f__feet_i in FOOT_LENGTHS__FEET_I {{\n        from_feet(f__feet_i);\n        restart loop_feet;\n    }} end loop_feet;\n"
     );
     src.push_str("    return;\n}\n");
     for (unit, name) in [("half", "h__half_metres_i"), ("feet", "f__feet_i")] {
@@ -481,7 +481,7 @@ procedure main(void) {
     start context_code if code__count_i == NOT_AVAILABLE__COUNT_I {
         write_output("not available\n");
         leave context_code;
-    } end context_code
+    } end context_code;
     return;
 }
 "#;

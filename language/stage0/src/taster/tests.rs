@@ -267,7 +267,7 @@ function band__count_i(speed__count_i range 0 .. 400__count_i) range 0 .. 2__cou
         return 1__count_i;
     } else {
         return FAST_BAND__COUNT_I;
-    } end context_band
+    } end context_band;
 }
 
 procedure slow(void) {
@@ -325,7 +325,7 @@ function scan__count_i(values__count_i[] range 0 .. 100__count_i, done__flag) ra
         leave loop_scan if (value__count_i == 0) or done__flag;
         total__count_i := total__count_i + value__count_i;
         restart loop_scan;
-    } end loop_scan
+    } end loop_scan;
     return total__count_i;
 }
 
@@ -400,7 +400,7 @@ const GEAR: &str = "procedure show(gear__gear_state) {
             write_output(\"1\\n\");
             leave context_gear;
         }
-    } end context_gear
+    } end context_gear;
     return;
 }
 
@@ -486,7 +486,7 @@ procedure main(void) {
     start context_x if gate__flag {
         write_output(\"{to_count(low__bits8)}\");
         leave context_x;
-    } end context_x
+    } end context_x;
     return;
 }
 ";

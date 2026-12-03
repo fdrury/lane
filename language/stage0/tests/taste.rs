@@ -147,7 +147,7 @@ procedure show(shown__flag) {
     } else {
         write_output(\"false\\n\");
         leave context_show;
-    } end context_show
+    } end context_show;
     return;
 }
 ";

@@ -179,25 +179,25 @@ function score__count_i(cells__count_i[] range 0 .. 9__count_i) range 0 .. 1_000
     start loop_passes if loop_passes.restarts() < PASSES__COUNT_I {
         steps__count_i := steps__count_i + STEP__COUNT_I;
         restart loop_passes;
-    } end loop_passes
+    } end loop_passes;
     start loop_rows if row__count_i < ROWS__COUNT_I {
         start loop_cells for cell__count_i in grid__count_i[x: first + row__count_i, y: all] {
             lit__count_i := lit__count_i + cell__count_i;
             restart loop_cells;
-        } end loop_cells
+        } end loop_cells;
         row__count_i := row__count_i + 1__count_i;
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     start loop_cap {
         leave loop_cap if capped__count_i >= CAP__COUNT_I;
         capped__count_i := minimum(capped__count_i + cells__count_i[first], CAP__COUNT_I);
         restart loop_cap;
-    } end loop_cap
+    } end loop_cap;
     start loop_down if down__count_i > 0 {
         down__count_i := down__count_i - 1__count_i;
         best__count_i := maximum(best__count_i, down__count_i);
         restart loop_down;
-    } end loop_down
+    } end loop_down;
     return steps__count_i + lit__count_i + capped__count_i + best__count_i;
 }
 
@@ -248,7 +248,7 @@ fn ranges_are_calculated_from_every_store() {
 
 #[test]
 fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
-    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {\n    variable sum__count_i range ? := 0;\n    start loop_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart loop_each;\n    } end loop_each\n    return sum__count_i;\n}\n";
+    let unbounded = "function total__count_i(values__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {\n    variable sum__count_i range ? := 0;\n    start loop_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart loop_each;\n    } end loop_each;\n    return sum__count_i;\n}\n";
     // The loop is a sum (L0928, LN-598), whose range is calculated.
     let d: Vec<_> = crate::front_end_with(unbounded, &types())
         .1
@@ -267,7 +267,7 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
         "{help}"
     );
     assert!(help.contains("loop_each.restarts() < N"), "{help}");
-    let growth = main_with("    constant ROUNDS__COUNT_I := 3__count_i;\n    constant GROWTH__COUNT_I := 10__count_i;\n    variable n__count_i range ? := 1__count_i;\n    start loop_grow if loop_grow.restarts() < ROUNDS__COUNT_I {\n        n__count_i := n__count_i * GROWTH__COUNT_I;\n        restart loop_grow;\n    } end loop_grow\n    write_output(\"{n__count_i}\\n\");\n");
+    let growth = main_with("    constant ROUNDS__COUNT_I := 3__count_i;\n    constant GROWTH__COUNT_I := 10__count_i;\n    variable n__count_i range ? := 1__count_i;\n    start loop_grow if loop_grow.restarts() < ROUNDS__COUNT_I {\n        n__count_i := n__count_i * GROWTH__COUNT_I;\n        restart loop_grow;\n    } end loop_grow;\n    write_output(\"{n__count_i}\\n\");\n");
     let m = messages(&growth);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
@@ -275,7 +275,7 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
         "{m:?}"
     );
     // A value from outside has no bound until it is validated.
-    let outside = main_with("    variable n__count_i_n range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_i_n {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_i_n * n__count_i_n;\n            leave context_m;\n        }\n    } end context_m\n    write_output(\"{m__count_i}\\n\");\n");
+    let outside = main_with("    variable n__count_i_n range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_i_n {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_i_n * n__count_i_n;\n            leave context_m;\n        }\n    } end context_m;\n    write_output(\"{m__count_i}\\n\");\n");
     let m = messages(&outside);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
@@ -330,7 +330,7 @@ procedure main(void) {{
     }} else {{
         write_output(\"false\");
         leave context_shown_119;
-    }} end context_shown_119
+    }} end context_shown_119;
     write_output(\"\\n\");
     g__count_i[first] := n__count_i;
     fast__car.speed__count_i := n__count_i * SPEED_SCALE__COUNT_I;
@@ -389,7 +389,7 @@ fn stores_out_of_range_stop_with_the_value_the_range_and_where() {
 
 #[test]
 fn checks_are_omitted_where_the_range_is_proved() {
-    let src = main_with("    constant START__COUNT_I := 3__count_i;\n    constant PASSES__COUNT_I := 5__count_i;\n    variable n__count_i range 0 .. 10__count_i := START__COUNT_I;\n    variable m__count_i range 0 .. 20__count_i := 0;\n    start loop_add if loop_add.restarts() < PASSES__COUNT_I {\n        m__count_i := n__count_i + loop_add.restarts();\n        restart loop_add;\n    } end loop_add\n    n__count_i := m__count_i;\n    write_output(\"{n__count_i}\\n\");\n");
+    let src = main_with("    constant START__COUNT_I := 3__count_i;\n    constant PASSES__COUNT_I := 5__count_i;\n    variable n__count_i range 0 .. 10__count_i := START__COUNT_I;\n    variable m__count_i range 0 .. 20__count_i := 0;\n    start loop_add if loop_add.restarts() < PASSES__COUNT_I {\n        m__count_i := n__count_i + loop_add.restarts();\n        restart loop_add;\n    } end loop_add;\n    n__count_i := m__count_i;\n    write_output(\"{n__count_i}\\n\");\n");
     let l = listing(&src);
     assert!(
         l.contains("omitted  main.lane:4:51  `START__COUNT_I` into `n__count_i` (0 to 10): 3 to 3"),
@@ -570,7 +570,7 @@ fn a_calculated_range_stored_from_an_unknown_value_is_an_error() {
     // program, L0727 (LN-1487), but its store is no unknown value: no
     // L0723.
     let empty = main_with(
-        "    variable q__count_i_queue[2__count_i] range ? := {};\n    variable zero__count_i range ? := 0;\n    variable six__count_i range ? := 6__count_i;\n    variable item__count_i range ? := 0;\n    variable quotient__count_i range ? := 0;\n    start context_some if q__count_i_queue.used() > 0 {\n        constant FIRST__COUNT_I_N := q__count_i_queue.first();\n        start context_present if FIRST__COUNT_I_N is not null {\n            item__count_i := FIRST__COUNT_I_N;\n            leave context_present;\n        } end context_present\n        leave context_some;\n    } end context_some\n    quotient__count_i := (six__count_i / zero__count_i).round_toward_zero();\n    write_output(\"{item__count_i} {quotient__count_i}\");\n",
+        "    variable q__count_i_queue[2__count_i] range ? := {};\n    variable zero__count_i range ? := 0;\n    variable six__count_i range ? := 6__count_i;\n    variable item__count_i range ? := 0;\n    variable quotient__count_i range ? := 0;\n    start context_some if q__count_i_queue.used() > 0 {\n        constant FIRST__COUNT_I_N := q__count_i_queue.first();\n        start context_present if FIRST__COUNT_I_N is not null {\n            item__count_i := FIRST__COUNT_I_N;\n            leave context_present;\n        } end context_present;\n        leave context_some;\n    } end context_some;\n    quotient__count_i := (six__count_i / zero__count_i).round_toward_zero();\n    write_output(\"{item__count_i} {quotient__count_i}\");\n",
     );
     let (program, d) = crate::front_end_with(&empty, &types());
     assert_eq!(

@@ -91,14 +91,14 @@ procedure show(item__parsed) {
                     write_output(\"{item__parsed.best__count_i_n}\\n\");
                     leave context_best;
                 }
-            } end context_best
+            } end context_best;
             leave context_show;
         }
         NOTHING__PARSED {
             write_output(\"nothing\\n\");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 
@@ -112,11 +112,11 @@ procedure main(void) {
     start loop_fill if loop_fill.restarts() < all__parsed.capacity() {
         all__parsed[first + loop_fill.restarts()] := parsed_of__parsed(loop_fill.restarts());
         restart loop_fill;
-    } end loop_fill
+    } end loop_fill;
     start loop_each for item__parsed in all__parsed {
         show(item__parsed);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     show(line__line.result__parsed);
     line__line.result__parsed := WORD__PARSED(\"xyz\");
     start context_line on line__line.result__parsed {
@@ -127,7 +127,7 @@ procedure main(void) {
         SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_line;
         }
-    } end context_line
+    } end context_line;
     // `restart` evaluates the value again.
     start loop_retry on retries__parsed {
         NUMBER__PARSED {
@@ -143,7 +143,7 @@ procedure main(void) {
         SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave loop_retry;
         }
-    } end loop_retry
+    } end loop_retry;
     return;
 }
 ";
@@ -260,7 +260,7 @@ fn payloads_are_readable_only_in_their_branch() {
         LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_p;
         }
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(wrong)), ["L0831", "L0831"]);
     // After an assignment in the branch, the check no longer holds.
@@ -273,7 +273,7 @@ fn payloads_are_readable_only_in_their_branch() {
         WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_p;
         }
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(killed)), ["L0831"]);
     // A payload is read-only, and only a member's own payload exists.
@@ -286,7 +286,7 @@ fn payloads_are_readable_only_in_their_branch() {
         WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_p;
         }
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(write)), ["L0831", "L0807"]);
 }
@@ -298,7 +298,7 @@ fn outcomes_are_handled_only_with_on() {
         NUMBER__PARSED {
             leave context_p;
         }
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(missing)), ["L0811"]);
     // `on` needs a variable or field.
@@ -306,12 +306,12 @@ fn outcomes_are_handled_only_with_on() {
         NUMBER__PARSED, WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_p;
         }
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(call)), ["L0812"]);
-    let compare = "    start context_p if p__parsed == NOTHING__PARSED {\n        leave context_p;\n    } end context_p\n";
+    let compare = "    start context_p if p__parsed == NOTHING__PARSED {\n        leave context_p;\n    } end context_p;\n";
     assert_eq!(codes(&main_with(compare)), ["L0832"]);
-    let null = "    start context_p if p__parsed is null {\n        leave context_p;\n    } end context_p\n";
+    let null = "    start context_p if p__parsed is null {\n        leave context_p;\n    } end context_p;\n";
     assert_eq!(codes(&main_with(null)), ["L0832"]);
     assert_eq!(
         codes(&main_with("    write_output(p__parsed);\n")),
@@ -324,7 +324,7 @@ fn outcomes_are_handled_only_with_on() {
     };
     start context_p if a__line == a__line {
         leave context_p;
-    } end context_p
+    } end context_p;
 ";
     assert_eq!(codes(&main_with(record)), ["L0832"]);
     // Nullable outcomes and collections of outcomes don't exist.
@@ -416,14 +416,14 @@ function ranges_of__parsed_ranges(n__count_i range 0 .. 10__count_i) {
     variable found__ip_range_set[4__count_i] := {};
     start context_bad if n__count_i > NINE__COUNT_I {
         return MALFORMED__PARSED_RANGES;
-    } end context_bad
+    } end context_bad;
     start loop_fill if loop_fill.restarts() < n__count_i {
         found__ip_range_set := found__ip_range_set.add(ip_range {
             low__count_i := loop_fill.restarts(),
             high__count_i := loop_fill.restarts() + FIVE__COUNT_I,
         });
         restart loop_fill;
-    } end loop_fill
+    } end loop_fill;
     return RANGES__PARSED_RANGES(found__ip_range_set);
 }
 
@@ -432,7 +432,7 @@ function total__count_i(ranges__ip_range_set) range 0 .. 1_000__count_i {
     start loop_each for r__ip_range in ranges__ip_range_set {
         sum__count_i := sum__count_i + (r__ip_range.high__count_i - r__ip_range.low__count_i);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     return sum__count_i;
 }
 
@@ -446,7 +446,7 @@ procedure show(parsed__parsed_ranges) {
             write_output("malformed\n");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 
@@ -466,7 +466,7 @@ procedure main(void) {
         MALFORMED__PARSED_RANGES {
             leave context_keep;
         }
-    } end context_keep
+    } end context_keep;
     p__parsed_ranges := MALFORMED__PARSED_RANGES;
     show(p__parsed_ranges);
     write_output("{kept__ip_range_set.used()} kept\n");
@@ -496,12 +496,12 @@ function counted__counted(n__count_i range 0 .. 10__count_i) {
     variable q__count_i_queue[3__count_i] range 0 .. 9__count_i := {};
     start context_pick if n__count_i == 0 {
         return NOTHING__COUNTED;
-    } end context_pick
+    } end context_pick;
     start context_q if n__count_i == 1__count_i {
         q__count_i_queue := q__count_i_queue.add(FIVE__COUNT_I);
         q__count_i_queue := q__count_i_queue.add(1__count_i);
         return QUEUE__COUNTED(q__count_i_queue);
-    } end context_q
+    } end context_q;
     m__character_to_count_i_map := m__character_to_count_i_map.add("a", n__count_i);
     m__character_to_count_i_map := m__character_to_count_i_map.add("b", 1__count_i);
     return WORDS__COUNTED(m__character_to_count_i_map, n__count_i);
@@ -516,14 +516,14 @@ procedure show(line__line) {
             start context_has if has__flag {
                 write_output("has a");
                 leave context_has;
-            } end context_has
+            } end context_has;
             leave context_show;
         }
         QUEUE__COUNTED {
             start loop_each for x__count_i in line__line.result__counted.todo__count_i_queue {
                 write_output("{x__count_i} ");
                 restart loop_each;
-            } end loop_each
+            } end loop_each;
             write_output("\n");
             leave context_show;
         }
@@ -531,7 +531,7 @@ procedure show(line__line) {
             write_output("nothing\n");
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 
@@ -544,7 +544,7 @@ procedure show_pair(p__pair) {
         NO_PAIR__PAIR {
             leave context_s;
         }
-    } end context_s
+    } end context_s;
     return;
 }
 
@@ -563,7 +563,7 @@ procedure main(void) {
     start loop_all for l__line in lines__line {
         show(l__line);
         restart loop_all;
-    } end loop_all
+    } end loop_all;
     big__ip_range_set := big__ip_range_set.add(ip_range {
         low__count_i := 1__count_i,
         high__count_i := 1__count_i,

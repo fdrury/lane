@@ -245,15 +245,15 @@ procedure tally(words__log_line[]) {
         start context_new if not seen__log_line_to_count_i_map.contains(word__log_line) {
             seen__log_line_to_count_i_map := seen__log_line_to_count_i_map.add(word__log_line, 0);
             leave context_new;
-        } end context_new
+        } end context_new;
         seen__log_line_to_count_i_map[word__log_line] := seen__log_line_to_count_i_map[word__log_line] + 1__count_i;
         restart loop_words;
-    } end loop_words
+    } end loop_words;
     start loop_seen for word__log_line in seen__log_line_to_count_i_map {
         constant TIMES__COUNT_I := seen__log_line_to_count_i_map[word__log_line];
         write_output("{word__log_line}: {TIMES__COUNT_I}\n");
         restart loop_seen;
-    } end loop_seen
+    } end loop_seen;
     return;
 }
 ```
@@ -291,7 +291,7 @@ function clamped__metres_f(x__metres_f, limit__metres_f) {
         overlap, below {
             return x__metres_f;
         }
-    } end context_clamp
+    } end context_clamp;
 }
 
 function hundredths__count_i(x__metres_f, area__square_metres_f)
@@ -404,7 +404,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         -- decreases ROUNDS__COUNT_I - loop_count.restarts();
         i__count_i := i__count_i + 1__count_i;
         restart loop_count;
-    } end loop_count
+    } end loop_count;
     start loop_walk for symbol__character in input__text {
         leave loop_walk if symbol__character == "#";
         start context_kind if symbol__character == "(" {
@@ -413,9 +413,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         } else {
             // other characters are ignored
             leave context_kind;
-        } end context_kind
+        } end context_kind;
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
     start context_number on NUMBER__COUNT_I_N {
         null {
             write_output("no number\n");
@@ -425,7 +425,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
             write_output("{NUMBER__COUNT_I_N} after {i__count_i} rounds\n");
             leave context_number;
         }
-    } end context_number
+    } end context_number;
     start context_narrow on narrow(raw__count_i to speed__count_i) {
         FITS__NARROWED {
             write_output("{speed__count_i} fits\n");
@@ -434,12 +434,12 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         TOO_LOW__NARROWED, TOO_HIGH__NARROWED {
             leave context_narrow;
         }
-    } end context_narrow
+    } end context_narrow;
     return;
 }
 ```
 
-- `start context_x ... end context_x` is the only block, branch, and loop: `{ }` (runs
+- `start context_x ... end context_x;` is the only block, branch, and loop: `{ }` (runs
   once), `if a { } else if b { } else { }` (an `if` with no `else` skips to the end when
   false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
   or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
@@ -461,7 +461,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
   `return if x is null;` (`legs.lane`), after a store of a present value, and after a
   context every path out of which knows it, where a nullable choice's `on` lists members
   (section 9). There is no `??` (L0825): give a default with
-  `start context_d if x is null { x := 0; leave context_d; } end context_d`. Test
+  `start context_d if x is null { x := 0; leave context_d; } end context_d;`. Test
   `x is null`, never `== null` or `x not null`. A plain hole shows a null number as `null`.
 - A choice compares with `==` and `!=`. One declared `ordered choice` (`flights_status`,
   best first) also takes `<`, `<=`, `>`, `>=`, `minimum` and `maximum`, by the order its
@@ -539,7 +539,7 @@ procedure io__flights_status(void) {
         FAILED__READ_RESULT {
             return BAD_LINE__FLIGHTS_STATUS;
         }
-    } end loop_read
+    } end loop_read;
     return OK__FLIGHTS_STATUS;
 }
 ```
@@ -645,7 +645,7 @@ function reversing__flag(frame__engine_frame) {
         REVERSE__GEAR_STATE {
             return true;
         }
-    } end context_gear
+    } end context_gear;
 }
 
 // The sender's code for "not available".
@@ -703,9 +703,9 @@ procedure flights__flights_status(void) {
                 status__flights_status := BAD_LINE__FLIGHTS_STATUS;
                 leave context_leg;
             }
-        } end context_leg
+        } end context_leg;
         restart loop_lines;
-    } end loop_lines
+    } end loop_lines;
     total__metres_i := total__kilometres_i;
     write_output("{total__kilometres_i} km = {total__metres_i} m\n");
     return status__flights_status;
@@ -818,6 +818,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 | L0825, L0814 | `x ?? 0`, `if x not null` | a context that stores the default when `x is null`; `x is not null` |
 | L0826 | `m[first + k]` on a map | `m[k]`, checked (L0815) |
 | L0414 | two contexts named `context_read` in one procedure | `context_read_rows`, `context_read_columns` |
+| L0219 | `} end loop_walk` | `} end loop_walk;` |
 | L0413, L0504 | `frame__byte[8__count_i]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
 | L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |

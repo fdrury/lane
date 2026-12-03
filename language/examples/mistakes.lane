@@ -13,9 +13,9 @@ procedure check_speed(void) {
         return;
     } else {
         leave context_check;
-    } end context_check
+    } end context_check;
     start scan {
         leave context_scan;
-    } end scan
+    } end scan;
     return;
 }

@@ -96,7 +96,7 @@ constant B__METRES_Q delta 0.01 := -3.5__metres_q;",
             write_output(\"not above\\n\");
             leave context_order;
         }
-    } end context_order
+    } end context_order;
 ",
     ) + "
 procedure leave_if_equal(p__metres_q range -9.0__metres_q .. 9.0__metres_q delta 0.01, q__metres_q range -9.0__metres_q .. 9.0__metres_q delta 0.01) {
@@ -378,7 +378,7 @@ pub(crate) fn random_fixed_program() -> (String, String) {
     start loop_each for a__count_q in XS__COUNT_Q {
         show(a__count_q, XS__COUNT_Q[last - loop_each.restarts()]);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     return;
 }
 
@@ -403,7 +403,7 @@ procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b_
             write_output(\"below\\n\");
             leave context_order;
         }
-    } end context_order
+    } end context_order;
 ",
     );
     for m in Rounding::METHODS {
@@ -420,7 +420,7 @@ procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b_
     }} else {{
         // nothing to divide by
         leave context_{r};
-    }} end context_{r}
+    }} end context_{r};
 "
         ));
     }

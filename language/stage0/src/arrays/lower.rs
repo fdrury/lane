@@ -123,7 +123,7 @@ fn give(value: Expr, cond: Option<Expr>, span: Span) -> Stmt {
     )
 }
 
-/// `start c { body } end c`.
+/// `start c { body } end c;`.
 fn plain_context(c: &Name, body: Vec<Stmt>, span: Span) -> Stmt {
     stmt(
         StmtKind::Context {
@@ -137,7 +137,7 @@ fn plain_context(c: &Name, body: Vec<Stmt>, span: Span) -> Stmt {
     )
 }
 
-/// `start c if cond { body } end c`.
+/// `start c if cond { body } end c;`.
 fn if_context(c: &Name, cond: Expr, body: Vec<Stmt>, span: Span) -> Stmt {
     stmt(
         StmtKind::Context {
@@ -578,7 +578,7 @@ impl Lowerer<'_> {
         plain_context(&outer, body, span)
     }
 
-    /// `start c if len != got { stop } end c` (L1011).
+    /// `start c if len != got { stop } end c;` (L1011).
     fn shape_check(
         &mut self,
         len: &Name,

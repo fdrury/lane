@@ -244,7 +244,7 @@ start context_lex {
     constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
     state__lexer_state := SCAN__SCAN.state__lexer_state;
     ... store SCAN__SCAN.token__token in tokens__token ...
-} end context_lex
+} end context_lex;
 ```
 
 The parser will be the same shape: its step gives "add this node" or

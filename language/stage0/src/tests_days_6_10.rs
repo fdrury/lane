@@ -70,7 +70,7 @@ function line_length__count_i(text__text[]) range 0 .. CAPACITY__COUNT_I {
             length__count_i := NEWLINE__INDEX_I_N - first;
             leave context_end;
         }
-    } end context_end
+    } end context_end;
     return length__count_i if length__count_i == 0;
     return length__count_i - 1__count_i if text__text[first + (length__count_i - 1__count_i)] == "\r";
     return length__count_i;
@@ -83,7 +83,7 @@ function sum_or_none__count_i(a__count_i_n range 0 .. 100__count_i, b__count_i_n
     start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         missing__count_i := 1__count_i;
         return -missing__count_i;
-    } end context_missing
+    } end context_missing;
     return a__count_i_n + b__count_i_n;
 }
 
@@ -105,22 +105,22 @@ procedure main(void) {
         start context_crlf if input__text[first + start__count_i] == "\n" {
             start__count_i := start__count_i + 1__count_i;
             leave context_crlf;
-        } end context_crlf
+        } end context_crlf;
         restart loop_lines;
-    } end loop_lines
+    } end loop_lines;
     write_output("{lines__count_i}\n");
     write_output("{letters__count_i}\n");
     start context_written_1 {
         constant SHOWN_1__COUNT_I := character_code("\r");
         write_output("{SHOWN_1__COUNT_I}");
         leave context_written_1;
-    } end context_written_1
+    } end context_written_1;
     write_output("\n");
     start context_written_2 {
         constant SHOWN_2__COUNT_I := character_code("\t");
         write_output("{SHOWN_2__COUNT_I}");
         leave context_written_2;
-    } end context_written_2
+    } end context_written_2;
     write_output("\n");
     write_output("{character_code(input__text[first + RETURN_AT__COUNT_I])}");
     write_output("\n");
@@ -131,70 +131,70 @@ procedure main(void) {
     } else {
         write_output("false\n");
         leave context_shown_28;
-    } end context_shown_28
+    } end context_shown_28;
     start context_shown_29 if spaced__text[first + B_AT__COUNT_I .. last].find(" ") is null {
         write_output("true\n");
         leave context_shown_29;
     } else {
         write_output("false\n");
         leave context_shown_29;
-    } end context_shown_29
+    } end context_shown_29;
     start context_shown_30 if spaced__text[first + PADDING_AT__COUNT_I .. last].find(" ") is null {
         write_output("true\n");
         leave context_shown_30;
     } else {
         write_output("false\n");
         leave context_shown_30;
-    } end context_shown_30
+    } end context_shown_30;
     start context_shown_32 if spaced__text[first + 1__count_i .. last].starts_with(" ") {
         write_output("true\n");
         leave context_shown_32;
     } else {
         write_output("false\n");
         leave context_shown_32;
-    } end context_shown_32
+    } end context_shown_32;
     start context_shown_34 if spaced__text[first + PADDING_AT__COUNT_I .. last].starts_with(" ") {
         write_output("true\n");
         leave context_shown_34;
     } else {
         write_output("false\n");
         leave context_shown_34;
-    } end context_shown_34
+    } end context_shown_34;
     start context_shown_35 if spaced__text[first + B_AT__COUNT_I .. last].find_last("b") is null {
         write_output("true\n");
         leave context_shown_35;
     } else {
         write_output("false\n");
         leave context_shown_35;
-    } end context_shown_35
+    } end context_shown_35;
     start context_shown_36 if input__text[first + SECOND_LINE_AT__COUNT_I .. last].find("fgh") is null {
         write_output("true\n");
         leave context_shown_36;
     } else {
         write_output("false\n");
         leave context_shown_36;
-    } end context_shown_36
+    } end context_shown_36;
     start context_shown_37 if input__text[first + LAST_RETURN_AT__COUNT_I .. last].find("\n") is null {
         write_output("true\n");
         leave context_shown_37;
     } else {
         write_output("false\n");
         leave context_shown_37;
-    } end context_shown_37
+    } end context_shown_37;
     start context_shown_38 if input__text[first + TEXT_END__COUNT_I .. last].find("\n") is null {
         write_output("true\n");
         leave context_shown_38;
     } else {
         write_output("false\n");
         leave context_shown_38;
-    } end context_shown_38
+    } end context_shown_38;
     start context_shown_39 if "12 apples"[first + 1__count_i .. last].parse_integer() is null {
         write_output("true\n");
         leave context_shown_39;
     } else {
         write_output("false\n");
         leave context_shown_39;
-    } end context_shown_39
+    } end context_shown_39;
     write_output("{sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I)}");
     write_output("\n");
     write_output("{sum_or_none__count_i(null, PEARS__COUNT_I)}");
@@ -232,7 +232,7 @@ function top__letter_count_set(tallies__letter_count_set order (count__count_i d
         leave loop_take if best__letter_count_set.used() == TOP__COUNT_I;
         best__letter_count_set := best__letter_count_set.add(tally__letter_count);
         restart loop_take;
-    } end loop_take
+    } end loop_take;
     return best__letter_count_set;
 }
 
@@ -269,7 +269,7 @@ procedure main(void) {
         start context_shown_54 if loop_shown_53.restarts() > 0 {
             write_output(", ");
             leave context_shown_54;
-        } end context_shown_54
+        } end context_shown_54;
         write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_53__letter_count.count__count_i}");
@@ -277,7 +277,7 @@ procedure main(void) {
         write_output("{shown_53__letter_count.letter__character}");
         write_output(" }}");
         restart loop_shown_53;
-    } end loop_shown_53
+    } end loop_shown_53;
     write_output("}}");
     write_output("\n");
     write_output("{{");
@@ -285,7 +285,7 @@ procedure main(void) {
         start context_shown_43 if loop_shown_42.restarts() > 0 {
             write_output(", ");
             leave context_shown_43;
-        } end context_shown_43
+        } end context_shown_43;
         write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_42__letter_count.count__count_i}");
@@ -293,7 +293,7 @@ procedure main(void) {
         write_output("{shown_42__letter_count.letter__character}");
         write_output(" }}");
         restart loop_shown_42;
-    } end loop_shown_42
+    } end loop_shown_42;
     write_output("}}");
     write_output("\n");
     ends(common__letter_count_set);
@@ -305,20 +305,20 @@ procedure main(void) {
     } else {
         write_output("false\n");
         leave context_shown_47;
-    } end context_shown_47
+    } end context_shown_47;
     start context_shown_49 if common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "d")) {
         write_output("true\n");
         leave context_shown_49;
     } else {
         write_output("false\n");
         leave context_shown_49;
-    } end context_shown_49
+    } end context_shown_49;
     write_output("{{");
     start loop_shown_50 for shown_50__letter_count in top__letter_count_set(common__letter_count_set) {
         start context_shown_51 if loop_shown_50.restarts() > 0 {
             write_output(", ");
             leave context_shown_51;
-        } end context_shown_51
+        } end context_shown_51;
         write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_50__letter_count.count__count_i}");
@@ -326,7 +326,7 @@ procedure main(void) {
         write_output("{shown_50__letter_count.letter__character}");
         write_output(" }}");
         restart loop_shown_50;
-    } end loop_shown_50
+    } end loop_shown_50;
     write_output("}}");
     write_output("\n");
     copy__letter_count_set := common__letter_count_set;
@@ -336,7 +336,7 @@ procedure main(void) {
         start context_shown_54_2 if loop_shown_53_2.restarts() > 0 {
             write_output(", ");
             leave context_shown_54_2;
-        } end context_shown_54_2
+        } end context_shown_54_2;
         write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_53__letter_count.count__count_i}");
@@ -344,7 +344,7 @@ procedure main(void) {
         write_output("{shown_53__letter_count.letter__character}");
         write_output(" }}");
         restart loop_shown_53_2;
-    } end loop_shown_53_2
+    } end loop_shown_53_2;
     write_output("}}");
     write_output("\n");
     write_output("{copy__letter_count_set.used()}");
@@ -357,7 +357,7 @@ procedure main(void) {
         write_output("{NEXT__LETTER_COUNT_N.letter__character}\n");
         kept__count_i := kept__count_i + 1__count_i;
         restart loop_drain;
-    } end loop_drain
+    } end loop_drain;
     write_output("{kept__count_i}\n");
     seen__count_i_set := seen__count_i_set.add(SEEN_MIDDLE__COUNT_I);
     seen__count_i_set := seen__count_i_set.add(SEEN_HIGH__COUNT_I);
@@ -366,26 +366,26 @@ procedure main(void) {
         start context_shown_64 if loop_shown_63.restarts() > 0 {
             write_output(", ");
             leave context_shown_64;
-        } end context_shown_64
+        } end context_shown_64;
         write_output("{shown_63__count_i}");
         restart loop_shown_63;
-    } end loop_shown_63
+    } end loop_shown_63;
     write_output("}}");
     write_output("\n");
     start loop_each for seen__count_i in seen__count_i_set {
         write_output("{seen__count_i}\n");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     seen__count_i_set := seen__count_i_set.without_last();
     write_output("{{");
     start loop_shown_63_2 for shown_63__count_i in seen__count_i_set {
         start context_shown_64_2 if loop_shown_63_2.restarts() > 0 {
             write_output(", ");
             leave context_shown_64_2;
-        } end context_shown_64_2
+        } end context_shown_64_2;
         write_output("{shown_63__count_i}");
         restart loop_shown_63_2;
-    } end loop_shown_63_2
+    } end loop_shown_63_2;
     write_output("}}");
     write_output("\n");
     tags__tag_set := tags__tag_set.add("ab");
@@ -396,10 +396,10 @@ procedure main(void) {
         start context_shown_tags_comma if loop_shown_tags.restarts() > 0 {
             write_output(", ");
             leave context_shown_tags_comma;
-        } end context_shown_tags_comma
+        } end context_shown_tags_comma;
         write_output("{shown_tag__tag}");
         restart loop_shown_tags;
-    } end loop_shown_tags
+    } end loop_shown_tags;
     write_output("}}");
     write_output("\n");
     start context_shown_70 if tags__tag_set.contains("ab") {
@@ -408,7 +408,7 @@ procedure main(void) {
     } else {
         write_output("false\n");
         leave context_shown_70;
-    } end context_shown_70
+    } end context_shown_70;
     return;
 }
 "#;
@@ -478,7 +478,7 @@ fn a_view_is_a_window_not_a_copy() {
 #[test]
 fn escapes_in_text_and_characters() {
     // `\r` and `\t` are characters; other escapes are still L0103.
-    assert!(codes(&main_with("    start context_written_3 {\n        constant SHOWN_3__COUNT_I := character_code(\"\\r\");\n        write_output(\"{SHOWN_3__COUNT_I}\");\n        leave context_written_3;\n    } end context_written_3\n")).is_empty());
+    assert!(codes(&main_with("    start context_written_3 {\n        constant SHOWN_3__COUNT_I := character_code(\"\\r\");\n        write_output(\"{SHOWN_3__COUNT_I}\");\n        leave context_written_3;\n    } end context_written_3;\n")).is_empty());
     assert!(codes(&main_with("    write_output(\"a\\tb\\r\\n\");\n")).is_empty());
     assert_eq!(
         codes(&main_with("    write_output(\"\\q\\n\");\n")),
@@ -503,7 +503,7 @@ fn a_context_that_always_returns_is_a_guard() {
     let guard = "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         seen__count_i := 1__count_i;
         return 0;
-    } end context_missing
+    } end context_missing;
 ";
     assert!(function(guard).is_empty(), "{:?}", function(guard));
     // Paths that return, restart the context (which tests the condition
@@ -513,14 +513,14 @@ fn a_context_that_always_returns_is_a_guard() {
             start context_which if seen__count_i == 0 {
                 seen__count_i := 1__count_i;
                 restart loop_missing;
-            } end context_which
+            } end context_which;
             return 0;
-        } end loop_missing
+        } end loop_missing;
         start context_other if b__count_i_n is null {
             leave context_outer;
-        } end context_other
+        } end context_other;
         return a__count_i_n + b__count_i_n;
-    } end context_outer
+    } end context_outer;
     return 0;
 ";
     let nested_codes = codes(&format!(
@@ -538,7 +538,7 @@ fn a_context_that_always_returns_is_a_guard() {
         "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         leave context_missing if seen__count_i == 0;
         return 0;
-    } end context_missing
+    } end context_missing;
 ",
     ] {
         assert!(function(body).contains(&"L0815"), "{body}");
@@ -547,7 +547,7 @@ fn a_context_that_always_returns_is_a_guard() {
     let assigned = function(
         "    start context_missing if a__count_i_n is null {
         return 0;
-    } end context_missing
+    } end context_missing;
     a__count_i_n := null;
 ",
     );
@@ -561,7 +561,7 @@ fn a_context_that_always_returns_is_a_guard() {
     } else {
         // both are present here, and the only way out is this
         leave context_missing;
-    } end context_missing
+    } end context_missing;
 ",
     );
     assert!(joined.is_empty(), "{joined:?}");
@@ -573,7 +573,7 @@ fn a_context_that_always_returns_is_a_guard() {
         return 0;
     } else if b__count_i_n is null {
         return 1__count_i;
-    } end context_missing
+    } end context_missing;
 ",
     );
     assert_eq!(chain, vec!["L0211"], "{chain:?}");
@@ -594,7 +594,7 @@ fn a_value_named_like_a_member_is_one_error() {
         MALFORMED__MEASURED_LENGTH {
             leave context_show;
         }
-    } end context_show
+    } end context_show;
     return;
 }
 ";

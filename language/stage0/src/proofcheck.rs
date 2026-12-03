@@ -1180,12 +1180,12 @@ procedure main(void) {
     start loop_n if loop_n.restarts() < LIMIT__COUNT_I {
         n__count_i := n__count_i + 1__count_i;
         restart loop_n;
-    } end loop_n
+    } end loop_n;
     start context_written_1 {
         constant SHOWN_1__COUNT_I := n__count_i + 1__count_i;
         write_output(\"{SHOWN_1__COUNT_I}\");
         leave context_written_1;
-    } end context_written_1
+    } end context_written_1;
     return;
 }
 ";

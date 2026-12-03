@@ -919,7 +919,7 @@ mod tests {
             ("    constant TOO_WIDE__BITS8 := 0x1ff;\n", 2),
             ("    variable c__character := \"a\";\n    write_output(c__character < 1__count_i);\n", 3),
             (
-                "    variable n__count_i range ? := 1__count_i;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
+                "    variable n__count_i range ? := 1__count_i;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x;\n",
                 3,
             ),
         ] {
@@ -937,7 +937,7 @@ mod tests {
             "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    variable same__flag := a__bits8 == LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n",
             "    constant START__COUNT_I := 3__count_i;\n    constant LIMIT__COUNT_I := 4__count_i;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1__count_i);\n",
             "    variable t__text[4__count_i] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
-            "    constant SAMPLE__COUNT_I := 7__count_i;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1__count_i;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1\n",
+            "    constant SAMPLE__COUNT_I := 7__count_i;\n    start context_written_1 {\n        constant SHOWN_1__COUNT_I := to_count(to_bits8(SAMPLE__COUNT_I)) + 1__count_i;\n        write_output(\"{SHOWN_1__COUNT_I}\");\n        leave context_written_1;\n    } end context_written_1;\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);

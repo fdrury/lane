@@ -103,7 +103,7 @@ procedure main(void) {
             write_output(\"empty\\n\");
             leave context_taken;
         }
-    } end context_taken
+    } end context_taken;
     write_output(\"{table__count_i[first]}\");
     write_output(\"\\n\");
     start context_shown_28 if spot__count_i_n is null {
@@ -112,7 +112,7 @@ procedure main(void) {
     } else {
         write_output(\"false\\n\");
         leave context_shown_28;
-    } end context_shown_28
+    } end context_shown_28;
     spot__count_i_n := found__count_i_n(THREE__COUNT_I);
     start context_shown_28_2 if spot__count_i_n is null {
         write_output(\"true\\n\");
@@ -120,7 +120,7 @@ procedure main(void) {
     } else {
         write_output(\"false\\n\");
         leave context_shown_28_2;
-    } end context_shown_28_2
+    } end context_shown_28_2;
     return;
 }
 ";
@@ -176,7 +176,7 @@ procedure main(void) {{
     // statement, in plain order (L0630).
     for body in [
         "    n__count_i := next__count_i() + 1__count_i;\n",
-        "    start context_x if next__count_i() > 0 {\n        leave context_x;\n    } end context_x\n",
+        "    start context_x if next__count_i() > 0 {\n        leave context_x;\n    } end context_x;\n",
         "    n__count_i := twice__count_i(next__count_i());\n",
         "    write_output(\"{next__count_i()}\");\n",
         "    return if next__count_i() == 0;\n",

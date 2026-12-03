@@ -144,7 +144,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
         }
     }
     let mut src = format!(
-        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;\n"
+        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each;\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;\n"
     );
     for m in crate::ast::Rounding::METHODS {
         src.push_str(&format!(
@@ -221,7 +221,7 @@ fn compare_program(a: &str, b: &str, unit: &str) -> String {
             write_output(\"below\\n\");
             leave context_order;
         }}
-    }} end context_order
+    }} end context_order;
     start context_shared on compare(A__{u}, B__{u}) {{
         above, overlap {{
             write_output(\"warn\\n\");
@@ -231,7 +231,7 @@ fn compare_program(a: &str, b: &str, unit: &str) -> String {
             write_output(\"fine\\n\");
             leave context_shared;
         }}
-    }} end context_shared
+    }} end context_shared;
 ",
             u = unit
         )),
@@ -271,7 +271,7 @@ fn compare_needs_each_arm_once() {
                 "        {l} {{\n            leave context_order;\n        }}\n"
             ));
         }
-        body.push_str("    } end context_order\n");
+        body.push_str("    } end context_order;\n");
         main_with(&body)
     };
     assert_eq!(
@@ -324,7 +324,7 @@ fn floats_and_whole_numbers_never_mix() {
         assert_eq!(codes(&main_with(body)), vec!["L0834"], "{body}");
     }
     let src = main_with(
-        "    variable x__count_f := 1.0__count_f;\n    start context_order on compare(x__count_f, 1__count_i) {\n        above, overlap, below {\n            leave context_order;\n        }\n    } end context_order\n",
+        "    variable x__count_f := 1.0__count_f;\n    start context_order on compare(x__count_f, 1__count_i) {\n        above, overlap, below {\n            leave context_order;\n        }\n    } end context_order;\n",
     );
     assert_eq!(codes(&src), vec!["L0834"]);
 }
@@ -799,11 +799,11 @@ pub(crate) fn random_float_program() -> (String, String) {
     start loop_wild for w__count_f in WILD__COUNT_F {
         write_output(\"{w__count_f:exact}\\n\");
         restart loop_wild;
-    } end loop_wild
+    } end loop_wild;
     start loop_each for a__count_f in TAME__COUNT_F {
         show(a__count_f, TAME__COUNT_F[last - loop_each.restarts()]);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     return;
 }
 
@@ -824,7 +824,7 @@ procedure show(a__count_f, b__count_f) {
         overlap {
             leave context_divide;
         }
-    } end context_divide
+    } end context_divide;
     start context_order on compare(a__count_f, b__count_f) {
         above {
             write_output(\"above\\n\");
@@ -838,7 +838,7 @@ procedure show(a__count_f, b__count_f) {
             write_output(\"below\\n\");
             leave context_order;
         }
-    } end context_order
+    } end context_order;
 ",
     );
     for m in crate::ast::Rounding::METHODS {
@@ -902,7 +902,7 @@ procedure main(void) {
     start loop_each for x__count_f in xs__count_f {
         write_output("{x__count_f:exact}\n");
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     start context_m on m__count_f_n {
         null {
             leave context_m;
@@ -911,7 +911,7 @@ procedure main(void) {
             write_output("m {m__count_f_n:exact}\n");
             leave context_m;
         }
-    } end context_m
+    } end context_m;
     m__count_f_n := q__count_f_queue.first();
     start context_q on m__count_f_n {
         null {
@@ -921,7 +921,7 @@ procedure main(void) {
             write_output("q {m__count_f_n:exact}\n");
             leave context_q;
         }
-    } end context_q
+    } end context_q;
     write_output("{HALF__COUNT_F:exact}");
     return;
 }
@@ -1009,11 +1009,11 @@ pub(crate) fn random_float32_program() -> (Vec<crate::Recipe>, String, String) {
     start loop_wild for w__volts_f in WILD__VOLTS_F {
         write_output(\"{w__volts_f:exact}\\n\");
         restart loop_wild;
-    } end loop_wild
+    } end loop_wild;
     start loop_each for a__volts_f in TAME__VOLTS_F {
         show(a__volts_f, TAME__VOLTS_F[last - loop_each.restarts()], LOAD__OHMS_F[first + loop_each.restarts()]);
         restart loop_each;
-    } end loop_each
+    } end loop_each;
     return;
 }
 
@@ -1034,7 +1034,7 @@ procedure show(a__volts_f, b__volts_f, r__ohms_f) {
         overlap {
             leave context_divide;
         }
-    } end context_divide
+    } end context_divide;
     p__square_volts_f := a__volts_f * a__volts_f;
     x__volts_f := square_root(p__square_volts_f);
     write_output(\"{x__volts_f:exact}\\n\");
@@ -1051,7 +1051,7 @@ procedure show(a__volts_f, b__volts_f, r__ohms_f) {
             write_output(\"below\\n\");
             leave context_order;
         }
-    } end context_order
+    } end context_order;
 ",
     );
     for m in crate::ast::Rounding::METHODS {
@@ -1225,7 +1225,7 @@ constant HALF__COUNT_F := 0.5__count_f;";
         ("    variable x__feet_f := ONE__FEET_F * HALF__COUNT_F;\n", vec!["L0899"]),
         ("    variable x__volts_f := ONE__VOLTS_F * HALF__COUNT_F;\n", vec!["L0899"]),
         // Units that don't match say so first.
-        ("    start context_c on compare(ONE__FEET_F, ONE__METRES_F) {\n        above, overlap, below {\n            leave context_c;\n        }\n    } end context_c\n", vec!["L0712"]),
+        ("    start context_c on compare(ONE__FEET_F, ONE__METRES_F) {\n        above, overlap, below {\n            leave context_c;\n        }\n    } end context_c;\n", vec!["L0712"]),
         // Computed at binary32, then widened.
         ("    variable d__metres_f := ONE__FEET_F + ONE__FEET_F;\n", vec!["L0899"]),
         // binary64 into binary32 names its rounding, and only nearest even.

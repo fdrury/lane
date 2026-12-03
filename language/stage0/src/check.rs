@@ -4503,7 +4503,7 @@ impl Checker {
                     "L0910",
                     p.span,
                     "a loop's proof line stands first in the one block of a context that restarts",
-                    "put it in a loop's block (`start loop_x if c { ... restart loop_x; } end loop_x`, a plain block, or a for-each), or remove it",
+                    "put it in a loop's block (`start loop_x if c { ... restart loop_x; } end loop_x;`, a plain block, or a for-each), or remove it",
                 );
             }
             self.proof_value(&p.expr);
@@ -4703,7 +4703,7 @@ impl Checker {
                             .and_then(names::letter)
                             == Some('i');
                         format!(
-                            "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare it at the top with no value (`variable {variable}{};`, R112) and assign it here",
+                            "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x;`), or declare it at the top with no value (`variable {variable}{};`, R112) and assign it here",
                             if d.is_const { "constant" } else { "variable" },
                             d.name.text,
                             if whole { " range ?" } else { "" }
@@ -4754,7 +4754,7 @@ impl Checker {
             // A context with one arm and no `else`, which never leaves to
             // the lines after it, is a guard too: they run only when its
             // condition was false (`start context_x if x is null { ...;
-            // return ...; } end context_x`).
+            // return ...; } end context_x;`).
             if let Some(c) = guard_context(s) {
                 let known = not_null_when(c, false);
                 self.proven.extend(known);
@@ -5654,7 +5654,7 @@ impl Checker {
                         self.show(value),
                         self.describe(&ty)
                     ),
-                    "for other conditions use arms: `start context_x if a { ... } else { ... } end context_x`",
+                    "for other conditions use arms: `start context_x if a { ... } else { ... } end context_x;`",
                 );
             } else {
                 self.err_help(
@@ -7368,7 +7368,7 @@ impl Checker {
                                     self.show(base)
                                 ),
                                 format!(
-                                    "write `start context_x on {0} {{ {1} {{ ... {0}.{2} ... }} ... }} end context_x`",
+                                    "write `start context_x on {0} {{ {1} {{ ... {0}.{2} ... }} ... }} end context_x;`",
                                     expr_text(base),
                                     t.members[k].text,
                                     field.text
@@ -7540,7 +7540,7 @@ impl Checker {
                             self.show(value)
                         ),
                         format!(
-                            "handle each member with `start context_x on {} {{ ... }} end context_x`",
+                            "handle each member with `start context_x on {} {{ ... }} end context_x;`",
                             expr_text(value)
                         ),
                     );

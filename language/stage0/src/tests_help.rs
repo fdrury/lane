@@ -86,9 +86,9 @@ fn argument_bytes_are_never_text_when_checking() {
 fn a_context_that_falls_off_its_end_is_left_not_restarted() {
     // LN-1451.
     let bad = main_with(
-        "    start context_a if true {\n        write_output(\"a\");\n    } end context_a\n",
+        "    start context_a if true {\n        write_output(\"a\");\n    } end context_a;\n",
     );
-    let good = main_with("    start context_a if true {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a\n");
+    let good = main_with("    start context_a if true {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a;\n");
     fixes(&bad, "L0502", "`leave context_a;`", &good);
     let help = diags(&bad)[0].help.clone().unwrap_or_default();
     assert!(!help.contains("restart"), "{help}");
@@ -258,7 +258,7 @@ fn text_is_joined_with_holes_and_declares_its_capacity() {
         &main_with("    variable out__text[8__count_i] := \"\";\n    out__text := \"{out__text}x\";\n    write_output(out__text);\n"),
     );
     // LN-1483: one error, at the declaration.
-    let bad = main_with("    variable t__text := \"abc\";\n    write_output(t__text[first]);\n    start loop_c for c__character in t__text {\n        restart loop_c;\n    } end loop_c\n");
+    let bad = main_with("    variable t__text := \"abc\";\n    write_output(t__text[first]);\n    start loop_c for c__character in t__text {\n        restart loop_c;\n    } end loop_c;\n");
     let d = diags(&bad);
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -344,7 +344,7 @@ fn habits_from_other_languages_get_lanes_word() {
     );
     // LN-1492.
     let loop_with = |word: &str| {
-        format!("    start loop_a if loop_a.restarts() < 3__count_i {{\n        {word};\n    }} end loop_a\n")
+        format!("    start loop_a if loop_a.restarts() < 3__count_i {{\n        {word};\n    }} end loop_a;\n")
     };
     let d = one(&loop_with("break"), "L0212", "`leave loop_name;`");
     assert!(!d.iter().any(|d| d.code == "L0307"), "LN-1463: {d:#?}");
@@ -365,7 +365,7 @@ fn habits_from_other_languages_get_lanes_word() {
     }
     // LN-1480: a `for` over numbers.
     one(
-        "    start loop_i for k__count_i in 0 .. 10__count_i {\n        restart loop_i;\n    } end loop_i\n",
+        "    start loop_i for k__count_i in 0 .. 10__count_i {\n        restart loop_i;\n    } end loop_i;\n",
         "L0201",
         "`start loop_i if loop_i.restarts() < 10__count_i {`",
     );
@@ -385,13 +385,13 @@ fn one_mistake_gets_one_error() {
         vec!["L0605"]
     );
     // LN-1499: an unknown context's leave, then a `return`.
-    let src = main_with("    start context_a {\n        leave context_b;\n    } end context_a\n");
+    let src = main_with("    start context_a {\n        leave context_b;\n    } end context_a;\n");
     assert_eq!(codes(&src), vec!["L0501"]);
     // LN-1499: text left open, and what it swallowed.
     let src = main_with("    write_output(\"abc);\n");
     assert_eq!(codes(&src), vec!["L0102"]);
     // LN-1463: a parse error hid the `restart`.
-    let src = main_with("    start loop_a if loop_a.restarts() < 3__count_i {\n        if true {\n        }\n        restart loop_a;\n    } end loop_a\n");
+    let src = main_with("    start loop_a if loop_a.restarts() < 3__count_i {\n        if true {\n        }\n        restart loop_a;\n    } end loop_a;\n");
     assert!(!codes(&src).contains(&"L0307"), "{:?}", codes(&src));
 }
 
@@ -414,7 +414,7 @@ fn certain_failures_are_reported_when_checking() {
     assert_eq!(codes(&past), vec!["L0726"]);
     let zero = main_with("    variable i__count_i range 0 .. 9__count_i := 4__count_i;\n    constant Q__COUNT_I := (i__count_i / 0).round_toward_zero();\n    write_output(\"{Q__COUNT_I}\");\n");
     assert_eq!(codes(&zero), vec!["L0727"]);
-    let compare = main_with("    variable xs__count_i[3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable ys__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\n    start context_x if xs__count_i == ys__count_i {\n        leave context_x;\n    } end context_x\n");
+    let compare = main_with("    variable xs__count_i[3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable ys__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\n    start context_x if xs__count_i == ys__count_i {\n        leave context_x;\n    } end context_x;\n");
     assert_eq!(codes(&compare), vec!["L0922"]);
     // An index or divisor that may be fine is checked when it runs.
     let maybe = main_with("    variable a__count_i[3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable k__count_i range 0 .. 9__count_i := 1__count_i;\n    a__count_i[first + k__count_i] := (9__count_i / k__count_i).round_toward_zero();\n");

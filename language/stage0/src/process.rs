@@ -495,7 +495,7 @@ mod tests {
         ENDED__READ_RESULT, FAILED__READ_RESULT {
             return 0;
         }
-    } end context_got
+    } end context_got;
 }
 
 procedure main(void) {
@@ -519,7 +519,7 @@ procedure main(void) {
         ENDED__READ_RESULT, FAILED__READ_RESULT {
             return 1__count_i;
         }
-    } end context_got
+    } end context_got;
 }
 ";
         assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));

@@ -87,7 +87,7 @@ pub enum Kw {
     Derives,
     From,
     // Checked narrowing (LN-547, K9): `start context_x on narrow(raw to
-    // dest) { FITS__NARROWED { ... } ... } end context_x`.
+    // dest) { FITS__NARROWED { ... } ... } end context_x;`.
     Narrow,
     // A fixed-point value's step (LN-108), after its range: `range 0.0 ..
     // 120.0 delta 0.01`, or after a constant's name: `constant
@@ -362,7 +362,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // bits[first + 15 .. last],`.
     current("unused", KeywordKind::Declaration, Kw::Unused),
     // `start context_x on compare(a, b) { above { ... } overlap { ... }
-    // below { ... } } end context_x` (R20): only that head writes it.
+    // below { ... } } end context_x;` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
     // A choice whose members are in order (LN-300), before its `choice`:
     // `ordered choice gear { ... }` gives it `<`, `minimum` and

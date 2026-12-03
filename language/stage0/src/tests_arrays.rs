@@ -68,7 +68,7 @@ procedure show_flag(shown__flag) {
     } else {
         write_output("false\n");
         leave context_flag;
-    } end context_flag
+    } end context_flag;
     return;
 }
 
@@ -163,7 +163,7 @@ fn reductions_of_an_empty_view() {
             show(low__count_i_n);
             leave context_low;
         }
-    } end context_low
+    } end context_low;
     show(top__count_i);
     show(a__count_i[first .. first + (none__count_i - 1__count_i)].sum());
     show(a__count_i[first .. first + (none__count_i - 1__count_i)].count_of(1__count_i));
@@ -284,7 +284,7 @@ fn array_operations_stand_in_places() {
     for line in [
         "    write_output(a__count_i + 1__count_i);\n",
         "    show(total__count_i(a__count_i + 1__count_i));\n",
-        "    start context_x if (a__count_i > 1__count_i) {\n        leave context_x;\n    } end context_x\n",
+        "    start context_x if (a__count_i > 1__count_i) {\n        leave context_x;\n    } end context_x;\n",
     ] {
         let src = format!(
             "function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {{\n    return xs__count_i.sum();\n}}\n{}",
@@ -531,27 +531,27 @@ fn loops_that_are_array_operations_are_flagged() {
     };
     let flagged = [
         (
-            "    start loop_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart loop_add;\n    } end loop_add\n",
+            "    start loop_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart loop_add;\n    } end loop_add;\n",
             "L0928",
             "total__count_i := total__count_i + a__count_i.sum();",
         ),
         (
-            "    start loop_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1__count_i;\n            leave context_lit;\n        } end context_lit\n        restart loop_on;\n    } end loop_on\n",
+            "    start loop_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1__count_i;\n            leave context_lit;\n        } end context_lit;\n        restart loop_on;\n    } end loop_on;\n",
             "L0928",
             "on__count_i := on__count_i + f__flag.count_of(true);",
         ),
         (
-            "    start loop_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more\n        restart loop_top;\n    } end loop_top\n",
+            "    start loop_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more;\n        restart loop_top;\n    } end loop_top;\n",
             "L0928",
             "best__count_i := maximum(best__count_i, a__count_i.maximum())",
         ),
         (
-            "    start loop_add if loop_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + loop_add.restarts()];\n        restart loop_add;\n    } end loop_add\n",
+            "    start loop_add if loop_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + loop_add.restarts()];\n        restart loop_add;\n    } end loop_add;\n",
             "L0928",
             "total__count_i := total__count_i + a__count_i[first .. first + (N__COUNT_I - 1__count_i)].sum();",
         ),
         (
-            "    start loop_copy if loop_copy.restarts() < N__COUNT_I {\n        c__count_i[first + loop_copy.restarts()] := a__count_i[first + loop_copy.restarts()] + 1__count_i;\n        restart loop_copy;\n    } end loop_copy\n",
+            "    start loop_copy if loop_copy.restarts() < N__COUNT_I {\n        c__count_i[first + loop_copy.restarts()] := a__count_i[first + loop_copy.restarts()] + 1__count_i;\n        restart loop_copy;\n    } end loop_copy;\n",
             "L0927",
             "c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. first + (N__COUNT_I - 1__count_i)] + 1__count_i;",
         ),
@@ -564,13 +564,13 @@ fn loops_that_are_array_operations_are_flagged() {
     }
     let kept = [
         // A condition on each element: a masked update stays a loop (LN-594).
-        "    start loop_dim if loop_dim.restarts() < N__COUNT_I {\n        start context_low if a__count_i[first + loop_dim.restarts()] > 0 {\n            c__count_i[first + loop_dim.restarts()] := 1__count_i;\n            leave context_low;\n        } end context_low\n        restart loop_dim;\n    } end loop_dim\n",
+        "    start loop_dim if loop_dim.restarts() < N__COUNT_I {\n        start context_low if a__count_i[first + loop_dim.restarts()] > 0 {\n            c__count_i[first + loop_dim.restarts()] := 1__count_i;\n            leave context_low;\n        } end context_low;\n        restart loop_dim;\n    } end loop_dim;\n",
         // A dependence between elements: a running total.
-        "    start loop_run if loop_run.restarts() < THREE__COUNT_I {\n        c__count_i[first + loop_run.restarts() + 1__count_i] := c__count_i[first + loop_run.restarts()] + 1__count_i;\n        restart loop_run;\n    } end loop_run\n",
+        "    start loop_run if loop_run.restarts() < THREE__COUNT_I {\n        c__count_i[first + loop_run.restarts() + 1__count_i] := c__count_i[first + loop_run.restarts()] + 1__count_i;\n        restart loop_run;\n    } end loop_run;\n",
         // The counter used as a value.
-        "    start loop_count if loop_count.restarts() < N__COUNT_I {\n        c__count_i[first + loop_count.restarts()] := loop_count.restarts();\n        restart loop_count;\n    } end loop_count\n",
+        "    start loop_count if loop_count.restarts() < N__COUNT_I {\n        c__count_i[first + loop_count.restarts()] := loop_count.restarts();\n        restart loop_count;\n    } end loop_count;\n",
         // An early exit: a search.
-        "    start loop_find for x__count_i in a__count_i {\n        leave loop_find if x__count_i > 1__count_i;\n        total__count_i := total__count_i + x__count_i;\n        restart loop_find;\n    } end loop_find\n",
+        "    start loop_find for x__count_i in a__count_i {\n        leave loop_find if x__count_i > 1__count_i;\n        total__count_i := total__count_i + x__count_i;\n        restart loop_find;\n    } end loop_find;\n",
     ];
     for lines in kept {
         assert!(lints(&with(lines)).is_empty(), "{lines}");

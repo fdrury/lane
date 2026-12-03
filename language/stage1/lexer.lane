@@ -102,7 +102,7 @@ function bumped__cursor(source__byte[], cursor__cursor) {
             line__count_i := cursor__cursor.line__count_i + 1__count_i,
             column__count_i := 1__count_i,
         };
-    } end context_newline
+    } end context_newline;
     return moved__cursor(cursor__cursor, 1__count_i);
 }
 
@@ -117,7 +117,7 @@ function first_on_line__flag(source__byte[], at__count_i range 0 .. SOURCE_LIMIT
                 and (CODE__COUNT_I != character_code("\r"));
         back__count_i := back__count_i - 1__count_i;
         restart loop_back;
-    } end loop_back
+    } end loop_back;
     return true;
 }
 
@@ -129,7 +129,7 @@ function word_end__cursor(source__byte[], cursor__cursor) {
         -- decreases source__byte.capacity() - at__count_i;
         at__count_i := at__count_i + 1__count_i;
         restart loop_word;
-    } end loop_word
+    } end loop_word;
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -143,7 +143,7 @@ function digits_end__cursor(source__byte[], cursor__cursor) {
         -- decreases source__byte.capacity() - at__count_i;
         at__count_i := at__count_i + 1__count_i;
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -155,7 +155,7 @@ function line_end__cursor(source__byte[], cursor__cursor) {
             and (source__byte[first + at__count_i] != to_byte("\n")) {
         at__count_i := at__count_i + 1__count_i;
         restart loop_line;
-    } end loop_line
+    } end loop_line;
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -173,7 +173,7 @@ function spells__flag(name__byte[], word__keyword_word) {
         return false if lowered__count_i(to_count(byte__byte))
                 != character_code(word__keyword_word[first + loop_letters.restarts()]);
         restart loop_letters;
-    } end loop_letters
+    } end loop_letters;
     return true;
 }
 
@@ -185,7 +185,7 @@ function keyword__count_i_n(name__byte[]) range 0 .. 61__count_i {
         restart loop_words if word__keyword_word.used() != name__byte.capacity();
         return loop_words.restarts() if spells__flag(name__byte, word__keyword_word);
         restart loop_words;
-    } end loop_words
+    } end loop_words;
     return null;
 }
 
@@ -216,7 +216,7 @@ function bits_value__bits64(written__byte[], hex__flag) {
         limit__count_i := HEX_DIGIT_LIMIT__COUNT_I;
         shift__count_i := HEX_DIGIT_BITS__COUNT_I;
         leave context_base;
-    } end context_base
+    } end context_base;
     start loop_digits for byte__byte in written__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
         constant DIGIT__COUNT_I_N := bits_digit__count_i_n(CODE__COUNT_I, hex__flag);
@@ -224,17 +224,17 @@ function bits_value__bits64(written__byte[], hex__flag) {
             return NO_BITS__BITS64 if underscore__flag;
             underscore__flag := true;
             restart loop_digits;
-        } end context_underscore
+        } end context_underscore;
         underscore__flag := false;
         return NO_BITS__BITS64 if DIGIT__COUNT_I_N is null;
         start context_significant if (DIGIT__COUNT_I_N != 0) or (significant__count_i > 0) {
             significant__count_i := significant__count_i + 1__count_i;
             leave context_significant;
-        } end context_significant
+        } end context_significant;
         return NO_BITS__BITS64 if significant__count_i > limit__count_i;
         value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return value__bits64;
 }
 
@@ -252,15 +252,15 @@ function hole_named__flag(inner__byte[]) {
             format__flag := CODE__COUNT_I == character_code(":");
             expect_letter__flag := true;
             restart loop_bytes;
-        } end context_separator
+        } end context_separator;
         start context_part if expect_letter__flag {
             return false if not letter__flag(CODE__COUNT_I);
             expect_letter__flag := false;
             restart loop_bytes;
-        } end context_part
+        } end context_part;
         return false if not word_part__flag(CODE__COUNT_I);
         restart loop_bytes;
-    } end loop_bytes
+    } end loop_bytes;
     return not expect_letter__flag;
 }
 
@@ -282,9 +282,9 @@ function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I {
         } else {
             // any other byte is part of the hole's value
             leave context_kind;
-        } end context_kind
+        } end context_kind;
         restart loop_bytes;
-    } end loop_bytes
+    } end loop_bytes;
     return inner__byte.capacity();
 }
 
@@ -315,13 +315,13 @@ function hole_expression__flag(path__byte[]) {
             } else {
                 // any other byte: the parser reads what is inside
                 leave context_depth;
-            } end context_depth
+            } end context_depth;
             start context_closed if depth__count_i == 0 {
                 previous__count_i := CODE__COUNT_I;
                 leave context_closed;
-            } end context_closed
+            } end context_closed;
             restart loop_bytes;
-        } end context_inside
+        } end context_inside;
         return false if (OPEN__FLAG or (CODE__COUNT_I == character_code("."))) and (not AFTER_VALUE__FLAG);
         return false if (not OPEN__FLAG) and (CODE__COUNT_I != character_code(".")) and (not word_part__flag(CODE__COUNT_I));
         return false if word_part__flag(CODE__COUNT_I) and (not word_part__flag(previous__count_i))
@@ -330,10 +330,10 @@ function hole_expression__flag(path__byte[]) {
             depth__count_i := 1__count_i;
             brackets__flag := true;
             leave context_open;
-        } end context_open
+        } end context_open;
         previous__count_i := CODE__COUNT_I;
         restart loop_bytes;
-    } end loop_bytes
+    } end loop_bytes;
     return (depth__count_i == 0) and brackets__flag and (previous__count_i != character_code("."));
 }
 
@@ -345,7 +345,7 @@ function format_word__flag(name__byte[]) {
     start loop_bytes for byte__byte in name__byte {
         return false if not word_part__flag(to_count(byte__byte));
         restart loop_bytes;
-    } end loop_bytes
+    } end loop_bytes;
     return true;
 }
 
@@ -381,7 +381,7 @@ function hole_end__cursor(source__byte[], cursor__cursor) {
             and (source__byte[first + at__count_i] != to_byte("\n")) {
         at__count_i := at__count_i + 1__count_i;
         restart loop_hole;
-    } end loop_hole
+    } end loop_hole;
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -527,7 +527,7 @@ function before_name__cursor(source__byte[], cursor__cursor) {
         -- decreases source__byte.capacity() - at__count_i;
         at__count_i := at__count_i + 1__count_i;
         restart loop_word;
-    } end loop_word
+    } end loop_word;
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 }
 
@@ -554,7 +554,7 @@ function form_letter__count_i(name__byte[], letter__count_i range -1__count_i ..
         return 0 if (byte__byte == to_byte("_")) and (previous__byte == to_byte("_"));
         previous__byte := byte__byte;
         restart loop_unit;
-    } end loop_unit
+    } end loop_unit;
     return letter__count_i if (letter__count_i == character_code("i")) and (not decimal__flag) and (not exponent__flag);
     return letter__count_i if (letter__count_i == character_code("q")) and (not exponent__flag);
     return letter__count_i if (letter__count_i == character_code("f")) and decimal__flag;
@@ -574,7 +574,7 @@ function code_digits__flag(written__byte[], hex__flag) {
         limit__count_i := HEX_DIGIT_LIMIT__COUNT_I;
         shift__count_i := HEX_DIGIT_BITS__COUNT_I;
         leave context_base;
-    } end context_base
+    } end context_base;
     start loop_digits for byte__byte in written__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
         constant DIGIT__COUNT_I_N := bits_digit__count_i_n(CODE__COUNT_I, hex__flag);
@@ -584,11 +584,11 @@ function code_digits__flag(written__byte[], hex__flag) {
         start context_significant if (DIGIT__COUNT_I_N != 0) or (significant__count_i > 0) {
             significant__count_i := significant__count_i + 1__count_i;
             leave context_significant;
-        } end context_significant
+        } end context_significant;
         return false if significant__count_i > limit__count_i;
         value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return (digits__count_i > 0) and (to_count(value__bits64 >> SIGN_BIT_SHIFT__COUNT_I) == 0);
 }
 
@@ -600,13 +600,13 @@ function code_value__bits64(written__byte[], hex__flag) {
     start context_base if hex__flag {
         shift__count_i := HEX_DIGIT_BITS__COUNT_I;
         leave context_base;
-    } end context_base
+    } end context_base;
     start loop_digits for byte__byte in written__byte {
         constant DIGIT__COUNT_I_N := bits_digit__count_i_n(to_count(byte__byte), hex__flag);
         restart loop_digits if DIGIT__COUNT_I_N is null;
         value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return value__bits64;
 }
 
@@ -632,7 +632,7 @@ function bits__scan(source__byte[], state__lexer_state) {
         value__bits64 := code_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i
                 .. first + (NAME_MARK__CURSOR.at__count_i - 1__count_i)], HEX__FLAG);
         return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, NAMED_CODE__COUNT_I, value__bits64, END__CURSOR);
-    } end context_named
+    } end context_named;
     value__bits64 := bits_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i
             .. first + (END__CURSOR.at__count_i - 1__count_i)], HEX__FLAG);
     return made__scan(state__lexer_state, BITS__TOKEN_KIND, 0, value__bits64, END__CURSOR);
@@ -693,7 +693,7 @@ function number__scan(source__byte[], state__lexer_state) {
                 .. first + (END__CURSOR.at__count_i - 1__count_i)], DECIMAL__FLAG,
                 EXPONENT__CURSOR.at__count_i != FRACTION__CURSOR.at__count_i);
         leave context_named;
-    } end context_named
+    } end context_named;
     return made__scan(state__lexer_state, FLOAT__TOKEN_KIND, NAMED_NUMBER__COUNT_I, NO_BITS__BITS64, END__CURSOR)
             if letter__count_i == character_code("f");
     return made__scan(state__lexer_state, DECIMAL__TOKEN_KIND, NAMED_NUMBER__COUNT_I, NO_BITS__BITS64, END__CURSOR)
@@ -718,7 +718,7 @@ function text__scan(source__byte[], state__lexer_state) {
         leave loop_steps if (PIECE__TEXT_STEP.piece__text_piece == CLOSED__TEXT_PIECE)
                 or (PIECE__TEXT_STEP.piece__text_piece == UNCLOSED__TEXT_PIECE);
         restart loop_steps;
-    } end loop_steps
+    } end loop_steps;
     return plain__scan(state__lexer_state, HOLES__TOKEN_KIND, cursor__cursor) if holes__flag;
     return plain__scan(state__lexer_state, TEXT__TOKEN_KIND, cursor__cursor);
 }
@@ -884,8 +884,8 @@ function skipped__lexer_state(source__byte[], state__lexer_state) {
         } else {
             // Anything else is a comment or a token.
             leave loop_skip;
-        } end context_byte
-    } end loop_skip
+        } end context_byte;
+    } end loop_skip;
     return lexer_state {
         cursor__cursor := cursor__cursor,
         proof_open__flag := state__lexer_state.proof_open__flag,

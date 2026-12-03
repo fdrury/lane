@@ -71,7 +71,7 @@ fn deep_nesting_is_one_diagnostic_not_a_crash() {
         }
         body.push_str("return;\n");
         for k in (0..300).rev() {
-            body.push_str(&format!("}} end context_n{k}\n"));
+            body.push_str(&format!("}} end context_n{k};\n"));
         }
         let blocks = format!("procedure main(void) {{\n{body}}}\n");
         assert_eq!(codes(&blocks), vec!["L0120"]);
@@ -105,7 +105,7 @@ fn a_chain_costs_the_passes_no_stack() {
             };
             let flags = |op: &str| {
                 format!(
-                    "procedure main(void) {{\n    variable f__flag := true;\n    variable g__flag := {};\n    start context_a if {} {{\n        write_output(\"yes\");\n        leave context_a;\n    }} end context_a\n    return;\n}}\n",
+                    "procedure main(void) {{\n    variable f__flag := true;\n    variable g__flag := {};\n    start context_a if {} {{\n        write_output(\"yes\");\n        leave context_a;\n    }} end context_a;\n    return;\n}}\n",
                     chain("f__flag", op),
                     chain("f__flag", op)
                 )
@@ -145,7 +145,7 @@ fn nesting_within_the_limit_runs_on_both_engines() {
         );
         let src = program_with(&parens).replace(
             "    write_output(\"{y__count_i}\\n\");\n",
-            &format!("    write_output(\"{{y__count_i}}\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {sum};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum\n"),
+            &format!("    write_output(\"{{y__count_i}}\\n\");\n    start context_sum {{\n        constant SUM__COUNT_I := {sum};\n        write_output(\"{{SUM__COUNT_I}}\\n\");\n        leave context_sum;\n    }} end context_sum;\n"),
         );
         crate::tests::run_in(&[], &src, "main", std::path::PathBuf::from("."))
     });

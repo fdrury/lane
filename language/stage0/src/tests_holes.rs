@@ -84,7 +84,7 @@ procedure main(void) {
         constant SHOWN_2__COUNT_I := shown__count_i("a{letter__character}b");
         write_output("{SHOWN_2__COUNT_I}");
         leave context_written_2;
-    } end context_written_2
+    } end context_written_2;
     write_output("\n");
     start context_maybe on maybe__count_i_n {
         null {
@@ -95,16 +95,16 @@ procedure main(void) {
             write_output("{maybe__count_i_n}\n");
             leave context_maybe;
         }
-    } end context_maybe
+    } end context_maybe;
     maybe__count_i_n := FOUND__COUNT_I;
     start context_found if maybe__count_i_n is not null {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
-    } end context_found
+    } end context_found;
     start loop_rows for row__character in grid__character[x: first + 1__count_i .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1__count_i)] {
         write_output("({row__character})");
         restart loop_rows;
-    } end loop_rows
+    } end loop_rows;
     write_output("\n");
     return;
 }

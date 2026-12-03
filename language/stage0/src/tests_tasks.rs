@@ -241,7 +241,7 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
             write_output(\"{NOW__RELEASE_MICROSECONDS_I}: fast, {LOST__COUNT_I} dropped\\n\");
             leave context_kind;
         }
-    } end context_kind
+    } end context_kind;
     return;
 }
 ";
@@ -357,7 +357,7 @@ procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__task_f
             write_output(\"faults\\n\");
             leave context_source;
         }
-    } end context_source
+    } end context_source;
     return NEW__COUNT_I;
 }
 ";
@@ -731,7 +731,7 @@ procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     start context_seen if latest(speed__rpm_i_shared) == LOW__RPM_I {
         status__check_status := PASSED__CHECK_STATUS;
         leave context_seen;
-    } end context_seen
+    } end context_seen;
     return status__check_status;
 }
 ";
@@ -837,7 +837,7 @@ procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000
     start loop_digits if y__count_i != SEVEN__COUNT_I {
         y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
         restart loop_digits;
-    } end loop_digits
+    } end loop_digits;
     return y__count_i;
 }
 ";

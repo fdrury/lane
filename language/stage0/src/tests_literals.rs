@@ -129,13 +129,13 @@ procedure main(void) {
     start loop_letters if loop_letters.restarts() < LETTERS__COUNT_I {
         total__count_i := total__count_i + 1__count_i;
         restart loop_letters;
-    } end loop_letters
+    } end loop_letters;
     write_output(\"{total__count_i}\\n\");
     start context_written_1 {
         constant SHOWN_1__COUNT_I := LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1__count_i];
         write_output(\"{SHOWN_1__COUNT_I}\");
         leave context_written_1;
-    } end context_written_1
+    } end context_written_1;
     write_output(\"\\n\");
     write_output(\"{to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32)}\");
     write_output(\"\\n\");
@@ -173,7 +173,7 @@ fn a_bare_number_is_l0311_with_its_named_form() {
         ("    t__celsius_i := t__celsius_i - 5;\n", "5", "5__kelvin_i"),
         ("    f__metres_f := f__metres_f * 0.5f;\n", "0.5f", "0.5__count_f"),
         ("    write_output(word__text[first + 2]);\n", "2", "2__count_i"),
-        ("    start loop_x if loop_x.restarts() < 10 {\n        restart loop_x;\n    } end loop_x\n", "10", "10__count_i"),
+        ("    start loop_x if loop_x.restarts() < 10 {\n        restart loop_x;\n    } end loop_x;\n", "10", "10__count_i"),
         ("    b__bits32 := b__bits32 << 8;\n", "8", "8__count_i"),
         ("    b__bits32 := to_bits32(12_345);\n", "12_345", "12_345__count_i"),
     ] {

@@ -37,15 +37,15 @@ fn a_guard_inside_a_nested_context_holds_after_it() {
         start context_get {{
             leave loop_walk if each__count_i_n is null;
             leave context_get;
-        }} end context_get
+        }} end context_get;
         total__count_i := total__count_i + each__count_i_n;
         restart loop_walk;
-    }} end loop_walk
+    }} end loop_walk;
     start loop_more for each__count_i_n in values__count_i_n {{
         restart loop_more if (each__count_i_n is null) or (total__count_i > 50__count_i);
         total__count_i := total__count_i + each__count_i_n;
         restart loop_more;
-    }} end loop_more
+    }} end loop_more;
     write_output(\"{{total__count_i}}\\n\");
 "
     ));
@@ -57,10 +57,10 @@ fn a_guard_inside_a_nested_context_holds_after_it() {
         start context_get if total__count_i == 0 {{
             leave loop_walk if each__count_i_n is null;
             leave context_get;
-        }} end context_get
+        }} end context_get;
         total__count_i := total__count_i + each__count_i_n;
         restart loop_walk;
-    }} end loop_walk
+    }} end loop_walk;
 "
     ));
     assert_eq!(codes(&src), vec!["L0815"]);
@@ -98,7 +98,7 @@ fn null_checks_follow_every_path_through_a_context() {
     } else {
         total__count_i := x__count_i_n + 1__count_i;
         leave context_a;
-    } end context_a
+    } end context_a;
 ",
         "total__count_i",
     );
@@ -110,7 +110,7 @@ fn null_checks_follow_every_path_through_a_context() {
         "    start context_default if x__count_i_n is null {
         x__count_i_n := 4__count_i;
         leave context_default;
-    } end context_default
+    } end context_default;
 ",
         "x__count_i_n",
     );
@@ -126,7 +126,7 @@ fn null_checks_follow_every_path_through_a_context() {
         not null {
             leave context_default;
         }
-    } end context_default
+    } end context_default;
 ",
         "x__count_i_n",
     );
@@ -138,7 +138,7 @@ fn null_checks_follow_every_path_through_a_context() {
         "    start context_some if flag__flag {
         x__count_i_n := 4__count_i;
         leave context_some;
-    } end context_some
+    } end context_some;
 ",
         "x__count_i_n",
     );
@@ -160,7 +160,7 @@ fn null_checks_follow_every_path_through_a_context() {
         total__count_i := x__count_i_n;
         x__count_i_n := a__count_i_n;
         restart loop_again;
-    } end loop_again
+    } end loop_again;
 ",
         "total__count_i",
     );
@@ -191,15 +191,15 @@ fn a_maps_lookup_is_checked_as_a_name_is() {
         m__count_i_to_count_i_map[key__count_i] := m__count_i_to_count_i_map[key__count_i] + 1__count_i;
         total__count_i := total__count_i + m__count_i_to_count_i_map[key__count_i];
         restart loop_keys;
-    }} end loop_keys
+    }} end loop_keys;
     start context_has if m__count_i_to_count_i_map.contains(k__count_i) {{
         total__count_i := total__count_i + m__count_i_to_count_i_map[k__count_i];
         leave context_has;
-    }} end context_has
+    }} end context_has;
     start context_got if m__count_i_to_count_i_map[2__count_i] is not null {{
         total__count_i := total__count_i + m__count_i_to_count_i_map[2__count_i];
         leave context_got;
-    }} end context_got
+    }} end context_got;
     start context_on on m__count_i_to_count_i_map[k__count_i] {{
         null {{
             leave context_on;
@@ -208,11 +208,11 @@ fn a_maps_lookup_is_checked_as_a_name_is() {
             total__count_i := total__count_i + m__count_i_to_count_i_map[k__count_i];
             leave context_on;
         }}
-    }} end context_on
+    }} end context_on;
     start context_new if not m__count_i_to_count_i_map.contains(7__count_i) {{
         m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(7__count_i, 0);
         leave context_new;
-    }} end context_new
+    }} end context_new;
     m__count_i_to_count_i_map[7__count_i] := m__count_i_to_count_i_map[7__count_i] + 1__count_i;
     leave_if_missing(m__count_i_to_count_i_map, 7__count_i);
     write_output(\"{{total__count_i}}\\n\");
@@ -224,7 +224,7 @@ fn a_maps_lookup_is_checked_as_a_name_is() {
         return if m__count_i_to_count_i_map[k__count_i] is null;
         copy__count_i := m__count_i_to_count_i_map[k__count_i];
         leave context_read;
-    } end context_read
+    } end context_read;
     write_output(\"{copy__count_i} \");
     return;
 }
@@ -242,19 +242,19 @@ procedure leave_if_missing_guard(v__count_i_n range 0 .. 99__count_i) {
         m__count_i_to_count_i_map := {};
         total__count_i := m__count_i_to_count_i_map[k__count_i];
         leave context_b;
-    } end context_b
+    } end context_b;
 ",
         "    start context_c if m__count_i_to_count_i_map.contains(k__count_i) {
         k__count_i := 3__count_i;
         total__count_i := m__count_i_to_count_i_map[k__count_i];
         leave context_c;
-    } end context_c
+    } end context_c;
 ",
         "    start loop_drop for key__count_i in m__count_i_to_count_i_map {
         total__count_i := m__count_i_to_count_i_map[key__count_i];
         m__count_i_to_count_i_map := {};
         restart loop_drop;
-    } end loop_drop
+    } end loop_drop;
 ",
         "    total__count_i := m__count_i_to_count_i_map[k__count_i + 1__count_i];\n",
     ] {
@@ -338,7 +338,7 @@ fn other_languages_null_defaults_and_tests_say_how_lane_writes_them() {
     start context_a if a__count_i_n not null {
         total__count_i := a__count_i_n;
         leave context_a;
-    } end context_a
+    } end context_a;
 ",
     );
     let d = diags(&src);
@@ -358,7 +358,7 @@ fn other_languages_null_defaults_and_tests_say_how_lane_writes_them() {
         value not null {
             leave context_a;
         }
-    } end context_a
+    } end context_a;
 ",
     );
     let d = diags(&src);
@@ -404,11 +404,11 @@ fn two_contexts_named_alike_in_one_routine_are_l0414() {
     start context_a {
         total__count_i := 1__count_i;
         leave context_a;
-    } end context_a
+    } end context_a;
     start context_a {
         total__count_i := 2__count_i;
         leave context_a;
-    } end context_a
+    } end context_a;
 ",
     );
     let d = diags(&src);
@@ -417,8 +417,8 @@ fn two_contexts_named_alike_in_one_routine_are_l0414() {
     assert!(d[0].message.contains("(line 3)"), "{}", d[0].message);
     // In two routines, a name may repeat.
     let two = format!(
-        "{}procedure other(void) {{\n    start context_a {{\n        leave context_a;\n    }} end context_a\n    return;\n}}\n",
-        main_with("    start context_a {\n        leave context_a;\n    } end context_a\n")
+        "{}procedure other(void) {{\n    start context_a {{\n        leave context_a;\n    }} end context_a;\n    return;\n}}\n",
+        main_with("    start context_a {\n        leave context_a;\n    } end context_a;\n")
     );
     assert!(codes(&two).is_empty(), "{:#?}", diags(&two));
 }
@@ -465,7 +465,7 @@ procedure main(void) {
 }
 
 #[test]
-fn a_contexts_end_gives_one_error_when_it_is_missing_or_takes_a_semicolon() {
+fn a_contexts_end_gives_one_error_when_it_or_its_semicolon_is_missing() {
     // LN-1533: no L0918 for a for-each whose `restart` the parser lost,
     // and the error names the context to close.
     let src = main_with(
@@ -477,27 +477,30 @@ fn a_contexts_end_gives_one_error_when_it_is_missing_or_takes_a_semicolon() {
             leave context_big;
         }
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
 ",
     );
     let d = diags(&src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0201");
     assert!(
-        d[0].message.contains("`end context_big`"),
+        d[0].message.contains("`end context_big;`"),
         "{}",
         d[0].message
     );
-    // LN-1534: a `;` after the end is one error.
+    // LN-1515 (which reversed LN-1534): the end takes a `;`, and a
+    // missing one is one error, L0219.
     let src = main_with(
         "    start context_a {
         leave context_a;
-    } end context_a;
+    } end context_a
 ",
     );
     let d = diags(&src);
     assert_eq!(d.len(), 1, "{d:#?}");
-    assert_eq!(d[0].message, "`end context_a` takes no `;`");
+    assert_eq!(d[0].code, "L0219");
+    assert_eq!(d[0].message, "`end context_a` ends with `;`");
+    assert!(codes(&src.replace("end context_a\n", "end context_a;\n")).is_empty());
 }
 
 #[test]
@@ -553,7 +556,7 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
         m__count_i_to_count_i_map[key__count_i] := m__count_i_to_count_i_map[key__count_i] * 2__count_i;
         total__count_i := total__count_i + m__count_i_to_count_i_map[key__count_i];
         restart loop_keys;
-    } end loop_keys
+    } end loop_keys;
     write_output(\"{total__count_i}\\n\");
 ",
     );

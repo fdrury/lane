@@ -44,14 +44,14 @@ procedure colours__colours_status(void) {
         max_seen__count_i := maximum(max_seen__count_i, digit_value__count_i(symbol__character));
         leave loop_walk if loop_walk.restarts() > MAX__COUNT_I;
         restart loop_walk;
-    } end loop_walk
+    } end loop_walk;
     start context_kind if front__wheel_state.slipping__flag {
         status__colours_status := BAD_LINE__COLOURS_STATUS;
         leave context_kind;
     } else {
         // nothing to change
         leave context_kind;
-    } end context_kind
+    } end context_kind;
     todo__count_i_queue := todo__count_i_queue.add(max_seen__count_i);
     best__count_i_n := todo__count_i_queue.first();
     found__flag_n := null;

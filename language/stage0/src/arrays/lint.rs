@@ -147,7 +147,7 @@ impl Lint<'_> {
     }
 
     /// `start c if c.restarts() < N { <one statement at first +
-    /// c.restarts()>; restart c; } end c`.
+    /// c.restarts()>; restart c; } end c;`.
     fn counted(&mut self, s: &Stmt, c: &Name, arms: &[Branch], default: Option<&Block>) -> bool {
         let ([arm], None) = (arms, default) else {
             return false;
@@ -332,7 +332,7 @@ fn fold_of<'s>(s: &'s Stmt, item: &str) -> Option<(Name, Fold)> {
             };
             Some((acc.clone(), fold))
         }
-        // `start t if <test of item> { <one store>; leave t; } end t`.
+        // `start t if <test of item> { <one store>; leave t; } end t;`.
         StmtKind::Context {
             name,
             each: None,

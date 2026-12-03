@@ -1113,8 +1113,8 @@ pub enum StmtKind {
         target: Name,
         cond: Option<Expr>,
     },
-    /// `start context_x { ... } end context_x`, or with conditional arms:
-    /// `start context_x if a { ... } else if b { ... } else { ... } end context_x`.
+    /// `start context_x { ... } end context_x;`, or with conditional arms:
+    /// `start context_x if a { ... } else if b { ... } else { ... } end context_x;`.
     /// Arms are checked on every entry, including after `restart`. If no arm
     /// is true and there is no `else`, the context is skipped.
     Context {
@@ -1124,7 +1124,7 @@ pub enum StmtKind {
         default: Option<Block>,
         end_name: Name,
     },
-    /// `start context_x on value { A { ... } B, C { ... } } end context_x`
+    /// `start context_x on value { A { ... } B, C { ... } } end context_x;`
     /// (R81): exactly one branch per choice member, or `null` and
     /// `not null` for a nullable value. `restart` re-evaluates the value.
     On {

@@ -120,7 +120,7 @@ function width__count_i(kind__shape) range 1__count_i .. 2__count_i
         WIDE__SHAPE {
             return WIDE__COUNT_I;
         }
-    } end context_kind
+    } end context_kind;
 }
 
 function wide_only__count_i(columns__count_i range 1__count_i .. 2__count_i) range 2__count_i .. 2__count_i
@@ -133,7 +133,7 @@ procedure show(line__text[], kind__shape) {
     start context_first if digit__flag(line__text[first]) {
         write_output(\"{value__count_i(line__text[first])}\");
         leave context_first;
-    } end context_first
+    } end context_first;
     start context_kind on kind__shape {
         SQUARE__SHAPE {
             leave context_kind;
@@ -142,7 +142,7 @@ procedure show(line__text[], kind__shape) {
             write_output(\"{wide_only__count_i(width__count_i(kind__shape))}\");
             leave context_kind;
         }
-    } end context_kind
+    } end context_kind;
     write_output(\"\\n\");
     return;
 }
@@ -181,7 +181,7 @@ procedure main(void) {
         n__count_i := n__count_i + 1__count_i;
         m__count_i := n__count_i;
         restart loop_count;
-    } end loop_count
+    } end loop_count;
     write_output(\"{m__count_i}\\n\");
     return;
 }
