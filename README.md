@@ -58,7 +58,7 @@ those standards want, and builds it in:
 | `language/docs/` | Design notes, the normative grammar, the one-page [reference card](language/docs/reference-card.md), and, later, the language reference |
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
-| `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |
+| `editors/` | Syntax colouring for VS Code, Vim, and Notepad++, and a VS Code extension that also checks on save (see its README) |
 | `tools/` | Repository tools: `publish.sh` makes the published repositories |
 
 Programs written in Lane live in repositories of their own:
