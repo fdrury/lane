@@ -345,6 +345,11 @@ pub fn check_parsed_in(
         }
         diags.extend(rdiags);
     }
+    // A statement the parser couldn't read is missing from what is
+    // checked, so a for-each whose `restart` it held would look as if it
+    // never restarts (L0918, LN-1533): that warning waits for a program
+    // that parses.
+    let unparsed = parse_diags.iter().any(|d| d.severity == Severity::Error);
     diags.extend(parse_diags);
     let mut program = std::mem::take(&mut parsed_program);
     items.append(&mut program.items);
@@ -390,6 +395,9 @@ pub fn check_parsed_in(
     c.limits = *limits;
     c.clock.clone_from(&program.clock);
     c.check_program(&program);
+    if unparsed {
+        c.diags.retain(|d| d.code != "L0918");
+    }
     // A position in brackets L0633 rewrites, each from an anchor, isn't
     // reported again (LN-1456).
     let rewritten: Vec<span::Span> = diags

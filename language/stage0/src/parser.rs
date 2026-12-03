@@ -2365,6 +2365,47 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A context's `end` and its name, after its last block (R39). A
+    /// missing `end` names the context it closes (LN-1533), and a `;`
+    /// after the name is one error, not a statement of its own (LN-1534).
+    fn context_end(&mut self, name: &Name) -> PResult<Name> {
+        if !self.at_kw(Kw::End) {
+            // The lexer reported a bad character already (LN-358).
+            if *self.peek() != Tok::Error {
+                let found = self.peek().describe();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0201",
+                        self.span(),
+                        format!("expected `end {}` after its last `}}`, found {found}", name.text),
+                    )
+                    .with_help(format!(
+                        "the `}}` before this closes `{0}`, so `end {0}` follows it: `}} end {0}`; if these lines belong inside `{0}`, move its `}}` below them",
+                        name.text
+                    )),
+                );
+            }
+            return Err(());
+        }
+        self.bump();
+        let end_name = self.name("the context name after `end`")?;
+        if *self.peek() == Tok::Semi && self.span().line == end_name.span.end_line {
+            let span = self.bump().span;
+            self.diags.push(
+                Diagnostic::error(
+                    "L0201",
+                    span,
+                    format!("`end {}` takes no `;`", end_name.text),
+                )
+                .with_help(format!(
+                    "remove the `;`: a context ends at its name, `}} end {}`, as a block does at its `}}`",
+                    end_name.text
+                )),
+            );
+        }
+        Ok(end_name)
+    }
+
     fn opt_if(&mut self) -> PResult<Option<Expr>> {
         if self.eat_kw(Kw::If) {
             Ok(Some(self.expr()?))
@@ -2409,8 +2450,7 @@ impl<'a> Parser<'a> {
                     if compare {
                         compare_labels(&mut branches);
                     }
-                    self.expect_kw(Kw::End, "`end` followed by the context name")?;
-                    let end_name = self.name("the context name after `end`")?;
+                    let end_name = self.context_end(&name)?;
                     let span = start.to(end_name.span);
                     return Ok(Stmt {
                         kind: StmtKind::On {
@@ -2438,8 +2478,7 @@ impl<'a> Parser<'a> {
                 } else {
                     default = Some(self.block()?);
                 }
-                self.expect_kw(Kw::End, "`end` followed by the context name")?;
-                let end_name = self.name("the context name after `end`")?;
+                let end_name = self.context_end(&name)?;
                 let span = start.to(end_name.span);
                 Ok(Stmt {
                     kind: StmtKind::Context {
