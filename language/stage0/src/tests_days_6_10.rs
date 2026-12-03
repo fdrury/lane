@@ -540,19 +540,6 @@ fn a_context_that_always_returns_is_a_guard() {
         return 0;
     } end context_missing
 ",
-        "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
-        return 0;
-    } else {
-        // present here, but not after the context
-        leave context_missing;
-    } end context_missing
-",
-        "    start context_missing if a__count_i_n is null {
-        return 0;
-    } else if b__count_i_n is null {
-        return 1__count_i;
-    } end context_missing
-",
     ] {
         assert!(function(body).contains(&"L0815"), "{body}");
     }
@@ -565,6 +552,31 @@ fn a_context_that_always_returns_is_a_guard() {
 ",
     );
     assert!(assigned.contains(&"L0815"), "{assigned:?}");
+    // Where every path out of a context knows the values present, the
+    // lines after it do too (LN-1522): here the one path out is the
+    // `else`, after both tests failed.
+    let joined = function(
+        "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
+        return 0;
+    } else {
+        // both are present here, and the only way out is this
+        leave context_missing;
+    } end context_missing
+",
+    );
+    assert!(joined.is_empty(), "{joined:?}");
+    // Two arms that return: the one way past is when both tests failed,
+    // so both are present after (an `else if` chain still ends in `else`,
+    // L0211).
+    let chain = function(
+        "    start context_missing if a__count_i_n is null {
+        return 0;
+    } else if b__count_i_n is null {
+        return 1__count_i;
+    } end context_missing
+",
+    );
+    assert_eq!(chain, vec!["L0211"], "{chain:?}");
     let help = crate::diag::explain("L0815").unwrap();
     assert!(help.contains("a context that acts as a guard"), "{help}");
 }

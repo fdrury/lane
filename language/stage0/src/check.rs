@@ -346,6 +346,18 @@ pub struct Checker {
     /// (for the help of L0815). An ended proof leaves an empty entry in
     /// `proven`, so the marks of enclosing regions stay valid.
     killed: Vec<String>,
+    /// The proofs that hold where each enclosing context is left, by its
+    /// name, innermost last (LN-1522, LN-1523): what every `leave` of it
+    /// knows, so far, or `None` before its first `leave`. Where every path
+    /// out of a context knows a value present, the lines after it do.
+    exits: Vec<(String, Option<Vec<String>>)>,
+    /// The proofs that held before the statement being checked, before
+    /// those its assignments end: what holds where a context that doesn't
+    /// loop is passed by, with no arm taken.
+    entry: Vec<String>,
+    /// What the context just checked leaves known present after it: the
+    /// proofs common to every path out of it (LN-1522).
+    joined: Option<Vec<String>>,
     /// Named text types (R95) and their sizes.
     texts: HashMap<String, usize>,
     /// Value names reported as clashing with a function (L0410). They are
@@ -394,6 +406,9 @@ impl Checker {
             imported: HashMap::new(),
             proven: Vec::new(),
             killed: Vec::new(),
+            exits: Vec::new(),
+            entry: Vec::new(),
+            joined: None,
             texts: HashMap::new(),
             clashed: HashSet::new(),
             array_at: None,
@@ -941,7 +956,7 @@ impl Checker {
                 let unit = self.lookup(&base.norm).and_then(|s| s.unit.clone());
                 match unit.and_then(|u| self.coll_parts(&u)) {
                     Some((CollKind::Map, _, Some(value))) => Ty {
-                        nullable: true,
+                        nullable: !proven(e),
                         ..value
                     },
                     _ => Ty::unknown(),
@@ -4073,16 +4088,22 @@ impl Checker {
                 expr_text(e)
             );
         }
-        // A map's lookup (LN-1497): nullable even with a key a `for` over
-        // the same map gave, since the map may change; there is no
-        // `for (key, value)` form.
-        if let ExprKind::Index { base, .. } = &e.kind {
+        // A map's lookup (LN-1497, LN-1520): checked as a name is when its
+        // key is a name, a field, or a literal.
+        if let ExprKind::Index { base, indices } = &e.kind {
             if self.is_collection_name(&base.norm) {
-                return format!(
-                    "a map lookup may be null, even with a key from a `for` over `{0}` (Lane has no `for (key, value)` form): copy it into a constant and check that, `constant VALUE__..._N := {1};`, then `restart loop_x if VALUE__..._N is null;` or `on`",
-                    base.text,
-                    expr_text(e)
-                );
+                let shown = crate::units::show(e);
+                return match path_of(e) {
+                    Some(_) => format!(
+                        "a map's lookup is null when the key is missing: check it first, with a guard `leave context_x if {shown} is null;` (or `restart`, or `return ... if`), a context `if {0}.contains({1})` or `if {shown} is not null`, or `on {shown} {{ null {{ ... }} not null {{ ... }} }}`; after it, `{shown}` is present until `{0}` is assigned whole or the key changes. Inside `for` over `{0}`, `{0}[key]` is present when the loop never assigns `{0}` whole",
+                        base.text,
+                        indices.first().map(crate::units::show).unwrap_or_default()
+                    ),
+                    None => format!(
+                        "a map's lookup is null when the key is missing, and a check covers a lookup whose key is a name, a field, or a literal: copy the key into a constant first (`constant KEY__..._I := ...;`), then check `{0}[KEY__..._I]` (`leave context_x if {0}[KEY__..._I] is null;`), or copy the value into a constant and check that",
+                        base.text
+                    ),
+                };
             }
         }
         match path_of(e) {
@@ -4677,10 +4698,22 @@ impl Checker {
                 );
                 terminated = false; // report once per run of dead code
             }
+            let entry = self.live_proofs();
             let after = self.end_proofs(s);
+            self.entry = entry;
+            self.joined = None;
             self.stmt(s);
+            // A store of a value known present makes its place known
+            // present, as Kotlin's and TypeScript's narrowing by
+            // assignment does (LN-1522): `x := 0;`, `m[k] := 1__count_i;`.
+            let stored = self.stored_present(s);
             for i in after {
                 self.end_proof(i);
+            }
+            self.proven.extend(stored);
+            // What every path out of a context knows (LN-1522).
+            if let Some(known) = self.joined.take() {
+                self.proven.extend(known);
             }
             if let StmtKind::Decl(d) = &s.kind {
                 self.predicates(b, d);
@@ -4820,6 +4853,45 @@ impl Checker {
         }
     }
 
+    /// The proofs that hold here.
+    fn live_proofs(&self) -> Vec<String> {
+        self.proven
+            .iter()
+            .filter(|p| !p.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    /// A path out of the context `name`, where `known` are present: what
+    /// holds after the context is what every path out of it knows
+    /// (LN-1522).
+    fn exit(&mut self, name: &str, known: Vec<String>) {
+        if let Some((_, set)) = self.exits.iter_mut().rev().find(|(n, _)| n == name) {
+            *set = Some(match set.take() {
+                None => known,
+                Some(old) => old.into_iter().filter(|p| known.contains(p)).collect(),
+            });
+        }
+    }
+
+    /// The place a statement stores a value known present into, which is
+    /// known present after it (LN-1522): `x := 0;`, a declaration with a
+    /// value, `m[k] := v;`.
+    fn stored_present(&self, s: &Stmt) -> Option<String> {
+        let (path, value) = match &s.kind {
+            StmtKind::Assign { target, value } => (path_of(target)?, value),
+            StmtKind::Decl(Decl {
+                name,
+                init: Some(Init::Expr(value)),
+                ..
+            }) => (name.norm.clone(), value),
+            _ => return None,
+        };
+        let t = self.ty_of(value, true);
+        (t.dims == Some(0) && !t.nullable && t.kind != Kind::Null && t.kind != Kind::Unknown)
+            .then_some(path)
+    }
+
     /// Enter a region where `paths` are known present. Returns the marks
     /// for `leave_region`.
     fn enter_region(&mut self, paths: &[String]) -> (usize, usize) {
@@ -4838,17 +4910,33 @@ impl Checker {
             if self.proven[i].is_empty() {
                 continue;
             }
-            let root = self.proven[i].split('.').next().unwrap_or("").to_string();
-            let global = self.lookup(&root).is_some_and(|s| s.is_global);
-            if !stmt_assigns_root(s, &root, global) {
+            let p = self.proven[i].clone();
+            // A map lookup's proof (`m[k]`) says the key is present: a
+            // store of an item (`m[j] := v;`) never removes one, so only
+            // assigning the whole map ends it, or changing the key.
+            let lookup = p.ends_with(']');
+            let (mut assigned, mut stores) = (false, false);
+            for (k, root) in proof_roots(&p).into_iter().enumerate() {
+                let global = self.lookup(root).is_some_and(|s| s.is_global);
+                let hit = if lookup && k == 0 {
+                    stmt_replaces_root(s, root, global)
+                } else {
+                    stmt_assigns_root(s, root, global)
+                };
+                if !hit {
+                    continue;
+                }
+                assigned = true;
+                stores |= match &s.kind {
+                    StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
+                        root_name(target).is_some_and(|n| n.norm == root)
+                    }
+                    _ => false,
+                };
+            }
+            if !assigned {
                 continue;
             }
-            let stores = match &s.kind {
-                StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
-                    root_name(target).is_some_and(|n| n.norm == root)
-                }
-                _ => false,
-            };
             if stores {
                 after.push(i);
             } else {
@@ -4951,7 +5039,26 @@ impl Checker {
                 if want.dims == Some(0) {
                     self.holes_in_single(value, &target_text(target));
                 }
-                self.check_store(&want, value, &target_text(target), true);
+                // A map's item is never null, though its lookup may be
+                // (LN-1530): `m[k] := m[j];` stores a value that is present.
+                let got = self.ty_of(value, true);
+                let map_store = matches!(&target.kind,
+                    ExprKind::Index { base, .. } if is_map_name(&base.norm));
+                if map_store && got.nullable && got.kind != Kind::Null && got.dims == Some(0) {
+                    let help = self.nullable_help(value);
+                    self.err_help(
+                        "L0815",
+                        value.span,
+                        format!(
+                            "{} may be null, and a map holds no null: `{}` stores a value that is present",
+                            self.show(value),
+                            crate::units::show(target)
+                        ),
+                        help,
+                    );
+                } else {
+                    self.check_store(&want, value, &target_text(target), true);
+                }
                 self.view_dims(want.dims, value, &target_text(target));
                 if matches!(value.kind, ExprKind::View { .. }) && want.dims == Some(0) {
                     self.err_help(
@@ -5065,18 +5172,31 @@ impl Checker {
                     self.value(c);
                 }
                 if let Some(e) = v {
+                    // The value is worked out only when the condition is
+                    // true: `return x + 1__count_i if x is not null;`.
+                    let known: Vec<String> =
+                        cond.iter().flat_map(|c| not_null_when(c, true)).collect();
+                    let marks = self.enter_region(&known);
                     // A whole array may be returned (result slot, R37).
                     self.arg(e);
                     if let Some(want) = self.result.clone() {
                         let what = self.current.clone();
                         self.check_store(&want, e, &what, true);
                     }
+                    self.leave_region(marks);
                 }
             }
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
                 self.check_target(target);
                 if let Some(c) = cond {
                     self.value(c);
+                }
+                // A path out of the context, taken when the condition is
+                // true (LN-1522).
+                if let StmtKind::Leave { .. } = &s.kind {
+                    let mut known = self.live_proofs();
+                    known.extend(cond.iter().flat_map(|c| not_null_when(c, true)));
+                    self.exit(&target.norm, known);
                 }
             }
             StmtKind::Context {
@@ -5086,6 +5206,12 @@ impl Checker {
                 default,
                 end_name,
             } => {
+                // What holds where the context is passed by with no arm
+                // taken (LN-1522): before it, for one that doesn't loop;
+                // after its assignments end their proofs, for one that does.
+                let entry = std::mem::take(&mut self.entry);
+                let live = self.live_proofs();
+                self.exits.push((name.norm.clone(), None));
                 let blocks: Vec<&Block> = arms.iter().map(|a| &a.body).chain(default).collect();
                 let restarts = restarts_in(&blocks, &name.norm);
                 // Every for-each is a loop, whatever its body (LN-1383);
@@ -5240,8 +5366,25 @@ impl Checker {
                     self.leave_region(marks);
                     before.extend(not_null_when(&arm.cond, false));
                 }
+                // A for-each over a map that never assigns the whole map
+                // reads each key's value as present (LN-1520): a store of
+                // an item never removes a key.
+                let mut known_each = before.clone();
+                if let Some(fe) = each {
+                    if let ExprKind::Name(m) = &fe.array.kind {
+                        let global = self.lookup(&m.norm).is_some_and(|s| s.is_global);
+                        let replaced = blocks.iter().any(|b| {
+                            b.stmts
+                                .iter()
+                                .any(|s| stmt_replaces_root(s, &m.norm, global))
+                        });
+                        if is_map_name(&m.norm) && !replaced {
+                            known_each.push(format!("{}[{}]", m.norm, fe.item.norm));
+                        }
+                    }
+                }
                 if let Some(d) = default {
-                    let marks = self.enter_region(&before);
+                    let marks = self.enter_region(&known_each);
                     self.check_arm_body(name, d);
                     self.leave_region(marks);
                 }
@@ -5249,6 +5392,21 @@ impl Checker {
                     self.scopes.pop();
                 }
                 self.contexts.pop();
+                // The lines after the context know what every path out of
+                // it knows (LN-1522): each `leave` of it, and passing it by
+                // when no arm runs (an `if` with no `else`, a for-each whose
+                // items run out).
+                let fall = if each.is_some() {
+                    Some(live)
+                } else if arms.is_empty() || default.is_some() {
+                    None
+                } else {
+                    let mut base = if restarts { live } else { entry };
+                    base.extend(before);
+                    Some(base)
+                };
+                let left = self.exits.pop().and_then(|(_, set)| set);
+                self.joined = self.join([left, fall]);
             }
             StmtKind::On {
                 name,
@@ -5266,6 +5424,7 @@ impl Checker {
                     _ => None,
                 };
                 self.contexts.push(name.norm.clone());
+                self.exits.push((name.norm.clone(), None));
                 for b in branches {
                     let present = matches!(b.labels.as_slice(), [OnLabel::NotNull(_)]);
                     let mut known: Vec<String> = match (&path, present) {
@@ -5287,8 +5446,25 @@ impl Checker {
                     self.leave_region(marks);
                 }
                 self.contexts.pop();
+                // One branch always runs: the lines after know what every
+                // `leave` of it knows (LN-1522).
+                let left = self.exits.pop().and_then(|(_, set)| set);
+                self.joined = self.join([left, None]);
             }
         }
+    }
+
+    /// The proofs common to every path out of a context (`None`: a path
+    /// that can't be taken), of names still declared after it (LN-1522).
+    fn join(&self, paths: [Option<Vec<String>>; 2]) -> Option<Vec<String>> {
+        let mut paths = paths.into_iter().flatten();
+        let mut known = paths.next()?;
+        for other in paths {
+            known.retain(|p| other.contains(p));
+        }
+        known.retain(|p| proof_roots(p).iter().all(|r| self.lookup(r).is_some()));
+        known.dedup();
+        Some(known)
     }
 
     /// R81: every case of the `on` value appears exactly once.
@@ -8027,7 +8203,49 @@ fn path_of(e: &Expr) -> Option<String> {
     match &e.kind {
         ExprKind::Name(n) => Some(n.norm.clone()),
         ExprKind::Field { base, field } => path_of(base).map(|p| format!("{p}.{}", field.norm)),
+        // A map's lookup with a key that is a name, a field, or a literal
+        // (LN-1520): `m[k]`, `m[2__count_i]`.
+        ExprKind::Index { base, indices } if indices.len() == 1 && is_map_name(&base.norm) => {
+            map_key(&indices[0]).map(|k| format!("{}[{k}]", base.norm))
+        }
         _ => None,
+    }
+}
+
+/// A map, by its name's unit (`seen__count_i_to_count_i_map`).
+fn is_map_name(norm: &str) -> bool {
+    matches!(names::collection_of(norm), Some((CollKind::Map, _)))
+}
+
+/// A key a proof of a map's lookup can name (LN-1520): a variable or a
+/// field path, which the proof follows, or a literal (`#` and its text).
+fn map_key(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(_) | ExprKind::Field { .. } => {
+            let p = path_of(e)?;
+            (!p.contains('[')).then_some(p)
+        }
+        ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Bits(_) => {
+            Some(format!("#{}", crate::units::show(e)))
+        }
+        _ => None,
+    }
+}
+
+/// The variables a proof's path depends on: its root, and for a map's
+/// lookup (`m[k]`, `m[k].f`) the map first, then the key's root, unless
+/// the key is a literal.
+fn proof_roots(p: &str) -> Vec<&str> {
+    match (p.find('['), p.rfind(']')) {
+        (Some(open), Some(close)) if close > open => {
+            let mut roots = vec![&p[..open]];
+            let key = &p[open + 1..close];
+            if !key.starts_with('#') {
+                roots.push(key.split('.').next().unwrap_or(key));
+            }
+            roots
+        }
+        _ => vec![p.split('.').next().unwrap_or(p)],
     }
 }
 
@@ -8280,7 +8498,42 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
             op: UnOp::Not,
             operand,
         } => not_null_when(operand, !when),
+        // `m.contains(k)`: the lookup `m[k]` is present (LN-1520).
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } if when && method.norm == "contains" && args.len() == 1 => match &receiver.kind {
+            ExprKind::Name(m) if is_map_name(&m.norm) => map_key(&args[0])
+                .map(|k| format!("{}[{k}]", m.norm))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
+    }
+}
+
+/// May the statement assign the whole variable `root` (`m := ...;`, not
+/// `m[k] := ...;`) anywhere inside it, or, for a module-level variable,
+/// call a procedure that might? A map's item stored never removes a key
+/// (LN-1520).
+fn stmt_replaces_root(s: &Stmt, root: &str, global: bool) -> bool {
+    let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_replaces_root(s, root, global));
+    match &s.kind {
+        StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
+            matches!(&target.kind, ExprKind::Name(n) if n.norm == root)
+        }
+        StmtKind::Call(e) => {
+            global
+                && !matches!(&e.kind, ExprKind::Call { callee, .. }
+                    if builtins::find(&callee.norm).is_some())
+        }
+        StmtKind::Context { arms, default, .. } => {
+            arms.iter().any(|a| in_block(&a.body)) || default.as_ref().is_some_and(in_block)
+        }
+        StmtKind::On { branches, .. } => branches.iter().any(|br| in_block(&br.body)),
+        _ => false,
     }
 }
 

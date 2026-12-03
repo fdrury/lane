@@ -2201,35 +2201,49 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0814",
         "Test for null with `is null`",
         "Null tests use SQL's words (R94): `x is null` and `x is not null`. `x == null` and \
-      `x != null` are errors, because `null` is not a value to compare with.",
+      `x != null` are errors, because `null` is not a value to compare with, and so are \
+      `x not null` and `x null`, without `is` (LN-1521). In an `on`, the value is named \
+      on the start line and each branch only by its case, `null` or `not null`.",
     ),
     (
         "L0815",
         "Nullable value used without a check",
         "A nullable value may be absent, so it can be used only where it is known to be \
-      present (R82). Ways to use it:\n\
-      - `on x { null { ... } not null { ... } }`: inside `not null`, `x` is present;\n\
-      - a context whose condition proves it: `start context_c if x is not null { ... }` \
+      present (R82). It is known present:\n\
+      - inside the `not null` branch of `on x { null { ... } not null { ... } }`;\n\
+      - in a context whose condition proves it: `start context_c if x is not null { ... }` \
       (also through `and`, and in later arms after `if x is null { ... }`);\n\
-      - a guard: after `leave context_c if x is null;` (or `restart`, or `return null if \
-      x is null;` in a function, or `if (x is null) or (y is null)`), `x` is present for \
-      the rest of the block;\n\
-      - a context that acts as a guard: after `start context_c if x is null { ...; \
-      return ...; } end context_c`, with one arm, no `else`, and every path through the \
-      arm ending in `return` or in leaving an enclosing context (never `leave \
-      context_c`), `x` is present for the rest of the block, as after a one-line guard.\n\
+      - after a guard: after `leave context_c if x is null;` (or `restart`, or `return null \
+      if x is null;` in a function, or `if (x is null) or (y is null)`), `x` is present for \
+      the rest of the block, and `return v if x is not null;` reads `x` in `v`;\n\
+      - after a store of a value that is never null: after `x := 0;`, or a declaration \
+      with such a value, `x` is present until it is assigned again (LN-1522), as \
+      Kotlin's and TypeScript's narrowing by assignment;\n\
+      - after a context, when every path out of it knows it (LN-1522): each `leave` of \
+      the context, and passing it by when no arm runs (an `if` with no `else`, a \
+      for-each whose items run out). So after `start context_c if count__count_i_n is \
+      null { count__count_i_n := 0; leave context_c; } end context_c`, `count__count_i_n` \
+      is present: that is how a default is written (L0825). The same rule makes a \
+      context that acts as a guard: after `start context_c if x is null { ...; return ...; } \
+      end context_c`, with every path through the arm ending in `return` or in leaving \
+      an enclosing context, `x` is present.\n\
+      A map's lookup whose key is a name, a field, or a literal (`m[k]`, \
+      `m[2__count_i]`) is checked as a name is (LN-1520): it is present after \
+      `m.contains(k)` is true, after `m[k] is not null`, and after a store `m[k] := v;`, \
+      until `m` is assigned whole (`m := ...;`) or `k` changes; storing another item never \
+      removes a key. In a `for k in m` that never assigns `m` whole, `m[k]` is present.\n\
       There is no default (R91, L0825).\n\
-      The check is simple and deliberately conservative: a proof covers a variable or \
-      field path, not an array element or a call. It holds, in statement order, until \
-      the end of the block or the first statement that may assign to the variable: an \
-      assignment (`x := x.f();` too), or a nested context with an assignment anywhere \
-      inside it (or, for a file-level variable, a call to one of the program's \
-      procedures; the built-ins write no variables). It ends before that statement, so \
-      none of that statement's reads are covered, except the right side of `x := f(x);` \
-      (or `x := x.f();`), which is evaluated before the store. A walk such as `if x is \
-      not null { total := total + x; x := next(x); restart ...; }` is fine, since \
-      `restart` checks the condition again. After the assignment, check the value again. \
-      Copy an element or a call result into a constant to test it once.\n\
+      The check is simple and deliberately conservative: a proof covers a variable, a \
+      field path, or such a lookup, not an array element or a call. It holds, in \
+      statement order, until the end of the block or the first statement that may assign \
+      to the variable: an assignment (`x := x.f();` too), or a nested context with an \
+      assignment anywhere inside it (or, for a file-level variable, a call to one of the \
+      program's procedures; the built-ins write no variables). It ends before that \
+      statement, so none of that statement's reads are covered, except the right side of \
+      `x := f(x);` (or `x := x.f();`), which is evaluated before the store. A walk such \
+      as `if x is not null { total := total + x; x := next(x); restart ...; }` is fine, \
+      since `restart` checks the condition again. After the assignment, check the value \
+      again. Copy an element or a call result into a constant to test it once.\n\
       Comparing: null is no value, so `==` and `!=` need a present value on each side \
       (null neither equals nor differs from 3). Test it first, in one line: `(x is not \
       null) and (x == 3)` runs the comparison only when `x` is present (R106); for `!=` \

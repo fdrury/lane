@@ -250,10 +250,11 @@ fn anchors_are_written_once() {
 fn a_nullable_value_is_compared_after_a_test() {
     // Finding 50: null is no value, so `==` and `!=` don't take it (R82,
     // R91); the help gives the one-line form, which runs the comparison
-    // only when the value is present (R106).
+    // only when the value is present (R106). The value is read, so it may
+    // be null (a value stored is known present, LN-1522).
     let body = |line: &str| {
         main_with(&format!(
-            "    constant TARGET__COUNT_I := 3__count_i;\n    variable x__count_i_n range 0 .. 9__count_i := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
+            "    constant TARGET__COUNT_I := 3__count_i;\n    variable x__count_i_n range 0 .. 9__count_i := \"03\".parse_integer();\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
         ))
     };
     let d = diags(&body("x__count_i_n == TARGET__COUNT_I"));

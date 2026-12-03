@@ -619,6 +619,14 @@ VALUES THAT MAY BE MISSING
           print_malformed_line(line__count_i);
           return;
       } end context_missing
+  When a value is right for the missing case, store it there; after the
+  context the value is present (Lane has no `??`):
+      start context_default if best__count_i_n is null {
+          best__count_i_n := 0;
+          leave context_default;
+      } end context_default
+  A map's lookup `m[k]` is checked in the same ways, and is present
+  after `m.contains(k)` and inside `for k in m`.
 
 RESULTS THAT MAY HAVE FAILED: OUTCOMES
   Absence is a nullable value; a failure is an outcome. An outcome,
