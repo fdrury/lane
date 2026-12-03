@@ -135,7 +135,7 @@
       ]
     },
     "names": {
-      "comment": "Lane names have parts (LN-005): the description, then the unit part: `__`, the unit or type, `_` + representation letter (i, q, r, f) for a number, and `_n`, always last, if nullable. One scheme for every form (LN-1518): the description takes the colour of what the name is (value, constant or member, routine, context), its underscores too; the whole unit part, `__`, `_`, letter and `n` included, takes the unit's colour, through sub-scopes of entity.name.type.unit that a theme colours alike unless told otherwise. Order matters: at the same position the first pattern wins.",
+      "comment": "Lane names have parts (LN-005): the description, then the unit part: `__`, the unit or type, `_` + representation letter (i, q, r, f) for a number, and `_n`, always last, if nullable. One scheme for every form (LN-1518): the description takes the colour of what the name is (value, constant or member, routine, context), its underscores too; the whole unit part, `__`, `_` and letter included, takes the unit's colour, through sub-scopes of entity.name.type.unit that a theme colours alike unless told otherwise; the nullable `n` takes a colour of its own, never red (storage.modifier, LN-1561). Order matters: at the same position the first pattern wins.",
       "patterns": [
         { "include": "#context-name" },
         { "include": "#constant-with-unit" },
@@ -162,7 +162,7 @@
         "4": { "name": "entity.name.type.unit.separator.lane" },
         "5": { "name": "entity.name.type.unit.representation.lane" },
         "6": { "name": "entity.name.type.unit.separator.lane" },
-        "7": { "name": "entity.name.type.unit.nullable.lane" }
+        "7": { "name": "storage.modifier.nullable.lane" }
       }
     },
     "function-with-unit": {
@@ -174,7 +174,7 @@
         "4": { "name": "entity.name.type.unit.separator.lane" },
         "5": { "name": "entity.name.type.unit.representation.lane" },
         "6": { "name": "entity.name.type.unit.separator.lane" },
-        "7": { "name": "entity.name.type.unit.nullable.lane" }
+        "7": { "name": "storage.modifier.nullable.lane" }
       }
     },
     "name-with-unit": {
@@ -186,7 +186,7 @@
         "4": { "name": "entity.name.type.unit.separator.lane" },
         "5": { "name": "entity.name.type.unit.representation.lane" },
         "6": { "name": "entity.name.type.unit.separator.lane" },
-        "7": { "name": "entity.name.type.unit.nullable.lane" }
+        "7": { "name": "storage.modifier.nullable.lane" }
       }
     },
     "constant-name": {

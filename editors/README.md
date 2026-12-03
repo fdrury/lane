@@ -15,15 +15,15 @@ compiler (see [Keeping the editors in sync](#keeping-the-editors-in-sync)).
 Every name is coloured by one scheme (LN-1518), in VS Code and Vim alike:
 a name's **description** takes the colour of what the name is, its
 underscores too, and its **unit part**, from `__` to the end, takes the
-unit's colour, the `__`, the `_` before the letter, the letter, and a
-nullable `_n` included. So no underscore is coloured apart from the word
-it belongs to.
+unit's colour, the `__`, the `_` before the letter and the letter
+included, except a nullable `n`, which has a colour of its own, never red
+(LN-1561). So no underscore is coloured apart from the word it belongs to.
 
 ```
 max_seen__count_i          max_seen | __count_i          a value, then its unit part
 INPUT_CAPACITY__COUNT_I    INPUT_CAPACITY | __COUNT_I    a constant (or a choice member, OK__COLOURS_STATUS)
 digit_value__count_i(c)    digit_value | __count_i       a routine
-best__position_i_n         best | __position_i_n         nullable: the `_n` is part of the unit part
+best__position_i_n         best | __position_i_n         nullable: the `n` has its own colour
 5__metres_i                5 | __metres_i                a named number (LN-1144)
 loop_walk, context_kind    loop_walk                     a context: one name, one colour
 record wheel_state {       wheel_state                   a type where it is declared, in the unit colour
@@ -39,7 +39,7 @@ unit metres;               metres                        a unit where it is decl
 | The unit or type in a unit part | `count`, `metres_per_second`, `flag`, `wheel_state` | `entity.name.type.unit.lane` | `laneUnit` (Type) |
 | The `__`, and the `_` before the letter or the `n` | `__`, `_` | `entity.name.type.unit.separator.lane` | `laneUnitSep`, `laneRepSep`, `laneNullSep` (as `laneUnit`) |
 | The representation letter | `i`, `q`, `r`, `f` | `entity.name.type.unit.representation.lane` | `laneRep` (as `laneUnit`) |
-| The nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `entity.name.type.unit.nullable.lane` | `laneNullable` (as `laneUnit`) |
+| The nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `storage.modifier.nullable.lane` | `laneNullable` (as `StorageClass`) |
 | A type's name where it is declared (type names are lower case, LN-1317) | `wheel_state` in `record wheel_state {` | `entity.name.type.lane` | `laneType` (Type) |
 | A unit's name where it is declared | `metres` in `unit metres;` | `entity.name.type.unit.lane` | `laneUnitDeclared` (as `laneUnit`) |
 | A named number's digits | `5` in `5__metres_i` | `constant.numeric.named.lane` | `laneNumber` (Number) |
@@ -140,7 +140,7 @@ To see which scope a character gets, put the cursor on it and run
 "editor.tokenColorCustomizations": {
   "textMateRules": [
     { "scope": "entity.name.type.unit.lane", "settings": { "fontStyle": "italic" } },
-    { "scope": "entity.name.type.unit.nullable.lane", "settings": { "fontStyle": "bold underline" } }
+    { "scope": "storage.modifier.nullable.lane", "settings": { "fontStyle": "bold underline" } }
   ]
 }
 ```

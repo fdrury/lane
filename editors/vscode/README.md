@@ -27,14 +27,16 @@ same way. Nothing valid is red: red is left for what the compiler refuses
 and the grammar can see (`x++`, a lone `=`, `12ab`, `"\q"`).
 
 Each piece of the unit part has its own scope under
-`entity.name.type.unit` (`.separator`, `.representation`, `.nullable`),
-which every theme colours like the unit unless told otherwise. To set one
-apart, for example a nullable `_n`, add to your settings:
+`entity.name.type.unit` (`.separator`, `.representation`), which every
+theme colours like the unit unless told otherwise; a nullable `n` is
+`storage.modifier.nullable.lane`, a colour of its own and never red
+(LN-1561). To change one, for example to make the `n` bold, add to your
+settings:
 
 ```json
 "editor.tokenColorCustomizations": {
   "textMateRules": [
-    { "scope": "entity.name.type.unit.nullable.lane", "settings": { "fontStyle": "bold" } }
+    { "scope": "storage.modifier.nullable.lane", "settings": { "fontStyle": "bold" } }
   ]
 }
 ```

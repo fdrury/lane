@@ -144,7 +144,7 @@ hi def link laneUnitSep             laneUnit
 hi def link laneRepSep              laneUnit
 hi def link laneRep                 laneUnit
 hi def link laneNullSep             laneUnit
-hi def link laneNullable            laneUnit
+hi def link laneNullable            StorageClass
 hi def link laneUnitDeclared        laneUnit
 hi def link laneContextPrefix       laneContextName
 hi def link laneContextName         Label

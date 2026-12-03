@@ -350,19 +350,19 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         "best__position_i_n",
         "best=variable.other __=entity.name.type.unit.separator position=entity.name.type.unit \
          _=entity.name.type.unit.separator i=entity.name.type.unit.representation \
-         _=entity.name.type.unit.separator n=entity.name.type.unit.nullable",
+         _=entity.name.type.unit.separator n=storage.modifier.nullable",
     ),
     (
         "LOW__COUNT_I_N",
         "LOW=variable.other.constant __=entity.name.type.unit.separator \
          COUNT=entity.name.type.unit _=entity.name.type.unit.separator \
          I=entity.name.type.unit.representation _=entity.name.type.unit.separator \
-         N=entity.name.type.unit.nullable",
+         N=storage.modifier.nullable",
     ),
     (
         "found__flag_n",
         "found=variable.other __=entity.name.type.unit.separator flag=entity.name.type.unit \
-         _=entity.name.type.unit.separator n=entity.name.type.unit.nullable",
+         _=entity.name.type.unit.separator n=storage.modifier.nullable",
     ),
     (
         "drag__newtons_f",

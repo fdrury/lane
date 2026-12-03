@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1432 | 98 | 20 | 80 | 190 | 7 | 1 | 2 | 398 |
+| Language design | 001-1432 | 98 | 19 | 81 | 190 | 7 | 1 | 2 | 398 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -73,12 +73,12 @@ sits in the section where it was registered, whatever its ID):
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
-| Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
+| Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1536 | 6 | 6 | 4 | 45 | 0 | 0 | 0 | 61 |
-| Advent of Code 2026 feedback | 1514-1567 | 16 | 11 | 0 | 3 | 0 | 0 | 0 | 30 |
-| **Total** | | **293** | **55** | **119** | **393** | **8** | **1** | **2** | **871** |
+| Help audit, 2026-11-30 | 1450-1536 | 6 | 5 | 5 | 45 | 0 | 0 | 0 | 61 |
+| Advent of Code 2026 feedback | 1514-1567 | 16 | 3 | 7 | 4 | 0 | 0 | 0 | 30 |
+| **Total** | | **293** | **44** | **129** | **394** | **8** | **1** | **2** | **871** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -856,7 +856,7 @@ from reading registers that change on a read. Recommended: (a): nothing
 hidden, no new word.
 
 #### LN-563: Who may use a register
-- Status: decision needed (owner, 2026-12-02: can something make GPIOs safe and consistent with the rest, such as one owner per pin?)
+- Status: decided (owner, 2026-12-02): one task per pin, as the bakery hands each pin to one task, writes going to the set and clear registers with no lock, and each pin's mode fixed in the bakery at start-up; registers the runtime owns are refused to steps; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
 - Rules: R53
 
@@ -9167,7 +9167,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decision needed (owner, 2026-12-02: likes one named option for the mode, not the wording; do we need that many modes?)
+- Status: decided (owner, 2026-12-02): one option, `--checks needed|all|none`, `needed` the default; `all` always reports a proven check that fires as a bug in `lane`, so there is no separate audit mode; `none` builds only if every check is proven; not built
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -10425,7 +10425,7 @@ for-each" needs is to be asked: a for-each's `.restarts()` counts from
 0; a position counts from `first`.
 
 #### LN-1512: Unique priorities for every task
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (b) two tasks with one deadline are an error unless the bakery orders them explicitly; not built
 - Source: owner, 2026-12-02, on LN-1362
 - Rules: R100; LN-506, LN-1362
 
@@ -10438,7 +10438,7 @@ ARINC 653 schedules partitions by a fixed table; OSEK allows shared
 priorities (FIFO among them); rate-monotonic analysis assumes unique.
 
 #### LN-1513: Requirements and findings as linked records
-- Status: decision needed
+- Status: decision needed (owner, 2026-12-02: can (a), (b) and (c) all be had together?)
 - Source: owner, 2026-12-02 (would a vector database help? how could requirements be more relational?)
 - Rules: none
 
@@ -10452,7 +10452,7 @@ embeddings for search, to find duplicates (LN-1319 duplicated LN-470);
 (a) and (c) together are possible.
 
 #### LN-1536: A fixed-point step written as a fraction, and steps of thirds
-- Status: decision needed (owner, 2026-12-02: prefers the step written as a fraction, `delta 1/100`, `delta 1/256`, "even thirds")
+- Status: decision needed (owner, 2026-12-02: the step written as a fraction; are fractions already a type of their own, apart from fixed point? See bounded fractions `_r`, LN-066)
 - Source: owner, 2026-12-02
 - Rules: R61; L0303, L0304
 
@@ -10476,7 +10476,7 @@ The owner's notes from days 1 and 2.
 The owner found using a `range` with a map weird (day 1). To be shown with the code.
 
 #### LN-1515: Should a context's end take `;`?
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (c) a context's end takes a `;`, as every statement does (Ada's `end loop;`); every program migrated; not built
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
@@ -10539,14 +10539,14 @@ A null check in an earlier branch isn't counted in a later one; should one check
 After `leave loop_walk if each__count_i_n is null;` the value is still treated as possibly null.
 
 #### LN-1524: Adding to a map looks the same as updating it
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (b) `m := m.add(key, value);` adds a key, and `m[key] := value;` only updates a key that is there; not built
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
 `m[key] := value;` both adds and updates. Options: (a) as now; (b) `m := m.add(key, value);` to add, `m[key] :=` only to update an existing key; (c) a warning.
 
 #### LN-1525: Must the bakery be called `lane.bakery`?
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) only `lane.bakery`
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R45
 
@@ -10619,7 +10619,7 @@ A missing nested `end` makes the outer for-each look as if it never restarts.
 The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
 
 #### LN-1560: A name's unit part is one colour, its separators too
-- Status: decision needed (built as one colour from `__` to the end)
+- Status: decided (owner, 2026-12-02): (a) as built
 - Source: building LN-1518, 2026-12-02
 - Rules: LN-005, LN-1518
 
@@ -10638,7 +10638,7 @@ Each piece keeps its own scope (`entity.name.type.unit.separator`,
 `.representation`, `.nullable`), so a user can still set one apart.
 
 #### LN-1561: A nullable `_n` is no longer set apart
-- Status: decision needed (built in the unit colour, like the rest of the unit part)
+- Status: fixed (owner chose (b), 2026-12-02): the nullable `n` has a scope of its own, `storage.modifier.nullable.lane` (blue in Dark+ and Light+, never red), and Vim links `laneNullable` to `StorageClass`
 - Source: building LN-1518, 2026-12-02
 - Rules: LN-005, LN-1518
 
@@ -10654,7 +10654,7 @@ null;
 or the user's settings can, `editor.tokenColorCustomizations`).
 
 #### LN-1562: The smaller unit part starts at `__`, on by default
-- Status: decision needed (built from `__`, at 85%, on by default)
+- Status: decided (owner, 2026-12-02): (a) as built
 - Source: building LN-1535, 2026-12-02
 - Rules: LN-1535
 
@@ -10668,7 +10668,7 @@ Cursor movement and selection still work by character; the line keeps
 its height.
 
 #### LN-1563: How a context's end is added
-- Status: decision needed (built: ` end loop_x` after the auto-closed `}` as the `{` is typed)
+- Status: decision needed (owner, 2026-12-02: asked what the options mean)
 - Source: building LN-1529, 2026-12-02
 - Rules: R39, LN-1515, LN-1529
 
@@ -10693,7 +10693,7 @@ in the body;
 nothing automatic.
 
 #### LN-1564: `lane check` runs on open and save, by default
-- Status: decision needed (built on by default, `lane` from the PATH)
+- Status: decision needed (owner, 2026-12-02: (c), checking as you type, would be incredible, (a) acceptable; asked for the consequences of each)
 - Source: building LN-1518, 2026-12-02
 - Rules: LN-1518
 
@@ -10710,7 +10710,7 @@ stops until `lane.path` changes. Options:
 standard input, since it reads only files on disk today.
 
 #### LN-1565: The grammar's error marks stay in the theme's error colour
-- Status: decision needed (built: kept, red in most themes)
+- Status: decided (owner, 2026-12-02): (a) as built: the grammar's marks for code that is surely wrong stay red, as errors are
 - Source: building LN-1518, 2026-12-02
 - Rules: LN-316, R105
 
@@ -10725,7 +10725,7 @@ only ever comes from the compiler;
 (c) give them a scope themes don't colour red (`markup.underline`).
 
 #### LN-1566: `.recipe` and `.liner` files open as Lane
-- Status: decision needed (built in VS Code, Vim and Notepad++)
+- Status: decided (owner, 2026-12-02): (a) as built
 - Source: building LN-1518, 2026-12-02
 - Rules: K11
 
