@@ -358,6 +358,9 @@ pub struct Checker {
     /// What the context just checked leaves known present after it: the
     /// proofs common to every path out of it (LN-1522).
     joined: Option<Vec<String>>,
+    /// The contexts named so far in the routine being checked, with where
+    /// each is (LN-1527, L0414).
+    routine_contexts: HashMap<String, Span>,
     /// Named text types (R95) and their sizes.
     texts: HashMap<String, usize>,
     /// Value names reported as clashing with a function (L0410). They are
@@ -409,6 +412,7 @@ impl Checker {
             exits: Vec::new(),
             entry: Vec::new(),
             joined: None,
+            routine_contexts: HashMap::new(),
             texts: HashMap::new(),
             clashed: HashSet::new(),
             array_at: None,
@@ -4530,6 +4534,7 @@ impl Checker {
         self.scopes.push(HashMap::new());
         self.in_function = !f.is_procedure;
         self.current = f.name.norm.clone();
+        self.routine_contexts.clear();
         self.generated = f.generated.is_some();
         self.proven.clear();
         self.killed.clear();
@@ -4830,6 +4835,25 @@ impl Checker {
                 name.span,
                 format!("`{}` reuses a name from an enclosing scope", name.text),
             );
+        } else if let Some(first) = self.routine_contexts.get(&name.norm).copied() {
+            // Two contexts named alike, one after the other (LN-1527): a
+            // `leave` or an `end` names one place, and a search finds it.
+            if !self.generated {
+                self.err_help(
+                    "L0414",
+                    name.span,
+                    format!(
+                        "`{}` is the name of another context in `{}` (line {})",
+                        name.text, self.current, first.line
+                    ),
+                    format!(
+                        "give each context in a routine its own name, after what it does: `{}_rows` and `{}_columns`, say",
+                        name.text, name.text
+                    ),
+                );
+            }
+        } else {
+            self.routine_contexts.insert(name.norm.clone(), name.span);
         }
     }
 

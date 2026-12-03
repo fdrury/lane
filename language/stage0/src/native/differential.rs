@@ -1525,13 +1525,13 @@ procedure main(void) {
                 leave context_shown_126;
             } end context_shown_126
             cells__cell[first] := cells__cell[first + 1__count_i];
-            start context_shown_126 if cells__cell[first] == cells__cell[first + 1__count_i] {
+            start context_shown_126_2 if cells__cell[first] == cells__cell[first + 1__count_i] {
                 write_output("true\n");
-                leave context_shown_126;
+                leave context_shown_126_2;
             } else {
                 write_output("false\n");
-                leave context_shown_126;
-            } end context_shown_126
+                leave context_shown_126_2;
+            } end context_shown_126_2
             start loop_each for each__cell in cells__cell {
                 cells__cell[first + 1__count_i].best__count_i_n := null;
                 show_count(each__cell.best__count_i_n, -1__count_i);
@@ -2307,14 +2307,14 @@ procedure main(void) {
         restart loop_drain;
     } end loop_drain
     write_output("{{");
-    start loop_shown_198 for shown_198__count_i in ring__count_i_queue {
-        start context_shown_199 if loop_shown_198.restarts() > 0 {
+    start loop_shown_198_2 for shown_198__count_i in ring__count_i_queue {
+        start context_shown_199_2 if loop_shown_198_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_199;
-        } end context_shown_199
+            leave context_shown_199_2;
+        } end context_shown_199_2
         write_output("{shown_198__count_i}");
-        restart loop_shown_198;
-    } end loop_shown_198
+        restart loop_shown_198_2;
+    } end loop_shown_198_2
     write_output("}}");
     write_output("\n");
     start loop_entries for e__entry in entries__entry_set {
@@ -2523,64 +2523,64 @@ procedure main(void) {
         leave context_shown_241;
     } end context_shown_241
     write_output("{{");
-    start loop_shown_242 for shown_242__gate in gates__gate_to_entry_map {
+    start loop_shown_242_2 for shown_242__gate in gates__gate_to_entry_map {
         constant SHOWN_VALUE_242__ENTRY_N := gates__gate_to_entry_map[shown_242__gate];
-        start context_shown_243 if loop_shown_242.restarts() > 0 {
+        start context_shown_243_2 if loop_shown_242_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_243;
-        } end context_shown_243
-        start context_shown_244 on shown_242__gate {
+            leave context_shown_243_2;
+        } end context_shown_243_2
+        start context_shown_244_2 on shown_242__gate {
             AND__GATE {
                 write_output("AND__GATE");
-                leave context_shown_244;
+                leave context_shown_244_2;
             }
             OR__GATE {
                 write_output("OR__GATE");
-                leave context_shown_244;
+                leave context_shown_244_2;
             }
             NOT__GATE {
                 write_output("NOT__GATE");
-                leave context_shown_244;
+                leave context_shown_244_2;
             }
-        } end context_shown_244
+        } end context_shown_244_2
         write_output(" := ");
-        start context_shown_250 on SHOWN_VALUE_242__ENTRY_N {
+        start context_shown_250_2 on SHOWN_VALUE_242__ENTRY_N {
             null {
                 write_output("null");
-                leave context_shown_250;
+                leave context_shown_250_2;
             }
             not null {
                 write_output("entry {{ ");
                 write_output("name__tag := ");
                 write_output("{SHOWN_VALUE_242__ENTRY_N.name__tag}");
                 write_output(", rank__count_i_n := ");
-                start context_shown_247 on SHOWN_VALUE_242__ENTRY_N.rank__count_i_n {
+                start context_shown_247_2 on SHOWN_VALUE_242__ENTRY_N.rank__count_i_n {
                     null {
                         write_output("null");
-                        leave context_shown_247;
+                        leave context_shown_247_2;
                     }
                     not null {
                         write_output("{SHOWN_VALUE_242__ENTRY_N.rank__count_i_n}");
-                        leave context_shown_247;
+                        leave context_shown_247_2;
                     }
-                } end context_shown_247
+                } end context_shown_247_2
                 write_output(", marks__count_i := ");
                 write_output("{{");
-                start loop_shown_248 for shown_248__count_i in SHOWN_VALUE_242__ENTRY_N.marks__count_i {
-                    start context_shown_249 if loop_shown_248.restarts() > 0 {
+                start loop_shown_248_2 for shown_248__count_i in SHOWN_VALUE_242__ENTRY_N.marks__count_i {
+                    start context_shown_249_2 if loop_shown_248_2.restarts() > 0 {
                         write_output(", ");
-                        leave context_shown_249;
-                    } end context_shown_249
+                        leave context_shown_249_2;
+                    } end context_shown_249_2
                     write_output("{shown_248__count_i}");
-                    restart loop_shown_248;
-                } end loop_shown_248
+                    restart loop_shown_248_2;
+                } end loop_shown_248_2
                 write_output("}}");
                 write_output(" }}");
-                leave context_shown_250;
+                leave context_shown_250_2;
             }
-        } end context_shown_250
-        restart loop_shown_242;
-    } end loop_shown_242
+        } end context_shown_250_2
+        restart loop_shown_242_2;
+    } end loop_shown_242_2
     write_output("}}");
     write_output("\n");
     flags__flag_to_count_i_map[true] := 1__count_i;

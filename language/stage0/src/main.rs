@@ -4583,14 +4583,14 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
     show_count(todo__count_i_queue.last(), 0);
     todo__count_i_queue := todo__count_i_queue.without_last();
     write_output(\"{{\");
-    start loop_shown_43 for shown_43__count_i in todo__count_i_queue {
-        start context_shown_44 if loop_shown_43.restarts() > 0 {
+    start loop_shown_43_2 for shown_43__count_i in todo__count_i_queue {
+        start context_shown_44_2 if loop_shown_43_2.restarts() > 0 {
             write_output(\", \");
-            leave context_shown_44;
-        } end context_shown_44
+            leave context_shown_44_2;
+        } end context_shown_44_2
         write_output(\"{shown_43__count_i}\");
-        restart loop_shown_43;
-    } end loop_shown_43
+        restart loop_shown_43_2;
+    } end loop_shown_43_2
     write_output(\"}}\");
     write_output(\"\\n\");
     write_output(\"{total__count_i(todo__count_i_queue)}\");
@@ -4693,13 +4693,13 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
     write_output(\"}}\");
     write_output(\"\\n\");
     show_count(signals__wire_name_to_count_i_map[\"x\"], 0);
-    start context_shown_64 if signals__wire_name_to_count_i_map[\"zz\"] is null {
+    start context_shown_64_2 if signals__wire_name_to_count_i_map[\"zz\"] is null {
         write_output(\"true\\n\");
-        leave context_shown_64;
+        leave context_shown_64_2;
     } else {
         write_output(\"false\\n\");
-        leave context_shown_64;
-    } end context_shown_64
+        leave context_shown_64_2;
+    } end context_shown_64_2
     write_output(\"{signals__wire_name_to_count_i_map.used()}\");
     write_output(\"\\n\");
     start loop_keys for key__wire_name in signals__wire_name_to_count_i_map {
@@ -4709,26 +4709,26 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
     show_count(signals__wire_name_to_count_i_map.last(), 0);
     signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.without_last();
     write_output(\"{{\");
-    start loop_shown_69 for shown_69__wire_name in signals__wire_name_to_count_i_map {
+    start loop_shown_69_2 for shown_69__wire_name in signals__wire_name_to_count_i_map {
         constant SHOWN_VALUE_69__COUNT_I_N := signals__wire_name_to_count_i_map[shown_69__wire_name];
-        start context_shown_70 if loop_shown_69.restarts() > 0 {
+        start context_shown_70_2 if loop_shown_69_2.restarts() > 0 {
             write_output(\", \");
-            leave context_shown_70;
-        } end context_shown_70
+            leave context_shown_70_2;
+        } end context_shown_70_2
         write_output(\"{shown_69__wire_name}\");
         write_output(\" := \");
-        start context_shown_71 on SHOWN_VALUE_69__COUNT_I_N {
+        start context_shown_71_2 on SHOWN_VALUE_69__COUNT_I_N {
             null {
                 write_output(\"null\");
-                leave context_shown_71;
+                leave context_shown_71_2;
             }
             not null {
                 write_output(\"{SHOWN_VALUE_69__COUNT_I_N}\");
-                leave context_shown_71;
+                leave context_shown_71_2;
             }
-        } end context_shown_71
-        restart loop_shown_69;
-    } end loop_shown_69
+        } end context_shown_71_2
+        restart loop_shown_69_2;
+    } end loop_shown_69_2
     write_output(\"}}\");
     write_output(\"\\n\");
 ",
@@ -5807,14 +5807,14 @@ procedure main(void) {
     write_output("\n");
     q__count_i_queue := q__count_i_queue.add(q__count_i_queue.used());
     write_output("{{");
-    start loop_shown_54 for shown_54__count_i in q__count_i_queue {
-        start context_shown_55 if loop_shown_54.restarts() > 0 {
+    start loop_shown_54_2 for shown_54__count_i in q__count_i_queue {
+        start context_shown_55_2 if loop_shown_54_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_55;
-        } end context_shown_55
+            leave context_shown_55_2;
+        } end context_shown_55_2
         write_output("{shown_54__count_i}");
-        restart loop_shown_54;
-    } end loop_shown_54
+        restart loop_shown_54_2;
+    } end loop_shown_54_2
     write_output("}}");
     write_output("\n");
     write_output("{greeting__text}\n");
@@ -5932,14 +5932,14 @@ procedure main(void) {
     s__count_i_set := s__count_i_set.add(LAST_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(BETWEEN_JOB__COUNT_I);
     write_output("{{");
-    start loop_shown_48 for shown_48__count_i in s__count_i_set {
-        start context_shown_49 if loop_shown_48.restarts() > 0 {
+    start loop_shown_48_2 for shown_48__count_i in s__count_i_set {
+        start context_shown_49_2 if loop_shown_48_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_49;
-        } end context_shown_49
+            leave context_shown_49_2;
+        } end context_shown_49_2
         write_output("{shown_48__count_i}");
-        restart loop_shown_48;
-    } end loop_shown_48
+        restart loop_shown_48_2;
+    } end loop_shown_48_2
     write_output("}}");
     write_output("\n");
     show_index(s__count_i_set.index_of(LATER_JOB__COUNT_I), -1__count_i);
@@ -5953,14 +5953,14 @@ procedure main(void) {
     s__count_i_set := s__count_i_set.add(REPEATED_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(REPEATED_JOB__COUNT_I);
     write_output("{{");
-    start loop_shown_48 for shown_48__count_i in s__count_i_set {
-        start context_shown_49 if loop_shown_48.restarts() > 0 {
+    start loop_shown_48_3 for shown_48__count_i in s__count_i_set {
+        start context_shown_49_3 if loop_shown_48_3.restarts() > 0 {
             write_output(", ");
-            leave context_shown_49;
-        } end context_shown_49
+            leave context_shown_49_3;
+        } end context_shown_49_3
         write_output("{shown_48__count_i}");
-        restart loop_shown_48;
-    } end loop_shown_48
+        restart loop_shown_48_3;
+    } end loop_shown_48_3
     write_output("}}");
     write_output("\n");
     show_count(s__count_i_set.first(), -1__count_i);
@@ -5999,14 +5999,14 @@ procedure main(void) {
     s__count_i_set := s__count_i_set.add(REFILL_HIGH_JOB__COUNT_I);
     s__count_i_set := s__count_i_set.add(REFILL_LOW_JOB__COUNT_I);
     write_output("{{");
-    start loop_shown_48 for shown_48__count_i in s__count_i_set {
-        start context_shown_49 if loop_shown_48.restarts() > 0 {
+    start loop_shown_48_4 for shown_48__count_i in s__count_i_set {
+        start context_shown_49_4 if loop_shown_48_4.restarts() > 0 {
             write_output(", ");
-            leave context_shown_49;
-        } end context_shown_49
+            leave context_shown_49_4;
+        } end context_shown_49_4
         write_output("{shown_48__count_i}");
-        restart loop_shown_48;
-    } end loop_shown_48
+        restart loop_shown_48_4;
+    } end loop_shown_48_4
     write_output("}}");
     write_output("\n");
     m__count_i_to_count_i_map[MIDDLE_JOB__COUNT_I] := MIDDLE_JOB__COUNT_I * COST_SCALE__COUNT_I;
@@ -6054,26 +6054,26 @@ procedure main(void) {
     show_count(got__count_i_n, -1__count_i);
     m__count_i_to_count_i_map[NEXT_SOON_JOB__COUNT_I] := NEXT_SOON_JOB__COUNT_I * COST_SCALE__COUNT_I;
     write_output("{{");
-    start loop_shown_55 for shown_55__count_i in m__count_i_to_count_i_map {
+    start loop_shown_55_2 for shown_55__count_i in m__count_i_to_count_i_map {
         constant SHOWN_VALUE_55__COUNT_I_N := m__count_i_to_count_i_map[shown_55__count_i];
-        start context_shown_56 if loop_shown_55.restarts() > 0 {
+        start context_shown_56_2 if loop_shown_55_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_56;
-        } end context_shown_56
+            leave context_shown_56_2;
+        } end context_shown_56_2
         write_output("{shown_55__count_i}");
         write_output(" := ");
-        start context_shown_57 on SHOWN_VALUE_55__COUNT_I_N {
+        start context_shown_57_2 on SHOWN_VALUE_55__COUNT_I_N {
             null {
                 write_output("null");
-                leave context_shown_57;
+                leave context_shown_57_2;
             }
             not null {
                 write_output("{SHOWN_VALUE_55__COUNT_I_N}");
-                leave context_shown_57;
+                leave context_shown_57_2;
             }
-        } end context_shown_57
-        restart loop_shown_55;
-    } end loop_shown_55
+        } end context_shown_57_2
+        restart loop_shown_55_2;
+    } end loop_shown_55_2
     write_output("}}");
     write_output("\n");
     show_count(m__count_i_to_count_i_map[IDLE_JOB__COUNT_I], -1__count_i);

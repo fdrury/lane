@@ -332,19 +332,19 @@ procedure main(void) {
     copy__letter_count_set := common__letter_count_set;
     common__letter_count_set := common__letter_count_set.without_first();
     write_output("{{");
-    start loop_shown_53 for shown_53__letter_count in common__letter_count_set {
-        start context_shown_54 if loop_shown_53.restarts() > 0 {
+    start loop_shown_53_2 for shown_53__letter_count in common__letter_count_set {
+        start context_shown_54_2 if loop_shown_53_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_54;
-        } end context_shown_54
+            leave context_shown_54_2;
+        } end context_shown_54_2
         write_output("letter_count {{ ");
         write_output("count__count_i := ");
         write_output("{shown_53__letter_count.count__count_i}");
         write_output(", letter__character := ");
         write_output("{shown_53__letter_count.letter__character}");
         write_output(" }}");
-        restart loop_shown_53;
-    } end loop_shown_53
+        restart loop_shown_53_2;
+    } end loop_shown_53_2
     write_output("}}");
     write_output("\n");
     write_output("{copy__letter_count_set.used()}");
@@ -378,14 +378,14 @@ procedure main(void) {
     } end loop_each
     seen__count_i_set := seen__count_i_set.without_last();
     write_output("{{");
-    start loop_shown_63 for shown_63__count_i in seen__count_i_set {
-        start context_shown_64 if loop_shown_63.restarts() > 0 {
+    start loop_shown_63_2 for shown_63__count_i in seen__count_i_set {
+        start context_shown_64_2 if loop_shown_63_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_64;
-        } end context_shown_64
+            leave context_shown_64_2;
+        } end context_shown_64_2
         write_output("{shown_63__count_i}");
-        restart loop_shown_63;
-    } end loop_shown_63
+        restart loop_shown_63_2;
+    } end loop_shown_63_2
     write_output("}}");
     write_output("\n");
     tags__tag_set := tags__tag_set.add("ab");

@@ -335,10 +335,10 @@ procedure main(void) {
         restart loop_speed;
     } end loop_speed
     start loop_angle if loop_angle.restarts() < ANGLES__COUNT_I {
-        start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
+        start context_check_2 if not angle_round_trips__flag(LOWEST__COUNT_I + (loop_angle.restarts() * ANGLE_STEP__COUNT_I)) {
             failures__count_i := failures__count_i + 1__count_i;
-            leave context_check;
-        } end context_check
+            leave context_check_2;
+        } end context_check_2
         restart loop_angle;
     } end loop_angle
     write_output(\"{failures__count_i}\\n\");

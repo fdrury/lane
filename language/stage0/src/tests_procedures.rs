@@ -114,13 +114,13 @@ procedure main(void) {
         leave context_shown_28;
     } end context_shown_28
     spot__count_i_n := found__count_i_n(THREE__COUNT_I);
-    start context_shown_28 if spot__count_i_n is null {
+    start context_shown_28_2 if spot__count_i_n is null {
         write_output(\"true\\n\");
-        leave context_shown_28;
+        leave context_shown_28_2;
     } else {
         write_output(\"false\\n\");
-        leave context_shown_28;
-    } end context_shown_28
+        leave context_shown_28_2;
+    } end context_shown_28_2
     return;
 }
 ";

@@ -472,10 +472,10 @@ procedure lexed__tokens_status(source__byte[]) {
                 restart loop_lex;
             }
             COMMENT__SCAN_KIND {
-                start context_full if comment_count__count_i == COMMENT_LIMIT__COUNT_I {
+                start context_full_2 if comment_count__count_i == COMMENT_LIMIT__COUNT_I {
                     write_error("tokens: the file has more than {COMMENT_LIMIT__COUNT_I} comments, the lexer's limit\n");
                     return TOO_LARGE__TOKENS_STATUS;
-                } end context_full
+                } end context_full_2
                 comments__count_i[first + comment_count__count_i] := SCAN__SCAN.token__token.start__cursor.line__count_i;
                 comment_count__count_i := comment_count__count_i + 1__count_i;
                 restart loop_lex;

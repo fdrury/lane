@@ -214,65 +214,65 @@ procedure main(void) {
     write_output("\n");
     grid__count_i[x: first + ROWS__COUNT_I .. first + ROWS__COUNT_I + (ROWS__COUNT_I - 1__count_i), y: first .. first + (COLUMNS__COUNT_I - 1__count_i)] := block__count_i;
     write_output("{{");
-    start loop_shown_39 for shown_39__count_i in grid__count_i {
-        start context_shown_43 if loop_shown_39.restarts() > 0 {
+    start loop_shown_39_2 for shown_39__count_i in grid__count_i {
+        start context_shown_43_2 if loop_shown_39_2.restarts() > 0 {
             write_output(", ");
-            leave context_shown_43;
-        } end context_shown_43
+            leave context_shown_43_2;
+        } end context_shown_43_2
         write_output("{{");
-        start loop_shown_40 for shown_40__count_i in shown_39__count_i {
-            start context_shown_42 if loop_shown_40.restarts() > 0 {
+        start loop_shown_40_2 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42_2 if loop_shown_40_2.restarts() > 0 {
                 write_output(", ");
-                leave context_shown_42;
-            } end context_shown_42
+                leave context_shown_42_2;
+            } end context_shown_42_2
             write_output("{shown_40__count_i}");
-            restart loop_shown_40;
-        } end loop_shown_40
+            restart loop_shown_40_2;
+        } end loop_shown_40_2
         write_output("}}");
-        restart loop_shown_39;
-    } end loop_shown_39
+        restart loop_shown_39_2;
+    } end loop_shown_39_2
     write_output("}}");
     write_output("\n");
     grid__count_i[x: all, y: last] := { all := FIVE__COUNT_I };
     write_output("{{");
-    start loop_shown_39 for shown_39__count_i in grid__count_i {
-        start context_shown_43 if loop_shown_39.restarts() > 0 {
+    start loop_shown_39_3 for shown_39__count_i in grid__count_i {
+        start context_shown_43_3 if loop_shown_39_3.restarts() > 0 {
             write_output(", ");
-            leave context_shown_43;
-        } end context_shown_43
+            leave context_shown_43_3;
+        } end context_shown_43_3
         write_output("{{");
-        start loop_shown_40 for shown_40__count_i in shown_39__count_i {
-            start context_shown_42 if loop_shown_40.restarts() > 0 {
+        start loop_shown_40_3 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42_3 if loop_shown_40_3.restarts() > 0 {
                 write_output(", ");
-                leave context_shown_42;
-            } end context_shown_42
+                leave context_shown_42_3;
+            } end context_shown_42_3
             write_output("{shown_40__count_i}");
-            restart loop_shown_40;
-        } end loop_shown_40
+            restart loop_shown_40_3;
+        } end loop_shown_40_3
         write_output("}}");
-        restart loop_shown_39;
-    } end loop_shown_39
+        restart loop_shown_39_3;
+    } end loop_shown_39_3
     write_output("}}");
     write_output("\n");
     grid__count_i[x: first + 1__count_i .. first + ROWS__COUNT_I, y: first + 1__count_i .. first + COLUMNS__COUNT_I] := grid__count_i[x: first .. first + (ROWS__COUNT_I - 1__count_i), y: first .. first + (COLUMNS__COUNT_I - 1__count_i)];
     write_output("{{");
-    start loop_shown_39 for shown_39__count_i in grid__count_i {
-        start context_shown_43 if loop_shown_39.restarts() > 0 {
+    start loop_shown_39_4 for shown_39__count_i in grid__count_i {
+        start context_shown_43_4 if loop_shown_39_4.restarts() > 0 {
             write_output(", ");
-            leave context_shown_43;
-        } end context_shown_43
+            leave context_shown_43_4;
+        } end context_shown_43_4
         write_output("{{");
-        start loop_shown_40 for shown_40__count_i in shown_39__count_i {
-            start context_shown_42 if loop_shown_40.restarts() > 0 {
+        start loop_shown_40_4 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42_4 if loop_shown_40_4.restarts() > 0 {
                 write_output(", ");
-                leave context_shown_42;
-            } end context_shown_42
+                leave context_shown_42_4;
+            } end context_shown_42_4
             write_output("{shown_40__count_i}");
-            restart loop_shown_40;
-        } end loop_shown_40
+            restart loop_shown_40_4;
+        } end loop_shown_40_4
         write_output("}}");
-        restart loop_shown_39;
-    } end loop_shown_39
+        restart loop_shown_39_4;
+    } end loop_shown_39_4
     write_output("}}");
     write_output("\n");
     start loop_rows for row__count_i in grid__count_i[x: first + 1__count_i .. first + ROWS__COUNT_I, y: first + LINES__COUNT_I .. first + LINES__COUNT_I + (ROWS__COUNT_I - 1__count_i)] {

@@ -816,6 +816,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `name__character[]`, or a named text type) is a text of one.",
     ),
     (
+        "L0414",
+        "A context's name used twice in one routine",
+        "Every context in a function or procedure has its own name (R39, LN-1527), even \
+      when the two don't nest, so `leave context_x;`, `restart loop_x;` and `end \
+      context_x` each name one place, and a search for the name finds it. Two contexts \
+      in a row both named `context_read` are this error: name each after what it does, \
+      `context_read_rows` and `context_read_columns`. A context inside another of the \
+      same name is L0607.",
+    ),
+    (
         "L0413",
         "Parameters take any length",
         "An array parameter is written `name[]`, never `name[32]` (R75): one way to declare \
