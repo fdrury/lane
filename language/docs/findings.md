@@ -76,9 +76,9 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1536 | 6 | 5 | 5 | 45 | 0 | 0 | 0 | 61 |
+| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 16 | 3 | 7 | 4 | 0 | 0 | 0 | 30 |
-| **Total** | | **293** | **44** | **129** | **394** | **8** | **1** | **2** | **871** |
+| **Total** | | **293** | **44** | **129** | **396** | **8** | **1** | **2** | **873** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -10464,6 +10464,28 @@ fraction or rounded (a third has no exact decimal); (b) N of 2s and 5s
 only, as now. Ada's `small` may be any real; C and Rust's fixed-point
 libraries are binary only.
 
+#### LN-1537: The cursor is one place off on lines with errors
+- Status: fixed (owner, 2026-12-02: drop the smaller font, dim instead): the unit part is dimmed with a decoration's opacity (`lane.units.dim`, `lane.units.opacity`, 0.6), which leaves every character's width alone; extension 0.1.1
+- Source: owner, 2026-12-02, after installing the VS Code extension 0.1.0
+- Rules: LN-1535, LN-1562
+
+The compiler's columns are right (1-based, end exclusive, checked with
+tabs, CRLF and holes), and the extension converts them right. The likely
+cause is the smaller font for unit parts (LN-1535): VS Code has no font
+size for a decoration, so the extension sets one through CSS after
+`textDecoration: none;`, which VS Code doesn't know changes a
+character's width, so it places the cursor as if every character were
+full width. To confirm: set `lane.units.smaller` to false. Options if
+so: (a) dim the unit part (opacity) instead of shrinking it, which
+doesn't move the cursor; (b) keep the smaller font, off by default;
+(c) a font whose small characters keep the full width (letter spacing
+to match), fragile across fonts.
+
+#### LN-1538: A misspelled loop method said the loop wasn't declared
+- Status: fixed (main, 2026-12-02): `loop_each.repeats()` was two L0605 errors, "`loop_each` is not declared" and "`repeats` is not declared"; it is now one error, L0249, "`loop_each` is a context, whose one method is `.restarts()`", whose help writes `loop_each.restarts()`, read as that so nothing cascades
+- Source: owner, AoC 2026, 2026-12-02
+- Rules: R39; L0605, L0249
+
 ## Advent of Code 2026 feedback
 
 The owner's notes from days 1 and 2.
@@ -10571,7 +10593,7 @@ Two contexts named alike in one procedure get no error.
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R85
 
-Options: (a) `'a'` for a character, `"..."` for text, as built; (b) `"a"` only.
+As built, a character is written in double quotes, a one-character text stored in a character (`c__character := "a";`), and `'` is not a Lane character (L0101). Options: (a) as built, `"` for everything; (b) add `'a'` for a single character, as C, Rust and Ada write one, so `'ab'` is an error and `"a"` stays text. (Corrected 2026-12-02: an earlier report to the owner said `'a'` was built.)
 
 #### LN-1529: The editor could add a context's end
 - Status: fixed (fb19c79): typing the `{` that opens a `start context_x` or `start loop_x` (on its line or a long condition's last) adds ` end loop_x` after the closing brace, so Enter leaves `} end loop_x` under the `start`; never when the end is already there, never on undo or redo; setting `lane.contexts.addEnd`. Decision: LN-1563
@@ -10654,7 +10676,7 @@ null;
 or the user's settings can, `editor.tokenColorCustomizations`).
 
 #### LN-1562: The smaller unit part starts at `__`, on by default
-- Status: decided (owner, 2026-12-02): (a) as built
+- Status: decided (owner, 2026-12-02): the smaller font is dropped for dimming (LN-1537)
 - Source: building LN-1535, 2026-12-02
 - Rules: LN-1535
 
