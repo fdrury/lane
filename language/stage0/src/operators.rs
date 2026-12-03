@@ -290,12 +290,19 @@ pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
 /// stored into `dest`, whose range is `low..=high`, must lie in it
 /// (L1020). `null` passes. A 128-bit whole number checked against a range
 /// of 64 bits comes out as 64 bits, which it then fits (LN-1403).
+#[inline]
 pub(crate) fn range_check(
     v: Value,
     (low, high, den): (i128, i128, u64),
     dest: &str,
     span: Span,
 ) -> R<Value> {
+    // The common case first: a 64-bit number inside its range.
+    if let Value::Int(n) = v {
+        if (low..=high).contains(&i128::from(n)) {
+            return Ok(v);
+        }
+    }
     if let Some(n) = v.whole() {
         if n < low || n > high {
             // A fixed-point value and its bounds show as decimals (LN-108).

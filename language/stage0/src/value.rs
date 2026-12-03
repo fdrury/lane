@@ -784,8 +784,9 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
         (Value::Wide(_), Value::Int(i)) => Value::Int(i),
         (_, other) => other,
     };
-    let whole = v.whole().is_some() && value.whole().is_some();
-    if std::mem::discriminant(v) != std::mem::discriminant(&value) && !whole {
+    if std::mem::discriminant(v) != std::mem::discriminant(&value)
+        && !(v.whole().is_some() && value.whole().is_some())
+    {
         return Err(rt(
             "L1010",
             span,
