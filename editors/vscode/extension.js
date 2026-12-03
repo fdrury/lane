@@ -1,4 +1,4 @@
-// The Lane extension's code: the unit part of a name in a smaller font
+// The Lane extension's code: the unit part of a name dimmed
 // (LN-1535), a context's end line added when its `{` is typed (LN-1529),
 // and `lane check` on save, its warnings as warnings, never as errors
 // (LN-1518). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
@@ -42,13 +42,13 @@ class UnitSizer {
     if (this.decoration) this.decoration.dispose();
     this.decoration = undefined;
     const c = config();
-    if (!c.get('units.smaller', true)) return;
-    let size = String(c.get('units.size', '85%')).trim();
-    if (!/^\d+(\.\d+)?(%|px|em|rem)$/.test(size)) size = '85%';
-    // VS Code has no font-size option for a decoration; CSS after `none;`
-    // in textDecoration is applied as it stands.
+    if (!c.get('units.dim', true)) return;
+    let opacity = Number(c.get('units.opacity', 0.6));
+    if (!(opacity >= 0.2 && opacity <= 1)) opacity = 0.6;
+    // Dimmed, not smaller: a smaller font through CSS changes a character's
+    // width without VS Code knowing, and moves the cursor (LN-1537).
     this.decoration = vscode.window.createTextEditorDecorationType({
-      textDecoration: `none; font-size: ${size}`,
+      opacity: String(opacity),
     });
   }
 

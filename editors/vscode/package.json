@@ -1,8 +1,8 @@
 {
   "name": "lane-language",
   "displayName": "Lane",
-  "description": "Syntax colouring, smaller unit parts, context ends, and lane check on save for the Lane programming language",
-  "version": "0.1.0",
+  "description": "Syntax colouring, dimmed unit parts, context ends, and lane check on save for the Lane programming language",
+  "version": "0.1.1",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,
@@ -21,8 +21,15 @@
     "languages": [
       {
         "id": "lane",
-        "aliases": ["Lane", "lane"],
-        "extensions": [".lane", ".recipe", ".liner"],
+        "aliases": [
+          "Lane",
+          "lane"
+        ],
+        "extensions": [
+          ".lane",
+          ".recipe",
+          ".liner"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -36,16 +43,17 @@
     "configuration": {
       "title": "Lane",
       "properties": {
-        "lane.units.smaller": {
+        "lane.units.dim": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show the unit part of a name, from `__` to its end (`__metres_i` in `distance__metres_i`, `__count_i` in `5__count_i`), in a smaller font (LN-1535)."
+          "markdownDescription": "Show the unit part of a name, from `__` to its end (`__metres_i` in `distance__metres_i`, `__count_i` in `5__count_i`), dimmed, so the description stands out (LN-1535, LN-1537)."
         },
-        "lane.units.size": {
-          "type": "string",
-          "default": "85%",
-          "pattern": "^\\d+(\\.\\d+)?(%|px|em|rem)$",
-          "markdownDescription": "The unit part's font size when `#lane.units.smaller#` is on: a percentage of the editor's font (`85%`), or `px`, `em` or `rem`."
+        "lane.units.opacity": {
+          "type": "number",
+          "default": 0.6,
+          "minimum": 0.2,
+          "maximum": 1,
+          "markdownDescription": "How strongly `#lane.units.dim#` dims the unit part: 1 is not at all, 0.2 the faintest."
         },
         "lane.contexts.addEnd": {
           "type": "boolean",

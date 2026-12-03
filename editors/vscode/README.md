@@ -1,7 +1,7 @@
 # Lane for Visual Studio Code
 
 Colouring for Lane's `.lane`, `.recipe` and `.liner` files, the unit part
-of each name in a smaller font, a context's end line added for you, and
+of each name dimmed, a context's end line added for you, and
 `lane check` on save. Install it as `editors/README.md` says (copy this
 folder; nothing to build).
 
@@ -45,8 +45,8 @@ settings:
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
-| `lane.units.smaller` | `true` | Shows the unit part of every name and named number, from `__` to its end, in a smaller font (LN-1535): `distance__metres_i` reads as `distance` with a small `__metres_i`. It follows your edits; a file over a million characters is done around what is on screen. |
-| `lane.units.size` | `"85%"` | The unit part's size when `lane.units.smaller` is on: a percentage of the editor's font, or `px`, `em` or `rem` (`"11px"`). |
+| `lane.units.dim` | `true` | Shows the unit part of every name and named number, from `__` to its end, dimmed (LN-1535): `distance__metres_i` reads as `distance` with a faint `__metres_i`. It follows your edits; a file over a million characters is done around what is on screen. (A smaller font was tried and dropped: VS Code can't size part of a line without misplacing the cursor, LN-1537.) |
+| `lane.units.opacity` | `0.6` | How strongly `lane.units.dim` dims: 1 is not at all, 0.2 the faintest. |
 | `lane.contexts.addEnd` | `true` | When you type the `{` that opens a context, at the end of a `start context_x ...` or `start loop_x ...` line (or the last line of its condition), adds the end line: `{` becomes `{} end loop_x`, and Enter puts `} end loop_x` on its own line under the `start`. Nothing is added if a `} end loop_x` is already there, for undo and redo, or for any other `{`. Undo once to take the end away. (LN-1529) |
 | `lane.check.onSave` | `true` | Runs `lane check --format json` on a `.lane` file when it is opened or saved, and lists what it reports in the Problems panel and as squiggles: errors as errors (red), warnings as warnings (yellow), never a warning in red (LN-1518). Each shows its code (`L0918`) and the compiler's help. If the program can't be loaded (no bakery, a missing recipe), the reason is shown on the file's first line. |
 | `lane.path` | `"lane"` | The `lane` program `lane.check.onSave` runs: `lane` on your PATH, or its full path, for example `C:\lane\language\stage0\target\release\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder. If it can't be run, VS Code says so once and stops checking until you change this setting. |
