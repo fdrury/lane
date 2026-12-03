@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1432 | 98 | 20 | 80 | 190 | 7 | 1 | 2 | 398 |
+| Language design | 001-1432 | 98 | 19 | 81 | 190 | 7 | 1 | 2 | 398 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -73,12 +73,12 @@ sits in the section where it was registered, whatever its ID):
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
 | Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
-| Stage 1 | 1120-1417 | 14 | 2 | 1 | 8 | 0 | 0 | 0 | 25 |
+| Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1513 | 6 | 5 | 4 | 45 | 0 | 0 | 0 | 60 |
-| Advent of Code 2026 feedback | 1514-1535 | 18 | 4 | 0 | 0 | 0 | 0 | 0 | 22 |
-| **Total** | | **295** | **47** | **119** | **390** | **8** | **1** | **2** | **862** |
+| Help audit, 2026-11-30 | 1450-1536 | 6 | 5 | 5 | 45 | 0 | 0 | 0 | 61 |
+| Advent of Code 2026 feedback | 1514-1567 | 16 | 3 | 7 | 4 | 0 | 0 | 0 | 30 |
+| **Total** | | **293** | **44** | **129** | **394** | **8** | **1** | **2** | **871** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -856,7 +856,7 @@ from reading registers that change on a read. Recommended: (a): nothing
 hidden, no new word.
 
 #### LN-563: Who may use a register
-- Status: decision needed (owner, 2026-12-02: can something make GPIOs safe and consistent with the rest, such as one owner per pin?)
+- Status: decided (owner, 2026-12-02): one task per pin, as the bakery hands each pin to one task, writes going to the set and clear registers with no lock, and each pin's mode fixed in the bakery at start-up; registers the runtime owns are refused to steps; not built
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
 - Rules: R53
 
@@ -9167,7 +9167,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decision needed (owner, 2026-12-02: likes one named option for the mode, not the wording; do we need that many modes?)
+- Status: decided (owner, 2026-12-02): one option, `--checks needed|all|none`, `needed` the default; `all` always reports a proven check that fires as a bug in `lane`, so there is no separate audit mode; `none` builds only if every check is proven; not built
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -10425,7 +10425,7 @@ for-each" needs is to be asked: a for-each's `.restarts()` counts from
 0; a position counts from `first`.
 
 #### LN-1512: Unique priorities for every task
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (b) two tasks with one deadline are an error unless the bakery orders them explicitly; not built
 - Source: owner, 2026-12-02, on LN-1362
 - Rules: R100; LN-506, LN-1362
 
@@ -10438,7 +10438,7 @@ ARINC 653 schedules partitions by a fixed table; OSEK allows shared
 priorities (FIFO among them); rate-monotonic analysis assumes unique.
 
 #### LN-1513: Requirements and findings as linked records
-- Status: decision needed
+- Status: decision needed (owner, 2026-12-02: can (a), (b) and (c) all be had together?)
 - Source: owner, 2026-12-02 (would a vector database help? how could requirements be more relational?)
 - Rules: none
 
@@ -10450,6 +10450,19 @@ test), a generated Markdown view and a trace report; (b) a SQLite
 index built from the Markdown on each commit, queried by tools; (c)
 embeddings for search, to find duplicates (LN-1319 duplicated LN-470);
 (a) and (c) together are possible.
+
+#### LN-1536: A fixed-point step written as a fraction, and steps of thirds
+- Status: decision needed (owner, 2026-12-02: the step written as a fraction; are fractions already a type of their own, apart from fixed point? See bounded fractions `_r`, LN-066)
+- Source: owner, 2026-12-02
+- Rules: R61; L0303, L0304
+
+Today a delta is written `0.01` or `1/256`, and must be 1/N with N's only
+prime factors 2 and 5 (L0304), so every value has an exact decimal.
+Decided in part: the delta is written only as a fraction. Open: (a) any
+N, so `delta 1/3` holds thirds exactly, and a value is printed as a
+fraction or rounded (a third has no exact decimal); (b) N of 2s and 5s
+only, as now. Ada's `small` may be any real; C and Rust's fixed-point
+libraries are binary only.
 
 ## Advent of Code 2026 feedback
 
@@ -10463,7 +10476,7 @@ The owner's notes from days 1 and 2.
 The owner found using a `range` with a map weird (day 1). To be shown with the code.
 
 #### LN-1515: Should a context's end take `;`?
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (c) a context's end takes a `;`, as every statement does (Ada's `end loop;`); every program migrated; not built
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R39
 
@@ -10484,7 +10497,7 @@ To be detailed with the owner's code.
 `for k in map` (and reading `map[k]` in it) is not on the card.
 
 #### LN-1518: Editor colours: some underscores coloured, some not; lint in red
-- Status: open
+- Status: fixed (1cbc61c, fb19c79): one scheme for every name in VS Code and Vim: the description in the colour of what the name is, underscores and all, and the unit part, from `__` to the end, in the unit's colour, its `__`, `_`, letter and `_n` included (they were comment-green and, for `_n`, red); context names one colour; holes coloured as code, so a valid `{grid__character[first + k]}` or `{f__count_i(x)}` is no longer red; checked token by token with VS Code's own engine and Dark+ and Light+ on a sample of every form and on all 225 `.lane`, `.recipe` and `.liner` files in the repository but the deliberately wrong ones (`language/examples/mistakes.lane`, stage 1's lexer tests): no name split wrongly, nothing red, and the same for Vim (before: the unit part of every name split in two colours, and 2,245 red characters in Dark+, 2,165 of them `_n` markers and 80 the braces of valid holes). The extension had no diagnostics; it now runs `lane check` on save, warnings as warnings (yellow), errors as errors. Decisions: LN-1560, LN-1561, LN-1564, LN-1565, LN-1566
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: LN-1144, LN-1380
 
@@ -10526,14 +10539,14 @@ A null check in an earlier branch isn't counted in a later one; should one check
 After `leave loop_walk if each__count_i_n is null;` the value is still treated as possibly null.
 
 #### LN-1524: Adding to a map looks the same as updating it
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (b) `m := m.add(key, value);` adds a key, and `m[key] := value;` only updates a key that is there; not built
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R92
 
 `m[key] := value;` both adds and updates. Options: (a) as now; (b) `m := m.add(key, value);` to add, `m[key] :=` only to update an existing key; (c) a warning.
 
 #### LN-1525: Must the bakery be called `lane.bakery`?
-- Status: decision needed
+- Status: decided (owner, 2026-12-02): (a) only `lane.bakery`
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: R45
 
@@ -10561,7 +10574,7 @@ Two contexts named alike in one procedure get no error.
 Options: (a) `'a'` for a character, `"..."` for text, as built; (b) `"a"` only.
 
 #### LN-1529: The editor could add a context's end
-- Status: open
+- Status: fixed (fb19c79): typing the `{` that opens a `start context_x` or `start loop_x` (on its line or a long condition's last) adds ` end loop_x` after the closing brace, so Enter leaves `} end loop_x` under the `start`; never when the end is already there, never on undo or redo; setting `lane.contexts.addEnd`. Decision: LN-1563
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: none
 
@@ -10599,8 +10612,145 @@ A missing nested `end` makes the outer for-each look as if it never restarts.
 - Rules: R39
 
 #### LN-1535: A value's unit in a smaller font
-- Status: open
+- Status: fixed (fb19c79): VS Code shows every name's and named number's unit part, from `__` to its end, at 85% through a decoration; settings `lane.units.smaller` (on) and `lane.units.size`; refreshed 100 ms after an edit, the whole file at once up to a million characters, beyond that only around the screen. Vim and Notepad++ can't change a font's size within a line. Decision: LN-1562
 - Source: owner, AoC 2026 days 1 and 2, 2026-12-02
 - Rules: none
 
 The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
+
+#### LN-1560: A name's unit part is one colour, its separators too
+- Status: decided (owner, 2026-12-02): (a) as built
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-005, LN-1518
+
+The grammars coloured `__` and the `_` before a letter as comments, on
+purpose, so they were dim in every theme; to the owner they read as
+underscores coloured at random, since a description's underscores
+(`max_seen`) and a unit's (`metres_per_second`) were not. Built: the
+whole unit part takes the unit's colour, so `max_seen__count_i` is two
+colours, `max_seen` and `__count_i`. Options:
+(a) one colour from `__` to the end, as built;
+(b) the unit part in the unit colour but its `__` and `_` dim again,
+which brings back the split the owner disliked;
+(c) as (a), with the letter (`i`, `q`, `f`) in a second colour, to tell
+a whole number from a fixed-point one at a glance.
+Each piece keeps its own scope (`entity.name.type.unit.separator`,
+`.representation`, `.nullable`), so a user can still set one apart.
+
+#### LN-1561: A nullable `_n` is no longer set apart
+- Status: fixed (owner chose (b), 2026-12-02): the nullable `n` has a scope of its own, `storage.modifier.nullable.lane` (blue in Dark+ and Light+, never red), and Vim links `laneNullable` to `StorageClass`
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-005, LN-1518
+
+The `n` of `_n` had the scope `invalid.deprecated`, which Dark+ and Light+
+show red: over 2,000 red letters in the repository's valid programs, the
+"lint in red" the owner saw. Built: it is part of the unit part, one
+colour with it. Options:
+(a) as built, the same colour as the unit;
+(b) its own colour that no theme gives errors, such as the keyword
+colour (`storage.modifier`), so `best__count_i_n` still shows it may be
+null;
+(c) as (a), bold or underlined, which a grammar can't ask for (a theme
+or the user's settings can, `editor.tokenColorCustomizations`).
+
+#### LN-1562: The smaller unit part starts at `__`, on by default
+- Status: decided (owner, 2026-12-02): (a) as built
+- Source: building LN-1535, 2026-12-02
+- Rules: LN-1535
+
+The owner asked for the part after `__` in a smaller font. Built: the
+`__` is smaller too, so the small part is exactly the part coloured as
+the unit (LN-1560): `distance` then a small `__metres_i`. Options:
+(a) as built;
+(b) only after `__`, the `__` at full size between the two;
+(c) off by default, turned on in the settings.
+Cursor movement and selection still work by character; the line keeps
+its height.
+
+#### LN-1563: How a context's end is added
+- Status: decision needed (owner, 2026-12-02: asked what the options mean)
+- Source: building LN-1529, 2026-12-02
+- Rules: R39, LN-1515, LN-1529
+
+Built: typing `{` at the end of `start loop_walk for c__character in
+t__text` gives `{|} end loop_walk` (VS Code closes the brace, the
+extension adds the rest), and Enter then gives
+
+```
+start loop_walk for c__character in t__text {
+    |
+} end loop_walk
+```
+
+It is its own undo step, so one Ctrl+Z takes it away. It follows the
+card's form, no `;` (LN-1515 asks whether one belongs there). Options:
+(a) as built;
+(b) the whole block at once, the body line and the end line, the cursor
+in the body;
+(c) only when Enter is pressed after the `{`, so a one-line context
+(`start context_x { leave context_x; } end context_x`) is never touched;
+(d) a completion or a snippet the user picks (`start loop` + Tab), with
+nothing automatic.
+
+#### LN-1564: `lane check` runs on open and save, by default
+- Status: decision needed (owner, 2026-12-02: (c), checking as you type, would be incredible, (a) acceptable; asked for the consequences of each)
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-1518
+
+The extension reported nothing before, so the red the owner saw was the
+grammar's (LN-1561). Built: `lane check --format json` runs on a `.lane`
+file when it is opened or saved; `error` is an Error, `warning` a Warning
+(yellow), anything else Information; the help is in the message. A file
+that can't be loaded (no bakery, a missing recipe) shows why on its
+first line, as an error. If `lane` can't be run, VS Code says so once and
+stops until `lane.path` changes. Options:
+(a) as built;
+(b) off by default;
+(c) as the user types, which needs `lane check` to read the text from
+standard input, since it reads only files on disk today.
+
+#### LN-1565: The grammar's error marks stay in the theme's error colour
+- Status: decided (owner, 2026-12-02): (a) as built: the grammar's marks for code that is surely wrong stay red, as errors are
+- Source: building LN-1518, 2026-12-02
+- Rules: LN-316, R105
+
+The grammars still mark what the compiler refuses and a pattern can see:
+`x++`, `y += 1`, a lone `=`, `!` or `%`, `12ab`, `12_`, `"\q"`, a lone
+brace in a string. No valid program in the repository shows one now.
+Options:
+(a) keep them, as built: they are errors, not lint, and show before a
+save;
+(b) drop them, and leave every error to `lane check` (LN-1564), so red
+only ever comes from the compiler;
+(c) give them a scope themes don't colour red (`markup.underline`).
+
+#### LN-1566: `.recipe` and `.liner` files open as Lane
+- Status: decided (owner, 2026-12-02): (a) as built
+- Source: building LN-1518, 2026-12-02
+- Rules: K11
+
+One grammar serves `.lane`, `.recipe` and `.liner` (the README says
+so), but only `.lane` was Lane: a recipe opened as plain text, and in
+Vim as a Conary recipe (Python). Built: all three are Lane in each
+editor, Vim's guess overridden. `lane.bakery` is not, as its syntax
+differs. Options:
+(a) as built;
+(b) a language of their own for recipes and liners, for a grammar that
+knows only their declarations;
+(c) leave Vim's `.recipe` alone.
+
+#### LN-1567: `lane check` passes an argument of another kind than its parameter
+- Status: open
+- Source: building the editors' colouring sample, 2026-12-02
+- Rules: L0713, L1010
+
+`lane check` reports nothing for `is_zero__flag(DASH__BYTE)`, with
+`DASH__BYTE` a `byte` constant (`0x2D`) and the parameter
+`symbol__character`, nor for `is_zero__flag(5__count_i)`, nor for
+`twice__count_i(LETTER__CHARACTER)` into `n__count_i`; `lane run` then
+stops inside the function with L1010 ("cannot compare a bit pattern and
+a character", "arithmetic needs numbers, found a character and a
+character"). Metres into a count parameter is refused (L0713), so the
+check compares units of numbers but not a value's kind. Expected: each
+call refused when checking. Found while writing
+`editors/samples/colours.lane`, which no longer does it.

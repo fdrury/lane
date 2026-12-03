@@ -39,13 +39,18 @@ syn keyword laneCollection  channel shared
 " --- Names -----------------------------------------------------------------
 " A name is description__unit_rep_n: description words, the `__` separator,
 " the unit or type, then `_` + a representation letter (i, q, r, f) for a
-" number, then `_n`, always last, if it is nullable (LN-005). When several
-" items start at the same place, the one defined last wins, so the general
-" items come first.
+" number, then `_n`, always last, if it is nullable (LN-005). One scheme for
+" every form (LN-1518): the description takes the colour of what the name is,
+" its underscores too, and the unit part, from `__` to the end, takes the
+" unit's colour (each piece has its own group, all linked to laneUnit). When
+" several items start at the same place, the one defined last wins, so the
+" general items come first.
 syn match laneConstant "\<\u[A-Z0-9_]*\>"
 " A type's name where it is declared: type names are lower case like
 " units (LN-1317), so nothing else tells one from a variable.
 syn match laneType     "\%(\<\%(record\|choice\|outcome\|type\|encoding\)\s\+\)\@<=\a\w*"
+" A unit's name where it is declared, in the unit part's colour.
+syn match laneUnitDeclared "\%(\<unit\s\+\)\@<=\a\w*"
 syn match laneFunction "\<\a\w*\ze\s*("
 
 syn match laneDescription         "\<\a\w\{-}\ze__\a" nextgroup=laneUnitSep
@@ -60,9 +65,11 @@ syn match laneNullSep  "_\ze[nN]\>" contained nextgroup=laneNullable
 syn match laneNullable "[nN]\>" contained
 
 " Context names: start context_walk ... end context_walk, and a loop's,
-" start loop_walk ... end loop_walk (LN-1012)
-syn match laneContextPrefix "\<\%(context\|loop\)_\ze\w" nextgroup=laneContextName
-syn match laneContextName   "\w\+" contained
+" start loop_walk ... end loop_walk (LN-1012). One name, one colour: the
+" prefix is linked to the name's group. No `__` follows the prefix, so
+" `loop__count_i` is a value's name.
+syn match laneContextPrefix "\<\%(context\|loop\)_\ze\%([A-Za-z0-9]\+_\)*[A-Za-z0-9]\+\>" nextgroup=laneContextName
+syn match laneContextName   "[A-Za-z0-9_]\+" contained
 
 " --- Literals --------------------------------------------------------------
 " Digits may be grouped with `_` between them (R105): 4_294_967_295.
@@ -71,18 +78,23 @@ syn match laneNumber      "\<\d\+\(_\d\+\)*\>"
 syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\>"
 syn match laneNumber      "\<0x[0-9A-Fa-f]\+\(_[0-9A-Fa-f]\+\)*\>"
 syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
-" A named number (LN-1144): the number, `__`, its unit and letter; a bare
-" float is zero, 0.0f.
-syn match laneNumber      "\<\(0[xb][0-9A-Fa-f_]\+\|\d\+\(_\d\+\)*\(\.\d\+\(_\d\+\)*\)\=\(e[+-]\d\+\)\=\)__\a[A-Za-z0-9_]\{-}_[iqfIQF]\>"
+" A named number (LN-1144): the number, then its unit part (`__`, unit,
+" `_`, letter), coloured as a name's unit part is; a bare float is zero, 0.0f.
+syn match laneNumber      "\<\(0[xb][0-9A-Fa-f_]\+\|\d\+\(_\d\+\)*\(\.\d\+\(_\d\+\)*\)\=\(e[+-]\d\+\)\=\)\ze__\a[A-Za-z0-9_]\{-}_[iqfIQF]\>" nextgroup=laneUnitSep
 syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\(e[+-]\d\+\)\=f\>"
 
 syn match  laneEscapeError +\\.+ contained
 syn match  laneEscape      +\\[\\"ntrabefv]+ contained
-" A hole holds one name or field path (LN-253), and may name a bakery format
-" after a colon (LN-484); `{{` and `}}` write a brace.
+" A hole is code (LN-253, LN-1240): `{name}`, `{record.field}`,
+" `{grid__character[first + k__count_i]}`, `{total__count_i(xs__count_i)}`,
+" and a bakery format after a colon (LN-484), `{x__metres_f:column}`. Its
+" names split as names do. It holds no brace and no quote, so a `{` opens
+" one only if a `}` comes before either; `{{` and `}}` write a brace.
 syn match  laneHoleError   +[{}]+ contained
 syn match  laneEscape      +{{\|}}+ contained
-syn match  laneHole        +{[A-Za-z][A-Za-z0-9_]*\(\.[A-Za-z][A-Za-z0-9_]*\)*\(:[A-Za-z][A-Za-z0-9_]*\)\=}+ contained
+syn match  laneHoleFormat  +:\a\w*\ze\s*}+ contained
+syn cluster laneHoleItems contains=laneHoleFormat,laneConstant,laneFunction,laneDescription,laneFunctionDescription,laneConstantDescription,laneContextPrefix,laneNumber,laneNumberError,laneOther,laneOperatorSymbol
+syn region laneHole matchgroup=laneHoleBrace start=+{\%([^{}"]*}\)\@=+ end=+}+ contained oneline contains=@laneHoleItems
 syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError,laneHole,laneHoleError oneline
 
 " --- Operators -------------------------------------------------------------
@@ -124,14 +136,17 @@ hi def link laneConstantDescription Constant
 hi def link laneType                Type
 hi def link laneFunction            Function
 hi def link laneFunctionDescription Function
-" laneDescription keeps the normal text colour.
-hi def link laneUnitSep            Comment
+" laneDescription keeps the normal text colour. A name's unit part, from
+" `__` to the end, is one colour (LN-1518); link a piece elsewhere to tell
+" it apart, for example `hi link laneNullable Special` in your vimrc.
 hi def link laneUnit                Type
-hi def link laneRepSep              Comment
-hi def link laneNullSep             Comment
-hi def link laneRep                 StorageClass
-hi def link laneNullable            WarningMsg
-hi def link laneContextPrefix       Statement
+hi def link laneUnitSep             laneUnit
+hi def link laneRepSep              laneUnit
+hi def link laneRep                 laneUnit
+hi def link laneNullSep             laneUnit
+hi def link laneNullable            StorageClass
+hi def link laneUnitDeclared        laneUnit
+hi def link laneContextPrefix       laneContextName
 hi def link laneContextName         Label
 
 hi def link laneNumber              Number
@@ -139,7 +154,8 @@ hi def link laneNumberError         Error
 hi def link laneString              String
 hi def link laneEscape              SpecialChar
 hi def link laneEscapeError         Error
-hi def link laneHole                Identifier
+hi def link laneHoleBrace           SpecialChar
+hi def link laneHoleFormat          Type
 hi def link laneHoleError           Error
 hi def link laneOperatorSymbol      Operator
 hi def link laneOperatorError       Error

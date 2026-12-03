@@ -1,0 +1,28 @@
+// Types and units for colours.lane, the editors' colouring sample
+// (editors/README.md). Every name form a recipe declares is here.
+unit metres;
+unit seconds;
+unit metres_per_second is metres / seconds;
+unit kilopascals;
+unit volts;
+type log_line is text[12__count_i];
+
+record wheel_state {
+    turns__count_i range 0 .. 99__count_i;
+    slipping__flag;
+}
+
+ordered choice colours_status {
+    OK__COLOURS_STATUS,
+    BAD_LINE__COLOURS_STATUS,
+}
+
+outcome parsed_leg {
+    FOUND__PARSED_LEG gives distance__metres_i range 0 .. 20_000__metres_i,
+    MALFORMED__PARSED_LEG,
+}
+
+encoding colours_status exit_code {
+    OK__COLOURS_STATUS := 0,
+    BAD_LINE__COLOURS_STATUS := 1,
+}
