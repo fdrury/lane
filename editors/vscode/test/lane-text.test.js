@@ -3,7 +3,7 @@
 'use strict';
 
 const assert = require('assert');
-const { unitRanges, contextToClose, parseCheck } = require('../lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck } = require('../lane-text');
 
 let passed = 0;
 function test(name, body) {
@@ -84,6 +84,11 @@ test('never twice: an end already there', () => {
   assert.strictEqual(close('    start loop_walk for c__character in t__text {|}\n        restart loop_walk;\n    } end loop_walk'), null);
   assert.strictEqual(close('    start context_kind if x__flag {|}\n        leave context_kind;\n    } else {\n        leave context_kind;\n    } end context_kind'), null);
   assert.strictEqual(close('    start loop_walk for c__character in t__text {|} end loop_walk'), null);
+});
+
+test('the end added takes its `;` (LN-1515)', () => {
+  assert.strictEqual(contextEnd('loop_walk'), 'end loop_walk;');
+  assert.strictEqual(close('    start loop_walk for c__character in t__text {|}\n        restart loop_walk;\n    } end loop_walk;'), null);
 });
 
 test('not for other braces', () => {

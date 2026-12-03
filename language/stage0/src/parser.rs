@@ -384,15 +384,15 @@ impl<'a> Parser<'a> {
         Some(match word {
             "while" | "loop" | "do" => (
                 "Lane has no `while`: loops are contexts",
-                "start loop_name if condition { ...; restart loop_name; } end loop_name (count passes with loop_name.restarts())",
+                "start loop_name if condition { ...; restart loop_name; } end loop_name; (count passes with loop_name.restarts())",
             ),
             "foreach" => (
                 "Lane writes `for` on a context's start line",
-                "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each",
+                "start loop_each for item__unit in array { ...; restart loop_each; } end loop_each;",
             ),
             "break" => (
                 "Lane has no `break`",
-                "write `leave loop_name;`, naming the loop to leave (a loop is `start loop_name ... end loop_name`)",
+                "write `leave loop_name;`, naming the loop to leave (a loop is `start loop_name ... end loop_name;`)",
             ),
             "continue" => (
                 "Lane has no `continue`",
@@ -413,11 +413,11 @@ impl<'a> Parser<'a> {
             ),
             "elif" | "elsif" | "elseif" => (
                 "Lane writes `else if`",
-                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name;",
             ),
             "switch" | "case" | "match" => (
                 "Lane has no `switch`: use the arms of a context",
-                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name;",
             ),
             "def" | "fn" | "func" | "fun" | "sub" => (
                 "Lane declares functions with `function` or `procedure`",
@@ -2365,9 +2365,9 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// A context's `end` and its name, after its last block (R39). A
-    /// missing `end` names the context it closes (LN-1533), and a `;`
-    /// after the name is one error, not a statement of its own (LN-1534).
+    /// A context's `end`, its name, and its `;`, after its last block
+    /// (R39, LN-1515). A missing `end` names the context it closes
+    /// (LN-1533), and a missing `;` is one error (L0219).
     fn context_end(&mut self, name: &Name) -> PResult<Name> {
         if !self.at_kw(Kw::End) {
             // The lexer reported a bad character already (LN-358).
@@ -2377,10 +2377,10 @@ impl<'a> Parser<'a> {
                     Diagnostic::error(
                         "L0201",
                         self.span(),
-                        format!("expected `end {}` after its last `}}`, found {found}", name.text),
+                        format!("expected `end {};` after its last `}}`, found {found}", name.text),
                     )
                     .with_help(format!(
-                        "the `}}` before this closes `{0}`, so `end {0}` follows it: `}} end {0}`; if these lines belong inside `{0}`, move its `}}` below them",
+                        "the `}}` before this closes `{0}`, so `end {0};` follows it: `}} end {0};`; if these lines belong inside `{0}`, move its `}}` below them",
                         name.text
                     )),
                 );
@@ -2389,16 +2389,25 @@ impl<'a> Parser<'a> {
         }
         self.bump();
         let end_name = self.name("the context name after `end`")?;
-        if *self.peek() == Tok::Semi && self.span().line == end_name.span.end_line {
-            let span = self.bump().span;
+        // A context's end takes a `;`, as every statement does (LN-1515,
+        // as Ada's `end loop;`). A missing one is one error, and the
+        // statement is read as if it were there.
+        if !self.eat(&Tok::Semi) {
+            let at = Span {
+                line: end_name.span.end_line,
+                col: end_name.span.end_col,
+                end_line: end_name.span.end_line,
+                end_col: end_name.span.end_col + 1,
+                file: end_name.span.file,
+            };
             self.diags.push(
                 Diagnostic::error(
-                    "L0201",
-                    span,
-                    format!("`end {}` takes no `;`", end_name.text),
+                    "L0219",
+                    at,
+                    format!("`end {}` ends with `;`", end_name.text),
                 )
                 .with_help(format!(
-                    "remove the `;`: a context ends at its name, `}} end {}`, as a block does at its `}}`",
+                    "write `}} end {};`: a context's end is a statement, and takes a `;` as every statement does (LN-1515)",
                     end_name.text
                 )),
             );
@@ -2494,7 +2503,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::For) => {
                 self.diags.push(
                     Diagnostic::error("L0212", start, "`for` goes on a context's start line")
-                        .with_help("start loop_each for item__unit in array { ...; restart loop_each; } end loop_each"),
+                        .with_help("start loop_each for item__unit in array { ...; restart loop_each; } end loop_each;"),
                 );
                 Err(())
             }
@@ -2502,7 +2511,7 @@ impl<'a> Parser<'a> {
                 self.diags.push(
                     Diagnostic::error("L0209", start, "a condition must belong to a named context")
                         .with_help(
-                            "write `start context_name if condition { ... } end context_name`",
+                            "write `start context_name if condition { ... } end context_name;`",
                         ),
                 );
                 Err(())
@@ -2555,7 +2564,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Compare) => {
                 self.diags.push(
                     Diagnostic::error("L0202", start, "`compare` goes on a context's start line")
-                        .with_help("start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x"),
+                        .with_help("start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x;"),
                 );
                 Err(())
             }
@@ -3014,8 +3023,8 @@ impl<'a> Parser<'a> {
         };
         help.push_str(&format!(
             "handle the null case in one of three ways:\n\
-             - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x`;\n\
-             - or give a variable its default where it is null: `start context_x if {variable} is null {{ {variable} := 0; leave context_x; }} end context_x`, after which `{variable}` is present;\n\
+             - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x;`;\n\
+             - or give a variable its default where it is null: `start context_x if {variable} is null {{ {variable} := 0; leave context_x; }} end context_x;`, after which `{variable}` is present;\n\
              - or guard it: `leave context_x if {checked} is null;` (or `restart`, or `return ... if` in a function); after it, `{checked}` is known present for the rest of the block"
         ));
         let message = match foreign {

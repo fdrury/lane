@@ -133,4 +133,9 @@ function parseCheck(stdout) {
   });
 }
 
-module.exports = { unitRanges, contextToClose, severityName, parseCheck };
+/** The end line's text after its `}`: `end loop_x;`, with the `;` a context's end takes (LN-1515). */
+function contextEnd(name) {
+  return `end ${name};`;
+}
+
+module.exports = { unitRanges, contextToClose, contextEnd, severityName, parseCheck };

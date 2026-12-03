@@ -508,6 +508,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       knows what a line is about from where it stands.",
     ),
     (
+        "L0219",
+        "A context's end takes a `;`",
+        "A context ends with `end`, its name, and a `;`, as every statement does (R39, \
+      LN-1515), as Ada writes `end loop;`: `start context_x { leave context_x; } end \
+      context_x;`, and `} end loop_x;` after a loop's block. A missing `;` is this error, \
+      reported once, and the line is read as if it were there.",
+    ),
+    (
         "L0230",
         "A range is written `LOW .. HIGH`",
         "A whole number's or a fixed-point value's range is written with `..` between its \

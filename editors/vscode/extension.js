@@ -8,7 +8,7 @@
 const vscode = require('vscode');
 const childProcess = require('child_process');
 const path = require('path');
-const { unitRanges, contextToClose, parseCheck } = require('./lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck } = require('./lane-text');
 
 const LANE = 'lane';
 // Whole documents up to this size get their unit parts found at once;
@@ -101,7 +101,7 @@ class UnitSizer {
 
 // ---------------------------------------------------------------- context ends
 
-/** Add `} end loop_x` (or its missing ` end loop_x`) when a `{` opens a context. */
+/** Add `} end loop_x;` (or its missing ` end loop_x;`) when a `{` opens a context. */
 function addContextEnd(event) {
   if (event.document.languageId !== LANE) return;
   if (!config().get('contexts.addEnd', true)) return;
@@ -123,10 +123,10 @@ function addContextEnd(event) {
   setTimeout(() => {
     if (doc.version !== version || vscode.window.activeTextEditor !== editor) return;
     if (closed) {
-      // `{|}` becomes `{|} end loop_x`; Enter then puts the end on its own line.
-      editor.edit((b) => b.insert(at.translate(0, 2), ` end ${found.name}`));
+      // `{|}` becomes `{|} end loop_x;`; Enter then puts the end on its own line.
+      editor.edit((b) => b.insert(at.translate(0, 2), ` ${contextEnd(found.name)}`));
     } else {
-      editor.insertSnippet(new vscode.SnippetString(`$0} end ${found.name}`), at.translate(0, 1));
+      editor.insertSnippet(new vscode.SnippetString(`$0} ${contextEnd(found.name)}`), at.translate(0, 1));
     }
   }, 0);
 }

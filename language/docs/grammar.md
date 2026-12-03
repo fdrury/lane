@@ -621,14 +621,15 @@ PlaceStep = Bracket | "." name .
 ### 4.4 Contexts
 
 ```ebnf
-(* A named context (R7, R39): `start context_x ... end context_x`, with
-   no `;` after it, or `start loop_x ... end loop_x` for one that loops.
+(* A named context (R7, R39): `start context_x ... end context_x;`, its
+   end a statement's, with a `;` (LN-1515; a missing one is L0219), or
+   `start loop_x ... end loop_x;` for one that loops.
    Checked: the name starts with `loop_` for a for-each, whatever its
    body, and when a `restart` names the context, from any arm or a
    context inside it, and with `context_` otherwise (L0401, L0307,
    LN-1012, LN-1383); a for-each that never restarts is L0918, a
    warning; `end` repeats it (L0404). *)
-Context = "start" name ContextBody "end" name .
+Context = "start" name ContextBody "end" name ";" .
 
 (* What a context does: run a block, take one of its arms (R46, R47),
    run once per item (R76), or act on each case of a value (R81). *)
