@@ -1603,8 +1603,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0722",
         "Bad range",
         "A range is written `range LOW .. HIGH`, after the name and any array sizes, with \
-      bounds that are constant expressions: numbers, constants, and arithmetic on them \
-      (`range 0 .. GRID_SIZE__COUNT_I - 1__count_i`), folded when compiling. The lower bound comes \
+      bounds known when compiling: numbers, constants whose values are known when \
+      compiling, an array's or a text's `.capacity()`, a constant text's `.used()` \
+      (LN-1532), and arithmetic on them (`range 0 .. GRID_SIZE__COUNT_I - 1__count_i`, \
+      `range 0 .. WAYPOINT__TEXT.capacity()`), folded when compiling. A constant worked \
+      out while the program runs, from its input or a call, has no value yet, so it \
+      can't be a bound: write the largest value it can reach. The lower bound comes \
       first, and both fit 64 bits.",
     ),
     (

@@ -52,6 +52,9 @@ struct Val {
     /// For a whole number: the largest size it can have, from its value or
     /// declared range (for a format's conversion, LN-484).
     bound: Option<i128>,
+    /// For a constant text written as a literal: how many characters it
+    /// holds, its `.used()` (LN-1532).
+    used: Option<i128>,
 }
 
 /// The longest decimal form of a whole number with no range known: a
@@ -125,6 +128,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     for item in &mut program.items {
         if let Item::Decl(d) = item {
             p.fill_holes_init(d);
+            p.fold_lengths(d);
             p.size_decl(d);
             let v = p.decl_val(d);
             p.globals.insert(d.name.norm.clone(), v);
@@ -141,6 +145,10 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
                 Some(Shape::Sized(dims)) => Some(dims_exprs(dims, f.name.span)),
                 _ => None,
             };
+            for prm in &mut f.params {
+                p.fold_range_lengths(&mut prm.range);
+            }
+            p.fold_range_lengths(&mut f.result_range);
             p.scopes = vec![p.params_scope(f)];
             p.sizing = true;
             let mut ignored = Vec::new();
@@ -150,6 +158,25 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
         }
     }
     p.diags
+}
+
+/// Writes each `x.capacity()` and `x.used()` it visits that is known when
+/// compiling as the number it gives (LN-1532).
+struct Lengths<'a>(&'a Pass);
+
+impl VisitMut for Lengths<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        walk::walk_expr(self, e);
+        let ExprKind::Length { base, used } = &e.kind else {
+            return;
+        };
+        let ExprKind::Name(n) = &base.kind else {
+            return;
+        };
+        if let Some(v) = self.0.length_of(&n.norm, *used) {
+            e.kind = ExprKind::Int(crate::lexer::Num::named(v.to_string(), "count_i"));
+        }
+    }
 }
 
 /// Sets `cap` on each literal with holes it visits.
@@ -400,6 +427,7 @@ impl Pass {
                         int: None,
                         digits,
                         bound,
+                        used: None,
                     }),
                 )
             }
@@ -521,6 +549,7 @@ impl Pass {
                     int: None,
                     digits,
                     bound,
+                    used: None,
                 },
             );
         }
@@ -541,9 +570,20 @@ impl Pass {
                 int: None,
                 digits: self.fixed_digits(&d.range, &d.delta, literal),
                 bound: None,
+                used: None,
             };
         }
         let int = value.and_then(|e| self.int_of(e));
+        let used = match (&d.init, d.is_const) {
+            (
+                Some(Init::Expr(Expr {
+                    kind: ExprKind::Str(text),
+                    ..
+                })),
+                true,
+            ) if is_text(&d.name.norm) => i128::try_from(text.len()).ok(),
+            _ => None,
+        };
         Val {
             shape: self.declared(&d.dims),
             int,
@@ -551,6 +591,51 @@ impl Pass {
             bound: int
                 .and_then(i128::checked_abs)
                 .or_else(|| self.range_bound(&d.range)),
+            used,
+        }
+    }
+
+    /// What `x.capacity()` (`used` false) or `x.used()` gives, when it is
+    /// known when compiling (LN-1532): the capacity of an array or text
+    /// of one dimension whose size is, and the characters of a constant
+    /// text written as a literal.
+    fn length_of(&self, norm: &str, used: bool) -> Option<i128> {
+        let v = self.lookup(norm)?;
+        if used {
+            return v.used;
+        }
+        match &v.shape {
+            Shape::Sized(dims) => match dims.as_slice() {
+                [Dim::N(n)] => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Write each `x.capacity()` and `x.used()` known when compiling as
+    /// its number in a declaration's range and in a constant's value
+    /// (LN-1532), so that every fold of a constant reads it:
+    /// `range 0 .. WAYPOINT__TEXT.capacity()`.
+    fn fold_lengths(&self, d: &mut Decl) {
+        let mut l = Lengths(self);
+        if let Some(RangeSpec::Bounds { low, high, .. }) = &mut d.range {
+            l.expr(low);
+            l.expr(high);
+        }
+        if d.is_const && d.dims.is_empty() {
+            if let Some(Init::Expr(e)) = &mut d.init {
+                l.expr(e);
+            }
+        }
+    }
+
+    /// The same in a range written for a parameter or a result.
+    fn fold_range_lengths(&self, range: &mut Option<RangeSpec>) {
+        if let Some(RangeSpec::Bounds { low, high, .. }) = range {
+            let mut l = Lengths(self);
+            l.expr(low);
+            l.expr(high);
         }
     }
 
@@ -892,6 +977,7 @@ impl Pass {
             match &mut s.kind {
                 StmtKind::Decl(d) => {
                     self.fill_holes_init(d);
+                    self.fold_lengths(d);
                     self.size_decl(d);
                     let v = self.decl_val(d);
                     self.scopes
@@ -936,6 +1022,7 @@ impl Pass {
                                     int: None,
                                     digits,
                                     bound,
+                                    used: None,
                                 },
                             );
                         }
