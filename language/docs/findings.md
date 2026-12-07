@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1587 | 9 | 2 | 3 | 8 | 0 | 0 | 0 | 22 |
+| Tooling | 140-1596 | 14 | 3 | 3 | 9 | 0 | 0 | 0 | 29 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **294** | **58** | **124** | **415** | **8** | **1** | **2** | **902** |
+| **Total** | | **299** | **59** | **124** | **416** | **8** | **1** | **2** | **909** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6464,7 +6464,7 @@ them, and step backwards cheaply; (b) is still needed for boards and
 shipped executables, so it follows.
 
 #### LN-1584: No debugger for a Lane program
-- Status: open (being built: `lane debug --dap` on the VM)
+- Status: fixed (34c5b6c, 66f3b7b): `lane debug --dap` runs a program on the VM under any DAP client, with breakpoints, stepping by statement, the stack, values as written, and a stop at a failed check; the VS Code extension starts it (a `lane` debug type, F5); what remains is LN-1590 to LN-1596
 - Source: notes 13.9; the owner, 2026-12-06
 - Rules: R15; related LN-1583
 

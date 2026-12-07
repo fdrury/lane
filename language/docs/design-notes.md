@@ -5158,22 +5158,32 @@ debuggers people already have step through Lane source too. Which comes
 first, and whether the VS Code extension gets a debugger of its own, is
 LN-1583 (recommended: Lane's own first, as below).
 
-- **`lane debug --dap` (LN-1584, being built):** the compiler speaks
-  the Debug Adapter Protocol (DAP) over standard input and output,
-  running the program on the VM. Any editor with a DAP client uses it:
-  VS Code through the Lane extension (a `lane` launch type, F5 on a
-  `.lane` file), and Neovim, Emacs, Helix and Zed through theirs. It
+- **`lane debug --dap` (LN-1584, built):** the compiler speaks the
+  Debug Adapter Protocol (DAP) over standard input and output, running
+  the program on the VM (`src/debug/`). Any editor with a DAP client
+  uses it: VS Code through the Lane extension (a `lane` launch type, F5
+  on a `.lane` file), and Neovim, Emacs, Helix and Zed through theirs.
+  The launch names the `program`, and may name `main`, `args`, `input`
+  (a file read as standard input) and `stopOnEntry`, which stops at the
+  main procedure's first statement after the module values are set. It
   gives breakpoints on a line, stepping a statement at a time (over,
-  into, out), the call stack, every local and module value, and hover.
-  A value is shown under its name as written, so its unit comes with it
-  (`distance__metres_i = 1_500`); a fixed-point value as its real value,
-  a choice by its member, a record and an array opened field by field
-  and element by element. A run-time check that fails stops the program
-  where it failed, with the check's code and message as `lane run`
-  writes them, before it ends. The program's output goes to the
-  editor's debug console; its standard input is read from a file the
-  launch names. `lane run` is not slowed: the debugging VM is a separate
-  instance of the same loop.
+  into, out), pause, the call stack, the locals and module values, and
+  hover on a name or a path (`a.b`, `x[first + 2]`; not an expression,
+  LN-1591). A value is shown under its name as written, so its unit
+  comes with it, and as a hole writes it (`distance__metres_i =
+  1500`), its type beside it (`whole range 0 .. 1000`, `fixed point,
+  delta 0.05`); a fixed-point value as its real value, a choice by its
+  member, text in quotes, and a record, an array or a collection opened
+  field by field and element by element. A run-time check that fails
+  stops the program where it failed, with the check's code and message
+  as `lane run` writes them; continuing ends it as `lane run` does. The
+  program's output goes to the editor's debug console. `lane run` is
+  not slowed: the debugging VM is a separate instance of the same loop
+  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590), a value
+  not assigned yet shown as such (LN-1592), locals of a block that has
+  ended hidden (LN-1593), `--ir` programs (LN-1594), `--target` and
+  `--keep-checks` (LN-1595), and a breakpoint on a statement's second
+  line, which moves past the statement (LN-1596).
 - **Stepping backwards (LN-1585):** static memory, no heap, no
   recursion beyond its bound, and a VM that reads its inputs (arguments,
   standard input, files) only through the process built-ins make a run
