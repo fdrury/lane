@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1380 | 5 | 1 | 3 | 8 | 0 | 0 | 0 | 17 |
+| Tooling | 140-1587 | 9 | 2 | 3 | 8 | 0 | 0 | 0 | 22 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **290** | **57** | **124** | **415** | **8** | **1** | **2** | **897** |
+| **Total** | | **294** | **58** | **124** | **415** | **8** | **1** | **2** | **902** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6446,6 +6446,66 @@ Not built.
 - Rules: R68
 
 The tooling is planned.
+
+#### LN-1583: How Lane is debugged, and whether VS Code gets a Lane debugger
+- Status: decision needed
+- Source: the owner's request to start the debugger, 2026-12-06
+- Rules: R15; notes 13.9
+
+Design notes 13.9 planned only debug information, so gdb, LLDB and the
+Windows debuggers step through Lane source, showing what DWARF can say.
+Options: (a) Lane's own debugger first, `lane debug --dap` on the VM,
+which the VS Code extension starts (Go's Delve route), then debug
+information in executables; (b) debug information only, and VS Code
+debugs through CodeLLDB or the C/C++ extension (the C and Rust route);
+(c) both at once. Recommended: (a), since only Lane's own debugger can
+show units, fixed-point values, choices and failed checks as Lane means
+them, and step backwards cheaply; (b) is still needed for boards and
+shipped executables, so it follows.
+
+#### LN-1584: No debugger for a Lane program
+- Status: open (being built: `lane debug --dap` on the VM)
+- Source: notes 13.9; the owner, 2026-12-06
+- Rules: R15; related LN-1583
+
+`lane run` reports a failed check with its line and ends; nothing lets
+a person stop a program, step it, or look at its values. To do: a
+Debug Adapter Protocol server in the compiler, on the VM (breakpoints,
+stepping by statement, the call stack, locals and module values shown
+with their units and real values, a stop at a failed check), and a
+`lane` debug type in the VS Code extension that starts it.
+
+#### LN-1585: No stepping backwards
+- Status: open
+- Source: notes 13.9
+- Rules: related LN-1584
+
+A Lane run is deterministic given its inputs, and its memory is static,
+so recording the inputs and a snapshot every so often lets a debugger
+step back by replaying. To do after LN-1584: DAP's `stepBack` and
+`reverseContinue` on the VM. Compared: rr and WinDbg's Time Travel
+Debugging do this for native code by recording system calls and
+instructions, at a cost of several times the run; Lane's VM needs only
+its process built-ins recorded.
+
+#### LN-1586: Executables have no DWARF
+- Status: open
+- Source: notes 13.1, 13.9
+- Rules: R15; related LN-152
+
+The listing ties every instruction to its source line, but the
+executables carry none of it, so gdb and LLDB show only addresses. To
+do: DWARF line tables, then functions, variable locations, and types
+(units in the names, fixed point through `DW_AT_small`), in the ELF
+and the PE executables.
+
+#### LN-1587: Windows executables have no PDB
+- Status: open
+- Source: notes 13.9
+- Rules: related LN-1586
+
+Visual Studio, WinDbg and VS Code's C/C++ debugger read PDB (CodeView),
+not DWARF. To do after LN-1586: a PDB beside each Windows executable.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's

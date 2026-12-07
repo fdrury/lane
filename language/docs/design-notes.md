@@ -5152,13 +5152,57 @@ functions, and there are no built-in one-off forms such as
 
 ### 13.9 Debugging (owner: "a huge value add")
 
-- Debug information for every target (DWARF; PDB/CodeView on Windows),
-  so standard debuggers step through Lane source.
-- Values shown with units and rendered names (Icing), and fixed-point
-  values shown as their real values, not raw integers.
-- **Deterministic record and replay (idea):** static memory, no heap,
-  and deterministic execution make snapshots small and replays exact,
-  so stepping *backwards* through a run is realistic.
+Two ways in, sharing one view of a program: Lane's own debugger, which
+knows Lane's types, and debug information in every executable, so the
+debuggers people already have step through Lane source too. Which comes
+first, and whether the VS Code extension gets a debugger of its own, is
+LN-1583 (recommended: Lane's own first, as below).
+
+- **`lane debug --dap` (LN-1584, being built):** the compiler speaks
+  the Debug Adapter Protocol (DAP) over standard input and output,
+  running the program on the VM. Any editor with a DAP client uses it:
+  VS Code through the Lane extension (a `lane` launch type, F5 on a
+  `.lane` file), and Neovim, Emacs, Helix and Zed through theirs. It
+  gives breakpoints on a line, stepping a statement at a time (over,
+  into, out), the call stack, every local and module value, and hover.
+  A value is shown under its name as written, so its unit comes with it
+  (`distance__metres_i = 1_500`); a fixed-point value as its real value,
+  a choice by its member, a record and an array opened field by field
+  and element by element. A run-time check that fails stops the program
+  where it failed, with the check's code and message as `lane run`
+  writes them, before it ends. The program's output goes to the
+  editor's debug console; its standard input is read from a file the
+  launch names. `lane run` is not slowed: the debugging VM is a separate
+  instance of the same loop.
+- **Stepping backwards (LN-1585):** static memory, no heap, no
+  recursion beyond its bound, and a VM that reads its inputs (arguments,
+  standard input, files) only through the process built-ins make a run
+  exact to replay: record the inputs and a snapshot every so often, and
+  step back by replaying from the nearest one. DAP has `stepBack` and
+  `reverseContinue`, and VS Code shows their buttons when the adapter
+  says it has them.
+- **Debug information in executables (LN-1586, LN-1587):** DWARF line
+  tables and variable locations in the ELF and PE executables (read by
+  gdb and LLDB, and so by VS Code's CodeLLDB and by board probes'
+  debuggers), then PDB (CodeView) for the Windows debuggers. The line
+  table comes from the tags the listing already gives every
+  instruction (13.1). Units come free, since they are in the names;
+  fixed-point values use DWARF's scale (`DW_AT_small`, as GNAT's Ada
+  does), which gdb shows as real values.
+
+Compared: C and C++ write DWARF or PDB and leave the rest to gdb, LLDB
+or Visual Studio, which show C's types; Rust does the same and patches
+the display with pretty-printers per debugger, and enums and
+collections still show poorly. Ada (GNAT) writes DWARF with Ada's
+extensions and gdb has an Ada mode that knows ranges and fixed point,
+which took upstream work in gdb. Go has its own debugger, Delve, which
+speaks DAP itself (`dlv dap`), so the VS Code extension only starts it;
+Python's debugpy does the same. Record and replay exist for native code
+as separate tools (rr, WinDbg's Time Travel Debugging). Lane takes Go's
+route for its own debugger, because only Lane knows what a unit, a
+fixed-point delta, a choice and a failed check mean, and DAP keeps that
+out of any one editor; and C's and Ada's for executables, because a
+board or a shipped executable is debugged with the tools already there.
 
 ### 13.10 The process interface
 
