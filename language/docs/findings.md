@@ -6507,6 +6507,97 @@ and the PE executables.
 Visual Studio, WinDbg and VS Code's C/C++ debugger read PDB (CodeView),
 not DWARF. To do after LN-1586: a PDB beside each Windows executable.
 
+#### LN-1590: A program with tasks can't be debugged
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-1265, LN-1584
+
+`lane debug --dap` refuses a program with tasks and a test program that
+drives one: its steps run in logical time from the scenario's
+`run_until` (`tasks::run`), which calls the VM once per job, and the
+debugger has no view yet of which task and job a stop is in. To do: a
+DAP thread per task, each job's frames under its task, and a stop that
+holds logical time.
+
+#### LN-1591: The debugger shows names and paths, not expressions
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-1584
+
+`evaluate` (hover, the Debug Console, a watch) takes a local or module
+value's name, or a path into one, `probe__probe.level__metres_q` or
+`counts__count_i[first + 2]`; anything else is refused. An expression
+(`a__count_i + 1__count_i`, `x__text.used()`, `grid__count_i[last]`)
+needs the checker and the VM on a statement the debugger makes up,
+checked against the frame's names. Compared: Delve and gdb evaluate
+their language's expressions, and calls only when asked.
+
+#### LN-1592: A value declared with no value shows a starting value before it is assigned
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: R112; related LN-1584
+
+The engines give a variable declared with no value (R112) a starting
+value nobody reads (`definite::lower`), and the VM keeps no record of
+which have been assigned since, so the debugger shows that value (0,
+an empty text, the first member) where it should say `not assigned
+yet`. To do: a bit per such slot, set by the debugging loop's stores
+only, or the definite-assignment analysis's answer at each statement.
+
+#### LN-1593: A local of a block that has ended is still shown
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-1584
+
+The debugger shows a frame's parameters and each local declared before
+the statement it is at, by position. A local of a context or an `on`
+branch the frame has left is still listed, with its last value, though
+its name means nothing there. The IR records each block's instructions
+(`Program::blocks`) but not which slots it declares. To do: each slot's
+block in the IR, and a local shown only inside it.
+
+#### LN-1594: The IR keeps no fixed-point delta, so the debugger reads deltas from the source
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-108, LN-1584
+
+A fixed-point value is a whole number in the IR, and its delta is only
+in the checked program (each declaration's, parameter's and record
+field's `delta`). The debugger finds them there by where each name is
+written (`debug/values.rs`), so a value shows its real value, but a
+for-each item over a fixed-point array and an outcome's fixed-point
+payload show their stored whole numbers, and a program read back from
+IR text (`lane run --ir`) can't be debugged at all. A record field has
+no static type in the IR either, so its type shows as its value's kind
+(`whole`, with no range). To do: each slot's and field's delta and type
+in the IR.
+
+#### LN-1595: The debugger takes no `--target` or `--keep-checks`
+- Status: open
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-524, LN-1129
+
+`lane debug --dap` loads a program as `lane run` does with no options:
+the bakery's first target, and only the checks the ranges can't prove.
+`lane run --target`, `--keep-checks` and `--audit-checks` have no launch
+fields yet, so a check left out because it was proved can't stop the
+program in the debugger, and a target's limits can't be chosen.
+
+#### LN-1596: A breakpoint inside a statement written over several lines moves past it
+- Status: decision needed
+- Source: building `lane debug --dap` (LN-1584), 2026-12-06
+- Rules: related LN-1584
+
+A breakpoint goes on the statements that start on its line, or else on
+the next line of its routine where one starts. On the second line of a
+statement written over several (a record literal's field, a list's
+item, a long condition), that is the statement after it, which may be
+far below. Options: (a) as built; (b) the statement the line is inside,
+which has started already when the program gets there, so the stop is
+at its start, above the line asked for; (c) refuse the line. gdb and
+Delve take (a) for a line with no code of its own; most editors' users
+expect (b).
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
