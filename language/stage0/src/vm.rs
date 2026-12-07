@@ -15,6 +15,7 @@
 //! storing rules (`value.rs`), the operators (`operators.rs`), whole-number
 //! arithmetic (`semantics.rs`), and the built-ins (`builtins::run`).
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -36,6 +37,29 @@ mod probes;
 // ---------------------------------------------------------------------------
 // Virtual machine
 // ---------------------------------------------------------------------------
+
+/// What stops a program the VM runs (`lane debug`, `debug/`, LN-1584): it
+/// is asked at the start of each statement, before its first
+/// instruction, and may look at the VM (`debug_frames`, `debug_local`,
+/// `debug_globals`) while it holds the program there. Only the VM's
+/// debugging instance of its loop asks (`run_loop::<true>`), so `lane run`
+/// runs the same loop with no question in it.
+pub trait Debugger {
+    /// The statement that starts at instruction `pc` is about to run.
+    /// `Err` ends the run there (the person ended it).
+    fn statement(&mut self, vm: &Vm<'_>, pc: usize) -> R<()>;
+}
+
+/// A routine's frame, as a debugger sees it: the function, where its
+/// locals start, and where it was called from (the call, and the
+/// instruction after it).
+#[derive(Debug, Clone, Copy)]
+pub struct FrameView {
+    pub func: u32,
+    pub base: usize,
+    pub call_span: Span,
+    pub return_pc: u32,
+}
 
 struct Frame {
     func: u32,
@@ -75,6 +99,10 @@ pub struct Vm<'a> {
     /// analysis is checked against it, `timing.rs`).
     #[cfg(test)]
     pub executed: Option<Vec<u64>>,
+    /// The debugger the VM stops for, if one is attached (`attach`), and
+    /// which instructions start a statement, where it may stop.
+    debugger: Option<Rc<RefCell<dyn Debugger>>>,
+    starts: Vec<bool>,
 }
 
 impl<'a> Vm<'a> {
@@ -101,7 +129,55 @@ impl<'a> Vm<'a> {
             process: Process::real(Vec::new()),
             #[cfg(test)]
             executed: None,
+            debugger: None,
+            starts: Vec::new(),
         }
+    }
+
+    /// Run under `debugger`: it is asked at the start of every statement
+    /// (`Program::stmts`).
+    pub fn attach(&mut self, debugger: Rc<RefCell<dyn Debugger>>) {
+        let mut starts = vec![false; self.ir.code.len()];
+        for s in &self.ir.stmts {
+            if let Some(at) = starts.get_mut(s.start as usize) {
+                *at = true;
+            }
+        }
+        self.starts = starts;
+        self.debugger = Some(debugger);
+    }
+
+    /// The program the VM runs.
+    pub fn ir(&self) -> &Ir {
+        self.ir
+    }
+
+    /// The routines running, the first called first (for a debugger).
+    pub fn debug_frames(&self) -> Vec<FrameView> {
+        self.frames
+            .iter()
+            .map(|f| FrameView {
+                func: f.func,
+                base: f.base,
+                call_span: f.call_span,
+                return_pc: f.return_pc,
+            })
+            .collect()
+    }
+
+    /// How many routines are running.
+    pub fn debug_depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Local `slot` of the frame whose locals start at `base`.
+    pub fn debug_local(&self, base: usize, slot: usize) -> Option<&Value> {
+        self.locals.get(base + slot)
+    }
+
+    /// The module-level values, numbered as `Program::global_names`.
+    pub fn debug_globals(&self) -> &[Value] {
+        &self.globals
     }
 
     /// Initialize globals, then run the named entry procedure.
@@ -344,14 +420,31 @@ impl<'a> Vm<'a> {
         self.run_with(start, func, 0)
     }
 
-    /// `run`, with `argc` arguments for `func` on the stack.
+    /// `run`, with `argc` arguments for `func` on the stack: the loop with
+    /// a debugger's stops in it if one is attached, else the one with none
+    /// (LN-1582: `lane run` keeps its speed).
     fn run_with(&mut self, start: u32, func: Option<u32>, argc: usize) -> R<()> {
+        if self.debugger.is_some() {
+            self.run_loop::<true>(start, func, argc)
+        } else {
+            self.run_loop::<false>(start, func, argc)
+        }
+    }
+
+    /// The VM's loop. `DEBUG` asks the debugger at each statement's start;
+    /// without it the loop has no such question at all.
+    fn run_loop<const DEBUG: bool>(&mut self, start: u32, func: Option<u32>, argc: usize) -> R<()> {
         let depth = self.frames.len();
         if let Some(f) = func {
             self.push_frame(f, u32::MAX, argc, Span::default());
         }
         let mut pc = start as usize;
         loop {
+            if DEBUG && self.starts[pc] {
+                if let Some(d) = self.debugger.clone() {
+                    d.borrow_mut().statement(self, pc)?;
+                }
+            }
             let span = self.ir.spans[pc];
             let op = &self.ir.code[pc];
             #[cfg(test)]

@@ -48,7 +48,7 @@ pub(crate) mod read;
 pub use lower::{lower, lower_covered};
 #[cfg(test)]
 pub use print::print;
-pub use print::{builtin_name, print_with};
+pub use print::{builtin_name, print_with, type_text};
 pub use read::{read, Read};
 
 pub use crate::builtins::Id as Builtin;

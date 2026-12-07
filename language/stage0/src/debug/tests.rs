@@ -1,0 +1,645 @@
+//! Tests of `lane debug --dap` (LN-1584): a client drives the server
+//! over pipes, as an editor does, request by request, waiting for each
+//! response and event, on small programs written to a folder of their own.
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+use super::json::{self, Json};
+
+/// A fresh folder of files, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str, files: &[(&str, &str)]) -> Folder {
+        let dir = std::env::temp_dir().join(format!("lane-debug-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        Folder(dir)
+    }
+
+    fn path(&self, file: &str) -> String {
+        self.0.join(file).display().to_string()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The server's standard input: what the client sends.
+struct PipeIn {
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    at: usize,
+}
+
+impl Read for PipeIn {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.buf.len() {
+            match self.rx.recv() {
+                Ok(b) => {
+                    self.buf = b;
+                    self.at = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.at);
+        out[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// The server's standard output: each framed message, read back.
+struct PipeOut {
+    tx: Sender<Json>,
+    buf: Vec<u8>,
+}
+
+impl Write for PipeOut {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        // Each whole message: `Content-Length: N`, a blank line, N bytes.
+        while let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&self.buf[..end]).into_owned();
+            let n: usize = header
+                .trim()
+                .strip_prefix("Content-Length: ")
+                .and_then(|n| n.parse().ok())
+                .expect("a Content-Length header");
+            if self.buf.len() < end + 4 + n {
+                break;
+            }
+            let body: Vec<u8> = self.buf.drain(..end + 4 + n).skip(end + 4).collect();
+            let text = String::from_utf8(body).unwrap();
+            let _ = self
+                .tx
+                .send(json::parse(&text).expect("the server writes JSON"));
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An editor's side of a session.
+struct Client {
+    tx: Option<Sender<Vec<u8>>>,
+    rx: Receiver<Json>,
+    seq: i64,
+    /// Events not yet waited for, and every event seen.
+    pending: VecDeque<Json>,
+    events: Vec<Json>,
+    server: Option<std::thread::JoinHandle<u8>>,
+}
+
+impl Client {
+    fn start() -> Client {
+        let (to_server, server_in) = channel::<Vec<u8>>();
+        let (server_out, from_server) = channel::<Json>();
+        let server = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                super::serve(
+                    Box::new(PipeIn {
+                        rx: server_in,
+                        buf: Vec::new(),
+                        at: 0,
+                    }),
+                    Box::new(PipeOut {
+                        tx: server_out,
+                        buf: Vec::new(),
+                    }),
+                )
+            })
+            .unwrap();
+        Client {
+            tx: Some(to_server),
+            rx: from_server,
+            seq: 0,
+            pending: VecDeque::new(),
+            events: Vec::new(),
+            server: Some(server),
+        }
+    }
+
+    fn receive(&mut self) -> Json {
+        match self.rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Timeout) => panic!(
+                "no message from the server; events so far: {:?}",
+                self.events
+            ),
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("the server ended; events: {:?}", self.events)
+            }
+        }
+    }
+
+    fn send(&mut self, command: &str, args: Json) -> i64 {
+        self.seq += 1;
+        let m = Json::obj([
+            ("seq", Json::from(self.seq)),
+            ("type", Json::from("request")),
+            ("command", Json::from(command)),
+            ("arguments", args),
+        ]);
+        let mut framed = Vec::new();
+        json::write_message(&mut framed, &m).unwrap();
+        self.tx.as_ref().unwrap().send(framed).unwrap();
+        self.seq
+    }
+
+    /// Send a request and wait for its response.
+    fn request(&mut self, command: &str, args: Json) -> Json {
+        let seq = self.send(command, args);
+        loop {
+            let m = self.receive();
+            match m.str_at("type") {
+                Some("response") if m.int_at("request_seq") == Some(seq) => return m,
+                Some("event") => {
+                    self.events.push(m.clone());
+                    self.pending.push_back(m);
+                }
+                _ => panic!("unexpected message {}", m.text()),
+            }
+        }
+    }
+
+    /// The body of a request's successful response.
+    fn ok(&mut self, command: &str, args: Json) -> Json {
+        let r = self.request(command, args);
+        assert_eq!(
+            r.get("success"),
+            Some(&Json::Bool(true)),
+            "{command} failed: {}",
+            r.text()
+        );
+        r.get("body").cloned().unwrap_or(Json::Null)
+    }
+
+    /// Wait for the event `name`, skipping output events: its body.
+    fn event(&mut self, name: &str) -> Json {
+        loop {
+            while let Some(e) = self.pending.pop_front() {
+                match e.str_at("event") {
+                    Some(n) if n == name => return e.get("body").cloned().unwrap_or(Json::Null),
+                    Some("output") => {}
+                    _ => panic!("expected the event `{name}`, got {}", e.text()),
+                }
+            }
+            let m = self.receive();
+            assert_eq!(m.str_at("type"), Some("event"), "unexpected {}", m.text());
+            self.events.push(m.clone());
+            self.pending.push_back(m);
+        }
+    }
+
+    /// Everything written to `category` (stdout or stderr) so far.
+    fn output(&self, category: &str) -> String {
+        self.events
+            .iter()
+            .filter(|e| e.str_at("event") == Some("output"))
+            .filter_map(|e| e.get("body"))
+            .filter(|b| b.str_at("category") == Some(category))
+            .filter_map(|b| b.str_at("output"))
+            .collect()
+    }
+
+    /// Initialize and launch `program` with `args` (members of the launch
+    /// request's arguments besides `program`).
+    fn launch(program: &str, more: &[(&str, Json)]) -> Client {
+        let mut c = Client::start();
+        let caps = c.ok("initialize", Json::obj([("adapterID", Json::from("lane"))]));
+        assert_eq!(
+            caps.get("supportsConfigurationDoneRequest"),
+            Some(&Json::Bool(true))
+        );
+        let mut args = Json::obj([("program", Json::from(program))]);
+        for (k, v) in more {
+            args.set(k, v.clone());
+        }
+        c.ok("launch", args);
+        c.event("initialized");
+        c
+    }
+
+    /// Set breakpoints on `lines` of `file`: each one's line and whether
+    /// it is verified.
+    fn breakpoints(&mut self, file: &str, lines: &[i64]) -> Vec<(i64, bool)> {
+        let bps = lines
+            .iter()
+            .map(|&l| Json::obj([("line", Json::from(l))]))
+            .collect();
+        let body = self.ok(
+            "setBreakpoints",
+            Json::obj([
+                ("source", Json::obj([("path", Json::from(file))])),
+                ("breakpoints", Json::Arr(bps)),
+            ]),
+        );
+        body.get("breakpoints")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .map(|b| {
+                (
+                    b.int_at("line").unwrap(),
+                    b.get("verified") == Some(&Json::Bool(true)),
+                )
+            })
+            .collect()
+    }
+
+    /// The stack: each frame's name and line, the innermost first.
+    fn stack(&mut self) -> Vec<(String, i64)> {
+        let body = self.ok("stackTrace", Json::obj([("threadId", Json::from(1i64))]));
+        body.get("stackFrames")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f.str_at("name").unwrap().to_string(),
+                    f.int_at("line").unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// A scope's variables reference: `Locals` or `Module values`.
+    fn scope(&mut self, frame: i64, name: &str) -> i64 {
+        let body = self.ok("scopes", Json::obj([("frameId", Json::from(frame))]));
+        body.get("scopes")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .find(|s| s.str_at("name") == Some(name))
+            .and_then(|s| s.int_at("variablesReference"))
+            .unwrap_or_else(|| panic!("no scope {name}"))
+    }
+
+    /// The variables of a reference: each one's name, value, type and
+    /// reference.
+    fn variables(&mut self, reference: i64) -> Vec<Var> {
+        let body = self.ok(
+            "variables",
+            Json::obj([("variablesReference", Json::from(reference))]),
+        );
+        body.get("variables")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .map(|v| Var {
+                name: v.str_at("name").unwrap().to_string(),
+                value: v.str_at("value").unwrap().to_string(),
+                ty: v.str_at("type").unwrap_or("").to_string(),
+                reference: v.int_at("variablesReference").unwrap_or(0),
+            })
+            .collect()
+    }
+
+    fn go(&mut self, command: &str) {
+        self.ok(command, Json::obj([("threadId", Json::from(1i64))]));
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(s) = self.server.take() {
+            if !std::thread::panicking() {
+                assert_eq!(s.join().unwrap(), 0);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Var {
+    name: String,
+    value: String,
+    ty: String,
+    reference: i64,
+}
+
+fn find<'v>(vars: &'v [Var], name: &str) -> &'v Var {
+    vars.iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("no variable {name} in {vars:?}"))
+}
+
+const RECIPE: &str = "unit metres;
+unit seconds;
+
+choice colour {
+    RED__COLOUR,
+    GREEN__COLOUR,
+    BLUE__COLOUR,
+}
+
+record probe {
+    level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05;
+    at__seconds_i range 0 .. 100__seconds_i;
+}
+";
+
+/// The program most tests debug; the line numbers matter.
+const VALUES: &str = "constant LIMIT__COUNT_I := 3__count_i;
+
+function twice__metres_i(distance__metres_i range 0 .. 1_000__metres_i) range 0 .. 2_000__metres_i {
+    variable doubled__metres_i range 0 .. 2_000__metres_i := distance__metres_i * 2__count_i;
+    return doubled__metres_i;
+}
+
+procedure main(void) {
+    variable distance__metres_i range 0 .. 1_000__metres_i := 1_500__metres_i / 10__count_i;
+    variable level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05 := 2.35__metres_q;
+    variable sample__probe := probe {
+        level__metres_q := -1.5__metres_q,
+        at__seconds_i := 7__seconds_i,
+    };
+    variable counts__count_i[LIMIT__COUNT_I] range 0 .. 9__count_i := {
+        4__count_i,
+        5__count_i,
+        6__count_i,
+    };
+    variable hue__colour := GREEN__COLOUR;
+    variable far__metres_i range 0 .. 2_000__metres_i := twice__metres_i(distance__metres_i);
+    write_output(\"{far__metres_i}\\n\");
+    write_output(\"{level__metres_q} {counts__count_i[first + 1__count_i]}\\n\");
+    return;
+}
+";
+
+/// A range check that fails in a function when the program has two
+/// arguments.
+const FAILS: &str = "function bumped__count_i(start__count_i range 0 .. 9__count_i, step__count_i range 0 .. 100__count_i) range 0 .. 9__count_i {
+    variable next__count_i range 0 .. 9__count_i := start__count_i + step__count_i;
+    return next__count_i;
+}
+
+procedure main(void) {
+    variable small__count_i range 0 .. 9__count_i := 5__count_i;
+    write_output(\"before\\n\");
+    small__count_i := bumped__count_i(small__count_i, argument_count() * 3__count_i);
+    write_output(\"after {small__count_i}\\n\");
+    return;
+}
+";
+
+fn values_folder(name: &str) -> Folder {
+    Folder::new(name, &[("main.lane", VALUES), ("types.recipe", RECIPE)])
+}
+
+fn main_arg() -> (&'static str, Json) {
+    ("main", Json::from("main"))
+}
+
+#[test]
+fn a_program_runs_to_its_end_with_its_output_and_exit_code() {
+    let f = values_folder("end");
+    let mut c = Client::launch(&f.path("main.lane"), &[main_arg()]);
+    c.ok("configurationDone", Json::obj([]));
+    let exited = c.event("exited");
+    assert_eq!(exited.int_at("exitCode"), Some(0));
+    c.event("terminated");
+    assert_eq!(c.output("stdout"), "300\n2.35 5\n");
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn a_breakpoint_shows_the_stack_and_every_value_as_written() {
+    let f = values_folder("values");
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    assert_eq!(c.breakpoints(&file, &[22]), vec![(22, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("breakpoint"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 22)]);
+    let locals = c.scope(0, "Locals");
+    let vars = c.variables(locals);
+    // A unit comes with its name; a whole number shows its range.
+    let d = find(&vars, "distance__metres_i");
+    assert_eq!(
+        (d.value.as_str(), d.ty.as_str()),
+        ("150", "whole range 0 .. 1000")
+    );
+    // Fixed point shows its real value.
+    let l = find(&vars, "level__metres_q");
+    assert_eq!(
+        (l.value.as_str(), l.ty.as_str()),
+        ("2.35", "fixed point, delta 0.05")
+    );
+    let h = find(&vars, "hue__colour");
+    assert_eq!(
+        (h.value.as_str(), h.ty.as_str()),
+        ("GREEN__COLOUR", "choice colour")
+    );
+    assert_eq!(find(&vars, "far__metres_i").value, "300");
+    // A record opens field by field, its fields at their own delta.
+    let s = find(&vars, "sample__probe");
+    assert_eq!(s.ty, "record probe");
+    let fields = c.variables(s.reference);
+    assert_eq!(find(&fields, "level__metres_q").value, "-1.50");
+    assert_eq!(find(&fields, "at__seconds_i").value, "7");
+    // An array opens element by element.
+    let a = find(&vars, "counts__count_i");
+    assert_eq!((a.value.as_str(), a.ty.as_str()), ("{4, 5, 6}", "whole[3]"));
+    let elements = c.variables(a.reference);
+    let shown: Vec<(&str, &str)> = elements
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![("[first]", "4"), ("[first + 1]", "5"), ("[first + 2]", "6")]
+    );
+    let module = c.scope(0, "Module values");
+    let globals = c.variables(module);
+    assert_eq!(find(&globals, "LIMIT__COUNT_I").value, "3");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+}
+
+#[test]
+fn stepping_goes_over_into_and_out_of_a_call() {
+    let f = values_folder("steps");
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[21]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 21)]);
+    // Into the call: the callee's first statement, its caller at the call.
+    c.go("stepIn");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![("twice__metres_i".to_string(), 4), ("main".to_string(), 21)]
+    );
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    assert_eq!(find(&vars, "distance__metres_i").value, "150");
+    // The caller's locals are those declared before the call's statement.
+    let scope = c.scope(1, "Locals");
+    let callers = c.variables(scope);
+    assert!(
+        callers.iter().all(|v| v.name != "far__metres_i"),
+        "{callers:?}"
+    );
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack()[0], ("twice__metres_i".to_string(), 5));
+    // Out of the call: the caller's next statement.
+    c.go("stepOut");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 22)]);
+    // Over: the next statement at this depth.
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 23)]);
+    assert_eq!(c.output("stdout"), "300\n");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+}
+
+#[test]
+fn a_failed_check_stops_where_it_failed_then_ends_as_lane_run_does() {
+    let f = Folder::new("fails", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let args = ("args", Json::Arr(vec![Json::from("a"), Json::from("b")]));
+    let mut c = Client::launch(&file, &[main_arg(), args]);
+    c.ok("configurationDone", Json::obj([]));
+    let stopped = c.event("stopped");
+    assert_eq!(stopped.str_at("reason"), Some("exception"));
+    let text = stopped.str_at("text").unwrap().to_string();
+    assert!(
+        text.starts_with("error[L1020]: 11 is outside the range 0 to 9 of `next__count_i`\n  --> "),
+        "{text}"
+    );
+    assert!(text.contains("main.lane:2:53\n"), "{text}");
+    assert!(text.contains("2 |     variable next__count_i range 0 .. 9__count_i := start__count_i + step__count_i;"), "{text}");
+    assert_eq!(
+        stopped.str_at("description"),
+        Some("[L1020] 11 is outside the range 0 to 9 of `next__count_i`")
+    );
+    let info = c.ok("exceptionInfo", Json::obj([("threadId", Json::from(1i64))]));
+    assert_eq!(info.str_at("exceptionId"), Some("L1020"));
+    // The frames are still there to look at.
+    assert_eq!(
+        c.stack(),
+        vec![("bumped__count_i".to_string(), 2), ("main".to_string(), 9)]
+    );
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    assert_eq!(find(&vars, "start__count_i").value, "5");
+    assert_eq!(find(&vars, "step__count_i").value, "6");
+    assert_eq!(c.output("stdout"), "before\n");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+    assert_eq!(c.output("stderr"), text);
+    c.event("terminated");
+}
+
+#[test]
+fn stop_on_entry_stops_at_the_main_procedures_first_statement() {
+    let f = values_folder("entry");
+    let mut c = Client::launch(
+        &f.path("main.lane"),
+        &[main_arg(), ("stopOnEntry", Json::from(true))],
+    );
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("entry"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 9)]);
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 10)]);
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn a_breakpoint_on_a_line_with_no_statement_moves_or_is_refused() {
+    let f = values_folder("lines");
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    // Line 7 is between routines; line 12 is inside the record on line
+    // 11, so the next statement of `main` is on 15; line 25 is `main`'s
+    // closing brace.
+    assert_eq!(
+        c.breakpoints(&file, &[7, 12, 25]),
+        vec![(7, false), (15, true), (25, false)]
+    );
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 15)]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+}
+
+#[test]
+fn evaluate_shows_a_name_or_a_path_into_one() {
+    let f = values_folder("evaluate");
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[22]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let eval = |c: &mut Client, e: &str| {
+        c.request(
+            "evaluate",
+            Json::obj([
+                ("expression", Json::from(e)),
+                ("frameId", Json::from(0i64)),
+                ("context", Json::from("hover")),
+            ]),
+        )
+    };
+    let r = eval(&mut c, "Distance__Metres_I");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("150"));
+    let r = eval(&mut c, "sample__probe.level__metres_q");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("-1.50"));
+    let r = eval(&mut c, "counts__count_i[first + 2]");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("6"));
+    let r = eval(&mut c, "LIMIT__COUNT_I");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("3"));
+    let r = eval(&mut c, "missing__count_i");
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)));
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn a_program_that_doesnt_check_ends_as_lane_run_ends_it() {
+    let f = Folder::new(
+        "broken",
+        &[(
+            "main.lane",
+            "procedure main(void) {\n    write_output(missing__count_i);\n    return;\n}\n",
+        )],
+    );
+    let mut c = Client::start();
+    c.ok("initialize", Json::obj([]));
+    c.ok(
+        "launch",
+        Json::obj([("program", Json::from(f.path("main.lane"))), main_arg()]),
+    );
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(65));
+    assert!(
+        c.output("stderr").contains("error[L0605]"),
+        "{}",
+        c.output("stderr")
+    );
+    c.ok("disconnect", Json::obj([]));
+}

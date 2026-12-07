@@ -21,6 +21,7 @@ mod bitpack;
 mod builtins;
 mod check;
 mod collections;
+mod debug;
 mod decide;
 mod definite;
 mod diag;
@@ -1082,7 +1083,7 @@ pub fn no_main_of(loaded: &project::Loaded, command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane debug --dap\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks]\n  lane build --ir <file.ir> [--target <system>] [-o out]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -1175,6 +1176,7 @@ fn command() -> ExitCode {
             }
         }
         "run" if args.get(1).is_some_and(|a| a == "--ir") => run_ir_command(&args[2..]),
+        "debug" => debug::command(&args[1..]),
         "run" => {
             let Some(file) = args.get(1) else {
                 return usage();

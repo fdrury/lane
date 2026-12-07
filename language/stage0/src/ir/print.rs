@@ -1043,7 +1043,7 @@ fn shape_words(s: &[CutKind]) -> String {
 /// connection inside an array or a nullable is in parentheses, and so is
 /// an array of arrays (other than text), so every type reads back as
 /// itself (`read.rs`).
-pub(super) fn type_text(t: &Type) -> String {
+pub fn type_text(t: &Type) -> String {
     match t {
         Type::Whole => "whole".into(),
         Type::Wide => "whole128".into(),

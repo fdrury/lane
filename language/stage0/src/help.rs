@@ -85,6 +85,24 @@ COMMANDS
       scenario driving the tasks in logical time (`--main` picks
       another scenario).
 
+  debug --dap
+      Lane's debugger, for an editor to start: it speaks the Debug
+      Adapter Protocol (DAP) on standard input and output, and runs the
+      program on the VM, loaded as `lane run` loads it. In VS Code, the
+      Lane extension starts it when you press F5 on a .lane file; Neovim,
+      Emacs, Helix and Zed start it through their DAP clients. The
+      launch names the program, and may name `main`, `args`, `input` (a
+      file read as standard input) and `stopOnEntry`. It stops at a
+      breakpoint on a line, steps a statement at a time (over, into,
+      out), and shows the call stack and every local and module value
+      under its name as written, so its unit comes with it; a
+      fixed-point value as its real value, a choice by its member, a
+      record and an array opened field by field and element by
+      element. A run-time check that fails stops the program where it
+      failed, with its code and message as `lane run` writes them; going
+      on ends it with exit code 70. Stepping backwards is not built yet
+      (LN-1585).
+
   test [<file.lane> | <folder>]...
       Runs the project's tests on the VM and says which pass: each start
       a program's bakery block names with `test_` (`test_check:
