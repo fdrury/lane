@@ -3,7 +3,7 @@
 'use strict';
 
 const assert = require('assert');
-const { unitRanges, contextToClose, contextEnd, parseCheck } = require('../lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration } = require('../lane-text');
 
 let passed = 0;
 function test(name, body) {
@@ -117,6 +117,23 @@ test('lane check JSON: severities, positions, help', () => {
   assert.deepStrictEqual([f.startLine, f.startCol, f.endLine, f.endCol], [0, 0, 0, 1000]);
   assert.strictEqual(parseCheck('cannot read'), null);
   assert.deepStrictEqual(parseCheck('{"diagnostics":[]}'), []);
+});
+
+test('F5 with no launch.json debugs the open Lane file', () => {
+  assert.deepStrictEqual(debugConfiguration({}, '/w/day01.lane'), {
+    type: 'lane',
+    request: 'launch',
+    name: 'Debug this Lane file',
+    program: '/w/day01.lane',
+  });
+  assert.strictEqual(debugConfiguration({}, '/w/notes.md'), undefined);
+  assert.strictEqual(debugConfiguration({}, undefined), undefined);
+  // A launch.json entry keeps what it says, and gets the open file only
+  // when it names no program.
+  const own = { type: 'lane', request: 'launch', name: 'day 4', program: '${workspaceFolder}/day04.lane', main: 'solve' };
+  assert.deepStrictEqual(debugConfiguration(own, '/w/other.lane'), own);
+  assert.strictEqual(debugConfiguration({ type: 'lane', request: 'launch', name: 'x' }, '/w/a.LANE').program, '/w/a.LANE');
+  assert.strictEqual(debugConfiguration({ type: 'lane', request: 'launch', name: 'x' }, undefined), undefined);
 });
 
 console.log(`${passed} test(s) passed`);

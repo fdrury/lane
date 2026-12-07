@@ -138,4 +138,26 @@ function contextEnd(name) {
   return `end ${name};`;
 }
 
-module.exports = { unitRanges, contextToClose, contextEnd, severityName, parseCheck };
+// The launch `lane debug --dap` gets (LN-1584) when F5 is pressed with no
+// launch.json, or a launch.json entry with no program: the .lane file
+// open in the editor. `config` is the launch configuration VS Code gives
+// (empty with no launch.json), `file` the open file's path or undefined.
+// Returns the configuration to run, or undefined when there is nothing to
+// debug (no Lane file open).
+function debugConfiguration(config, file) {
+  const c = Object.assign({}, config || {});
+  const isLane = typeof file === 'string' && file.toLowerCase().endsWith('.lane');
+  if (!c.type && !c.request && !c.name) {
+    if (!isLane) return undefined;
+    c.type = 'lane';
+    c.request = 'launch';
+    c.name = 'Debug this Lane file';
+  }
+  if (!c.program) {
+    if (!isLane) return undefined;
+    c.program = file;
+  }
+  return c;
+}
+
+module.exports = { unitRanges, contextToClose, contextEnd, severityName, parseCheck, debugConfiguration };

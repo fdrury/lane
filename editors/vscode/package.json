@@ -1,8 +1,8 @@
 {
   "name": "lane-language",
   "displayName": "Lane",
-  "description": "Syntax colouring, dimmed unit parts, context ends, and lane check on save for the Lane programming language",
-  "version": "0.1.1",
+  "description": "Syntax colouring, dimmed unit parts, context ends, lane check on save, and a debugger for the Lane programming language",
+  "version": "0.2.0",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,
@@ -11,11 +11,14 @@
   },
   "categories": [
     "Programming Languages",
-    "Linters"
+    "Linters",
+    "Debuggers"
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:lane"
+    "onLanguage:lane",
+    "onDebugResolve:lane",
+    "onDebugDynamicConfigurations:lane"
   ],
   "contributes": {
     "languages": [
@@ -38,6 +41,89 @@
         "language": "lane",
         "scopeName": "source.lane",
         "path": "./syntaxes/lane.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "lane"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "lane",
+        "label": "Lane",
+        "languages": [
+          "lane"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .lane file to debug, loaded as `lane run` loads it (its project and bakery too).",
+                "default": "${file}"
+              },
+              "main": {
+                "type": "string",
+                "description": "The main procedure to start at, as `lane run --main` names it: a procedure, or a start the bakery names. Without it, the bakery's main."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The program's arguments, as after `--` on `lane run`'s command line.",
+                "default": []
+              },
+              "input": {
+                "type": "string",
+                "description": "A file whose bytes are the program's standard input, from the program's folder if relative. Without it, standard input is empty."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the main procedure's first statement.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "lane",
+            "request": "launch",
+            "name": "Debug this Lane file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Lane: Debug a file",
+            "description": "Debug a Lane program on the VM",
+            "body": {
+              "type": "lane",
+              "request": "launch",
+              "name": "Debug ${1:day01}",
+              "program": "^\"\\${workspaceFolder}/${1:day01}.lane\""
+            }
+          },
+          {
+            "label": "Lane: Debug with a main, arguments and input",
+            "description": "Name the main procedure, the arguments and a file for standard input",
+            "body": {
+              "type": "lane",
+              "request": "launch",
+              "name": "Debug ${1:day01}",
+              "program": "^\"\\${workspaceFolder}/${1:day01}.lane\"",
+              "main": "${2:solve}",
+              "args": [],
+              "input": "${3:input_day01.txt}",
+              "stopOnEntry": false
+            }
+          }
+        ]
       }
     ],
     "configuration": {
@@ -68,7 +154,7 @@
         "lane.path": {
           "type": "string",
           "default": "lane",
-          "markdownDescription": "The `lane` program `#lane.check.onSave#` runs: `lane` if it is on your PATH, or its full path, for example `C:\\lane\\language\\stage0\\target\\release\\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder."
+          "markdownDescription": "The `lane` program `#lane.check.onSave#` and the debugger run: `lane` if it is on your PATH, or its full path, for example `C:\\lane\\language\\stage0\\target\\release\\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder."
         }
       }
     }

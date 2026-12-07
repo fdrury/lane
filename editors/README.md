@@ -6,7 +6,7 @@ compiler (see [Keeping the editors in sync](#keeping-the-editors-in-sync)).
 
 | Folder | Editor | What it is |
 |--------|--------|------------|
-| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, context ends, and `lane check` on save |
+| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, context ends, `lane check` on save, and a debugger (`lane debug --dap`) |
 | `vim/` | Vim and Neovim | A syntax file and a file-type detector |
 | `notepad++/` | Notepad++ | A User Defined Language (UDL) file |
 
@@ -191,6 +191,17 @@ for the `n` of `_n` (the groups are in the table above).
 
 To see the syntax group under the cursor, type
 `:echo synIDattr(synID(line('.'), col('.'), 1), 'name')`.
+
+## Debugging in other editors
+
+`lane debug --dap` is Lane's debugger (LN-1584): it speaks the Debug
+Adapter Protocol on standard input and output, so any editor with a DAP
+client can start it. In Neovim (nvim-dap), Emacs (dape or dap-mode),
+Helix and Zed, declare an adapter whose command is `lane debug --dap`
+and a `launch` request with `program` (the `.lane` file) and, if
+needed, `main`, `args`, `input` and `stopOnEntry`, as
+[`vscode/README.md`](vscode/README.md) describes. Only VS Code's has
+been tried.
 
 ## Install in Notepad++
 

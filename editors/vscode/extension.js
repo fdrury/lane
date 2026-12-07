@@ -1,14 +1,15 @@
 // The Lane extension's code: the unit part of a name dimmed
 // (LN-1535), a context's end line added when its `{` is typed (LN-1529),
-// and `lane check` on save, its warnings as warnings, never as errors
-// (LN-1518). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
+// `lane check` on save, its warnings as warnings, never as errors
+// (LN-1518), and the `lane` debug type, which starts `lane debug --dap`
+// (LN-1584). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
 // Plain JavaScript with no dependencies, so the folder installs as it is.
 'use strict';
 
 const vscode = require('vscode');
 const childProcess = require('child_process');
 const path = require('path');
-const { unitRanges, contextToClose, contextEnd, parseCheck } = require('./lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration } = require('./lane-text');
 
 const LANE = 'lane';
 // Whole documents up to this size get their unit parts found at once;
@@ -21,6 +22,16 @@ let output;
 
 function config() {
   return vscode.workspace.getConfiguration('lane');
+}
+
+/**
+ * The `lane` program `lane.path` names, with `${workspaceFolder}` standing
+ * for `folder` (a workspace folder, or undefined).
+ */
+function lanePathIn(folder) {
+  let p = String(config().get('path', 'lane')).trim() || 'lane';
+  if (folder) p = p.replace(/\$\{workspaceFolder\}/g, folder.uri.fsPath);
+  return p;
 }
 
 /** A document's length in characters, without copying its text. */
@@ -149,10 +160,7 @@ class Checker {
   }
 
   lanePath(doc) {
-    let p = String(config().get('path', 'lane')).trim() || 'lane';
-    const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
-    if (folder) p = p.replace(/\$\{workspaceFolder\}/g, folder.uri.fsPath);
-    return p;
+    return lanePathIn(vscode.workspace.getWorkspaceFolder(doc.uri));
   }
 
   check(doc) {
@@ -244,6 +252,43 @@ class Checker {
   }
 }
 
+// ---------------------------------------------------------------- debugging
+
+/** Starts `lane debug --dap` for each debugging session (LN-1584). */
+class DebugAdapterFactory {
+  createDebugAdapterDescriptor(session) {
+    let folder = session.workspaceFolder;
+    const program = session.configuration && session.configuration.program;
+    if (!folder && program) folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(program));
+    return new vscode.DebugAdapterExecutable(lanePathIn(folder), ['debug', '--dap']);
+  }
+}
+
+/** F5 with no launch.json debugs the open .lane file. */
+class DebugConfigurations {
+  provideDebugConfigurations() {
+    return [
+      {
+        type: LANE,
+        request: 'launch',
+        name: 'Debug this Lane file',
+        program: '${file}',
+      },
+    ];
+  }
+
+  resolveDebugConfiguration(folder, config) {
+    const editor = vscode.window.activeTextEditor;
+    const file = editor && editor.document.languageId === LANE ? editor.document.uri.fsPath : undefined;
+    const resolved = debugConfiguration(config, file);
+    if (!resolved) {
+      vscode.window.showInformationMessage('Lane: open a .lane file to debug it, or name one as "program" in launch.json.');
+      return undefined;
+    }
+    return resolved;
+  }
+}
+
 // ---------------------------------------------------------------- activation
 
 function activate(context) {
@@ -271,6 +316,13 @@ function activate(context) {
       if (!doc.isDirty) checker.check(doc);
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => checker.forget(doc)),
+    vscode.debug.registerDebugAdapterDescriptorFactory(LANE, new DebugAdapterFactory()),
+    vscode.debug.registerDebugConfigurationProvider(LANE, new DebugConfigurations()),
+    vscode.debug.registerDebugConfigurationProvider(
+      LANE,
+      { provideDebugConfigurations: () => new DebugConfigurations().provideDebugConfigurations() },
+      vscode.DebugConfigurationProviderTriggerKind.Dynamic,
+    ),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('lane.units')) {
         sizer.configure();

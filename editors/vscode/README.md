@@ -1,8 +1,8 @@
 # Lane for Visual Studio Code
 
 Colouring for Lane's `.lane`, `.recipe` and `.liner` files, the unit part
-of each name dimmed, a context's end line added for you, and
-`lane check` on save. Install it as `editors/README.md` says (copy this
+of each name dimmed, a context's end line added for you, `lane check` on
+save, and a debugger. Install it as `editors/README.md` says (copy this
 folder; nothing to build).
 
 ## Colours
@@ -49,13 +49,78 @@ settings:
 | `lane.units.opacity` | `0.6` | How strongly `lane.units.dim` dims: 1 is not at all, 0.2 the faintest. |
 | `lane.contexts.addEnd` | `true` | When you type the `{` that opens a context, at the end of a `start context_x ...` or `start loop_x ...` line (or the last line of its condition), adds the end line: `{` becomes `{} end loop_x`, and Enter puts `} end loop_x` on its own line under the `start`. Nothing is added if a `} end loop_x` is already there, for undo and redo, or for any other `{`. Undo once to take the end away. (LN-1529) |
 | `lane.check.onSave` | `true` | Runs `lane check --format json` on a `.lane` file when it is opened or saved, and lists what it reports in the Problems panel and as squiggles: errors as errors (red), warnings as warnings (yellow), never a warning in red (LN-1518). Each shows its code (`L0918`) and the compiler's help. If the program can't be loaded (no bakery, a missing recipe), the reason is shown on the file's first line. |
-| `lane.path` | `"lane"` | The `lane` program `lane.check.onSave` runs: `lane` on your PATH, or its full path, for example `C:\lane\language\stage0\target\release\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder. If it can't be run, VS Code says so once and stops checking until you change this setting. |
+| `lane.path` | `"lane"` | The `lane` program `lane.check.onSave` and the debugger run: `lane` on your PATH, or its full path, for example `C:\lane\language\stage0\target\release\lane.exe`. `${workspaceFolder}` stands for the file's workspace folder. If it can't be run, VS Code says so once and stops checking until you change this setting. |
+
+## Debugging
+
+Open a `.lane` file and press F5: the extension starts `lane debug
+--dap` (the `lane` program `lane.path` names), which checks the program
+as `lane run` does and runs it on the Lane VM, stopping where you ask
+(LN-1584). With no `launch.json` it debugs the open file from its
+bakery's `main`; to name another main procedure, arguments, or a file
+for standard input, add a `launch.json` (Run > Add Configuration...,
+then "Lane"):
+
+```json
+{
+  "type": "lane",
+  "request": "launch",
+  "name": "Day 4",
+  "program": "${workspaceFolder}/2015/day04.lane",
+  "main": "solve",
+  "args": [],
+  "input": "input_day04.txt",
+  "stopOnEntry": false
+}
+```
+
+| Field | What it says |
+|-------|--------------|
+| `program` | The `.lane` file, loaded as `lane run` loads it: its project, bakery and modules too. |
+| `main` | The main procedure, as `lane run --main` names it (a procedure, or a start the bakery names). Without it, the bakery's `main`. |
+| `args` | The program's arguments, as after `--` on `lane run`'s command line. |
+| `input` | A file whose bytes are the program's standard input, from the program's folder if the path is relative. Without it, standard input is empty. |
+| `stopOnEntry` | Stop at the main procedure's first statement. |
+
+What you get:
+
+- Breakpoints on a line. A line with no statement of its own moves to
+  the next line of its routine that has one; a line outside every
+  routine is refused, and the breakpoint is shown hollow.
+- Stepping a statement at a time: over (F10), into a call (F11), out of
+  the routine (Shift+F11), continue (F5) and pause.
+- The call stack, each routine at the line it is on.
+- Every local declared so far and every module value, under its name as
+  written, so its unit comes with it (`distance__metres_i = 150`), with
+  its type (`whole range 0 .. 1000`). A fixed-point value shows its real
+  value (`2.35`, type `fixed point, delta 0.05`), a choice its member,
+  text in quotes; a record opens field by field, an array element by
+  element (`[first]`, `[first + 1]`, ...), a queue, set or map item by
+  item. Hovering over a name shows its value, and so does typing a name,
+  or a path into one (`probe__probe.level__metres_q`,
+  `counts__count_i[first + 2]`), in the Debug Console.
+- A run-time check that fails stops the program where it failed, with
+  the check's code and message as `lane run` writes them, and every
+  frame still there to look at. Continuing ends the program with exit
+  code 70, as `lane run` would.
+- The program's output in the Debug Console, standard error in red.
+
+Not yet: stepping backwards (LN-1585), debugging an executable `lane
+build` made (it carries no debug information yet, LN-1586), and a
+program with tasks (LN-1590).
+
+`lane debug --dap` is not tied to VS Code: it speaks the Debug Adapter
+Protocol on standard input and output, so Neovim (nvim-dap), Emacs
+(dape or dap-mode), Helix and Zed can use it through their DAP clients,
+with an adapter whose command is `lane debug --dap` and a launch request
+with the fields above.
 
 ## Trying the text helpers
 
 `lane-text.js` holds the parts that need no editor (finding unit parts,
 deciding whether a `{` opens a context whose end is missing, reading
-`lane check`'s JSON). Try them with Node:
+`lane check`'s JSON, filling in the launch F5 gives with no
+`launch.json`). Try them with Node:
 
 ```
 node editors/vscode/test/lane-text.test.js
