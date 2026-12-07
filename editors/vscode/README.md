@@ -84,9 +84,13 @@ then "Lane"):
 
 What you get:
 
-- Breakpoints on a line. A line with no statement of its own moves to
-  the next line of its routine that has one; a line outside every
-  routine is refused, and the breakpoint is shown hollow.
+- Breakpoints on a line. On a later line of a statement written over
+  several (a record's field, a list's item), the breakpoint moves up to
+  where the statement starts. Any other line with no statement of its
+  own (a blank line, a comment, a loop's end) moves down to the next
+  line of its routine that has one, so in a loop it stops each time
+  round. A line outside every routine is refused, and the breakpoint is
+  shown hollow (LN-1596).
 - Stepping a statement at a time: over (F10), into a call (F11), out of
   the routine (Shift+F11), continue (F5) and pause.
 - The call stack, each routine at the line it is on.

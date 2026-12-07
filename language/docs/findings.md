@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1596 | 14 | 3 | 3 | 9 | 0 | 0 | 0 | 29 |
+| Tooling | 140-1596 | 14 | 1 | 4 | 10 | 0 | 0 | 0 | 29 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **299** | **59** | **124** | **416** | **8** | **1** | **2** | **909** |
+| **Total** | | **299** | **57** | **125** | **417** | **8** | **1** | **2** | **909** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6448,7 +6448,7 @@ Not built.
 The tooling is planned.
 
 #### LN-1583: How Lane is debugged, and whether VS Code gets a Lane debugger
-- Status: decision needed
+- Status: decided (owner, 2026-12-06): (a), Lane's own debugger first, `lane debug --dap`, which the VS Code extension starts (built, LN-1584); debug information in executables follows (LN-1586, LN-1587)
 - Source: the owner's request to start the debugger, 2026-12-06
 - Rules: R15; notes 13.9
 
@@ -6584,7 +6584,7 @@ fields yet, so a check left out because it was proved can't stop the
 program in the debugger, and a target's limits can't be chosen.
 
 #### LN-1596: A breakpoint inside a statement written over several lines moves past it
-- Status: decision needed
+- Status: fixed: decided (owner, 2026-12-06) (b), the statement the line is inside, when no statement is inside that one; a line of a context with no statement of its own still goes to the next statement, which runs each time round (`debug::statements_at`)
 - Source: building `lane debug --dap` (LN-1584), 2026-12-06
 - Rules: related LN-1584
 

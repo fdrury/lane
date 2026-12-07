@@ -5154,9 +5154,9 @@ functions, and there are no built-in one-off forms such as
 
 Two ways in, sharing one view of a program: Lane's own debugger, which
 knows Lane's types, and debug information in every executable, so the
-debuggers people already have step through Lane source too. Which comes
-first, and whether the VS Code extension gets a debugger of its own, is
-LN-1583 (recommended: Lane's own first, as below).
+debuggers people already have step through Lane source too. Lane's own
+comes first, and the VS Code extension starts it as its debugger
+(decided, LN-1583); debug information in executables follows.
 
 - **`lane debug --dap` (LN-1584, built):** the compiler speaks the
   Debug Adapter Protocol (DAP) over standard input and output, running
@@ -5182,8 +5182,15 @@ LN-1583 (recommended: Lane's own first, as below).
   (`run_loop::<true>`). Not yet: programs with tasks (LN-1590), a value
   not assigned yet shown as such (LN-1592), locals of a block that has
   ended hidden (LN-1593), `--ir` programs (LN-1594), `--target` and
-  `--keep-checks` (LN-1595), and a breakpoint on a statement's second
-  line, which moves past the statement (LN-1596).
+  `--keep-checks` (LN-1595).
+  A breakpoint goes on the statements that start on its line. On a
+  later line of a statement written over several (a record's field, a
+  list's item), it goes where that statement starts, a line or more
+  above (decided, LN-1596). On a line no statement starts on and none
+  is written over (a blank line, a comment, a context's end, a line of
+  a context whose statements are below it), it goes on the next line
+  of its routine with a statement, so in a loop it stops each time
+  round.
 - **Stepping backwards (LN-1585):** static memory, no heap, no
   recursion beyond its bound, and a VM that reads its inputs (arguments,
   standard input, files) only through the process built-ins make a run

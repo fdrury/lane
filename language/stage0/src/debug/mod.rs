@@ -1236,8 +1236,13 @@ fn frames_of(vm: &Vm<'_>, top: Span) -> Vec<FrameInfo> {
 }
 
 /// The statements a breakpoint on `line` of file `file` stops at: those
-/// that start on it, or else on the next line of the same routine that
-/// has one. The line it is on, and their first instructions.
+/// that start on it; or else the statement written over several lines
+/// that the line is inside, if no statement is inside that one (LN-1596,
+/// decided (b): a record's field, a list's item, a call's argument stops
+/// where its statement starts, a line above); or else those on the next
+/// line of the same routine that has one (a blank line, a comment, or a
+/// line of a context's that no statement of its own starts on). The line
+/// it is on, and their first instructions.
 fn statements_at(ir: &Ir, file: u16, line: u32) -> Option<(u32, Vec<u32>)> {
     let on = |l: u32| -> Vec<u32> {
         let mut pcs: Vec<u32> = ir
@@ -1253,6 +1258,23 @@ fn statements_at(ir: &Ir, file: u16, line: u32) -> Option<(u32, Vec<u32>)> {
     let pcs = on(line);
     if !pcs.is_empty() {
         return Some((line, pcs));
+    }
+    // The innermost statement written over the line, if it holds no
+    // statement of its own: a context's lines go on to the next statement,
+    // which runs each time round, not the context's start, which runs once.
+    let inside = ir
+        .stmts
+        .iter()
+        .filter(|s| s.span.file == file && s.span.line < line && line <= s.span.end_line)
+        .max_by_key(|s| s.start);
+    if let Some(s) = inside {
+        let holds = ir
+            .stmts
+            .iter()
+            .any(|t| s.start < t.start && t.start < s.end);
+        if !holds {
+            return Some((s.span.line, on(s.span.line)));
+        }
     }
     // The routine the line is in: from its signature to its last
     // statement.

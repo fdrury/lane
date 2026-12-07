@@ -576,15 +576,59 @@ fn a_breakpoint_on_a_line_with_no_statement_moves_or_is_refused() {
     let file = f.path("main.lane");
     let mut c = Client::launch(&file, &[main_arg()]);
     // Line 7 is between routines; line 12 is inside the record on line
-    // 11, so the next statement of `main` is on 15; line 25 is `main`'s
-    // closing brace.
+    // 11, and line 16 inside the list on line 15, so each stops where its
+    // statement starts (LN-1596); line 25 is `main`'s closing brace.
     assert_eq!(
-        c.breakpoints(&file, &[7, 12, 25]),
-        vec![(7, false), (15, true), (25, false)]
+        c.breakpoints(&file, &[7, 12, 16, 25]),
+        vec![(7, false), (11, true), (15, true), (25, false)]
     );
     c.ok("configurationDone", Json::obj([]));
     c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 11)]);
+    c.go("continue");
+    c.event("stopped");
     assert_eq!(c.stack(), vec![("main".to_string(), 15)]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+}
+
+/// A loop with a blank line, a statement over two lines, and its end.
+const LOOP: &str = "constant COUNT__COUNT_I := 3__count_i;
+procedure main(void) {
+    variable items__count_i[COUNT__COUNT_I] range 0 .. 9__count_i := { all := 1__count_i };
+    variable total__count_i range 0 .. 100__count_i := 0__count_i;
+    start loop_add for item__count_i in items__count_i {
+
+        total__count_i := total__count_i
+            + item__count_i;
+        restart loop_add;
+    } end loop_add;
+    write_output(\"{total__count_i}\\n\");
+    return;
+}
+";
+
+#[test]
+fn a_breakpoint_in_a_context_goes_to_the_statement_that_runs_each_time() {
+    let f = Folder::new("loop", &[("main.lane", LOOP)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    // Line 6 is blank in the loop's body and line 8 the second line of
+    // the sum on 7: both stop at the sum each time round, not at the
+    // loop's start (LN-1596). Line 10 is the loop's end: the next
+    // statement is on 11.
+    assert_eq!(
+        c.breakpoints(&file, &[6, 8, 10]),
+        vec![(7, true), (7, true), (11, true)]
+    );
+    c.ok("configurationDone", Json::obj([]));
+    for _ in 0..3 {
+        c.event("stopped");
+        assert_eq!(c.stack(), vec![("main".to_string(), 7)]);
+        c.go("continue");
+    }
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 11)]);
     c.go("continue");
     assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
 }
