@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1629 | 29 | 3 | 4 | 17 | 0 | 0 | 0 | 53 |
+| Tooling | 140-1629 | 29 | 1 | 6 | 17 | 0 | 0 | 0 | 53 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **314** | **59** | **125** | **424** | **8** | **1** | **2** | **933** |
+| **Total** | | **314** | **57** | **127** | **424** | **8** | **1** | **2** | **933** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6947,7 +6947,7 @@ no line (`fail`'s, the entry point's) is CodeView's hidden line
 MSVC and Clang's CodeView do the same.
 
 #### LN-1627: `llvm-symbolizer` names the wrong routine in a routine's later stretch
-- Status: decision needed
+- Status: decided (owner, 2026-12-12): (b), also a public symbol named after the routine at each later stretch
 - Source: checking the PDB with `llvm-symbolizer` (LN-1587), 2026-12-12
 - Rules: related LN-1587
 
@@ -6969,7 +6969,7 @@ Rust (LLVM) does the same as Clang. Recommended: (b), which changes
 only the PDB; (c) if a Windows debugger also gets it wrong.
 
 #### LN-1628: No `.pdata` or `.xdata`, so Windows debuggers may not walk Lane's stack
-- Status: decision needed
+- Status: decided (owner, 2026-12-12): (c), `.pdata` and `.xdata` only with `--debug-info`, in sections after the image, so a build without the flag is unchanged
 - Source: building the PDB (LN-1587), 2026-12-12
 - Rules: R110; related LN-1617
 
