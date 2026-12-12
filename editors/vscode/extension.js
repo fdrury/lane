@@ -1,15 +1,15 @@
 // The Lane extension's code: the unit part of a name dimmed
 // (LN-1535), a context's end line added when its `{` is typed (LN-1529),
 // `lane check` on save, its warnings as warnings, never as errors
-// (LN-1518), and the `lane` debug type, which starts `lane debug --dap`
-// (LN-1584). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
+// (LN-1518), the `lane` debug type, which starts `lane debug --dap`
+// (LN-1584), and its Step Back Into button (LN-1620). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
 // Plain JavaScript with no dependencies, so the folder installs as it is.
 'use strict';
 
 const vscode = require('vscode');
 const childProcess = require('child_process');
 const path = require('path');
-const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration } = require('./lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration, stepBackIntoTarget } = require('./lane-text');
 
 const LANE = 'lane';
 // Whole documents up to this size get their unit parts found at once;
@@ -289,6 +289,24 @@ class DebugConfigurations {
   }
 }
 
+/**
+ * Step Back Into (LN-1620): DAP has one step back, which `lane debug`
+ * makes go over a call (LN-1602), so going back into one is a request of
+ * Lane's own, `stepBackInto`, sent from the debug toolbar's button.
+ */
+async function stepBackInto() {
+  const target = stepBackIntoTarget(vscode.debug.activeStackItem, vscode.debug.activeDebugSession);
+  if (!target) {
+    vscode.window.showInformationMessage('Lane: Step Back Into works while a Lane program is stopped in the debugger.');
+    return;
+  }
+  try {
+    await target.session.customRequest('stepBackInto', { threadId: target.threadId });
+  } catch (e) {
+    vscode.window.showErrorMessage(`Lane: Step Back Into: ${e && e.message ? e.message : e}`);
+  }
+}
+
 // ---------------------------------------------------------------- activation
 
 function activate(context) {
@@ -323,6 +341,7 @@ function activate(context) {
       { provideDebugConfigurations: () => new DebugConfigurations().provideDebugConfigurations() },
       vscode.DebugConfigurationProviderTriggerKind.Dynamic,
     ),
+    vscode.commands.registerCommand('lane.stepBackInto', stepBackInto),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('lane.units')) {
         sizer.configure();

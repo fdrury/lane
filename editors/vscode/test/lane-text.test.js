@@ -3,7 +3,7 @@
 'use strict';
 
 const assert = require('assert');
-const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration } = require('../lane-text');
+const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration, stepBackIntoTarget } = require('../lane-text');
 
 let passed = 0;
 function test(name, body) {
@@ -134,6 +134,20 @@ test('F5 with no launch.json debugs the open Lane file', () => {
   assert.deepStrictEqual(debugConfiguration(own, '/w/other.lane'), own);
   assert.strictEqual(debugConfiguration({ type: 'lane', request: 'launch', name: 'x' }, '/w/a.LANE').program, '/w/a.LANE');
   assert.strictEqual(debugConfiguration({ type: 'lane', request: 'launch', name: 'x' }, undefined), undefined);
+});
+
+test('Step Back Into goes to the focused Lane session and thread', () => {
+  const lane = { id: 's1', type: 'lane' };
+  // The focused thread or stack frame names the thread.
+  assert.deepStrictEqual(stepBackIntoTarget({ session: lane, threadId: 3 }, lane), { session: lane, threadId: 3 });
+  assert.deepStrictEqual(stepBackIntoTarget({ session: lane, threadId: 1, frameId: 7 }, lane), { session: lane, threadId: 1 });
+  // Nothing focused (or VS Code before 1.90, with no activeStackItem), or
+  // a focus in another session: the VM's one thread.
+  assert.deepStrictEqual(stepBackIntoTarget(undefined, lane), { session: lane, threadId: 1 });
+  assert.deepStrictEqual(stepBackIntoTarget({ session: { id: 's2', type: 'lane' }, threadId: 5 }, lane), { session: lane, threadId: 1 });
+  // No session, or one that isn't Lane's: nothing to send.
+  assert.strictEqual(stepBackIntoTarget(undefined, undefined), undefined);
+  assert.strictEqual(stepBackIntoTarget({ session: { id: 'p', type: 'python' }, threadId: 1 }, { id: 'p', type: 'python' }), undefined);
 });
 
 console.log(`${passed} test(s) passed`);

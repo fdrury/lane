@@ -160,4 +160,19 @@ function debugConfiguration(config, file) {
   return c;
 }
 
-module.exports = { unitRanges, contextToClose, contextEnd, severityName, parseCheck, debugConfiguration };
+// Where Step Back Into (LN-1620) sends `stepBackInto`: the focused Lane
+// debug session and the thread VS Code has in focus. `item` is
+// `vscode.debug.activeStackItem` (a thread or a stack frame, both with
+// `session` and `threadId`; VS Code 1.90 and later, undefined before or
+// when nothing is focused), `session` is `vscode.debug.activeDebugSession`.
+// The VM has one thread, 1, which is used when nothing better is known.
+// Returns { session, threadId }, or undefined when no Lane session is
+// focused.
+function stepBackIntoTarget(item, session) {
+  if (!session || session.type !== 'lane') return undefined;
+  const sameSession = item && item.session && item.session.id === session.id;
+  const threadId = sameSession && Number.isInteger(item.threadId) ? item.threadId : 1;
+  return { session, threadId };
+}
+
+module.exports = { unitRanges, contextToClose, contextEnd, severityName, parseCheck, debugConfiguration, stepBackIntoTarget };

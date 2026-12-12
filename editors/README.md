@@ -200,8 +200,12 @@ client can start it. In Neovim (nvim-dap), Emacs (dape or dap-mode),
 Helix and Zed, declare an adapter whose command is `lane debug --dap`
 and a `launch` request with `program` (the `.lane` file) and, if
 needed, `main`, `args`, `input` and `stopOnEntry`, as
-[`vscode/README.md`](vscode/README.md) describes. Only VS Code's has
-been tried.
+[`vscode/README.md`](vscode/README.md) describes. Step back, reverse
+continue, and Step Back Into, a request of Lane's own (`stepBackInto`,
+with a `threadId`, LN-1620), work from any client that can send them;
+a DAP client sends only the requests DAP has unless it is told
+otherwise, so Step Back Into needs a key or command of its own there.
+Only VS Code's has been tried.
 
 ## Install in Notepad++
 

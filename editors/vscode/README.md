@@ -112,39 +112,59 @@ What you get:
   frame still there to look at. Continuing ends the program with exit
   code 70, as `lane run` would.
 - The program's output in the Debug Console, standard error in red.
-- Stepping backwards (LN-1585): Step Back goes to the statement before
-  this one in the same routine, over a call as Step Over (F10) goes
-  forward over one, or out to the statement that called this routine
-  if this is its first (LN-1602); to go back into a call, set a
-  breakpoint in it and use Reverse Continue (a Step Back Into button is
-  LN-1620). Reverse Continue goes to the last place before this one where a
-  breakpoint stops (the breakpoints set now), or to the program's start
-  if there is none. Both work from a failed check, to see how a value
-  got out of its range. Going on forward after going back replays the
-  same run: output already shown isn't shown again, a file is written
-  once, and standard input and files are read once, their bytes
-  recorded the first time. The debugger keeps a copy of the program's
+- Stepping backwards (LN-1585), with three buttons on the debug toolbar:
+  - **Step Back** goes to the statement before this one in the same
+    routine, over a call as Step Over (F10) goes forward over one, or
+    out to the statement that called this routine if this is its first
+    (LN-1602).
+  - **Step Back Into**, the Lane extension's own button beside it (an
+    arrow going left into a bracket; also "Lane: Step Back Into" in the
+    Command Palette while a Lane program is stopped), goes to the
+    statement that ran just before, wherever it is, so into a call that
+    has just returned, at its last statement (LN-1620). From the line
+    after `far__metres_i := twice__metres_i(distance__metres_i);`, Step
+    Back goes to that line, before the call; Step Back Into goes to
+    `twice__metres_i`'s `return`, with its result made. It is Step Into
+    run backwards, as gdb's `reverse-step` is to `reverse-next`.
+  - **Reverse Continue** goes to the last place before this one where a
+    breakpoint stops (the breakpoints set now), or to the program's
+    start if there is none.
+
+  All three work from a failed check, to see how a value got out of its
+  range: Step Back and Step Back Into go first to the start of the
+  statement that failed. At the program's start they stay there and say
+  so. Going on forward after going back replays the same run: output
+  already shown isn't shown again, a file is written once, and standard
+  input and files are read once, their bytes recorded the first time. The debugger keeps a copy of the program's
   state every 10,000 statements or so, and goes back by replaying from
   the copy before; the copies and the recorded input are kept within
   about 256 MiB, and past that it keeps fewer copies, so going back
   replays further.
 
-Not yet: debugging an executable `lane
-build` made (it carries no debug information yet, LN-1586), and a
-program with tasks (LN-1590).
+Not yet: a program with tasks (LN-1590). This extension debugs a
+program on the Lane VM; an executable `lane build --debug-info` made is
+debugged with the debuggers already there, reading the debug
+information written beside it (LN-1586, LN-1587): gdb on Windows so
+far; LLDB, Linux and the debuggers that read a PDB are not checked yet
+(LN-1613, LN-1614, LN-1629).
 
 `lane debug --dap` is not tied to VS Code: it speaks the Debug Adapter
 Protocol on standard input and output, so Neovim (nvim-dap), Emacs
 (dape or dap-mode), Helix and Zed can use it through their DAP clients,
 with an adapter whose command is `lane debug --dap` and a launch request
-with the fields above.
+with the fields above. Step Back Into is a request of Lane's own, which
+DAP doesn't have: a client sends `stepBackInto` with `{ "threadId": 1 }`,
+as it sends `stepBack`, and gets the same answer and a `stopped` event,
+after a `continued` event, since a client can't know that a request of
+Lane's own sets the program going.
 
 ## Trying the text helpers
 
 `lane-text.js` holds the parts that need no editor (finding unit parts,
 deciding whether a `{` opens a context whose end is missing, reading
 `lane check`'s JSON, filling in the launch F5 gives with no
-`launch.json`). Try them with Node:
+`launch.json`, choosing the session and thread Step Back Into goes
+to). Try them with Node:
 
 ```
 node editors/vscode/test/lane-text.test.js

@@ -2,7 +2,7 @@
   "name": "lane-language",
   "displayName": "Lane",
   "description": "Syntax colouring, dimmed unit parts, context ends, lane check on save, and a debugger for the Lane programming language",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,
@@ -18,7 +18,8 @@
   "activationEvents": [
     "onLanguage:lane",
     "onDebugResolve:lane",
-    "onDebugDynamicConfigurations:lane"
+    "onDebugDynamicConfigurations:lane",
+    "onCommand:lane.stepBackInto"
   ],
   "contributes": {
     "languages": [
@@ -126,6 +127,30 @@
         ]
       }
     ],
+    "commands": [
+      {
+        "command": "lane.stepBackInto",
+        "title": "Step Back Into",
+        "category": "Lane",
+        "icon": "$(sign-in)",
+        "enablement": "debugType == 'lane' && debugState == 'stopped'"
+      }
+    ],
+    "menus": {
+      "debug/toolBar": [
+        {
+          "command": "lane.stepBackInto",
+          "when": "debugType == 'lane' && debugState == 'stopped'",
+          "group": "navigation@51"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "lane.stepBackInto",
+          "when": "debugType == 'lane' && debugState == 'stopped'"
+        }
+      ]
+    },
     "configuration": {
       "title": "Lane",
       "properties": {
