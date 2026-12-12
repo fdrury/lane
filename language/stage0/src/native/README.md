@@ -549,7 +549,10 @@ signature come from a SHA-256 of both files, never the clock.
   bytes of headers (a program with no `.data`), `SizeOfHeaders`, which
   moves each section 512 bytes on in the file, never in memory. For
   example, a 5,120-byte program becomes 6,144 bytes, with a 65,536-byte
-  PDB.
+  PDB. Then `.pdata` and `.xdata`, the x64 unwind tables (data directory
+  3), each on pages of its own, so that Windows debuggers walk Lane's
+  stack (LN-1628, see Unwinding below); they add their file bytes, a
+  page or more each of the image, and data directory 3 to what differs.
 - **What the executable gains, Linux:** `.gnu_debuglink` (the `.debug`
   file's name, and its CRC-32, which gdb checks) and section headers
   naming it and the loaded parts, after the last loaded page; only the
@@ -584,8 +587,9 @@ signature come from a SHA-256 of both files, never the clock.
   and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
   per stretch of a routine's code); the global symbols (`S_PROCREF`,
   `S_GDATA32`, `S_UDT`) and public symbols (`S_PUB32`) with their hash
-  tables. `llvm-pdbutil dump --all` reads every stream without a
-  warning.
+  tables, and a second `S_PUB32` named after a routine at each of its
+  later stretches, which LLVM's tools fall back to (LN-1627).
+  `llvm-pdbutil dump --all` reads every stream without a warning.
 - **Lines:** from the tags the listing gives every instruction: a source
   operation is on its own line; inserted code (a prologue, a check's
   compare, its failure path at the end of the routine, a conversion) is
@@ -614,8 +618,42 @@ signature come from a SHA-256 of both files, never the clock.
   rbp, and each return's `pop rbp`. `fail` and `fail_bounds` are
   described too, so a backtrace from a failed check reaches it; the entry
   point ends every backtrace. The other runtime routines have no
-  description (LN-1617). Windows debuggers unwind x64 through the
-  image's `.pdata` and `.xdata`, which Lane doesn't write (LN-1628).
+  description (LN-1617).
+- **Unwinding, Windows (`unwind.rs`, LN-1628):** Windows unwinds x64
+  through the image's `.pdata` (a sorted table of code ranges, each
+  naming its unwind information) and `.xdata` (the unwind information:
+  the prologue's codes, newest first). They are worked out from the
+  machine code itself, with the crate's decoder: every path from each
+  routine's entry is followed, and each instruction's stack state
+  (what is pushed, reserved, and whether rbp is the frame) is known; an
+  instruction that moves `rsp` or `rbp` in a way no unwind code
+  describes stops the build (L0701), so a table is never wrong in
+  silence. A model of Windows' own unwinder (`RtlVirtualUnwind`'s
+  rules: the prologue's codes, the epilogue read from the code, chained
+  information) then checks every instruction reached, and
+  `unwind_tests.rs` has Windows itself (`RtlVirtualUnwind`) walk the
+  stack from every instruction that `values` and `fails` run. A Lane
+  routine's prologue (`push rbp; mov rbp, rsp; sub rsp, N`, then
+  `mov [rbp-8], r12` and so on) is described as the equivalent `push
+  rbp; sub rsp, 16F; lea rbp, [rsp+16F]; sub rsp, N-16F`, since
+  Windows counts saved registers up from `rsp`, not down from `rbp`
+  (F is the frame offset, enough 16-byte steps to cover the saves).
+  The runtime routines are described as their prologues are written
+  (`start`: `sub rsp, 0x28`; `fail`: `push rbx; push rsi; sub rsp,
+  0x88`); the routines that touch neither `rsp` nor a kept register
+  (`fmt_i64`, `text_size`, ...) are leaves, with no entry, as Windows
+  allows. A routine split into stretches (another compiled in its
+  middle), and a stretch of a routine's body where it has pushed or
+  reserved more (an argument area, a value pushed for a while), has an
+  entry of its own, chained to the routine's first (`UNW_FLAG_CHAININFO`),
+  as MSVC chains the parts of a routine it splits; Windows then takes
+  them as one routine, so a jump between them isn't read as a return.
+  The runtime's `open` has three entries (reading, writing, appending),
+  each with the same prologue, that jump into one body: each entry's
+  prologue is an entry of its own, and the code past it is `open`'s,
+  chained.
+  The main procedure keeps its caller's r12 to r15 in static memory
+  (LN-1125), which no unwind code can say (LN-1630).
 - **Values:** each parameter and local where the code keeps it: a frame
   slot, a home register (r12 to r15, 13.1a rule 1, for the whole
   routine), static memory (module-level values and the main procedure's
