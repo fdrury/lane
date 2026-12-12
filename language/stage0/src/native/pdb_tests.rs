@@ -845,6 +845,29 @@ fn routines_and_values_are_symbols() {
     for n in ["main", "total__count_i", "start"] {
         assert!(publics.iter().any(|p| p == n), "{n}");
     }
+    // Each of main's later stretches has a public named main too (LN-1627
+    // (b)), so a reader that names an address by the public before it, as
+    // LLVM's do, names main there and not the routine compiled before.
+    let by_address: Vec<((u32, u32), String)> = (0..map_len / 4)
+        .map(|k| {
+            let at = le32(psi, 28 + hash_len + 4 * k) as usize;
+            (
+                (le16(syms, at + 12), le32(syms, at + 8)),
+                zstr(syms, at + 14),
+            )
+        })
+        .collect();
+    assert_eq!(publics.iter().filter(|p| *p == "main").count(), 3);
+    for &(start, len) in &sepcodes["main"] {
+        for inside in [start, start + len / 2, start + len - 1] {
+            let before = by_address
+                .iter()
+                .rev()
+                .find(|(place, _)| *place <= (1, inside))
+                .unwrap();
+            assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
+        }
+    }
 }
 
 // ----- types ------------------------------------------------------------------------------
