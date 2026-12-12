@@ -100,8 +100,13 @@ COMMANDS
       record and an array opened field by field and element by
       element. A run-time check that fails stops the program where it
       failed, with its code and message as `lane run` writes them; going
-      on ends it with exit code 70. Stepping backwards is not built yet
-      (LN-1585).
+      on ends it with exit code 70. It steps backwards too, from a
+      failed check as well: Step Back (`stepBack`) goes back a
+      statement, over a call as Step Over goes over one; Step Back Into
+      (`stepBackInto`, a request of Lane's own, which the Lane
+      extension's button sends) goes back into the end of a call that
+      just returned; Reverse Continue goes back to the last breakpoint.
+      The run is replayed: output is shown and files written only once.
 
   test [<file.lane> | <folder>]...
       Runs the project's tests on the VM and says which pass: each start
