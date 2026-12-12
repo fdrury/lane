@@ -1,7 +1,7 @@
 # Native back end (phase 1): x86-64 for Windows and Linux
 
 `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
-[--listing <file> [--listing-format json]]` compiles a program to an
+[--listing <file> [--listing-format json]] [--debug-info]` compiles a program to an
 x86-64 executable: a Windows console executable
 (`windows-x86-64`, the default on Windows) or a static Linux executable
 (`linux-x86-64`). Nothing else is involved: no C compiler, no linker, no
@@ -54,9 +54,12 @@ frame and static-memory layout, and the encoding.
 | `x86.rs` | The x86-64 encoder; it records where each instruction starts, and its tag |
 | `disasm.rs` | A decoder for the forms the encoder writes, sharing no code with it, for the listing |
 | `listing.rs` | `--listing`: the code traced to its source, the catalogue of inserted code, the summary |
+| `dwarf.rs` | `--debug-info`: DWARF 4 sections from a plain description of the program |
+| `codegen/debuginfo.rs` | That description: lines from the listing's tags, routines and frames, values and their types |
+| `dwarf_tests.rs` | The DWARF read back by a decoder sharing no code with `dwarf.rs`, and the loaded bytes unchanged |
 | `certify.rs` | `--proven` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
-| `elf.rs` | The ELF64 executable writer (static, no interpreter, no sections) |
+| `elf.rs` | The ELF64 executable writer (static, no interpreter; section headers only with `--debug-info`) |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
 | `agree.rs` | The tests' second engine: each program the tests run on the VM, built and run natively too |
 | `listing_tests.rs` | The listing against the executable, and scans for code that can never run |
@@ -512,6 +515,81 @@ decoded by `disasm.rs`, which shares no code with the encoder and
 refuses any form the encoder doesn't write. A tested property: the
 listed bytes, concatenated, are the code section, on both targets. The
 executable is the same with or without `--listing` (R34).
+
+## Debug information (`--debug-info`, LN-1586)
+
+`lane build ... --debug-info` adds DWARF debug information, so gdb and
+LLDB (and the editors that drive them) stop on a Lane line, step a
+statement at a time, show the call stack by routine name and line, and
+print values by their names as written. Without the flag the executable
+is what it always was, byte for byte. With it, the code and the data are
+the same bytes at the same addresses (`dwarf_tests.rs` checks both
+targets): the debug sections follow every loaded byte, so the listing,
+`--proven` and R110's promise (a proven build is the development build)
+hold for the code that runs.
+
+- **Where:** on Linux, the sections are after the last loaded byte, from a
+  page boundary, and never loaded; section headers name them and the
+  loaded parts (`.text`, `.rodata`, `.data`, `.bss`), which the file had
+  none of; only the ELF header's three section-header fields change, and
+  the header page isn't loaded. On Windows, they are sections after
+  `.bss`, named through the COFF string table (`/4`, as MinGW names its
+  DWARF sections), read-only and discardable. PE has no section the
+  loader skips, so Windows maps them too, after the data; the image's own
+  sections keep their bytes and addresses, and the headers differ in the
+  section count, the string table's place, the image's size and, when
+  the section table outgrows the headers, their size (which moves the
+  sections in the file, never in memory, LN-1611).
+- **Sections:** DWARF 4 (`dwarf.rs` says why not 5): `.debug_abbrev`,
+  `.debug_info`, `.debug_line`, `.debug_str`, `.debug_ranges`,
+  `.debug_aranges` and `.debug_frame`. The compile unit is the whole
+  program, in C99's terms (Lane names are C identifiers).
+- **Lines:** from the tags the listing gives every instruction: a source
+  operation is on its own line; inserted code (a prologue, a check's
+  compare, its failure path at the end of the routine, a conversion) is
+  on the line that caused it, as the listing attributes it, so a
+  backtrace from a failed check names the check's line. A row is a
+  statement start (`is_stmt`) only where a statement's code starts and
+  at a routine's first instruction; the failure paths never are. A
+  statement written over several lines that holds no statement has a
+  statement row of no length, at its start, for each later line no
+  statement starts on, so a breakpoint there stops where the statement
+  starts, as in `lane debug` (LN-1596). The runtime and generated
+  routines have no rows, so stepping goes over them.
+- **Routines:** each Lane routine by its name as written, with its code
+  (in two or more ranges when another routine was compiled in the
+  middle of it), and the initialization of module-level values; each
+  runtime routine by its name (`fail`, `out`, `start`).
+- **Unwinding:** `.debug_frame` describes the fixed frame: `push rbp; mov
+  rbp, rsp` (CFA = rbp + 16 after it), the home registers saved below
+  rbp, and each return's `pop rbp`. `fail` and `fail_bounds` are
+  described too, so a backtrace from a failed check reaches it; the entry
+  point ends every backtrace. The other runtime routines have no
+  description (LN-1617).
+- **Values:** each parameter and local where the code keeps it: a frame
+  slot, a home register (r12 to r15, 13.1a rule 1, for the whole
+  routine), static memory (module-level values and the main procedure's
+  locals, LN-1125), or the address in an argument word (a parameter
+  passed by address). A value shows before its statement has run, and
+  after its block ends (LN-1615).
+- **Types:** a whole number is a signed base type named by its unit
+  (`metres_i`; `whole` for a name with none), sized as stored; fixed
+  point is `DW_ATE_signed_fixed` with `DW_AT_binary_scale` (delta
+  1/2^k), `DW_AT_decimal_scale` (1/10^k) or `DW_AT_small` (1/N, GNAT's
+  numerator and denominator), so a debugger that knows them shows the
+  real value; floats, flags (`DW_ATE_boolean`) and characters; text as a
+  structure of its length and its characters (`text[16]`), or, as a
+  parameter, its characters in use; records as structures with their
+  fields as written; arrays with their counts (a parameter's read from
+  its length word); choices as enumerations of their members; nullable
+  values as their value and a `present` flag; collections as their
+  count, head and capacity, then their items (and a map's values).
+
+What the debuggers show, checked with gdb 10.2 on Windows: breakpoints
+by `file.lane:line` and by routine, `next`, `step`, `finish`, `bt` with
+Lane names and lines, and every value above but fixed point, which gdb
+shows from 11 on (LN-1612). LLDB could not be run here (LN-1613), nor a
+debugger on Linux (LN-1614).
 
 ## Stack
 

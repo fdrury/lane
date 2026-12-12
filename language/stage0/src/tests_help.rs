@@ -476,3 +476,29 @@ fn an_unknown_start_names_the_file_and_the_starts() {
         "{shown}"
     );
 }
+
+/// `lane help` documents every flag `lane build` takes, `--debug-info`
+/// (LN-1586) among them, in the command's own section.
+#[test]
+fn help_documents_every_flag_of_build() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  build <file.lane>").expect("a build section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    for flag in [
+        "--main",
+        "--target",
+        "-o out",
+        "--keep-checks",
+        "--debug-info",
+        "--listing <file>",
+        "--listing-format",
+        "--proven",
+        "--format json",
+        "--ir <file.ir>",
+    ] {
+        assert!(
+            section.contains(flag),
+            "`lane help` doesn't document `lane build {flag}`"
+        );
+    }
+}
