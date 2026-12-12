@@ -1213,8 +1213,20 @@ pub fn build_ir_debug(
             // A PDB, which a debug directory entry names; its GUID, in
             // both files, is from a hash of both, so a build is the same
             // bytes each time.
+            // With the unwind information Windows debuggers walk the stack
+            // by (LN-1628), read back from the code.
             DebugPlace::Separate { name } => {
-                match cg.img.write_with_codeview(&code, entry_offset, name) {
+                let unwind = super::unwind::describe(&code.code, &code.names).map_err(|e| {
+                    Diagnostic::error(
+                        "L0701",
+                        Span::default(),
+                        format!("internal code generation error: the unwind information: {e}"),
+                    )
+                })?;
+                match cg
+                    .img
+                    .write_with_codeview(&code, entry_offset, name, Some(&unwind))
+                {
                     Ok((mut exe, guid_at)) => {
                         let input = super::pdb::Input {
                             unit: &unit,

@@ -7,6 +7,11 @@
 //! - `.data`: initialised static memory (read, write);
 //! - `.bss`: zero-initialised static memory (read, write, no file bytes).
 //!
+//! With `--debug-info`, sections follow them that move none of their bytes
+//! or addresses: the DWARF sections (`=embedded`), or `.dbgdir`, naming the
+//! PDB, then `.pdata` and `.xdata`, the code's unwind information
+//! (`unwind.rs`).
+//!
 //! Code reaches data and imports only through RIP-relative operands, so
 //! the image needs no base relocations and can be loaded anywhere (ASLR).
 //! The import address table lives in `.rdata` and is named by data
@@ -15,6 +20,7 @@
 //! The output is deterministic: the time stamp is zero and nothing depends
 //! on the host.
 
+use super::unwind::Unwind;
 use super::x86::{Assembled, Symbol};
 
 const IMAGE_BASE: u64 = 0x1_4000_0000;
@@ -396,7 +402,7 @@ impl Image {
         entry: usize,
         debug: &[(&str, Vec<u8>)],
     ) -> Result<Vec<u8>, PeError> {
-        self.write_image(code, entry, debug, None)
+        self.write_image(code, entry, debug, None, None)
             .map(|(exe, _)| exe)
     }
 
@@ -406,6 +412,9 @@ impl Image {
     /// GUID, age 1, and `pdb`, a file name with no folder). The image's
     /// own sections keep their bytes, their addresses and their place in
     /// the file (but when the headers grow, as for `write_with_debug`).
+    /// With `unwind` (LN-1628), the code's unwind information follows in
+    /// two sections more, `.pdata` (data directory 3, the exception table)
+    /// and `.xdata`, so that a debugger on Windows can walk the stack.
     /// Returns the executable, with the GUID zero, and the GUID's offset
     /// in it, for the caller to fill in once it is known.
     pub fn write_with_codeview(
@@ -413,8 +422,9 @@ impl Image {
         code: &Assembled,
         entry: usize,
         pdb: &str,
+        unwind: Option<&Unwind>,
     ) -> Result<(Vec<u8>, usize), PeError> {
-        self.write_image(code, entry, &[], Some(pdb))
+        self.write_image(code, entry, &[], Some(pdb), unwind)
             .map(|(exe, at)| (exe, at.unwrap_or(0)))
     }
 
@@ -424,6 +434,7 @@ impl Image {
         entry: usize,
         debug: &[(&str, Vec<u8>)],
         codeview: Option<&str>,
+        unwind: Option<&Unwind>,
     ) -> Result<(Vec<u8>, Option<usize>), PeError> {
         self.check_size()?;
         if self.stack_commit > self.stack_reserve {
@@ -489,6 +500,16 @@ impl Image {
             b.push(0);
             (rva, b)
         });
+        // The unwind information: `.pdata`, then the `.xdata` it points
+        // into, each on pages of its own.
+        let unwind_rvas = unwind.map(|u| {
+            let (pdata_len, xdata_len) = u.sizes();
+            let pdata = image_size;
+            image_size += span(pdata_len as u64).max(SECTION_ALIGN as u64);
+            let xdata = image_size;
+            image_size += span(xdata_len as u64).max(SECTION_ALIGN as u64);
+            (pdata, xdata)
+        });
         // Every RVA and size below is at most image_size.
         if image_size > u32::MAX as u64 {
             return Err(PeError::TooLarge);
@@ -501,6 +522,13 @@ impl Image {
             image_size as u32,
         );
         let import_off = import_off as u32;
+        let unwind_tables = match (unwind, unwind_rvas) {
+            (Some(u), Some((pdata, xdata))) => {
+                let (p, x) = u.tables(text_rva, xdata as u32);
+                Some((pdata as u32, p, xdata as u32, x))
+            }
+            _ => None,
+        };
 
         let imports = if self.dlls.is_empty() {
             None
@@ -591,6 +619,7 @@ impl Image {
                 bytes: Some(bytes.as_slice()),
             });
         }
+        let dbgdir_index = sections.len();
         if let Some((rva, bytes)) = &dbgdir {
             sections.push(Section {
                 name: *b".dbgdir\0",
@@ -600,12 +629,29 @@ impl Image {
                 bytes: Some(bytes.as_slice()),
             });
         }
+        if let Some((pdata_rva, pdata, xdata_rva, xdata)) = &unwind_tables {
+            for (name, rva, bytes) in [
+                (*b".pdata\0\0", pdata_rva, pdata),
+                (*b".xdata\0\0", xdata_rva, xdata),
+            ] {
+                sections.push(Section {
+                    name,
+                    characteristics: SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ,
+                    rva: *rva,
+                    virtual_size: bytes.len() as u32,
+                    bytes: Some(bytes.as_slice()),
+                });
+            }
+        }
         // The debug sections' headers may need the headers to grow, which
         // moves the image's sections in the file, never in memory.
         let headers_end =
             PE_OFFSET + 4 + 20 + OPTIONAL_HEADER_SIZE + SECTION_HEADER_SIZE * sections.len() as u32;
         let headers_size = align_up(headers_end, FILE_ALIGN);
-        let own = sections.len() - debug.len() - dbgdir.is_some() as usize;
+        let own = sections.len()
+            - debug.len()
+            - dbgdir.is_some() as usize
+            - 2 * unwind_tables.is_some() as usize;
 
         // File placement.
         let mut file_pos = headers_size;
@@ -702,6 +748,10 @@ impl Image {
             let (rva, size) = match (&imports, i) {
                 (Some(im), 1) => (im.directory_rva, im.directory_size),
                 (Some(im), 12) => (im.iat_rva, im.iat_size),
+                (_, 3) => match &unwind_tables {
+                    Some((rva, pdata, ..)) => (*rva, pdata.len() as u32),
+                    None => (0, 0),
+                },
                 (_, 6) => match &dbgdir {
                     Some((rva, _)) => (*rva, DEBUG_DIRECTORY_SIZE),
                     None => (0, 0),
@@ -744,7 +794,7 @@ impl Image {
         // The CodeView record's place in the file, in the debug directory
         // entry, and the GUID's, for the caller.
         let guid = dbgdir.as_ref().map(|_| {
-            let (pointer, _) = raw[sections.len() - 1];
+            let (pointer, _) = raw[dbgdir_index];
             let at = (pointer + 24) as usize;
             let record = pointer + DEBUG_DIRECTORY_SIZE;
             out[at..at + 4].copy_from_slice(&record.to_le_bytes());

@@ -1407,10 +1407,11 @@ fn contribution(b: &mut Vec<u8>, sect: u16, offset: u32, size: u32, chars: u32) 
 fn dbi_stream(w: &Writer, sym_bytes: usize, c13_bytes: usize, files: &[String]) -> Vec<u8> {
     let input = w.input;
     let fields: Vec<(String, u32, u32, u32)> = input.sections.iter().map(section_fields).collect();
-    // The module's contributions: every section but `.dbgdir`.
+    // The module's contributions: every section but the linker's own,
+    // `.dbgdir`, `.pdata` and `.xdata`.
     let mut contribs = Vec::new();
     for (k, (name, size, _, chars)) in fields.iter().enumerate() {
-        if name != ".dbgdir" {
+        if ![".dbgdir", ".pdata", ".xdata"].contains(&name.as_str()) {
             contribs.push((k as u16 + 1, *size, *chars));
         }
     }
