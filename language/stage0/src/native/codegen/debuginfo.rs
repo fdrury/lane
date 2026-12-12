@@ -163,6 +163,12 @@ impl<'p> Cg<'p> {
             *e = (*e).max(k);
         }
         let stubs: std::collections::HashSet<usize> = trace.stubs.iter().map(|s| s.0).collect();
+        let starts: std::collections::HashSet<(u16, u32)> = self
+            .ir
+            .stmts
+            .iter()
+            .map(|s| (s.span.file, s.span.line))
+            .collect();
         let mut types = Types {
             cg: self,
             opts,
@@ -175,7 +181,7 @@ impl<'p> Cg<'p> {
                 continue;
             }
             for (k, &(lo, hi)) in ranges.iter().enumerate() {
-                let rows = self.rows(code, trace, &stmt_at, &stubs, lo, hi, k == 0);
+                let rows = self.rows(code, trace, &stmt_at, &starts, &stubs, lo, hi, k == 0);
                 if !rows.is_empty() {
                     u.sequences.push(dwarf::Sequence { rows, end: hi });
                 }
@@ -227,6 +233,7 @@ impl<'p> Cg<'p> {
                         .collect(),
                 }),
                 outermost: false,
+                stack: Vec::new(),
                 artificial: r.func.is_none(),
                 vars,
             });
@@ -295,13 +302,15 @@ impl<'p> Cg<'p> {
     }
 
     /// The line rows of the code from `lo` to `hi`, one of a Lane routine's
-    /// ranges (`first`: the one it starts with).
+    /// ranges (`first`: the one it starts with). `starts` holds each
+    /// (file, line) a statement starts on.
     #[allow(clippy::too_many_arguments)]
     fn rows(
         &self,
         code: &Assembled,
         trace: &Trace,
         stmt_at: &HashMap<usize, usize>,
+        starts: &std::collections::HashSet<(u16, u32)>,
         stubs: &std::collections::HashSet<usize>,
         lo: u64,
         hi: u64,
@@ -328,6 +337,31 @@ impl<'p> Cg<'p> {
                 if !stubs.contains(&m.at) {
                     span = self.ir.stmts[k].span;
                     is_stmt = true;
+                    // A statement written over several lines that holds
+                    // no statement: each later line no statement starts
+                    // on is a statement row here too, of no length, so a
+                    // breakpoint on it stops where the statement starts
+                    // (LN-1596); the statement's own row comes last, and
+                    // gives this address its line.
+                    let s = &self.ir.stmts[k];
+                    let holds = self
+                        .ir
+                        .stmts
+                        .get(k + 1)
+                        .is_some_and(|t| s.start < t.start && t.start < s.end);
+                    if !holds {
+                        for line in span.line + 1..=span.end_line {
+                            if !starts.contains(&(span.file, line)) {
+                                rows.push(dwarf::Row {
+                                    offset: m.at as u64,
+                                    file: span.file as u32 + 1,
+                                    line,
+                                    column: 0,
+                                    is_stmt: true,
+                                });
+                            }
+                        }
+                    }
                 }
             }
             let row = dwarf::Row {
