@@ -249,6 +249,13 @@ impl Arr {
         }
     }
 
+    /// Where the items this array shares are kept, and all of them (more
+    /// than its own, for a window): for a debugger measuring what its
+    /// copies of the program's state keep (LN-1585).
+    pub(crate) fn storage(&self) -> (*const Vec<Value>, &[Value]) {
+        (Rc::as_ptr(&self.data), self.data.as_slice())
+    }
+
     /// The items, for changing: copied first if they are shared or a
     /// window (copy on write, as `Rc::make_mut`).
     pub(crate) fn make_mut(&mut self) -> &mut [Value] {

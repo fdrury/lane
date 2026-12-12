@@ -5171,7 +5171,9 @@ comes first, and the VS Code extension starts it as its debugger
   gives breakpoints on a line, stepping a statement at a time (over,
   into, out), pause, the call stack, the locals and module values, and
   hover on a name or a path (`a.b`, `x[first + 2]`; not an expression,
-  LN-1591). A value is shown under its name as written, so its unit
+  LN-1591). A local is shown in the block that declares it, once its
+  declaration has run (a for-each's item in its loop); one declared with
+  no value shows `not assigned yet` until it is stored. A value is shown under its name as written, so its unit
   comes with it, and as a hole writes it (`distance__metres_i =
   1500`), its type beside it (`whole range 0 .. 1000`, `fixed point,
   delta 0.05`); a fixed-point value as its real value, a choice by its
@@ -5181,10 +5183,9 @@ comes first, and the VS Code extension starts it as its debugger
   as `lane run` writes them; continuing ends it as `lane run` does. The
   program's output goes to the editor's debug console. `lane run` is
   not slowed: the debugging VM is a separate instance of the same loop
-  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590), a value
-  not assigned yet shown as such (LN-1592), locals of a block that has
-  ended hidden (LN-1593), `--ir` programs (LN-1594), `--target` and
-  `--keep-checks` (LN-1595).
+  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590), an
+  outcome shown by its member (LN-1600), `--ir` programs (LN-1594),
+  `--target` and `--keep-checks` (LN-1595).
   A breakpoint goes on the statements that start on its line. On a
   later line of a statement written over several (a record's field, a
   list's item), it goes where that statement starts, a line or more
@@ -5193,13 +5194,25 @@ comes first, and the VS Code extension starts it as its debugger
   a context whose statements are below it), it goes on the next line
   of its routine with a statement, so in a loop it stops each time
   round.
-- **Stepping backwards (LN-1585):** static memory, no heap, no
-  recursion beyond its bound, and a VM that reads its inputs (arguments,
-  standard input, files) only through the process built-ins make a run
-  exact to replay: record the inputs and a snapshot every so often, and
-  step back by replaying from the nearest one. DAP has `stepBack` and
-  `reverseContinue`, and VS Code shows their buttons when the adapter
-  says it has them.
+- **Stepping backwards (LN-1585, built):** static memory, no heap, no
+  recursion beyond its bound, and a VM that reads its inputs only
+  through the process built-ins make a run exact to replay
+  (`debug/replay.rs`). The first time through, each built-in that
+  touches the outside (opening, reading, writing and closing files,
+  `read_file`, `file_length`, `current_folder`) runs and its result is
+  recorded; a replay is handed the recorded result and touches nothing,
+  so a file is written once and output already shown isn't shown again.
+  The VM's state is kept every 10,000 statements (more, as snapshots
+  grow), in a budget of 256 MiB, over which every other snapshot is
+  dropped (LN-1603). `stepBack` goes to the statement that ran just
+  before, wherever it is (from the line after a call, into the callee's
+  `return`; whether it should step over is LN-1602); `reverseContinue`
+  to the last earlier place a breakpoint set now would stop, or the
+  program's start. Both work from a failed check: the question is how a
+  value got out of range. Going forward again replays the same run
+  until it passes where it had got to. VS Code shows the step-back and
+  reverse buttons. Stepping back into the module values' code, or from
+  a failed check, starts the run again (LN-1601).
 - **Debug information in executables (LN-1586, built):** `lane build
   --debug-info` writes DWARF 4 into the ELF and PE executables, for gdb
   and LLDB (and so VS Code's CodeLLDB and board probes' debuggers)
@@ -5234,7 +5247,11 @@ extensions and gdb has an Ada mode that knows ranges and fixed point,
 which took upstream work in gdb. Go has its own debugger, Delve, which
 speaks DAP itself (`dlv dap`), so the VS Code extension only starts it;
 Python's debugpy does the same. Record and replay exist for native code
-as separate tools (rr, WinDbg's Time Travel Debugging). Lane takes Go's
+as separate tools (rr, WinDbg's Time Travel Debugging), which record
+every system call and many instructions at several times the run's
+cost; gdb's `record full` logs every instruction and is slower still;
+Delve steps back only by driving rr. Lane's VM records only what its
+process built-ins bring in, since nothing else can differ. Lane takes Go's
 route for its own debugger, because only Lane knows what a unit, a
 fixed-point delta, a choice and a failed check mean, and DAP keeps that
 out of any one editor; and C's and Ada's for executables, because a

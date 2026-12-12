@@ -94,22 +94,39 @@ What you get:
 - Stepping a statement at a time: over (F10), into a call (F11), out of
   the routine (Shift+F11), continue (F5) and pause.
 - The call stack, each routine at the line it is on.
-- Every local declared so far and every module value, under its name as
-  written, so its unit comes with it (`distance__metres_i = 150`), with
+- Every local whose name means something where the program is (its
+  parameters, and each local declared above it in a block it is still
+  in; a for-each's item only inside its loop) and every module value,
+  under its name as written, so its unit comes with it (`distance__metres_i = 150`), with
   its type (`whole range 0 .. 1000`). A fixed-point value shows its real
   value (`2.35`, type `fixed point, delta 0.05`), a choice its member,
   text in quotes; a record opens field by field, an array element by
   element (`[first]`, `[first + 1]`, ...), a queue, set or map item by
   item. Hovering over a name shows its value, and so does typing a name,
   or a path into one (`probe__probe.level__metres_q`,
-  `counts__count_i[first + 2]`), in the Debug Console.
+  `counts__count_i[first + 2]`), in the Debug Console. A variable
+  declared with no value shows `not assigned yet` until it is assigned
+  (LN-1592).
 - A run-time check that fails stops the program where it failed, with
   the check's code and message as `lane run` writes them, and every
   frame still there to look at. Continuing ends the program with exit
   code 70, as `lane run` would.
 - The program's output in the Debug Console, standard error in red.
+- Stepping backwards (LN-1585): Step Back goes to the statement that ran
+  just before, into a call if the statement before was the call's last,
+  and Reverse Continue to the last place before this one where a
+  breakpoint stops (the breakpoints set now), or to the program's start
+  if there is none. Both work from a failed check, to see how a value
+  got out of its range. Going on forward after going back replays the
+  same run: output already shown isn't shown again, a file is written
+  once, and standard input and files are read once, their bytes
+  recorded the first time. The debugger keeps a copy of the program's
+  state every 10,000 statements or so, and goes back by replaying from
+  the copy before; the copies and the recorded input are kept within
+  about 256 MiB, and past that it keeps fewer copies, so going back
+  replays further.
 
-Not yet: stepping backwards (LN-1585), debugging an executable `lane
+Not yet: debugging an executable `lane
 build` made (it carries no debug information yet, LN-1586), and a
 program with tasks (LN-1590).
 
