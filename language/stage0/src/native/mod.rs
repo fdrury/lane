@@ -28,6 +28,9 @@ pub mod listing;
 mod listing_tests;
 // Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]
+pub mod pdb;
+#[cfg(test)]
+mod pdb_tests;
 pub mod pe;
 pub mod runtime;
 pub mod target;

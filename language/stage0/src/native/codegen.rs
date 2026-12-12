@@ -1202,13 +1202,42 @@ pub fn build_ir_debug(
             },
             None,
         ),
-        (Target::WindowsX64, Some((_, unit))) => {
-            let sections = super::dwarf::sections(&unit);
-            (
-                cg.img.write_with_debug(&code, entry_offset, &sections),
-                None,
-            )
-        }
+        (Target::WindowsX64, Some((opts, unit))) => match &opts.place {
+            DebugPlace::Embedded => {
+                let sections = super::dwarf::sections(&unit);
+                (
+                    cg.img.write_with_debug(&code, entry_offset, &sections),
+                    None,
+                )
+            }
+            // A PDB, which a debug directory entry names; its GUID, in
+            // both files, is from a hash of both, so a build is the same
+            // bytes each time.
+            DebugPlace::Separate { name } => {
+                match cg.img.write_with_codeview(&code, entry_offset, name) {
+                    Ok((mut exe, guid_at)) => {
+                        let input = super::pdb::Input {
+                            unit: &unit,
+                            image_base: super::pe::IMAGE_BASE_ADDRESS,
+                            sections: super::pe::section_table(&exe),
+                            sources: cg.files.iter().map(|(_, t)| t.clone()).collect(),
+                            module: unit.name.clone(),
+                        };
+                        let mut pdb = super::pdb::write(&input);
+                        let mut h = crate::sha256::Sha256::new();
+                        h.update(&exe);
+                        h.update(&pdb.bytes);
+                        let d = h.digest();
+                        exe[guid_at..guid_at + 16].copy_from_slice(&d[..16]);
+                        pdb.bytes[pdb.guid_at..pdb.guid_at + 16].copy_from_slice(&d[..16]);
+                        pdb.bytes[pdb.signature_at..pdb.signature_at + 4]
+                            .copy_from_slice(&d[16..20]);
+                        (Ok(exe), Some(pdb.bytes))
+                    }
+                    Err(e) => (Err(e), None),
+                }
+            }
+        },
         (Target::LinuxX64, Some((opts, unit))) => {
             let sections = super::dwarf::sections(&unit);
             match &opts.place {

@@ -1,0 +1,611 @@
+//! `lane build --debug-info` on Windows (LN-1587, LN-1610): the PDB beside
+//! the executable, read back by a reader written apart from `pdb.rs` and
+//! sharing none of its code, and the executable's promise: the image's
+//! own sections are the bytes they are without debug information, and
+//! the headers differ only in the fields that name the PDB.
+//!
+//! The reader follows the MSF 7.0 container from its superblock through
+//! the stream directory, reads the PDB info stream's named streams, the
+//! DBI stream's module, contributions and files, and the module's C13
+//! line information.
+
+use std::collections::HashMap;
+
+use super::codegen::{DebugPlace, Output};
+use super::dwarf_tests::{all_builds_placed, build_placed, PROGRAMS, VALUES_OUTPUT};
+use super::target::Target;
+
+// ----- reading ---------------------------------------------------------------------------
+
+fn le16(b: &[u8], at: usize) -> u32 {
+    u16::from_le_bytes([b[at], b[at + 1]]) as u32
+}
+
+fn le32(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+fn zstr(b: &[u8], at: usize) -> String {
+    let n = b[at..]
+        .iter()
+        .position(|&c| c == 0)
+        .expect("a terminated string");
+    String::from_utf8(b[at..at + n].to_vec()).unwrap()
+}
+
+/// A PDB's streams, read through its stream directory.
+struct Msf {
+    streams: Vec<Vec<u8>>,
+    blocks: usize,
+}
+
+fn read_msf(f: &[u8]) -> Msf {
+    assert_eq!(&f[..32], b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+    let block = le32(f, 32) as usize;
+    assert_eq!(block, 4096);
+    let fpm = le32(f, 36);
+    assert!(fpm == 1 || fpm == 2);
+    let count = le32(f, 40) as usize;
+    assert_eq!(f.len(), count * block, "the file is its blocks");
+    let dir_len = le32(f, 44) as usize;
+    let map = le32(f, 52) as usize;
+    assert!(map > 0 && map < count);
+    let get = |k: usize| -> &[u8] {
+        assert!(k < count && k % block != 1 && k % block != 2, "block {k}");
+        &f[k * block..(k + 1) * block]
+    };
+    let mut dir = Vec::new();
+    for n in 0..dir_len.div_ceil(block) {
+        dir.extend_from_slice(get(le32(get(map), 4 * n) as usize));
+    }
+    dir.truncate(dir_len);
+    let n = le32(&dir, 0) as usize;
+    let sizes: Vec<usize> = (0..n).map(|k| le32(&dir, 4 + 4 * k) as usize).collect();
+    let mut at = 4 + 4 * n;
+    let mut streams = Vec::new();
+    let mut used = vec![false; count];
+    for size in sizes {
+        let mut s = Vec::new();
+        for _ in 0..size.div_ceil(block) {
+            let k = le32(&dir, at) as usize;
+            at += 4;
+            assert!(!used[k], "block {k} is in two streams");
+            used[k] = true;
+            s.extend_from_slice(get(k));
+        }
+        s.truncate(size);
+        streams.push(s);
+    }
+    assert_eq!(at, dir_len, "the directory lists every block");
+    // The free block map marks every block as used.
+    let fpm_block = &f[fpm as usize * block..];
+    for k in 0..count {
+        assert_eq!(fpm_block[k / 8] >> (k % 8) & 1, 0, "block {k} is free");
+    }
+    Msf {
+        streams,
+        blocks: count,
+    }
+}
+
+/// The PDB's string hash, version 1, written from Microsoft's
+/// description: the string's little-endian words xored, then a half
+/// word and a byte, then folded.
+fn string_hash(s: &str) -> u32 {
+    let b = s.as_bytes();
+    let mut h: u32 = 0;
+    let mut k = 0;
+    while k + 4 <= b.len() {
+        h ^= le32(b, k);
+        k += 4;
+    }
+    if b.len() - k >= 2 {
+        h ^= le16(b, k);
+        k += 2;
+    }
+    if k < b.len() {
+        h ^= b[k] as u32;
+    }
+    h |= 0x20202020;
+    h ^= h >> 11;
+    h ^= h >> 16;
+    h
+}
+
+/// The info stream: (signature, age, GUID, the named streams).
+fn read_info(s: &[u8]) -> (u32, u32, [u8; 16], HashMap<String, usize>) {
+    assert_eq!(le32(s, 0), 20000404);
+    let guid: [u8; 16] = s[12..28].try_into().unwrap();
+    let buf_len = le32(s, 28) as usize;
+    let buf = &s[32..32 + buf_len];
+    let mut at = 32 + buf_len;
+    let (size, capacity) = (le32(s, at) as usize, le32(s, at + 4) as usize);
+    at += 8;
+    let words = le32(s, at) as usize;
+    let present: Vec<u32> = (0..words).map(|w| le32(s, at + 4 + 4 * w)).collect();
+    at += 4 + 4 * words;
+    let deleted = le32(s, at) as usize;
+    at += 4 + 4 * deleted;
+    let mut named = HashMap::new();
+    let mut slots = Vec::new();
+    for k in 0..capacity {
+        if present.get(k / 32).is_some_and(|w| w >> (k % 32) & 1 == 1) {
+            let (key, value) = (le32(s, at) as usize, le32(s, at + 4) as usize);
+            at += 8;
+            let name = zstr(buf, key);
+            slots.push((k, name.clone()));
+            named.insert(name, value);
+        }
+    }
+    assert_eq!(named.len(), size);
+    // Each name is found from its bucket, the low 16 bits of its hash.
+    for (k, name) in slots {
+        let home = (string_hash(&name) & 0xffff) as usize % capacity;
+        let mut probe = home;
+        while probe != k {
+            assert!(
+                present
+                    .get(probe / 32)
+                    .is_some_and(|w| w >> (probe % 32) & 1 == 1),
+                "`{name}` is not reachable from bucket {home}"
+            );
+            probe = (probe + 1) % capacity;
+        }
+    }
+    // The features: an IPI stream (VC140).
+    let mut features = Vec::new();
+    while at + 4 <= s.len() {
+        features.push(le32(s, at));
+        at += 4;
+    }
+    assert_eq!(at, s.len());
+    assert!(features.contains(&20140508), "{features:?}");
+    (le32(s, 4), le32(s, 8), guid, named)
+}
+
+/// `/names`: the strings by offset, each found through the hash table.
+fn read_names(s: &[u8]) -> HashMap<u32, String> {
+    assert_eq!((le32(s, 0), le32(s, 4)), (0xEFFEEFFE, 1));
+    let len = le32(s, 8) as usize;
+    let strings = &s[12..12 + len];
+    let mut at = 12 + len;
+    let buckets = le32(s, at) as usize;
+    let ids: Vec<u32> = (0..buckets).map(|k| le32(s, at + 4 + 4 * k)).collect();
+    at += 4 + 4 * buckets;
+    let count = le32(s, at) as usize;
+    assert_eq!(at + 4, s.len());
+    let mut out = HashMap::new();
+    for &id in ids.iter().filter(|&&id| id != 0) {
+        let text = zstr(strings, id as usize);
+        let home = string_hash(&text) as usize % buckets;
+        let mut k = home;
+        while ids[k] != id {
+            assert_ne!(ids[k], 0, "`{text}` is not reachable from its bucket");
+            k = (k + 1) % buckets;
+        }
+        out.insert(id, text);
+    }
+    assert_eq!(out.len(), count);
+    out
+}
+
+/// The DBI stream's parts: the module (its stream, symbol and C13 byte
+/// counts, names), the section contributions, the files, the optional
+/// debug streams.
+struct Dbi {
+    age: u32,
+    gsi: usize,
+    psi: usize,
+    symbols: usize,
+    module_stream: usize,
+    sym_bytes: usize,
+    c13_bytes: usize,
+    module_name: String,
+    contributions: Vec<(u32, u32, u32)>,
+    files: Vec<String>,
+    section_headers: usize,
+}
+
+fn read_dbi(s: &[u8]) -> Dbi {
+    assert_eq!((le32(s, 0), le32(s, 4)), (0xffff_ffff, 19990903));
+    let sizes: Vec<usize> = (0..7).map(|k| le32(s, 24 + 4 * k) as usize).collect();
+    let (modi, sc, map, fi, ts, _, dbg) = (
+        sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5], sizes[6],
+    );
+    let ec = le32(s, 52) as usize;
+    assert_eq!(le16(s, 58), 0x8664);
+    let mut at = 64;
+    // One module.
+    let m = &s[at..at + modi];
+    let module_stream = le16(m, 34) as usize;
+    let sym_bytes = le32(m, 36) as usize;
+    assert_eq!(le32(m, 40), 0, "no C11 lines");
+    let c13_bytes = le32(m, 44) as usize;
+    let module_name = zstr(m, 64);
+    let obj = zstr(m, 64 + module_name.len() + 1);
+    assert_eq!(obj, module_name);
+    assert_eq!((64 + 2 * (module_name.len() + 1)).div_ceil(4) * 4, modi);
+    at += modi;
+    let c = &s[at..at + sc];
+    assert_eq!(le32(c, 0), 0xeffe_0000 + 19970605);
+    let contributions = (0..(sc - 4) / 28)
+        .map(|k| {
+            let e = 4 + 28 * k;
+            assert_eq!(le16(c, e + 16), 0, "module 0");
+            (le16(c, e), le32(c, e + 4), le32(c, e + 8))
+        })
+        .collect();
+    at += sc;
+    let n = le16(s, at) as usize;
+    assert_eq!(map, 4 + 20 * n);
+    at += map;
+    let f = &s[at..at + fi];
+    assert_eq!(le16(f, 0), 1);
+    let nfiles = le16(f, 6) as usize;
+    let names = 8 + 4 * nfiles;
+    let files = (0..nfiles)
+        .map(|k| zstr(f, names + le32(f, 8 + 4 * k) as usize))
+        .collect();
+    at += fi + ts;
+    // The edit-and-continue names: a string table.
+    read_names(&s[at..at + ec]);
+    at += ec;
+    assert_eq!(dbg, 22);
+    let section_headers = le16(s, at + 10) as usize;
+    at += dbg;
+    assert_eq!(at, s.len(), "the DBI stream is its parts");
+    Dbi {
+        age: le32(s, 8),
+        gsi: le16(s, 12) as usize,
+        psi: le16(s, 16) as usize,
+        symbols: le16(s, 20) as usize,
+        module_stream,
+        sym_bytes,
+        c13_bytes,
+        module_name,
+        contributions,
+        files,
+        section_headers,
+    }
+}
+
+/// One line entry: its address (section, offset), line and statement flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Line {
+    section: u32,
+    offset: u32,
+    file: u32,
+    line: u32,
+    stmt: bool,
+}
+
+/// A module's C13 line information: each `DEBUG_S_LINES` subsection's
+/// range (section, offset, size) and lines, with the file each block
+/// names (an offset into `/names`, through `DEBUG_S_FILECHKSMS`).
+fn read_lines(c13: &[u8]) -> (Vec<(u32, u32, u32, Vec<Line>)>, Vec<u32>) {
+    let mut checks: HashMap<u32, u32> = HashMap::new();
+    let mut files = Vec::new();
+    let mut subs = Vec::new();
+    let mut raw = Vec::new();
+    let mut at = 0;
+    while at < c13.len() {
+        let (kind, len) = (le32(c13, at), le32(c13, at + 4) as usize);
+        let body = &c13[at + 8..at + 8 + len];
+        match kind {
+            0xf4 => {
+                let mut k = 0;
+                while k < body.len() {
+                    checks.insert(k as u32, le32(body, k));
+                    files.push(le32(body, k));
+                    let n = body[k + 4] as usize;
+                    if n > 0 {
+                        assert_eq!(body[k + 5], 3, "SHA-256");
+                    }
+                    k = (k + 6 + n).div_ceil(4) * 4;
+                }
+            }
+            0xf2 => raw.push(body.to_vec()),
+            other => panic!("subsection {other:#x}"),
+        }
+        at = (at + 8 + len).div_ceil(4) * 4;
+    }
+    for body in raw {
+        let (offset, section) = (le32(&body, 0), le16(&body, 4));
+        let (flags, size) = (le16(&body, 6), le32(&body, 8));
+        assert_eq!(flags, 0, "no columns");
+        let mut lines = Vec::new();
+        let mut k = 12;
+        while k < body.len() {
+            let file = checks[&le32(&body, k)];
+            let n = le32(&body, k + 4) as usize;
+            assert_eq!(le32(&body, k + 8) as usize, 12 + 8 * n);
+            for e in 0..n {
+                let (o, word) = (le32(&body, k + 12 + 8 * e), le32(&body, k + 16 + 8 * e));
+                assert!(o < size);
+                lines.push(Line {
+                    section,
+                    offset: offset + o,
+                    file,
+                    line: word & 0xff_ffff,
+                    stmt: word >> 31 == 1,
+                });
+            }
+            k += 12 + 8 * n;
+        }
+        subs.push((section, offset, size, lines));
+    }
+    (subs, files)
+}
+
+// ----- the executable's headers -----------------------------------------------------------
+
+/// A section: name, RVA, virtual size, file offset, file size, flags.
+type Sect = (String, u32, u32, u32, u32, u32);
+
+fn pe_sections(exe: &[u8]) -> Vec<Sect> {
+    let pe = le32(exe, 0x3c) as usize;
+    let table = pe + 24 + le16(exe, pe + 20) as usize;
+    (0..le16(exe, pe + 6) as usize)
+        .map(|k| {
+            let h = table + 40 * k;
+            let name: String = exe[h..h + 8]
+                .iter()
+                .take_while(|&&c| c != 0)
+                .map(|&c| c as char)
+                .collect();
+            (
+                name,
+                le32(exe, h + 12),
+                le32(exe, h + 8),
+                le32(exe, h + 20),
+                le32(exe, h + 16),
+                le32(exe, h + 36),
+            )
+        })
+        .collect()
+}
+
+/// The CodeView record the debug directory names: (GUID, age, PDB name).
+fn codeview(exe: &[u8]) -> ([u8; 16], u32, String) {
+    let pe = le32(exe, 0x3c) as usize;
+    let dirs = pe + 24 + 112;
+    let (rva, size) = (le32(exe, dirs + 6 * 8), le32(exe, dirs + 6 * 8 + 4));
+    assert_eq!(size, 28, "one debug directory entry");
+    let s = pe_sections(exe)
+        .into_iter()
+        .find(|s| rva >= s.1 && rva < s.1 + s.2)
+        .expect("the debug directory is in a section");
+    let d = (s.3 + rva - s.1) as usize;
+    assert_eq!(le32(exe, d + 12), 2, "IMAGE_DEBUG_TYPE_CODEVIEW");
+    let (len, record_rva, record) = (
+        le32(exe, d + 16) as usize,
+        le32(exe, d + 20),
+        le32(exe, d + 24) as usize,
+    );
+    assert_eq!(record as u32, s.3 + record_rva - s.1);
+    assert_eq!(&exe[record..record + 4], b"RSDS");
+    let name = zstr(exe, record + 24);
+    assert_eq!(len, 24 + name.len() + 1);
+    (
+        exe[record + 4..record + 20].try_into().unwrap(),
+        le32(exe, record + 20),
+        name,
+    )
+}
+
+// ----- the tests ----------------------------------------------------------------------------
+
+fn separate(name: &str) -> DebugPlace {
+    DebugPlace::Separate {
+        name: format!("{name}.pdb"),
+    }
+}
+
+fn windows_builds() -> Vec<(String, Output, Output)> {
+    all_builds_placed(Target::WindowsX64, separate)
+}
+
+/// `--debug-info` on Windows changes no byte of the image's own
+/// sections, nor their addresses; the executable gains a section,
+/// `.dbgdir`, after them, holding the debug directory entry and the
+/// CodeView record that name the PDB, and its headers differ in these
+/// fields only: the number of sections, SizeOfInitializedData,
+/// SizeOfImage, SizeOfHeaders (when the section table outgrows them,
+/// which moves every section 512 bytes on in the file, never in memory),
+/// data directory 6, and the new section's header.
+#[test]
+fn the_executable_changes_only_where_it_names_the_pdb() {
+    for (name, plain, split) in windows_builds() {
+        let (p, d) = (&plain.exe, &split.exe);
+        let (ps, ds) = (pe_sections(p), pe_sections(d));
+        assert_eq!(ds.len(), ps.len() + 1, "{name}");
+        let grown = ds[0].3 - ps[0].3;
+        assert!(
+            grown == 0 || grown == 0x200,
+            "{name}: headers grew {grown:#x}"
+        );
+        for (a, b) in ps.iter().zip(&ds) {
+            assert_eq!(
+                (&a.0, a.1, a.2, a.4, a.5),
+                (&b.0, b.1, b.2, b.4, b.5),
+                "{name}"
+            );
+            if a.4 > 0 {
+                assert_eq!(b.3, a.3 + grown);
+                let (x, y, n) = (a.3 as usize, b.3 as usize, a.4 as usize);
+                assert!(p[x..x + n] == d[y..y + n], "{name}: {} differs", a.0);
+            }
+        }
+        let last = ps.last().unwrap();
+        let image_end = (last.1 + last.2).div_ceil(0x1000) * 0x1000;
+        let extra = ds.last().unwrap();
+        assert_eq!(
+            (&extra.0[..], extra.1, extra.4, extra.5),
+            (".dbgdir", image_end, 0x200, 0x4000_0040),
+            "{name}"
+        );
+        assert_eq!(
+            d.len(),
+            (extra.3 + extra.4) as usize,
+            "{name}: nothing after it"
+        );
+        // The headers: the same but for the fields named above.
+        let pe = le32(p, 0x3c) as usize;
+        let opt = pe + 24;
+        let mut x = p[..opt + 240].to_vec();
+        let mut y = d[..opt + 240].to_vec();
+        for v in [&mut x, &mut y] {
+            v[pe + 6..pe + 8].fill(0); // NumberOfSections
+            v[opt + 8..opt + 12].fill(0); // SizeOfInitializedData
+            v[opt + 56..opt + 64].fill(0); // SizeOfImage, SizeOfHeaders
+            v[opt + 112 + 48..opt + 112 + 56].fill(0); // the debug directory
+        }
+        assert!(x == y, "{name}: another header field changed");
+        assert_eq!(le32(d, opt + 8), le32(p, opt + 8) + 0x200);
+        assert_eq!(le32(d, opt + 56), le32(p, opt + 56) + 0x1000);
+        assert_eq!(le32(d, opt + 60), le32(p, opt + 60) + grown);
+        // Between the section table and the first section: zeros.
+        let table_end = opt + 240 + 40 * ds.len();
+        assert!(d[table_end..ds[0].3 as usize].iter().all(|&b| b == 0));
+        // The record names the PDB by its file name alone.
+        let (_, age, pdb) = codeview(d);
+        assert_eq!(age, 1);
+        assert!(!pdb.contains(['/', '\\']), "{pdb}");
+        assert!(split.debug_file.is_some() && plain.debug_file.is_none());
+    }
+}
+
+/// The PDB is the executable's: its GUID and age are the CodeView
+/// record's, its streams are read through the directory with every block
+/// used once, `/names` is the named stream it says, and the DBI stream's
+/// module has the program's code and its source files.
+#[test]
+fn the_pdb_is_the_executables() {
+    for (name, _, split) in windows_builds() {
+        let pdb = split.debug_file.as_ref().unwrap();
+        let msf = read_msf(pdb);
+        assert!(msf.blocks >= 13);
+        let (signature, age, guid, named) = read_info(&msf.streams[1]);
+        let (exe_guid, exe_age, _) = codeview(&split.exe);
+        assert_eq!((guid, age), (exe_guid, exe_age), "{name}");
+        assert_ne!(guid, [0; 16]);
+        assert_ne!(signature, 0);
+        let names = read_names(&msf.streams[named["/names"]]);
+        let dbi = read_dbi(&msf.streams[3]);
+        assert_eq!(dbi.age, age);
+        for s in [
+            dbi.gsi,
+            dbi.psi,
+            dbi.symbols,
+            dbi.module_stream,
+            dbi.section_headers,
+        ] {
+            assert!(s < msf.streams.len());
+        }
+        // The module's code is the whole of `.text`.
+        let sections = pe_sections(&split.exe);
+        assert_eq!(dbi.contributions[0], (1, 0, sections[0].2), "{name}");
+        // The section headers stream is the executable's section table.
+        let pe = le32(&split.exe, 0x3c) as usize;
+        let table = pe + 24 + 240;
+        assert!(
+            msf.streams[dbi.section_headers][..] == split.exe[table..table + 40 * sections.len()]
+        );
+        // Every source file, by the name the line information gives.
+        let m = &msf.streams[dbi.module_stream];
+        assert_eq!(le32(m, 0), 4, "C13 symbols");
+        assert_eq!(m.len(), dbi.sym_bytes + dbi.c13_bytes + 4);
+        assert_eq!(le32(m, m.len() - 4), 0, "no global references");
+        let (_, files) = read_lines(&m[dbi.sym_bytes..dbi.sym_bytes + dbi.c13_bytes]);
+        let file_names: Vec<&String> = files.iter().map(|f| &names[f]).collect();
+        assert_eq!(file_names, dbi.files.iter().collect::<Vec<_>>(), "{name}");
+        assert!(dbi.module_name.ends_with(".lane"), "{}", dbi.module_name);
+    }
+}
+
+/// Through the PDB's line tables, each statement's code starts with a
+/// statement line of its line, every line is inside its routine's code,
+/// and no line is outside the code.
+#[test]
+fn every_statement_start_maps_to_its_line_through_the_pdb() {
+    for (name, _, split) in windows_builds() {
+        let pdb = split.debug_file.as_ref().unwrap();
+        let msf = read_msf(pdb);
+        let dbi = read_dbi(&msf.streams[3]);
+        let m = &msf.streams[dbi.module_stream];
+        let (subs, _) = read_lines(&m[dbi.sym_bytes..dbi.sym_bytes + dbi.c13_bytes]);
+        let text = pe_sections(&split.exe)[0].clone();
+        let mut by_offset: HashMap<u32, Line> = HashMap::new();
+        for (section, start, size, lines) in &subs {
+            assert_eq!(*section, 1, "{name}: lines are in .text");
+            assert!(start + size <= text.2, "{name}");
+            let mut last = None;
+            for l in lines {
+                assert!(l.offset >= *start && l.offset < start + size);
+                assert!(
+                    last.is_none_or(|o| o < l.offset),
+                    "{name}: one line per address"
+                );
+                last = Some(l.offset);
+                by_offset.insert(l.offset, *l);
+            }
+        }
+        let stubs: Vec<usize> = split.listing.trace.stubs.iter().map(|s| s.0).collect();
+        let mut starts = 0;
+        for &(at, span) in &split.statements {
+            if stubs.contains(&at) {
+                continue;
+            }
+            let Some(l) = by_offset.get(&(at as u32)) else {
+                continue; // a statement with no code of its own here
+            };
+            assert!(
+                l.stmt,
+                "{name}: the statement at line {} isn't one",
+                span.line
+            );
+            let lines: Vec<u32> = split
+                .statements
+                .iter()
+                .filter(|s| s.0 == at)
+                .map(|s| s.1.line)
+                .collect();
+            assert!(
+                lines.contains(&l.line),
+                "{name}: {at:#x} has line {}",
+                l.line
+            );
+            starts += 1;
+        }
+        assert!(starts > 5, "{name}: {starts} statement lines");
+    }
+}
+
+/// A build is the same bytes each time, the executable and the PDB, and
+/// another program has another GUID: it comes from a hash of the build,
+/// never the clock.
+#[test]
+fn the_pdb_and_the_executable_are_deterministic() {
+    let (_, a) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let (_, b) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    assert!(a.exe == b.exe && a.debug_file == b.debug_file);
+    let (_, c) = build_placed(&PROGRAMS[1], Target::WindowsX64, separate("fails"));
+    assert_ne!(codeview(&a.exe).0, codeview(&c.exe).0);
+}
+
+/// The executable naming its PDB runs as the one without debug
+/// information does.
+#[cfg(windows)]
+#[test]
+fn a_program_with_a_pdb_runs_the_same() {
+    let dir = std::env::temp_dir().join(format!("lane-pdb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let exe = dir.join("values.exe");
+    std::fs::write(&exe, &split.exe).unwrap();
+    std::fs::write(dir.join("values.pdb"), split.debug_file.unwrap()).unwrap();
+    let out = std::process::Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), VALUES_OUTPUT);
+    assert_eq!(out.status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

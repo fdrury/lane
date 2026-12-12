@@ -163,6 +163,16 @@ pub(super) fn build_placed(p: &Prog, target: Target, place: DebugPlace) -> (Outp
 /// An Advent of Code day as it is on disk, with its project, without and
 /// with debug information; `None` when the projects aren't here.
 fn build_day_both(year: &str, day: &str, target: Target) -> Option<(Output, Output)> {
+    build_day_placed(year, day, target, DebugPlace::Embedded)
+}
+
+/// `build_day_both`, with the debug information where `place` says.
+fn build_day_placed(
+    year: &str,
+    day: &str,
+    target: Target,
+    place: DebugPlace,
+) -> Option<(Output, Output)> {
     let dir = crate::test_projects::project_dir(&format!("advent-of-code/{year}"))?;
     let path = dir.join(format!("day{day}.lane"));
     let source = std::fs::read_to_string(&path).unwrap();
@@ -174,6 +184,7 @@ fn build_day_both(year: &str, day: &str, target: Target) -> Option<(Output, Outp
     };
     let opts = DebugOptions {
         dens: crate::debug::values::Dens::of(&loaded.program),
+        place,
         ..options()
     };
     Some((build(None), build(Some(&opts))))
@@ -714,15 +725,24 @@ impl State {
 
 /// Every program the tests build, both ways, for `target`.
 fn all_builds(target: Target) -> Vec<(String, Output, Output)> {
+    all_builds_placed(target, |_| DebugPlace::Embedded)
+}
+
+/// Every program the tests build, both ways, for `target`, with the debug
+/// information where `place` says for the program's name.
+pub(super) fn all_builds_placed(
+    target: Target,
+    place: impl Fn(&str) -> DebugPlace,
+) -> Vec<(String, Output, Output)> {
     let mut out: Vec<(String, Output, Output)> = PROGRAMS
         .iter()
         .map(|p| {
-            let (a, b) = build_both(p, target);
+            let (a, b) = build_placed(p, target, place(p.name));
             (p.name.to_string(), a, b)
         })
         .collect();
     for (year, day) in [("2015", "07"), ("2016", "01")] {
-        if let Some((a, b)) = build_day_both(year, day, target) {
+        if let Some((a, b)) = build_day_placed(year, day, target, place(&format!("day{day}"))) {
             out.push((format!("{year} day {day}"), a, b));
         }
     }

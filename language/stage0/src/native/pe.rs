@@ -396,6 +396,35 @@ impl Image {
         entry: usize,
         debug: &[(&str, Vec<u8>)],
     ) -> Result<Vec<u8>, PeError> {
+        self.write_image(code, entry, debug, None)
+            .map(|(exe, _)| exe)
+    }
+
+    /// `write`, naming the PDB `pdb` (`--debug-info`, LN-1610): a section
+    /// `.dbgdir` after the image's own holds a debug directory entry
+    /// (data directory 6) and its CodeView record (`RSDS`, the PDB's
+    /// GUID, age 1, and `pdb`, a file name with no folder). The image's
+    /// own sections keep their bytes, their addresses and their place in
+    /// the file (but when the headers grow, as for `write_with_debug`).
+    /// Returns the executable, with the GUID zero, and the GUID's offset
+    /// in it, for the caller to fill in once it is known.
+    pub fn write_with_codeview(
+        &self,
+        code: &Assembled,
+        entry: usize,
+        pdb: &str,
+    ) -> Result<(Vec<u8>, usize), PeError> {
+        self.write_image(code, entry, &[], Some(pdb))
+            .map(|(exe, at)| (exe, at.unwrap_or(0)))
+    }
+
+    fn write_image(
+        &self,
+        code: &Assembled,
+        entry: usize,
+        debug: &[(&str, Vec<u8>)],
+        codeview: Option<&str>,
+    ) -> Result<(Vec<u8>, Option<usize>), PeError> {
         self.check_size()?;
         if self.stack_commit > self.stack_reserve {
             return Err(PeError::StackCommitExceedsReserve);
@@ -440,6 +469,26 @@ impl Image {
             debug_rvas.push(image_size);
             image_size += span(bytes.len() as u64).max(SECTION_ALIGN as u64);
         }
+        // The debug directory and the CodeView record that name the PDB.
+        let dbgdir = codeview.map(|pdb| {
+            let rva = image_size as u32;
+            image_size += SECTION_ALIGN as u64;
+            let mut b = Vec::new();
+            put32(&mut b, 0); // Characteristics
+            put32(&mut b, 0); // TimeDateStamp: none, as the file header's
+            put16(&mut b, 0); // MajorVersion
+            put16(&mut b, 0); // MinorVersion
+            put32(&mut b, IMAGE_DEBUG_TYPE_CODEVIEW);
+            put32(&mut b, (CODEVIEW_RECORD + pdb.len() + 1) as u32); // SizeOfData
+            put32(&mut b, rva + DEBUG_DIRECTORY_SIZE); // AddressOfRawData
+            put32(&mut b, 0); // PointerToRawData, once the file is laid out
+            b.extend_from_slice(b"RSDS");
+            b.extend_from_slice(&[0; 16]); // the GUID, filled in by the caller
+            put32(&mut b, 1); // Age
+            b.extend_from_slice(pdb.as_bytes());
+            b.push(0);
+            (rva, b)
+        });
         // Every RVA and size below is at most image_size.
         if image_size > u32::MAX as u64 {
             return Err(PeError::TooLarge);
@@ -542,12 +591,21 @@ impl Image {
                 bytes: Some(bytes.as_slice()),
             });
         }
+        if let Some((rva, bytes)) = &dbgdir {
+            sections.push(Section {
+                name: *b".dbgdir\0",
+                characteristics: SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ,
+                rva: *rva,
+                virtual_size: bytes.len() as u32,
+                bytes: Some(bytes.as_slice()),
+            });
+        }
         // The debug sections' headers may need the headers to grow, which
         // moves the image's sections in the file, never in memory.
         let headers_end =
             PE_OFFSET + 4 + 20 + OPTIONAL_HEADER_SIZE + SECTION_HEADER_SIZE * sections.len() as u32;
         let headers_size = align_up(headers_end, FILE_ALIGN);
-        let own = sections.len() - debug.len();
+        let own = sections.len() - debug.len() - dbgdir.is_some() as usize;
 
         // File placement.
         let mut file_pos = headers_size;
@@ -561,7 +619,7 @@ impl Image {
                     file_pos += size;
                     if s.characteristics & SCN_CNT_CODE != 0 {
                         size_code += size;
-                    } else if k < own {
+                    } else if k < own || s.characteristics & SCN_MEM_DISCARDABLE == 0 {
                         size_init += size;
                     }
                 }
@@ -644,6 +702,10 @@ impl Image {
             let (rva, size) = match (&imports, i) {
                 (Some(im), 1) => (im.directory_rva, im.directory_size),
                 (Some(im), 12) => (im.iat_rva, im.iat_size),
+                (_, 6) => match &dbgdir {
+                    Some((rva, _)) => (*rva, DEBUG_DIRECTORY_SIZE),
+                    None => (0, 0),
+                },
                 _ => (0, 0),
             };
             put32(&mut out, rva);
@@ -679,9 +741,42 @@ impl Image {
             put32(&mut out, 4 + strings.len() as u32);
             out.extend_from_slice(&strings);
         }
-        Ok(out)
+        // The CodeView record's place in the file, in the debug directory
+        // entry, and the GUID's, for the caller.
+        let guid = dbgdir.as_ref().map(|_| {
+            let (pointer, _) = raw[sections.len() - 1];
+            let at = (pointer + 24) as usize;
+            let record = pointer + DEBUG_DIRECTORY_SIZE;
+            out[at..at + 4].copy_from_slice(&record.to_le_bytes());
+            (record + 4) as usize
+        });
+        Ok((out, guid))
     }
 }
+
+const IMAGE_DEBUG_TYPE_CODEVIEW: u32 = 2;
+const DEBUG_DIRECTORY_SIZE: u32 = 28;
+/// `RSDS`, the GUID and the age, before the file name.
+const CODEVIEW_RECORD: usize = 24;
+
+/// The section table of the executable `exe` that this writer wrote: each
+/// section header's 40 bytes, as a PDB keeps them.
+pub fn section_table(exe: &[u8]) -> Vec<[u8; 40]> {
+    let at = |o: usize| u32::from_le_bytes([exe[o], exe[o + 1], exe[o + 2], exe[o + 3]]) as usize;
+    let pe = at(0x3C);
+    let count = u16::from_le_bytes([exe[pe + 6], exe[pe + 7]]) as usize;
+    let table = pe + 24 + OPTIONAL_HEADER_SIZE as usize;
+    (0..count)
+        .map(|k| {
+            let mut h = [0u8; 40];
+            h.copy_from_slice(&exe[table + 40 * k..table + 40 * k + 40]);
+            h
+        })
+        .collect()
+}
+
+/// The address the image asks to be loaded at (ASLR moves it).
+pub const IMAGE_BASE_ADDRESS: u64 = IMAGE_BASE;
 
 /// Where each part of an image is loaded, before ASLR moves it: the
 /// addresses its debug information gives.
