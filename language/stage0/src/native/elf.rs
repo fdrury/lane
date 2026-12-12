@@ -2,12 +2,14 @@
 //!
 //! The executable has no interpreter (no dynamic loader), no libc, and no
 //! section headers: the kernel needs only the ELF header and the program
-//! headers. With debug information (`--debug-info`), section headers
-//! describe the loaded parts (`.text`, `.rodata`, `.data`, `.bss`) and the
-//! DWARF sections, which follow every loaded byte in the file, from a page
-//! boundary, and are never loaded. It is position independent (`ET_DYN`), because code reaches
-//! its data only through RIP-relative operands, so it needs no
-//! relocations and the kernel can load it anywhere (ASLR).
+//! headers. With debug information, section headers describe the loaded
+//! parts (`.text`, `.rodata`, `.data`, `.bss`) and the unloaded sections,
+//! which follow every loaded byte in the file, from a page boundary: the
+//! DWARF sections (`--debug-info=embedded`), or `.gnu_debuglink`, naming
+//! the `.debug` file `write_debug_file` writes (`--debug-info`). It is
+//! position independent (`ET_DYN`), because code reaches its data only
+//! through RIP-relative operands, so it needs no relocations and the
+//! kernel can load it anywhere (ASLR).
 //!
 //! File layout, each part starting on a page boundary at the same offset
 //! as its address (so every segment's offset and address agree modulo the
