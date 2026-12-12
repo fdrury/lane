@@ -18,7 +18,10 @@
 //!
 //! It steps backwards too (`stepBack`, `reverseContinue`, LN-1585): the
 //! run is replayed from a snapshot of the VM, with what it read from
-//! outside recorded the first time (`replay.rs`).
+//! outside recorded the first time (`replay.rs`). `stepBack` steps back
+//! over a call (LN-1602 (b)); `stepBackInto`, a request of Lane's own
+//! that DAP doesn't have, steps back into one (LN-1620), as gdb's
+//! `reverse-step`, Delve's `rev step` and WinDbg's `t-` do.
 //!
 //! Compared: Go's Delve (`dlv dap`) and Python's debugpy speak DAP
 //! themselves, as this does, and an editor's extension only starts
@@ -527,7 +530,7 @@ impl Session {
             "setExceptionBreakpoints" => self.wire.respond(request, Json::obj([])),
             "pause" | "configurationDone" => self.wire.respond(request, Json::obj([])),
             "stackTrace" | "scopes" | "variables" | "evaluate" | "exceptionInfo" | "continue"
-            | "next" | "stepIn" | "stepOut" | "stepBack" | "reverseContinue" => {
+            | "next" | "stepIn" | "stepOut" | "stepBack" | "stepBackInto" | "reverseContinue" => {
                 self.wire.fail(request, "the program is not stopped")
             }
             other => self
@@ -841,7 +844,7 @@ impl Session {
                     go(self, Mode::Out(depth), Json::obj([]));
                     break;
                 }
-                "stepBack" | "reverseContinue" if self.snapshots.len() == 0 => {
+                "stepBack" | "stepBackInto" | "reverseContinue" if self.snapshots.len() == 0 => {
                     self.wire.fail(
                         &request,
                         "nothing ran before this: there is nowhere to go back to",
@@ -849,12 +852,15 @@ impl Session {
                 }
                 // Back over a call, as Step Over goes forward over one
                 // (LN-1602 (b)): the last statement started at this depth
-                // or shallower. From a failed check, the statement that
-                // failed.
-                "stepBack" => {
-                    let target = match &self.exception {
-                        Some(_) => self.here.saturating_sub(1),
-                        None => self.over_back.unwrap_or(0),
+                // or shallower. Back into one (`stepBackInto`, Lane's own
+                // request, LN-1620), as Step Into goes forward into one:
+                // the statement that started just before, wherever it is,
+                // so into the end of a call that just returned. From a
+                // failed check, both go to the statement that failed.
+                command @ ("stepBack" | "stepBackInto") => {
+                    let target = match (&self.exception, command) {
+                        (Some(_), _) | (None, "stepBackInto") => self.here.saturating_sub(1),
+                        (None, _) => self.over_back.unwrap_or(0),
                     };
                     if self.here == 0 {
                         self.note = Some(START);

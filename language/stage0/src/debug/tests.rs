@@ -781,6 +781,110 @@ fn stepping_back_goes_over_a_call_as_step_over_does() {
 }
 
 #[test]
+fn stepping_back_into_goes_into_the_end_of_a_call_that_just_returned() {
+    let f = Folder::new("back-into", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[17]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
+    // Back into the call that just returned (LN-1620): its last
+    // statement, with its result made and not yet given back.
+    c.go("stepBackInto");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("squared__count_i".to_string(), 4),
+            ("main".to_string(), 16)
+        ]
+    );
+    assert_eq!(value_of(&mut c, "result__count_i"), "9");
+    c.go("stepBackInto");
+    c.event("stopped");
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("squared__count_i".to_string(), 3),
+            ("main".to_string(), 16)
+        ]
+    );
+    // From a routine's first statement, out to its call, as Step Back.
+    c.go("stepBackInto");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "1");
+    // Forward to the line after the call again: Step Back goes over the
+    // call to its line, where Step Back Into went into it.
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    // A breakpoint between does not stop it: it goes one statement back,
+    // to the loop's last statement, which has run three times.
+    c.breakpoints(&file, &[12, 13]);
+    c.go("stepBackInto");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 14)]);
+    assert_eq!(value_of(&mut c, "total__count_i"), "3");
+    c.breakpoints(&file, &[]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "1\n2\n3\n9\n");
+}
+
+#[test]
+fn stepping_back_into_from_a_failed_check_and_at_the_start_as_stepping_back_does() {
+    let f = Folder::new("back-into-fails", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let args = ("args", Json::Arr(vec![Json::from("a"), Json::from("b")]));
+    let mut c = Client::launch(&file, &[main_arg(), args]);
+    // Not stopped yet: refused as Step Back is.
+    let r = c.request("stepBackInto", Json::obj([("threadId", Json::from(1i64))]));
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)));
+    assert_eq!(r.str_at("message"), Some("the program is not stopped"));
+    // A request Lane doesn't know is still refused by name.
+    let r = c.request("stepBackOut", Json::obj([("threadId", Json::from(1i64))]));
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)));
+    assert_eq!(r.str_at("message"), Some("`stepBackOut` is not supported"));
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    // From a failed check: the statement that failed, before it ran.
+    c.go("stepBackInto");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![("bumped__count_i".to_string(), 2), ("main".to_string(), 9)]
+    );
+    assert_eq!(value_of(&mut c, "step__count_i"), "6");
+    for line in [9, 8, 7] {
+        c.go("stepBackInto");
+        c.event("stopped");
+        assert_eq!(c.stack(), vec![("main".to_string(), line)]);
+    }
+    // The first statement: nothing ran before it, so it stays there and
+    // says so.
+    c.go("stepBackInto");
+    let stopped = c.event("stopped");
+    assert_eq!(stopped.str_at("reason"), Some("step"));
+    assert!(
+        stopped.str_at("description").unwrap().contains("start"),
+        "{}",
+        stopped.text()
+    );
+    assert_eq!(c.stack(), vec![("main".to_string(), 7)]);
+    // Forward: the same failure, then the end as `lane run` ends it.
+    c.go("continue");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+    assert_eq!(c.output("stdout"), "before\n");
+}
+
+#[test]
 fn reverse_continue_goes_to_the_last_breakpoint_hit_then_the_start() {
     let f = Folder::new("reverse", &[("main.lane", STEPS)]);
     let file = f.path("main.lane");
