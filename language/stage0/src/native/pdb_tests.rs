@@ -410,19 +410,20 @@ fn windows_builds() -> Vec<(String, Output, Output)> {
 }
 
 /// `--debug-info` on Windows changes no byte of the image's own
-/// sections, nor their addresses; the executable gains a section,
-/// `.dbgdir`, after them, holding the debug directory entry and the
-/// CodeView record that name the PDB, and its headers differ in these
-/// fields only: the number of sections, SizeOfInitializedData,
-/// SizeOfImage, SizeOfHeaders (when the section table outgrows them,
-/// which moves every section 512 bytes on in the file, never in memory),
-/// data directory 6, and the new section's header.
+/// sections, nor their addresses; the executable gains three sections
+/// after them: `.dbgdir`, holding the debug directory entry and the
+/// CodeView record that name the PDB, then `.pdata` and `.xdata`, the
+/// unwind information (LN-1628); and its headers differ in these fields
+/// only: the number of sections, SizeOfInitializedData, SizeOfImage,
+/// SizeOfHeaders (when the section table outgrows them, which moves every
+/// section 512 bytes on in the file, never in memory), data directories
+/// 3 and 6, and the new sections' headers.
 #[test]
 fn the_executable_changes_only_where_it_names_the_pdb() {
     for (name, plain, split) in windows_builds() {
         let (p, d) = (&plain.exe, &split.exe);
         let (ps, ds) = (pe_sections(p), pe_sections(d));
-        assert_eq!(ds.len(), ps.len() + 1, "{name}");
+        assert_eq!(ds.len(), ps.len() + 3, "{name}");
         let grown = ds[0].3 - ps[0].3;
         assert!(
             grown == 0 || grown == 0x200,
@@ -442,15 +443,27 @@ fn the_executable_changes_only_where_it_names_the_pdb() {
         }
         let last = ps.last().unwrap();
         let image_end = (last.1 + last.2).div_ceil(0x1000) * 0x1000;
-        let extra = ds.last().unwrap();
+        let extra = &ds[ps.len()..];
         assert_eq!(
-            (&extra.0[..], extra.1, extra.4, extra.5),
+            (&extra[0].0[..], extra[0].1, extra[0].4, extra[0].5),
             (".dbgdir", image_end, 0x200, 0x4000_0040),
             "{name}"
         );
+        let page = |n: u32| n.div_ceil(0x1000) * 0x1000;
+        assert_eq!(
+            (&extra[1].0[..], extra[1].1, extra[1].5),
+            (".pdata", image_end + 0x1000, 0x4000_0040),
+            "{name}"
+        );
+        assert_eq!(
+            (&extra[2].0[..], extra[2].1, extra[2].5),
+            (".xdata", extra[1].1 + page(extra[1].2), 0x4000_0040),
+            "{name}"
+        );
+        let last = &extra[2];
         assert_eq!(
             d.len(),
-            (extra.3 + extra.4) as usize,
+            (last.3 + last.4) as usize,
             "{name}: nothing after it"
         );
         // The headers: the same but for the fields named above.
@@ -462,11 +475,23 @@ fn the_executable_changes_only_where_it_names_the_pdb() {
             v[pe + 6..pe + 8].fill(0); // NumberOfSections
             v[opt + 8..opt + 12].fill(0); // SizeOfInitializedData
             v[opt + 56..opt + 64].fill(0); // SizeOfImage, SizeOfHeaders
+            v[opt + 112 + 24..opt + 112 + 32].fill(0); // the exception table
             v[opt + 112 + 48..opt + 112 + 56].fill(0); // the debug directory
         }
         assert!(x == y, "{name}: another header field changed");
-        assert_eq!(le32(d, opt + 8), le32(p, opt + 8) + 0x200);
-        assert_eq!(le32(d, opt + 56), le32(p, opt + 56) + 0x1000);
+        assert_eq!(
+            le32(d, opt + 8),
+            le32(p, opt + 8) + 0x200 + extra[1].4 + extra[2].4
+        );
+        assert_eq!(
+            le32(d, opt + 56),
+            le32(p, opt + 56) + 0x1000 + page(extra[1].2) + page(extra[2].2)
+        );
+        assert_eq!(
+            (le32(d, opt + 112 + 24), le32(d, opt + 112 + 28)),
+            (extra[1].1, extra[1].2),
+            "{name}: the exception table is .pdata"
+        );
         assert_eq!(le32(d, opt + 60), le32(p, opt + 60) + grown);
         // Between the section table and the first section: zeros.
         let table_end = opt + 240 + 40 * ds.len();
@@ -819,6 +844,29 @@ fn routines_and_values_are_symbols() {
     }
     for n in ["main", "total__count_i", "start"] {
         assert!(publics.iter().any(|p| p == n), "{n}");
+    }
+    // Each of main's later stretches has a public named main too (LN-1627
+    // (b)), so a reader that names an address by the public before it, as
+    // LLVM's do, names main there and not the routine compiled before.
+    let by_address: Vec<((u32, u32), String)> = (0..map_len / 4)
+        .map(|k| {
+            let at = le32(psi, 28 + hash_len + 4 * k) as usize;
+            (
+                (le16(syms, at + 12), le32(syms, at + 8)),
+                zstr(syms, at + 14),
+            )
+        })
+        .collect();
+    assert_eq!(publics.iter().filter(|p| *p == "main").count(), 3);
+    for &(start, len) in &sepcodes["main"] {
+        for inside in [start, start + len / 2, start + len - 1] {
+            let before = by_address
+                .iter()
+                .rev()
+                .find(|(place, _)| *place <= (1, inside))
+                .unwrap();
+            assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
+        }
     }
 }
 

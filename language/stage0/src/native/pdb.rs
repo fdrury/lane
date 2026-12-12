@@ -582,7 +582,10 @@ impl Globals {
 /// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
 /// where the code keeps them (`variable`), an `S_SEPCODE` for each further stretch
 /// (after a routine compiled in the middle of it), and `S_END`; a
-/// reference to it among the globals (`S_PROCREF`), and a public symbol.
+/// reference to it among the globals (`S_PROCREF`), and a public symbol
+/// at each stretch (decided, LN-1627 (b)): LLVM's tools ignore
+/// `S_SEPCODE` and name an address by the public before it, which would
+/// otherwise be the routine compiled in the middle.
 fn routine(
     w: &Writer,
     r: &dwarf::Routine,
@@ -642,8 +645,10 @@ fn routine(
         syms.extend(variable(w, v, types, Some(&r.ranges)));
     }
     let mut sepcodes = Vec::new();
+    let mut later = Vec::new();
     for &(lo2, hi2) in &r.ranges[1..] {
         let (s2, o2) = w.sect_off(unit.code_base + lo2);
+        later.push((s2, o2));
         let at = syms.len();
         let mut b = Vec::new();
         u32le(&mut b, proc_at as u32); // parent
@@ -673,6 +678,9 @@ fn routine(
     cstr(&mut b, &r.name);
     globals.global(&r.name, symbol(S_PROCREF, &b));
     globals.public(&r.name, (sect, off), true);
+    for place in later {
+        globals.public(&r.name, place, true);
+    }
 }
 
 /// A variable's symbols where its value is: in a routine, `S_LOCAL`
@@ -1407,10 +1415,11 @@ fn contribution(b: &mut Vec<u8>, sect: u16, offset: u32, size: u32, chars: u32) 
 fn dbi_stream(w: &Writer, sym_bytes: usize, c13_bytes: usize, files: &[String]) -> Vec<u8> {
     let input = w.input;
     let fields: Vec<(String, u32, u32, u32)> = input.sections.iter().map(section_fields).collect();
-    // The module's contributions: every section but `.dbgdir`.
+    // The module's contributions: every section but the linker's own,
+    // `.dbgdir`, `.pdata` and `.xdata`.
     let mut contribs = Vec::new();
     for (k, (name, size, _, chars)) in fields.iter().enumerate() {
-        if name != ".dbgdir" {
+        if ![".dbgdir", ".pdata", ".xdata"].contains(&name.as_str()) {
             contribs.push((k as u16 + 1, *size, *chars));
         }
     }

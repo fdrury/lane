@@ -192,9 +192,11 @@ COMMANDS
                                by their names as written. Keep the two
                                files together. The code and data are the
                                same without it; the executable gains
-                               only what names the file (on Windows a
-                               small section after the data, on Linux
-                               section headers after it).
+                               only what names the file and, on
+                               Windows, the stack's unwind tables
+                               (small sections after the data: .dbgdir,
+                               .pdata, .xdata); on Linux, section
+                               headers after it.
       --debug-info=embedded    DWARF inside the executable instead, for
                                tools that read it only there (MinGW's
                                gdb on Windows, a board's probe), never

@@ -503,4 +503,11 @@ fn help_documents_every_flag_of_build() {
             "`lane help` doesn't document `lane build {flag}`"
         );
     }
+    // What `--debug-info` adds to a Windows executable (LN-1628).
+    for name in [".dbgdir", ".pdata", ".xdata"] {
+        assert!(
+            section.contains(name),
+            "`lane help` doesn't say `--debug-info` adds {name}"
+        );
+    }
 }

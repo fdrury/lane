@@ -34,6 +34,9 @@ mod pdb_tests;
 pub mod pe;
 pub mod runtime;
 pub mod target;
+pub mod unwind;
+#[cfg(test)]
+mod unwind_tests;
 pub mod wide_runtime;
 pub mod windows;
 #[allow(dead_code)]

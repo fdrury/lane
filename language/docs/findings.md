@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1642 | 30 | 1 | 6 | 19 | 0 | 0 | 0 | 56 |
+| Tooling | 140-1642 | 34 | 1 | 4 | 21 | 0 | 0 | 0 | 60 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **315** | **57** | **127** | **426** | **8** | **1** | **2** | **936** |
+| **Total** | | **319** | **57** | **125** | **428** | **8** | **1** | **2** | **940** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6947,7 +6947,7 @@ no line (`fail`'s, the entry point's) is CodeView's hidden line
 MSVC and Clang's CodeView do the same.
 
 #### LN-1627: `llvm-symbolizer` names the wrong routine in a routine's later stretch
-- Status: decided (owner, 2026-12-12): (b), also a public symbol named after the routine at each later stretch
+- Status: fixed (2026-12-12, 0e79f8c): decided (owner) (b); each later stretch also has a public symbol named after the routine, so `llvm-symbolizer` names `main` at `values.lane:35`
 - Source: checking the PDB with `llvm-symbolizer` (LN-1587), 2026-12-12
 - Rules: related LN-1587
 
@@ -6969,7 +6969,7 @@ Rust (LLVM) does the same as Clang. Recommended: (b), which changes
 only the PDB; (c) if a Windows debugger also gets it wrong.
 
 #### LN-1628: No `.pdata` or `.xdata`, so Windows debuggers may not walk Lane's stack
-- Status: decided (owner, 2026-12-12): (c), `.pdata` and `.xdata` only with `--debug-info`, in sections after the image, so a build without the flag is unchanged
+- Status: fixed (2026-12-12, 718f9a3): decided (owner) (c); `.pdata` and `.xdata` only with `--debug-info`, worked out from the machine code (`native/unwind.rs`), in sections after the image; Windows' own `RtlVirtualUnwind` walks `values` and `fails` from every instruction run (`unwind_tests.rs`)
 - Source: building the PDB (LN-1587), 2026-12-12
 - Rules: R110; related LN-1617
 
@@ -7010,6 +7010,107 @@ statement's address to `x.lane:LINE`, and `llvm-readobj
 reader (`pdb_tests.rs`), which shares no code with `pdb.rs`. To do:
 the README's checks in Visual Studio or WinDbg (a
 breakpoint on `values.lane:5`, then `k` and `dv`), and in VS Code's C/C++ debugger.
+
+#### LN-1630: Windows can't restore r12 to r15 past the main procedure
+- Status: open
+- Source: building `.pdata` and `.xdata` (LN-1628), 2026-12-12
+- Rules: related LN-1125, LN-1617
+
+Every other routine saves the kept registers it uses on its stack
+(`mov [rbp-8], r12`), which an unwind code describes, but the main
+procedure keeps its caller's r12 to r15 in static memory (LN-1125),
+and no unwind code can say "this register is at a fixed address". So
+a debugger walking the stack out of `main` shows `start`'s r12 to r15
+as `main`'s own values, not `start`'s. For example, in the test that
+has Windows walk `values`' stack, `start`'s r12 came out 0x96 where
+it was 0, and the test compares only rbp and the return address past
+`main`. The return addresses, rbp, and so the backtrace itself are
+right; only those four registers in the outer frame are wrong, and
+nothing in a Lane program reads them there. The DWARF doesn't describe
+them either (`.debug_frame` has no rule for them in `main`). Options:
+(a) as built; (b) the main procedure saves them on its stack like any
+other routine, which changes the code (and so every plain build).
+Compared: MSVC, GCC, Clang and Rust always save kept registers on the
+stack in the prologue, where unwind codes describe them; Go's own
+calling convention leaves every general register to the caller to
+save, so it has almost none to describe. Recommended: (a), unless a debugger user needs `start`'s
+registers.
+
+#### LN-1631: The PDB names `main` three times in its public symbols
+- Status: open
+- Source: the public symbols at later stretches (LN-1627 (b)), 2026-12-12
+- Rules: related LN-1627, LN-1629
+
+For LN-1627, each later stretch of a split routine has an `S_PUB32`
+of its own, named after the routine, so `values`' PDB has three
+publics named `main` (at `0001:2732`, `0001:3092` and `0001:3246`).
+`llvm-symbolizer` now names `0x140001C14` `main`, as it should, and
+`llvm-pdbutil` reads the table without a warning. But a debugger that
+looks a name up among the publics may find three: WinDbg's `x
+values!main` may list three addresses, and `bp main` may ask which
+(unchecked: no PDB debugger ran, LN-1629). The `S_GPROC32` for `main`
+is still one, and debuggers usually look names up there first.
+Options: (a) as built; (b) LN-1627's (c) instead, a routine of its
+own per stretch (`main.part1`), whose names are all different.
+Compared: MSVC writes one public per routine and leaves split code to
+`S_SEPCODE`; GCC and Clang name each split piece differently
+(`main.cold`, `main.cold.1`), so neither has two symbols of one name.
+Recommended: (a) until a Windows debugger has been tried (LN-1629).
+
+#### LN-1632: The unwind tables are worked out from the machine code, so a new code shape stops a `--debug-info` build
+- Status: open
+- Source: building `.pdata` and `.xdata` (LN-1628), 2026-12-12
+- Rules: R110; related LN-1628
+
+`unwind.rs` decodes the finished code, follows every path from each
+routine's entry, and works out each instruction's stack state; a move
+of `rsp` or `rbp` that no unwind code describes (an `and rsp, -16`,
+say, or a reserve of a size known only when running) stops the build
+with L0701, and only with `--debug-info`, since a plain build writes
+no tables. So a code generator change that a plain build accepts can
+fail the debug build until `unwind.rs` learns the shape. A model of
+Windows' unwinder checks every instruction reached against the
+tables, and Windows itself walked the stack at the first run of each
+instruction of `values` and `fails` (`unwind_tests.rs`); the other
+programs' tables are checked by the model only, and an instruction
+reached a second time, from a deeper stack, isn't walked again. A
+Lane prologue (`push rbp; mov rbp, rsp; sub rsp, N`, then the saves
+below rbp) is described as the equivalent `push rbp; sub rsp, 16F;
+lea rbp, [rsp+16F]; sub rsp, N-16F`, because Windows counts saved
+registers up from `rsp` or from the frame's base, never down from
+`rbp`; the codes describe the same frame, not the same instructions.
+Options: (a) as built; (b) the code generator also says, as it emits
+each prologue instruction, which unwind code it is (as `.seh_pushreg`
+does), and `unwind.rs` checks one against the other. Compared: MSVC,
+GCC (`.seh_pushreg`, `.seh_stackalloc`, `.seh_setframe`), Clang and
+Rust (through LLVM) write the codes as they emit the prologue, and
+trust it; Go's linker writes them from the stack-pointer changes it
+records for each instruction. Recommended: (a), since working them out
+from the bytes checks the code generator rather than trusting it. A
+sweep of the projects (coreutils, Advent of Code, the examples) built
+every program that builds without the flag with it too, once two
+things it first stopped on were fixed: the model read a large frame's
+size (a code's second slot) as a code of its own (AoC 2016 day 21 and
+three others), and the runtime's `open` has three entries (reading,
+writing, appending) that share one body (seven coreutils).
+
+#### LN-1633: `--debug-info=embedded` writes no `.pdata` or `.xdata`
+- Status: open
+- Source: building `.pdata` and `.xdata` (LN-1628), 2026-12-12
+- Rules: related LN-1611, LN-1628
+
+Only `--debug-info`, the PDB build, writes the unwind tables. The
+embedded build is for MinGW's gdb, which walks the stack from the
+DWARF's `.debug_frame`, and that describes Lane's routines and `fail`
+but not the other runtime routines (LN-1617); where the DWARF has
+nothing, gdb can read the image's unwind tables, which the embedded
+build doesn't have.
+Options: (a) as built; (b) the embedded build writes them too, after
+its DWARF sections, which changes nothing else. Compared: MinGW's GCC
+and Clang write `.pdata` and `.xdata` in every x64 executable,
+whether or not it has DWARF too.
+Recommended: (b), which costs little, when someone uses the embedded
+build on Windows.
 
 #### LN-1640: `lane help` and the editors' READMEs said built debugging was not built
 - Status: fixed (07b5c3b, 109fbe7): `lane help` says the debugger steps backwards, over a call and into one; the VS Code README sends an executable to gdb and the other debuggers with what has been checked, and `editors/README.md` names `stepBackInto` for other DAP clients

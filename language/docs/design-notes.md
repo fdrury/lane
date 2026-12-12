@@ -5258,14 +5258,26 @@ comes first, and the VS Code extension starts it as its debugger
     program; C13 line tables (a PDB keeps one line per address, so the
     rows of LN-1596 are left out, LN-1626); each routine an `S_GPROC32`
     with its frame, and a routine split by another's code an `S_SEPCODE`
-    for each later stretch, as MSVC writes (LN-1627); locals and
+    for each later stretch, as MSVC writes, and a public symbol named
+    after the routine there too, for LLVM's tools, which read only the
+    publics (decided, LN-1627 (b)); locals and
     parameters as `S_LOCAL` with the ranges they live in; module values,
     publics, and types in TPI. CodeView has no fixed point, so a
     fixed-point value shows as a structure named by its delta holding
     the stored number (LN-1625). Checked with LLVM's `llvm-pdbutil`,
     `llvm-symbolizer` and `llvm-readobj`; not yet with a debugger that
-    reads PDB (LN-1629), and with no `.pdata`, a Windows debugger may
-    not walk Lane's stack (LN-1628).
+    reads PDB (LN-1629). The executable also gains `.pdata` and
+    `.xdata`, the unwind tables Windows debuggers walk the stack by,
+    in sections after the image as `.dbgdir` is, so the plain build is
+    unchanged (decided, LN-1628 (c)); MSVC, GCC, Clang, Rust and Go
+    write them in every Windows build. They are worked out from the
+    finished machine code (`native/unwind.rs`), which follows every
+    path through each routine and stops the build if the stack moves
+    in a way no unwind code says (LN-1632); a routine's later stretches
+    chain to its first, as MSVC's do. Windows' own `RtlVirtualUnwind`
+    walks the tests' programs from every instruction they run. Past
+    `main`, r12 to r15 aren't restored (LN-1630), and
+    `--debug-info=embedded` writes no tables (LN-1633).
   - Both: locals show before their statement and after their block
     (LN-1615), and routines are described as giving nothing (LN-1623).
 
