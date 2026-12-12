@@ -2,7 +2,10 @@
 //!
 //! The executable has no interpreter (no dynamic loader), no libc, and no
 //! section headers: the kernel needs only the ELF header and the program
-//! headers. It is position independent (`ET_DYN`), because code reaches
+//! headers. With debug information (`--debug-info`), section headers
+//! describe the loaded parts (`.text`, `.rodata`, `.data`, `.bss`) and the
+//! DWARF sections, which follow every loaded byte in the file, from a page
+//! boundary, and are never loaded. It is position independent (`ET_DYN`), because code reaches
 //! its data only through RIP-relative operands, so it needs no
 //! relocations and the kernel can load it anywhere (ASLR).
 //!
@@ -19,7 +22,7 @@
 //! zeroed data, sized from the call graph (Lane has no recursion), so a
 //! program never depends on `ulimit -s`. The output is deterministic.
 
-use super::pe::{Image, PeError, StaticPlace};
+use super::pe::{Addresses, Image, PeError, StaticPlace};
 use super::x86::Assembled;
 
 const PAGE: u64 = 0x1000;
@@ -59,10 +62,60 @@ struct Segment {
     align: u64,
 }
 
+const SHT_PROGBITS: u32 = 1;
+const SHT_STRTAB: u32 = 3;
+const SHT_NOBITS: u32 = 8;
+const SHF_WRITE: u64 = 1;
+const SHF_ALLOC: u64 = 2;
+const SHF_EXECINSTR: u64 = 4;
+const SHDR_SIZE: u64 = 64;
+
+/// Where the code, the read-only data, the data and the zeroed data go,
+/// and where the zeroed data ends, for code of `code_len` bytes; checked
+/// once against the reach of a 32-bit RIP-relative displacement.
+fn layout(img: &Image, code_len: usize) -> Result<(u64, u64, u64, u64, u64), PeError> {
+    let text_at = PAGE;
+    let rdata_at = page_up(text_at + code_len as u64);
+    let data_at = page_up(rdata_at + img.rdata_bytes().len() as u64);
+    let bss_at = page_up(data_at + img.data_bytes().len() as u64);
+    let end = bss_at + img.bss_size() as u64;
+    if end > i32::MAX as u64 {
+        return Err(PeError::TooLarge);
+    }
+    Ok((text_at, rdata_at, data_at, bss_at, end))
+}
+
+/// The address each part is loaded at, relative to where the kernel puts
+/// the executable (`ET_DYN`): what its debug information gives.
+pub fn addresses(img: &Image, code_len: usize) -> Result<Addresses, PeError> {
+    let (text, rdata, data, bss, _) = layout(img, code_len)?;
+    Ok(Addresses {
+        text,
+        rdata,
+        data,
+        bss,
+    })
+}
+
 /// Link `code` with `img`'s static data into an ELF executable whose
 /// entry point is at offset `entry` of the code. `img` must import
 /// nothing: a Linux program makes system calls itself.
+#[cfg(test)]
 pub fn write(img: &Image, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeError> {
+    write_with_debug(img, code, entry, &[])
+}
+
+/// `write`, with debug sections (`--debug-info`): each (name, bytes) is a
+/// section that is not loaded, after every loaded byte; section headers
+/// name them and the loaded parts. With none, the output is `write`'s; with
+/// some, the bytes before them are `write`'s too, but for the ELF header's
+/// three section-header fields (which are not loaded).
+pub fn write_with_debug(
+    img: &Image,
+    code: &Assembled,
+    entry: usize,
+    debug: &[(&str, Vec<u8>)],
+) -> Result<Vec<u8>, PeError> {
     img.check_size()?;
     if entry >= code.code.len() {
         return Err(PeError::EntryOutsideCode);
@@ -70,16 +123,7 @@ pub fn write(img: &Image, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeE
     let rdata = img.rdata_bytes();
     let data = img.data_bytes();
     let bss = img.bss_size() as u64;
-    // Layout in u64, checked once against the reach of a 32-bit
-    // RIP-relative displacement.
-    let text_at = PAGE;
-    let rdata_at = page_up(text_at + code.code.len() as u64);
-    let data_at = page_up(rdata_at + rdata.len() as u64);
-    let bss_at = page_up(data_at + data.len() as u64);
-    let end = bss_at + bss;
-    if end > i32::MAX as u64 {
-        return Err(PeError::TooLarge);
-    }
+    let (text_at, rdata_at, data_at, bss_at, end) = layout(img, code.code.len())?;
 
     let mut text = code.code.clone();
     for r in &code.relocs {
@@ -180,6 +224,106 @@ pub fn write(img: &Image, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeE
         out.resize(data_at as usize, 0);
         out.extend_from_slice(data);
     }
+    if debug.is_empty() {
+        return Ok(out);
+    }
+    // The kernel maps whole pages: debug bytes start on the page after
+    // the last loaded byte, so no mapped page holds any of them.
+    out.resize(page_up(out.len() as u64) as usize, 0);
+    let mut names = vec![0u8];
+    let mut name = |n: &str| {
+        let at = names.len() as u32;
+        names.extend_from_slice(n.as_bytes());
+        names.push(0);
+        at
+    };
+    // (name, type, flags, address, offset, size, alignment)
+    let mut headers: Vec<(u32, u32, u64, u64, u64, u64, u64)> = vec![(0, 0, 0, 0, 0, 0, 0)];
+    let n = name(".text");
+    headers.push((
+        n,
+        SHT_PROGBITS,
+        SHF_ALLOC | SHF_EXECINSTR,
+        text_at,
+        text_at,
+        text.len() as u64,
+        16,
+    ));
+    if !rdata.is_empty() {
+        let n = name(".rodata");
+        headers.push((
+            n,
+            SHT_PROGBITS,
+            SHF_ALLOC,
+            rdata_at,
+            rdata_at,
+            rdata.len() as u64,
+            8,
+        ));
+    }
+    if !data.is_empty() {
+        let n = name(".data");
+        headers.push((
+            n,
+            SHT_PROGBITS,
+            SHF_ALLOC | SHF_WRITE,
+            data_at,
+            data_at,
+            data.len() as u64,
+            8,
+        ));
+    }
+    if bss > 0 {
+        let n = name(".bss");
+        headers.push((
+            n,
+            SHT_NOBITS,
+            SHF_ALLOC | SHF_WRITE,
+            bss_at,
+            bss_at,
+            bss,
+            16,
+        ));
+    }
+    for (section, bytes) in debug {
+        let n = name(section);
+        headers.push((
+            n,
+            SHT_PROGBITS,
+            0,
+            0,
+            out.len() as u64,
+            bytes.len() as u64,
+            1,
+        ));
+        out.extend_from_slice(bytes);
+    }
+    let n = name(".shstrtab");
+    headers.push((n, SHT_STRTAB, 0, 0, out.len() as u64, names.len() as u64, 1));
+    out.extend_from_slice(&names);
+    out.resize(out.len().div_ceil(8) * 8, 0);
+    let shoff = out.len() as u64;
+    for &(name, kind, flags, address, offset, size, align) in &headers {
+        put32(&mut out, name);
+        put32(&mut out, kind);
+        put64(&mut out, flags);
+        put64(&mut out, address);
+        put64(&mut out, offset);
+        put64(&mut out, size);
+        put32(&mut out, 0); // link
+        put32(&mut out, 0); // info
+        put64(&mut out, align);
+        put64(&mut out, 0); // entry size
+    }
+    // The ELF header's section-header fields (e_shoff, e_shnum,
+    // e_shstrndx), outside every loaded page.
+    out[40..48].copy_from_slice(&shoff.to_le_bytes());
+    out[60..62].copy_from_slice(&(headers.len() as u16).to_le_bytes());
+    out[62..64].copy_from_slice(&((headers.len() - 1) as u16).to_le_bytes());
+    debug_assert_eq!(
+        SHDR_SIZE as usize * headers.len(),
+        out.len() - shoff as usize
+    );
     Ok(out)
 }
 

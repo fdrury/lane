@@ -28,6 +28,7 @@ const SECTION_HEADER_SIZE: u32 = 40;
 const SCN_CNT_CODE: u32 = 0x0000_0020;
 const SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;
 const SCN_CNT_UNINITIALIZED_DATA: u32 = 0x0000_0080;
+const SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
 const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
 const SCN_MEM_READ: u32 = 0x4000_0000;
 const SCN_MEM_WRITE: u32 = 0x8000_0000;
@@ -79,7 +80,7 @@ impl std::fmt::Display for PeError {
 
 /// One section of the output image.
 struct Section<'a> {
-    name: &'static [u8; 8],
+    name: [u8; 8],
     characteristics: u32,
     rva: u32,
     virtual_size: u32,
@@ -336,6 +337,65 @@ impl Image {
     /// Link `code` with this image's data and imports into an .exe whose
     /// entry point is at offset `entry` of the code.
     pub fn write(&self, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeError> {
+        self.write_with_debug(code, entry, &[])
+    }
+
+    /// The address each part of the image is loaded at (before the loader
+    /// moves it, ASLR): what `write` lays out for code of `code_len` bytes.
+    pub fn addresses(&self, code_len: usize) -> Result<Addresses, PeError> {
+        let text = SECTION_ALIGN as u64;
+        let (rdata, data, bss, size) = self.rvas(code_len as u64);
+        if size > u32::MAX as u64 {
+            return Err(PeError::TooLarge);
+        }
+        Ok(Addresses {
+            text: IMAGE_BASE + text,
+            rdata: IMAGE_BASE + rdata,
+            data: IMAGE_BASE + data,
+            bss: IMAGE_BASE + bss,
+        })
+    }
+
+    /// The RVAs of `.rdata`, `.data` and `.bss`, and the image's size, for
+    /// code of `code_len` bytes (in u64: checked by `write`).
+    fn rvas(&self, code_len: u64) -> (u64, u64, u64, u64) {
+        let text_rva = SECTION_ALIGN as u64;
+        let span = |len: u64| len.div_ceil(SECTION_ALIGN as u64) * SECTION_ALIGN as u64;
+        let import_off = (self.rdata.len() as u64).div_ceil(8) * 8;
+        let import_len = if self.dlls.is_empty() {
+            0
+        } else {
+            self.build_imports(0).bytes.len() as u64
+        };
+        let has_rdata = !self.rdata.is_empty() || !self.dlls.is_empty();
+        let rdata_len = if has_rdata {
+            import_off + import_len
+        } else {
+            0
+        };
+        let rdata_rva = text_rva + span(code_len);
+        let data_rva = rdata_rva + span(rdata_len);
+        let bss_rva = data_rva + span(self.data.len() as u64);
+        (
+            rdata_rva,
+            data_rva,
+            bss_rva,
+            bss_rva + span(self.bss_size as u64),
+        )
+    }
+
+    /// `write`, with debug sections (`--debug-info`): each (name, bytes)
+    /// becomes a section after the image's own, named through the COFF
+    /// string table as MinGW names its DWARF sections (`/4`), read-only
+    /// and discardable. The image's own sections keep their bytes, their
+    /// addresses and their place in the file: with no debug sections the
+    /// output is `write`'s.
+    pub fn write_with_debug(
+        &self,
+        code: &Assembled,
+        entry: usize,
+        debug: &[(&str, Vec<u8>)],
+    ) -> Result<Vec<u8>, PeError> {
         self.check_size()?;
         if self.stack_commit > self.stack_reserve {
             return Err(PeError::StackCommitExceedsReserve);
@@ -367,7 +427,19 @@ impl Image {
         let rdata_rva = text_rva + span(code_len);
         let data_rva = rdata_rva + span(rdata_len);
         let bss_rva = data_rva + span(data_len);
-        let image_size = bss_rva + span(bss_len);
+        let mut image_size = bss_rva + span(bss_len);
+        debug_assert_eq!(
+            (rdata_rva, data_rva, bss_rva, image_size),
+            self.rvas(code_len)
+        );
+        // Debug sections follow the image's own, in addresses as in the
+        // file: the loader maps them too (PE has no section it skips), so
+        // they come last, where they move nothing.
+        let mut debug_rvas = Vec::new();
+        for (_, bytes) in debug {
+            debug_rvas.push(image_size);
+            image_size += span(bytes.len() as u64).max(SECTION_ALIGN as u64);
+        }
         // Every RVA and size below is at most image_size.
         if image_size > u32::MAX as u64 {
             return Err(PeError::TooLarge);
@@ -415,7 +487,7 @@ impl Image {
         }
 
         let mut sections = vec![Section {
-            name: b".text\0\0\0",
+            name: *b".text\0\0\0",
             characteristics: SCN_CNT_CODE | SCN_MEM_EXECUTE | SCN_MEM_READ,
             rva: text_rva,
             virtual_size: code_len as u32,
@@ -423,7 +495,7 @@ impl Image {
         }];
         if has_rdata {
             sections.push(Section {
-                name: b".rdata\0\0",
+                name: *b".rdata\0\0",
                 characteristics: SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ,
                 rva: rdata_rva,
                 virtual_size: rdata.len() as u32,
@@ -432,7 +504,7 @@ impl Image {
         }
         if data_len > 0 {
             sections.push(Section {
-                name: b".data\0\0\0",
+                name: *b".data\0\0\0",
                 characteristics: SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ | SCN_MEM_WRITE,
                 rva: data_rva,
                 virtual_size: data_len as u32,
@@ -441,7 +513,7 @@ impl Image {
         }
         if bss_len > 0 {
             sections.push(Section {
-                name: b".bss\0\0\0\0",
+                name: *b".bss\0\0\0\0",
                 characteristics: SCN_CNT_UNINITIALIZED_DATA | SCN_MEM_READ | SCN_MEM_WRITE,
                 rva: bss_rva,
                 virtual_size: self.bss_size,
@@ -449,15 +521,39 @@ impl Image {
             });
         }
 
+        // Long names go to the string table after the debug sections, as
+        // `/offset` (offsets count its 4-byte size).
+        let mut strings = Vec::new();
+        for ((name, bytes), rva) in debug.iter().zip(&debug_rvas) {
+            let mut short = [0u8; 8];
+            if name.len() <= 8 {
+                short[..name.len()].copy_from_slice(name.as_bytes());
+            } else {
+                let at = format!("/{}", 4 + strings.len());
+                short[..at.len()].copy_from_slice(at.as_bytes());
+                strings.extend_from_slice(name.as_bytes());
+                strings.push(0);
+            }
+            sections.push(Section {
+                name: short,
+                characteristics: SCN_CNT_INITIALIZED_DATA | SCN_MEM_DISCARDABLE | SCN_MEM_READ,
+                rva: *rva as u32,
+                virtual_size: bytes.len() as u32,
+                bytes: Some(bytes.as_slice()),
+            });
+        }
+        // The debug sections' headers may need the headers to grow, which
+        // moves the image's sections in the file, never in memory.
         let headers_end =
             PE_OFFSET + 4 + 20 + OPTIONAL_HEADER_SIZE + SECTION_HEADER_SIZE * sections.len() as u32;
         let headers_size = align_up(headers_end, FILE_ALIGN);
+        let own = sections.len() - debug.len();
 
         // File placement.
         let mut file_pos = headers_size;
         let mut raw = Vec::new(); // (pointer, size) per section
         let (mut size_code, mut size_init, mut size_uninit) = (0u32, 0u32, 0u32);
-        for s in &sections {
+        for (k, s) in sections.iter().enumerate() {
             match s.bytes {
                 Some(bytes) => {
                     let size = align_up(bytes.len() as u32, FILE_ALIGN);
@@ -465,7 +561,7 @@ impl Image {
                     file_pos += size;
                     if s.characteristics & SCN_CNT_CODE != 0 {
                         size_code += size;
-                    } else {
+                    } else if k < own {
                         size_init += size;
                     }
                 }
@@ -505,7 +601,9 @@ impl Image {
         put16(&mut out, 0x8664); // Machine: AMD64
         put16(&mut out, sections.len() as u16);
         put32(&mut out, 0); // TimeDateStamp: zero for reproducible output
-        put32(&mut out, 0); // PointerToSymbolTable
+                            // PointerToSymbolTable: no symbols, but the string table that
+                            // follows them holds the debug sections' names.
+        put32(&mut out, if strings.is_empty() { 0 } else { file_pos });
         put32(&mut out, 0); // NumberOfSymbols
         put16(&mut out, OPTIONAL_HEADER_SIZE as u16);
         put16(&mut out, 0x0022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
@@ -555,7 +653,7 @@ impl Image {
 
         // Section headers.
         for (s, (pointer, size)) in sections.iter().zip(&raw) {
-            out.extend_from_slice(s.name);
+            out.extend_from_slice(&s.name);
             put32(&mut out, s.virtual_size);
             put32(&mut out, s.rva); // VirtualAddress
             put32(&mut out, *size); // SizeOfRawData
@@ -577,8 +675,22 @@ impl Image {
                 out.resize((*pointer + *size) as usize, 0);
             }
         }
+        if !strings.is_empty() {
+            put32(&mut out, 4 + strings.len() as u32);
+            out.extend_from_slice(&strings);
+        }
         Ok(out)
     }
+}
+
+/// Where each part of an image is loaded, before ASLR moves it: the
+/// addresses its debug information gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Addresses {
+    pub text: u64,
+    pub rdata: u64,
+    pub data: u64,
+    pub bss: u64,
 }
 
 /// Where a symbol of an [`Image`] is, for the ELF writer (`elf.rs`), which

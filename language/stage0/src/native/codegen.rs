@@ -72,6 +72,7 @@ use crate::taster::CheckKind;
 use crate::types::{self, Operand, Type};
 use crate::value::{mask, Value};
 
+mod debuginfo;
 mod places;
 mod stmts;
 
@@ -701,6 +702,12 @@ struct FnState<'p> {
     fuse_now: Option<(Label, bool)>,
     /// Whether the compare took the jump.
     fused: bool,
+    /// For `--debug-info` (LN-1586), and recorded either way, since they
+    /// change no code: where the prologue's `push rbp` and `mov rbp, rsp`
+    /// end, where the home registers' saves end, and where each
+    /// epilogue's `pop rbp` and `ret` end.
+    dbg_frame: (usize, usize, usize),
+    dbg_epilogues: Vec<(usize, usize)>,
 }
 
 /// A scalar in rax, with its type, and its value if it is a bit-pattern
@@ -810,6 +817,9 @@ struct Cg<'p> {
     /// Module-level constants given by a literal, and the literal's bits
     /// (13.1a, rule 3).
     literals: HashMap<u32, i64>,
+    /// What `--debug-info` describes (LN-1586), recorded while compiling
+    /// whether or not it is asked for: it never changes the code.
+    dbg: debuginfo::Record,
 }
 
 /// A compiled program.
@@ -821,6 +831,37 @@ pub struct Output {
     /// What `lane build --listing` needs (always recorded; the code is the
     /// same with or without a listing).
     pub listing: listing::Input,
+    /// Each statement compiled: where its code starts (an offset in the
+    /// code), and its position (for tests of the debug information).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub statements: Vec<(usize, Span)>,
+}
+
+/// What `lane build --debug-info` needs beyond the program (LN-1586).
+pub struct DebugOptions {
+    /// The delta of each fixed-point name, read from the checked program
+    /// (the IR keeps none: with `--ir`, fixed-point values are described
+    /// as their stored whole numbers).
+    pub dens: crate::debug::values::Dens,
+    /// The folder the build runs in: the compile unit's `DW_AT_comp_dir`,
+    /// which relative source paths are taken from.
+    pub comp_dir: String,
+}
+
+impl DebugOptions {
+    /// Source file `p` as the debug information names it: from
+    /// `comp_dir` when it is relative.
+    pub fn path(&self, p: &str) -> String {
+        let path = std::path::Path::new(p);
+        if path.is_absolute() || self.comp_dir.is_empty() {
+            p.to_string()
+        } else {
+            std::path::Path::new(&self.comp_dir)
+                .join(path)
+                .display()
+                .to_string()
+        }
+    }
 }
 
 /// Compile `program` into a Windows x86-64 executable that starts at the
@@ -854,6 +895,19 @@ pub fn build_files_for(
     files: Vec<(String, String)>,
     target: Target,
 ) -> Result<Output, Diagnostic> {
+    build_files_debug(program, entry, files, target, None)
+}
+
+/// `build_files_for`, with debug information when `debug` is given
+/// (`--debug-info`, LN-1586): the same code and data, and DWARF sections
+/// that are never loaded.
+pub fn build_files_debug(
+    program: &Program,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+) -> Result<Output, Diagnostic> {
     // The IR every engine shares; `--audit-checks` audits the VM, and
     // native code leaves out what the ranges proved, audited or not.
     let lowered = ir::lower(program);
@@ -861,19 +915,32 @@ pub fn build_files_for(
     // the exit code of each member of its status (R122).
     let start = crate::start::find(program, entry)
         .map(|ef| (ef.name.norm.clone(), crate::start::exit_codes(program, ef)));
-    build_ir(&lowered, start, entry, files, target)
+    build_ir_debug(&lowered, start, entry, files, target, debug)
 }
 
 /// Compile the Lane IR `ir` (lowered, or read back from its text,
 /// LN-1129) into an executable for `target` that starts at its main
 /// procedure: `start` is its lowercased name and the exit codes of its
 /// status, or why it can't start there. `entry` is the name as given.
+#[cfg(test)]
 pub fn build_ir(
     ir: &Ir,
     start: Result<(String, Option<Vec<u8>>), Diagnostic>,
     entry: &str,
     files: Vec<(String, String)>,
     target: Target,
+) -> Result<Output, Diagnostic> {
+    build_ir_debug(ir, start, entry, files, target, None)
+}
+
+/// `build_ir`, with debug information when `debug` is given (LN-1586).
+pub fn build_ir_debug(
+    ir: &Ir,
+    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
 ) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which isn't built.
     for (at, op) in ir.code.iter().enumerate() {
@@ -947,6 +1014,7 @@ pub fn build_ir(
         stub_labels: Vec::new(),
         sites: HashMap::new(),
         literals: literal_globals(ir),
+        dbg: debuginfo::Record::default(),
     };
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
@@ -1081,7 +1149,7 @@ pub fn build_ir(
     cg.a.name_label(start, "start");
     cg.img.set_stack(stack, stack);
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
-    let code = cg.a.finish().map_err(|e| {
+    let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
         Diagnostic::error(
             "L0701",
             Span::default(),
@@ -1096,9 +1164,22 @@ pub fn build_ir(
         .map(|&(l, c, s)| (code.label_offset(l), c, s))
         .collect();
     let listing = listing::Input::new(trace, &code, listed_files, target);
+    // `--debug-info`: DWARF for the code and data at the addresses the
+    // writer gives them, in sections after every loaded byte.
+    let addresses = match target {
+        Target::WindowsX64 => cg.img.addresses(code.code.len()),
+        Target::LinuxX64 => super::elf::addresses(&cg.img, code.code.len()),
+    };
+    let sections = match (debug, &addresses) {
+        (Some(opts), Ok(at)) => {
+            let unit = cg.debug_unit(&code, &listing.trace, at, opts, entry_offset);
+            super::dwarf::sections(&unit)
+        }
+        _ => Vec::new(),
+    };
     let exe = match target {
-        Target::WindowsX64 => cg.img.write(&code, entry_offset),
-        Target::LinuxX64 => super::elf::write(&cg.img, &code, entry_offset),
+        Target::WindowsX64 => cg.img.write_with_debug(&code, entry_offset, &sections),
+        Target::LinuxX64 => super::elf::write_with_debug(&cg.img, &code, entry_offset, &sections),
     };
     let exe = exe.map_err(|e| {
         Diagnostic::error(
@@ -1107,12 +1188,19 @@ pub fn build_ir(
             format!("cannot write the executable: {e}"),
         )
     })?;
+    let statements = cg
+        .dbg
+        .stmts
+        .iter()
+        .map(|&(k, at)| (at, ir.stmts[k].span))
+        .collect();
     Ok(Output {
         exe,
         stack_bytes: stack,
         code_bytes: code.code.len(),
         functions,
         listing,
+        statements,
     })
 }
 

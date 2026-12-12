@@ -23,7 +23,7 @@
 //! check as Lane means them.
 
 pub mod json;
-mod values;
+pub(crate) mod values;
 
 #[cfg(test)]
 mod tests;

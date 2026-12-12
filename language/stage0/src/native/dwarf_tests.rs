@@ -1,0 +1,1101 @@
+//! `--debug-info` (LN-1586): the executables' DWARF, read back by a
+//! decoder written apart from `dwarf.rs` and sharing none of its code (as
+//! `disasm.rs` checks the encoder), and the promise that debug
+//! information changes no byte the loader maps.
+//!
+//! The decoder finds the sections from the executable's own headers,
+//! runs `.debug_line`'s state machine (every standard, extended and
+//! special opcode, though the writer uses few), reads `.debug_info`
+//! through `.debug_abbrev` for any form the writer could use, and
+//! evaluates `.debug_frame`'s rules at an address.
+
+use std::collections::HashMap;
+
+use super::codegen::{build_files_debug, DebugOptions, Output};
+use super::target::{Target, ALL};
+use crate::Recipe;
+
+// ----- programs -------------------------------------------------------------------
+
+const RECIPE: &str = "unit metres;
+unit seconds;
+
+choice colour {
+    RED__COLOUR,
+    GREEN__COLOUR,
+    BLUE__COLOUR,
+}
+
+record probe {
+    level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05;
+    at__seconds_i range 0 .. 100__seconds_i;
+}
+";
+
+/// Every kind of value the debug information describes, routines
+/// compiled in the middle of another, a loop, and a parameter of any
+/// length. The line numbers matter.
+const VALUES: &str = "constant LIMIT__COUNT_I := 3__count_i;
+
+function twice__metres_i(distance__metres_i range 0 .. 1_000__metres_i) range 0 .. 2_000__metres_i {
+    variable doubled__metres_i range 0 .. 2_000__metres_i := distance__metres_i * 2__count_i;
+    return doubled__metres_i;
+}
+
+function total__count_i(counts__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {
+    variable sum__count_i range 0 .. 1_000__count_i := 0__count_i;
+    start loop_each for c__count_i in counts__count_i {
+        sum__count_i := sum__count_i + c__count_i;
+        restart loop_each;
+    } end loop_each;
+    return sum__count_i;
+}
+
+procedure main(void) {
+    variable distance__metres_i range 0 .. 1_000__metres_i := 1_500__metres_i / 10__count_i;
+    variable level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05 := 2.35__metres_q;
+    variable fine__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01 := 1.25__metres_q;
+    variable coarse__metres_q range -10.0__metres_q .. 10.0__metres_q delta 1/4 := 0.75__metres_q;
+    variable sample__probe := probe {
+        level__metres_q := -1.5__metres_q,
+        at__seconds_i := 7__seconds_i,
+    };
+    variable counts__count_i[LIMIT__COUNT_I] range 0 .. 9__count_i := {
+        4__count_i,
+        5__count_i,
+        6__count_i,
+    };
+    variable hue__colour := GREEN__COLOUR;
+    variable greeting__text[16__count_i] := \"hello\";
+    variable maybe__count_i_n range 0 .. 9__count_i := null;
+    variable ready__flag := true;
+    variable far__metres_i range 0 .. 2_000__metres_i := twice__metres_i(distance__metres_i);
+    variable sum__count_i range 0 .. 1_000__count_i := total__count_i(counts__count_i);
+    maybe__count_i_n := 3__count_i;
+    write_output(\"{far__metres_i} {sum__count_i} {greeting__text}\\n\");
+    write_output(\"{level__metres_q} {fine__metres_q} {coarse__metres_q} {counts__count_i[first + 1__count_i]}\\n\");
+    return;
+}
+";
+
+const VALUES_OUTPUT: &str = "300 15 hello\n2.35 1.25 0.75 5\n";
+
+/// A check that fails in a function called from a loop.
+const FAILS: &str = "function bumped__count_i(start__count_i range 0 .. 9__count_i, step__count_i range 0 .. 100__count_i) range 0 .. 9__count_i {
+    variable next__count_i range 0 .. 9__count_i := start__count_i + step__count_i;
+    return next__count_i;
+}
+
+procedure main(void) {
+    variable small__count_i range 0 .. 9__count_i := 5__count_i;
+    start loop_up {
+        small__count_i := bumped__count_i(small__count_i, 2__count_i);
+        write_output(\"{small__count_i}\\n\");
+        leave loop_up if small__count_i > 100__count_i;
+        restart loop_up;
+    } end loop_up;
+    return;
+}
+";
+
+/// A program to build: its name, source, recipe and main procedure.
+struct Prog {
+    name: &'static str,
+    src: &'static str,
+    recipe: Option<&'static str>,
+}
+
+const PROGRAMS: &[Prog] = &[
+    Prog {
+        name: "values",
+        src: VALUES,
+        recipe: Some(RECIPE),
+    },
+    Prog {
+        name: "fails",
+        src: FAILS,
+        recipe: None,
+    },
+];
+
+fn options() -> DebugOptions {
+    DebugOptions {
+        dens: Default::default(),
+        comp_dir: "/lane/build".into(),
+    }
+}
+
+/// `p` built for `target` without and with debug information.
+fn build_both(p: &Prog, target: Target) -> (Output, Output) {
+    let recipes: Vec<Recipe> = p
+        .recipe
+        .map(|r| Recipe {
+            file: "types.recipe".into(),
+            source: r.into(),
+        })
+        .into_iter()
+        .collect();
+    let (program, diags) = crate::front_end_with(p.src, &recipes);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{}: {errors:#?}", p.name);
+    let files = vec![(format!("{}.lane", p.name), p.src.to_string())];
+    let plain = build_files_debug(&program, "main", files.clone(), target, None).unwrap();
+    let opts = DebugOptions {
+        dens: crate::debug::values::Dens::of(&program),
+        ..options()
+    };
+    let debug = build_files_debug(&program, "main", files, target, Some(&opts)).unwrap();
+    (plain, debug)
+}
+
+/// An Advent of Code day as it is on disk, with its project, without and
+/// with debug information; `None` when the projects aren't here.
+fn build_day_both(year: &str, day: &str, target: Target) -> Option<(Output, Output)> {
+    let dir = crate::test_projects::project_dir(&format!("advent-of-code/{year}"))?;
+    let path = dir.join(format!("day{day}.lane"));
+    let source = std::fs::read_to_string(&path).unwrap();
+    let loaded = crate::project::load(&path, &source).unwrap();
+    let files = loaded.sources.file_table();
+    let build = |opts: Option<&DebugOptions>| {
+        build_files_debug(&loaded.program, "solve", files.clone(), target, opts)
+            .unwrap_or_else(|d| panic!("{year} day {day}: {}", loaded.sources.render(&d)))
+    };
+    let opts = DebugOptions {
+        dens: crate::debug::values::Dens::of(&loaded.program),
+        ..options()
+    };
+    Some((build(None), build(Some(&opts))))
+}
+
+// ----- the executables' own headers -------------------------------------------------
+
+fn u16_at(b: &[u8], at: usize) -> u64 {
+    u16::from_le_bytes([b[at], b[at + 1]]) as u64
+}
+
+fn u32_at(b: &[u8], at: usize) -> u64 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as u64
+}
+
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
+}
+
+fn c_str(b: &[u8], at: usize) -> String {
+    let end = b[at..].iter().position(|&c| c == 0).unwrap() + at;
+    String::from_utf8(b[at..end].to_vec()).unwrap()
+}
+
+/// One section: name, address, size in memory, file offset, size in the
+/// file, and its flags (PE characteristics, ELF type << 32 | flags).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sect {
+    name: String,
+    address: u64,
+    size: u64,
+    offset: u64,
+    file_size: u64,
+    flags: u64,
+}
+
+fn pe_sections(exe: &[u8]) -> Vec<Sect> {
+    let pe = u32_at(exe, 0x3C) as usize;
+    let count = u16_at(exe, pe + 6) as usize;
+    let symbols = u32_at(exe, pe + 12) as usize;
+    let nsyms = u32_at(exe, pe + 16) as usize;
+    let image_base = u64_at(exe, pe + 24 + 24);
+    let table = pe + 24 + u16_at(exe, pe + 20) as usize;
+    (0..count)
+        .map(|k| {
+            let h = table + 40 * k;
+            let raw = &exe[h..h + 8];
+            let short =
+                String::from_utf8(raw.iter().take_while(|&&c| c != 0).copied().collect()).unwrap();
+            let name = match short.strip_prefix('/') {
+                Some(n) => c_str(exe, symbols + 18 * nsyms + n.parse::<usize>().unwrap()),
+                None => short,
+            };
+            Sect {
+                name,
+                address: image_base + u32_at(exe, h + 12),
+                size: u32_at(exe, h + 8),
+                offset: u32_at(exe, h + 20),
+                file_size: u32_at(exe, h + 16),
+                flags: u32_at(exe, h + 36),
+            }
+        })
+        .collect()
+}
+
+fn elf_sections(exe: &[u8]) -> Vec<Sect> {
+    let shoff = u64_at(exe, 40) as usize;
+    let count = u16_at(exe, 60) as usize;
+    let names = u16_at(exe, 62) as usize;
+    if shoff == 0 {
+        return Vec::new();
+    }
+    let strtab = u64_at(exe, shoff + 64 * names + 24) as usize;
+    (0..count)
+        .map(|k| {
+            let h = shoff + 64 * k;
+            Sect {
+                name: c_str(exe, strtab + u32_at(exe, h) as usize),
+                address: u64_at(exe, h + 16),
+                size: u64_at(exe, h + 32),
+                offset: u64_at(exe, h + 24),
+                file_size: if u32_at(exe, h + 4) == 8 {
+                    0
+                } else {
+                    u64_at(exe, h + 32)
+                },
+                flags: u32_at(exe, h + 4) << 32 | u64_at(exe, h + 8),
+            }
+        })
+        .collect()
+}
+
+fn sections(exe: &[u8], target: Target) -> Vec<Sect> {
+    match target {
+        Target::WindowsX64 => pe_sections(exe),
+        Target::LinuxX64 => elf_sections(exe),
+    }
+}
+
+/// The DWARF sections' bytes, by name, and the address of the code.
+fn dwarf_of(exe: &[u8], target: Target) -> (HashMap<String, Vec<u8>>, u64) {
+    let all = sections(exe, target);
+    let text = all.iter().find(|s| s.name == ".text").unwrap().address;
+    let map = all
+        .iter()
+        .filter(|s| s.name.starts_with(".debug_"))
+        .map(|s| {
+            // A PE section's file size is rounded up; its size is exact.
+            let len = s.size as usize;
+            let at = s.offset as usize;
+            (s.name.clone(), exe[at..at + len].to_vec())
+        })
+        .collect();
+    (map, text)
+}
+
+// ----- .debug_line -----------------------------------------------------------------
+
+fn read_uleb(b: &[u8], at: &mut usize) -> u64 {
+    let (mut v, mut shift) = (0u64, 0);
+    loop {
+        let byte = b[*at];
+        *at += 1;
+        v |= ((byte & 0x7f) as u64) << shift;
+        shift += 7;
+        if byte & 0x80 == 0 {
+            return v;
+        }
+    }
+}
+
+fn read_sleb(b: &[u8], at: &mut usize) -> i64 {
+    let (mut v, mut shift) = (0i64, 0);
+    loop {
+        let byte = b[*at];
+        *at += 1;
+        v |= ((byte & 0x7f) as i64) << shift;
+        shift += 7;
+        if byte & 0x80 == 0 {
+            if shift < 64 && byte & 0x40 != 0 {
+                v |= -1i64 << shift;
+            }
+            return v;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LineRow {
+    address: u64,
+    file: u64,
+    line: u64,
+    is_stmt: bool,
+    end: bool,
+}
+
+/// The file names and every row of a version 4 (or 2, 3) line program.
+fn decode_lines(b: &[u8]) -> (Vec<String>, Vec<LineRow>) {
+    let unit_end = 4 + u32_at(b, 0) as usize;
+    let version = u16_at(b, 4);
+    assert!((2..=4).contains(&version), "line table version {version}");
+    let header_len = u32_at(b, 6) as usize;
+    let program = 10 + header_len;
+    let mut at = 10;
+    let min_inst = b[at] as u64;
+    at += 1;
+    if version >= 4 {
+        at += 1; // maximum_operations_per_instruction
+    }
+    let default_is_stmt = b[at] != 0;
+    let line_base = b[at + 1] as i8 as i64;
+    let line_range = b[at + 2] as u64;
+    let opcode_base = b[at + 3];
+    let lengths: Vec<u8> = b[at + 4..at + 4 + opcode_base as usize - 1].to_vec();
+    at += 4 + opcode_base as usize - 1;
+    while b[at] != 0 {
+        at += c_str(b, at).len() + 1; // include directories
+    }
+    at += 1;
+    let mut files = Vec::new();
+    while b[at] != 0 {
+        let name = c_str(b, at);
+        at += name.len() + 1;
+        read_uleb(b, &mut at);
+        read_uleb(b, &mut at);
+        read_uleb(b, &mut at);
+        files.push(name);
+    }
+    assert_eq!(at + 1, program, "the header's length");
+    at = program;
+    let mut rows = Vec::new();
+    let fresh = || LineRow {
+        address: 0,
+        file: 1,
+        line: 1,
+        is_stmt: default_is_stmt,
+        end: false,
+    };
+    let mut r = fresh();
+    while at < unit_end {
+        let op = b[at];
+        at += 1;
+        if op >= opcode_base {
+            let adj = (op - opcode_base) as u64;
+            r.address += (adj / line_range) * min_inst;
+            r.line = (r.line as i64 + line_base + (adj % line_range) as i64) as u64;
+            rows.push(r);
+            continue;
+        }
+        match op {
+            0 => {
+                let len = read_uleb(b, &mut at) as usize;
+                let sub = b[at];
+                match sub {
+                    1 => {
+                        r.end = true;
+                        rows.push(r);
+                        r = fresh();
+                    }
+                    2 => r.address = u64_at(b, at + 1),
+                    _ => {}
+                }
+                at += len;
+            }
+            1 => rows.push(r),
+            2 => r.address += read_uleb(b, &mut at) * min_inst,
+            3 => r.line = (r.line as i64 + read_sleb(b, &mut at)) as u64,
+            4 => r.file = read_uleb(b, &mut at),
+            5 => {
+                read_uleb(b, &mut at);
+            }
+            6 => r.is_stmt = !r.is_stmt,
+            7 | 8 => {}
+            9 => {
+                r.address += u16_at(b, at);
+                at += 2;
+            }
+            _ => {
+                for _ in 0..lengths[op as usize - 1] {
+                    read_uleb(b, &mut at);
+                }
+            }
+        }
+    }
+    (files, rows)
+}
+
+// ----- .debug_info -----------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+enum Val {
+    U(u64),
+    S(i64),
+    Str(String),
+    Block(Vec<u8>),
+    /// A reference, as an offset in `.debug_info`.
+    Ref(u64),
+    Flag,
+}
+
+#[derive(Clone, Debug)]
+struct Die {
+    offset: u64,
+    depth: usize,
+    tag: u64,
+    attrs: Vec<(u64, Val)>,
+}
+
+impl Die {
+    fn get(&self, at: u64) -> Option<&Val> {
+        self.attrs.iter().find(|(a, _)| *a == at).map(|(_, v)| v)
+    }
+
+    fn name(&self) -> Option<&str> {
+        match self.get(0x03)? {
+            Val::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn uint(&self, at: u64) -> Option<u64> {
+        match self.get(at)? {
+            Val::U(v) => Some(*v),
+            _ => None,
+        }
+    }
+}
+
+/// Every DIE of the first compile unit, in order, with its depth.
+fn decode_info(info: &[u8], abbrev: &[u8], strs: &[u8]) -> Vec<Die> {
+    // The abbreviations: code -> (tag, children, [(attribute, form)]).
+    let mut abbrevs: HashMap<u64, (u64, bool, Vec<(u64, u64)>)> = HashMap::new();
+    let mut at = 0;
+    loop {
+        let code = read_uleb(abbrev, &mut at);
+        if code == 0 {
+            break;
+        }
+        let tag = read_uleb(abbrev, &mut at);
+        let children = abbrev[at] != 0;
+        at += 1;
+        let mut specs = Vec::new();
+        loop {
+            let (a, f) = (read_uleb(abbrev, &mut at), read_uleb(abbrev, &mut at));
+            if a == 0 && f == 0 {
+                break;
+            }
+            specs.push((a, f));
+        }
+        abbrevs.insert(code, (tag, children, specs));
+    }
+    let end = 4 + u32_at(info, 0) as usize;
+    assert_eq!(u16_at(info, 4), 4, "compile unit version");
+    assert_eq!(info[10], 8, "address size");
+    let mut at = 11;
+    let mut depth = 0;
+    let mut dies = Vec::new();
+    while at < end {
+        let offset = at as u64;
+        let code = read_uleb(info, &mut at);
+        if code == 0 {
+            depth -= 1;
+            continue;
+        }
+        let (tag, children, specs) = abbrevs[&code].clone();
+        let mut attrs = Vec::new();
+        for (a, form) in specs {
+            let v = match form {
+                0x01 => {
+                    at += 8;
+                    Val::U(u64_at(info, at - 8))
+                }
+                0x05 => {
+                    at += 2;
+                    Val::U(u16_at(info, at - 2))
+                }
+                0x06 | 0x17 => {
+                    at += 4;
+                    Val::U(u32_at(info, at - 4))
+                }
+                0x07 => {
+                    at += 8;
+                    Val::U(u64_at(info, at - 8))
+                }
+                0x0b => {
+                    at += 1;
+                    Val::U(info[at - 1] as u64)
+                }
+                0x0d => Val::S(read_sleb(info, &mut at)),
+                0x0e => {
+                    at += 4;
+                    Val::Str(c_str(strs, u32_at(info, at - 4) as usize))
+                }
+                0x0f => Val::U(read_uleb(info, &mut at)),
+                0x13 => {
+                    at += 4;
+                    Val::Ref(u32_at(info, at - 4))
+                }
+                0x18 => {
+                    let len = read_uleb(info, &mut at) as usize;
+                    at += len;
+                    Val::Block(info[at - len..at].to_vec())
+                }
+                0x19 => Val::Flag,
+                other => panic!("form {other:#x} not expected"),
+            };
+            attrs.push((a, v));
+        }
+        dies.push(Die {
+            offset,
+            depth,
+            tag,
+            attrs,
+        });
+        if children {
+            depth += 1;
+        }
+    }
+    assert_eq!(depth, 0, "every DIE with children ends");
+    dies
+}
+
+/// Each `.debug_ranges` list, by its offset: (begin, end) offsets.
+fn decode_ranges(b: &[u8], at: usize) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let mut k = at;
+    loop {
+        let (lo, hi) = (u64_at(b, k), u64_at(b, k + 8));
+        k += 16;
+        if lo == 0 && hi == 0 {
+            return out;
+        }
+        out.push((lo, hi));
+    }
+}
+
+// ----- .debug_frame ----------------------------------------------------------------
+
+/// The rule for the CFA and for rbp and the return address at `pc`:
+/// (CFA register, CFA offset, rbp's CFA offset if saved, return
+/// address's CFA offset), or `None` when no FDE covers it.
+fn frame_at(b: &[u8], pc: u64) -> Option<(u64, i64, Option<i64>, Option<i64>)> {
+    let mut at = 0;
+    // CIEs by offset: (code factor, data factor, initial instructions).
+    let mut cies: HashMap<usize, (u64, i64, Vec<u8>)> = HashMap::new();
+    while at < b.len() {
+        let len = u32_at(b, at) as usize;
+        let id = u32_at(b, at + 4);
+        let body = at + 8;
+        let end = at + 4 + len;
+        if id == 0xffff_ffff {
+            let mut k = body + 1; // version
+            let aug = c_str(b, k);
+            k += aug.len() + 1;
+            let caf = read_uleb(b, &mut k);
+            let daf = read_sleb(b, &mut k);
+            k += 1; // return address register (version 1)
+            cies.insert(at, (caf, daf, b[k..end].to_vec()));
+        } else {
+            let (caf, daf, init) = cies[&(id as usize)].clone();
+            let lo = u64_at(b, body);
+            let range = u64_at(b, body + 8);
+            if (lo..lo + range).contains(&pc) {
+                let mut st = State::default();
+                st.run(&init, caf, daf, u64::MAX, 0);
+                let initial = st.clone();
+                st.initial = Some(Box::new(initial));
+                st.run(&b[body + 16..end], caf, daf, pc, lo);
+                return Some((st.cfa.0, st.cfa.1, st.rbp, st.ra));
+            }
+        }
+        at = end;
+    }
+    None
+}
+
+#[derive(Clone, Default)]
+struct State {
+    cfa: (u64, i64),
+    rbp: Option<i64>,
+    ra: Option<i64>,
+    stack: Vec<((u64, i64), Option<i64>, Option<i64>)>,
+    initial: Option<Box<State>>,
+}
+
+impl State {
+    /// Run `ins` from `loc` up to (not past) `pc`.
+    fn run(&mut self, ins: &[u8], caf: u64, daf: i64, pc: u64, mut loc: u64) {
+        let mut k = 0;
+        while k < ins.len() {
+            let op = ins[k];
+            k += 1;
+            let advance = |d: u64, loc: &mut u64| -> bool {
+                *loc += d * caf;
+                *loc > pc
+            };
+            let reg_rule = |s: &mut State, reg: u64, v: Option<i64>| match reg {
+                6 => s.rbp = v,
+                16 => s.ra = v,
+                _ => {}
+            };
+            match op >> 6 {
+                1 => {
+                    if advance((op & 0x3f) as u64, &mut loc) {
+                        return;
+                    }
+                    continue;
+                }
+                2 => {
+                    let n = read_uleb(ins, &mut k) as i64;
+                    reg_rule(self, (op & 0x3f) as u64, Some(n * daf));
+                    continue;
+                }
+                3 => {
+                    let reg = (op & 0x3f) as u64;
+                    let init = self.initial.as_ref().map(|i| match reg {
+                        6 => i.rbp,
+                        16 => i.ra,
+                        _ => None,
+                    });
+                    reg_rule(self, reg, init.flatten());
+                    continue;
+                }
+                _ => {}
+            }
+            match op {
+                0x00 => {}
+                0x02 => {
+                    let d = ins[k] as u64;
+                    k += 1;
+                    if advance(d, &mut loc) {
+                        return;
+                    }
+                }
+                0x03 => {
+                    let d = u16_at(ins, k);
+                    k += 2;
+                    if advance(d, &mut loc) {
+                        return;
+                    }
+                }
+                0x04 => {
+                    let d = u32_at(ins, k);
+                    k += 4;
+                    if advance(d, &mut loc) {
+                        return;
+                    }
+                }
+                0x07 => {
+                    let reg = read_uleb(ins, &mut k);
+                    reg_rule(self, reg, None);
+                }
+                0x0a => self.stack.push((self.cfa, self.rbp, self.ra)),
+                0x0b => {
+                    let (c, r, a) = self.stack.pop().expect("a remembered state");
+                    (self.cfa, self.rbp, self.ra) = (c, r, a);
+                }
+                0x0c => {
+                    let reg = read_uleb(ins, &mut k);
+                    let off = read_uleb(ins, &mut k) as i64;
+                    self.cfa = (reg, off);
+                }
+                0x0d => self.cfa.0 = read_uleb(ins, &mut k),
+                0x0e => self.cfa.1 = read_uleb(ins, &mut k) as i64,
+                other => panic!("call frame instruction {other:#x} not expected"),
+            }
+        }
+    }
+}
+
+// ----- the tests -------------------------------------------------------------------
+
+/// Every program the tests build, both ways, for `target`.
+fn all_builds(target: Target) -> Vec<(String, Output, Output)> {
+    let mut out: Vec<(String, Output, Output)> = PROGRAMS
+        .iter()
+        .map(|p| {
+            let (a, b) = build_both(p, target);
+            (p.name.to_string(), a, b)
+        })
+        .collect();
+    for (year, day) in [("2015", "07"), ("2016", "01")] {
+        if let Some((a, b)) = build_day_both(year, day, target) {
+            out.push((format!("{year} day {day}"), a, b));
+        }
+    }
+    out
+}
+
+/// The promise of `--debug-info`: every byte the loader maps from the
+/// image's own sections is the same, at the same address, and the debug
+/// sections come after them. ELF: the file without debug information is
+/// the start of the file with it, but for the ELF header's three
+/// section-header fields (outside every loaded page), and the debug bytes
+/// start on a page no segment maps. PE: the image's own sections keep
+/// their names, addresses, sizes, flags and bytes; the debug sections
+/// follow them, read-only and discardable; the headers differ only in
+/// the count of sections, the string table's place, the image's size and
+/// (when the section table outgrows them) the headers' size.
+#[test]
+fn debug_information_changes_no_loaded_byte() {
+    for &target in ALL {
+        for (name, plain, debug) in all_builds(target) {
+            let (p, d) = (&plain.exe, &debug.exe);
+            assert!(d.len() > p.len(), "{name}: debug sections were added");
+            assert_eq!(plain.listing.marks, debug.listing.marks, "{name}");
+            match target {
+                Target::LinuxX64 => {
+                    assert!(elf_sections(p).is_empty());
+                    let mut start = d[..p.len()].to_vec();
+                    start[40..48].fill(0);
+                    start[60..64].fill(0);
+                    assert!(start == *p, "{name}: the loaded bytes moved");
+                    let page = p.len().div_ceil(0x1000) * 0x1000;
+                    let all = elf_sections(d);
+                    for s in all
+                        .iter()
+                        .filter(|s| s.flags & 2 == 0 && s.flags >> 32 != 0)
+                    {
+                        assert!(
+                            s.offset as usize >= page,
+                            "{name}: {} is in a loaded page",
+                            s.name
+                        );
+                    }
+                    // The loaded parts are described where they are.
+                    let text = all.iter().find(|s| s.name == ".text").unwrap();
+                    assert_eq!((text.address, text.offset), (0x1000, 0x1000));
+                    assert_eq!(text.size as usize, plain.code_bytes);
+                }
+                Target::WindowsX64 => {
+                    let (ps, ds) = (pe_sections(p), pe_sections(d));
+                    for (a, b) in ps.iter().zip(&ds) {
+                        assert_eq!(
+                            (&a.name, a.address, a.size, a.flags),
+                            (&b.name, b.address, b.size, b.flags),
+                            "{name}"
+                        );
+                        let (x, y) = (a.offset as usize, b.offset as usize);
+                        let n = a.file_size as usize;
+                        assert_eq!(a.file_size, b.file_size);
+                        assert!(p[x..x + n] == d[y..y + n], "{name}: {} differs", a.name);
+                    }
+                    let last = ps.last().unwrap();
+                    let image_end = last.address + last.size.div_ceil(0x1000) * 0x1000;
+                    for s in &ds[ps.len()..] {
+                        assert!(s.name.starts_with(".debug_"), "{name}: {}", s.name);
+                        assert_eq!(s.flags, 0x4200_0040, "{name}: {}", s.name);
+                        assert!(s.address >= image_end);
+                    }
+                    // The headers: the same, but for the fields that
+                    // describe the debug sections.
+                    let pe = u32_at(p, 0x3C) as usize;
+                    let opt = pe + 24;
+                    let mut x = p[..opt + 240].to_vec();
+                    let mut y = d[..opt + 240].to_vec();
+                    for v in [&mut x, &mut y] {
+                        v[pe + 6..pe + 8].fill(0); // NumberOfSections
+                        v[pe + 8 + 4..pe + 8 + 8].fill(0); // PointerToSymbolTable
+                        v[opt + 56..opt + 64].fill(0); // SizeOfImage, SizeOfHeaders
+                    }
+                    assert!(x == y, "{name}: a header field changed");
+                }
+            }
+            // Deterministic.
+            let again = match name.as_str() {
+                "values" => Some(build_both(&PROGRAMS[0], target).1.exe),
+                _ => None,
+            };
+            if let Some(again) = again {
+                assert!(again == *d, "{name}: not deterministic");
+            }
+        }
+    }
+}
+
+/// The line table, decoded apart: each statement's code starts with a
+/// statement row of its line, every other row has the line its
+/// instruction's tag gives (as the listing attributes it), and the rows
+/// cover each Lane routine and nothing else.
+#[test]
+fn every_statement_starts_a_row_of_its_line() {
+    for &target in ALL {
+        for (name, _, debug) in all_builds(target) {
+            let (sections, text) = dwarf_of(&debug.exe, target);
+            let (files, rows) = decode_lines(&sections[".debug_line"]);
+            assert!(!files.is_empty(), "{name}");
+            let marks = &debug.listing.marks;
+            let tags = &debug.listing.trace.tags;
+            let stubs: Vec<usize> = debug.listing.trace.stubs.iter().map(|s| s.0).collect();
+            let by_address: HashMap<u64, LineRow> = rows
+                .iter()
+                .filter(|r| !r.end)
+                .map(|r| (r.address, *r))
+                .collect();
+            let mut starts = 0;
+            for &(at, span) in &debug.statements {
+                if stubs.contains(&at) {
+                    continue;
+                }
+                let Some(r) = by_address.get(&(text + at as u64)) else {
+                    continue; // a statement with no code of its own here
+                };
+                if !r.is_stmt {
+                    continue;
+                }
+                // Some statement starting here has the row's line.
+                let lines: Vec<u32> = debug
+                    .statements
+                    .iter()
+                    .filter(|s| s.0 == at)
+                    .map(|s| s.1.line)
+                    .collect();
+                assert!(
+                    lines.contains(&(r.line as u32)),
+                    "{name}: row at {at:#x} has line {}, statements there {lines:?}",
+                    r.line
+                );
+                assert_eq!(r.file, span.file as u64 + 1);
+                starts += 1;
+            }
+            assert!(starts > 0, "{name}: no statement rows");
+            // Every statement with code is a statement row.
+            let row_at = |a: u64| rows.iter().filter(|r| !r.end && r.address <= a).last();
+            for &(at, span) in &debug.statements {
+                let a = text + at as u64;
+                if stubs.contains(&at) || !by_address.contains_key(&a) {
+                    continue;
+                }
+                let r = row_at(a).unwrap();
+                assert!(
+                    r.is_stmt,
+                    "{name}: statement at line {} isn't one",
+                    span.line
+                );
+            }
+            // Each non-statement row has its instruction's tagged line.
+            for r in rows.iter().filter(|r| !r.end && !r.is_stmt) {
+                let off = (r.address - text) as usize;
+                let m = marks
+                    .iter()
+                    .find(|m| m.at == off)
+                    .expect("a row starts an instruction");
+                assert_eq!(
+                    tags[m.tag as usize].span.line as u64, r.line,
+                    "{name}: {off:#x}"
+                );
+            }
+            // No row is in a runtime routine: each sequence starts at a
+            // Lane routine, never after the code.
+            for r in &rows {
+                assert!(r.address >= text && r.address <= text + debug.code_bytes as u64);
+            }
+        }
+    }
+}
+
+/// `.debug_info`, decoded apart: the routines by their names as written,
+/// each with its code; the values' types and places.
+#[test]
+fn routines_values_and_types_are_described() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[0], target);
+        let (s, text) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let cu = &dies[0];
+        assert_eq!(cu.tag, 0x11);
+        assert_eq!(cu.uint(0x11), Some(text));
+        assert_eq!(cu.uint(0x12), Some(debug.code_bytes as u64));
+        let by_offset: HashMap<u64, &Die> = dies.iter().map(|d| (d.offset, d)).collect();
+        let named = |tag: u64, name: &str| {
+            dies.iter()
+                .find(|d| d.tag == tag && d.name() == Some(name))
+                .unwrap_or_else(|| panic!("no {name}"))
+        };
+        let type_of = |d: &Die| match d.get(0x49) {
+            Some(Val::Ref(r)) => by_offset[r],
+            other => panic!("{:?} has type {other:?}", d.name()),
+        };
+        // Routines: their code is where the listing names them.
+        let names = &debug.listing.names;
+        for f in ["twice__metres_i", "total__count_i"] {
+            let d = named(0x2e, f);
+            let low = d.uint(0x11).unwrap();
+            let (at, _) = names
+                .iter()
+                .find(|(_, n)| n.eq_ignore_ascii_case(f))
+                .unwrap();
+            assert_eq!(low, text + *at as u64, "{f}");
+            assert_eq!(d.get(0x40), Some(&Val::Block(vec![0x56]))); // frame base rbp
+        }
+        // main has another routine compiled in the middle of it.
+        let main = named(0x2e, "main");
+        let Some(Val::U(r)) = main.get(0x55) else {
+            panic!("main has ranges")
+        };
+        let ranges = decode_ranges(&s[".debug_ranges"], *r as usize);
+        assert!(ranges.len() > 1, "{ranges:?}");
+        // The runtime routines are named.
+        assert!(dies
+            .iter()
+            .any(|d| d.tag == 0x2e && d.name() == Some("fail")));
+        // Whole numbers are named by their unit.
+        let distance = named(0x05, "distance__metres_i");
+        let t = type_of(distance);
+        assert_eq!(
+            (t.tag, t.name(), t.uint(0x3e)),
+            (0x24, Some("metres_i"), Some(5))
+        );
+        // Fixed point by its delta: 0.01 is 10^-2, 1/4 is 2^-2, and 0.05
+        // is 1/20.
+        let fixed = |v: &str| type_of(named(0x34, v));
+        let fine = fixed("fine__metres_q");
+        assert_eq!(fine.uint(0x3e), Some(0x0d));
+        assert_eq!(fine.get(0x5c), Some(&Val::S(-2)));
+        assert_eq!(fixed("coarse__metres_q").get(0x5b), Some(&Val::S(-2)));
+        let level = fixed("level__metres_q");
+        let Some(Val::Ref(small)) = level.get(0x5d) else {
+            panic!("0.05 is a DW_AT_small")
+        };
+        let small = by_offset[small];
+        assert_eq!(
+            (small.uint(0x2303), small.uint(0x2304)),
+            (Some(1), Some(20))
+        );
+        // A record, its fields at their offsets, a field at its own delta.
+        let probe = type_of(named(0x34, "sample__probe"));
+        assert_eq!((probe.tag, probe.name()), (0x13, Some("probe")));
+        let fields: Vec<&Die> = dies
+            .iter()
+            .skip_while(|d| d.offset != probe.offset)
+            .skip(1)
+            .take_while(|d| d.depth > probe.depth)
+            .collect();
+        let field_names: Vec<_> = fields.iter().map(|d| (d.name(), d.uint(0x38))).collect();
+        assert_eq!(
+            field_names,
+            [
+                (Some("level__metres_q"), Some(0)),
+                (Some("at__seconds_i"), Some(8))
+            ]
+        );
+        assert_eq!(type_of(fields[0]).uint(0x3e), Some(0x0d));
+        // A choice, by its members.
+        let hue = type_of(named(0x34, "hue__colour"));
+        assert_eq!((hue.tag, hue.name()), (0x04, Some("colour")));
+        let members: Vec<_> = dies
+            .iter()
+            .filter(|d| d.tag == 0x28)
+            .map(|d| (d.name().unwrap(), d.uint(0x1c).unwrap()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("RED__COLOUR", 0),
+                ("GREEN__COLOUR", 1),
+                ("BLUE__COLOUR", 2)
+            ]
+        );
+        // An array, with its count.
+        let counts = type_of(named(0x34, "counts__count_i"));
+        assert_eq!(counts.tag, 0x01);
+        let sub = dies
+            .iter()
+            .find(|d| d.offset > counts.offset && d.tag == 0x21)
+            .unwrap();
+        assert_eq!(sub.uint(0x37), Some(3));
+        // A parameter of any length: its count is read from its slot.
+        let param = named(0x05, "counts__count_i");
+        let arr = type_of(param);
+        let sub = dies
+            .iter()
+            .find(|d| d.offset > arr.offset && d.tag == 0x21)
+            .unwrap();
+        assert!(matches!(sub.get(0x37), Some(Val::Block(_))), "{sub:?}");
+        // Its place: the address in its argument word.
+        let Some(Val::Block(loc)) = param.get(0x02) else {
+            panic!("a location")
+        };
+        assert_eq!((loc[0], *loc.last().unwrap()), (0x91, 0x06)); // fbreg, deref
+                                                                  // Text, a nullable value and a flag.
+        let greeting = type_of(named(0x34, "greeting__text"));
+        assert!(greeting.tag == 0x13 || greeting.tag == 0x01, "{greeting:?}");
+        let maybe = type_of(named(0x34, "maybe__count_i_n"));
+        assert_eq!((maybe.tag, maybe.name()), (0x13, Some("count_i_n")));
+        let ready = type_of(named(0x34, "ready__flag"));
+        assert_eq!(ready.uint(0x3e), Some(0x02));
+        // The main procedure's locals are static memory (LN-1125).
+        let Some(Val::Block(loc)) = named(0x34, "counts__count_i").get(0x02) else {
+            panic!("a location")
+        };
+        assert_eq!(loc[0], 0x03, "DW_OP_addr");
+        // A scalar most named is held in a home register (13.1a, rule 1).
+        let held = dies
+            .iter()
+            .filter(|d| d.tag == 0x34 || d.tag == 0x05)
+            .any(|d| matches!(d.get(0x02), Some(Val::Block(l)) if (0x5c..=0x5f).contains(&l[0])));
+        assert!(held, "no value in r12 to r15");
+        // The module-level constant.
+        let limit = named(0x34, "LIMIT__COUNT_I");
+        assert_eq!(limit.depth, 1);
+    }
+}
+
+/// `.debug_frame`, evaluated apart: at every statement of a Lane
+/// routine the CFA is rbp + 16 with rbp and the return address saved
+/// below it; at a routine's first instruction it is rsp + 8; after each
+/// `ret`'s `pop rbp` it is rsp + 8 again.
+#[test]
+fn the_frame_is_described_at_every_statement() {
+    for &target in ALL {
+        for (name, _, debug) in all_builds(target) {
+            let (s, text) = dwarf_of(&debug.exe, target);
+            let frame = &s[".debug_frame"];
+            let (_, rows) = decode_lines(&s[".debug_line"]);
+            let mut checked = 0;
+            for &(at, _) in &debug.statements {
+                let a = text + at as u64;
+                if !rows.iter().any(|r| r.address == a && r.is_stmt && !r.end) {
+                    continue;
+                }
+                let Some(rule) = frame_at(frame, text + at as u64) else {
+                    continue;
+                };
+                assert_eq!(rule, (6, 16, Some(-16), Some(-8)), "{name}: at {at:#x}");
+                checked += 1;
+            }
+            assert!(checked > 0, "{name}");
+            let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+            for d in dies
+                .iter()
+                .filter(|d| d.tag == 0x2e && d.get(0x40).is_some())
+            {
+                if let Some(low) = d.uint(0x11) {
+                    assert_eq!(frame_at(frame, low), Some((7, 8, None, Some(-8))), "{name}");
+                }
+            }
+            // The entry point ends a backtrace.
+            let start = dies.iter().find(|d| d.name() == Some("start")).unwrap();
+            let (_, _, _, ra) = frame_at(frame, start.uint(0x11).unwrap()).unwrap();
+            assert_eq!(ra, None, "{name}");
+        }
+    }
+}
+
+/// The loader accepts the image with its debug sections, and it runs as
+/// it does without them: on Windows, and on Linux through WSL.
+#[cfg(windows)]
+#[test]
+fn a_program_with_debug_information_runs_the_same() {
+    let dir = std::env::temp_dir().join(format!("lane-dwarf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, debug) = build_both(&PROGRAMS[0], Target::WindowsX64);
+    let exe = dir.join("values.exe");
+    std::fs::write(&exe, &debug.exe).unwrap();
+    let out = std::process::Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), VALUES_OUTPUT);
+    assert_eq!(out.status.code(), Some(0));
+    let (_, linux) = build_both(&PROGRAMS[0], Target::LinuxX64);
+    std::fs::write(dir.join("values_linux"), &linux.exe).unwrap();
+    let wsl = std::process::Command::new("wsl.exe")
+        .arg("--cd")
+        .arg(&dir)
+        .args(["-e", "./values_linux"])
+        .output();
+    match wsl {
+        Ok(o) if o.status.code() != Some(-1) && !o.stdout.is_empty() => {
+            assert_eq!(String::from_utf8_lossy(&o.stdout), VALUES_OUTPUT);
+            assert_eq!(o.status.code(), Some(0));
+        }
+        _ => eprintln!("note: wsl.exe is not available, so the Linux executable is not run"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

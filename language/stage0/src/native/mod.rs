@@ -16,6 +16,9 @@ pub mod codegen;
 #[cfg(all(test, windows))]
 mod differential;
 pub mod disasm;
+pub mod dwarf;
+#[cfg(test)]
+mod dwarf_tests;
 pub mod elf;
 pub mod format_runtime;
 pub mod io_runtime;
@@ -239,11 +242,11 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 
 /// `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
 /// [--listing <file> [--listing-format text|json]] [--proven [--format
-/// human|json]]`.
+/// human|json]] [--debug-info]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -260,10 +263,18 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut listing_json = false;
     let mut proven = false;
     let mut json = false;
+    let mut debug_info = false;
     let mut k = 1;
     while k < args.len() {
         if args[k] == "--proven" {
             proven = true;
+            k += 1;
+            continue;
+        }
+        if args[k] == "--debug-info" {
+            // DWARF in the executable (LN-1586), never loaded: the code
+            // and data are the same without it.
+            debug_info = true;
             k += 1;
             continue;
         }
@@ -370,8 +381,17 @@ pub fn build_command(args: &[String]) -> ExitCode {
     } else {
         &loaded.program
     };
-    let built = match codegen::build_files_for(program, &entry, loaded.sources.file_table(), target)
-    {
+    let debug = debug_info.then(|| codegen::DebugOptions {
+        dens: crate::debug::values::Dens::of(program),
+        comp_dir: build_folder(),
+    });
+    let built = match codegen::build_files_debug(
+        program,
+        &entry,
+        loaded.sources.file_table(),
+        target,
+        debug.as_ref(),
+    ) {
         Ok(b) => b,
         Err(d) => {
             report(&loaded.sources, &[d], json && proven);
@@ -463,7 +483,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
 /// source line: the IR carries no source.
 pub fn build_ir_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
@@ -471,8 +491,14 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
     };
     let mut output = None;
     let mut system = None;
+    let mut debug_info = false;
     let mut k = 1;
     while k < args.len() {
+        if args[k] == "--debug-info" {
+            debug_info = true;
+            k += 1;
+            continue;
+        }
         match (args[k].as_str(), args.get(k + 1)) {
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
             ("--target", Some(t)) => match target::Target::parse(t) {
@@ -514,12 +540,19 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
         .iter()
         .map(|f| (f.clone(), String::new()))
         .collect();
-    let built = match codegen::build_ir(
+    // The IR keeps no deltas: fixed-point values are described as their
+    // stored whole numbers.
+    let debug = debug_info.then(|| codegen::DebugOptions {
+        dens: Default::default(),
+        comp_dir: build_folder(),
+    });
+    let built = match codegen::build_ir_debug(
         &read.program,
         Ok((start, header.exit_codes.clone())),
         &header.start,
         files,
         system,
+        debug.as_ref(),
     ) {
         Ok(b) => b,
         Err(d) => {
@@ -554,6 +587,14 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
         built.stack_bytes / 1024
     );
     ExitCode::SUCCESS
+}
+
+/// The folder a build runs in, which the debug information names as the
+/// compile unit's (`DW_AT_comp_dir`), as C compilers do.
+fn build_folder() -> String {
+    std::env::current_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

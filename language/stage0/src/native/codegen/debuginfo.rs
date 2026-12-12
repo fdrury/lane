@@ -1,0 +1,664 @@
+//! `lane build --debug-info` (LN-1586): what the debuggers are told about
+//! the compiled program, in the plain terms of `dwarf.rs`.
+//!
+//! While compiling, each routine records where its prologue and epilogues
+//! are, its local values and where they live (`Record`), and each
+//! statement where its code starts; none of it changes the code. After
+//! the code is finished, `debug_unit` turns that, the listing's tags and
+//! the image's addresses into a `dwarf::Unit`:
+//!
+//! - **Lines**: every instruction of a Lane routine has the line its tag
+//!   gives, as the listing attributes it: a source operation its own
+//!   position; inserted code (a prologue, a check's compare and its
+//!   failure path, a conversion) the position that caused it. A row is a
+//!   statement start (`is_stmt`) only where a statement's code starts
+//!   (`ir::Program::stmts`) and at a routine's first instruction, so a
+//!   breakpoint on a line goes where its statement starts, and `next`
+//!   steps a statement at a time; a failure path is never one. Runtime and
+//!   generated routines have no rows: debuggers step over them.
+//! - **Routines**: each Lane routine, by its name as written, with its
+//!   code (in several ranges when another routine was compiled in the
+//!   middle of it), its frame for unwinding, its parameters and locals;
+//!   the initialization of module-level values; and each runtime routine
+//!   by its name, so a backtrace names `fail` or `out`.
+//! - **Values** where the code keeps them: a frame slot (`[rbp - n]`), a
+//!   home register (r12 to r15, 13.1a rule 1), static memory (module-level
+//!   values and the main procedure's locals, LN-1125), or, for a
+//!   parameter passed by address, the address in its argument word.
+//! - **Types** as the code lays them out (`README.md`, "Static types"):
+//!   whole numbers named by their unit, fixed point by its delta, records,
+//!   arrays, choices, text, nullable values and collections.
+
+use super::*;
+use crate::native::dwarf::{self, Bound, Member, TypeId};
+use crate::native::listing::Trace;
+use crate::native::pe::{Addresses, StaticPlace};
+use crate::native::x86::Assembled;
+
+/// What compiling records for the debug information.
+#[derive(Default)]
+pub(super) struct Record {
+    /// Each statement compiled (its index in `ir::Program::stmts`) and the
+    /// offset its code starts at.
+    pub stmts: Vec<(usize, usize)>,
+    pub routines: Vec<RoutineRecord>,
+}
+
+/// One compiled routine: the IR function (`None`: the initialization of
+/// module-level values), its code, its frame, and its values.
+pub(super) struct RoutineRecord {
+    func: Option<usize>,
+    start: usize,
+    end: usize,
+    frame: (usize, usize, usize),
+    saves: Vec<(Reg, i32)>,
+    epilogues: Vec<(usize, usize)>,
+    vars: Vec<(u32, VarInfo)>,
+}
+
+/// The DWARF number of a general register.
+fn dwarf_reg(r: Reg) -> u8 {
+    match r {
+        Rax => 0,
+        Rdx => 1,
+        Rcx => 2,
+        Rbx => 3,
+        Rsi => 4,
+        Rdi => 5,
+        Rbp => 6,
+        Rsp => 7,
+        R8 => 8,
+        R9 => 9,
+        R10 => 10,
+        R11 => 11,
+        R12 => 12,
+        R13 => 13,
+        R14 => 14,
+        R15 => 15,
+    }
+}
+
+/// The unit of a name as written: what follows `__`.
+fn unit_of(text: &str) -> Option<&str> {
+    text.split_once("__").map(|(_, u)| u)
+}
+
+impl<'p> Cg<'p> {
+    /// Record the routine just compiled, from `start` to here.
+    pub(super) fn record_routine(&mut self, func: Option<usize>, start: usize) {
+        let mut vars: Vec<(u32, VarInfo)> =
+            self.f.vars.iter().map(|(k, v)| (*k, v.clone())).collect();
+        vars.sort_by_key(|(k, _)| *k);
+        let saves = self
+            .f
+            .saved
+            .iter()
+            .filter_map(|&(r, at)| match at {
+                Loc::Frame(o) => Some((r, o)),
+                _ => None,
+            })
+            .collect();
+        self.dbg.routines.push(RoutineRecord {
+            func,
+            start,
+            end: self.a.offset(),
+            frame: self.f.dbg_frame,
+            saves,
+            epilogues: self.f.dbg_epilogues.clone(),
+            vars,
+        });
+    }
+
+    /// The debug information of the finished program: its code `code`,
+    /// traced by `trace`, loaded at `at`, entered at offset `entry`.
+    pub(super) fn debug_unit(
+        &self,
+        code: &Assembled,
+        trace: &Trace,
+        at: &Addresses,
+        opts: &DebugOptions,
+        entry: usize,
+    ) -> dwarf::Unit {
+        let files: Vec<String> = self.files.iter().map(|(p, _)| opts.path(p)).collect();
+        let mut u = dwarf::Unit {
+            producer: format!(
+                "Lane stage 0 {} (lane build --debug-info)",
+                env!("CARGO_PKG_VERSION")
+            ),
+            name: files.first().cloned().unwrap_or_default(),
+            comp_dir: opts.comp_dir.clone(),
+            files,
+            code_base: at.text,
+            code_len: code.code.len() as u64,
+            ..dwarf::Unit::default()
+        };
+        // Each Lane routine's code, less the routines compiled inside it.
+        let spans: Vec<(usize, usize)> =
+            self.dbg.routines.iter().map(|r| (r.start, r.end)).collect();
+        let ranges_of = |r: &RoutineRecord| -> Vec<(u64, u64)> {
+            let mut holes: Vec<(usize, usize)> = spans
+                .iter()
+                .copied()
+                .filter(|&(s, e)| r.start < s && e <= r.end)
+                .collect();
+            holes.sort_unstable();
+            let (mut out, mut cur) = (Vec::new(), r.start);
+            for (s, e) in holes {
+                if s > cur {
+                    out.push((cur as u64, s as u64));
+                }
+                cur = cur.max(e);
+            }
+            if cur < r.end {
+                out.push((cur as u64, r.end as u64));
+            }
+            out
+        };
+        // Where each statement starts; at an offset where several do (a
+        // context and its first statement, a declaration with no code),
+        // the last, whose code it is.
+        let mut stmt_at: HashMap<usize, usize> = HashMap::new();
+        for &(k, off) in &self.dbg.stmts {
+            let e = stmt_at.entry(off).or_insert(k);
+            *e = (*e).max(k);
+        }
+        let stubs: std::collections::HashSet<usize> = trace.stubs.iter().map(|s| s.0).collect();
+        let mut types = Types {
+            cg: self,
+            opts,
+            list: Vec::new(),
+            memo: HashMap::new(),
+        };
+        for r in &self.dbg.routines {
+            let ranges = ranges_of(r);
+            if ranges.is_empty() {
+                continue;
+            }
+            for (k, &(lo, hi)) in ranges.iter().enumerate() {
+                let rows = self.rows(code, trace, &stmt_at, &stubs, lo, hi, k == 0);
+                if !rows.is_empty() {
+                    u.sequences.push(dwarf::Sequence { rows, end: hi });
+                }
+            }
+            let (name, file, line, locals, params) = match r.func {
+                Some(idx) => {
+                    let f = &self.ir.funcs[idx];
+                    (
+                        f.fname.text.clone(),
+                        f.span.file as u32 + 1,
+                        f.span.line,
+                        f.locals.as_slice(),
+                        f.params as u32,
+                    )
+                }
+                None => ("initialization".to_string(), 1, 0, &[][..], 0),
+            };
+            let mut vars = Vec::new();
+            for (slot, v) in &r.vars {
+                let Some(info) = locals.get(*slot as usize) else {
+                    continue;
+                };
+                // The lowering's own slots (a counter, an `on` value).
+                if info.name.span == Span::default() {
+                    continue;
+                }
+                if let Some(var) = types.variable(info, &v.var, *slot < params, at) {
+                    vars.push(var);
+                }
+            }
+            u.routines.push(dwarf::Routine {
+                name,
+                file,
+                line,
+                ranges,
+                frame: Some(dwarf::Frame {
+                    pushed: r.frame.0 as u64,
+                    framed: r.frame.1 as u64,
+                    saves: r
+                        .saves
+                        .iter()
+                        .map(|&(reg, o)| (dwarf_reg(reg), o as i64))
+                        .collect(),
+                    saved: r.frame.2 as u64,
+                    epilogues: r
+                        .epilogues
+                        .iter()
+                        .map(|&(p, q)| (p as u64, q as u64))
+                        .collect(),
+                }),
+                outermost: false,
+                artificial: r.func.is_none(),
+                vars,
+            });
+        }
+        // Module-level values, in slot order.
+        let mut globals: Vec<(&u32, &VarInfo)> = self.globals.iter().collect();
+        globals.sort_by_key(|(k, _)| **k);
+        for (slot, v) in globals {
+            let Some(info) = self.ir.global_names.get(*slot as usize) else {
+                continue;
+            };
+            if info.name.span == Span::default() {
+                continue;
+            }
+            if let Some(var) = types.variable(info, &v.var, false, at) {
+                u.globals.push(var);
+            }
+        }
+        // The runtime and generated routines, by their names, each up to
+        // the next routine; the entry point ends every backtrace.
+        let lane: Vec<(usize, usize)> = spans;
+        let inside = |o: usize| lane.iter().any(|&(s, e)| s <= o && o < e);
+        let mut named: Vec<(usize, &str)> = code
+            .names
+            .iter()
+            .filter(|(o, _)| *o < code.code.len() && !inside(*o))
+            .map(|(o, n)| (*o, n.as_str()))
+            .collect();
+        named.sort_by_key(|(o, _)| *o);
+        named.dedup_by_key(|(o, _)| *o);
+        let mut bounds: Vec<usize> = named.iter().map(|(o, _)| *o).collect();
+        bounds.extend(lane.iter().map(|(s, _)| *s));
+        bounds.push(code.code.len());
+        bounds.sort_unstable();
+        // `fail` and `fail_bounds`, where a failed check goes, have their
+        // stacks described, so a backtrace from them reaches the check.
+        let fail = code.label_offset(self.rt.fail);
+        let fail_bounds = code.label_offset(self.rt.fail_bounds);
+        for (o, n) in named {
+            let end = bounds
+                .iter()
+                .copied()
+                .find(|&b| b > o)
+                .unwrap_or(code.code.len());
+            u.routines.push(dwarf::Routine {
+                name: n.to_string(),
+                ranges: vec![(o as u64, end as u64)],
+                outermost: o == entry,
+                stack: if o == fail {
+                    self.rt
+                        .fail_frame
+                        .iter()
+                        .map(|&(at, n)| (at as u64, n))
+                        .collect()
+                } else if o == fail_bounds {
+                    vec![(o as u64, 8)]
+                } else {
+                    Vec::new()
+                },
+                artificial: true,
+                ..dwarf::Routine::default()
+            });
+        }
+        u.types = types.list;
+        u
+    }
+
+    /// The line rows of the code from `lo` to `hi`, one of a Lane routine's
+    /// ranges (`first`: the one it starts with).
+    #[allow(clippy::too_many_arguments)]
+    fn rows(
+        &self,
+        code: &Assembled,
+        trace: &Trace,
+        stmt_at: &HashMap<usize, usize>,
+        stubs: &std::collections::HashSet<usize>,
+        lo: u64,
+        hi: u64,
+        first: bool,
+    ) -> Vec<dwarf::Row> {
+        let mut rows: Vec<dwarf::Row> = Vec::new();
+        let from = code.marks.partition_point(|m| (m.at as u64) < lo);
+        for m in &code.marks[from..] {
+            if m.at as u64 >= hi {
+                break;
+            }
+            let tag = trace
+                .tags
+                .get(m.tag as usize)
+                .copied()
+                .unwrap_or(listing::Tag {
+                    section: 0,
+                    what: What::Source,
+                    span: Span::default(),
+                });
+            let mut span = tag.span;
+            let mut is_stmt = first && m.at as u64 == lo;
+            if let Some(&k) = stmt_at.get(&m.at) {
+                if !stubs.contains(&m.at) {
+                    span = self.ir.stmts[k].span;
+                    is_stmt = true;
+                }
+            }
+            let row = dwarf::Row {
+                offset: m.at as u64,
+                file: span.file as u32 + 1,
+                line: span.line,
+                column: span.col,
+                is_stmt,
+            };
+            if let Some(last) = rows.last() {
+                if !is_stmt
+                    && (last.file, last.line, last.column) == (row.file, row.line, row.column)
+                {
+                    continue;
+                }
+            }
+            rows.push(row);
+        }
+        rows
+    }
+}
+
+/// The types described so far, each once.
+struct Types<'c, 'p> {
+    cg: &'c Cg<'p>,
+    opts: &'c DebugOptions,
+    list: Vec<dwarf::Type>,
+    memo: HashMap<dwarf::Type, TypeId>,
+}
+
+impl Types<'_, '_> {
+    fn add(&mut self, t: dwarf::Type) -> TypeId {
+        if let Some(&id) = self.memo.get(&t) {
+            return id;
+        }
+        let id = self.list.len();
+        self.list.push(t.clone());
+        self.memo.insert(t, id);
+        id
+    }
+
+    fn base(&mut self, name: &str, encoding: u8, size: u64) -> TypeId {
+        self.add(dwarf::Type::Base {
+            name: name.to_string(),
+            encoding,
+            size,
+        })
+    }
+
+    /// A whole number of `unit`, at delta 1/`den` when it is fixed point.
+    fn whole(&mut self, unit: Option<&str>, den: u64) -> TypeId {
+        if den > 0 {
+            return self.add(dwarf::Type::Fixed {
+                name: unit.unwrap_or("fixed").to_string(),
+                signed: true,
+                size: 8,
+                scale: dwarf::scale_of(den),
+            });
+        }
+        self.base(unit.unwrap_or("whole"), dwarf::DW_ATE_SIGNED, 8)
+    }
+
+    /// A single value of machine type `sc` named with `unit`: as an array
+    /// element, a field or a collection's item, or (`slot`) in an 8-byte
+    /// frame slot or register, where a binary32 float is held as the
+    /// binary64 value equal to it.
+    fn scalar(&mut self, sc: Sc, unit: Option<&str>, den: u64, slot: bool) -> TypeId {
+        match sc {
+            Sc::Int => self.whole(unit, den),
+            Sc::Float => self.base(unit.unwrap_or("float"), dwarf::DW_ATE_FLOAT, 8),
+            Sc::Float32 => {
+                let size = if slot { 8 } else { 4 };
+                self.base(unit.unwrap_or("float"), dwarf::DW_ATE_FLOAT, size)
+            }
+            Sc::Char => self.base("character", dwarf::DW_ATE_UNSIGNED_CHAR, 1),
+            Sc::Bool => self.base("flag", dwarf::DW_ATE_BOOLEAN, 1),
+            Sc::Bits(w) => {
+                let size = if w == 0 { 8 } else { w as u64 / 8 };
+                let name = unit.map_or_else(|| format!("bits{}", size * 8), str::to_string);
+                self.base(&name, dwarf::DW_ATE_UNSIGNED, size)
+            }
+            Sc::Choice(id) => {
+                let name = self
+                    .cg
+                    .ir
+                    .choices
+                    .get(id as usize)
+                    .map_or("choice".to_string(), |(n, _)| n.text.clone());
+                let members = self
+                    .cg
+                    .choices
+                    .get(id as usize)
+                    .cloned()
+                    .unwrap_or_default();
+                self.add(dwarf::Type::Enum {
+                    name,
+                    size: 4,
+                    members,
+                })
+            }
+            Sc::Agg(..) => self.agg(sc, unit, den),
+        }
+    }
+
+    /// Text of capacity `n` kept as one value: its length, then its
+    /// characters.
+    fn text(&mut self, n: u64) -> TypeId {
+        let length = self.base("count_i", dwarf::DW_ATE_SIGNED, 8);
+        let ch = self.scalar(Sc::Char, None, 0, false);
+        let chars = self.add(dwarf::Type::Array {
+            element: ch,
+            dims: vec![Bound::Count(n)],
+        });
+        self.add(dwarf::Type::Struct {
+            name: format!("text[{n}]"),
+            size: 8 + n.div_ceil(8) * 8,
+            members: vec![
+                Member {
+                    name: "length".into(),
+                    ty: length,
+                    offset: 0,
+                },
+                Member {
+                    name: "characters".into(),
+                    ty: chars,
+                    offset: 8,
+                },
+            ],
+        })
+    }
+
+    /// A value kept in memory: a record, a nullable value, text, or a
+    /// 128-bit whole number.
+    fn agg(&mut self, sc: Sc, unit: Option<&str>, den: u64) -> TypeId {
+        let size = sc.size() as u64;
+        match self.cg.agg_kind(sc).cloned() {
+            Some(AggKind::Record { text, fields }) => {
+                let norm = self
+                    .cg
+                    .record_types
+                    .iter()
+                    .find(|(_, s)| **s == sc)
+                    .map(|(n, _)| n.clone())
+                    .unwrap_or_default();
+                let decl = self.cg.record_decls.get(&norm).copied();
+                let mut members = Vec::new();
+                for f in &fields {
+                    let name = decl
+                        .and_then(|d| d.fields.iter().find(|(n, _)| n.norm == f.norm))
+                        .map_or_else(|| f.norm.clone(), |(n, _)| n.text.clone());
+                    let den = self.opts.dens.field(&norm, &f.norm);
+                    let ty = match f.coll {
+                        Some((ct, cap)) => self.coll(ct, Some(cap)),
+                        None => {
+                            let e = self.scalar(f.elem, unit_of(&name), den, false);
+                            self.array(e, f.dims.iter().map(|&d| Bound::Count(d)).collect())
+                        }
+                    };
+                    members.push(Member {
+                        name,
+                        ty,
+                        offset: f.offset as u64,
+                    });
+                }
+                self.add(dwarf::Type::Struct {
+                    name: text,
+                    size,
+                    members,
+                })
+            }
+            Some(AggKind::Nullable(b)) => {
+                let inner = unit.map(|u| u.strip_suffix("_n").unwrap_or(u));
+                let value = self.scalar(b, inner, den, false);
+                let flag = self.scalar(Sc::Bool, None, 0, false);
+                self.add(dwarf::Type::Struct {
+                    name: unit.unwrap_or("nullable").to_string(),
+                    size,
+                    members: vec![
+                        Member {
+                            name: "value".into(),
+                            ty: value,
+                            offset: 0,
+                        },
+                        Member {
+                            name: "present".into(),
+                            ty: flag,
+                            offset: b.size() as u64,
+                        },
+                    ],
+                })
+            }
+            Some(AggKind::Text(n)) => self.text(n as u64),
+            Some(AggKind::Wide) => self.base(unit.unwrap_or("whole"), dwarf::DW_ATE_SIGNED, 16),
+            None => self.base("word", dwarf::DW_ATE_UNSIGNED, size),
+        }
+    }
+
+    /// `element` in `dims` (none: `element` itself).
+    fn array(&mut self, element: TypeId, dims: Vec<Bound>) -> TypeId {
+        if dims.is_empty() {
+            return element;
+        }
+        self.add(dwarf::Type::Array { element, dims })
+    }
+
+    /// A collection's block (`coll.rs`): its count, head and capacity,
+    /// then its items (a map: its keys) and a map's values, when the
+    /// capacity is known when compiling.
+    fn coll(&mut self, ct: CollTy, cap: Option<u64>) -> TypeId {
+        let word = self.base("count_i", dwarf::DW_ATE_SIGNED, 8);
+        let mut members = vec![
+            Member {
+                name: "count".into(),
+                ty: word,
+                offset: COUNT as u64,
+            },
+            Member {
+                name: "head".into(),
+                ty: word,
+                offset: 8,
+            },
+            Member {
+                name: "capacity".into(),
+                ty: word,
+                offset: CAPACITY as u64,
+            },
+        ];
+        let mut size = 24;
+        if let Some(cap) = cap {
+            let item = self.scalar(ct.item, None, 0, false);
+            let items = self.array(item, vec![Bound::Count(cap)]);
+            members.push(Member {
+                name: if ct.kind == CollKind::Map {
+                    "keys".into()
+                } else {
+                    "items".into()
+                },
+                ty: items,
+                offset: 24,
+            });
+            let item_bytes = (cap * ct.item.size() as u64).div_ceil(8) * 8;
+            size = 24 + item_bytes;
+            if ct.kind == CollKind::Map {
+                let value = self.scalar(ct.value, None, 0, false);
+                let values = self.array(value, vec![Bound::Count(cap)]);
+                members.push(Member {
+                    name: "values".into(),
+                    ty: values,
+                    offset: 24 + item_bytes,
+                });
+                size += cap * ct.value.size() as u64;
+            }
+        }
+        self.add(dwarf::Type::Struct {
+            name: ct.kind.word().to_string(),
+            size,
+            members,
+        })
+    }
+
+    /// Where `loc` is, as a location expression.
+    fn place(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
+        Some(match loc {
+            Loc::Frame(o) => dwarf::op_fbreg(o as i64),
+            Loc::Sym(s, a) => dwarf::op_addr(self.address(s, at)?.wrapping_add(a as i64 as u64)),
+            Loc::Reg(r) => dwarf::op_reg(dwarf_reg(r)),
+        })
+    }
+
+    /// The address of static memory `s`.
+    fn address(&self, s: Symbol, at: &Addresses) -> Option<u64> {
+        Some(match self.cg.img.static_place(s)? {
+            StaticPlace::Rdata(o) => at.rdata + o as u64,
+            StaticPlace::Data(o) => at.data + o as u64,
+            StaticPlace::Bss(o) => at.bss + o as u64,
+        })
+    }
+
+    /// The address where the value at `base` starts.
+    fn base_place(&self, base: ABase, at: &Addresses) -> Option<Vec<u8>> {
+        match base {
+            ABase::At(loc) => self.place(loc, at),
+            // The slot holds the address: a parameter passed by address.
+            ABase::Via(loc) => Some(dwarf::op_deref(self.place(loc, at)?)),
+        }
+    }
+
+    /// The value at `loc`, as an expression giving it (an array's length
+    /// slot, for its bound).
+    fn value_at(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
+        let e = match loc {
+            Loc::Frame(o) => dwarf::op_breg(dwarf::REG_RBP, o as i64),
+            Loc::Sym(..) => self.place(loc, at)?,
+            Loc::Reg(r) => return Some(dwarf::op_breg(dwarf_reg(r), 0)),
+        };
+        Some(dwarf::op_deref(e))
+    }
+
+    /// The variable or parameter of `info` held as `var`.
+    fn variable(
+        &mut self,
+        info: &SlotInfo,
+        var: &Var,
+        param: bool,
+        at: &Addresses,
+    ) -> Option<dwarf::Variable> {
+        let unit = unit_of(&info.name.text);
+        let den = self.opts.dens.at(info.name.span);
+        let (ty, location) = match var {
+            Var::Scalar(sc, loc) => (self.scalar(*sc, unit, den, true), self.place(*loc, at)?),
+            Var::Array(r) => {
+                let e = self.scalar(r.elem, unit, den, false);
+                let mut dims = Vec::new();
+                for d in &r.dims {
+                    dims.push(match d {
+                        DimV::K(n) => Bound::Count(*n),
+                        DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
+                    });
+                }
+                (self.array(e, dims), self.base_place(r.base, at)?)
+            }
+            Var::Obj(o) => (self.agg(o.sc, unit, den), self.base_place(o.base, at)?),
+            Var::Coll(c) => (self.coll(c.ty, c.cap), self.base_place(c.base, at)?),
+        };
+        Some(dwarf::Variable {
+            name: info.name.text.clone(),
+            ty,
+            location,
+            file: info.name.span.file as u32 + 1,
+            line: info.name.span.line,
+            param,
+        })
+    }
+}

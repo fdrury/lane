@@ -403,7 +403,10 @@ impl<'p> Cg<'p> {
     fn prologue(&mut self) -> usize {
         let old = self.tag_item(Ins::FrameEnter);
         self.a.push(Rbp);
+        let pushed = self.a.offset();
         self.a.mov_rr(W64, Rbp, Rsp);
+        let framed = self.a.offset();
+        self.f.dbg_frame = (pushed, framed, framed);
         let patch = self.a.sub_rsp_imm32(0);
         self.untag(old);
         patch
@@ -435,7 +438,9 @@ impl<'p> Cg<'p> {
         }
         self.a.mov_rr(W64, Rsp, Rbp);
         self.a.pop(Rbp);
+        let popped = self.a.offset();
         self.a.ret();
+        self.f.dbg_epilogues.push((popped, self.a.offset()));
         self.untag(old);
     }
 
@@ -578,6 +583,7 @@ impl<'p> Cg<'p> {
         self.tag(What::Source, f.span);
         self.a.bind(self.funcs[idx].label);
         self.a.name_label(self.funcs[idx].label, &f.name);
+        let dbg_start = self.a.offset();
         let patch = self.prologue();
         // The home registers this function uses keep their callers'
         // values in the frame (13.1a, rule 1).
@@ -590,6 +596,7 @@ impl<'p> Cg<'p> {
             self.a.store(W64, at.mem(0), r);
             self.f.saved.push((r, at));
         }
+        self.f.dbg_frame.2 = self.a.offset();
         self.untag(old);
         let mut word = 0i32;
         let strided = self.funcs[idx].strided.clone();
@@ -721,6 +728,7 @@ impl<'p> Cg<'p> {
             ));
         }
         self.emit_stubs();
+        self.record_routine(Some(idx), dbg_start);
         let stack = self.finish_frame(patch);
         let outside = self.f.callee_stack.max(STACK_BYTES);
         let e = &mut self.funcs[idx];
@@ -929,6 +937,7 @@ impl<'p> Cg<'p> {
         self.tag(What::Source, Span::default());
         self.a.bind(label);
         self.a.name_label(label, "initialization");
+        let dbg_start = self.a.offset();
         let patch = self.prologue();
         let first = ir.stmts.partition_point(|s| s.start < ir.init_entry);
         for (k, s) in ir.stmts.iter().enumerate().skip(first) {
@@ -937,6 +946,7 @@ impl<'p> Cg<'p> {
             }
             self.tag(What::Source, s.span);
             self.reach(s.start);
+            self.dbg.stmts.push((k, self.a.offset()));
             if let Some(d) = trapped(self.stmt_code(k))? {
                 // Initialization always stops here: nothing after it
                 // runs, the entry procedure included.
@@ -947,6 +957,7 @@ impl<'p> Cg<'p> {
         }
         self.epilogue();
         self.emit_stubs();
+        self.record_routine(None, dbg_start);
         let stack = self.finish_frame(patch);
         self.f.callee_stack = stack;
         Ok(())
@@ -1018,6 +1029,7 @@ impl<'p> Cg<'p> {
     fn stmt(&mut self, k: usize) -> CR<()> {
         let s = &self.ir.stmts[k];
         let old = self.tag(What::Source, s.span);
+        self.dbg.stmts.push((k, self.a.offset()));
         let r = self.stmt_code(k);
         self.untag(old);
         r
