@@ -4146,8 +4146,10 @@ loop bounds to such tools instead).
   requirement IDs, plus DWARF debug info. Stage 0 writes the first part:
   `lane build ... --listing <file>` (text or JSON) lists every
   instruction of the executable under its source line, or names it as
-  catalogued compiler-inserted code (certification.md 4). Requirement
-  IDs and debug info are still to come.
+  catalogued compiler-inserted code (certification.md 4). `lane build
+  --debug-info` writes the debug info, as DWARF 4 from the same tags,
+  leaving the code and data the same (13.9). Requirement IDs are still
+  to come.
 - Dead code is a compile error. The compiler adds none either: no check
   that can't fail and no stop that can't be reached (R100).
 - **Proven builds (R115, implemented in stage 0).** A development
@@ -5156,7 +5158,7 @@ Two ways in, sharing one view of a program: Lane's own debugger, which
 knows Lane's types, and debug information in every executable, so the
 debuggers people already have step through Lane source too. Lane's own
 comes first, and the VS Code extension starts it as its debugger
-(decided, LN-1583); debug information in executables follows.
+(decided, LN-1583); both are built.
 
 - **`lane debug --dap` (LN-1584, built):** the compiler speaks the
   Debug Adapter Protocol (DAP) over standard input and output, running
@@ -5198,14 +5200,31 @@ comes first, and the VS Code extension starts it as its debugger
   step back by replaying from the nearest one. DAP has `stepBack` and
   `reverseContinue`, and VS Code shows their buttons when the adapter
   says it has them.
-- **Debug information in executables (LN-1586, LN-1587):** DWARF line
-  tables and variable locations in the ELF and PE executables (read by
-  gdb and LLDB, and so by VS Code's CodeLLDB and by board probes'
-  debuggers), then PDB (CodeView) for the Windows debuggers. The line
-  table comes from the tags the listing already gives every
-  instruction (13.1). Units come free, since they are in the names;
-  fixed-point values use DWARF's scale (`DW_AT_small`, as GNAT's Ada
-  does), which gdb shows as real values.
+- **Debug information in executables (LN-1586, built):** `lane build
+  --debug-info` writes DWARF 4 into the ELF and PE executables, for gdb
+  and LLDB (and so VS Code's CodeLLDB and board probes' debuggers)
+  (`native/dwarf.rs`, `native/codegen/debuginfo.rs`). Without the flag
+  the executable is the same, byte for byte; with it, the code and data
+  are (whether it should be on by default, or in a file of its own, is
+  LN-1610; on Windows the debug sections are mapped all the same and
+  the headers change, LN-1611). Sections: `.debug_abbrev`,
+  `.debug_info`, `.debug_line`, `.debug_ranges`, `.debug_aranges`,
+  `.debug_frame` and `.debug_str`; in the PE named through the COFF
+  string table, as MinGW does. The line table comes from the tags the
+  listing gives every instruction (13.1): each statement's start is a
+  statement row, inserted code counts to the statement it serves, and
+  a later line of a statement written over several stops where it
+  starts, as in `lane debug` (LN-1596). Each routine has its frame
+  described, so a backtrace walks Lane's calls. Each routine's
+  parameters and locals and the module values have their places and
+  types: a number's type is named by its unit, so the unit shows twice;
+  fixed point is `DW_ATE_signed_fixed` with its scale, as GNAT's Ada
+  does, which gdb 11 and later show as real values (gdb 10 doesn't,
+  LN-1612); flags, characters, floats, text, records, arrays, choices
+  as enumerations, nullables and collections. Checked with gdb 10.2 on
+  Windows; LLDB and a Linux debugger are not yet (LN-1613, LN-1614).
+  Locals show before their statement and after their block (LN-1615).
+  PDB (CodeView), for Visual Studio and WinDbg, is LN-1587.
 
 Compared: C and C++ write DWARF or PDB and leave the rest to gdb, LLDB
 or Visual Studio, which show C's types; Rust does the same and patches
