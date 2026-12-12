@@ -478,7 +478,8 @@ fn an_unknown_start_names_the_file_and_the_starts() {
 }
 
 /// `lane help` documents every flag `lane build` takes, `--debug-info`
-/// (LN-1586) among them, in the command's own section.
+/// and `--debug-info=embedded` (LN-1586, LN-1610) among them, in the
+/// command's own section.
 #[test]
 fn help_documents_every_flag_of_build() {
     let help = crate::help::HELP;
@@ -490,6 +491,7 @@ fn help_documents_every_flag_of_build() {
         "-o out",
         "--keep-checks",
         "--debug-info",
+        "--debug-info=embedded",
         "--listing <file>",
         "--listing-format",
         "--proven",

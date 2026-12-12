@@ -1,7 +1,7 @@
 # Native back end (phase 1): x86-64 for Windows and Linux
 
 `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
-[--listing <file> [--listing-format json]] [--debug-info]` compiles a program to an
+[--listing <file> [--listing-format json]] [--debug-info[=embedded]]` compiles a program to an
 x86-64 executable: a Windows console executable
 (`windows-x86-64`, the default on Windows) or a static Linux executable
 (`linux-x86-64`). Nothing else is involved: no C compiler, no linker, no
@@ -55,11 +55,13 @@ frame and static-memory layout, and the encoding.
 | `disasm.rs` | A decoder for the forms the encoder writes, sharing no code with it, for the listing |
 | `listing.rs` | `--listing`: the code traced to its source, the catalogue of inserted code, the summary |
 | `dwarf.rs` | `--debug-info`: DWARF 4 sections from a plain description of the program |
+| `pdb.rs` | `--debug-info` on Windows: a PDB (MSF 7.0, CodeView) from the same description |
 | `codegen/debuginfo.rs` | That description: lines from the listing's tags, routines and frames, values and their types |
-| `dwarf_tests.rs` | The DWARF read back by a decoder sharing no code with `dwarf.rs`, and the loaded bytes unchanged |
+| `dwarf_tests.rs` | The DWARF read back by a decoder sharing no code with `dwarf.rs`, the `.debug` file, and the loaded bytes unchanged |
+| `pdb_tests.rs` | The PDB read back by a reader sharing no code with `pdb.rs`, and the executable that names it |
 | `certify.rs` | `--proven` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
-| `elf.rs` | The ELF64 executable writer (static, no interpreter; section headers only with `--debug-info`) |
+| `elf.rs` | The ELF64 executable writer (static, no interpreter; section headers only with `--debug-info`), and the `.debug` file |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
 | `agree.rs` | The tests' second engine: each program the tests run on the VM, built and run natively too |
 | `listing_tests.rs` | The listing against the executable, and scans for code that can never run |
@@ -516,62 +518,114 @@ refuses any form the encoder doesn't write. A tested property: the
 listed bytes, concatenated, are the code section, on both targets. The
 executable is the same with or without `--listing` (R34).
 
-## Debug information (`--debug-info`, LN-1586)
+## Debug information (`--debug-info`, LN-1586, LN-1610)
 
-`lane build ... --debug-info` adds DWARF debug information, so gdb and
-LLDB (and the editors that drive them) stop on a Lane line, step a
-statement at a time, show the call stack by routine name and line, and
-print values by their names as written. Without the flag the executable
-is what it always was, byte for byte. With it, the code and the data are
-the same bytes at the same addresses (`dwarf_tests.rs` checks both
-targets): the debug sections follow every loaded byte, so the listing,
-`--proven` and R110's promise (a proven build is the development build)
-hold for the code that runs.
+`lane build ... --debug-info` writes debug information in a file of its
+own beside the executable, so debuggers (and the editors that drive
+them) stop on a Lane line, step a statement at a time, show the call
+stack by routine name and line, and print values by their names as
+written: `x.pdb` beside `x.exe` on Windows (LN-1587), for Visual Studio,
+WinDbg and VS Code's C/C++ debugger; `x.debug` beside `x` on Linux, DWARF
+for gdb and LLDB. The executable names the file by its name alone, not
+its folder, so the two can be moved together. `--debug-info=embedded`
+writes DWARF into the executable instead, as before (for tools that read
+it only there: MinGW's gdb on Windows, a board's probe).
 
-- **Where:** on Linux, the sections are after the last loaded byte, from a
-  page boundary, and never loaded; section headers name them and the
-  loaded parts (`.text`, `.rodata`, `.data`, `.bss`), which the file had
-  none of; only the ELF header's three section-header fields change, and
-  the header page isn't loaded. On Windows, they are sections after
-  `.bss`, named through the COFF string table (`/4`, as MinGW names its
-  DWARF sections), read-only and discardable. PE has no section the
-  loader skips, so Windows maps them too, after the data; the image's own
-  sections keep their bytes and addresses, and the headers differ in the
-  section count, the string table's place, the image's size and, when
-  the section table outgrows the headers, their size (which moves the
-  sections in the file, never in memory, LN-1611).
-- **Sections:** DWARF 4 (`dwarf.rs` says why not 5): `.debug_abbrev`,
-  `.debug_info`, `.debug_line`, `.debug_str`, `.debug_ranges`,
-  `.debug_aranges` and `.debug_frame`. The compile unit is the whole
-  program, in C99's terms (Lane names are C identifiers).
+Without the flag the executable is what it always was, byte for byte.
+With either, the code and the data are the same bytes at the same
+addresses (`dwarf_tests.rs` and `pdb_tests.rs` check both targets), so
+the listing, `--proven` and R110's promise (a proven build is the
+development build) hold for the code that runs. A build is the same
+bytes each time, the executable and the debug file: the PDB's GUID and
+signature come from a SHA-256 of both files, never the clock.
+
+- **What the executable gains, Windows:** a section `.dbgdir` after the
+  image's own (after `.bss`), holding a debug directory entry (data
+  directory 6) and its CodeView record (`RSDS`, the PDB's GUID, age 1,
+  and the file name), as MSVC's `/DEBUG` names a PDB; it takes 512 bytes
+  of the file and a page of the image. The headers differ in the number
+  of sections, `SizeOfInitializedData`, `SizeOfImage`, data directory 6,
+  the new section header, and, when the section table outgrows 512
+  bytes of headers (a program with no `.data`), `SizeOfHeaders`, which
+  moves each section 512 bytes on in the file, never in memory. For
+  example, a 5,120-byte program becomes 6,144 bytes, with a 65,536-byte
+  PDB.
+- **What the executable gains, Linux:** `.gnu_debuglink` (the `.debug`
+  file's name, and its CRC-32, which gdb checks) and section headers
+  naming it and the loaded parts, after the last loaded page; only the
+  ELF header's three section-header fields change, and the header page
+  isn't loaded. The `.debug` file is what `objcopy --only-keep-debug`
+  writes: the same ELF header and program headers (each segment with
+  no file bytes), the loaded sections as headers only (`SHT_NOBITS`) at
+  the executable's addresses, then the DWARF sections. For example, an
+  8,199-byte program becomes 12,744 bytes (most of it the padding to
+  the next page), with a 4,272-byte `.debug` file.
+- **Embedded, Linux:** the DWARF sections are after the last loaded
+  byte, from a page boundary, and never loaded; section headers name
+  them and the loaded parts (`.text`, `.rodata`, `.data`, `.bss`), which
+  the file had none of; only the ELF header's three section-header
+  fields change. **Embedded, Windows:** they are sections after `.bss`,
+  named through the COFF string table (`/4`, as MinGW names its DWARF
+  sections), read-only and discardable. PE has no section the loader
+  skips, so Windows maps them too, after the data; the headers differ as
+  for the PDB's section, with the string table's place too (LN-1611).
+- **DWARF sections:** DWARF 4 (`dwarf.rs` says why not 5):
+  `.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_str`,
+  `.debug_ranges`, `.debug_aranges` and `.debug_frame`. The compile unit
+  is the whole program, in C99's terms (Lane names are C identifiers).
+- **PDB streams:** the PDB info stream (version, signature, age, GUID,
+  the named streams with `/names`, the IPI feature); TPI (the types) and
+  IPI (no ids yet), each with its hash stream; DBI, with one module for
+  the program (as DWARF has one compile unit: a routine of one file may
+  be compiled in the middle of another's code, and debuggers find a
+  `file:line` through every module's file list), its section
+  contributions, the section map, the source files, and the optional
+  debug header naming the section headers stream; the module's symbols
+  and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
+  per stretch of a routine's code); the global symbols (`S_PROCREF`,
+  `S_GDATA32`, `S_UDT`) and public symbols (`S_PUB32`) with their hash
+  tables. `llvm-pdbutil dump --all` reads every stream without a
+  warning.
 - **Lines:** from the tags the listing gives every instruction: a source
   operation is on its own line; inserted code (a prologue, a check's
   compare, its failure path at the end of the routine, a conversion) is
   on the line that caused it, as the listing attributes it, so a
   backtrace from a failed check names the check's line. A row is a
-  statement start (`is_stmt`) only where a statement's code starts and
-  at a routine's first instruction; the failure paths never are. A
-  statement written over several lines that holds no statement has a
-  statement row of no length, at its start, for each later line no
-  statement starts on, so a breakpoint there stops where the statement
-  starts, as in `lane debug` (LN-1596). The runtime and generated
-  routines have no rows, so stepping goes over them.
+  statement start (DWARF's `is_stmt`, CodeView's statement flag) only
+  where a statement's code starts and at a routine's first instruction;
+  the failure paths never are. In DWARF, a statement written over
+  several lines that holds no statement has a statement row of no
+  length, at its start, for each later line no statement starts on, so
+  a breakpoint there stops where the statement starts, as in `lane
+  debug` (LN-1596); a PDB has one line per address, the statement's own
+  (LN-1626). The runtime and generated routines have no rows, so
+  stepping goes over them; code of no line is CodeView's hidden line
+  (0xF00F00).
 - **Routines:** each Lane routine by its name as written, with its code
   (in two or more ranges when another routine was compiled in the
-  middle of it), and the initialization of module-level values; each
-  runtime routine by its name (`fail`, `out`, `start`).
+  middle of it: DWARF's `DW_AT_ranges`, the PDB's `S_SEPCODE`, LN-1627),
+  and the initialization of module-level values; each runtime routine by
+  its name (`fail`, `out`, `start`). In the PDB, each is an `S_GPROC32`
+  whose type lists its parameters' types (no result: the description
+  has none, as DWARF's routines have none), with its frame
+  (`S_FRAMEPROC`: rbp is the frame pointer).
 - **Unwinding:** `.debug_frame` describes the fixed frame: `push rbp; mov
   rbp, rsp` (CFA = rbp + 16 after it), the home registers saved below
   rbp, and each return's `pop rbp`. `fail` and `fail_bounds` are
   described too, so a backtrace from a failed check reaches it; the entry
   point ends every backtrace. The other runtime routines have no
-  description (LN-1617).
+  description (LN-1617). Windows debuggers unwind x64 through the
+  image's `.pdata` and `.xdata`, which Lane doesn't write (LN-1628).
 - **Values:** each parameter and local where the code keeps it: a frame
   slot, a home register (r12 to r15, 13.1a rule 1, for the whole
   routine), static memory (module-level values and the main procedure's
   locals, LN-1125), or the address in an argument word (a parameter
-  passed by address). A value shows before its statement has run, and
-  after its block ends (LN-1615).
+  passed by address; in the PDB, a pointer to it). A value shows before
+  its statement has run, and after its block ends (LN-1615). In the PDB,
+  a local or parameter is an `S_LOCAL` (which says which are
+  parameters) with `S_DEFRANGE_FRAMEPOINTER_REL` or `S_DEFRANGE_REGISTER`
+  over each stretch of its routine's code, as Clang writes them; a
+  static one is `S_LDATA32`, a module-level value `S_GDATA32`.
 - **Types:** a whole number is a signed base type named by its unit
   (`metres_i`; `whole` for a name with none), sized as stored; fixed
   point is `DW_ATE_signed_fixed` with `DW_AT_binary_scale` (delta
@@ -583,13 +637,28 @@ hold for the code that runs.
   fields as written; arrays with their counts (a parameter's read from
   its length word); choices as enumerations of their members; nullable
   values as their value and a `present` flag; collections as their
-  count, head and capacity, then their items (and a map's values).
+  count, head and capacity, then their items (and a map's values). In
+  the PDB, a whole number is CodeView's integer of its size, and its
+  unit a typedef of it (`S_UDT`), since every value's name ends in its
+  unit already; fixed point, which CodeView lacks, is its stored whole
+  number in a structure named by its delta (`fixed_delta_0_05 {
+  stored }`, LN-1625); stored text is its whole form, length then
+  characters to its capacity; an array whose length is known only when
+  running is a pointer to its first element (LN-1624).
 
-What the debuggers show, checked with gdb 10.2 on Windows: breakpoints
-by `file.lane:line` and by routine, `next`, `step`, `finish`, `bt` with
-Lane names and lines, and every value above but fixed point, which gdb
-shows from 11 on (LN-1612). LLDB could not be run here (LN-1613), nor a
-debugger on Linux (LN-1614).
+What the debuggers show, checked with gdb 10.2 on Windows (DWARF,
+`--debug-info=embedded`): breakpoints by `file.lane:line` and by routine,
+`next`, `step`, `finish`, `bt` with Lane names and lines, and every value
+above but fixed point, which gdb shows from 11 on (LN-1612). LLDB could
+not be run here (LN-1613), nor a debugger on Linux (LN-1614): WSL has
+`readelf` and `objdump`, which read the `.debug` file's sections, lines
+and DWARF without a warning, and the executable runs with
+`.gnu_debuglink`. No debugger that reads PDB could be run here (no
+Visual Studio, WinDbg or cdb; LLDB doesn't start, LN-1629): LLVM's tools
+read the PDB through the executable (`llvm-symbolizer --obj=x.exe 0x...`
+gives `x.lane:LINE` for every statement and names its routine;
+`llvm-readobj --coff-debug-directory` the record; `llvm-pdbutil dump
+--all` every stream).
 
 ## Stack
 

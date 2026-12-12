@@ -30,7 +30,7 @@
 //!   arrays, choices, text, nullable values and collections.
 
 use super::*;
-use crate::native::dwarf::{self, Bound, Member, TypeId};
+use crate::native::dwarf::{self, Bound, Member, Place, TypeId};
 use crate::native::listing::Trace;
 use crate::native::pe::{Addresses, StaticPlace};
 use crate::native::x86::Assembled;
@@ -54,6 +54,7 @@ pub(super) struct RoutineRecord {
     saves: Vec<(Reg, i32)>,
     epilogues: Vec<(usize, usize)>,
     vars: Vec<(u32, VarInfo)>,
+    frame_size: u64,
 }
 
 /// The DWARF number of a general register.
@@ -106,6 +107,7 @@ impl<'p> Cg<'p> {
             saves,
             epilogues: self.f.dbg_epilogues.clone(),
             vars,
+            frame_size: self.frame_bytes(),
         });
     }
 
@@ -226,6 +228,7 @@ impl<'p> Cg<'p> {
                         .map(|&(reg, o)| (dwarf_reg(reg), o as i64))
                         .collect(),
                     saved: r.frame.2 as u64,
+                    size: r.frame_size,
                     epilogues: r
                         .epilogues
                         .iter()
@@ -622,12 +625,12 @@ impl Types<'_, '_> {
         })
     }
 
-    /// Where `loc` is, as a location expression.
-    fn place(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
+    /// Where `loc` is.
+    fn place(&self, loc: Loc, at: &Addresses) -> Option<Place> {
         Some(match loc {
-            Loc::Frame(o) => dwarf::op_fbreg(o as i64),
-            Loc::Sym(s, a) => dwarf::op_addr(self.address(s, at)?.wrapping_add(a as i64 as u64)),
-            Loc::Reg(r) => dwarf::op_reg(dwarf_reg(r)),
+            Loc::Frame(o) => Place::Frame(o as i64),
+            Loc::Sym(s, a) => Place::Static(self.address(s, at)?.wrapping_add(a as i64 as u64)),
+            Loc::Reg(r) => Place::Reg(dwarf_reg(r)),
         })
     }
 
@@ -641,11 +644,11 @@ impl Types<'_, '_> {
     }
 
     /// The address where the value at `base` starts.
-    fn base_place(&self, base: ABase, at: &Addresses) -> Option<Vec<u8>> {
+    fn base_place(&self, base: ABase, at: &Addresses) -> Option<Place> {
         match base {
             ABase::At(loc) => self.place(loc, at),
             // The slot holds the address: a parameter passed by address.
-            ABase::Via(loc) => Some(dwarf::op_deref(self.place(loc, at)?)),
+            ABase::Via(loc) => Some(Place::Via(Box::new(self.place(loc, at)?))),
         }
     }
 
@@ -654,7 +657,7 @@ impl Types<'_, '_> {
     fn value_at(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
         let e = match loc {
             Loc::Frame(o) => dwarf::op_breg(dwarf::REG_RBP, o as i64),
-            Loc::Sym(..) => self.place(loc, at)?,
+            Loc::Sym(..) => self.place(loc, at)?.expr(),
             Loc::Reg(r) => return Some(dwarf::op_breg(dwarf_reg(r), 0)),
         };
         Some(dwarf::op_deref(e))
@@ -670,7 +673,8 @@ impl Types<'_, '_> {
     ) -> Option<dwarf::Variable> {
         let unit = unit_of(&info.name.text);
         let den = self.opts.dens.at(info.name.span);
-        let (ty, location) = match var {
+        let mut stored = None;
+        let (ty, place) = match var {
             Var::Scalar(sc, loc) => (self.scalar(*sc, unit, den, true), self.place(*loc, at)?),
             Var::Array(r) => {
                 let e = self.scalar(r.elem, unit, den, false);
@@ -681,6 +685,20 @@ impl Types<'_, '_> {
                         DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
                     });
                 }
+                // Text kept where it is stored, for the PDB, which has no
+                // length known only when running: its length is the word
+                // before its characters, and its capacity is known. (Only
+                // then, so the DWARF is the same with or without a PDB.)
+                let pdb = self.cg.target == Target::WindowsX64
+                    && self.opts.place != super::DebugPlace::Embedded;
+                if let (true, Some(DimV::K(cap)), ABase::At(loc)) = (pdb, r.text, r.base) {
+                    let whole = match self.place(loc, at)? {
+                        Place::Frame(o) => Some(Place::Frame(o - 8)),
+                        Place::Static(a) => Some(Place::Static(a.wrapping_sub(8))),
+                        _ => None,
+                    };
+                    stored = whole.map(|p| (self.text(cap), p));
+                }
                 (self.array(e, dims), self.base_place(r.base, at)?)
             }
             Var::Obj(o) => (self.agg(o.sc, unit, den), self.base_place(o.base, at)?),
@@ -689,10 +707,11 @@ impl Types<'_, '_> {
         Some(dwarf::Variable {
             name: info.name.text.clone(),
             ty,
-            location,
+            place,
             file: info.name.span.file as u32 + 1,
             line: info.name.span.line,
             param,
+            stored,
         })
     }
 }

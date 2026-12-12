@@ -835,6 +835,9 @@ pub struct Output {
     /// code), and its position (for tests of the debug information).
     #[cfg_attr(not(test), allow(dead_code))]
     pub statements: Vec<(usize, Span)>,
+    /// The separate debug file `--debug-info` writes beside the executable
+    /// (LN-1610): a PDB on Windows, a `.debug` file on Linux.
+    pub debug_file: Option<Vec<u8>>,
 }
 
 /// What `lane build --debug-info` needs beyond the program (LN-1586).
@@ -846,6 +849,20 @@ pub struct DebugOptions {
     /// The folder the build runs in: the compile unit's `DW_AT_comp_dir`,
     /// which relative source paths are taken from.
     pub comp_dir: String,
+    /// Where the debug information goes (LN-1610).
+    pub place: DebugPlace,
+}
+
+/// Where `--debug-info` puts the debug information (LN-1610).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugPlace {
+    /// `--debug-info=embedded`: DWARF in the executable, after every
+    /// loaded byte, for tools that read it only there.
+    Embedded,
+    /// `--debug-info`: in a file of its own beside the executable, which
+    /// the executable names by `name` (no folder): a PDB on Windows, a
+    /// `.debug` file of DWARF on Linux.
+    Separate { name: String },
 }
 
 impl DebugOptions {
@@ -1170,16 +1187,91 @@ pub fn build_ir_debug(
         Target::WindowsX64 => cg.img.addresses(code.code.len()),
         Target::LinuxX64 => super::elf::addresses(&cg.img, code.code.len()),
     };
-    let sections = match (debug, &addresses) {
-        (Some(opts), Ok(at)) => {
-            let unit = cg.debug_unit(&code, &listing.trace, at, opts, entry_offset);
-            super::dwarf::sections(&unit)
-        }
-        _ => Vec::new(),
+    let unit = match (debug, &addresses) {
+        (Some(opts), Ok(at)) => Some((
+            opts,
+            cg.debug_unit(&code, &listing.trace, at, opts, entry_offset),
+        )),
+        _ => None,
     };
-    let exe = match target {
-        Target::WindowsX64 => cg.img.write_with_debug(&code, entry_offset, &sections),
-        Target::LinuxX64 => super::elf::write_with_debug(&cg.img, &code, entry_offset, &sections),
+    let (exe, debug_file) = match (target, unit) {
+        (_, None) => (
+            match target {
+                Target::WindowsX64 => cg.img.write(&code, entry_offset),
+                Target::LinuxX64 => super::elf::write_with_debug(&cg.img, &code, entry_offset, &[]),
+            },
+            None,
+        ),
+        (Target::WindowsX64, Some((opts, unit))) => match &opts.place {
+            DebugPlace::Embedded => {
+                let sections = super::dwarf::sections(&unit);
+                (
+                    cg.img.write_with_debug(&code, entry_offset, &sections),
+                    None,
+                )
+            }
+            // A PDB, which a debug directory entry names; its GUID, in
+            // both files, is from a hash of both, so a build is the same
+            // bytes each time.
+            DebugPlace::Separate { name } => {
+                match cg.img.write_with_codeview(&code, entry_offset, name) {
+                    Ok((mut exe, guid_at)) => {
+                        let input = super::pdb::Input {
+                            unit: &unit,
+                            image_base: super::pe::IMAGE_BASE_ADDRESS,
+                            sections: super::pe::section_table(&exe),
+                            sources: cg.files.iter().map(|(_, t)| t.clone()).collect(),
+                            module: unit.name.clone(),
+                        };
+                        let mut pdb = super::pdb::write(&input);
+                        let mut h = crate::sha256::Sha256::new();
+                        h.update(&exe);
+                        h.update(&pdb.bytes);
+                        let d = h.digest();
+                        exe[guid_at..guid_at + 16].copy_from_slice(&d[..16]);
+                        pdb.bytes[pdb.guid_at..pdb.guid_at + 16].copy_from_slice(&d[..16]);
+                        pdb.bytes[pdb.signature_at..pdb.signature_at + 4]
+                            .copy_from_slice(&d[16..20]);
+                        (Ok(exe), Some(pdb.bytes))
+                    }
+                    Err(e) => (Err(e), None),
+                }
+            }
+        },
+        (Target::LinuxX64, Some((opts, unit))) => {
+            let sections = super::dwarf::sections(&unit);
+            match &opts.place {
+                DebugPlace::Embedded => (
+                    super::elf::write_with_debug(&cg.img, &code, entry_offset, &sections),
+                    None,
+                ),
+                // The DWARF in a `.debug` file, which `.gnu_debuglink`
+                // names; the executable gains only that section and the
+                // section headers.
+                DebugPlace::Separate { name } => {
+                    match super::elf::write_debug_file(
+                        &cg.img,
+                        code.code.len(),
+                        entry_offset,
+                        &sections,
+                    ) {
+                        Ok(file) => {
+                            let link = super::elf::debuglink(name, &file);
+                            (
+                                super::elf::write_with_debug(
+                                    &cg.img,
+                                    &code,
+                                    entry_offset,
+                                    &[(super::elf::GNU_DEBUGLINK, link)],
+                                ),
+                                Some(file),
+                            )
+                        }
+                        Err(e) => (Err(e), None),
+                    }
+                }
+            }
+        }
     };
     let exe = exe.map_err(|e| {
         Diagnostic::error(
@@ -1201,6 +1293,7 @@ pub fn build_ir_debug(
         functions,
         listing,
         statements,
+        debug_file,
     })
 }
 

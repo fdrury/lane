@@ -121,15 +121,45 @@ pub enum Bound {
     Expr(Vec<u8>),
 }
 
-/// A named value and where it is: a DWARF location expression.
+/// A named value and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Variable {
     pub name: String,
     pub ty: TypeId,
-    pub location: Vec<u8>,
+    pub place: Place,
     pub file: u32,
     pub line: u32,
     pub param: bool,
+    /// The same value described with no length known only when running,
+    /// for formats that have no such lengths (the PDB): text whose
+    /// characters in use are `ty`, as its whole stored form (its length
+    /// word, then its characters to its capacity), where that starts.
+    pub stored: Option<(TypeId, Place)>,
+}
+
+/// Where a value is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `[rbp + offset]`: a frame slot (the frame base is rbp).
+    Frame(i64),
+    /// A register, by its DWARF number: the value is the register's.
+    Reg(u8),
+    /// A static address.
+    Static(u64),
+    /// At the address `Place` holds: a parameter passed by address.
+    Via(Box<Place>),
+}
+
+impl Place {
+    /// The DWARF location expression.
+    pub fn expr(&self) -> Vec<u8> {
+        match self {
+            Place::Frame(o) => op_fbreg(*o),
+            Place::Reg(r) => op_reg(*r),
+            Place::Static(a) => op_addr(*a),
+            Place::Via(p) => op_deref(p.expr()),
+        }
+    }
 }
 
 /// A routine: a Lane function or procedure, the initialization of the
@@ -168,6 +198,9 @@ pub struct Frame {
     pub saves: Vec<(u8, i64)>,
     pub saved: u64,
     pub epilogues: Vec<(u64, u64)>,
+    /// The bytes `sub rsp` reserves below rbp (for the PDB's
+    /// `S_FRAMEPROC`; DWARF's frame rules don't need it).
+    pub size: u64,
 }
 
 // ----- DWARF constants ---------------------------------------------------------
@@ -760,8 +793,9 @@ fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
         uleb(&mut b, g.file as u64);
         uleb(&mut b, g.line as u64);
         u32le(&mut b, ty(g.ty));
-        uleb(&mut b, g.location.len() as u64);
-        b.extend_from_slice(&g.location);
+        let location = g.place.expr();
+        uleb(&mut b, location.len() as u64);
+        b.extend_from_slice(&location);
     }
 
     for r in &u.routines {
@@ -805,8 +839,9 @@ fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
             uleb(&mut b, v.file as u64);
             uleb(&mut b, v.line as u64);
             u32le(&mut b, ty(v.ty));
-            uleb(&mut b, v.location.len() as u64);
-            b.extend_from_slice(&v.location);
+            let location = v.place.expr();
+            uleb(&mut b, location.len() as u64);
+            b.extend_from_slice(&location);
         }
         b.push(0);
     }

@@ -138,8 +138,8 @@ COMMANDS
                        either, or the abstract core: its cost table, one
                        cycle per unit of the clock.
 
-  build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--keep-checks] [--debug-info]
-  build --ir <file.ir> [--target <system>] [-o out] [--debug-info]
+  build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--keep-checks] [--debug-info[=embedded]]
+  build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -176,15 +176,25 @@ COMMANDS
       --format json            the proven build's report as JSON
       --keep-checks            keep every run-time check, even one the
                                compiler proved can't fail
-      --debug-info             also write debug information (DWARF) into
-                               the executable, so gdb and LLDB stop on a
-                               Lane line, step statement by statement,
-                               show the call stack by routine name, and
-                               print values by their names as written,
-                               typed by their units. The code and data
-                               are the same without it: the debug
-                               information is never loaded (on Windows
-                               it follows the data, read-only).
+      --debug-info             also write debug information, in a file
+                               beside the executable: x.pdb beside x.exe
+                               on Windows (for Visual Studio, WinDbg and
+                               VS Code's C/C++ debugger), x.debug beside
+                               x on Linux (DWARF, for gdb and LLDB). A
+                               debugger then stops on a Lane line, steps
+                               statement by statement, shows the call
+                               stack by routine name, and prints values
+                               by their names as written. Keep the two
+                               files together. The code and data are the
+                               same without it; the executable gains
+                               only what names the file (on Windows a
+                               small section after the data, on Linux
+                               section headers after it).
+      --debug-info=embedded    DWARF inside the executable instead, for
+                               tools that read it only there (MinGW's
+                               gdb on Windows, a board's probe), never
+                               loaded on Linux (on Windows it follows
+                               the data, read-only)
       --ir <file.ir>           compile Lane IR text that `lane ir` (or
                                stage 1) wrote, instead of a .lane file:
                                the same executable the source builds,
