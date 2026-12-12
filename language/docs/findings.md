@@ -6598,6 +6598,68 @@ at its start, above the line asked for; (c) refuse the line. gdb and
 Delve take (a) for a line with no code of its own; most editors' users
 expect (b).
 
+#### LN-1600: The debugger shows an outcome as the record it is lowered to
+- Status: open
+- Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
+- Rules: related LN-1584, LN-1594
+
+An outcome (`write_result`, `read_result`, a program's own) is a record
+in the VM, its member in a hidden first field, and the debugger shows
+that record: `write_result { member__write_result member :=
+WRITTEN__WRITE_RESULT, write_error__file_error := null }` where Lane
+writes `WRITTEN__WRITE_RESULT`, with the other members' payloads as
+nulls beside it. To do: show an outcome by its member, opened into the
+member's payload only, as an `on` arm sees it.
+
+#### LN-1601: Stepping back to the module values' code starts the run again
+- Status: open
+- Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
+- Rules: related LN-1585
+
+The VM runs the code that gives module values theirs and the main
+procedure as two separate runs of its loop, so a snapshot of one can't
+be put back while the other runs. Going back from the main procedure to
+a statement of the module values' code, or going back at all from a
+failed check (whose loop has already ended), starts the run again in a
+new VM, hands it the files the first opened, and replays silently: the
+module values' code from its start, then the main procedure from the
+snapshot. It is exact, but costs a replay of the module values' code,
+which no snapshot shortens. To do, if a program's module values ever
+take long to compute: run both parts in one loop when debugging.
+
+#### LN-1602: Stepping back from the statement after a call goes into the call
+- Status: decision needed
+- Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
+- Rules: related LN-1585
+
+DAP has one `stepBack` request and VS Code one Step Back button. Built
+as asked: it goes to the statement that started just before, wherever
+it is, so from the line after `x := f(1);` it lands on `f`'s `return`,
+not on the call. Options: (a) as built, the mirror of Step Into; (b)
+the statement before at this depth or shallower, the mirror of Step
+Over (F10), so a call is stepped back over in one press; (c) (b) for
+the button, (a) when the client asks for `instruction` granularity.
+gdb's `record` has both, `reverse-step` (a) and `reverse-next` (b);
+Delve has `rev step` and `rev next` the same way; WinDbg's Time Travel
+Debugging has `t-` (a) and `p-` (b). Recommended (a) until a person
+says the button should step over: reverse-continue and a breakpoint
+already step back over a call.
+
+#### LN-1603: Stepping back's memory budget is fixed and estimated
+- Status: open
+- Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
+- Rules: related LN-1585
+
+The snapshots and the recorded inputs are kept within 256 MiB
+(`debug::replay::BUDGET`), estimated by counting the VM values the
+snapshots keep that no other shares, at a value's size each, and the
+bytes recorded. Over it, every other snapshot is dropped and they are
+taken half as often, so stepping back stays possible but replays
+further. The recorded inputs are never dropped: a program that reads
+more than the budget from files keeps them all. Nothing in the launch
+sets the budget. To do, if a program needs it: a `stepBackMemory`
+launch field, and a measure of the real allocation.
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
