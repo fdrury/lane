@@ -866,6 +866,20 @@ impl Session {
                         self.note = Some(START);
                     }
                     go(self, Mode::To(target, "step"), Json::obj([]));
+                    // A client knows `stepBack` sets the program going; a
+                    // request of Lane's own it doesn't, so it is told, as
+                    // DAP's `continued` event is for: otherwise VS Code
+                    // keeps the old stop on screen and its buttons live
+                    // while the run is replayed.
+                    if command == "stepBackInto" {
+                        self.wire.event(
+                            "continued",
+                            Json::obj([
+                                ("threadId", Json::from(1i64)),
+                                ("allThreadsContinued", Json::from(true)),
+                            ]),
+                        );
+                    }
                     self.back = Some(target);
                     break;
                 }
