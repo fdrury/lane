@@ -5215,38 +5215,55 @@ comes first, and the VS Code extension starts it as its debugger
   until it passes where it had got to. VS Code shows the step-back and
   reverse buttons. Stepping back into the module values' code, or from
   a failed check, starts the run again (LN-1601).
-- **Debug information in executables (LN-1586, built):** `lane build
-  --debug-info` writes DWARF 4 into the ELF and PE executables, for gdb
-  and LLDB (and so VS Code's CodeLLDB and board probes' debuggers)
-  (`native/dwarf.rs`, `native/codegen/debuginfo.rs`). Without the flag
-  the executable is the same, byte for byte; with it, the code and data
-  are. Decided (LN-1610, being built): the debug information goes in a
-  file of its own beside the executable, a PDB on Windows (LN-1587) and
-  a `.debug` file on Linux, written only with `--debug-info`, and the
-  executable carries only what names that file (a debug directory entry
-  and a CodeView record on Windows, `.gnu_debuglink` on Linux); it is
-  only with the flag because that naming costs more than a pointer.
-  `--debug-info=embedded` keeps the DWARF in the executable, for tools
-  that read it only there, such as board probes. As built today it is
-  embedded (on Windows the debug sections are mapped all the same and
-  the headers change, LN-1611). Sections: `.debug_abbrev`,
-  `.debug_info`, `.debug_line`, `.debug_ranges`, `.debug_aranges`,
-  `.debug_frame` and `.debug_str`; in the PE named through the COFF
-  string table, as MinGW does. The line table comes from the tags the
-  listing gives every instruction (13.1): each statement's start is a
-  statement row, inserted code counts to the statement it serves, and
-  a later line of a statement written over several stops where it
-  starts, as in `lane debug` (LN-1596). Each routine has its frame
-  described, so a backtrace walks Lane's calls. Each routine's
-  parameters and locals and the module values have their places and
-  types: a number's type is named by its unit, so the unit shows twice;
-  fixed point is `DW_ATE_signed_fixed` with its scale, as GNAT's Ada
-  does, which gdb 11 and later show as real values (gdb 10 doesn't,
-  LN-1612); flags, characters, floats, text, records, arrays, choices
-  as enumerations, nullables and collections. Checked with gdb 10.2 on
-  Windows; LLDB and a Linux debugger are not yet (LN-1613, LN-1614).
-  Locals show before their statement and after their block (LN-1615).
-  PDB (CodeView), for Visual Studio and WinDbg, is LN-1587.
+- **Debug information in executables (LN-1586, LN-1587, built):**
+  `lane build --debug-info` writes the debug information into a file of
+  its own beside the executable (decided, LN-1610): `x.pdb` beside
+  `x.exe` on Windows, for Visual Studio and WinDbg, and `x.debug` beside
+  `x` on Linux, DWARF 4 with the loaded sections' headers as `objcopy
+  --only-keep-debug` writes them, for gdb and LLDB. The executable names
+  its file by the file's own name, not the folder, so the two move
+  together: on Windows a debug directory entry and a CodeView record in
+  a section of their own (a mapped page more and four header fields,
+  LN-1621); on Linux `.gnu_debuglink` with the file's CRC, section
+  headers and `.shstrtab`, none of them loaded. Naming the file costs
+  more than a pointer, so it is only written when asked; without the
+  flag the executable is the same, byte for byte, and with it the code
+  and data are. A build is repeatable: the PDB's identity is a SHA-256
+  of both files (though it depends on the build folder, LN-1622).
+  `--debug-info=embedded` keeps the DWARF in the executable instead,
+  for tools that read it only there, such as board probes' debuggers
+  (on Windows those sections are mapped all the same, LN-1611).
+  - **DWARF** (`native/dwarf.rs`, `native/codegen/debuginfo.rs`):
+    `.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_ranges`,
+    `.debug_aranges`, `.debug_frame` and `.debug_str`; embedded in a PE,
+    named through the COFF string table, as MinGW does. The line table
+    comes from the tags the listing gives every instruction (13.1):
+    each statement's start is a statement row, inserted code counts to
+    the statement it serves, and a later line of a statement written
+    over several stops where it starts, as in `lane debug` (LN-1596).
+    Each routine has its frame described, so a backtrace walks Lane's
+    calls. Each routine's parameters and locals and the module values
+    have their places and types: a number's type is named by its unit,
+    so the unit shows twice; fixed point is `DW_ATE_signed_fixed` with
+    its scale, as GNAT's Ada does, which gdb 11 and later show as real
+    values (gdb 10 doesn't, LN-1612); flags, characters, floats, text,
+    records, arrays, choices as enumerations, nullables and
+    collections. Checked with gdb 10.2 on Windows (embedded); LLDB and
+    a Linux debugger not yet (LN-1613, LN-1614).
+  - **PDB** (`native/pdb.rs`): MSF 7.0, with one module for the
+    program; C13 line tables (a PDB keeps one line per address, so the
+    rows of LN-1596 are left out, LN-1626); each routine an `S_GPROC32`
+    with its frame, and a routine split by another's code an `S_SEPCODE`
+    for each later stretch, as MSVC writes (LN-1627); locals and
+    parameters as `S_LOCAL` with the ranges they live in; module values,
+    publics, and types in TPI. CodeView has no fixed point, so a
+    fixed-point value shows as a structure named by its delta holding
+    the stored number (LN-1625). Checked with LLVM's `llvm-pdbutil`,
+    `llvm-symbolizer` and `llvm-readobj`; not yet with a debugger that
+    reads PDB (LN-1629), and with no `.pdata`, a Windows debugger may
+    not walk Lane's stack (LN-1628).
+  - Both: locals show before their statement and after their block
+    (LN-1615), and routines are described as giving nothing (LN-1623).
 
 Compared: C and C++ write DWARF or PDB and leave the rest to gdb, LLDB
 or Visual Studio, which show C's types; Rust does the same and patches

@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1620 | 23 | 1 | 5 | 15 | 0 | 0 | 0 | 44 |
+| Tooling | 140-1629 | 29 | 3 | 4 | 17 | 0 | 0 | 0 | 53 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **308** | **57** | **126** | **422** | **8** | **1** | **2** | **924** |
+| **Total** | | **314** | **59** | **125** | **424** | **8** | **1** | **2** | **933** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6500,7 +6500,7 @@ do: DWARF line tables, then functions, variable locations, and types
 and the PE executables.
 
 #### LN-1587: Windows executables have no PDB
-- Status: open
+- Status: fixed (dbc45cf, 1036feb, 0aeb5b5): `lane build --debug-info` writes `x.pdb` beside `x.exe` (MSF 7.0: lines, routines, locals as `S_LOCAL` with their ranges, globals, publics and types), named by a debug directory entry and a CodeView record; checked with `llvm-pdbutil`, `llvm-symbolizer` and `llvm-readobj`, not yet with a debugger that reads PDB (LN-1629)
 - Source: notes 13.9
 - Rules: related LN-1586
 
@@ -6660,7 +6660,7 @@ more than the budget from files keeps them all. Nothing in the launch
 sets the budget. To do, if a program needs it: a `stepBackMemory`
 launch field, and a measure of the real allocation.
 #### LN-1610: Where debug information goes: asked for, always, or in a file of its own
-- Status: decided (owner, 2026-12-11): (c), in a file of its own beside the executable (a PDB on Windows, LN-1587; a `.debug` file named by `.gnu_debuglink` on Linux), written only with `--debug-info` (c2), since the pointer the executable needs to name it costs more than a pointer (Windows: a debug directory entry and a CodeView record with the file's name, up to 511 bytes of file alignment and a page of image; Linux: a section header table); `--debug-info=embedded` keeps DWARF in the executable for tools that read it only there (board probes). Being built
+- Status: fixed (d5552a9, dbc45cf): decided (owner, 2026-12-11) (c), in a file of its own beside the executable, written only with `--debug-info` (c2), since naming it costs more than a pointer (Windows: a debug directory entry and a CodeView record in a section of their own, a mapped page more and four header fields, LN-1621; Linux: `.gnu_debuglink`, `.shstrtab` and section headers, none loaded); `x.pdb` on Windows, `x.debug` on Linux; `--debug-info=embedded` keeps DWARF in the executable for tools that read it only there (board probes)
 - Source: building `lane build --debug-info` (LN-1586), 2026-12-11
 - Rules: R15, R110; related LN-1586, LN-1587
 
@@ -6681,7 +6681,7 @@ they ship; then (c) for Windows, whose debuggers want a separate file
 anyway (LN-1611). Built: (a).
 
 #### LN-1611: Windows maps the debug sections, and the header page changes
-- Status: open
+- Status: open: only `--debug-info=embedded` now; the separate file maps no debug section (LN-1610), and what it changes in the header is LN-1621
 - Source: building `lane build --debug-info` (LN-1586), 2026-12-11
 - Rules: R110; related LN-1586, LN-1610
 
