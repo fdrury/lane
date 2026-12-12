@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1629 | 29 | 1 | 6 | 17 | 0 | 0 | 0 | 53 |
+| Tooling | 140-1642 | 31 | 1 | 6 | 18 | 0 | 0 | 0 | 56 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **314** | **57** | **127** | **424** | **8** | **1** | **2** | **933** |
+| **Total** | | **316** | **57** | **127** | **425** | **8** | **1** | **2** | **936** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -7010,6 +7010,66 @@ statement's address to `x.lane:LINE`, and `llvm-readobj
 reader (`pdb_tests.rs`), which shares no code with `pdb.rs`. To do:
 the README's checks in Visual Studio or WinDbg (a
 breakpoint on `values.lane:5`, then `k` and `dv`), and in VS Code's C/C++ debugger.
+
+#### LN-1640: `lane help` and the editors' READMEs said built debugging was not built
+- Status: fixed (07b5c3b, 109fbe7): `lane help` says the debugger steps backwards, over a call and into one; the VS Code README sends an executable to gdb and the other debuggers with what has been checked, and `editors/README.md` names `stepBackInto` for other DAP clients
+- Source: building Step Back Into (LN-1620), 2026-12-12
+- Rules: related LN-1585, LN-1586, LN-1620
+
+`lane help`'s `debug --dap` paragraph ended "Stepping backwards is not
+built yet (LN-1585)" after it was built, and the VS Code README's
+Debugging section said an executable `lane build` makes "carries no
+debug information yet (LN-1586)" after `--debug-info` was built. Each
+was written when it was true and not changed when the work landed in
+another file. Compared: Rust and Go keep their help in the code that
+parses the flags, so a flag can't be added without its help, but a
+paragraph about what a command does still goes stale the same way;
+nothing here checks that a "not built yet" names a finding still open.
+To do, if it happens again: a test that every "not built yet (LN-n)"
+in `help.rs` and the READMEs names a finding whose status is open.
+
+#### LN-1641: A client can't tell that `lane debug` answers `stepBackInto`
+- Status: open
+- Source: building Step Back Into (LN-1620), 2026-12-12
+- Rules: related LN-1620
+
+`stepBackInto` is a request of Lane's own: DAP has no way to say an
+adapter answers a request DAP doesn't define, and the `initialize`
+response lists only DAP's capabilities (`supportsStepBack`). So the
+VS Code extension shows its Step Back Into button whenever a Lane
+session is stopped, and with a `lane` older than this build the button
+gets "`stepBackInto` is not supported" as an error message; another
+editor's DAP client has to be set up by hand to send it. Options: (a)
+as built, the extension and `lane` go together; (b) a capability of
+Lane's own in the `initialize` response, `supportsStepBackInto: true`
+(DAP clients keep capabilities they don't know), which the extension
+reads with a debug adapter tracker (`registerDebugAdapterTrackerFactory`)
+and turns into a context key for the button's `when`. Compared: Delve's
+DAP server and debugpy answer requests of their own (debugpy's
+`pydevdSystemInfo`, Delve's commands through `evaluate` in the
+REPL) without announcing them, and their editors' extensions assume the
+version they ship with, as (a) does. Recommended: (a) while the
+extension and the compiler are in one repository and built together;
+(b) once the extension is published on its own.
+
+#### LN-1642: No step back out of a routine
+- Status: open
+- Source: building Step Back Into (LN-1620), 2026-12-12
+- Rules: related LN-1585, LN-1602, LN-1620
+
+Stepping backwards has Step Back (over a call), Step Back Into (into
+one) and Reverse Continue, but nothing goes back to the call of the
+routine the program is in from the middle of it: from the fifth
+statement of `twice__metres_i`, getting to the line that called it
+takes five Step Backs, or a breakpoint on the caller's line and Reverse
+Continue. Step Back from a routine's first statement already goes out
+to its call (LN-1602 (b)), so the place to stop at is known: the
+position of the last statement started at the caller's depth, which the
+session keeps (`latest`). Compared: gdb has `reverse-finish`, WinDbg's
+Time Travel Debugging `g-u`, and Delve `rev stepout`; DAP has no
+request for it, so it would be another request of Lane's own,
+`stepBackOut`, and another button in the extension, as Step Back Into
+is.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
