@@ -351,9 +351,11 @@ impl Strings {
 
 // ----- abbreviations ---------------------------------------------------------------
 
-/// Every abbreviation `.debug_info` uses: (code, tag, has children,
-/// attributes and forms).
-const ABBREVS: &[(u64, u64, bool, &[(u64, u64)])] = &[
+/// One abbreviation: (code, tag, has children, attributes and forms).
+type Abbrev = (u64, u64, bool, &'static [(u64, u64)]);
+
+/// Every abbreviation `.debug_info` uses.
+const ABBREVS: &[Abbrev] = &[
     (
         A_CU,
         DW_TAG_COMPILE_UNIT,

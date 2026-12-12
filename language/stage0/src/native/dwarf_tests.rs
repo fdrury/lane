@@ -454,9 +454,12 @@ impl Die {
 }
 
 /// Every DIE of the first compile unit, in order, with its depth.
+/// A decoded abbreviation: (tag, has children, [(attribute, form)]).
+type Abbrev = (u64, bool, Vec<(u64, u64)>);
+
 fn decode_info(info: &[u8], abbrev: &[u8], strs: &[u8]) -> Vec<Die> {
     // The abbreviations: code -> (tag, children, [(attribute, form)]).
-    let mut abbrevs: HashMap<u64, (u64, bool, Vec<(u64, u64)>)> = HashMap::new();
+    let mut abbrevs: HashMap<u64, Abbrev> = HashMap::new();
     let mut at = 0;
     loop {
         let code = read_uleb(abbrev, &mut at);
@@ -601,12 +604,15 @@ fn frame_at(b: &[u8], pc: u64) -> Option<(u64, i64, Option<i64>, Option<i64>)> {
     None
 }
 
+/// A remembered rule set: (CFA register and offset, rbp rule, return address rule).
+type Remembered = ((u64, i64), Option<i64>, Option<i64>);
+
 #[derive(Clone, Default)]
 struct State {
     cfa: (u64, i64),
     rbp: Option<i64>,
     ra: Option<i64>,
-    stack: Vec<((u64, i64), Option<i64>, Option<i64>)>,
+    stack: Vec<Remembered>,
     initial: Option<Box<State>>,
 }
 
@@ -848,7 +854,7 @@ fn every_statement_starts_a_row_of_its_line() {
             }
             assert!(starts > 0, "{name}: no statement rows");
             // Every statement with code is a statement row.
-            let row_at = |a: u64| rows.iter().filter(|r| !r.end && r.address <= a).last();
+            let row_at = |a: u64| rows.iter().rfind(|r| !r.end && r.address <= a);
             for &(at, span) in &debug.statements {
                 let a = text + at as u64;
                 if stubs.contains(&at) || !by_address.contains_key(&a) {
