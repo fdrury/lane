@@ -687,3 +687,368 @@ fn a_program_that_doesnt_check_ends_as_lane_run_ends_it() {
     );
     c.ok("disconnect", Json::obj([]));
 }
+
+/// The value of `expression` in the innermost frame, as hovering shows it.
+fn value_of(c: &mut Client, expression: &str) -> String {
+    let body = c.ok(
+        "evaluate",
+        Json::obj([
+            ("expression", Json::from(expression)),
+            ("frameId", Json::from(0i64)),
+            ("context", Json::from("hover")),
+        ]),
+    );
+    body.str_at("result").unwrap().to_string()
+}
+
+/// The names of the innermost frame's locals.
+fn local_names(c: &mut Client) -> Vec<String> {
+    let scope = c.scope(0, "Locals");
+    c.variables(scope).into_iter().map(|v| v.name).collect()
+}
+
+/// A loop over an array, an element changed by a call's result, and a
+/// variable declared with no value; the line numbers matter.
+const STEPS: &str = "constant SIZE__COUNT_I := 3__count_i;
+function squared__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 81__count_i {
+    variable result__count_i range 0 .. 81__count_i := n__count_i * n__count_i;
+    return result__count_i;
+}
+
+procedure main(void) {
+    variable cells__count_i[SIZE__COUNT_I] range 0 .. 99__count_i := { all := 1__count_i };
+    variable total__count_i range 0 .. 999__count_i := 0__count_i;
+    variable spare__count_i range 0 .. 9__count_i;
+    start loop_add for cell__count_i in cells__count_i {
+        total__count_i := total__count_i + cell__count_i;
+        write_output(\"{total__count_i}\\n\");
+        restart loop_add;
+    } end loop_add;
+    cells__count_i[first + 1__count_i] := squared__count_i(3__count_i);
+    write_output(\"{cells__count_i[first + 1__count_i]}\\n\");
+    spare__count_i := 4__count_i;
+    return;
+}
+";
+
+#[test]
+fn stepping_back_goes_to_the_statement_before_even_in_a_call() {
+    let f = Folder::new("back", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    let caps = c.ok("initialize", Json::obj([]));
+    assert_eq!(caps.get("supportsStepBack"), Some(&Json::Bool(true)));
+    c.breakpoints(&file, &[17]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
+    assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "9");
+    // Back from the statement after a call: the callee's last statement.
+    c.go("stepBack");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("squared__count_i".to_string(), 4),
+            ("main".to_string(), 16)
+        ]
+    );
+    assert_eq!(value_of(&mut c, "result__count_i"), "9");
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack()[0], ("squared__count_i".to_string(), 3));
+    // Back across the call to the statement that makes it: the element
+    // it changes still has its old value.
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "1");
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    assert_eq!(find(&vars, "cells__count_i").value, "{1, 1, 1}");
+    // Forward again, the same run: the change is made again.
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
+    assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "9");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    // Each line once, though some were written again by the replay.
+    assert_eq!(c.output("stdout"), "1\n2\n3\n9\n");
+}
+
+#[test]
+fn reverse_continue_goes_to_the_last_breakpoint_hit_then_the_start() {
+    let f = Folder::new("reverse", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[16]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    // The loop's line had no breakpoint when the run went through it: it
+    // is the one set now that counts.
+    c.breakpoints(&file, &[12]);
+    for total in ["2", "1", "0"] {
+        c.go("reverseContinue");
+        assert_eq!(c.event("stopped").str_at("reason"), Some("breakpoint"));
+        assert_eq!(c.stack(), vec![("main".to_string(), 12)]);
+        assert_eq!(value_of(&mut c, "total__count_i"), total);
+    }
+    // No hit before the first: the start of the program.
+    c.go("reverseContinue");
+    let stopped = c.event("stopped");
+    assert_eq!(stopped.str_at("reason"), Some("step"));
+    assert!(
+        stopped.str_at("description").unwrap().contains("start"),
+        "{}",
+        stopped.text()
+    );
+    // Stepping back from the start stays there.
+    c.go("stepBack");
+    let stopped = c.event("stopped");
+    assert!(
+        stopped.str_at("description").is_some(),
+        "{}",
+        stopped.text()
+    );
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 12)]);
+    assert_eq!(value_of(&mut c, "total__count_i"), "0");
+    c.breakpoints(&file, &[]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "1\n2\n3\n9\n");
+}
+
+#[test]
+fn stepping_back_from_a_failed_check_shows_how_it_came_about() {
+    let f = Folder::new("back-fails", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let args = ("args", Json::Arr(vec![Json::from("a"), Json::from("b")]));
+    let mut c = Client::launch(&file, &[main_arg(), args]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    // Back to the start of the statement that failed, before it ran.
+    c.go("stepBack");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![("bumped__count_i".to_string(), 2), ("main".to_string(), 9)]
+    );
+    assert_eq!(value_of(&mut c, "step__count_i"), "6");
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 9)]);
+    assert_eq!(value_of(&mut c, "small__count_i"), "5");
+    // Forward: the same failure, then the end as `lane run` ends it.
+    c.go("continue");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+    assert_eq!(c.output("stdout"), "before\n");
+    assert_eq!(c.output("stderr").matches("error[L1020]").count(), 1);
+}
+
+/// Reads standard input and a file.
+const READS: &str = "procedure main(void) {
+    variable got__read_result := read_chunk(standard_input());
+    variable data__text[64__count_i] := read_file(\"data.txt\");
+    start context_got on got__read_result {
+        DATA__READ_RESULT {
+            write_output(\"{got__read_result.size__count_i} {data__text}\\n\");
+            leave context_got;
+        }
+        ENDED__READ_RESULT, FAILED__READ_RESULT {
+            write_output(\"none\\n\");
+            leave context_got;
+        }
+    } end context_got;
+    return;
+}
+";
+
+#[test]
+fn a_replay_reads_what_the_run_read_without_reading_again() {
+    let f = Folder::new(
+        "back-reads",
+        &[
+            ("main.lane", READS),
+            ("data.txt", "hello"),
+            ("input.txt", "abcde"),
+        ],
+    );
+    let file = f.path("main.lane");
+    let input = ("input", Json::from("input.txt"));
+    let mut c = Client::launch(&file, &[main_arg(), input]);
+    c.breakpoints(&file, &[6]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(value_of(&mut c, "data__text"), "\"hello\"");
+    // Neither standard input (read to its end) nor the file is read again.
+    std::fs::remove_file(f.path("data.txt")).unwrap();
+    c.go("reverseContinue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 2)]);
+    c.go("next");
+    c.event("stopped");
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 4)]);
+    assert_eq!(value_of(&mut c, "got__read_result.size__count_i"), "5");
+    assert_eq!(value_of(&mut c, "data__text"), "\"hello\"");
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 6)]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "5 hello\n");
+}
+
+/// Appends a line to the file `out.txt` names (replaced by its path).
+const WRITES: &str = "procedure main(void) {
+    variable result__open_result := append_file(\"out.txt\");
+    start context_opened on result__open_result {
+        OPENED__OPEN_RESULT {
+            variable outcome__write_result := write_file(result__open_result.file__count_i, \"one\\n\");
+            close_file(result__open_result.file__count_i);
+            leave context_opened;
+        }
+        FAILED__OPEN_RESULT {
+            leave context_opened;
+        }
+    } end context_opened;
+    write_output(\"done\\n\");
+    return;
+}
+";
+
+#[test]
+fn a_replay_writes_no_file_twice() {
+    let f = Folder::new("back-writes", &[]);
+    let out = f.path("out.txt").replace('\\', "/");
+    let program = WRITES.replace("out.txt", &out);
+    std::fs::write(f.path("main.lane"), program).unwrap();
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[13]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "one\n");
+    // Back to the start, then forward through the write again.
+    c.go("reverseContinue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 2)]);
+    for _ in 0..3 {
+        c.go("stepIn");
+        c.event("stopped");
+    }
+    let written = value_of(&mut c, "outcome__write_result");
+    assert!(written.contains("WRITTEN__WRITE_RESULT"), "{written}");
+    c.go("continue");
+    c.event("stopped");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "one\n");
+    assert_eq!(c.output("stdout"), "done\n");
+}
+
+/// Enough statements for several snapshots.
+const LONG: &str = "procedure main(void) {
+    variable total__count_i range 0 .. 100_000__count_i := 0__count_i;
+    start loop_count if loop_count.restarts() < 25_000__count_i {
+        total__count_i := total__count_i + 1__count_i;
+        restart loop_count;
+    } end loop_count;
+    write_output(\"{total__count_i}\\n\");
+    return;
+}
+";
+
+#[test]
+fn stepping_back_crosses_snapshots() {
+    let f = Folder::new("back-long", &[("main.lane", LONG)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[3, 7]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 7)]);
+    // Back through every stretch between snapshots to the one hit.
+    c.go("reverseContinue");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("breakpoint"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 3)]);
+    assert_eq!(value_of(&mut c, "total__count_i"), "0");
+    c.go("continue");
+    c.event("stopped");
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 5)]);
+    assert_eq!(value_of(&mut c, "total__count_i"), "25000");
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 4)]);
+    assert_eq!(value_of(&mut c, "total__count_i"), "24999");
+    c.go("continue");
+    c.event("stopped");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "25000\n");
+}
+
+#[test]
+fn a_variable_declared_with_no_value_shows_it_is_not_assigned_yet() {
+    let f = Folder::new("unassigned", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[18]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    let s = find(&vars, "spare__count_i");
+    assert_eq!(
+        (s.value.as_str(), s.ty.as_str()),
+        ("not assigned yet", "whole range 0 .. 9")
+    );
+    assert_eq!(value_of(&mut c, "spare__count_i"), "not assigned yet");
+    c.go("next");
+    c.event("stopped");
+    assert_eq!(value_of(&mut c, "spare__count_i"), "4");
+    // Back before the assignment: not assigned again.
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(value_of(&mut c, "spare__count_i"), "not assigned yet");
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn a_local_shows_only_where_its_name_means_something() {
+    let f = Folder::new("scopes", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[9, 12, 16]);
+    c.ok("configurationDone", Json::obj([]));
+    // Before its declaration has run, a local isn't there.
+    c.event("stopped");
+    assert_eq!(local_names(&mut c), vec!["cells__count_i"]);
+    // In the loop, its item is.
+    c.go("continue");
+    c.event("stopped");
+    let names = local_names(&mut c);
+    assert!(names.iter().any(|n| n == "cell__count_i"), "{names:?}");
+    c.breakpoints(&file, &[16]);
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    // After the loop, it isn't.
+    let names = local_names(&mut c);
+    assert_eq!(
+        names,
+        vec!["cells__count_i", "total__count_i", "spare__count_i"]
+    );
+    c.ok("disconnect", Json::obj([]));
+}
