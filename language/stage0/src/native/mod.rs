@@ -242,11 +242,11 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 
 /// `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
 /// [--listing <file> [--listing-format text|json]] [--proven [--format
-/// human|json]] [--debug-info]`.
+/// human|json]] [--debug-info[=embedded]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info[=embedded]] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -263,7 +263,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut listing_json = false;
     let mut proven = false;
     let mut json = false;
-    let mut debug_info = false;
+    let mut debug_info: Option<bool> = None;
     let mut k = 1;
     while k < args.len() {
         if args[k] == "--proven" {
@@ -271,10 +271,14 @@ pub fn build_command(args: &[String]) -> ExitCode {
             k += 1;
             continue;
         }
-        if args[k] == "--debug-info" {
-            // DWARF in the executable (LN-1586), never loaded: the code
-            // and data are the same without it.
-            debug_info = true;
+        if let Some(place) = debug_flag(&args[k]) {
+            // Debug information in a file of its own, or DWARF in the
+            // executable (LN-1586, LN-1610): the code and data are the
+            // same without it.
+            match place {
+                Some(embedded) => debug_info = Some(embedded),
+                None => return usage(),
+            }
             k += 1;
             continue;
         }
@@ -381,9 +385,11 @@ pub fn build_command(args: &[String]) -> ExitCode {
     } else {
         &loaded.program
     };
-    let debug = debug_info.then(|| codegen::DebugOptions {
+    let debug_path = debug_info.map(|embedded| debug_path(&output, target, embedded));
+    let debug = debug_info.map(|embedded| codegen::DebugOptions {
         dens: crate::debug::values::Dens::of(program),
         comp_dir: build_folder(),
+        place: debug_place(embedded, &output, target),
     });
     let built = match codegen::build_files_debug(
         program,
@@ -436,6 +442,9 @@ pub fn build_command(args: &[String]) -> ExitCode {
         eprintln!("error: cannot write {}: {e}", output.display());
         return ExitCode::from(crate::diag::exit::CANT_CREATE);
     }
+    if let Err(code) = write_debug_file(&built, debug_path.flatten()) {
+        return code;
+    }
     if let Some(path) = listing_path {
         let name = output
             .file_name()
@@ -483,7 +492,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
 /// source line: the IR carries no source.
 pub fn build_ir_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
@@ -491,11 +500,14 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
     };
     let mut output = None;
     let mut system = None;
-    let mut debug_info = false;
+    let mut debug_info: Option<bool> = None;
     let mut k = 1;
     while k < args.len() {
-        if args[k] == "--debug-info" {
-            debug_info = true;
+        if let Some(place) = debug_flag(&args[k]) {
+            match place {
+                Some(embedded) => debug_info = Some(embedded),
+                None => return usage(),
+            }
             k += 1;
             continue;
         }
@@ -542,9 +554,11 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
         .collect();
     // The IR keeps no deltas: fixed-point values are described as their
     // stored whole numbers.
-    let debug = debug_info.then(|| codegen::DebugOptions {
+    let debug_path = debug_info.map(|embedded| debug_path(&output, system, embedded));
+    let debug = debug_info.map(|embedded| codegen::DebugOptions {
         dens: Default::default(),
         comp_dir: build_folder(),
+        place: debug_place(embedded, &output, system),
     });
     let built = match codegen::build_ir_debug(
         &read.program,
@@ -578,6 +592,9 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
         eprintln!("error: cannot write {}: {e}", output.display());
         return ExitCode::from(crate::diag::exit::CANT_CREATE);
     }
+    if let Err(code) = write_debug_file(&built, debug_path.flatten()) {
+        return code;
+    }
     eprintln!(
         "built {} from {file} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
         output.display(),
@@ -587,6 +604,73 @@ pub fn build_ir_command(args: &[String]) -> ExitCode {
         built.stack_bytes / 1024
     );
     ExitCode::SUCCESS
+}
+
+/// `--debug-info` (`Some(Some(false))`: a file of its own) or
+/// `--debug-info=embedded` (`Some(Some(true))`, LN-1610); `Some(None)` for
+/// another value; `None` for another argument.
+fn debug_flag(arg: &str) -> Option<Option<bool>> {
+    match arg.strip_prefix("--debug-info")? {
+        "" => Some(Some(false)),
+        "=embedded" => Some(Some(true)),
+        other => {
+            eprintln!(
+                "`--debug-info{other}`: write `--debug-info` (a file of its own beside the executable) or `--debug-info=embedded` (DWARF inside it)"
+            );
+            Some(None)
+        }
+    }
+}
+
+/// The separate debug file beside `output` (LN-1610): `x.exe` has `x.pdb`
+/// on Windows, `x` has `x.debug` on Linux; `None` when it is embedded.
+fn debug_path(
+    output: &std::path::Path,
+    target: target::Target,
+    embedded: bool,
+) -> Option<std::path::PathBuf> {
+    if embedded {
+        return None;
+    }
+    Some(match target {
+        target::Target::WindowsX64 => output.with_extension("pdb"),
+        target::Target::LinuxX64 => {
+            let mut name = output.as_os_str().to_owned();
+            name.push(".debug");
+            std::path::PathBuf::from(name)
+        }
+    })
+}
+
+/// Where the debug information goes: the separate file is named in the
+/// executable without its folder, so the two can be moved together.
+fn debug_place(
+    embedded: bool,
+    output: &std::path::Path,
+    target: target::Target,
+) -> codegen::DebugPlace {
+    match debug_path(output, target, embedded) {
+        None => codegen::DebugPlace::Embedded,
+        Some(path) => codegen::DebugPlace::Separate {
+            name: path
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+        },
+    }
+}
+
+/// Write the separate debug file, when the build made one.
+fn write_debug_file(
+    built: &codegen::Output,
+    path: Option<std::path::PathBuf>,
+) -> Result<(), ExitCode> {
+    if let (Some(bytes), Some(path)) = (&built.debug_file, path) {
+        if let Err(e) = std::fs::write(&path, bytes) {
+            eprintln!("error: cannot write {}: {e}", path.display());
+            return Err(ExitCode::from(crate::diag::exit::CANT_CREATE));
+        }
+    }
+    Ok(())
 }
 
 /// The folder a build runs in, which the debug information names as the

@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use super::codegen::{build_files_debug, DebugOptions, Output};
+use super::codegen::{build_files_debug, DebugOptions, DebugPlace, Output};
 use super::target::{Target, ALL};
 use crate::Recipe;
 
@@ -78,7 +78,7 @@ procedure main(void) {
 }
 ";
 
-const VALUES_OUTPUT: &str = "300 15 hello\n2.35 1.25 0.75 5\n";
+pub(super) const VALUES_OUTPUT: &str = "300 15 hello\n2.35 1.25 0.75 5\n";
 
 /// A check that fails in a function called from a loop.
 const FAILS: &str = "function bumped__count_i(start__count_i range 0 .. 9__count_i, step__count_i range 0 .. 100__count_i) range 0 .. 9__count_i {
@@ -99,13 +99,13 @@ procedure main(void) {
 ";
 
 /// A program to build: its name, source, recipe and main procedure.
-struct Prog {
+pub(super) struct Prog {
     name: &'static str,
     src: &'static str,
     recipe: Option<&'static str>,
 }
 
-const PROGRAMS: &[Prog] = &[
+pub(super) const PROGRAMS: &[Prog] = &[
     Prog {
         name: "values",
         src: VALUES,
@@ -122,11 +122,19 @@ fn options() -> DebugOptions {
     DebugOptions {
         dens: Default::default(),
         comp_dir: "/lane/build".into(),
+        place: DebugPlace::Embedded,
     }
 }
 
-/// `p` built for `target` without and with debug information.
+/// `p` built for `target` without and with debug information (in the
+/// executable).
 fn build_both(p: &Prog, target: Target) -> (Output, Output) {
+    build_placed(p, target, DebugPlace::Embedded)
+}
+
+/// `p` built for `target` without debug information, and with it where
+/// `place` says.
+pub(super) fn build_placed(p: &Prog, target: Target, place: DebugPlace) -> (Output, Output) {
     let recipes: Vec<Recipe> = p
         .recipe
         .map(|r| Recipe {
@@ -145,6 +153,7 @@ fn build_both(p: &Prog, target: Target) -> (Output, Output) {
     let plain = build_files_debug(&program, "main", files.clone(), target, None).unwrap();
     let opts = DebugOptions {
         dens: crate::debug::values::Dens::of(&program),
+        place,
         ..options()
     };
     let debug = build_files_debug(&program, "main", files, target, Some(&opts)).unwrap();
@@ -1100,6 +1109,149 @@ fn a_program_with_debug_information_runs_the_same() {
         Ok(o) if o.status.code() != Some(-1) && !o.stdout.is_empty() => {
             assert_eq!(String::from_utf8_lossy(&o.stdout), VALUES_OUTPUT);
             assert_eq!(o.status.code(), Some(0));
+        }
+        _ => eprintln!("note: wsl.exe is not available, so the Linux executable is not run"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ----- the separate debug file on Linux (LN-1610) -------------------------------------
+
+/// The CRC-32 `.gnu_debuglink` carries, computed bit by bit (the writer
+/// uses a table).
+fn crc32_bitwise(data: &[u8]) -> u64 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let low = crc & 1;
+            crc >>= 1;
+            if low != 0 {
+                crc ^= 0xedb8_8320;
+            }
+        }
+    }
+    (!crc) as u64
+}
+
+/// The program headers: (type, flags, offset, address, file size, memory
+/// size, alignment).
+fn elf_segments(b: &[u8]) -> Vec<[u64; 7]> {
+    let (phoff, phnum) = (u64_at(b, 32) as usize, u16_at(b, 56) as usize);
+    (0..phnum)
+        .map(|k| {
+            let p = phoff + 56 * k;
+            [
+                u32_at(b, p),
+                u32_at(b, p + 4),
+                u64_at(b, p + 8),
+                u64_at(b, p + 16),
+                u64_at(b, p + 32),
+                u64_at(b, p + 40),
+                u64_at(b, p + 48),
+            ]
+        })
+        .collect()
+}
+
+/// `--debug-info` on Linux: the executable is the one without debug
+/// information but for the ELF header's three section-header fields, and
+/// after its last loaded page, `.gnu_debuglink` and the section headers;
+/// the `.debug` file holds the same DWARF as `--debug-info=embedded`
+/// writes, with the loaded sections as headers only at the same
+/// addresses, and the CRC `.gnu_debuglink` gives is the file's. Both are
+/// the same bytes when built again.
+#[test]
+fn the_debug_file_holds_the_dwarf_and_the_executable_names_it() {
+    let place = DebugPlace::Separate {
+        name: "values.debug".into(),
+    };
+    for p in PROGRAMS {
+        let (plain, split) = build_placed(p, Target::LinuxX64, place.clone());
+        let (_, embedded) = build_both(p, Target::LinuxX64);
+        let (exe, file) = (&split.exe, split.debug_file.as_ref().unwrap());
+        assert!(plain.debug_file.is_none() && embedded.debug_file.is_none());
+        // The executable: the loaded bytes and the headers as without.
+        let mut start = exe[..plain.exe.len()].to_vec();
+        start[40..48].fill(0);
+        start[60..64].fill(0);
+        assert!(start == plain.exe, "{}: a loaded byte changed", p.name);
+        let page = plain.exe.len().div_ceil(0x1000) * 0x1000;
+        assert!(exe[plain.exe.len()..page].iter().all(|&b| b == 0));
+        let all = elf_sections(exe);
+        let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(".debug_")), "{names:?}");
+        let link = all.iter().find(|s| s.name == ".gnu_debuglink").unwrap();
+        assert!(link.offset as usize >= page && link.flags & 2 == 0);
+        let l = &exe[link.offset as usize..(link.offset + link.size) as usize];
+        assert_eq!(c_str(l, 0), "values.debug");
+        assert_eq!(l.len(), 16 + 4, "the name padded to 4, then the CRC");
+        assert_eq!(u32_at(l, 16), crc32_bitwise(file), "{}: the CRC", p.name);
+        // The debug file: the embedded build's DWARF, section by section.
+        let (ours, _) = dwarf_of(file, Target::LinuxX64);
+        let (theirs, _) = dwarf_of(&embedded.exe, Target::LinuxX64);
+        assert!(!ours.is_empty());
+        assert!(ours == theirs, "{}: the DWARF differs", p.name);
+        // Its loaded sections: headers only, at the executable's addresses.
+        let fs = elf_sections(file);
+        for s in all.iter().filter(|s| s.flags & 2 != 0) {
+            let f = fs.iter().find(|f| f.name == s.name).unwrap();
+            assert_eq!((f.address, f.size), (s.address, s.size), "{}", s.name);
+            assert_eq!(f.flags, (8 << 32) | (s.flags & 0xffff_ffff), "{}", s.name);
+        }
+        // Its ELF header and program headers: the executable's, each
+        // segment with no file bytes.
+        assert_eq!(file[..40], exe[..40]);
+        let (a, b) = (elf_segments(exe), elf_segments(file));
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            let mut x = *x;
+            x[4] = 0;
+            assert_eq!(x, *y);
+        }
+        // Deterministic, both files.
+        let (_, again) = build_placed(p, Target::LinuxX64, place.clone());
+        assert!(again.exe == split.exe && again.debug_file == split.debug_file);
+    }
+}
+
+/// The executable with `.gnu_debuglink` runs under WSL with the same
+/// output; and `readelf`, when WSL has it, reads the `.debug` file's
+/// sections and DWARF without a warning.
+#[cfg(windows)]
+#[test]
+fn the_linux_executable_with_a_debug_file_runs_the_same() {
+    let dir = std::env::temp_dir().join(format!("lane-debuglink-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, split) = build_placed(
+        &PROGRAMS[0],
+        Target::LinuxX64,
+        DebugPlace::Separate {
+            name: "values.debug".into(),
+        },
+    );
+    std::fs::write(dir.join("values"), &split.exe).unwrap();
+    std::fs::write(dir.join("values.debug"), split.debug_file.unwrap()).unwrap();
+    let wsl = |args: &[&str]| {
+        std::process::Command::new("wsl.exe")
+            .arg("--cd")
+            .arg(&dir)
+            .arg("-e")
+            .args(args)
+            .output()
+    };
+    match wsl(&["./values"]) {
+        Ok(o) if o.status.code() != Some(-1) && !o.stdout.is_empty() => {
+            assert_eq!(String::from_utf8_lossy(&o.stdout), VALUES_OUTPUT);
+            assert_eq!(o.status.code(), Some(0));
+            if let Ok(r) = wsl(&["readelf", "-S", "--debug-dump=line,info", "values.debug"]) {
+                if r.status.code() == Some(0) {
+                    let err = String::from_utf8_lossy(&r.stderr);
+                    assert!(err.trim().is_empty(), "readelf: {err}");
+                    let out = String::from_utf8_lossy(&r.stdout);
+                    assert!(out.contains("twice__metres_i"), "{out}");
+                }
+            }
         }
         _ => eprintln!("note: wsl.exe is not available, so the Linux executable is not run"),
     }
