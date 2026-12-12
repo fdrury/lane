@@ -493,6 +493,260 @@ fn gsi_hash(names: &[(&str, u32)]) -> Vec<u8> {
     out
 }
 
+const S_LDATA32: u16 = 0x110c;
+const S_GDATA32: u16 = 0x110d;
+const S_PUB32: u16 = 0x110e;
+const S_GPROC32: u16 = 0x1110;
+const S_REGREL32: u16 = 0x1111;
+const S_REGISTER: u16 = 0x1106;
+const S_FRAMEPROC: u16 = 0x1012;
+const S_PROCREF: u16 = 0x1125;
+const S_SEPCODE: u16 = 0x1132;
+const S_END: u16 = 0x0006;
+
+/// CodeView's x64 register numbers (`CV_AMD64_*`), by DWARF number.
+fn cv_register(dwarf: u8) -> u16 {
+    match dwarf {
+        0 => 328,                  // rax
+        1 => 331,                  // rdx
+        2 => 330,                  // rcx
+        3 => 329,                  // rbx
+        4 => 332,                  // rsi
+        5 => 333,                  // rdi
+        6 => 334,                  // rbp
+        7 => 335,                  // rsp
+        r => 336 + (r as u16 - 8), // r8 to r15
+    }
+}
+
+const CV_AMD64_RBP: u16 = 334;
+
+/// The records of the global and public symbol streams.
+#[derive(Default)]
+struct Globals {
+    /// The symbol record stream.
+    records: Vec<u8>,
+    /// Each global's name and record offset.
+    globals: Vec<(String, u32)>,
+    /// Each public's name, record offset, section and offset.
+    publics: Vec<(String, u32, u16, u32)>,
+}
+
+impl Globals {
+    fn global(&mut self, name: &str, record: Vec<u8>) {
+        self.globals
+            .push((name.to_string(), self.records.len() as u32));
+        self.records.extend(record);
+    }
+
+    /// `S_PUB32`: a routine (`code`) or a value, by its address.
+    fn public(&mut self, name: &str, (sect, offset): (u16, u32), code: bool) {
+        let mut b = Vec::new();
+        u32le(&mut b, if code { 0b11 } else { 0 }); // code, function
+        u32le(&mut b, offset);
+        u16le(&mut b, sect);
+        cstr(&mut b, name);
+        self.publics
+            .push((name.to_string(), self.records.len() as u32, sect, offset));
+        self.records.extend(symbol(S_PUB32, &b));
+    }
+
+    /// The record stream, the global symbols' hash table, and the public
+    /// symbols' stream: its header, its hash table, and the address map
+    /// (each public's record, in address order).
+    fn serialize(self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let globals: Vec<(&str, u32)> =
+            self.globals.iter().map(|(n, o)| (n.as_str(), *o)).collect();
+        let gsi = gsi_hash(&globals);
+        let publics: Vec<(&str, u32)> = self.publics.iter().map(|p| (p.0.as_str(), p.1)).collect();
+        let table = gsi_hash(&publics);
+        let mut by_address: Vec<&(String, u32, u16, u32)> = self.publics.iter().collect();
+        by_address.sort_by(|a, b| (a.2, a.3, &a.0).cmp(&(b.2, b.3, &b.0)));
+        let mut psi = Vec::new();
+        u32le(&mut psi, table.len() as u32); // the hash table's size
+        u32le(&mut psi, 4 * by_address.len() as u32); // the address map's
+        u32le(&mut psi, 0); // thunks: count, size
+        u32le(&mut psi, 0);
+        u16le(&mut psi, 0); // thunk table: section, padding, offset
+        u16le(&mut psi, 0);
+        u32le(&mut psi, 0);
+        u32le(&mut psi, 0); // sections
+        psi.extend_from_slice(&table);
+        for p in by_address {
+            u32le(&mut psi, p.1);
+        }
+        (self.records, gsi, psi)
+    }
+}
+
+/// A routine's symbols in the module stream: `S_GPROC32` with its first
+/// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
+/// where the code keeps them, an `S_SEPCODE` for each further stretch
+/// (after a routine compiled in the middle of it), and `S_END`; a
+/// reference to it among the globals (`S_PROCREF`), and a public symbol.
+fn routine(
+    w: &Writer,
+    r: &dwarf::Routine,
+    syms: &mut Vec<u8>,
+    types: &mut Types,
+    globals: &mut Globals,
+) {
+    let unit = w.input.unit;
+    let Some(&(lo, hi)) = r.ranges.first() else {
+        return;
+    };
+    let (sect, off) = w.sect_off(unit.code_base + lo);
+    let proc_at = syms.len();
+    let (start, end) = match &r.frame {
+        // Debugging starts once the frame is set up and the home registers
+        // saved, and ends at the last return.
+        Some(f) => (
+            f.saved.clamp(lo, hi) - lo,
+            f.epilogues
+                .iter()
+                .map(|&(_, ret)| ret)
+                .filter(|&ret| ret > lo && ret <= hi)
+                .max()
+                .unwrap_or(hi)
+                - 1
+                - lo,
+        ),
+        None => (0, hi - lo - 1),
+    };
+    let mut b = Vec::new();
+    u32le(&mut b, 0); // parent
+    u32le(&mut b, 0); // end, once known
+    u32le(&mut b, 0); // next
+    u32le(&mut b, (hi - lo) as u32);
+    u32le(&mut b, start as u32);
+    u32le(&mut b, end as u32);
+    let params: Vec<&dwarf::Variable> = r.vars.iter().filter(|v| v.param).collect();
+    u32le(&mut b, types.procedure(unit, &params));
+    u32le(&mut b, off);
+    u16le(&mut b, sect);
+    b.push(if r.frame.is_some() { 0x01 } else { 0 }); // a frame pointer
+    cstr(&mut b, &r.name);
+    syms.extend(symbol(S_GPROC32, &b));
+    if let Some(f) = &r.frame {
+        let mut b = Vec::new();
+        u32le(&mut b, f.size as u32); // the frame's bytes
+        u32le(&mut b, 0); // padding
+        u32le(&mut b, 0); // offset to the padding
+        u32le(&mut b, 0); // callee-saved registers' bytes (in the frame)
+        u32le(&mut b, 0); // the exception handler: offset, section
+        u16le(&mut b, 0);
+        // Locals and parameters are addressed from rbp (encoded 2).
+        u32le(&mut b, (2 << 14) | (2 << 16));
+        syms.extend(symbol(S_FRAMEPROC, &b));
+    }
+    for v in &r.vars {
+        syms.extend(variable(w, v, types, true));
+    }
+    let mut sepcodes = Vec::new();
+    for &(lo2, hi2) in &r.ranges[1..] {
+        let (s2, o2) = w.sect_off(unit.code_base + lo2);
+        let at = syms.len();
+        let mut b = Vec::new();
+        u32le(&mut b, proc_at as u32); // parent
+        u32le(&mut b, 0); // end, once known
+        u32le(&mut b, (hi2 - lo2) as u32);
+        u32le(&mut b, 0); // flags
+        u32le(&mut b, o2);
+        u32le(&mut b, off);
+        u16le(&mut b, s2);
+        u16le(&mut b, sect);
+        syms.extend(symbol(S_SEPCODE, &b));
+        let end = syms.len();
+        syms.extend(symbol(S_END, &[]));
+        sepcodes.push((at, end));
+    }
+    let end_at = syms.len();
+    syms.extend(symbol(S_END, &[]));
+    // Each scope's end: the field after its parent's.
+    syms[proc_at + 8..proc_at + 12].copy_from_slice(&(end_at as u32).to_le_bytes());
+    for (at, end) in sepcodes {
+        syms[at + 8..at + 12].copy_from_slice(&(end as u32).to_le_bytes());
+    }
+    let mut b = Vec::new();
+    u32le(&mut b, 0); // checksum of the name: none
+    u32le(&mut b, proc_at as u32);
+    u16le(&mut b, 1); // the module, from 1
+    cstr(&mut b, &r.name);
+    globals.global(&r.name, symbol(S_PROCREF, &b));
+    globals.public(&r.name, (sect, off), true);
+}
+
+/// A variable's symbol where its value is: a frame slot from rbp
+/// (`S_REGREL32`), a register (`S_REGISTER`), static memory (`S_LDATA32`
+/// in a routine, `S_GDATA32` among the globals); a value passed by
+/// address is described as a pointer to it, where the address is.
+fn variable(w: &Writer, v: &dwarf::Variable, types: &mut Types, local: bool) -> Vec<u8> {
+    let (place, ty) = match &v.place {
+        dwarf::Place::Via(p) => (&**p, types.pointer_to(w.input.unit, v.ty)),
+        p => (p, types.of(w.input.unit, v.ty)),
+    };
+    let mut b = Vec::new();
+    match place {
+        dwarf::Place::Frame(o) => {
+            u32le(&mut b, *o as i32 as u32);
+            u32le(&mut b, ty);
+            u16le(&mut b, CV_AMD64_RBP);
+            cstr(&mut b, &v.name);
+            symbol(S_REGREL32, &b)
+        }
+        dwarf::Place::Reg(r) => {
+            u32le(&mut b, ty);
+            u16le(&mut b, cv_register(*r));
+            cstr(&mut b, &v.name);
+            symbol(S_REGISTER, &b)
+        }
+        dwarf::Place::Static(a) => {
+            let (sect, off) = w.sect_off(*a);
+            u32le(&mut b, ty);
+            u32le(&mut b, off);
+            u16le(&mut b, sect);
+            cstr(&mut b, &v.name);
+            symbol(if local { S_LDATA32 } else { S_GDATA32 }, &b)
+        }
+        // An address at an address: not written by the code generator.
+        dwarf::Place::Via(_) => Vec::new(),
+    }
+}
+
+/// A module-level value: `S_GDATA32` among the globals, and a public.
+fn global(w: &Writer, g: &dwarf::Variable, types: &mut Types, globals: &mut Globals) {
+    let record = variable(w, g, types, false);
+    if record.is_empty() {
+        return;
+    }
+    if let dwarf::Place::Static(a) = g.place {
+        globals.public(&g.name, w.sect_off(a), false);
+    }
+    globals.global(&g.name, record);
+}
+
+// ----- types ----------------------------------------------------------------------------
+
+/// The type records (TPI) for the debug model's types: none yet.
+#[derive(Default)]
+struct Types {
+    stream: TypeStream,
+}
+
+impl Types {
+    fn of(&mut self, _unit: &dwarf::Unit, _ty: dwarf::TypeId) -> u32 {
+        0
+    }
+
+    fn pointer_to(&mut self, _unit: &dwarf::Unit, _ty: dwarf::TypeId) -> u32 {
+        0
+    }
+
+    fn procedure(&mut self, _unit: &dwarf::Unit, _params: &[&dwarf::Variable]) -> u32 {
+        0
+    }
+}
+
 // ----- C13 line information -------------------------------------------------------------------
 
 const DEBUG_S_LINES: u32 = 0xf2;
@@ -564,6 +818,14 @@ pub fn write(input: &Input) -> Written {
     cstr(&mut body, &input.module);
     syms.extend(symbol(S_OBJNAME, &body));
     syms.extend(symbol(S_COMPILE3, &compile3(&unit.producer)));
+    let mut types = Types::default();
+    let mut globals = Globals::default();
+    for r in &unit.routines {
+        routine(&w, r, &mut syms, &mut types, &mut globals);
+    }
+    for g in &unit.globals {
+        global(&w, g, &mut types, &mut globals);
+    }
 
     // Lines: the files with their checksums, then each stretch of code.
     let mut checksums = Vec::new();
@@ -595,25 +857,14 @@ pub fn write(input: &Input) -> Written {
     module.extend_from_slice(&lines);
     u32le(&mut module, 0); // no global references
 
-    // Types and ids: none yet.
-    let tpi = TypeStream::default();
+    // Types and ids.
+    let tpi = types.stream;
     let ipi = TypeStream::default();
     let (tpi_bytes, tpi_hash) = tpi.serialize(STREAM_TPI_HASH);
     let (ipi_bytes, ipi_hash) = ipi.serialize(STREAM_IPI_HASH);
 
-    // The global and public symbols: none yet.
-    let symbols: Vec<u8> = Vec::new();
-    let gsi = gsi_hash(&[]);
-    let mut psi = Vec::new();
-    u32le(&mut psi, gsi.len() as u32); // the hash table's size
-    u32le(&mut psi, 0); // the address map's size
-    u32le(&mut psi, 0); // thunks: count, size
-    u32le(&mut psi, 0);
-    u16le(&mut psi, 0); // thunk table: section, padding, offset
-    u16le(&mut psi, 0);
-    u32le(&mut psi, 0);
-    u32le(&mut psi, 0); // sections
-    psi.extend_from_slice(&gsi);
+    // The global and public symbols, in one record stream.
+    let (symbols, gsi, psi) = globals.serialize();
 
     let dbi = dbi_stream(&w, sym_bytes, lines.len(), &unit.files);
     let mut sections = Vec::new();
@@ -632,7 +883,7 @@ pub fn write(input: &Input) -> Written {
     streams[STREAM_SECTIONS] = sections;
     streams[STREAM_TPI_HASH] = tpi_hash;
     streams[STREAM_IPI_HASH] = ipi_hash;
-    streams[STREAM_GSI] = gsi_hash(&[]);
+    streams[STREAM_GSI] = gsi;
     streams[STREAM_PSI] = psi;
     streams[STREAM_SYMBOLS] = symbols;
     let (bytes, blocks) = msf(&streams);

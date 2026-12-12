@@ -513,10 +513,16 @@ impl<'p> Cg<'p> {
 
     /// Patch the frame size; returns the stack this function needs.
     fn finish_frame(&mut self, patch: usize) -> u64 {
-        let out = (self.f.out_words as u64 * 8).max(32).div_ceil(16) * 16;
-        let total = self.f.frame.div_ceil(16) * 16 + out;
+        let total = self.frame_bytes();
         self.a.patch_u32(patch, total as u32);
         16 + total + self.f.callee_stack.max(STACK_BYTES)
+    }
+
+    /// The bytes the prologue's `sub rsp` reserves: the frame's slots,
+    /// then the outgoing argument words (at least the 32-byte home area).
+    pub(super) fn frame_bytes(&self) -> u64 {
+        let out = (self.f.out_words as u64 * 8).max(32).div_ceil(16) * 16;
+        self.f.frame.div_ceil(16) * 16 + out
     }
 
     /// The state for compiling the instructions `start..end`.

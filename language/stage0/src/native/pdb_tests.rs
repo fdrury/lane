@@ -609,3 +609,196 @@ fn a_program_with_a_pdb_runs_the_same() {
     assert_eq!(out.status.code(), Some(0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ----- symbols ---------------------------------------------------------------------------
+
+/// Symbol records: (offset, kind, fields). Each record's length makes
+/// the next start on a 4-byte boundary.
+fn read_records(b: &[u8], from: usize) -> Vec<(usize, u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = from;
+    while at < b.len() {
+        let len = le16(b, at) as usize;
+        assert_eq!((len + 2) % 4, 0, "record at {at} is aligned");
+        out.push((at, le16(b, at + 2), b[at + 4..at + 2 + len].to_vec()));
+        at += 2 + len;
+    }
+    assert_eq!(at, b.len());
+    out
+}
+
+/// A record's name: the string at `at` in its fields.
+fn name_at(fields: &[u8], at: usize) -> String {
+    zstr(fields, at)
+}
+
+/// The names a GSI hash table finds: each hash record's symbol, checked
+/// to be in the bucket of its name's hash.
+fn hashed_names(table: &[u8], records: &[u8]) -> Vec<String> {
+    assert_eq!(
+        (le32(table, 0), le32(table, 4)),
+        (0xffff_ffff, 0xeffe_0000 + 19990810)
+    );
+    let (hr, buckets_len) = (le32(table, 8) as usize, le32(table, 12) as usize);
+    if hr == 0 {
+        return Vec::new();
+    }
+    let hrs: Vec<u32> = (0..hr / 8).map(|k| le32(table, 16 + 8 * k)).collect();
+    let bitmap_at = 16 + hr;
+    let words = (4096 + 32) / 32;
+    let starts_at = bitmap_at + 4 * words;
+    assert_eq!(table.len(), 16 + hr + buckets_len);
+    let mut starts = Vec::new();
+    for bucket in 0..=4096usize {
+        if le32(table, bitmap_at + 4 * (bucket / 32)) >> (bucket % 32) & 1 == 1 {
+            starts.push((
+                bucket,
+                le32(table, starts_at + 4 * starts.len()) as usize / 12,
+            ));
+        }
+    }
+    assert_eq!(starts_at + 4 * starts.len(), table.len());
+    let mut names = Vec::new();
+    for (k, &(bucket, first)) in starts.iter().enumerate() {
+        let last = starts.get(k + 1).map_or(hrs.len(), |s| s.1);
+        for &off in &hrs[first..last] {
+            let at = off as usize - 1;
+            let kind = le16(records, at + 2);
+            let fields = &records[at + 4..at + 2 + le16(records, at) as usize];
+            let name = match kind {
+                0x1125 => name_at(fields, 10),          // S_PROCREF
+                0x110d | 0x110c => name_at(fields, 10), // S_GDATA32, S_LDATA32
+                0x110e => name_at(fields, 10),          // S_PUB32
+                0x1108 => name_at(fields, 4),           // S_UDT
+                other => panic!("symbol {other:#x} in a hash table"),
+            };
+            assert_eq!(string_hash(&name) as usize % 4096, bucket, "`{name}`");
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Each routine has its `S_GPROC32`, at its code with its code's length,
+/// framed by `S_FRAMEPROC` (a Lane routine) and closed by its `S_END`;
+/// a routine compiled in two or more stretches has an `S_SEPCODE` for
+/// each further one; each parameter and local is a symbol of its place;
+/// the globals find each routine (`S_PROCREF`) and module-level value
+/// (`S_GDATA32`) by name, and the publics find each routine by name and
+/// list them in address order.
+#[test]
+fn routines_and_values_are_symbols() {
+    let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let pdb = split.debug_file.as_ref().unwrap();
+    let msf = read_msf(pdb);
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let records = read_records(&m[..dbi.sym_bytes], 4);
+    // Scopes nest and each names its end.
+    let mut open: Vec<usize> = Vec::new();
+    let mut procs: HashMap<String, (usize, u32, u32, u32)> = HashMap::new();
+    let mut vars: HashMap<String, Vec<(u32, String)>> = HashMap::new();
+    let mut sepcodes: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+    let mut current = String::new();
+    for (at, kind, f) in &records {
+        match kind {
+            0x1110 => {
+                assert!(open.is_empty(), "procedures are not nested");
+                let end = le32(f, 4) as usize;
+                assert_eq!(records.iter().find(|r| r.0 == end).unwrap().1, 0x0006);
+                let (size, off, sect) = (le32(f, 12), le32(f, 28), le16(f, 32));
+                assert_eq!(sect, 1);
+                current = name_at(f, 35);
+                procs.insert(current.clone(), (*at, off, size, f[34] as u32));
+                open.push(*at);
+            }
+            0x1132 => {
+                assert_eq!(le32(f, 0) as usize, *open.last().unwrap(), "its parent");
+                sepcodes
+                    .entry(current.clone())
+                    .or_default()
+                    .push((le32(f, 16), le32(f, 8)));
+                open.push(*at);
+            }
+            0x0006 => {
+                open.pop().expect("an S_END closes a scope");
+            }
+            0x1012 => assert_eq!(le32(f, 22) >> 14 & 0xf, 0b1010, "rbp for both"),
+            0x1111 => vars
+                .entry(current.clone())
+                .or_default()
+                .push((0x1111, name_at(f, 10))),
+            0x1106 => vars
+                .entry(current.clone())
+                .or_default()
+                .push((0x1106, name_at(f, 6))),
+            0x110c => vars
+                .entry(current.clone())
+                .or_default()
+                .push((0x110c, name_at(f, 10))),
+            0x1101 | 0x113c => {}
+            other => panic!("symbol {other:#x}"),
+        }
+    }
+    assert!(open.is_empty());
+    // Each Lane routine where the listing names it.
+    for (at, name) in &split.listing.names {
+        let Some(&(_, off, size, flags)) = procs.get(name) else {
+            continue;
+        };
+        assert_eq!(off as usize, *at, "{name}");
+        assert!(size > 0);
+        let lane = name.contains("__") || name == "main" || name == "initialization";
+        assert_eq!(flags, lane as u32, "{name}: a frame pointer");
+    }
+    for f in [
+        "twice__metres_i",
+        "total__count_i",
+        "main",
+        "initialization",
+        "fail",
+    ] {
+        assert!(procs.contains_key(f), "{f}: {:?}", procs.keys());
+    }
+    // main is in three stretches: two routines are compiled in it.
+    assert_eq!(sepcodes["main"].len(), 2, "{sepcodes:?}");
+    // Parameters and locals, by where the code keeps them.
+    let kinds = |f: &str| -> Vec<(u32, String)> { vars[f].clone() };
+    assert!(kinds("twice__metres_i")
+        .iter()
+        .any(|v| v.1 == "distance__metres_i"));
+    assert!(kinds("total__count_i").contains(&(0x1111, "counts__count_i".into())));
+    let main = kinds("main");
+    for v in [
+        "distance__metres_i",
+        "sample__probe",
+        "greeting__text",
+        "far__metres_i",
+    ] {
+        assert!(main.iter().any(|x| x.1 == v), "{v}: {main:?}");
+    }
+    // The main procedure's locals are static memory (LN-1125).
+    assert!(main.contains(&(0x110c, "sample__probe".into())));
+    // The globals and publics, found by their hashes.
+    let syms = &msf.streams[dbi.symbols];
+    let globals = hashed_names(&msf.streams[dbi.gsi], syms);
+    for n in ["main", "twice__metres_i", "fail", "LIMIT__COUNT_I"] {
+        assert!(globals.iter().any(|g| g == n), "{n}: {globals:?}");
+    }
+    let psi = &msf.streams[dbi.psi];
+    let (hash_len, map_len) = (le32(psi, 0) as usize, le32(psi, 4) as usize);
+    let publics = hashed_names(&psi[28..28 + hash_len], syms);
+    assert_eq!(publics.len(), map_len / 4);
+    assert_eq!(psi.len(), 28 + hash_len + map_len);
+    let mut last = (0, 0);
+    for k in 0..map_len / 4 {
+        let at = le32(psi, 28 + hash_len + 4 * k) as usize;
+        assert_eq!(le16(syms, at + 2), 0x110e);
+        let place = (le16(syms, at + 12), le32(syms, at + 8));
+        assert!(place >= last, "the address map is in address order");
+        last = place;
+    }
+    for n in ["main", "total__count_i", "start"] {
+        assert!(publics.iter().any(|p| p == n), "{n}");
+    }
+}
