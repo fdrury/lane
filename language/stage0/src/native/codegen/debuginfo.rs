@@ -673,6 +673,7 @@ impl Types<'_, '_> {
     ) -> Option<dwarf::Variable> {
         let unit = unit_of(&info.name.text);
         let den = self.opts.dens.at(info.name.span);
+        let mut stored = None;
         let (ty, place) = match var {
             Var::Scalar(sc, loc) => (self.scalar(*sc, unit, den, true), self.place(*loc, at)?),
             Var::Array(r) => {
@@ -683,6 +684,20 @@ impl Types<'_, '_> {
                         DimV::K(n) => Bound::Count(*n),
                         DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
                     });
+                }
+                // Text kept where it is stored, for the PDB, which has no
+                // length known only when running: its length is the word
+                // before its characters, and its capacity is known. (Only
+                // then, so the DWARF is the same with or without a PDB.)
+                let pdb = self.cg.target == Target::WindowsX64
+                    && self.opts.place != super::DebugPlace::Embedded;
+                if let (true, Some(DimV::K(cap)), ABase::At(loc)) = (pdb, r.text, r.base) {
+                    let whole = match self.place(loc, at)? {
+                        Place::Frame(o) => Some(Place::Frame(o - 8)),
+                        Place::Static(a) => Some(Place::Static(a.wrapping_sub(8))),
+                        _ => None,
+                    };
+                    stored = whole.map(|p| (self.text(cap), p));
                 }
                 (self.array(e, dims), self.base_place(r.base, at)?)
             }
@@ -696,6 +711,7 @@ impl Types<'_, '_> {
             file: info.name.span.file as u32 + 1,
             line: info.name.span.line,
             param,
+            stored,
         })
     }
 }

@@ -161,12 +161,8 @@ pub(super) fn build_placed(p: &Prog, target: Target, place: DebugPlace) -> (Outp
 }
 
 /// An Advent of Code day as it is on disk, with its project, without and
-/// with debug information; `None` when the projects aren't here.
-fn build_day_both(year: &str, day: &str, target: Target) -> Option<(Output, Output)> {
-    build_day_placed(year, day, target, DebugPlace::Embedded)
-}
-
-/// `build_day_both`, with the debug information where `place` says.
+/// with debug information where `place` says; `None` when the projects
+/// aren't here.
 fn build_day_placed(
     year: &str,
     day: &str,

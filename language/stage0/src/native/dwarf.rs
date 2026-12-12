@@ -130,6 +130,11 @@ pub struct Variable {
     pub file: u32,
     pub line: u32,
     pub param: bool,
+    /// The same value described with no length known only when running,
+    /// for formats that have no such lengths (the PDB): text whose
+    /// characters in use are `ty`, as its whole stored form (its length
+    /// word, then its characters to its capacity), where that starts.
+    pub stored: Option<(TypeId, Place)>,
 }
 
 /// Where a value is.

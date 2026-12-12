@@ -279,10 +279,14 @@ struct Line {
     stmt: bool,
 }
 
-/// A module's C13 line information: each `DEBUG_S_LINES` subsection's
-/// range (section, offset, size) and lines, with the file each block
-/// names (an offset into `/names`, through `DEBUG_S_FILECHKSMS`).
-fn read_lines(c13: &[u8]) -> (Vec<(u32, u32, u32, Vec<Line>)>, Vec<u32>) {
+/// A `DEBUG_S_LINES` subsection: its range (section, offset, size) and
+/// its lines.
+type Lines = (u32, u32, u32, Vec<Line>);
+
+/// A module's C13 line information: each `DEBUG_S_LINES` subsection,
+/// with the file each block names (an offset into `/names`, through
+/// `DEBUG_S_FILECHKSMS`), and the files.
+fn read_lines(c13: &[u8]) -> (Vec<Lines>, Vec<u32>) {
     let mut checks: HashMap<u32, u32> = HashMap::new();
     let mut files = Vec::new();
     let mut subs = Vec::new();
@@ -724,14 +728,28 @@ fn routines_and_values_are_symbols() {
                 open.pop().expect("an S_END closes a scope");
             }
             0x1012 => assert_eq!(le32(f, 22) >> 14 & 0xf, 0b1010, "rbp for both"),
-            0x1111 => vars
+            // S_LOCAL, then where it is: S_DEFRANGE_REGISTER or
+            // S_DEFRANGE_FRAMEPOINTER_REL, over the routine's code.
+            0x113e => vars
                 .entry(current.clone())
                 .or_default()
-                .push((0x1111, name_at(f, 10))),
-            0x1106 => vars
-                .entry(current.clone())
-                .or_default()
-                .push((0x1106, name_at(f, 6))),
+                .push((0x113e, name_at(f, 6))),
+            0x1141 | 0x1142 => {
+                // Over a stretch of the routine's code.
+                let (start, len) = (le32(f, 4), le16(f, 10));
+                let (proc_at, off, size, _) = procs[&current];
+                let inside = |(o, n): (u32, u32)| start >= o && start + len <= o + n;
+                let stretches = records
+                    .iter()
+                    .filter(|r| r.1 == 0x1132 && le32(&r.2, 0) as usize == proc_at)
+                    .map(|r| (le32(&r.2, 16), le32(&r.2, 8)));
+                assert!(
+                    inside((off, size)) || stretches.into_iter().any(inside),
+                    "{current}: a range outside its code"
+                );
+                let last = vars.get_mut(&current).unwrap().last_mut().unwrap();
+                last.0 = *kind;
+            }
             0x110c => vars
                 .entry(current.clone())
                 .or_default()
@@ -767,7 +785,8 @@ fn routines_and_values_are_symbols() {
     assert!(kinds("twice__metres_i")
         .iter()
         .any(|v| v.1 == "distance__metres_i"));
-    assert!(kinds("total__count_i").contains(&(0x1111, "counts__count_i".into())));
+    assert!(kinds("total__count_i").contains(&(0x1142, "counts__count_i".into())));
+    assert!(kinds("twice__metres_i").contains(&(0x1141, "distance__metres_i".into())));
     let main = kinds("main");
     for v in [
         "distance__metres_i",
@@ -800,5 +819,280 @@ fn routines_and_values_are_symbols() {
     }
     for n in ["main", "total__count_i", "start"] {
         assert!(publics.iter().any(|p| p == n), "{n}");
+    }
+}
+
+// ----- types ------------------------------------------------------------------------------
+
+/// TPI: each record's kind and fields, by index from 0x1000; the hash
+/// stream's values are each record's hash, and its index offsets point
+/// at records.
+fn read_tpi(s: &[u8], streams: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
+    assert_eq!((le32(s, 0), le32(s, 4), le32(s, 8)), (20040203, 56, 0x1000));
+    let end = le32(s, 12) as usize;
+    assert_eq!(le32(s, 16) as usize, s.len() - 56);
+    let mut records = Vec::new();
+    let mut starts = Vec::new();
+    let mut at = 56;
+    while at < s.len() {
+        let len = le16(s, at) as usize;
+        assert_eq!((len + 2) % 4, 0, "record at {at} is aligned");
+        starts.push(at - 56);
+        let kind = le16(s, at + 2);
+        records.push((
+            kind,
+            s[at + 4..at + 2 + len].to_vec(),
+            s[at..at + 2 + len].to_vec(),
+        ));
+        at += 2 + len;
+    }
+    assert_eq!(end - 0x1000, records.len());
+    let hash = &streams[le16(s, 20) as usize];
+    assert_eq!(le32(s, 24), 4);
+    let buckets = le32(s, 28);
+    assert_eq!(buckets, 0x3ffff);
+    let (hv_at, hv_len) = (le32(s, 32) as usize, le32(s, 36) as usize);
+    assert_eq!(hv_len, 4 * records.len());
+    for (k, (kind, fields, whole)) in records.iter().enumerate() {
+        let expected = match kind {
+            0x1505 => string_hash(&zstr(fields, 16 + leaf_len(fields, 16))),
+            0x1507 => string_hash(&zstr(fields, 12)),
+            _ => crc_from_zero(whole),
+        } % buckets;
+        assert_eq!(
+            le32(hash, hv_at + 4 * k),
+            expected,
+            "record {:#x}",
+            0x1000 + k
+        );
+    }
+    let (io_at, io_len) = (le32(s, 40) as usize, le32(s, 44) as usize);
+    if !records.is_empty() {
+        assert!(io_len >= 8);
+        assert_eq!((le32(hash, io_at), le32(hash, io_at + 4)), (0x1000, 0));
+    }
+    for e in 0..io_len / 8 {
+        let (ti, off) = (le32(hash, io_at + 8 * e), le32(hash, io_at + 8 * e + 4));
+        assert_eq!(starts[(ti - 0x1000) as usize], off as usize);
+    }
+    records.into_iter().map(|(k, f, _)| (k, f)).collect()
+}
+
+/// CRC-32 (reflected 0xEDB88320) from zero with no final inversion: a
+/// type record's hash when no name gives it.
+fn crc_from_zero(b: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for (k, t) in table.iter_mut().enumerate() {
+        let mut c = k as u32;
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                0xedb88320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *t = c;
+    }
+    b.iter().fold(0u32, |c, &x| {
+        table[((c ^ x as u32) & 0xff) as usize] ^ (c >> 8)
+    })
+}
+
+/// A numeric leaf's length in bytes, and its value.
+fn leaf_len(b: &[u8], at: usize) -> usize {
+    match le16(b, at) {
+        0x8002 => 4,
+        0x8004 => 6,
+        0x800a => 10,
+        v => {
+            assert!(v < 0x8000, "leaf {v:#x}");
+            2
+        }
+    }
+}
+
+fn leaf(b: &[u8], at: usize) -> u64 {
+    match le16(b, at) {
+        0x8002 => le16(b, at + 2) as u64,
+        0x8004 => le32(b, at + 2) as u64,
+        0x800a => u64::from_le_bytes(b[at + 2..at + 10].try_into().unwrap()),
+        v => v as u64,
+    }
+}
+
+/// A type, written out: simple types by their C names, records by their
+/// structure.
+fn describe(types: &[(u32, Vec<u8>)], ti: u32) -> String {
+    let simple = |t: u32| -> String {
+        let base = match t & 0xff {
+            0x03 => "void",
+            0x30 => "bool",
+            0x40 => "float",
+            0x41 => "double",
+            0x68 => "int8",
+            0x69 => "uint8",
+            0x70 => "char",
+            0x74 => "int",
+            0x76 => "int64",
+            0x77 => "uint64",
+            0x78 => "int128",
+            other => panic!("simple type {other:#x}"),
+        };
+        match t >> 8 {
+            0 => base.to_string(),
+            6 => format!("{base}*"),
+            m => panic!("mode {m}"),
+        }
+    };
+    if ti < 0x1000 {
+        return simple(ti);
+    }
+    let (kind, f) = &types[(ti - 0x1000) as usize];
+    let fields = |list: u32| -> Vec<String> {
+        let (k, l) = &types[(list - 0x1000) as usize];
+        assert_eq!(*k, 0x1203);
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < l.len() {
+            match le16(l, at) {
+                0x150d => {
+                    let ty = le32(l, at + 4);
+                    let off = leaf(l, at + 8);
+                    let name_at = at + 8 + leaf_len(l, at + 8);
+                    let name = zstr(l, name_at);
+                    out.push(format!("{name}:{}@{off}", describe(types, ty)));
+                    at = name_at + name.len() + 1;
+                }
+                0x1502 => {
+                    let v = leaf(l, at + 4);
+                    let name_at = at + 4 + leaf_len(l, at + 4);
+                    let name = zstr(l, name_at);
+                    out.push(format!("{name}={v}"));
+                    at = name_at + name.len() + 1;
+                }
+                k => panic!("member {k:#x}"),
+            }
+            while at < l.len() && l[at] > 0xf0 {
+                at += 1; // LF_PAD
+            }
+        }
+        out
+    };
+    match kind {
+        0x1505 => {
+            let size = leaf(f, 16);
+            let name = zstr(f, 16 + leaf_len(f, 16));
+            let members = fields(le32(f, 4));
+            assert_eq!(le16(f, 0) as usize, members.len());
+            format!("struct {name}[{size}]{{{}}}", members.join(","))
+        }
+        0x1507 => {
+            let name = zstr(f, 12);
+            format!(
+                "enum {name}:{}{{{}}}",
+                describe(types, le32(f, 4)),
+                fields(le32(f, 8)).join(",")
+            )
+        }
+        0x1503 => {
+            assert_eq!(le32(f, 4), 0x23, "indexed by unsigned 64-bit");
+            format!("{}[{}]", describe(types, le32(f, 0)), leaf(f, 8))
+        }
+        0x1002 => format!("{}*", describe(types, le32(f, 0))),
+        0x1008 => {
+            let (_, args) = &types[(le32(f, 8) - 0x1000) as usize];
+            let args: Vec<String> = (0..le32(args, 0) as usize)
+                .map(|k| describe(types, le32(args, 4 + 4 * k)))
+                .collect();
+            format!("{}({})", describe(types, le32(f, 0)), args.join(","))
+        }
+        k => panic!("type record {k:#x}"),
+    }
+}
+
+/// The types of the values, as the code lays them out: whole numbers as
+/// 64-bit integers, fixed point as its stored whole number in a
+/// structure named by its delta, records as structures of their fields,
+/// arrays by their bytes, choices as enumerations, text as its length and
+/// characters, nullable values as their value and a flag; a value passed
+/// by address as a pointer; each routine's type has its parameters; and
+/// the units and structures are named among the globals (`S_UDT`).
+#[test]
+fn values_have_their_types() {
+    let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let msf = read_msf(split.debug_file.as_ref().unwrap());
+    let types = read_tpi(&msf.streams[2], &msf.streams);
+    let ipi = read_tpi(&msf.streams[4], &msf.streams);
+    assert!(ipi.is_empty());
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let mut of: HashMap<(String, String), String> = HashMap::new();
+    let mut routine = String::new();
+    for (_, kind, f) in read_records(&m[..dbi.sym_bytes], 4) {
+        match kind {
+            0x1110 => {
+                routine = name_at(&f, 35);
+                of.insert(
+                    (routine.clone(), String::new()),
+                    describe(&types, le32(&f, 24)),
+                );
+            }
+            0x113e => {
+                let param = if le16(&f, 4) & 1 == 1 { "param " } else { "" };
+                of.insert(
+                    (routine.clone(), name_at(&f, 6)),
+                    format!("{param}{}", describe(&types, le32(&f, 0))),
+                );
+            }
+            0x110c => {
+                of.insert(
+                    (routine.clone(), name_at(&f, 10)),
+                    describe(&types, le32(&f, 0)),
+                );
+            }
+            _ => {}
+        }
+    }
+    let t = |r: &str, v: &str| of[&(r.to_string(), v.to_string())].clone();
+    assert_eq!(t("twice__metres_i", ""), "void(int64)");
+    assert_eq!(t("twice__metres_i", "distance__metres_i"), "param int64");
+    assert_eq!(t("twice__metres_i", "doubled__metres_i"), "int64");
+    assert_eq!(t("total__count_i", ""), "void(int64*)");
+    assert_eq!(t("total__count_i", "counts__count_i"), "param int64*");
+    assert_eq!(
+        t("main", "level__metres_q"),
+        "struct fixed_delta_0_05[8]{stored:int64@0}"
+    );
+    assert_eq!(
+        t("main", "fine__metres_q"),
+        "struct fixed_delta_0_01[8]{stored:int64@0}"
+    );
+    assert_eq!(
+        t("main", "coarse__metres_q"),
+        "struct fixed_delta_0_25[8]{stored:int64@0}"
+    );
+    assert_eq!(
+        t("main", "sample__probe"),
+        "struct probe[16]{level__metres_q:struct fixed_delta_0_05[8]{stored:int64@0}@0,at__seconds_i:int64@8}"
+    );
+    assert_eq!(t("main", "counts__count_i"), "int64[24]");
+    assert_eq!(
+        t("main", "hue__colour"),
+        "enum colour:int{RED__COLOUR=0,GREEN__COLOUR=1,BLUE__COLOUR=2}"
+    );
+    assert_eq!(
+        t("main", "greeting__text"),
+        "struct text[16][24]{length:int64@0,characters:char[16]@8}"
+    );
+    assert_eq!(
+        t("main", "maybe__count_i_n"),
+        "struct count_i_n[16]{value:int64@0,present:bool@8}"
+    );
+    assert_eq!(t("main", "ready__flag"), "bool");
+    // The names among the globals: units, structures, choices.
+    let syms = &msf.streams[dbi.symbols];
+    let globals = hashed_names(&msf.streams[dbi.gsi], syms);
+    for n in ["metres_i", "probe", "colour", "fixed_delta_0_05", "flag"] {
+        assert!(globals.iter().any(|g| g == n), "{n}: {globals:?}");
     }
 }

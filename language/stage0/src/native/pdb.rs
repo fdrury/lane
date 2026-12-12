@@ -497,8 +497,9 @@ const S_LDATA32: u16 = 0x110c;
 const S_GDATA32: u16 = 0x110d;
 const S_PUB32: u16 = 0x110e;
 const S_GPROC32: u16 = 0x1110;
-const S_REGREL32: u16 = 0x1111;
-const S_REGISTER: u16 = 0x1106;
+const S_LOCAL: u16 = 0x113e;
+const S_DEFRANGE_REGISTER: u16 = 0x1141;
+const S_DEFRANGE_FRAMEPOINTER_REL: u16 = 0x1142;
 const S_FRAMEPROC: u16 = 0x1012;
 const S_PROCREF: u16 = 0x1125;
 const S_SEPCODE: u16 = 0x1132;
@@ -518,8 +519,6 @@ fn cv_register(dwarf: u8) -> u16 {
         r => 336 + (r as u16 - 8), // r8 to r15
     }
 }
-
-const CV_AMD64_RBP: u16 = 334;
 
 /// The records of the global and public symbol streams.
 #[derive(Default)]
@@ -581,7 +580,7 @@ impl Globals {
 
 /// A routine's symbols in the module stream: `S_GPROC32` with its first
 /// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
-/// where the code keeps them, an `S_SEPCODE` for each further stretch
+/// where the code keeps them (`variable`), an `S_SEPCODE` for each further stretch
 /// (after a routine compiled in the middle of it), and `S_END`; a
 /// reference to it among the globals (`S_PROCREF`), and a public symbol.
 fn routine(
@@ -640,7 +639,7 @@ fn routine(
         syms.extend(symbol(S_FRAMEPROC, &b));
     }
     for v in &r.vars {
-        syms.extend(variable(w, v, types, true));
+        syms.extend(variable(w, v, types, Some(&r.ranges)));
     }
     let mut sepcodes = Vec::new();
     for &(lo2, hi2) in &r.ranges[1..] {
@@ -676,46 +675,82 @@ fn routine(
     globals.public(&r.name, (sect, off), true);
 }
 
-/// A variable's symbol where its value is: a frame slot from rbp
-/// (`S_REGREL32`), a register (`S_REGISTER`), static memory (`S_LDATA32`
-/// in a routine, `S_GDATA32` among the globals); a value passed by
-/// address is described as a pointer to it, where the address is.
-fn variable(w: &Writer, v: &dwarf::Variable, types: &mut Types, local: bool) -> Vec<u8> {
-    let (place, ty) = match &v.place {
-        dwarf::Place::Via(p) => (&**p, types.pointer_to(w.input.unit, v.ty)),
-        p => (p, types.of(w.input.unit, v.ty)),
+/// A variable's symbols where its value is: in a routine, `S_LOCAL`
+/// (which says whether it is a parameter) and, for each stretch of the
+/// routine's code (`ranges`), where it is there: a frame slot from rbp
+/// (`S_DEFRANGE_FRAMEPOINTER_REL`, rbp being the frame pointer
+/// `S_FRAMEPROC` names) or a register (`S_DEFRANGE_REGISTER`), as Clang
+/// writes them; static memory is `S_LDATA32` in a routine, `S_GDATA32`
+/// among the globals. A value passed by address is described as a
+/// pointer to it, where the address is.
+fn variable(
+    w: &Writer,
+    v: &dwarf::Variable,
+    types: &mut Types,
+    ranges: Option<&[(u64, u64)]>,
+) -> Vec<u8> {
+    let (place, ty) = match (&v.stored, &v.place) {
+        (Some((ty, p)), _) => (p, types.of(w.input.unit, *ty)),
+        (None, dwarf::Place::Via(p)) => (&**p, types.pointer_to(w.input.unit, v.ty)),
+        (None, p) => (p, types.of(w.input.unit, v.ty)),
     };
     let mut b = Vec::new();
-    match place {
-        dwarf::Place::Frame(o) => {
-            u32le(&mut b, *o as i32 as u32);
-            u32le(&mut b, ty);
-            u16le(&mut b, CV_AMD64_RBP);
-            cstr(&mut b, &v.name);
-            symbol(S_REGREL32, &b)
-        }
-        dwarf::Place::Reg(r) => {
-            u32le(&mut b, ty);
-            u16le(&mut b, cv_register(*r));
-            cstr(&mut b, &v.name);
-            symbol(S_REGISTER, &b)
-        }
-        dwarf::Place::Static(a) => {
-            let (sect, off) = w.sect_off(*a);
-            u32le(&mut b, ty);
+    if let dwarf::Place::Static(a) = place {
+        let (sect, off) = w.sect_off(*a);
+        u32le(&mut b, ty);
+        u32le(&mut b, off);
+        u16le(&mut b, sect);
+        cstr(&mut b, &v.name);
+        return symbol(
+            if ranges.is_some() {
+                S_LDATA32
+            } else {
+                S_GDATA32
+            },
+            &b,
+        );
+    }
+    let Some(ranges) = ranges else {
+        return Vec::new();
+    };
+    u32le(&mut b, ty);
+    u16le(&mut b, v.param as u16); // flags: a parameter
+    cstr(&mut b, &v.name);
+    let mut out = symbol(S_LOCAL, &b);
+    for &(lo, hi) in ranges {
+        let mut at = lo;
+        while at < hi {
+            // A range's length is 16 bits.
+            let len = (hi - at).min(0xf000);
+            let (sect, off) = w.sect_off(w.input.unit.code_base + at);
+            let mut b = Vec::new();
+            let kind = match place {
+                dwarf::Place::Frame(o) => {
+                    u32le(&mut b, *o as i32 as u32);
+                    S_DEFRANGE_FRAMEPOINTER_REL
+                }
+                dwarf::Place::Reg(r) => {
+                    u16le(&mut b, cv_register(*r));
+                    u16le(&mut b, 0); // it has a name
+                    S_DEFRANGE_REGISTER
+                }
+                // An address at an address: not written by the code
+                // generator.
+                _ => return Vec::new(),
+            };
             u32le(&mut b, off);
             u16le(&mut b, sect);
-            cstr(&mut b, &v.name);
-            symbol(if local { S_LDATA32 } else { S_GDATA32 }, &b)
+            u16le(&mut b, len as u16);
+            out.extend(symbol(kind, &b));
+            at += len;
         }
-        // An address at an address: not written by the code generator.
-        dwarf::Place::Via(_) => Vec::new(),
     }
+    out
 }
 
 /// A module-level value: `S_GDATA32` among the globals, and a public.
 fn global(w: &Writer, g: &dwarf::Variable, types: &mut Types, globals: &mut Globals) {
-    let record = variable(w, g, types, false);
+    let record = variable(w, g, types, None);
     if record.is_empty() {
         return;
     }
@@ -727,24 +762,415 @@ fn global(w: &Writer, g: &dwarf::Variable, types: &mut Types, globals: &mut Glob
 
 // ----- types ----------------------------------------------------------------------------
 
-/// The type records (TPI) for the debug model's types: none yet.
+// Simple types: no record, an index below 0x1000.
+const T_VOID: u32 = 0x0003;
+const T_BOOL08: u32 = 0x0030;
+const T_REAL32: u32 = 0x0040;
+const T_REAL64: u32 = 0x0041;
+const T_RCHAR: u32 = 0x0070;
+const T_UQUAD: u32 = 0x0023;
+
+const LF_POINTER: u16 = 0x1002;
+const LF_PROCEDURE: u16 = 0x1008;
+const LF_ARGLIST: u16 = 0x1201;
+const LF_FIELDLIST: u16 = 0x1203;
+const LF_INDEX: u16 = 0x1404;
+const LF_ENUMERATE: u16 = 0x1502;
+const LF_ARRAY: u16 = 0x1503;
+const LF_STRUCTURE: u16 = 0x1505;
+const LF_ENUM: u16 = 0x1507;
+const LF_MEMBER: u16 = 0x150d;
+const S_UDT: u16 = 0x1108;
+
+/// A whole number of `size` bytes: `T_INT1` to `T_INT16`, or unsigned.
+fn int_type(size: u64, signed: bool) -> u32 {
+    let base = match size {
+        1 => 0x68,
+        2 => 0x72,
+        4 => 0x74,
+        16 => 0x78,
+        _ => 0x76,
+    };
+    if signed {
+        base
+    } else {
+        base + 1
+    }
+}
+
+/// A numeric leaf: the value itself below 0x8000, else a kind and the
+/// value at its size.
+fn numeric(b: &mut Vec<u8>, v: u64) {
+    if v < 0x8000 {
+        u16le(b, v as u16);
+    } else if v <= 0xffff {
+        u16le(b, 0x8002);
+        u16le(b, v as u16);
+    } else if v <= 0xffff_ffff {
+        u16le(b, 0x8004);
+        u32le(b, v as u32);
+    } else {
+        u16le(b, 0x800a);
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// Pad a type record's fields (or a field list's member) to 4 bytes with
+/// `LF_PAD` bytes, each saying how many are left.
+fn pad_leaf(b: &mut Vec<u8>, from: usize) {
+    while !(b.len() - from).is_multiple_of(4) {
+        let left = 4 - (b.len() - from) % 4;
+        b.push(0xf0 + left as u8);
+    }
+}
+
+/// A fixed-point delta, written for a name: `0.05` is `0_05`.
+fn delta_name(scale: dwarf::Scale) -> String {
+    let (num, den): (u128, u128) = match scale {
+        dwarf::Scale::Binary(k) if k < 0 => (1, 1 << (-k).min(100)),
+        dwarf::Scale::Binary(k) => (1 << k.min(100), 1),
+        dwarf::Scale::Decimal(k) if k < 0 => (1, 10u128.pow((-k).min(30) as u32)),
+        dwarf::Scale::Decimal(k) => (10u128.pow(k.min(30) as u32), 1),
+        dwarf::Scale::Ratio(n, d) => (n as u128, d.max(1) as u128),
+    };
+    let whole = num / den;
+    let mut rest = num % den;
+    // A terminating decimal when the denominator is made of 2s and 5s.
+    let mut d = den;
+    while d % 2 == 0 {
+        d /= 2;
+    }
+    while d % 5 == 0 {
+        d /= 5;
+    }
+    if d != 1 {
+        return format!("{num}_over_{den}");
+    }
+    let mut out = whole.to_string();
+    if rest > 0 {
+        out.push('_');
+        while rest > 0 {
+            rest *= 10;
+            out.push(char::from(b'0' + (rest / den) as u8));
+            rest %= den;
+        }
+    }
+    out
+}
+
+/// The type records (TPI) for the debug model's types, each written once,
+/// and the names `S_UDT` gives them among the globals.
 #[derive(Default)]
 struct Types {
     stream: TypeStream,
+    records: HashMap<Vec<u8>, u32>,
+    memo: HashMap<dwarf::TypeId, u32>,
+    udts: Vec<(String, u32)>,
 }
 
 impl Types {
-    fn of(&mut self, _unit: &dwarf::Unit, _ty: dwarf::TypeId) -> u32 {
-        0
+    /// The index of the record of `kind` with `fields`, written once.
+    fn add(&mut self, kind: u16, fields: &[u8]) -> u32 {
+        let mut r = Vec::new();
+        u16le(&mut r, 0);
+        u16le(&mut r, kind);
+        r.extend_from_slice(fields);
+        pad_leaf(&mut r, 0);
+        let len = (r.len() - 2) as u16;
+        r[..2].copy_from_slice(&len.to_le_bytes());
+        if let Some(&k) = self.records.get(&r) {
+            return k;
+        }
+        // A named structure or enumeration hashes by its name (no forward
+        // references, no unique names); every other record by its bytes.
+        let hash = match kind {
+            LF_STRUCTURE => hash_v1(name_of(&r, 4 + 16)),
+            LF_ENUM => hash_v1(name_of(&r, 4 + 12)),
+            _ => hash_v8(&r),
+        } % TPI_HASH_BUCKETS;
+        let k = FIRST_TYPE + self.stream.records.len() as u32;
+        self.stream.hashes.push(hash);
+        self.stream.records.push(r.clone());
+        self.records.insert(r, k);
+        k
     }
 
-    fn pointer_to(&mut self, _unit: &dwarf::Unit, _ty: dwarf::TypeId) -> u32 {
-        0
+    /// The name `S_UDT` gives `ty`, once.
+    fn udt(&mut self, name: &str, ty: u32) {
+        if !self.udts.iter().any(|(n, _)| n == name) {
+            self.udts.push((name.to_string(), ty));
+        }
     }
 
-    fn procedure(&mut self, _unit: &dwarf::Unit, _params: &[&dwarf::Variable]) -> u32 {
-        0
+    /// The bytes a value of `ty` takes.
+    fn size(unit: &dwarf::Unit, ty: dwarf::TypeId) -> u64 {
+        match &unit.types[ty] {
+            dwarf::Type::Base { size, .. }
+            | dwarf::Type::Fixed { size, .. }
+            | dwarf::Type::Struct { size, .. }
+            | dwarf::Type::Enum { size, .. } => *size,
+            dwarf::Type::Array { element, dims } => {
+                let n: u64 = dims
+                    .iter()
+                    .map(|d| match d {
+                        dwarf::Bound::Count(n) => *n,
+                        dwarf::Bound::Expr(_) => 0,
+                    })
+                    .product();
+                n * Types::size(unit, *element)
+            }
+        }
     }
+
+    /// An array of `element` in `dims` (counts known), innermost first.
+    fn array(&mut self, unit: &dwarf::Unit, element: dwarf::TypeId, dims: &[u64]) -> u32 {
+        let mut ty = self.of(unit, element);
+        let mut size = Types::size(unit, element);
+        for &n in dims.iter().rev() {
+            size *= n;
+            let mut b = Vec::new();
+            u32le(&mut b, ty);
+            u32le(&mut b, T_UQUAD);
+            numeric(&mut b, size);
+            b.push(0); // no name
+            ty = self.add(LF_ARRAY, &b);
+        }
+        ty
+    }
+
+    /// A field list of `members` (each an `LF_MEMBER` or `LF_ENUMERATE`
+    /// with its padding), continued through `LF_INDEX` where one record
+    /// would be too long.
+    fn field_list(&mut self, members: Vec<Vec<u8>>) -> u32 {
+        let mut groups: Vec<Vec<u8>> = vec![Vec::new()];
+        for m in members {
+            if groups.last().is_some_and(|g| g.len() + m.len() > 0xf000) {
+                groups.push(Vec::new());
+            }
+            if let Some(g) = groups.last_mut() {
+                g.extend(m);
+            }
+        }
+        let mut next: Option<u32> = None;
+        for mut g in groups.into_iter().rev() {
+            if let Some(k) = next {
+                u16le(&mut g, LF_INDEX);
+                u16le(&mut g, 0);
+                u32le(&mut g, k);
+            }
+            next = Some(self.add(LF_FIELDLIST, &g));
+        }
+        next.unwrap_or(0)
+    }
+
+    /// A structure of `members` (name, type, offset).
+    fn structure(&mut self, name: &str, size: u64, members: &[(String, u32, u64)]) -> u32 {
+        let fields = members
+            .iter()
+            .map(|(n, ty, offset)| {
+                let mut m = Vec::new();
+                u16le(&mut m, LF_MEMBER);
+                u16le(&mut m, 3); // public
+                u32le(&mut m, *ty);
+                numeric(&mut m, *offset);
+                cstr(&mut m, n);
+                pad_leaf(&mut m, 0);
+                m
+            })
+            .collect();
+        let list = self.field_list(fields);
+        let mut b = Vec::new();
+        u16le(&mut b, members.len().min(0xffff) as u16);
+        u16le(&mut b, 0); // properties: none
+        u32le(&mut b, list);
+        u32le(&mut b, 0); // derived from
+        u32le(&mut b, 0); // vtable shape
+        numeric(&mut b, size);
+        cstr(&mut b, name);
+        let k = self.add(LF_STRUCTURE, &b);
+        self.udt(name, k);
+        k
+    }
+
+    /// The CodeView type of the model's type `ty`.
+    fn of(&mut self, unit: &dwarf::Unit, ty: dwarf::TypeId) -> u32 {
+        if let Some(&k) = self.memo.get(&ty) {
+            return k;
+        }
+        let k = match &unit.types[ty] {
+            // A number, flag or character is a simple type; a unit's name
+            // is a typedef of it (`S_UDT`), since every value's name ends
+            // in its unit already, and a structure around each number
+            // would show every value as `{value=150}`.
+            dwarf::Type::Base {
+                name,
+                encoding,
+                size,
+            } => {
+                let simple = match *encoding {
+                    dwarf::DW_ATE_FLOAT if *size == 4 => T_REAL32,
+                    dwarf::DW_ATE_FLOAT => T_REAL64,
+                    dwarf::DW_ATE_BOOLEAN => T_BOOL08,
+                    dwarf::DW_ATE_UNSIGNED_CHAR => T_RCHAR,
+                    dwarf::DW_ATE_UNSIGNED => int_type(*size, false),
+                    _ => int_type(*size, true),
+                };
+                self.udt(name, simple);
+                simple
+            }
+            // CodeView has no fixed point (LN-1625): the stored whole
+            // number, in a structure whose name says the delta.
+            dwarf::Type::Fixed {
+                signed,
+                size,
+                scale,
+                ..
+            } => {
+                let stored = int_type(*size, *signed);
+                let name = format!("fixed_delta_{}", delta_name(*scale));
+                self.structure(&name, *size, &[("stored".into(), stored, 0)])
+            }
+            dwarf::Type::Struct {
+                name,
+                size,
+                members,
+            } => {
+                let fields: Vec<(String, u32, u64)> = members
+                    .iter()
+                    .map(|m| (m.name.clone(), self.of(unit, m.ty), m.offset))
+                    .collect();
+                self.structure(name, *size, &fields)
+            }
+            dwarf::Type::Array { element, dims } => {
+                let counts: Option<Vec<u64>> = dims
+                    .iter()
+                    .map(|d| match d {
+                        dwarf::Bound::Count(n) => Some(*n),
+                        dwarf::Bound::Expr(_) => None,
+                    })
+                    .collect();
+                match counts {
+                    Some(counts) => self.array(unit, *element, &counts),
+                    // A length known only when running (a parameter's): no
+                    // elements here; `pointer_to` points at the first.
+                    None => self.array(unit, *element, &[0]),
+                }
+            }
+            dwarf::Type::Enum {
+                name,
+                size,
+                members,
+            } => {
+                let fields = members
+                    .iter()
+                    .enumerate()
+                    .map(|(k, n)| {
+                        let mut m = Vec::new();
+                        u16le(&mut m, LF_ENUMERATE);
+                        u16le(&mut m, 3); // public
+                        numeric(&mut m, k as u64);
+                        cstr(&mut m, n);
+                        pad_leaf(&mut m, 0);
+                        m
+                    })
+                    .collect();
+                let list = self.field_list(fields);
+                let mut b = Vec::new();
+                u16le(&mut b, members.len().min(0xffff) as u16);
+                u16le(&mut b, 0); // properties: none
+                u32le(&mut b, int_type(*size, true));
+                u32le(&mut b, list);
+                cstr(&mut b, name);
+                let k = self.add(LF_ENUM, &b);
+                self.udt(name, k);
+                k
+            }
+        };
+        self.memo.insert(ty, k);
+        k
+    }
+
+    /// A pointer to a value of `ty`: a value passed by address. An array
+    /// whose length is known only when running is pointed at its first
+    /// element (or row), whose type is known.
+    fn pointer_to(&mut self, unit: &dwarf::Unit, ty: dwarf::TypeId) -> u32 {
+        let referent = match &unit.types[ty] {
+            dwarf::Type::Array { element, dims }
+                if dims.iter().any(|d| matches!(d, dwarf::Bound::Expr(_))) =>
+            {
+                let last = dims
+                    .iter()
+                    .rposition(|d| matches!(d, dwarf::Bound::Expr(_)))
+                    .unwrap_or(0);
+                let inner: Option<Vec<u64>> = dims[last + 1..]
+                    .iter()
+                    .map(|d| match d {
+                        dwarf::Bound::Count(n) => Some(*n),
+                        dwarf::Bound::Expr(_) => None,
+                    })
+                    .collect();
+                self.array(unit, *element, &inner.unwrap_or_default())
+            }
+            _ => self.of(unit, ty),
+        };
+        // A pointer to a simple type is a simple type itself: its mode
+        // (6, a 64-bit near pointer) above the type, as Microsoft's
+        // compilers write it.
+        if referent < FIRST_TYPE {
+            return referent | 0x600;
+        }
+        let mut b = Vec::new();
+        u32le(&mut b, referent);
+        u32le(&mut b, 0x0c | (8 << 13)); // a 64-bit pointer, 8 bytes
+        self.add(LF_POINTER, &b)
+    }
+
+    /// The type of a routine with `params`: `LF_PROCEDURE` of no result
+    /// (the model has none, as DWARF's routines have none) and an
+    /// argument list.
+    fn procedure(&mut self, unit: &dwarf::Unit, params: &[&dwarf::Variable]) -> u32 {
+        let args: Vec<u32> = params
+            .iter()
+            .map(|v| match v.place {
+                dwarf::Place::Via(_) => self.pointer_to(unit, v.ty),
+                _ => self.of(unit, v.ty),
+            })
+            .collect();
+        let mut b = Vec::new();
+        u32le(&mut b, args.len() as u32);
+        for a in &args {
+            u32le(&mut b, *a);
+        }
+        let list = self.add(LF_ARGLIST, &b);
+        let mut b = Vec::new();
+        u32le(&mut b, T_VOID);
+        b.push(0); // calling convention: near C
+        b.push(0); // attributes
+        u16le(&mut b, args.len() as u16);
+        u32le(&mut b, list);
+        self.add(LF_PROCEDURE, &b)
+    }
+}
+
+/// The name in a type record from `at`.
+fn name_of(r: &[u8], at: usize) -> &[u8] {
+    // Skip the numeric leaf (the size) of a structure; an enumeration's
+    // name follows its fixed fields.
+    let mut k = at;
+    if u16::from_le_bytes([r[2], r[3]]) == LF_STRUCTURE {
+        let v = u16::from_le_bytes([r[k], r[k + 1]]);
+        k += 2 + match v {
+            0x8002 => 2,
+            0x8004 => 4,
+            0x800a => 8,
+            _ => 0,
+        };
+    }
+    let end = r[k..]
+        .iter()
+        .position(|&c| c == 0)
+        .map_or(r.len(), |n| k + n);
+    &r[k..end]
 }
 
 // ----- C13 line information -------------------------------------------------------------------
@@ -825,6 +1251,12 @@ pub fn write(input: &Input) -> Written {
     }
     for g in &unit.globals {
         global(&w, g, &mut types, &mut globals);
+    }
+    for (name, ty) in types.udts.clone() {
+        let mut b = Vec::new();
+        u32le(&mut b, ty);
+        cstr(&mut b, &name);
+        globals.global(&name, symbol(S_UDT, &b));
     }
 
     // Lines: the files with their checksums, then each stretch of code.
@@ -1088,4 +1520,52 @@ fn section_map_entry(b: &mut Vec<u8>, flags: u16, frame: u16, size: u32) {
     u16le(b, 0xffff); // class name
     u32le(b, 0); // offset
     u32le(b, size);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field list too long for one record (a choice of thousands of
+    /// members) continues through `LF_INDEX` to a record before it.
+    #[test]
+    fn a_long_field_list_continues() {
+        let mut t = Types::default();
+        let members: Vec<Vec<u8>> = (0..4000)
+            .map(|k| {
+                let mut m = Vec::new();
+                u16le(&mut m, LF_ENUMERATE);
+                u16le(&mut m, 3);
+                numeric(&mut m, k);
+                cstr(&mut m, &format!("MEMBER_{k:05}__CHOICE"));
+                pad_leaf(&mut m, 0);
+                m
+            })
+            .collect();
+        let total: usize = members.iter().map(Vec::len).sum();
+        let head = t.field_list(members);
+        let records = &t.stream.records;
+        assert!(records.len() >= 2 && total > 0xff00);
+        for r in records {
+            assert!(r.len() <= 0xff00 && r.len() % 4 == 0);
+        }
+        // The head is last; it ends with LF_INDEX naming the one before.
+        assert_eq!(head, FIRST_TYPE + records.len() as u32 - 1);
+        let last = records.last().unwrap();
+        let tail = &last[last.len() - 8..];
+        assert_eq!(u16::from_le_bytes([tail[0], tail[1]]), LF_INDEX);
+        assert_eq!(
+            u32::from_le_bytes([tail[4], tail[5], tail[6], tail[7]]),
+            head - 1
+        );
+    }
+
+    #[test]
+    fn deltas_name_their_decimals() {
+        assert_eq!(delta_name(dwarf::scale_of(20)), "0_05");
+        assert_eq!(delta_name(dwarf::scale_of(100)), "0_01");
+        assert_eq!(delta_name(dwarf::scale_of(4)), "0_25");
+        assert_eq!(delta_name(dwarf::scale_of(256)), "0_00390625");
+        assert_eq!(delta_name(dwarf::Scale::Ratio(1, 3)), "1_over_3");
+    }
 }
