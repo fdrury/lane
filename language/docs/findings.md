@@ -6598,6 +6598,167 @@ at its start, above the line asked for; (c) refuse the line. gdb and
 Delve take (a) for a line with no code of its own; most editors' users
 expect (b).
 
+#### LN-1610: Where debug information goes: asked for, always, or in a file of its own
+- Status: decision needed
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: R15, R110; related LN-1586, LN-1587
+
+`lane build` writes DWARF only when asked (`--debug-info`), into the
+executable, after every byte that is loaded. For example, `lane build
+day07.lane` then `gdb day07.exe` shows addresses only; with
+`--debug-info`, Lane lines and values. Options: (a) as built: only when
+asked, in the executable (C's `gcc -g`, GNAT's `-g`); (b) always for a
+development build, left out of a proven one or with a `--strip` flag
+(Go writes it always and `go build -ldflags="-s -w"` strips it; Rust's
+debug profile has it and its release profile doesn't); (c) in a file of
+its own beside the executable, which the executable names
+(`.gnu_debuglink` on Linux, a PDB on Windows, LN-1587; Rust's
+`split-debuginfo`), so the executable shipped is the same file whether
+or not it is debugged. Recommended: (a) until PDB is built, since the
+code and data are the same either way, so a person debugs the bytes
+they ship; then (c) for Windows, whose debuggers want a separate file
+anyway (LN-1611). Built: (a).
+
+#### LN-1611: Windows maps the debug sections, and the header page changes
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: R110; related LN-1586, LN-1610
+
+PE has no section the loader skips: `IMAGE_SCN_MEM_DISCARDABLE` matters
+only to drivers, so Windows maps the debug sections too, read-only,
+after `.bss`, as it maps MinGW's. The image's own sections keep their
+bytes and addresses (`dwarf_tests.rs` checks it), but the header page,
+which is mapped, differs in four fields: the number of sections, the
+place of the string table that holds their long names, the image's
+size, and, when the section table outgrows 512 bytes of headers (a
+program with no `.data`), the headers' size, which moves each section
+512 bytes on in the file, never in memory. On Linux nothing loaded
+changes. Compared: MinGW's executables are the same; MSVC keeps debug
+information out of the image, in a PDB named by a debug directory
+entry, which is itself loaded data. To do, if the header page must be
+the same too: the file of its own (LN-1610 (c)).
+
+#### LN-1612: gdb before 11 doesn't show fixed-point values
+- Status: open
+- Source: checking `lane build --debug-info` with gdb 10.2, 2026-12-11
+- Rules: related LN-108, LN-1586
+
+A fixed-point value is described as `DW_ATE_signed_fixed` with its
+delta (`DW_AT_binary_scale`, `DW_AT_decimal_scale`, or `DW_AT_small`
+with GNAT's numerator and denominator), which gdb reads from version 11
+(2021) and shows as the real value. gdb 10.2, the one here (bundled
+with Inkscape), doesn't know the encoding and prints the type's name
+instead: `level__metres_q = metres_q`, and the same for a record's
+fixed-point field. LLDB has no fixed-point types in its C type system,
+and couldn't be run here (LN-1613). To do: check with gdb 11 or later;
+if LLDB shows nothing, describe the stored whole number beside the
+value.
+
+#### LN-1613: LLDB could not be run
+- Status: open
+- Source: checking `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: related LN-1586
+
+The LLVM `lldb.exe` here stops as it starts: `error: unable to find
+'python311.dll'`; the machine has Python 3.14 only, and running LLDB
+with a downloaded Python 3.11 was not allowed. So nothing was checked
+with LLDB. LLVM's own DWARF readers were: `llvm-symbolizer` maps an
+address to its Lane routine and line (`bumped__count_i`,
+`fails.lane:2:53`), and `llvm-objdump --dwarf=frames` decodes every
+FDE. Also unchecked with LLDB: the rows of no length that put a
+breakpoint on a later line of a statement where the statement starts
+(LN-1596), which LLDB may fold into the statement's own row. To do:
+the README's checks under LLDB (`lldb -b -o "b main.lane:31" -o run -o
+bt -o "frame variable"`), with Python 3.11 installed.
+
+#### LN-1614: No debugger checked the Linux executables
+- Status: open
+- Source: checking `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: related LN-1586
+
+WSL here has binutils but no gdb or LLDB, and installing one needs
+sudo's password. The ELF's debug information was checked by
+`readelf --debug-dump=info,frames-interp` and `objdump
+--dwarf=decodedline` (no warnings, the same rows and frames as the
+Windows executable's), and by the crate's own decoder, and the
+executable runs under WSL with the same output. To do: the gdb session
+of the README on Linux.
+
+#### LN-1615: A local shows before its statement runs and after its block ends
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: related LN-1592, LN-1593
+
+Each local is described in one place for its whole routine, which is
+true of the code (a frame slot is never reused, and a home register is
+its slot's for the whole routine), but with no lexical blocks and no
+location ranges, so gdb shows a local before its declaration has run
+(in a home register, whatever was there: `next__count_i = 9` before
+its statement), and after its block has ended, as the VM's debugger
+does (LN-1592, LN-1593). A parameter held in a register is described
+in it from the routine's first instruction, though the prologue loads
+it there; a breakpoint by routine name stops after the prologue, so
+this shows only when stepping by instruction. To do: a
+`DW_TAG_lexical_block` per context and branch with its code's ranges
+(as C compilers write at `-O0`), and a location list for each local
+from its declaration's code on (as GCC and Clang write at `-O1`).
+
+#### LN-1616: A parameter passed a block or a column is described without its steps
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: R84; related LN-1586
+
+A parameter that may be passed a view with steps of its own (a block or
+a column) takes a step in bytes per dimension (`views.rs`), but its
+array type is described laid out row after row, so a debugger shows
+the wrong elements of such an argument. To do: each dimension's
+`DW_AT_byte_stride`, an expression reading its step word, which gdb
+reads (as for Fortran's array sections).
+
+#### LN-1617: Most runtime routines have no frame description
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: related LN-1586
+
+`fail` and `fail_bounds`, where every failed check goes, are described,
+so `break fail` then `bt` shows the check's routine, its line and
+values, and its callers (`#1 bumped__count_i (start__count_i=9,
+step__count_i=2) at fails.lane:2`); the entry point ends every
+backtrace. The other runtime routines (output, number formatting, the
+text helpers, the process built-ins, the generated set and map
+routines) are named but not described, so a backtrace from inside one
+(an interrupt, a breakpoint on it, `stepi`) relies on the debugger's
+guess, which gdb gets right only at a routine's first instruction.
+`next` and `step` go over them, since a call is stepped over from its
+first instruction. To do: each routine's stack changes (`push`, `pop`,
+`sub rsp`, `add rsp`) recorded as it is emitted, as `fail`'s are.
+
+#### LN-1618: The debug information names the build folder
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: R110; related LN-1610
+
+The compile unit names the folder the build ran in (`DW_AT_comp_dir`)
+and each source file by its absolute path, so debuggers find the
+sources from anywhere, as C compilers do; but two builds of the same
+program in different folders then differ in their debug sections
+(never in their code or data). Compared: GCC and Clang map prefixes
+away (`-fdebug-prefix-map`), Rust has `--remap-path-prefix`, Go writes
+paths as `go build -trimpath` asks. To do, if reproducible debug
+information matters: a prefix to map, or paths relative to the
+bakery's folder.
+
+#### LN-1619: `lane build --ir --debug-info` describes fixed-point values as whole numbers
+- Status: open
+- Source: building `lane build --debug-info` (LN-1586), 2026-12-11
+- Rules: related LN-1594
+
+The deltas come from the checked program (`debug::values::Dens`), as
+the VM's debugger reads them, since the IR keeps none (LN-1594). A
+build from IR text has no checked program, so its fixed-point values
+are described as their stored whole numbers. To do: with LN-1594, each
+slot's and field's delta in the IR.
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
