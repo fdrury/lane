@@ -6838,6 +6838,179 @@ LN-1602). Another editor's DAP client can send the same request.
 Compared: gdb (`reverse-step`), Delve (`rev step`) and WinDbg (`t-`)
 have it as a command of its own.
 
+#### LN-1621: With a PDB, the Windows executable maps one more page, and its headers differ
+- Status: open
+- Source: building the PDB (LN-1587, LN-1610 (c)), 2026-12-12
+- Rules: R110; related LN-1610, LN-1611
+
+`lane build x.lane --debug-info` writes `x.pdb`, and `x.exe` names it
+the way MSVC's `/DEBUG` does: a debug directory entry (data directory
+6) and a CodeView record (`RSDS`, the GUID, the age and `x.pdb`), 63
+bytes in a section of their own, `.dbgdir`, after `.bss`. The code and
+data are the same bytes at the same addresses as without the flag
+(`pdb_tests.rs` checks every other byte), but the debug directory must
+be in the image, so Windows maps one more page, and the header page
+differs in the number of sections, `SizeOfInitializedData`,
+`SizeOfImage`, data directory 6 and the new section header; when the
+section table outgrows 512 bytes of headers (a program with no `.data`)
+`SizeOfHeaders` too, which moves each section 512 bytes on in the file,
+never in memory. For example, `values.exe` is 5,120 bytes without the
+flag and 6,144 with it. On Linux nothing loaded changes: only the ELF
+header's three section-header fields, and `.gnu_debuglink` and the
+section headers after the last loaded page (8,199 bytes becomes 12,744).
+Compared: MSVC, Clang and Rust write the same entry in `.rdata`, which
+is loaded anyway; Lane keeps it out of `.rdata` so that the data's
+bytes and addresses don't move. Without `--debug-info`, the executable
+is the same bytes as before.
+
+#### LN-1622: The executable's pointer to its debug file depends on the build folder
+- Status: open
+- Source: building the PDB (LN-1587, LN-1610 (c)), 2026-12-12
+- Rules: R110; related LN-1618, LN-1621
+
+The PDB's GUID is the start of a SHA-256 of the executable and the PDB
+(with the GUID left zero), so the same program built twice in the same
+folder gives the same two files (`pdb_tests.rs` checks it). But the PDB
+names each source file by its absolute path, as the DWARF does
+(LN-1618), so the same program built in another folder gets another
+GUID: 16 bytes of `x.exe`'s `.dbgdir` differ, and that section is mapped
+(LN-1621). On Linux, `.gnu_debuglink`'s CRC-32 of the `.debug` file
+differs the same way (4 bytes, not loaded). For example, `values.lane`
+built in `f1\` and in `f2\` gives executables that differ in those 16
+bytes only. Compared: MSVC takes the GUID at random unless `/Brepro`,
+which hashes as Lane does; Clang and Rust hash too, and map paths away
+with `-fdebug-prefix-map` and `--remap-path-prefix`. To do: with
+LN-1618's paths relative to the bakery's folder, the GUID depends on
+the program only.
+
+#### LN-1623: Routines are described as returning nothing
+- Status: open
+- Source: building the PDB (LN-1587), 2026-12-12
+- Rules: related LN-1586
+
+The plain description the DWARF and the PDB are written from
+(`codegen/debuginfo.rs`) has a routine's parameters but not its result,
+so the DWARF's routines have no `DW_AT_type` and the PDB's procedure
+types return `void`. For example, stepping out of
+`twice__metres_i` (gdb's `finish`, Visual Studio's Step Out), a
+debugger can't show the 300 it returns. To do: the result's type in the
+description, from the checked routine, and in both formats.
+
+#### LN-1624: The PDB gives no length to arrays whose length is known only when running
+- Status: open
+- Source: building the PDB (LN-1587), 2026-12-12
+- Rules: related LN-1616
+
+CodeView's array type (`LF_ARRAY`) has a fixed size in bytes, and no way
+to read a count from memory, as DWARF's `DW_AT_count` expression does.
+So an array parameter (its length in a word beside its address) is a
+pointer to its first element, a text parameter a pointer to its first
+character (not ended by a zero, so a debugger may show characters past
+its end), and a collection's items a pointer to the first. For
+example, `total__count_i`'s parameter `counts__count_i` shows as
+`int64*` and its first element, 4, not `{4, 5, 6}`. Stored text, whose capacity is known, is described
+whole: its length, then its characters to its capacity. Compared: C
+arrays passed to a function are pointers in both formats; Rust's
+slices are a structure of a pointer and a length, which Visual Studio
+shows as an array through a `.natvis` file Rust ships beside its PDBs.
+To do: a `.natvis` description for Lane's arrays, texts and
+collections, put in the PDB as the linker's `/NATVIS` option does, if a Windows
+debugger is checked (LN-1629).
+
+#### LN-1625: Fixed point has no CodeView type
+- Status: open
+- Source: building the PDB (LN-1587), 2026-12-12
+- Rules: related LN-108, LN-1612
+
+CodeView has no fixed-point type (DWARF's `DW_ATE_signed_fixed`
+has no counterpart), so a fixed-point value in the PDB is a structure
+named by its delta holding its stored whole number:
+`level__metres_q` (2.35, delta 0.05) is `fixed_delta_0_05 { stored =
+47 }`, and a delta of 1/3 gives `fixed_delta_1_over_3`. Compared:
+GNAT on Windows writes DWARF only, so Ada's fixed point has never had a
+CodeView form; C and Rust have no fixed point. To do: a `.natvis`
+entry per delta, showing `stored * delta` (LN-1624).
+
+#### LN-1626: A PDB has one line per address, so a statement's later lines have no rows
+- Status: open
+- Source: building the PDB (LN-1587), 2026-12-12
+- Rules: related LN-1596
+
+A `DEBUG_S_LINES` block maps each address to one line, so the rows of
+no length that the DWARF gives a statement's later lines (LN-1596) are
+dropped, and at an address with two rows the last is kept. For
+example, a breakpoint on the second line of a statement written over
+two lines can't be set there, and a debugger moves it to the next line
+that has code of its own. Code with
+no line (`fail`'s, the entry point's) is CodeView's hidden line
+0xF00F00, which `llvm-symbolizer` prints as line 15732480. Compared:
+MSVC and Clang's CodeView do the same.
+
+#### LN-1627: `llvm-symbolizer` names the wrong routine in a routine's later stretch
+- Status: decision needed
+- Source: checking the PDB with `llvm-symbolizer` (LN-1587), 2026-12-12
+- Rules: related LN-1587
+
+A routine compiled in the middle of another (`twice__metres_i` inside
+`main`'s code) splits it into stretches; the PDB describes `main` as
+an `S_GPROC32` for its first stretch and an `S_SEPCODE` for each later
+one, as MSVC does for code moved by profile-guided optimisation. The
+lines are right, but `llvm-symbolizer` ignores `S_SEPCODE` and takes
+the routine before the address: `0x140001C14` is `values.lane:35`
+named `twice__metres_i`, not `main`. Options: (a) as built, right for
+debuggers that read `S_SEPCODE` (Visual Studio, WinDbg; unchecked,
+LN-1629); (b) also a public symbol named `main` at each later stretch,
+which LLVM's tools fall back to; (c) each later stretch its own
+`S_GPROC32`, named `main.part1` (as GCC names `main.cold` and Clang
+`main.cold.1`), which every reader understands but which names a
+routine that the program doesn't have. Compared: MSVC uses
+`S_SEPCODE`; GCC and Clang split cold code into routines of their own;
+Rust (LLVM) does the same as Clang. Recommended: (b), which changes
+only the PDB; (c) if a Windows debugger also gets it wrong.
+
+#### LN-1628: No `.pdata` or `.xdata`, so Windows debuggers may not walk Lane's stack
+- Status: decision needed
+- Source: building the PDB (LN-1587), 2026-12-12
+- Rules: R110; related LN-1617
+
+Windows x64 debuggers walk the stack from each routine's unwind
+information (`.pdata` and `.xdata`), not from frame pointers, and a
+routine with none is taken as a leaf (its return address at `rsp`).
+Lane writes none, so a backtrace stopped inside a Lane routine after
+its prologue is probably wrong past the first frame (unchecked: no PDB
+debugger ran, LN-1629). Lane's own routines keep an rbp chain (`push
+rbp; mov rbp, rsp; sub rsp, N`), but the runtime's don't (`start`:
+`sub rsp, 0x28`; `fail`: `push rbx; push rsi; sub rsp, N`). For example,
+`bt` stopped in `twice__metres_i` should show `main` then `start`.
+Options: (a) as built; (b) `.pdata` and `.xdata` in every Windows
+build, which changes the plain executable and also gives crash dumps
+and profilers their stacks; (c) only with `--debug-info`, in sections
+after the image as `.dbgdir` is, so the code and data stay the same.
+Compared: MSVC, MinGW's GCC, Clang and Rust write `.pdata` and
+`.xdata` in every x64 Windows executable, and recent Go releases do too.
+Recommended: (c) now, since it keeps LN-1610's promise that a build
+without the flag is unchanged; (b) when a Windows tool other than a
+debugger needs it.
+
+#### LN-1629: No debugger that reads PDB was run
+- Status: open
+- Source: checking the PDB (LN-1587), 2026-12-12
+- Rules: related LN-1587, LN-1613
+
+There is no Visual Studio, WinDbg or cdb here, LLDB stops as it starts
+(LN-1613), and the MinGW gdb reads only DWARF, so a `--debug-info`
+build on Windows has no debugger here; `--debug-info=embedded` is the
+build for that gdb (checked: `break values.lane:5`, `bt`, `info
+locals`, `finish`). The PDB was checked by LLVM's readers:
+`llvm-pdbutil dump --all` reads every stream with no warning (`values`,
+`fails` and 50 Advent of Code programs), `llvm-pdbutil pretty -native`
+lists the types and symbols, `llvm-symbolizer --obj=x.exe` maps each
+statement's address to `x.lane:LINE`, and `llvm-readobj
+--coff-debug-directory` reads the record; and by the crate's own
+reader (`pdb_tests.rs`), which shares no code with `pdb.rs`. To do:
+the README's checks in Visual Studio or WinDbg (a
+breakpoint on `values.lane:5`, then `k` and `dv`), and in VS Code's C/C++ debugger.
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
