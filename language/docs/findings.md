@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1642 | 31 | 1 | 6 | 18 | 0 | 0 | 0 | 56 |
+| Tooling | 140-1642 | 30 | 1 | 6 | 19 | 0 | 0 | 0 | 56 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **316** | **57** | **127** | **425** | **8** | **1** | **2** | **936** |
+| **Total** | | **315** | **57** | **127** | **426** | **8** | **1** | **2** | **936** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6821,7 +6821,7 @@ are described as their stored whole numbers. To do: with LN-1594, each
 slot's and field's delta in the IR.
 
 #### LN-1620: No step back into a call
-- Status: open
+- Status: fixed (2026-12-12, cdf6da0, 109fbe7): `stepBackInto` in `lane debug --dap`, sent by a Step Back Into button in the VS Code extension
 - Source: the owner's question on LN-1602, 2026-12-11
 - Rules: related LN-1585, LN-1602
 

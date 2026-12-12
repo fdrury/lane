@@ -5208,12 +5208,16 @@ comes first, and the VS Code extension starts it as its debugger
   at this depth or shallower, so it steps back over a call as Step Over
   steps forward over one, and from a routine's first statement out to
   its call (decided, LN-1602 (b); from a failed check, to the statement
-  that failed); stepping back into a call is LN-1620. `reverseContinue`
+  that failed). `stepBackInto`, a request of Lane's own since DAP has
+  one step back, goes to the statement that ran just before, wherever
+  it is, so into the end of a call that just returned, as gdb's
+  `reverse-step` does (LN-1620); the VS Code extension sends it from a
+  Step Back Into button beside Step Back. `reverseContinue`
   to the last earlier place a breakpoint set now would stop, or the
   program's start. Both work from a failed check: the question is how a
   value got out of range. Going forward again replays the same run
   until it passes where it had got to. VS Code shows the step-back and
-  reverse buttons. Stepping back into the module values' code, or from
+  reverse buttons; there is no step back out of a routine yet (LN-1642). Stepping back into the module values' code, or from
   a failed check, starts the run again (LN-1601).
 - **Debug information in executables (LN-1586, LN-1587, built):**
   `lane build --debug-info` writes the debug information into a file of
