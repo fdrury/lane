@@ -5218,8 +5218,15 @@ comes first, and the VS Code extension starts it as its debugger
   and LLDB (and so VS Code's CodeLLDB and board probes' debuggers)
   (`native/dwarf.rs`, `native/codegen/debuginfo.rs`). Without the flag
   the executable is the same, byte for byte; with it, the code and data
-  are (whether it should be on by default, or in a file of its own, is
-  LN-1610; on Windows the debug sections are mapped all the same and
+  are. Decided (LN-1610, being built): the debug information goes in a
+  file of its own beside the executable, a PDB on Windows (LN-1587) and
+  a `.debug` file on Linux, written only with `--debug-info`, and the
+  executable carries only what names that file (a debug directory entry
+  and a CodeView record on Windows, `.gnu_debuglink` on Linux); it is
+  only with the flag because that naming costs more than a pointer.
+  `--debug-info=embedded` keeps the DWARF in the executable, for tools
+  that read it only there, such as board probes. As built today it is
+  embedded (on Windows the debug sections are mapped all the same and
   the headers change, LN-1611). Sections: `.debug_abbrev`,
   `.debug_info`, `.debug_line`, `.debug_ranges`, `.debug_aranges`,
   `.debug_frame` and `.debug_str`; in the PE named through the COFF

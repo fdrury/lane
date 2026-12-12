@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1619 | 22 | 3 | 4 | 14 | 0 | 0 | 0 | 43 |
+| Tooling | 140-1620 | 23 | 1 | 6 | 14 | 0 | 0 | 0 | 44 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **307** | **59** | **125** | **421** | **8** | **1** | **2** | **923** |
+| **Total** | | **308** | **57** | **127** | **421** | **8** | **1** | **2** | **924** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6628,7 +6628,7 @@ which no snapshot shortens. To do, if a program's module values ever
 take long to compute: run both parts in one loop when debugging.
 
 #### LN-1602: Stepping back from the statement after a call goes into the call
-- Status: decision needed
+- Status: decided (owner, 2026-12-11): (b), Step Back goes to the statement before at this depth or shallower, stepping back over a call as F10 steps over one; a separate step back into, (c), is LN-1620
 - Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
 - Rules: related LN-1585
 
@@ -6660,7 +6660,7 @@ more than the budget from files keeps them all. Nothing in the launch
 sets the budget. To do, if a program needs it: a `stepBackMemory`
 launch field, and a measure of the real allocation.
 #### LN-1610: Where debug information goes: asked for, always, or in a file of its own
-- Status: decision needed
+- Status: decided (owner, 2026-12-11): (c), in a file of its own beside the executable (a PDB on Windows, LN-1587; a `.debug` file named by `.gnu_debuglink` on Linux), written only with `--debug-info` (c2), since the pointer the executable needs to name it costs more than a pointer (Windows: a debug directory entry and a CodeView record with the file's name, up to 511 bytes of file alignment and a page of image; Linux: a section header table); `--debug-info=embedded` keeps DWARF in the executable for tools that read it only there (board probes). Being built
 - Source: building `lane build --debug-info` (LN-1586), 2026-12-11
 - Rules: R15, R110; related LN-1586, LN-1587
 
@@ -6819,6 +6819,24 @@ the VM's debugger reads them, since the IR keeps none (LN-1594). A
 build from IR text has no checked program, so its fixed-point values
 are described as their stored whole numbers. To do: with LN-1594, each
 slot's and field's delta in the IR.
+
+#### LN-1620: No step back into a call
+- Status: open
+- Source: the owner's question on LN-1602, 2026-12-11
+- Rules: related LN-1585, LN-1602
+
+Step Back steps back over a call (LN-1602 (b)), so from the line after
+`far__metres_i := twice__metres_i(distance__metres_i);` it goes to that
+line, not into `twice__metres_i`. DAP has one `stepBack` request and
+VS Code one button for it, but VS Code lets an extension add buttons
+to the debug toolbar (the `debug/toolBar` menu) and send its adapter a
+request of its own (`DebugSession.customRequest`). To do: a "Step Back
+Into" button in the Lane extension, shown only while debugging Lane,
+sending `stepBackInto`, which `lane debug --dap` answers as the
+statement that ran just before, wherever it is (as built before
+LN-1602). Another editor's DAP client can send the same request.
+Compared: gdb (`reverse-step`), Delve (`rev step`) and WinDbg (`t-`)
+have it as a command of its own.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
