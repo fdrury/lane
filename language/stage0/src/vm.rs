@@ -45,9 +45,74 @@ mod probes;
 /// debugging instance of its loop asks (`run_loop::<true>`), so `lane run`
 /// runs the same loop with no question in it.
 pub trait Debugger {
-    /// The statement that starts at instruction `pc` is about to run.
-    /// `Err` ends the run there (the person ended it).
-    fn statement(&mut self, vm: &Vm<'_>, pc: usize) -> R<()>;
+    /// The statement that starts at instruction `pc` is about to run: the
+    /// instruction to go on from, `pc` itself unless the debugger put the
+    /// VM back to an earlier state (`debug_restore`, stepping backwards,
+    /// LN-1585). `Err` ends the run there (the person ended it, or the
+    /// debugger starts it again).
+    fn statement(&mut self, vm: &mut Vm<'_>, pc: usize) -> R<usize>;
+
+    /// A built-in that reads or changes the world outside the program
+    /// ([`touches_outside`]) is about to run: its result as recorded the
+    /// first time the run came here, if it did, so a replay reads nothing
+    /// and writes nothing twice.
+    fn replayed(&mut self, _b: Builtin) -> Option<R<Option<Value>>> {
+        None
+    }
+
+    /// Such a built-in ran, for the first time at this point of the run:
+    /// its result, to record.
+    fn record(&mut self, _b: Builtin, _result: &R<Option<Value>>) {}
+}
+
+/// Does built-in `b` read or change the world outside the program (a
+/// file, the current folder), so a replay must not run it again? The
+/// arguments and standard input's number are the run's own; standard
+/// output and error are written each time and the debugger shows each
+/// byte once.
+pub fn touches_outside(b: Builtin) -> bool {
+    match b {
+        Builtin::ReadFile | Builtin::FileLength => true,
+        Builtin::Process(k) => matches!(
+            crate::process::NAMES[k as usize],
+            "open_file"
+                | "create_file"
+                | "append_file"
+                | "read_chunk"
+                | "write_file"
+                | "close_file"
+                | "current_folder"
+        ),
+        _ => false,
+    }
+}
+
+/// The VM's state at a statement's start, as a debugger keeps it to come
+/// back to (LN-1585): the stack, the locals and module values, the frames
+/// and the recursion cycles. Values share their parts (`Rc`) and are
+/// copied when written (`Rc::make_mut`), so a copy is cheap and later
+/// writes don't reach it.
+#[derive(Clone)]
+pub struct VmState {
+    stack: Vec<Value>,
+    locals: Vec<Value>,
+    globals: Vec<Value>,
+    frames: Vec<Frame>,
+    cycles: Vec<(i64, Vec<i64>)>,
+    unassigned: Vec<bool>,
+}
+
+impl VmState {
+    /// Every value it holds directly.
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.stack.iter().chain(&self.locals).chain(&self.globals)
+    }
+
+    /// Was the code that gives module values theirs running (as
+    /// `Vm::debug_in_module_values`)?
+    pub fn in_module_values(&self) -> bool {
+        self.frames.first().is_none_or(|f| f.return_pc != u32::MAX)
+    }
 }
 
 /// A routine's frame, as a debugger sees it: the function, where its
@@ -61,6 +126,7 @@ pub struct FrameView {
     pub return_pc: u32,
 }
 
+#[derive(Clone)]
 struct Frame {
     func: u32,
     return_pc: u32,
@@ -103,6 +169,9 @@ pub struct Vm<'a> {
     /// which instructions start a statement, where it may stop.
     debugger: Option<Rc<RefCell<dyn Debugger>>>,
     starts: Vec<bool>,
+    /// The locals declared with no value (R112) not yet assigned, by
+    /// their place in `locals` (LN-1592): kept by the debugging loop only.
+    unassigned: Vec<bool>,
 }
 
 impl<'a> Vm<'a> {
@@ -131,6 +200,7 @@ impl<'a> Vm<'a> {
             executed: None,
             debugger: None,
             starts: Vec::new(),
+            unassigned: Vec::new(),
         }
     }
 
@@ -165,6 +235,12 @@ impl<'a> Vm<'a> {
             .collect()
     }
 
+    /// Is the code that gives module values theirs running, rather than
+    /// the main procedure (whose frame is the first, called from nowhere)?
+    pub fn debug_in_module_values(&self) -> bool {
+        self.frames.first().is_none_or(|f| f.return_pc != u32::MAX)
+    }
+
     /// How many routines are running.
     pub fn debug_depth(&self) -> usize {
         self.frames.len()
@@ -178,6 +254,89 @@ impl<'a> Vm<'a> {
     /// The module-level values, numbered as `Program::global_names`.
     pub fn debug_globals(&self) -> &[Value] {
         &self.globals
+    }
+
+    /// Is local `slot` of the frame whose locals start at `base` declared
+    /// with no value (R112) and not assigned since (LN-1592)?
+    pub fn debug_unassigned(&self, base: usize, slot: usize) -> bool {
+        self.unassigned.get(base + slot) == Some(&true)
+    }
+
+    /// The VM's state, to come back to (LN-1585).
+    pub fn debug_state(&self) -> VmState {
+        VmState {
+            stack: self.stack.clone(),
+            locals: self.locals.clone(),
+            globals: self.globals.clone(),
+            frames: self.frames.clone(),
+            cycles: self.cycles.clone(),
+            unassigned: self.unassigned.clone(),
+        }
+    }
+
+    /// Put the VM back as it was in `state`, taken in the same part of the
+    /// run (the module values' code or the main procedure): the debugger
+    /// then goes on from the instruction it was at.
+    pub fn debug_restore(&mut self, state: &VmState) {
+        self.stack.clone_from(&state.stack);
+        self.locals.clone_from(&state.locals);
+        self.globals.clone_from(&state.globals);
+        self.frames.clone_from(&state.frames);
+        self.cycles.clone_from(&state.cycles);
+        self.unassigned.clone_from(&state.unassigned);
+    }
+
+    /// Mark local `slot` of the running frame declared, with no value if
+    /// its declaration has none.
+    #[cold]
+    fn debug_declared(&mut self, slot: Slot) {
+        let Slot::Local(i) = slot else {
+            return;
+        };
+        let Some(frame) = self.frames.last() else {
+            return;
+        };
+        let no_value = self
+            .ir
+            .funcs
+            .get(frame.func as usize)
+            .and_then(|f| f.locals.get(i as usize))
+            .is_some_and(|s| s.no_value);
+        let at = frame.base + i as usize;
+        if no_value && self.unassigned.len() <= at {
+            self.unassigned.resize(at + 1, false);
+        }
+        if let Some(u) = self.unassigned.get_mut(at) {
+            *u = no_value;
+        }
+    }
+
+    /// Mark local `slot` of the running frame assigned.
+    #[inline]
+    fn debug_assigned(&mut self, slot: Slot) {
+        if let (Slot::Local(i), Some(frame)) = (slot, self.frames.last()) {
+            if let Some(u) = self.unassigned.get_mut(frame.base + i as usize) {
+                *u = false;
+            }
+        }
+    }
+
+    /// Run a built-in that touches the outside world under a debugger: its
+    /// recorded result on a replay, else the built-in itself, recorded.
+    #[cold]
+    #[inline(never)]
+    fn debug_outside(&mut self, b: Builtin, argc: usize, span: Span) -> R<Option<Value>> {
+        let Some(d) = self.debugger.clone() else {
+            return self.builtin(b, argc, span);
+        };
+        let replayed = d.borrow_mut().replayed(b);
+        if let Some(result) = replayed {
+            self.stack.truncate(self.stack.len() - argc);
+            return result;
+        }
+        let result = self.builtin(b, argc, span);
+        d.borrow_mut().record(b, &result);
+        result
     }
 
     /// Initialize globals, then run the named entry procedure.
@@ -442,7 +601,7 @@ impl<'a> Vm<'a> {
         loop {
             if DEBUG && self.starts[pc] {
                 if let Some(d) = self.debugger.clone() {
-                    d.borrow_mut().statement(self, pc)?;
+                    pc = d.borrow_mut().statement(self, pc)?;
                 }
             }
             let span = self.ir.spans[pc];
@@ -462,6 +621,9 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::Store(slot) => {
+                    if DEBUG {
+                        self.debug_assigned(*slot);
+                    }
                     let mut v = self.pop();
                     if let (Value::Null, Value::Array(a)) = (self.slot_ref(*slot), &v) {
                         // A nullable text that holds null keeps its
@@ -540,6 +702,9 @@ impl<'a> Vm<'a> {
                 Op::Declare(slot, info) => {
                     let v = self.fit(*info, span)?;
                     *self.slot_mut(*slot) = v;
+                    if DEBUG {
+                        self.debug_declared(*slot);
+                    }
                 }
                 // The VM keeps the view's window, its own copy, either way
                 // (LN-1103): what later writes to the array change is
@@ -730,7 +895,12 @@ impl<'a> Vm<'a> {
                     if !self.gives_wide(pc - 1) {
                         self.narrow_arguments(*argc as usize);
                     }
-                    if let Some(v) = self.builtin(*b, *argc as usize, span)? {
+                    let v = if DEBUG && touches_outside(*b) {
+                        self.debug_outside(*b, *argc as usize, span)?
+                    } else {
+                        self.builtin(*b, *argc as usize, span)?
+                    };
+                    if let Some(v) = v {
                         self.stack.push(v);
                     }
                 }
@@ -741,6 +911,9 @@ impl<'a> Vm<'a> {
                     }
                     let frame = self.frames.pop().expect("frame");
                     self.locals.truncate(frame.base);
+                    if DEBUG && self.unassigned.len() > frame.base {
+                        self.unassigned.truncate(frame.base);
+                    }
                     // A text result has its function's capacity, the
                     // largest its `return`s give (LN-195), as natively.
                     if let (

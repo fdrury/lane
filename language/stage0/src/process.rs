@@ -164,6 +164,13 @@ impl<'a> Process<'a> {
         self.exit_status = self.exit_codes.get(index as usize).copied().unwrap_or(1);
     }
 
+    /// Give `next` the files this process has open, for a debugger that
+    /// starts the program again in a new VM and replays it (LN-1585).
+    pub fn hand_over_files(&mut self, next: &mut Process<'_>) {
+        next.files = std::mem::take(&mut self.files);
+        next.next_file = self.next_file;
+    }
+
     /// The process `lane run` runs in: its standard input and error.
     pub fn real(arguments: Vec<Vec<u8>>) -> Process<'static> {
         Process::new(

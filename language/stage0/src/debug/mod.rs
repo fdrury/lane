@@ -16,6 +16,10 @@
 //! for requests and answers them from the VM as it stands (the call
 //! stack, the locals and module values, `evaluate`).
 //!
+//! It steps backwards too (`stepBack`, `reverseContinue`, LN-1585): the
+//! run is replayed from a snapshot of the VM, with what it read from
+//! outside recorded the first time (`replay.rs`).
+//!
 //! Compared: Go's Delve (`dlv dap`) and Python's debugpy speak DAP
 //! themselves, as this does, and an editor's extension only starts
 //! them; C, Rust and Ada leave debugging to gdb or LLDB reading DWARF
@@ -23,6 +27,7 @@
 //! check as Lane means them.
 
 pub mod json;
+mod replay;
 mod values;
 
 #[cfg(test)]
@@ -37,11 +42,13 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use crate::diag::{self, Diagnostic, Severity};
-use crate::ir::Program as Ir;
+use crate::ir::{Builtin, Op, Program as Ir, Slot};
+use crate::process::Process;
 use crate::span::Span;
 use crate::value::{rt, Value, R};
 use crate::vm::{Debugger, Vm};
 use json::Json;
+use replay::{Outputs, Snapshot, Snapshots, Tape};
 use values::Dens;
 
 /// `lane debug --dap`: serve one debugging session on standard input
@@ -190,16 +197,23 @@ impl Wire {
 }
 
 /// The program's standard output or error: each write is an `output`
-/// event, which the editor shows in its debug console.
+/// event, which the editor shows in its debug console, of the bytes it
+/// hasn't shown yet (a replay writes them again, LN-1585).
 struct Stream {
     wire: Rc<Wire>,
     category: &'static str,
+    /// 0 for standard output, 1 for standard error.
+    which: usize,
+    outputs: Rc<RefCell<Outputs>>,
 }
 
 impl Write for Stream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.wire
-            .output(self.category, &String::from_utf8_lossy(buf));
+        let new = self.outputs.borrow_mut().write(self.which, buf.len());
+        if new > 0 {
+            let text = String::from_utf8_lossy(&buf[buf.len() - new..]);
+            self.wire.output(self.category, &text);
+        }
         Ok(buf.len())
     }
 
@@ -229,6 +243,21 @@ struct Launch {
     stop_on_entry: bool,
 }
 
+/// Standard input, read from the launch's `input` file: shared by every
+/// VM a session starts, so a run started again for a replay reads on
+/// from where the first stopped.
+struct SharedInput(Rc<RefCell<std::io::Cursor<Vec<u8>>>>);
+
+impl Read for SharedInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().read(buf)
+    }
+}
+
+/// What a stop at the start of the run says, when stepping back found
+/// nothing before it.
+const START: &str = "the start of the program: nothing ran before it";
+
 /// How the program goes on from a stop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
@@ -243,6 +272,17 @@ enum Mode {
     Entry(u32),
     /// To the next statement shallower than the depth given (`stepOut`).
     Out(usize),
+    /// Back to the position given (`stepBack`, LN-1585), stopping there
+    /// for the reason given and nowhere before it.
+    To(u64, &'static str),
+    /// Looking for the last breakpoint hit before position `to`
+    /// (`reverseContinue`), in the stretch that starts at the snapshot at
+    /// position `from`: the latest found so far.
+    Scan {
+        from: u64,
+        to: u64,
+        found: Option<u64>,
+    },
 }
 
 /// A frame of the stopped program, the innermost first.
@@ -257,6 +297,9 @@ struct FrameInfo {
     /// Where the statement it is in starts: a local declared before it
     /// is shown.
     from: Span,
+    /// The instruction it is at: the statement's first, or its call; a
+    /// local is shown if its declaration's block holds it (LN-1593).
+    pc: Option<u32>,
 }
 
 /// What a variables reference opens.
@@ -305,6 +348,52 @@ struct Session {
     frames: Vec<FrameInfo>,
     refs: Vec<Node>,
     exception: Option<(Diagnostic, String)>,
+    /// Each routine's locals: where each is declared and the block it
+    /// is declared in (`scopes_of`).
+    scopes: Vec<Vec<Option<Scope>>>,
+    /// Stepping backwards (LN-1585): the results from outside, the
+    /// snapshots, the outputs shown, how many statements have started,
+    /// the position stopped at, and the statement each frame was last at.
+    tape: Tape,
+    snapshots: Snapshots,
+    outputs: Rc<RefCell<Outputs>>,
+    count: u64,
+    here: u64,
+    at_depth: Vec<u32>,
+    /// A stop asked to go back: the position to go back to by restoring
+    /// the snapshot before it.
+    back: Option<u64>,
+    /// The run was started again to go back to this position, whose
+    /// snapshot is in the other part of the run (module values or the
+    /// main procedure); and whether this run is ending to start again.
+    pending: Option<u64>,
+    restarting: bool,
+    /// The next stop's description.
+    note: Option<&'static str>,
+}
+
+/// Where a local is declared, and the block its name means something in:
+/// its first instruction and one past its last.
+#[derive(Debug, Clone, Copy)]
+struct Scope {
+    declared: u32,
+    start: u32,
+    end: u32,
+}
+
+/// What a variable declared with no value (R112) shows until it is
+/// assigned (LN-1592).
+const UNASSIGNED: &str = "not assigned yet";
+
+/// A variable not assigned yet, as the variables view shows it.
+fn unassigned(name: &str, ty: String) -> Json {
+    Json::obj([
+        ("name", Json::from(name)),
+        ("value", Json::from(UNASSIGNED)),
+        ("type", Json::from(ty)),
+        ("evaluateName", Json::from(name)),
+        ("variablesReference", Json::from(0i64)),
+    ])
 }
 
 /// The error that ends a run the person ended: never shown.
@@ -333,6 +422,17 @@ impl Session {
             frames: Vec::new(),
             refs: Vec::new(),
             exception: None,
+            scopes: Vec::new(),
+            tape: Tape::default(),
+            snapshots: Snapshots::default(),
+            outputs: Rc::new(RefCell::new(Outputs::default())),
+            count: 0,
+            here: 0,
+            at_depth: Vec::new(),
+            back: None,
+            pending: None,
+            restarting: false,
+            note: None,
         }
     }
 
@@ -419,7 +519,7 @@ impl Session {
             "setExceptionBreakpoints" => self.wire.respond(request, Json::obj([])),
             "pause" | "configurationDone" => self.wire.respond(request, Json::obj([])),
             "stackTrace" | "scopes" | "variables" | "evaluate" | "exceptionInfo" | "continue"
-            | "next" | "stepIn" | "stepOut" => {
+            | "next" | "stepIn" | "stepOut" | "stepBack" | "reverseContinue" => {
                 self.wire.fail(request, "the program is not stopped")
             }
             other => self
@@ -503,6 +603,7 @@ impl Session {
         for s in &ir.stmts {
             self.starts.insert(s.start, s.span);
         }
+        self.scopes = scopes_of(&ir);
         self.sources = loaded.sources;
         Ok(Prepared::Run(Box::new(Launch {
             ir,
@@ -672,13 +773,21 @@ impl Session {
     /// Stop the program: tell the client why, then answer its requests
     /// until it says to go on.
     fn stop(&mut self, vm: &Vm<'_>, reason: &str, top: Span, exception: Option<&Diagnostic>) {
-        self.frames = frames_of(vm, top);
+        let top_pc = self
+            .at_depth
+            .get(vm.debug_depth())
+            .copied()
+            .filter(|&pc| pc != u32::MAX);
+        self.frames = frames_of(vm, top, top_pc);
         self.refs.clear();
         let mut body = Json::obj([
             ("reason", Json::from(reason)),
             ("threadId", Json::from(1i64)),
             ("allThreadsStopped", Json::from(true)),
         ]);
+        if let Some(note) = self.note.take() {
+            body.set("description", Json::from(note));
+        }
         self.exception = exception.map(|d| (d.clone(), self.sources.render(d)));
         if let Some((d, text)) = &self.exception {
             body.set(
@@ -722,6 +831,46 @@ impl Session {
                 }
                 "stepOut" => {
                     go(self, Mode::Out(depth), Json::obj([]));
+                    break;
+                }
+                // Back to the statement that started before this one
+                // (LN-1585), in whatever routine it is.
+                "stepBack" | "reverseContinue" if self.snapshots.len() == 0 => {
+                    self.wire.fail(
+                        &request,
+                        "nothing ran before this: there is nowhere to go back to",
+                    );
+                }
+                "stepBack" => {
+                    let target = self.here.saturating_sub(1);
+                    if self.here == 0 {
+                        self.note = Some(START);
+                    }
+                    go(self, Mode::To(target, "step"), Json::obj([]));
+                    self.back = Some(target);
+                    break;
+                }
+                // Back to the last place before this one a breakpoint
+                // would have stopped: each stretch between snapshots is
+                // replayed, the latest first, until one has a hit.
+                "reverseContinue" => {
+                    let (mode, back) = match self.here.checked_sub(1) {
+                        None => {
+                            self.note = Some(START);
+                            (Mode::To(0, "step"), 0)
+                        }
+                        Some(last) => {
+                            let from = self.snapshots.before(last).pos;
+                            let mode = Mode::Scan {
+                                from,
+                                to: self.here,
+                                found: None,
+                            };
+                            (mode, from)
+                        }
+                    };
+                    go(self, mode, Json::obj([]));
+                    self.back = Some(back);
                     break;
                 }
                 "disconnect" => {
@@ -849,15 +998,22 @@ impl Session {
         Json::obj([("scopes", Json::Arr(scopes))])
     }
 
-    /// The locals of frame `frame` that are declared by where it is: its
-    /// parameters, and each local whose declaration comes before it.
-    fn locals(&self, vm: &Vm<'_>, frame: usize) -> Vec<(usize, Value)> {
+    /// The locals of frame `frame` whose names mean something where it
+    /// is: its parameters, and each local declared before it in a block
+    /// that holds it (LN-1593), a for-each's item only in its loop. Each
+    /// with its value, or `None` if it was declared with no value and
+    /// hasn't been assigned (LN-1592).
+    fn locals(&self, vm: &Vm<'_>, frame: usize) -> Vec<(usize, Option<Value>)> {
         let Some(f) = self.frames.get(frame) else {
             return Vec::new();
         };
-        let Some(info) = f.func.and_then(|i| vm.ir().funcs.get(i as usize)) else {
+        let Some(func) = f.func else {
             return Vec::new();
         };
+        let Some(info) = vm.ir().funcs.get(func as usize) else {
+            return Vec::new();
+        };
+        let scopes = self.scopes.get(func as usize);
         info.locals
             .iter()
             .enumerate()
@@ -865,12 +1021,23 @@ impl Session {
                 let at = slot.name.span;
                 // A slot the lowering made for itself has no place in the
                 // source.
-                at.line > 0
-                    && (*k < info.params as usize
-                        || at.file != f.span.file
-                        || (at.line, at.col) < (f.from.line, f.from.col))
+                if at.line == 0 {
+                    return false;
+                }
+                if *k < info.params as usize {
+                    return true;
+                }
+                match (scopes.and_then(|s| s.get(*k)).copied().flatten(), f.pc) {
+                    (Some(s), Some(pc)) => s.start <= pc && pc < s.end && s.declared < pc,
+                    // No declaring instruction found, or no instruction to
+                    // compare with: by position in the source.
+                    _ => at.file != f.span.file || (at.line, at.col) < (f.from.line, f.from.col),
+                }
             })
-            .filter_map(|(k, _)| vm.debug_local(f.base, k).map(|v| (k, v.clone())))
+            .filter_map(|(k, _)| {
+                let v = vm.debug_local(f.base, k)?;
+                Some((k, (!vm.debug_unassigned(f.base, k)).then(|| v.clone())))
+            })
             .collect()
     }
 
@@ -893,6 +1060,13 @@ impl Session {
                     let slot = &vm.ir().funcs[func].locals[k];
                     let den = self.dens.at(slot.name.span);
                     let range = slot.range;
+                    let Some(v) = v else {
+                        shown.push(unassigned(
+                            &slot.name.text,
+                            values::type_name(Some(&slot.ty), &Value::Null, den, range),
+                        ));
+                        continue;
+                    };
                     shown.push(self.variable(
                         &slot.name.text,
                         slot.name.text.clone(),
@@ -1012,6 +1186,15 @@ impl Session {
             for (k, v) in self.locals(vm, frame) {
                 let slot = &vm.ir().funcs[func as usize].locals[k];
                 if slot.name.norm == name {
+                    let Some(v) = v else {
+                        let den = self.dens.at(slot.name.span);
+                        let ty = values::type_name(Some(&slot.ty), &Value::Null, den, slot.range);
+                        return Ok(Json::obj([
+                            ("result", Json::from(UNASSIGNED)),
+                            ("type", Json::from(ty)),
+                            ("variablesReference", Json::from(0i64)),
+                        ]));
+                    };
                     found = Some((
                         v,
                         Some(slot.ty.clone()),
@@ -1073,8 +1256,98 @@ impl Session {
     }
 }
 
+impl Session {
+    /// A run (the first, or one started again to go back) begins: nothing
+    /// has started, read or been written yet.
+    fn begin_run(&mut self) {
+        self.count = 0;
+        self.tape.at = 0;
+        self.outputs.borrow_mut().written = [0, 0];
+        self.at_depth.clear();
+    }
+
+    /// Put the VM back as it was at the snapshot before position
+    /// `target`: the instruction to go on from.
+    fn restore(&mut self, vm: &mut Vm<'_>, target: u64) -> usize {
+        let snap = self.snapshots.before(target);
+        vm.debug_restore(&snap.state);
+        self.count = snap.pos + 1;
+        self.tape.at = snap.tape_at;
+        self.outputs.borrow_mut().written = snap.written;
+        self.at_depth.clone_from(&snap.starts);
+        snap.pc
+    }
+
+    /// At position `pos`, the statement at `pc`: stop if the mode says
+    /// to, and answer the person. A position to go back to, if that is
+    /// what they asked for.
+    fn decide(&mut self, vm: &Vm<'_>, pc: usize, pos: u64) -> Option<u64> {
+        let at = pc as u32;
+        let depth = level(vm);
+        let reason = match self.mode {
+            Mode::To(target, reason) => (pos >= target).then_some(reason),
+            Mode::Scan { from, to, found } => {
+                let found = match self.stop_at.contains(&at) && pos < to {
+                    true => Some(pos),
+                    false => found,
+                };
+                if pos + 1 < to {
+                    self.mode = Mode::Scan { from, to, found };
+                    return None;
+                }
+                // The stretch is replayed: go to its last hit, or look in
+                // the stretch before it.
+                let (target, reason) = match found {
+                    Some(p) => (p, "breakpoint"),
+                    None if from == 0 => {
+                        self.note = Some(START);
+                        (0, "step")
+                    }
+                    None => {
+                        let before = self.snapshots.before(from - 1).pos;
+                        self.mode = Mode::Scan {
+                            from: before,
+                            to: from,
+                            found: None,
+                        };
+                        return Some(before);
+                    }
+                };
+                if target != pos {
+                    self.mode = Mode::To(target, reason);
+                    return Some(target);
+                }
+                Some(reason)
+            }
+            _ if self.stop_at.contains(&at) => Some("breakpoint"),
+            Mode::Run => None,
+            Mode::In(reason) => Some(reason),
+            Mode::Entry(main) => vm
+                .debug_frames()
+                .first()
+                .is_some_and(|f| f.func == main)
+                .then_some("entry"),
+            Mode::Over(d) => (depth <= d).then_some("step"),
+            Mode::Out(d) => (depth < d).then_some("step"),
+        };
+        let reason = reason?;
+        self.here = pos;
+        let span = self.starts.get(&at).copied().unwrap_or(vm.ir().spans[pc]);
+        self.stop(vm, reason, span, None);
+        self.back.take()
+    }
+
+    /// The run failed a check: stop where it failed. A position to go back
+    /// to, if the person asked to.
+    fn failed(&mut self, vm: &Vm<'_>, d: &Diagnostic) -> Option<u64> {
+        self.here = self.count;
+        self.stop(vm, "exception", d.span, Some(d));
+        self.back.take()
+    }
+}
+
 impl Debugger for Session {
-    fn statement(&mut self, vm: &Vm<'_>, pc: usize) -> R<()> {
+    fn statement(&mut self, vm: &mut Vm<'_>, pc: usize) -> R<usize> {
         self.poll();
         // A breakpoint set while running waits in `deferred` for the
         // program it is set against.
@@ -1093,50 +1366,80 @@ impl Debugger for Session {
         if self.ended {
             return Err(ended_by_debugger());
         }
-        let depth = level(vm);
-        let at = pc as u32;
-        let reason = if self.stop_at.contains(&at) {
-            Some("breakpoint")
-        } else {
-            match self.mode {
-                Mode::Run => None,
-                Mode::In(reason) => Some(reason),
-                Mode::Entry(main) => vm
-                    .debug_frames()
-                    .first()
-                    .is_some_and(|f| f.func == main)
-                    .then_some("entry"),
-                Mode::Over(d) => (depth <= d).then_some("step"),
-                Mode::Out(d) => (depth < d).then_some("step"),
+        let mut pc = pc;
+        match self.pending {
+            // Started again to go back to a snapshot of the main
+            // procedure: the module values' code runs first, silently.
+            Some(target) => {
+                let part = self.snapshots.before(target).state.in_module_values();
+                if part != vm.debug_in_module_values() {
+                    return Ok(pc);
+                }
+                self.pending = None;
+                pc = self.restore(vm, target);
             }
-        };
-        if let Some(reason) = reason {
-            let span = self.starts.get(&at).copied().unwrap_or(vm.ir().spans[pc]);
-            self.stop(vm, reason, span, None);
+            None => self.count += 1,
+        }
+        loop {
+            let pos = self.count - 1;
+            let depth = vm.debug_depth();
+            self.at_depth.resize(depth + 1, u32::MAX);
+            self.at_depth[depth] = pc as u32;
+            let module_values = vm.debug_in_module_values();
+            if self.snapshots.due(pos, module_values) {
+                let written = self.outputs.borrow().written;
+                self.snapshots.take(
+                    Snapshot::new(
+                        pos,
+                        pc,
+                        vm.debug_state(),
+                        self.tape.at,
+                        written,
+                        self.at_depth.clone(),
+                    ),
+                    self.tape.bytes(),
+                );
+            }
+            let back = self.decide(vm, pc, pos);
             if self.ended {
                 return Err(ended_by_debugger());
             }
+            let Some(target) = back else {
+                return Ok(pc);
+            };
+            if self.snapshots.before(target).state.in_module_values() == module_values {
+                pc = self.restore(vm, target);
+                continue;
+            }
+            // The snapshot is in the module values' code and this is the
+            // main procedure: start the run again (`run`).
+            self.pending = Some(target);
+            self.restarting = true;
+            return Err(ended_by_debugger());
         }
-        Ok(())
+    }
+
+    fn replayed(&mut self, _b: Builtin) -> Option<R<Option<Value>>> {
+        self.tape.replayed()
+    }
+
+    fn record(&mut self, b: Builtin, result: &R<Option<Value>>) {
+        self.tape.record(b, result);
     }
 }
 
 /// Run the launched program under the session, then report how it ended
-/// as `lane run` would.
+/// as `lane run` would. A run is started again, its files handed on, when
+/// the person goes back to a snapshot the running VM can't be put back to.
 fn run(session: &Rc<RefCell<Session>>, wire: &Rc<Wire>, launch: &Launch) {
-    let mut out = Stream {
+    let outputs = session.borrow().outputs.clone();
+    let stream = |category, which| Stream {
         wire: wire.clone(),
-        category: "stdout",
+        category,
+        which,
+        outputs: outputs.clone(),
     };
-    let mut process = crate::process::Process::new(
-        launch.arguments.clone(),
-        Box::new(std::io::Cursor::new(launch.input.clone())),
-        Box::new(Stream {
-            wire: wire.clone(),
-            category: "stderr",
-        }),
-    );
-    process.exit_codes = launch.exit_codes.clone();
+    let input = Rc::new(RefCell::new(std::io::Cursor::new(launch.input.clone())));
     let main = launch
         .ir
         .func_index
@@ -1147,28 +1450,57 @@ fn run(session: &Rc<RefCell<Session>>, wire: &Rc<Wire>, launch: &Launch) {
         (true, None) => Mode::In("entry"),
         _ => Mode::Run,
     };
-    let (diags, code) = {
+    let mut files: Option<Process<'static>> = None;
+    let (diags, code) = loop {
+        let mut out = stream("stdout", 0);
+        let mut process = Process::new(
+            launch.arguments.clone(),
+            Box::new(SharedInput(input.clone())),
+            Box::new(stream("stderr", 1)),
+        );
+        process.exit_codes = launch.exit_codes.clone();
+        if let Some(mut f) = files.take() {
+            f.hand_over_files(&mut process);
+        }
+        session.borrow_mut().begin_run();
         let mut vm = Vm::new(&launch.ir, launch.base.clone(), &mut out);
         vm.process = process;
         vm.attach(session.clone());
-        match vm.run_entry(&launch.entry) {
-            Ok(()) => (launch.warnings.clone(), Some(vm.process.exit_status)),
-            Err(_) if session.borrow().ended => (Vec::new(), None),
+        let result = vm.run_entry(&launch.entry);
+        let again = std::mem::take(&mut session.borrow_mut().restarting);
+        let ended = match result {
+            _ if again => None,
+            Ok(()) => Some((launch.warnings.clone(), Some(vm.process.exit_status))),
+            Err(_) if session.borrow().ended => Some((Vec::new(), None)),
             Err(d) => {
                 // A failed check stops the program where it failed, with
                 // its frames still there to look at, before it ends.
                 let d = d.at_run_time();
-                session
-                    .borrow_mut()
-                    .stop(&vm, "exception", d.span, Some(&d));
-                if session.borrow().ended {
-                    (Vec::new(), None)
-                } else {
-                    let code = diag::exit::of_failure(std::slice::from_ref(&d));
-                    (vec![d], Some(code))
+                let back = session.borrow_mut().failed(&vm, &d);
+                let mut s = session.borrow_mut();
+                match back {
+                    _ if s.ended => Some((Vec::new(), None)),
+                    Some(target) => {
+                        s.pending = Some(target);
+                        None
+                    }
+                    None => {
+                        let code = diag::exit::of_failure(std::slice::from_ref(&d));
+                        Some((vec![d], Some(code)))
+                    }
                 }
             }
+        };
+        if let Some(ended) = ended {
+            break ended;
         }
+        let mut kept = Process::new(
+            Vec::new(),
+            Box::new(std::io::empty()),
+            Box::new(std::io::sink()),
+        );
+        vm.process.hand_over_files(&mut kept);
+        files = Some(kept);
     };
     let s = session.borrow();
     let stderr: String = diags.iter().map(|d| s.sources.render(d)).collect();
@@ -1189,8 +1521,9 @@ fn level(vm: &Vm<'_>) -> usize {
 }
 
 /// The stopped program's frames, the innermost first: each at the call
-/// it is in, and the innermost at `top`.
-fn frames_of(vm: &Vm<'_>, top: Span) -> Vec<FrameInfo> {
+/// it is in, and the innermost at `top`, in the statement that starts at
+/// `top_pc`.
+fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
     let running = vm.debug_frames();
     if running.is_empty() {
         return vec![FrameInfo {
@@ -1199,10 +1532,15 @@ fn frames_of(vm: &Vm<'_>, top: Span) -> Vec<FrameInfo> {
             base: 0,
             span: top,
             from: top,
+            pc: top_pc,
         }];
     }
     let mut frames = Vec::new();
     for (k, f) in running.iter().enumerate().rev() {
+        let pc = match running.get(k + 1) {
+            Some(inner) => Some(inner.return_pc.saturating_sub(1)),
+            None => top_pc,
+        };
         let (span, from) = match running.get(k + 1) {
             // A caller is at its call, in the innermost statement that
             // holds the call.
@@ -1230,9 +1568,53 @@ fn frames_of(vm: &Vm<'_>, top: Span) -> Vec<FrameInfo> {
             base: f.base,
             span,
             from,
+            pc,
         });
     }
     frames
+}
+
+/// Each routine's locals: the first instruction that declares each, and
+/// the block it is declared in, the innermost of `Program::blocks` that
+/// holds the declaration; a for-each's item is declared in its loop's own
+/// code, so its block is the loop (LN-1593). `None` for a parameter or a
+/// slot no instruction declares.
+fn scopes_of(ir: &Ir) -> Vec<Vec<Option<Scope>>> {
+    let innermost = |spans: &mut dyn Iterator<Item = (u32, u32)>, at: u32| {
+        spans
+            .filter(|&(start, end)| start <= at && at < end)
+            .min_by_key(|&(start, end)| end - start)
+    };
+    ir.funcs
+        .iter()
+        .map(|f| {
+            let mut scopes = vec![None; f.locals.len()];
+            for at in f.entry..f.end.min(ir.code.len() as u32) {
+                let (slot, each) = match ir.code[at as usize] {
+                    Op::Declare(Slot::Local(k), _) | Op::DeclareView(Slot::Local(k), _) => {
+                        (k, false)
+                    }
+                    Op::EachItem(_, _, k) => (k, true),
+                    _ => continue,
+                };
+                let Some(scope @ None) = scopes.get_mut(slot as usize) else {
+                    continue;
+                };
+                let block = if each {
+                    innermost(&mut ir.stmts.iter().map(|s| (s.start, s.end)), at)
+                } else {
+                    innermost(&mut ir.blocks.iter().map(|b| (b.0, b.1)), at)
+                };
+                let (start, end) = block.unwrap_or((f.entry, f.end));
+                *scope = Some(Scope {
+                    declared: at,
+                    start,
+                    end,
+                });
+            }
+            scopes
+        })
+        .collect()
 }
 
 /// The statements a breakpoint on `line` of file `file` stops at: those
@@ -1305,7 +1687,7 @@ fn capabilities() -> Json {
         ("supportsExceptionInfoRequest", Json::from(true)),
         ("supportsTerminateRequest", Json::from(true)),
         ("supportsSteppingGranularity", Json::from(false)),
-        ("supportsStepBack", Json::from(false)),
+        ("supportsStepBack", Json::from(true)),
         ("exceptionBreakpointFilters", Json::Arr(Vec::new())),
     ])
 }
