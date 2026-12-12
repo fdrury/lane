@@ -5204,9 +5204,11 @@ comes first, and the VS Code extension starts it as its debugger
   so a file is written once and output already shown isn't shown again.
   The VM's state is kept every 10,000 statements (more, as snapshots
   grow), in a budget of 256 MiB, over which every other snapshot is
-  dropped (LN-1603). `stepBack` goes to the statement that ran just
-  before, wherever it is (from the line after a call, into the callee's
-  `return`; whether it should step over is LN-1602); `reverseContinue`
+  dropped (LN-1603). `stepBack` goes to the last statement that started
+  at this depth or shallower, so it steps back over a call as Step Over
+  steps forward over one, and from a routine's first statement out to
+  its call (decided, LN-1602 (b); from a failed check, to the statement
+  that failed); stepping back into a call is LN-1620. `reverseContinue`
   to the last earlier place a breakpoint set now would stop, or the
   program's start. Both work from a failed check: the question is how a
   value got out of range. Going forward again replays the same run

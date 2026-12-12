@@ -197,6 +197,9 @@ pub struct Snapshot {
     pub written: [usize; 2],
     /// The statement each frame was last at (`Session::starts`).
     pub starts: Vec<u32>,
+    /// The last statement started at each depth or shallower
+    /// (`Session::latest`), before this one.
+    pub latest: Vec<Option<u64>>,
     /// The values it keeps that the snapshots before it don't share.
     cells: usize,
 }
@@ -209,6 +212,7 @@ impl Snapshot {
         tape_at: usize,
         written: [usize; 2],
         starts: Vec<u32>,
+        latest: Vec<Option<u64>>,
     ) -> Snapshot {
         Snapshot {
             pos,
@@ -217,6 +221,7 @@ impl Snapshot {
             tape_at,
             written,
             starts,
+            latest,
             cells: 0,
         }
     }

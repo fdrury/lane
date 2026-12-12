@@ -732,7 +732,7 @@ procedure main(void) {
 ";
 
 #[test]
-fn stepping_back_goes_to_the_statement_before_even_in_a_call() {
+fn stepping_back_goes_over_a_call_as_step_over_does() {
     let f = Folder::new("back", &[("main.lane", STEPS)]);
     let file = f.path("main.lane");
     let mut c = Client::launch(&file, &[main_arg()]);
@@ -743,24 +743,11 @@ fn stepping_back_goes_to_the_statement_before_even_in_a_call() {
     c.event("stopped");
     assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
     assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "9");
-    // Back from the statement after a call: the callee's last statement.
+    // Back from the statement after a call: over the call, to the
+    // statement that makes it (LN-1602 (b)), where the element it changes
+    // still has its old value.
     c.go("stepBack");
     assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
-    assert_eq!(
-        c.stack(),
-        vec![
-            ("squared__count_i".to_string(), 4),
-            ("main".to_string(), 16)
-        ]
-    );
-    assert_eq!(value_of(&mut c, "result__count_i"), "9");
-    c.go("stepBack");
-    c.event("stopped");
-    assert_eq!(c.stack()[0], ("squared__count_i".to_string(), 3));
-    // Back across the call to the statement that makes it: the element
-    // it changes still has its old value.
-    c.go("stepBack");
-    c.event("stopped");
     assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
     assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "1");
     let scope = c.scope(0, "Locals");
@@ -771,6 +758,22 @@ fn stepping_back_goes_to_the_statement_before_even_in_a_call() {
     c.event("stopped");
     assert_eq!(c.stack(), vec![("main".to_string(), 17)]);
     assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "9");
+    // Back to a breakpoint in the callee, then back from its first
+    // statement: out to the statement that called it.
+    c.breakpoints(&file, &[3]);
+    c.go("reverseContinue");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("breakpoint"));
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("squared__count_i".to_string(), 3),
+            ("main".to_string(), 16)
+        ]
+    );
+    c.go("stepBack");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    c.breakpoints(&file, &[]);
     c.go("continue");
     assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
     // Each line once, though some were written again by the replay.

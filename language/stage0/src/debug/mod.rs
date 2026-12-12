@@ -360,6 +360,12 @@ struct Session {
     count: u64,
     here: u64,
     at_depth: Vec<u32>,
+    /// At each depth (`level`), the position of the last statement that
+    /// started at that depth or shallower: where Step Back goes, as Step
+    /// Over goes forward (LN-1602 (b)).
+    latest: Vec<Option<u64>>,
+    /// That position for the statement stopped at, before it started.
+    over_back: Option<u64>,
     /// A stop asked to go back: the position to go back to by restoring
     /// the snapshot before it.
     back: Option<u64>,
@@ -429,6 +435,8 @@ impl Session {
             count: 0,
             here: 0,
             at_depth: Vec::new(),
+            latest: Vec::new(),
+            over_back: None,
             back: None,
             pending: None,
             restarting: false,
@@ -833,16 +841,21 @@ impl Session {
                     go(self, Mode::Out(depth), Json::obj([]));
                     break;
                 }
-                // Back to the statement that started before this one
-                // (LN-1585), in whatever routine it is.
                 "stepBack" | "reverseContinue" if self.snapshots.len() == 0 => {
                     self.wire.fail(
                         &request,
                         "nothing ran before this: there is nowhere to go back to",
                     );
                 }
+                // Back over a call, as Step Over goes forward over one
+                // (LN-1602 (b)): the last statement started at this depth
+                // or shallower. From a failed check, the statement that
+                // failed.
                 "stepBack" => {
-                    let target = self.here.saturating_sub(1);
+                    let target = match &self.exception {
+                        Some(_) => self.here.saturating_sub(1),
+                        None => self.over_back.unwrap_or(0),
+                    };
                     if self.here == 0 {
                         self.note = Some(START);
                     }
@@ -1264,6 +1277,7 @@ impl Session {
         self.tape.at = 0;
         self.outputs.borrow_mut().written = [0, 0];
         self.at_depth.clear();
+        self.latest.clear();
     }
 
     /// Put the VM back as it was at the snapshot before position
@@ -1275,6 +1289,7 @@ impl Session {
         self.tape.at = snap.tape_at;
         self.outputs.borrow_mut().written = snap.written;
         self.at_depth.clone_from(&snap.starts);
+        self.latest.clone_from(&snap.latest);
         snap.pc
     }
 
@@ -1396,9 +1411,21 @@ impl Debugger for Session {
                         self.tape.at,
                         written,
                         self.at_depth.clone(),
+                        self.latest.clone(),
                     ),
                     self.tape.bytes(),
                 );
+            }
+            // The last statement at this depth or shallower before this
+            // one, then this one is it, at this depth and every deeper one.
+            let lv = level(vm);
+            if self.latest.len() <= lv {
+                let fill = self.latest.last().copied().flatten();
+                self.latest.resize(lv + 1, fill);
+            }
+            self.over_back = self.latest[lv];
+            for slot in &mut self.latest[lv..] {
+                *slot = Some(pos);
             }
             let back = self.decide(vm, pc, pos);
             if self.ended {

@@ -112,9 +112,12 @@ What you get:
   frame still there to look at. Continuing ends the program with exit
   code 70, as `lane run` would.
 - The program's output in the Debug Console, standard error in red.
-- Stepping backwards (LN-1585): Step Back goes to the statement that ran
-  just before, into a call if the statement before was the call's last,
-  and Reverse Continue to the last place before this one where a
+- Stepping backwards (LN-1585): Step Back goes to the statement before
+  this one in the same routine, over a call as Step Over (F10) goes
+  forward over one, or out to the statement that called this routine
+  if this is its first (LN-1602); to go back into a call, set a
+  breakpoint in it and use Reverse Continue (a Step Back Into button is
+  LN-1620). Reverse Continue goes to the last place before this one where a
   breakpoint stops (the breakpoints set now), or to the program's start
   if there is none. Both work from a failed check, to see how a value
   got out of its range. Going on forward after going back replays the
