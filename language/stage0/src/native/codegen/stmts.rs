@@ -65,7 +65,9 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
         | Op::LengthDim(_)
         | Op::Transpose(_)
         | Op::Binary(_)
+        | Op::WideBinary(_)
         | Op::Negate
+        | Op::WideNegate
         | Op::Not
         | Op::LogicStart(..)
         | Op::LogicEnd(_)
@@ -78,6 +80,7 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
         | Op::FitLike
         | Op::Call(..)
         | Op::CallBuiltin(..)
+        | Op::WideBuiltin(..)
         | Op::Return
         | Op::ReturnValue
         | Op::Check(_)

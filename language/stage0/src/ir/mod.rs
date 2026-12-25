@@ -172,6 +172,14 @@ pub enum Op {
     /// a method of its first argument, R85).
     Call(u32, u8, bool),
     CallBuiltin(Builtin, u8),
+    /// The VM's own forms of `Binary`, `Negate` and `CallBuiltin` where
+    /// the instruction's type is 128 bits (LN-1582): the VM puts them in
+    /// its copy of the code when it loads it (`vm::quickened`), so the
+    /// 64-bit forms ask no question of width as they run. Never lowered,
+    /// printed, read, or compiled.
+    WideBinary(BinOp),
+    WideNegate,
+    WideBuiltin(Builtin, u8),
     Return,
     ReturnValue,
     /// Pop a condition; if false, raise the numbered contract failure.
@@ -634,7 +642,12 @@ impl Program {
         };
         match &self.code[at as usize] {
             Op::Pop => (1, false),
-            Op::IsNull(_) | Op::Not | Op::Negate | Op::Convert(_) | Op::RangeCheck(_) => (1, true),
+            Op::IsNull(_)
+            | Op::Not
+            | Op::Negate
+            | Op::WideNegate
+            | Op::Convert(_)
+            | Op::RangeCheck(_) => (1, true),
             Op::First => (0, true),
             Op::Last => (1, true),
             Op::MakeRecord(_, layout) => (self.layouts[*layout as usize].len(), true),
@@ -650,7 +663,7 @@ impl Program {
             Op::StoreIndex(_, n) => (*n as usize + 1, false),
             Op::LengthOf(_, n, _) => (*n as usize, true),
             Op::LengthTop(_) | Op::LengthDim(_) | Op::Transpose(_) => (1, true),
-            Op::Binary(_) => (2, true),
+            Op::Binary(_) | Op::WideBinary(_) => (2, true),
             Op::LogicStart(..) => (0, false),
             Op::LogicEnd(_) => (2, true),
             Op::Jump(_) => (0, false),
@@ -659,7 +672,9 @@ impl Program {
             Op::MakeFill(n) => (*n as usize + 1, true),
             Op::FillLike | Op::FitLike => (2, true),
             Op::Call(f, argc, _) => (*argc as usize, self.funcs[*f as usize].gives),
-            Op::CallBuiltin(b, argc) => (*argc as usize, builtin_gives(*b)),
+            Op::CallBuiltin(b, argc) | Op::WideBuiltin(b, argc) => {
+                (*argc as usize, builtin_gives(*b))
+            }
             Op::Return => (0, false),
             Op::ReturnValue => (1, false),
             Op::Check(_) => (1, false),
@@ -921,8 +936,8 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::LengthOf(_, _, false) | Op::LengthTop(false) | Op::LengthDim(_) => "length",
         Op::Transpose(_) => "transpose",
         Op::LengthOf(_, _, true) | Op::LengthTop(true) => "size",
-        Op::Binary(op) => binop_name(*op),
-        Op::Negate => "neg",
+        Op::Binary(op) | Op::WideBinary(op) => binop_name(*op),
+        Op::Negate | Op::WideNegate => "neg",
         Op::Not => "not",
         Op::LogicStart(BinOp::And, _) => "and_then",
         Op::LogicStart(..) => "or_else",
@@ -936,7 +951,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::FillLike => "fill_like",
         Op::FitLike => "fit_like",
         Op::Call(..) => "call",
-        Op::CallBuiltin(..) => "builtin",
+        Op::CallBuiltin(..) | Op::WideBuiltin(..) => "builtin",
         Op::Return => "return",
         Op::ReturnValue => "return_value",
         Op::Check(_) => "check",

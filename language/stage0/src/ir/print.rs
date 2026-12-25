@@ -709,6 +709,7 @@ fn op_text(ir: &Program, op: &Op) -> String {
         | Op::Last
         | Op::LengthTop(_)
         | Op::Negate
+        | Op::WideNegate
         | Op::Not
         | Op::LogicEnd(_)
         | Op::FillLike
@@ -746,8 +747,8 @@ fn op_text(ir: &Program, op: &Op) -> String {
         }
         Op::LengthDim(k) => format!("dim{k}"),
         Op::Transpose(o) => format!("order#{o}"),
-        Op::Binary(BinOp::Div(r)) => rounding_name(*r).to_string(),
-        Op::Binary(_) => String::new(),
+        Op::Binary(BinOp::Div(r)) | Op::WideBinary(BinOp::Div(r)) => rounding_name(*r).to_string(),
+        Op::Binary(_) | Op::WideBinary(_) => String::new(),
         Op::LogicStart(_, t) | Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) => {
             format!("-> {t}")
         }
@@ -760,7 +761,9 @@ fn op_text(ir: &Program, op: &Op) -> String {
                 .map_or("?".to_string(), |f| name_text(&f.name));
             format!("{callee} {argc}{}", if *method { " method" } else { "" })
         }
-        Op::CallBuiltin(b, argc) => format!("{} {argc}", builtin_token(*b)),
+        Op::CallBuiltin(b, argc) | Op::WideBuiltin(b, argc) => {
+            format!("{} {argc}", builtin_token(*b))
+        }
         Op::Check(id) | Op::Fail(id) | Op::FallOff(id) => format!("failure#{id}"),
         Op::RecursionEnter(c, n) => format!("cycle#{c} failure#{n}"),
         Op::CheckParamLen(k, depth) => format!("L{k} depth {depth}"),

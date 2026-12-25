@@ -2006,7 +2006,9 @@ fn check_refs(ir: &Program, header: &Header, lines: &[usize]) -> Result<(), Fail
             | Op::LengthTop(_)
             | Op::LengthDim(_)
             | Op::Binary(_)
+            | Op::WideBinary(_)
             | Op::Negate
+            | Op::WideNegate
             | Op::Not
             | Op::LogicEnd(_)
             | Op::LogicStart(..)
@@ -2018,6 +2020,7 @@ fn check_refs(ir: &Program, header: &Header, lines: &[usize]) -> Result<(), Fail
             | Op::FillLike
             | Op::FitLike
             | Op::CallBuiltin(..)
+            | Op::WideBuiltin(..)
             | Op::Return
             | Op::ReturnValue
             | Op::CovStmt(_)

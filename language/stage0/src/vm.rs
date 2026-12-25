@@ -157,6 +157,9 @@ pub struct Vm<'a> {
     /// `WIDE` for a 128-bit value (or a nullable one), `NARROW` for a
     /// 64-bit whole number, `OTHER` for anything else.
     widths: Vec<u8>,
+    /// The code as the VM runs it (`quickened`): the program's, with the
+    /// 128-bit forms of the instructions whose width matters (LN-1582).
+    code: Rc<[Op]>,
     /// Coverage counts, for a program lowered with `ir::lower_covered`.
     cov: Option<Box<crate::taster::Hits>>,
     /// Arguments, standard input and error, and the exit status.
@@ -176,6 +179,16 @@ pub struct Vm<'a> {
 
 impl<'a> Vm<'a> {
     pub fn new(ir: &'a Ir, base_dir: PathBuf, out: &'a mut dyn Write) -> Self {
+        let widths: Vec<u8> = ir
+            .types
+            .iter()
+            .map(|&t| match ir.type_table[t as usize].present() {
+                crate::types::Type::Wide => WIDE,
+                crate::types::Type::Whole => NARROW,
+                _ => OTHER,
+            })
+            .collect();
+        let code = quickened(&ir.code, &widths);
         Vm {
             ir,
             stack: Vec::with_capacity(256),
@@ -185,15 +198,8 @@ impl<'a> Vm<'a> {
             cycles: vec![(0, Vec::new()); ir.cycles.len()],
             base_dir,
             out,
-            widths: ir
-                .types
-                .iter()
-                .map(|&t| match ir.type_table[t as usize].present() {
-                    crate::types::Type::Wide => WIDE,
-                    crate::types::Type::Whole => NARROW,
-                    _ => OTHER,
-                })
-                .collect(),
+            widths,
+            code,
             cov: None,
             process: Process::real(Vec::new()),
             #[cfg(test)]
@@ -501,36 +507,48 @@ impl<'a> Vm<'a> {
         self.widths.get(at) == Some(&WIDE)
     }
 
-    /// A binary operation off the fast path (`fast_binary`): one whose
-    /// static type is 128 bits is done in 128 bits, whichever form holds
-    /// its operands, and a 64-bit one's operands fit 64 bits (LN-1403).
-    #[inline(never)]
-    fn binary_at(&self, at: usize, op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
-        let (l, r) = match self.widths[at] {
-            WIDE => (l.widened(), r.widened()),
-            NARROW => (l.narrowed(), r.narrowed()),
-            _ => (l, r),
-        };
-        operators::binary(op, l, r, span)
+    /// `minimum`, `maximum` and `absolute_value` of 64-bit numbers on the
+    /// stack, done in place, as `builtins::run` does them (LN-1582): false
+    /// if the built-in is another, or its arguments need the general way.
+    #[inline]
+    fn fast_builtin(&mut self, b: Builtin) -> bool {
+        let n = self.stack.len();
+        match (b, &self.stack[..]) {
+            (Builtin::Minimum | Builtin::Maximum, [.., Value::Int(x), Value::Int(y)]) => {
+                let (x, y) = (*x, *y);
+                // `minimum` takes the left one only when it is less,
+                // `maximum` unless it is less.
+                let v = if (b == Builtin::Minimum) == (x < y) {
+                    x
+                } else {
+                    y
+                };
+                self.stack.truncate(n - 1);
+                self.stack[n - 2] = Value::Int(v);
+                true
+            }
+            (Builtin::AbsoluteValue, [.., Value::Int(x)]) if *x != i64::MIN => {
+                self.stack[n - 1] = Value::Int(x.abs());
+                true
+            }
+            _ => false,
+        }
     }
 
-    /// `-x` of a whole number at the width of instruction `at`.
-    #[cold]
-    #[inline(never)]
-    fn negate_whole(&self, at: usize, v: Value, span: Span) -> R<Value> {
-        match (v, self.gives_wide(at)) {
-            (Value::Int(i), true) => operators::negate_wide(i128::from(i), span),
-            (Value::Wide(i), true) => operators::negate_wide(i, span),
-            (v, _) => match v.narrowed() {
-                Value::Int(i) => operators::negate(i, span),
-                Value::Wide(i) => operators::negate_wide(i, span),
-                v => Err(rt(
-                    "L1010",
-                    span,
-                    format!("invalid operand: a {}", v.kind()),
-                )),
-            },
+    /// The top `n` values, the arguments of a built-in, and its result
+    /// pushed if it gives one; a debugger hears of one that touches the
+    /// world outside.
+    #[inline]
+    fn call_builtin<const DEBUG: bool>(&mut self, b: Builtin, argc: u8, span: Span) -> R<()> {
+        let v = if DEBUG && touches_outside(b) {
+            self.debug_outside(b, argc as usize, span)?
+        } else {
+            self.builtin(b, argc as usize, span)?
+        };
+        if let Some(v) = v {
+            self.stack.push(v);
         }
+        Ok(())
     }
 
     /// The top `n` values, the arguments of a 64-bit built-in: a 128-bit
@@ -618,6 +636,7 @@ impl<'a> Vm<'a> {
             self.push_frame(f, u32::MAX, argc, Span::default());
         }
         let mut pc = start as usize;
+        let code = Rc::clone(&self.code);
         loop {
             if DEBUG && self.starts[pc] {
                 if let Some(d) = self.debugger.clone() {
@@ -625,7 +644,7 @@ impl<'a> Vm<'a> {
                 }
             }
             let span = self.ir.spans[pc];
-            let op = &self.ir.code[pc];
+            let op = &code[pc];
             #[cfg(test)]
             if let Some(e) = &mut self.executed {
                 e[pc] += 1;
@@ -792,23 +811,43 @@ impl<'a> Vm<'a> {
                 Op::Binary(op) => {
                     let r = self.pop();
                     let l = self.pop();
-                    // Two 64-bit numbers give the same result in 64 bits as
-                    // in 128 when the fast path's checks pass; the rest go
-                    // the general way, at the operation's width.
+                    // The general way off the fast path: a 64-bit
+                    // operation's operands fit 64 bits (LN-1403).
                     let v = match fast_binary(*op, &l, &r) {
                         Some(v) => v,
-                        None => self.binary_at(pc - 1, *op, l, r, span)?,
+                        None => binary_narrow(*op, l, r, span)?,
+                    };
+                    self.stack.push(v);
+                }
+                // Two 64-bit numbers give the same result in 64 bits as in
+                // 128 when the fast path's checks pass; the rest are done in
+                // 128 bits, whichever form holds them.
+                Op::WideBinary(op) => {
+                    let r = self.pop();
+                    let l = self.pop();
+                    let v = match fast_binary(*op, &l, &r) {
+                        Some(v) => v,
+                        None => binary_wide(*op, l, r, span)?,
+                    };
+                    self.stack.push(v);
+                }
+                Op::WideNegate => {
+                    let v = match self.pop() {
+                        Value::Int(i) => operators::negate_wide(i128::from(i), span)?,
+                        Value::Wide(i) => operators::negate_wide(i, span)?,
+                        v => {
+                            return Err(rt(
+                                "L1010",
+                                span,
+                                format!("invalid operand: a {}", v.kind()),
+                            ))
+                        }
                     };
                     self.stack.push(v);
                 }
                 Op::Negate => match self.pop() {
-                    Value::Int(i) if !self.gives_wide(pc - 1) => {
-                        self.stack.push(crate::operators::negate(i, span)?)
-                    }
-                    v @ (Value::Int(_) | Value::Wide(_)) => {
-                        let v = self.negate_whole(pc - 1, v, span)?;
-                        self.stack.push(v)
-                    }
+                    Value::Int(i) => self.stack.push(crate::operators::negate(i, span)?),
+                    Value::Wide(i) => self.stack.push(negate_narrow(i, span)?),
                     // Exact: only the sign changes.
                     Value::Float(x) => self.stack.push(Value::Float(-x)),
                     Value::Float32(x) => self.stack.push(Value::Float32(-x)),
@@ -910,20 +949,15 @@ impl<'a> Vm<'a> {
                     pc = entry as usize;
                 }
                 Op::CallBuiltin(b, argc) => {
-                    // A 64-bit built-in's whole numbers fit 64 bits
-                    // (LN-1403).
-                    if !self.gives_wide(pc - 1) {
+                    if !self.fast_builtin(*b) {
+                        // A 64-bit built-in's whole numbers fit 64 bits
+                        // (LN-1403).
                         self.narrow_arguments(*argc as usize);
-                    }
-                    let v = if DEBUG && touches_outside(*b) {
-                        self.debug_outside(*b, *argc as usize, span)?
-                    } else {
-                        self.builtin(*b, *argc as usize, span)?
-                    };
-                    if let Some(v) = v {
-                        self.stack.push(v);
+                        self.call_builtin::<DEBUG>(*b, *argc, span)?;
                     }
                 }
+                // One that gives 128 bits takes them too.
+                Op::WideBuiltin(b, argc) => self.call_builtin::<DEBUG>(*b, *argc, span)?,
                 Op::Return | Op::ReturnValue => {
                     if self.frames.len() == depth {
                         // The end of the global initialization code.
@@ -1503,6 +1537,45 @@ fn wide_parse(t: &Value, span: Span) -> R<Value> {
     })
 }
 
+/// The VM's copy of `code` (LN-1582): `Binary`, `Negate` and
+/// `CallBuiltin` where the instruction's type is 128 bits become their
+/// 128-bit forms, so the 64-bit forms carry no width at all.
+fn quickened(code: &[Op], widths: &[u8]) -> Rc<[Op]> {
+    code.iter()
+        .enumerate()
+        .map(|(at, op)| match (op, widths.get(at) == Some(&WIDE)) {
+            (Op::Binary(b), true) => Op::WideBinary(*b),
+            (Op::Negate, true) => Op::WideNegate,
+            (Op::CallBuiltin(b, argc), true) => Op::WideBuiltin(*b, *argc),
+            (op, _) => op.clone(),
+        })
+        .collect()
+}
+
+/// A 64-bit binary operation off the fast path (`fast_binary`): a
+/// 128-bit number among its operands is 64 bits there if it fits
+/// (LN-1403).
+#[inline(never)]
+fn binary_narrow(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+    operators::binary(op, l.narrowed(), r.narrowed(), span)
+}
+
+/// A 128-bit binary operation off the fast path, done in 128 bits.
+#[inline(never)]
+fn binary_wide(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+    operators::binary(op, l.widened(), r.widened(), span)
+}
+
+/// `-x` of a 128-bit number where 64 bits are wanted: 64 bits if it fits.
+#[cold]
+#[inline(never)]
+fn negate_narrow(i: i128, span: Span) -> R<Value> {
+    match i64::try_from(i) {
+        Ok(i) => operators::negate(i, span),
+        Err(_) => operators::negate_wide(i, span),
+    }
+}
+
 /// Common operations on plain values, without the general checks. Returns
 /// `None` when the general path is needed (errors, mixed kinds, literals).
 #[inline]
@@ -1516,6 +1589,9 @@ fn fast_binary(op: BinOp, l: &Value, r: &Value) -> Option<Value> {
                 BinOp::Add => Value::Int(crate::semantics::add(a, b).ok()?),
                 BinOp::Sub => Value::Int(crate::semantics::subtract(a, b).ok()?),
                 BinOp::Mul => Value::Int(crate::semantics::multiply(a, b).ok()?),
+                BinOp::Div(r) => Value::Int(crate::semantics::divide(a, b, r).ok()?),
+                BinOp::Rem => Value::Int(crate::semantics::remainder(a, b).ok()?),
+                BinOp::Mod => Value::Int(crate::semantics::modulo(a, b).ok()?),
                 BinOp::Lt => Value::Bool(a < b),
                 BinOp::Le => Value::Bool(a <= b),
                 BinOp::Gt => Value::Bool(a > b),
