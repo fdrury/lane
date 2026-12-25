@@ -239,9 +239,12 @@ pub mod wide {
     }
 
     /// A unit conversion of a 128-bit value: `(x * num + add) / den`,
-    /// rounded once. Its product and sum must fit 128 bits too (LN-1574):
-    /// a 64-bit value's conversion is exact inside because 128 bits hold
-    /// its product; a 128-bit one's would need 192.
+    /// exact inside, as a 64-bit one's is (LN-1574): the product and the
+    /// sum are worked out in 256 bits (192 suffice: a 128-bit value times
+    /// a 64-bit factor is below 2^190 in size), and only the result,
+    /// rounded once as written, must fit 128 bits. Natively the routine
+    /// `convert` of `wide_runtime.rs` does the same, with `mul` and `div`.
+    /// `den` is positive.
     pub fn convert(
         x: i128,
         num: i64,
@@ -249,14 +252,62 @@ pub mod wide {
         den: i64,
         rounding: Rounding,
     ) -> Result<i128, Fault> {
-        if den == 0 {
+        if den <= 0 {
             return Err(Fault::DivideByZero);
         }
-        let p = x
-            .checked_mul(i128::from(num))
-            .and_then(|p| p.checked_add(i128::from(add)))
-            .ok_or(Fault::Overflow)?;
-        divide(p, i128::from(den), rounding)
+        // The product's sign and magnitude, `hi * 2^64 + lo`.
+        let negative = (x < 0) != (num < 0) && x != 0 && num != 0;
+        let (m, n) = (x.unsigned_abs(), u128::from(num.unsigned_abs()));
+        let low = (m & u128::from(u64::MAX)) * n;
+        let mut lo = low as u64;
+        let mut hi = (m >> 64) * n + (low >> 64);
+        let mut negative = negative;
+        // Plus `add`: the same sign adds magnitudes, the other subtracts
+        // the smaller from the larger.
+        let a = add.unsigned_abs();
+        if (add != 0 && (add < 0) == negative) || (hi == 0 && lo == 0) {
+            negative = add < 0 || (add == 0 && negative);
+            let (l, carry) = lo.overflowing_add(a);
+            lo = l;
+            hi += u128::from(carry);
+        } else if add != 0 {
+            if hi > 0 || lo >= a {
+                let (l, borrow) = lo.overflowing_sub(a);
+                lo = l;
+                hi -= u128::from(borrow);
+            } else {
+                lo = a - lo;
+                negative = !negative;
+            }
+        }
+        // Divided by `den`: the high part, then its remainder beside the
+        // low word, which is below 2^127.
+        let d = den.unsigned_abs();
+        let (q_hi, r_hi) = (hi / u128::from(d), hi % u128::from(d));
+        let rest = (r_hi << 64) | u128::from(lo);
+        let (q_lo, r) = (rest / u128::from(d), (rest % u128::from(d)) as u64);
+        if q_hi >> 64 != 0 {
+            return Err(Fault::Overflow);
+        }
+        let q = (q_hi << 64) | q_lo;
+        let away = r != 0
+            && match rounding {
+                Rounding::Exact | Rounding::TowardZero => false,
+                Rounding::AwayFromZero => true,
+                Rounding::TowardNegative => negative,
+                Rounding::TowardPositive => !negative,
+                Rounding::NearestEven => match r.cmp(&(d - r)) {
+                    std::cmp::Ordering::Less => false,
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Equal => q % 2 != 0,
+                },
+            };
+        let q = q.checked_add(u128::from(away)).ok_or(Fault::Overflow)?;
+        if negative {
+            0i128.checked_sub_unsigned(q).ok_or(Fault::Overflow)
+        } else {
+            i128::try_from(q).map_err(|_| Fault::Overflow)
+        }
     }
 }
 
@@ -306,5 +357,102 @@ mod tests {
         assert_eq!(convert(MAX, 2, 0, 1, Rounding::Exact), Err(Fault::Overflow));
         assert_eq!(convert(-5, 1, 0, 2, Rounding::TowardNegative), Ok(-3));
         assert_eq!(convert(5, 1, 0, 2, Rounding::NearestEven), Ok(2));
+    }
+
+    /// LN-1574: a 128-bit conversion is exact inside, in 256 bits, and only
+    /// its result must fit 128 bits; the expected values are Python's,
+    /// with exact fractions.
+    #[test]
+    fn a_128_bit_conversion_is_exact_inside() {
+        let m = i128::MAX;
+        let cases: [(i128, i64, i64, i64, Rounding, Result<i128, Fault>); 12] = [
+            (
+                m,
+                1000,
+                0,
+                1024,
+                Rounding::TowardZero,
+                Ok(166153499473114484112975882535043071999),
+            ),
+            (
+                i128::MIN,
+                3,
+                5,
+                7,
+                Rounding::NearestEven,
+                Ok(-72917650054486813599294558735378902454),
+            ),
+            (m, 2, 0, 1, Rounding::TowardZero, Err(Fault::Overflow)),
+            (i128::MIN, 1, 0, 1, Rounding::TowardZero, Ok(i128::MIN)),
+            (
+                i128::MIN,
+                -1,
+                0,
+                1,
+                Rounding::TowardZero,
+                Err(Fault::Overflow),
+            ),
+            (
+                m,
+                9_000_000_000_000_000_000,
+                -123,
+                9_000_000_000_000_000_001,
+                Rounding::NearestEven,
+                Ok(170141183460469231712782727775831968870),
+            ),
+            (
+                -(m - 4),
+                1_000_000_007,
+                999,
+                1_000_000_009,
+                Rounding::TowardNegative,
+                Ok(-170141183120186867873290114978084196932),
+            ),
+            (
+                12345678901234567890123456789,
+                5,
+                -9,
+                9,
+                Rounding::TowardPositive,
+                Ok(6858710500685871050068587104),
+            ),
+            (
+                -12345678901234567890123456789,
+                5,
+                9,
+                9,
+                Rounding::AwayFromZero,
+                Ok(-6858710500685871050068587104),
+            ),
+            (0, 7, -3, 2, Rounding::NearestEven, Ok(-2)),
+            (1, 1, -3, 2, Rounding::NearestEven, Ok(-1)),
+            (-1, 1, 1, 2, Rounding::AwayFromZero, Ok(0)),
+        ];
+        for (x, num, add, den, rounding, want) in cases {
+            assert_eq!(
+                wide::convert(x, num, add, den, rounding),
+                want,
+                "{x} * {num} + {add} / {den}"
+            );
+        }
+        // Where the product fits 128 bits, as `divide` gives it.
+        for x in [-1_000_000_007i128, -3, 0, 5, 1 << 100, -(1 << 90) + 17] {
+            for (num, add, den) in [(3i64, -7i64, 10i64), (1, 0, 1_024), (-9, 4, 5)] {
+                for rounding in [
+                    Rounding::TowardZero,
+                    Rounding::TowardNegative,
+                    Rounding::TowardPositive,
+                    Rounding::AwayFromZero,
+                    Rounding::NearestEven,
+                ] {
+                    let p = x * i128::from(num) + i128::from(add);
+                    assert_eq!(
+                        wide::convert(x, num, add, den, rounding),
+                        wide::divide(p, i128::from(den), rounding),
+                        "{x} * {num} + {add} / {den} {rounding:?}"
+                    );
+                }
+            }
+        }
     }
 }

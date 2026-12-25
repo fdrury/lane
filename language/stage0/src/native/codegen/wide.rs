@@ -448,36 +448,25 @@ impl<'p> Cg<'p> {
             )
         });
         let old = self.tag_item(Ins::Convert);
-        let product = ABase::At(self.temp_obj(w, span)?);
-        let num = self.wide_const(i128::from(num));
-        self.wide_routine_args(&x, &num, product);
-        self.a.call(self.wide.mul);
+        // `(x * num + add) / den` exact inside, in 256 bits (LN-1574): the
+        // factors in read-only memory, one routine call.
+        let mut params = Vec::with_capacity(32);
+        let code = i64::from(division_code(BinOp::Div(rounding)));
+        for word in [num, add, den, code] {
+            params.extend_from_slice(&word.to_le_bytes());
+        }
+        let sym = self.img.rdata(&params, 8);
+        let factors = ObjRef {
+            base: ABase::At(Loc::Sym(sym, 0)),
+            sc: w,
+        };
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        self.wide_routine_args(&x, &factors, dst);
+        self.a.call(self.wide.convert);
         if let Some(o) = overflow {
             self.a.test_rr(W32, Rax, Rax);
             self.a.jcc(Cond::Ne, o);
         }
-        if add != 0 {
-            self.addr_of(Rcx, product);
-            self.imm(Rax, add);
-            self.a.cqo();
-            self.a.alu_rm(Alu::Add, W64, Rax, Mem::Base(Rcx, 0));
-            self.a.alu_rm(Alu::Adc, W64, Rdx, Mem::Base(Rcx, 8));
-            if let Some(o) = overflow {
-                self.a.jcc(Cond::O, o);
-            }
-            self.a.store(W64, Mem::Base(Rcx, 0), Rax);
-            self.a.store(W64, Mem::Base(Rcx, 8), Rdx);
-        }
-        let dst = ABase::At(self.temp_obj(w, span)?);
-        let den = self.wide_const(i128::from(den));
-        let p = ObjRef {
-            base: product,
-            sc: w,
-        };
-        self.wide_routine_args(&p, &den, dst);
-        // The divisor is positive: neither 0 nor -1.
-        self.a.mov_ri(W32, R9, division_code(BinOp::Div(rounding)));
-        self.a.call(self.wide.div);
         self.untag(old);
         Ok(ObjRef { base: dst, sc: w })
     }

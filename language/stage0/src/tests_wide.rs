@@ -693,3 +693,105 @@ fn a_128_bit_number_shows_in_text_and_orders_a_set_of_records() {
         Ok("w=-170141183460469231731687303715884105728!\n3 -170141183460469231731687303715884105728\n2 -1\n1 170141183460469231731687303715884105727\n".to_string())
     );
 }
+
+#[test]
+fn a_128_bit_unit_conversion_is_exact_inside() {
+    // LN-1574: `(x * num + add) / den` in 256 bits, so a product past 128
+    // bits whose quotient fits is right, rounded as asked; the expected
+    // values are Python's `fractions`.
+    let recipe = vec![Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\nunit feet equals 381/1_250 * metres;\nunit links equals 2_000_000_000_000_000_001/2 * metres;\nunit kelvin;\nunit celsius is reading of kelvin offset 27_315/100;\nunit absolute_kelvin is reading of kelvin;\n".into(),
+    }];
+    let src = "procedure main(void) {
+    variable a0__links_i range ? := 100_000_000_000_000_000_001__links_i;
+    variable b00__metres_i range ? := 0;
+    variable b01__metres_i range ? := 0;
+    variable b02__metres_i range ? := 0;
+    variable b03__metres_i range ? := 0;
+    variable b04__metres_i range ? := 0;
+    variable a1__links_i range ? := -100_000_000_000_000_000_003__links_i;
+    variable b10__metres_i range ? := 0;
+    variable b11__metres_i range ? := 0;
+    variable b12__metres_i range ? := 0;
+    variable b13__metres_i range ? := 0;
+    variable b14__metres_i range ? := 0;
+    variable a2__metres_i range ? := 50_000_000_000_000_000_000_000_000_000_000_000_000__metres_i;
+    variable b20__feet_i range ? := 0;
+    variable b21__feet_i range ? := 0;
+    variable b22__feet_i range ? := 0;
+    variable b23__feet_i range ? := 0;
+    variable b24__feet_i range ? := 0;
+    variable a3__metres_i range ? := -51_000_000_000_000_000_000_000_000_000_000_000_007__metres_i;
+    variable b30__feet_i range ? := 0;
+    variable b31__feet_i range ? := 0;
+    variable b32__feet_i range ? := 0;
+    variable b33__feet_i range ? := 0;
+    variable b34__feet_i range ? := 0;
+    variable a4__celsius_i range ? := 170_000_000_000_000_000_000_000_000_000_000_000_000__celsius_i;
+    variable b40__absolute_kelvin_i range ? := 0;
+    variable b41__absolute_kelvin_i range ? := 0;
+    variable b42__absolute_kelvin_i range ? := 0;
+    variable b43__absolute_kelvin_i range ? := 0;
+    variable b44__absolute_kelvin_i range ? := 0;
+    variable a5__celsius_i range ? := -170_000_000_000_000_000_000_000_000_000_000_000_001__celsius_i;
+    variable b50__absolute_kelvin_i range ? := 0;
+    variable b51__absolute_kelvin_i range ? := 0;
+    variable b52__absolute_kelvin_i range ? := 0;
+    variable b53__absolute_kelvin_i range ? := 0;
+    variable b54__absolute_kelvin_i range ? := 0;
+    b00__metres_i := a0__links_i.round_toward_negative();
+    b01__metres_i := a0__links_i.round_toward_positive();
+    b02__metres_i := a0__links_i.round_toward_zero();
+    b03__metres_i := a0__links_i.round_away_from_zero();
+    b04__metres_i := a0__links_i.round_nearest_even();
+    write_output(\"{b00__metres_i} {b01__metres_i} {b02__metres_i} {b03__metres_i} {b04__metres_i}\\n\");
+    b10__metres_i := a1__links_i.round_toward_negative();
+    b11__metres_i := a1__links_i.round_toward_positive();
+    b12__metres_i := a1__links_i.round_toward_zero();
+    b13__metres_i := a1__links_i.round_away_from_zero();
+    b14__metres_i := a1__links_i.round_nearest_even();
+    write_output(\"{b10__metres_i} {b11__metres_i} {b12__metres_i} {b13__metres_i} {b14__metres_i}\\n\");
+    b20__feet_i := a2__metres_i.round_toward_negative();
+    b21__feet_i := a2__metres_i.round_toward_positive();
+    b22__feet_i := a2__metres_i.round_toward_zero();
+    b23__feet_i := a2__metres_i.round_away_from_zero();
+    b24__feet_i := a2__metres_i.round_nearest_even();
+    write_output(\"{b20__feet_i} {b21__feet_i} {b22__feet_i} {b23__feet_i} {b24__feet_i}\\n\");
+    b30__feet_i := a3__metres_i.round_toward_negative();
+    b31__feet_i := a3__metres_i.round_toward_positive();
+    b32__feet_i := a3__metres_i.round_toward_zero();
+    b33__feet_i := a3__metres_i.round_away_from_zero();
+    b34__feet_i := a3__metres_i.round_nearest_even();
+    write_output(\"{b30__feet_i} {b31__feet_i} {b32__feet_i} {b33__feet_i} {b34__feet_i}\\n\");
+    b40__absolute_kelvin_i := a4__celsius_i.round_toward_negative();
+    b41__absolute_kelvin_i := a4__celsius_i.round_toward_positive();
+    b42__absolute_kelvin_i := a4__celsius_i.round_toward_zero();
+    b43__absolute_kelvin_i := a4__celsius_i.round_away_from_zero();
+    b44__absolute_kelvin_i := a4__celsius_i.round_nearest_even();
+    write_output(\"{b40__absolute_kelvin_i} {b41__absolute_kelvin_i} {b42__absolute_kelvin_i} {b43__absolute_kelvin_i} {b44__absolute_kelvin_i}\\n\");
+    b50__absolute_kelvin_i := a5__celsius_i.round_toward_negative();
+    b51__absolute_kelvin_i := a5__celsius_i.round_toward_positive();
+    b52__absolute_kelvin_i := a5__celsius_i.round_toward_zero();
+    b53__absolute_kelvin_i := a5__celsius_i.round_away_from_zero();
+    b54__absolute_kelvin_i := a5__celsius_i.round_nearest_even();
+    write_output(\"{b50__absolute_kelvin_i} {b51__absolute_kelvin_i} {b52__absolute_kelvin_i} {b53__absolute_kelvin_i} {b54__absolute_kelvin_i}\\n\");
+    return;
+}
+";
+    let d = crate::front_end_with(src, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        run_in(&recipe, src, "main", ".".into()),
+        Ok("100000000000000000051000000000000000000 100000000000000000051000000000000000001 100000000000000000051000000000000000000 100000000000000000051000000000000000001 100000000000000000051000000000000000000\n-100000000000000000053000000000000000002 -100000000000000000053000000000000000001 -100000000000000000053000000000000000001 -100000000000000000053000000000000000002 -100000000000000000053000000000000000002\n164041994750656167979002624671916010498 164041994750656167979002624671916010499 164041994750656167979002624671916010498 164041994750656167979002624671916010499 164041994750656167979002624671916010499\n-167322834645669291338582677165354330732 -167322834645669291338582677165354330731 -167322834645669291338582677165354330731 -167322834645669291338582677165354330732 -167322834645669291338582677165354330732\n170000000000000000000000000000000000273 170000000000000000000000000000000000274 170000000000000000000000000000000000273 170000000000000000000000000000000000274 170000000000000000000000000000000000273\n-169999999999999999999999999999999999728 -169999999999999999999999999999999999727 -169999999999999999999999999999999999727 -169999999999999999999999999999999999728 -169999999999999999999999999999999999728\n".to_string())
+    );
+    // A quotient past 128 bits still stops (L1009), on both engines.
+    let far = src.replace(
+        "-51_000_000_000_000_000_000_000_000_000_000_000_007",
+        "-51_862_068_965_517_241_379_310_344_827_586_206_897",
+    );
+    assert_eq!(
+        run_in(&recipe, &far, "main", ".".into()),
+        Err(vec!["L1009"])
+    );
+}
