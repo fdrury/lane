@@ -35,6 +35,10 @@ impl Dens {
                     }
                 }
                 Item::Function(f) => {
+                    // A fixed-point result's delta, by the routine's name.
+                    if let Some(n) = den(&f.result_delta) {
+                        dens.by_span.insert(f.name.span, n);
+                    }
                     for p in &f.params {
                         if let Some(n) = den(&p.delta) {
                             dens.by_span.insert(p.name.span, n);

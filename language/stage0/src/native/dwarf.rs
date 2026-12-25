@@ -4,7 +4,8 @@
 //! (`Unit`: the files, the line rows, the routines with their frames and
 //! variables, the types), and `sections` encodes them as the sections gdb
 //! and LLDB read: `.debug_abbrev`, `.debug_info`, `.debug_str`,
-//! `.debug_line`, `.debug_ranges`, `.debug_aranges` and `.debug_frame`.
+//! `.debug_line`, `.debug_ranges`, `.debug_loc`, `.debug_aranges` and
+//! `.debug_frame`.
 //! The executable writers (`pe.rs`, `elf.rs`) put them after every loaded
 //! byte, so the code and data are the same with or without them.
 //!
@@ -43,6 +44,43 @@ pub struct Unit {
     pub routines: Vec<Routine>,
     /// Module-level values.
     pub globals: Vec<Variable>,
+    /// The call frame information: where each stretch of code keeps its
+    /// caller's frame.
+    pub frames: Vec<Fde>,
+}
+
+/// The call frame information of a stretch of code, from `start` to `end`:
+/// its rule from each offset on where it changes. `outermost`: the
+/// process's entry point, whose return address is undefined, so a
+/// backtrace ends there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fde {
+    pub start: u64,
+    pub end: u64,
+    pub rows: Vec<(u64, Cfa)>,
+    pub outermost: bool,
+}
+
+/// Where the caller's frame is: the CFA (the caller's rsp before the call)
+/// is register `reg` (DWARF's number: rsp or rbp) plus `offset`, and each
+/// saved register is `n` bytes below it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cfa {
+    pub reg: u8,
+    pub offset: u64,
+    /// (DWARF register number, bytes below the CFA), by register.
+    pub saved: Vec<(u8, u64)>,
+}
+
+impl Cfa {
+    /// On entry, as the CIE says: rsp + 8, nothing saved.
+    pub fn entry() -> Cfa {
+        Cfa {
+            reg: REG_RSP,
+            offset: 8,
+            saved: Vec::new(),
+        }
+    }
 }
 
 /// A row of the line table: from `offset` on, the code is of this line.
@@ -88,8 +126,14 @@ pub enum Type {
         size: u64,
         members: Vec<Member>,
     },
-    /// Its dimensions, outermost first.
-    Array { element: TypeId, dims: Vec<Bound> },
+    /// Its dimensions, outermost first, and, when it isn't laid out row
+    /// after row (a parameter that may be passed a block or a column,
+    /// R84), each dimension's step in bytes (none: row after row).
+    Array {
+        element: TypeId,
+        dims: Vec<Bound>,
+        strides: Vec<Bound>,
+    },
     /// A choice: its members, numbered from 0 in order.
     Enum {
         name: String,
@@ -130,6 +174,10 @@ pub struct Variable {
     pub file: u32,
     pub line: u32,
     pub param: bool,
+    /// Where it is before `place`: up to this offset, at that place (a
+    /// parameter held in a register, which the prologue loads from its
+    /// argument word).
+    pub entry: Option<(u64, Place)>,
     /// The same value described with no length known only when running,
     /// for formats that have no such lengths (the PDB): text whose
     /// characters in use are `ty`, as its whole stored form (its length
@@ -140,7 +188,7 @@ pub struct Variable {
 /// Where a value is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// `[rbp + offset]`: a frame slot (the frame base is rbp).
+    /// `[rbp + offset]`: a frame slot, or a parameter's argument word.
     Frame(i64),
     /// A register, by its DWARF number: the value is the register's.
     Reg(u8),
@@ -151,10 +199,14 @@ pub enum Place {
 }
 
 impl Place {
-    /// The DWARF location expression.
+    /// The DWARF location expression. A routine's frame base is its CFA
+    /// (`DW_OP_call_frame_cfa`), which is rbp + 16 once its frame is set
+    /// up, and which the call frame information gives at every
+    /// instruction, so an argument word is right from the routine's first
+    /// instruction on.
     pub fn expr(&self) -> Vec<u8> {
         match self {
-            Place::Frame(o) => op_fbreg(*o),
+            Place::Frame(o) => op_fbreg(*o - 16),
             Place::Reg(r) => op_reg(*r),
             Place::Static(a) => op_addr(*a),
             Place::Via(p) => op_deref(p.expr()),
@@ -173,23 +225,33 @@ pub struct Routine {
     /// Its code, as offsets: more than one range when another routine was
     /// compiled in the middle of it (and is jumped over).
     pub ranges: Vec<(u64, u64)>,
-    /// Its frame, for the call frame information; `None` for a runtime
-    /// routine, which has none described.
+    /// A Lane routine's frame (for the PDB); `None` for a runtime
+    /// routine.
     pub frame: Option<Frame>,
-    /// The process's entry point, which nothing returned to: its return
-    /// address is undefined, so a backtrace ends there.
-    pub outermost: bool,
-    /// A runtime routine whose stack is described: from each offset on,
-    /// the CFA is rsp + n (none: not described).
-    pub stack: Vec<(u64, u64)>,
     pub artificial: bool,
+    /// The type of the value it gives, when a debugger reads it where the
+    /// code leaves it (LN-1623); `None`: it gives nothing, or not so.
+    pub result: Option<TypeId>,
+    /// Its parameters, and the locals that are its whole code's.
     pub vars: Vec<Variable>,
+    /// Its other locals, each in the scope its name means something in.
+    pub scopes: Vec<Scope>,
 }
 
-/// A Lane routine's frame (`stmts.rs`: `prologue`, `epilogue`): `push
-/// rbp` ends at `pushed`, `mov rbp, rsp` at `framed`; the home registers
-/// are saved at their `[rbp + offset]` by `saved`; each return's `pop rbp`
-/// and `ret` end at the epilogue's two offsets.
+/// A lexical scope inside a routine: its code (as offsets), the locals
+/// named there, and the scopes inside it, whose code is inside its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub ranges: Vec<(u64, u64)>,
+    pub vars: Vec<Variable>,
+    pub scopes: Vec<Scope>,
+}
+
+/// A Lane routine's frame (`stmts.rs`: `prologue`, `epilogue`), for the
+/// PDB: `push rbp` ends at `pushed`, `mov rbp, rsp` at `framed`; the home
+/// registers are saved at their `[rbp + offset]` by `saved`; each return's
+/// `pop rbp` and `ret` end at the epilogue's two offsets. (DWARF's call
+/// frame information comes from the machine code, `Unit::frames`.)
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub pushed: u64,
@@ -198,8 +260,7 @@ pub struct Frame {
     pub saves: Vec<(u8, i64)>,
     pub saved: u64,
     pub epilogues: Vec<(u64, u64)>,
-    /// The bytes `sub rsp` reserves below rbp (for the PDB's
-    /// `S_FRAMEPROC`; DWARF's frame rules don't need it).
+    /// The bytes `sub rsp` reserves below rbp (the PDB's `S_FRAMEPROC`).
     pub size: u64,
 }
 
@@ -208,6 +269,7 @@ pub struct Frame {
 const DW_TAG_ARRAY_TYPE: u64 = 0x01;
 const DW_TAG_ENUMERATION_TYPE: u64 = 0x04;
 const DW_TAG_FORMAL_PARAMETER: u64 = 0x05;
+const DW_TAG_LEXICAL_BLOCK: u64 = 0x0b;
 const DW_TAG_MEMBER: u64 = 0x0d;
 const DW_TAG_COMPILE_UNIT: u64 = 0x11;
 const DW_TAG_STRUCTURE_TYPE: u64 = 0x13;
@@ -237,6 +299,7 @@ const DW_AT_ENCODING: u64 = 0x3e;
 const DW_AT_EXTERNAL: u64 = 0x3f;
 const DW_AT_FRAME_BASE: u64 = 0x40;
 const DW_AT_TYPE: u64 = 0x49;
+const DW_AT_BYTE_STRIDE: u64 = 0x51;
 const DW_AT_RANGES: u64 = 0x55;
 const DW_AT_BINARY_SCALE: u64 = 0x5b;
 const DW_AT_DECIMAL_SCALE: u64 = 0x5c;
@@ -276,6 +339,7 @@ const DW_OP_DEREF: u8 = 0x06;
 const DW_OP_REG0: u8 = 0x50;
 const DW_OP_BREG0: u8 = 0x70;
 const DW_OP_FBREG: u8 = 0x91;
+const DW_OP_CALL_FRAME_CFA: u8 = 0x9c;
 
 /// The DWARF numbers of the registers this back end names (rbp, rsp, the
 /// return address, and the home registers r12 to r15).
@@ -285,7 +349,7 @@ const REG_RA: u8 = 16;
 
 // ----- location expressions ------------------------------------------------------
 
-/// `[frame base + offset]`: the frame base is rbp (`DW_AT_frame_base`).
+/// `[frame base + offset]`: the frame base is the CFA (`DW_AT_frame_base`).
 pub fn op_fbreg(offset: i64) -> Vec<u8> {
     let mut e = vec![DW_OP_FBREG];
     sleb(&mut e, offset);
@@ -585,6 +649,107 @@ const ABBREVS: &[Abbrev] = &[
             (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
         ],
     ),
+    (
+        A_SUBPROGRAM_TYPED,
+        DW_TAG_SUBPROGRAM,
+        true,
+        &[
+            (DW_AT_NAME, DW_FORM_STRP),
+            (DW_AT_DECL_FILE, DW_FORM_UDATA),
+            (DW_AT_DECL_LINE, DW_FORM_UDATA),
+            (DW_AT_TYPE, DW_FORM_REF4),
+            (DW_AT_LOW_PC, DW_FORM_ADDR),
+            (DW_AT_HIGH_PC, DW_FORM_DATA8),
+            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
+            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
+        ],
+    ),
+    (
+        A_SUBPROGRAM_RANGES_TYPED,
+        DW_TAG_SUBPROGRAM,
+        true,
+        &[
+            (DW_AT_NAME, DW_FORM_STRP),
+            (DW_AT_DECL_FILE, DW_FORM_UDATA),
+            (DW_AT_DECL_LINE, DW_FORM_UDATA),
+            (DW_AT_TYPE, DW_FORM_REF4),
+            (DW_AT_RANGES, DW_FORM_SEC_OFFSET),
+            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
+            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
+        ],
+    ),
+    (
+        A_BLOCK,
+        DW_TAG_LEXICAL_BLOCK,
+        true,
+        &[(DW_AT_LOW_PC, DW_FORM_ADDR), (DW_AT_HIGH_PC, DW_FORM_DATA8)],
+    ),
+    (
+        A_BLOCK_RANGES,
+        DW_TAG_LEXICAL_BLOCK,
+        true,
+        &[(DW_AT_RANGES, DW_FORM_SEC_OFFSET)],
+    ),
+    (
+        A_PARAM_LIST,
+        DW_TAG_FORMAL_PARAMETER,
+        false,
+        &[
+            (DW_AT_NAME, DW_FORM_STRP),
+            (DW_AT_DECL_FILE, DW_FORM_UDATA),
+            (DW_AT_DECL_LINE, DW_FORM_UDATA),
+            (DW_AT_TYPE, DW_FORM_REF4),
+            (DW_AT_LOCATION, DW_FORM_SEC_OFFSET),
+        ],
+    ),
+    (
+        A_VARIABLE_LIST,
+        DW_TAG_VARIABLE,
+        false,
+        &[
+            (DW_AT_NAME, DW_FORM_STRP),
+            (DW_AT_DECL_FILE, DW_FORM_UDATA),
+            (DW_AT_DECL_LINE, DW_FORM_UDATA),
+            (DW_AT_TYPE, DW_FORM_REF4),
+            (DW_AT_LOCATION, DW_FORM_SEC_OFFSET),
+        ],
+    ),
+    (
+        A_SUBRANGE_STRIDE,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_UDATA),
+            (DW_AT_BYTE_STRIDE, DW_FORM_UDATA),
+        ],
+    ),
+    (
+        A_SUBRANGE_STRIDE_EXPR,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_UDATA),
+            (DW_AT_BYTE_STRIDE, DW_FORM_EXPRLOC),
+        ],
+    ),
+    (
+        A_SUBRANGE_EXPR_STRIDE,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_EXPRLOC),
+            (DW_AT_BYTE_STRIDE, DW_FORM_UDATA),
+        ],
+    ),
+    (
+        A_SUBRANGE_EXPR_STRIDE_EXPR,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_EXPRLOC),
+            (DW_AT_BYTE_STRIDE, DW_FORM_EXPRLOC),
+        ],
+    ),
 ];
 
 const A_CU: u64 = 1;
@@ -607,6 +772,16 @@ const A_SUBPROGRAM_RUNTIME: u64 = 17;
 const A_PARAM: u64 = 18;
 const A_VARIABLE: u64 = 19;
 const A_GLOBAL: u64 = 20;
+const A_SUBPROGRAM_TYPED: u64 = 21;
+const A_SUBPROGRAM_RANGES_TYPED: u64 = 22;
+const A_BLOCK: u64 = 23;
+const A_BLOCK_RANGES: u64 = 24;
+const A_PARAM_LIST: u64 = 25;
+const A_VARIABLE_LIST: u64 = 26;
+const A_SUBRANGE_STRIDE: u64 = 27;
+const A_SUBRANGE_STRIDE_EXPR: u64 = 28;
+const A_SUBRANGE_EXPR_STRIDE: u64 = 29;
+const A_SUBRANGE_EXPR_STRIDE_EXPR: u64 = 30;
 
 fn abbrev_section() -> Vec<u8> {
     let mut b = Vec::new();
@@ -630,7 +805,20 @@ fn abbrev_section() -> Vec<u8> {
 /// the executable.
 pub fn sections(u: &Unit) -> Vec<(&'static str, Vec<u8>)> {
     let mut strings = Strings::default();
-    let (info, ranges) = info_section(u, &mut strings);
+    let mut out_info = Info {
+        b: Vec::new(),
+        ranges: Vec::new(),
+        loc: Vec::new(),
+        type_at: Vec::new(),
+        code_base: u.code_base,
+    };
+    out_info.unit(u, &mut strings);
+    let Info {
+        b: info,
+        ranges,
+        loc,
+        ..
+    } = out_info;
     let mut out = vec![
         (".debug_abbrev", abbrev_section()),
         (".debug_info", info),
@@ -639,51 +827,112 @@ pub fn sections(u: &Unit) -> Vec<(&'static str, Vec<u8>)> {
     if !ranges.is_empty() {
         out.push((".debug_ranges", ranges));
     }
+    if !loc.is_empty() {
+        out.push((".debug_loc", loc));
+    }
     out.push((".debug_aranges", aranges_section(u)));
     out.push((".debug_frame", frame_section(u)));
     out.push((".debug_str", strings.bytes));
     out
 }
 
-/// `.debug_info` (one compile unit) and the `.debug_ranges` its split
-/// routines need.
-fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
-    let mut b = Vec::new();
-    let mut ranges = Vec::new();
-    u32le(&mut b, 0); // unit_length, patched
-    u16le(&mut b, 4); // version
-    u32le(&mut b, 0); // debug_abbrev_offset
-    b.push(8); // address_size
+/// `.debug_info` (one compile unit) as it is written, with the
+/// `.debug_ranges` its split routines and scopes need and the `.debug_loc`
+/// its parameters' location lists need.
+struct Info {
+    b: Vec<u8>,
+    ranges: Vec<u8>,
+    loc: Vec<u8>,
+    /// Each type's DIE, by its offset.
+    type_at: Vec<u32>,
+    code_base: u64,
+}
 
-    uleb(&mut b, A_CU);
-    u32le(&mut b, s.add(&u.producer));
-    u16le(&mut b, DW_LANG_C99);
-    u32le(&mut b, s.add(&u.name));
-    u32le(&mut b, s.add(&u.comp_dir));
-    u64le(&mut b, u.code_base);
-    u64le(&mut b, u.code_len);
-    u32le(&mut b, 0); // stmt_list: the one line program
-
-    // Types first, each after those it refers to: a reference is the
-    // offset of a DIE already written.
-    let mut type_at: Vec<u32> = Vec::with_capacity(u.types.len());
-    fn refer(type_at: &[u32], id: TypeId) -> u32 {
-        *type_at
+impl Info {
+    fn ty(&self, id: TypeId) -> u32 {
+        *self
+            .type_at
             .get(id)
             .expect("a type refers only to types before it")
     }
-    for t in &u.types {
+
+    /// A range list of `ranges` (offsets from the compile unit's base
+    /// address, `code_base`), and its offset in `.debug_ranges`.
+    fn range_list(&mut self, ranges: &[(u64, u64)]) -> u32 {
+        let at = self.ranges.len() as u32;
+        for &(lo, hi) in ranges {
+            u64le(&mut self.ranges, lo);
+            u64le(&mut self.ranges, hi);
+        }
+        u64le(&mut self.ranges, 0);
+        u64le(&mut self.ranges, 0);
+        at
+    }
+
+    /// An array dimension's count or step: a constant, or an expression.
+    fn bound(&mut self, d: &Bound) {
+        match d {
+            Bound::Count(n) => uleb(&mut self.b, *n),
+            Bound::Expr(e) => {
+                uleb(&mut self.b, e.len() as u64);
+                self.b.extend_from_slice(e);
+            }
+        }
+    }
+
+    fn unit(&mut self, u: &Unit, s: &mut Strings) {
+        let b = &mut self.b;
+        u32le(b, 0); // unit_length, patched
+        u16le(b, 4); // version
+        u32le(b, 0); // debug_abbrev_offset
+        b.push(8); // address_size
+
+        uleb(b, A_CU);
+        u32le(b, s.add(&u.producer));
+        u16le(b, DW_LANG_C99);
+        u32le(b, s.add(&u.name));
+        u32le(b, s.add(&u.comp_dir));
+        u64le(b, u.code_base);
+        u64le(b, u.code_len);
+        u32le(b, 0); // stmt_list: the one line program
+
+        // Types first, each after those it refers to: a reference is the
+        // offset of a DIE already written.
+        for t in &u.types {
+            self.type_die(t, s);
+        }
+        for g in &u.globals {
+            let ty = self.ty(g.ty);
+            let b = &mut self.b;
+            uleb(b, A_GLOBAL);
+            u32le(b, s.add(&g.name));
+            uleb(b, g.file as u64);
+            uleb(b, g.line as u64);
+            u32le(b, ty);
+            let location = g.place.expr();
+            uleb(b, location.len() as u64);
+            b.extend_from_slice(&location);
+        }
+        for r in &u.routines {
+            self.routine(r, s);
+        }
+        self.b.push(0); // the compile unit's children end
+        close_length(&mut self.b, 0);
+    }
+
+    fn type_die(&mut self, t: &Type, s: &mut Strings) {
         match t {
             Type::Base {
                 name,
                 encoding,
                 size,
             } => {
-                type_at.push(b.len() as u32);
-                uleb(&mut b, A_BASE);
-                u32le(&mut b, s.add(name));
+                let b = &mut self.b;
+                self.type_at.push(b.len() as u32);
+                uleb(b, A_BASE);
+                u32le(b, s.add(name));
                 b.push(*encoding);
-                uleb(&mut b, *size);
+                uleb(b, *size);
             }
             Type::Fixed {
                 name,
@@ -691,6 +940,7 @@ fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
                 size,
                 scale,
             } => {
+                let b = &mut self.b;
                 let encoding = if *signed {
                     DW_ATE_SIGNED_FIXED
                 } else {
@@ -699,26 +949,26 @@ fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
                 let small = match scale {
                     Scale::Ratio(n, d) => {
                         let at = b.len() as u32;
-                        uleb(&mut b, A_SMALL);
-                        uleb(&mut b, *n);
-                        uleb(&mut b, *d);
+                        uleb(b, A_SMALL);
+                        uleb(b, *n);
+                        uleb(b, *d);
                         Some(at)
                     }
                     _ => None,
                 };
-                type_at.push(b.len() as u32);
+                self.type_at.push(b.len() as u32);
                 let code = match scale {
                     Scale::Binary(_) => A_FIXED_BINARY,
                     Scale::Decimal(_) => A_FIXED_DECIMAL,
                     Scale::Ratio(..) => A_FIXED_SMALL,
                 };
-                uleb(&mut b, code);
-                u32le(&mut b, s.add(name));
+                uleb(b, code);
+                u32le(b, s.add(name));
                 b.push(encoding);
-                uleb(&mut b, *size);
+                uleb(b, *size);
                 match scale {
-                    Scale::Binary(k) | Scale::Decimal(k) => sleb(&mut b, *k),
-                    Scale::Ratio(..) => u32le(&mut b, small.unwrap_or(0)),
+                    Scale::Binary(k) | Scale::Decimal(k) => sleb(b, *k),
+                    Scale::Ratio(..) => u32le(b, small.unwrap_or(0)),
                 }
             }
             Type::Struct {
@@ -726,128 +976,201 @@ fn info_section(u: &Unit, s: &mut Strings) -> (Vec<u8>, Vec<u8>) {
                 size,
                 members,
             } => {
-                type_at.push(b.len() as u32);
+                let refs: Vec<u32> = members.iter().map(|m| self.ty(m.ty)).collect();
+                let b = &mut self.b;
+                self.type_at.push(b.len() as u32);
                 uleb(
-                    &mut b,
+                    b,
                     if members.is_empty() {
                         A_STRUCT_EMPTY
                     } else {
                         A_STRUCT
                     },
                 );
-                u32le(&mut b, s.add(name));
-                uleb(&mut b, *size);
+                u32le(b, s.add(name));
+                uleb(b, *size);
                 if !members.is_empty() {
-                    for m in members {
-                        uleb(&mut b, A_MEMBER);
-                        u32le(&mut b, s.add(&m.name));
-                        u32le(&mut b, refer(&type_at, m.ty));
-                        uleb(&mut b, m.offset);
+                    for (m, ty) in members.iter().zip(refs) {
+                        uleb(b, A_MEMBER);
+                        u32le(b, s.add(&m.name));
+                        u32le(b, ty);
+                        uleb(b, m.offset);
                     }
                     b.push(0);
                 }
             }
-            Type::Array { element, dims } => {
-                let element = refer(&type_at, *element);
-                type_at.push(b.len() as u32);
-                uleb(&mut b, A_ARRAY);
-                u32le(&mut b, element);
-                for d in dims {
-                    match d {
-                        Bound::Count(n) => {
-                            uleb(&mut b, A_SUBRANGE);
-                            uleb(&mut b, *n);
-                        }
-                        Bound::Expr(e) => {
-                            uleb(&mut b, A_SUBRANGE_EXPR);
-                            uleb(&mut b, e.len() as u64);
-                            b.extend_from_slice(e);
-                        }
+            Type::Array {
+                element,
+                dims,
+                strides,
+            } => {
+                let element = self.ty(*element);
+                self.type_at.push(self.b.len() as u32);
+                uleb(&mut self.b, A_ARRAY);
+                u32le(&mut self.b, element);
+                for (k, d) in dims.iter().enumerate() {
+                    let stride = strides.get(k);
+                    let code = match (d, stride) {
+                        (Bound::Count(_), None) => A_SUBRANGE,
+                        (Bound::Expr(_), None) => A_SUBRANGE_EXPR,
+                        (Bound::Count(_), Some(Bound::Count(_))) => A_SUBRANGE_STRIDE,
+                        (Bound::Count(_), Some(Bound::Expr(_))) => A_SUBRANGE_STRIDE_EXPR,
+                        (Bound::Expr(_), Some(Bound::Count(_))) => A_SUBRANGE_EXPR_STRIDE,
+                        (Bound::Expr(_), Some(Bound::Expr(_))) => A_SUBRANGE_EXPR_STRIDE_EXPR,
+                    };
+                    uleb(&mut self.b, code);
+                    self.bound(d);
+                    if let Some(st) = stride {
+                        self.bound(st);
                     }
                 }
-                b.push(0);
+                self.b.push(0);
             }
             Type::Enum {
                 name,
                 size,
                 members,
             } => {
-                type_at.push(b.len() as u32);
-                uleb(&mut b, A_ENUM);
-                u32le(&mut b, s.add(name));
-                uleb(&mut b, *size);
+                let b = &mut self.b;
+                self.type_at.push(b.len() as u32);
+                uleb(b, A_ENUM);
+                u32le(b, s.add(name));
+                uleb(b, *size);
                 for (k, m) in members.iter().enumerate() {
-                    uleb(&mut b, A_ENUMERATOR);
-                    u32le(&mut b, s.add(m));
-                    uleb(&mut b, k as u64);
+                    uleb(b, A_ENUMERATOR);
+                    u32le(b, s.add(m));
+                    uleb(b, k as u64);
                 }
                 b.push(0);
             }
         }
     }
-    let ty = |id: TypeId| type_at[id];
 
-    for g in &u.globals {
-        uleb(&mut b, A_GLOBAL);
-        u32le(&mut b, s.add(&g.name));
-        uleb(&mut b, g.file as u64);
-        uleb(&mut b, g.line as u64);
-        u32le(&mut b, ty(g.ty));
-        let location = g.place.expr();
-        uleb(&mut b, location.len() as u64);
-        b.extend_from_slice(&location);
-    }
-
-    for r in &u.routines {
+    /// A routine: a runtime routine by its name and code alone; a Lane
+    /// routine with its declaration, its result's type, its code (one
+    /// range, or a range list), its frame base (the CFA), its parameters
+    /// and locals, and its scopes.
+    fn routine(&mut self, r: &Routine, s: &mut Strings) {
         let Some(&(low, high)) = r.ranges.first() else {
-            continue;
+            return;
         };
         if r.frame.is_none() {
-            uleb(&mut b, A_SUBPROGRAM_RUNTIME);
-            u32le(&mut b, s.add(&r.name));
-            u64le(&mut b, u.code_base + low);
-            u64le(&mut b, high - low);
-            continue;
+            let b = &mut self.b;
+            uleb(b, A_SUBPROGRAM_RUNTIME);
+            u32le(b, s.add(&r.name));
+            u64le(b, self.code_base + low);
+            u64le(b, high - low);
+            return;
         }
-        if r.ranges.len() == 1 {
-            uleb(&mut b, A_SUBPROGRAM);
-            u32le(&mut b, s.add(&r.name));
-            uleb(&mut b, r.file as u64);
-            uleb(&mut b, r.line as u64);
-            u64le(&mut b, u.code_base + low);
-            u64le(&mut b, high - low);
-        } else {
-            uleb(&mut b, A_SUBPROGRAM_RANGES);
-            u32le(&mut b, s.add(&r.name));
-            uleb(&mut b, r.file as u64);
-            uleb(&mut b, r.line as u64);
-            u32le(&mut b, ranges.len() as u32);
-            // Offsets from the compile unit's base address, `code_base`.
-            for &(lo, hi) in &r.ranges {
-                u64le(&mut ranges, lo);
-                u64le(&mut ranges, hi);
+        let result = r.result.map(|t| self.ty(t));
+        let list = (r.ranges.len() > 1).then(|| self.range_list(&r.ranges));
+        let b = &mut self.b;
+        uleb(
+            b,
+            match (list.is_some(), result.is_some()) {
+                (false, false) => A_SUBPROGRAM,
+                (false, true) => A_SUBPROGRAM_TYPED,
+                (true, false) => A_SUBPROGRAM_RANGES,
+                (true, true) => A_SUBPROGRAM_RANGES_TYPED,
+            },
+        );
+        u32le(b, s.add(&r.name));
+        uleb(b, r.file as u64);
+        uleb(b, r.line as u64);
+        if let Some(t) = result {
+            u32le(b, t);
+        }
+        match list {
+            Some(at) => u32le(b, at),
+            None => {
+                u64le(b, self.code_base + low);
+                u64le(b, high - low);
             }
-            u64le(&mut ranges, 0);
-            u64le(&mut ranges, 0);
         }
-        let fb = op_reg(REG_RBP);
-        uleb(&mut b, fb.len() as u64);
-        b.extend_from_slice(&fb);
+        b.push(1); // frame base: one byte,
+        b.push(DW_OP_CALL_FRAME_CFA);
         for v in &r.vars {
-            uleb(&mut b, if v.param { A_PARAM } else { A_VARIABLE });
-            u32le(&mut b, s.add(&v.name));
-            uleb(&mut b, v.file as u64);
-            uleb(&mut b, v.line as u64);
-            u32le(&mut b, ty(v.ty));
-            let location = v.place.expr();
-            uleb(&mut b, location.len() as u64);
-            b.extend_from_slice(&location);
+            self.variable(v, &r.ranges, s);
         }
-        b.push(0);
+        for sc in &r.scopes {
+            self.scope(sc, s);
+        }
+        self.b.push(0);
     }
-    b.push(0); // the compile unit's children end
-    close_length(&mut b, 0);
-    (b, ranges)
+
+    /// A lexical block: its code (one range, or a range list), its locals,
+    /// then the blocks inside it.
+    fn scope(&mut self, sc: &Scope, s: &mut Strings) {
+        match sc.ranges.as_slice() {
+            [] => return,
+            [(lo, hi)] => {
+                uleb(&mut self.b, A_BLOCK);
+                u64le(&mut self.b, self.code_base + lo);
+                u64le(&mut self.b, hi - lo);
+            }
+            more => {
+                let at = self.range_list(more);
+                uleb(&mut self.b, A_BLOCK_RANGES);
+                u32le(&mut self.b, at);
+            }
+        }
+        for v in &sc.vars {
+            self.variable(v, &sc.ranges, s);
+        }
+        for inner in &sc.scopes {
+            self.scope(inner, s);
+        }
+        self.b.push(0);
+    }
+
+    /// A parameter or local of a scope whose code is `ranges`: where it is,
+    /// as one expression, or, when it is somewhere else at first, as a
+    /// location list over that code.
+    fn variable(&mut self, v: &Variable, ranges: &[(u64, u64)], s: &mut Strings) {
+        let ty = self.ty(v.ty);
+        let list = v.entry.as_ref().map(|(until, before)| {
+            let at = self.loc.len() as u32;
+            let place = v.place.expr();
+            let before = before.expr();
+            let mut entry = |lo: u64, hi: u64, e: &[u8]| {
+                if lo < hi {
+                    u64le(&mut self.loc, lo);
+                    u64le(&mut self.loc, hi);
+                    u16le(&mut self.loc, e.len() as u16);
+                    self.loc.extend_from_slice(e);
+                }
+            };
+            for &(lo, hi) in ranges {
+                entry(lo, hi.min(*until), &before);
+                entry(lo.max(*until), hi, &place);
+            }
+            u64le(&mut self.loc, 0);
+            u64le(&mut self.loc, 0);
+            at
+        });
+        let b = &mut self.b;
+        uleb(
+            b,
+            match (v.param, list.is_some()) {
+                (true, false) => A_PARAM,
+                (false, false) => A_VARIABLE,
+                (true, true) => A_PARAM_LIST,
+                (false, true) => A_VARIABLE_LIST,
+            },
+        );
+        u32le(b, s.add(&v.name));
+        uleb(b, v.file as u64);
+        uleb(b, v.line as u64);
+        u32le(b, ty);
+        match list {
+            Some(at) => u32le(b, at),
+            None => {
+                let location = v.place.expr();
+                uleb(b, location.len() as u64);
+                b.extend_from_slice(&location);
+            }
+        }
+    }
 }
 
 const DW_LNS_COPY: u8 = 1;
@@ -956,19 +1279,17 @@ const DW_CFA_ADVANCE_LOC1: u8 = 0x02;
 const DW_CFA_ADVANCE_LOC2: u8 = 0x03;
 const DW_CFA_ADVANCE_LOC4: u8 = 0x04;
 const DW_CFA_UNDEFINED: u8 = 0x07;
-const DW_CFA_REMEMBER_STATE: u8 = 0x0a;
-const DW_CFA_RESTORE_STATE: u8 = 0x0b;
 const DW_CFA_DEF_CFA: u8 = 0x0c;
 const DW_CFA_DEF_CFA_REGISTER: u8 = 0x0d;
 const DW_CFA_DEF_CFA_OFFSET: u8 = 0x0e;
 
 /// Call frame instructions, with where they apply from.
-struct Cfa {
+struct Cfi {
     b: Vec<u8>,
     at: u64,
 }
 
-impl Cfa {
+impl Cfi {
     fn to(&mut self, offset: u64) {
         let d = offset - self.at;
         if d == 0 {
@@ -999,18 +1320,36 @@ impl Cfa {
         uleb(&mut self.b, n);
     }
 
-    /// The home registers saved at `[rbp + offset]`, rbp being CFA - 16.
-    fn saves(&mut self, saves: &[(u8, i64)]) {
-        for &(reg, offset) in saves {
-            self.offset(reg, ((16 - offset) / 8) as u64);
+    /// From here on, the rule is `to` where it was `from`.
+    fn change(&mut self, from: &Cfa, to: &Cfa) {
+        match (from.reg != to.reg, from.offset != to.offset) {
+            (true, true) => self.def_cfa(to.reg, to.offset),
+            (true, false) => {
+                self.b.push(DW_CFA_DEF_CFA_REGISTER);
+                uleb(&mut self.b, to.reg as u64);
+            }
+            (false, true) => {
+                self.b.push(DW_CFA_DEF_CFA_OFFSET);
+                uleb(&mut self.b, to.offset);
+            }
+            (false, false) => {}
+        }
+        for &(reg, n) in &to.saved {
+            if !from.saved.contains(&(reg, n)) {
+                self.offset(reg, n / 8);
+            }
+        }
+        for &(reg, _) in &from.saved {
+            if !to.saved.iter().any(|&(r, _)| r == reg) {
+                self.b.push(DW_CFA_RESTORE | reg);
+            }
         }
     }
 }
 
 /// `.debug_frame`: one CIE (on entry the CFA is rsp + 8 and the return
-/// address is at CFA - 8), and an FDE for each range of each Lane routine,
-/// which keeps rbp as its frame pointer: CFA = rbp + 16 once `mov rbp,
-/// rsp` has run, until each return's `pop rbp`. The entry point's FDE
+/// address is at CFA - 8), and an FDE for each stretch of `Unit::frames`,
+/// its rule set from each offset where it changes. The entry point's FDE
 /// says its return address is undefined: the outermost frame.
 fn frame_section(u: &Unit) -> Vec<u8> {
     let mut b = Vec::new();
@@ -1021,11 +1360,12 @@ fn frame_section(u: &Unit) -> Vec<u8> {
     uleb(&mut b, 1); // code_alignment_factor
     sleb(&mut b, -8); // data_alignment_factor
     b.push(REG_RA); // return_address_register
-    let mut cie = Cfa {
+    let mut cie = Cfi {
         b: Vec::new(),
         at: 0,
     };
-    cie.def_cfa(REG_RSP, 8);
+    let entry = Cfa::entry();
+    cie.def_cfa(entry.reg, entry.offset);
     cie.offset(REG_RA, 1);
     b.extend_from_slice(&cie.b);
     while !b.len().is_multiple_of(8) {
@@ -1033,75 +1373,37 @@ fn frame_section(u: &Unit) -> Vec<u8> {
     }
     close_length(&mut b, 0);
 
-    for r in &u.routines {
-        for (k, &(lo, hi)) in r.ranges.iter().enumerate() {
-            let mut c = Cfa {
-                b: Vec::new(),
-                at: lo,
-            };
-            if r.outermost {
-                c.b.push(DW_CFA_UNDEFINED);
-                uleb(&mut c.b, REG_RA as u64);
-            } else if !r.stack.is_empty() {
-                let mut cfa = 8;
-                for &(at, n) in &r.stack {
-                    if n != cfa && at >= lo && at < hi {
-                        c.to(at);
-                        c.b.push(DW_CFA_DEF_CFA_OFFSET);
-                        uleb(&mut c.b, n);
-                        cfa = n;
-                    }
-                }
-            } else if let Some(f) = &r.frame {
-                if k == 0 {
-                    c.to(f.pushed);
-                    c.b.push(DW_CFA_DEF_CFA_OFFSET);
-                    uleb(&mut c.b, 16);
-                    c.offset(REG_RBP, 2);
-                    c.to(f.framed);
-                    c.b.push(DW_CFA_DEF_CFA_REGISTER);
-                    uleb(&mut c.b, REG_RBP as u64);
-                    if !f.saves.is_empty() {
-                        c.to(f.saved);
-                        c.saves(&f.saves);
-                    }
-                } else {
-                    // A range after a routine compiled in the middle of
-                    // this one: its frame is set up.
-                    c.def_cfa(REG_RBP, 16);
-                    c.offset(REG_RBP, 2);
-                    c.saves(&f.saves);
-                }
-                for &(popped, returned) in &f.epilogues {
-                    if popped <= lo || popped > hi {
-                        continue;
-                    }
-                    c.to(popped);
-                    c.b.push(DW_CFA_REMEMBER_STATE);
-                    c.def_cfa(REG_RSP, 8);
-                    c.b.push(DW_CFA_RESTORE | REG_RBP);
-                    for &(reg, _) in &f.saves {
-                        c.b.push(DW_CFA_RESTORE | reg);
-                    }
-                    if returned < hi {
-                        c.to(returned);
-                        c.b.push(DW_CFA_RESTORE_STATE);
-                    }
-                }
-            } else {
+    for f in &u.frames {
+        if f.start >= f.end {
+            continue;
+        }
+        let mut c = Cfi {
+            b: Vec::new(),
+            at: f.start,
+        };
+        if f.outermost {
+            c.b.push(DW_CFA_UNDEFINED);
+            uleb(&mut c.b, REG_RA as u64);
+        }
+        let mut now = Cfa::entry();
+        for (at, rule) in &f.rows {
+            if *rule == now || *at < f.start || *at >= f.end {
                 continue;
             }
-            let start = b.len();
-            u32le(&mut b, 0); // length, patched
-            u32le(&mut b, 0); // CIE_pointer: the CIE above
-            u64le(&mut b, u.code_base + lo);
-            u64le(&mut b, hi - lo);
-            b.extend_from_slice(&c.b);
-            while !(b.len() - start).is_multiple_of(8) {
-                b.push(0);
-            }
-            close_length(&mut b, start);
+            c.to(*at);
+            c.change(&now, rule);
+            now = rule.clone();
         }
+        let start = b.len();
+        u32le(&mut b, 0); // length, patched
+        u32le(&mut b, 0); // CIE_pointer: the CIE above
+        u64le(&mut b, u.code_base + f.start);
+        u64le(&mut b, f.end - f.start);
+        b.extend_from_slice(&c.b);
+        while !(b.len() - start).is_multiple_of(8) {
+            b.push(0);
+        }
+        close_length(&mut b, start);
     }
     b
 }

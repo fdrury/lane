@@ -98,6 +98,50 @@ procedure main(void) {
 }
 ";
 
+/// Parameters that may be passed a view with steps of its own (R84): a
+/// block, a column and a row of a grid.
+const VIEWS: &str = "constant HEIGHT__COUNT_I := 4__count_i;
+constant WIDTH__COUNT_I := 6__count_i;
+
+function total__count_i(block__count_i[x:, y:] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable sum__count_i range 0 .. 10_000__count_i := 0;
+    start loop_rows for row__count_i in block__count_i {
+        start loop_cells for cell__count_i in row__count_i {
+            sum__count_i := sum__count_i + cell__count_i;
+            restart loop_cells;
+        } end loop_cells;
+        restart loop_rows;
+    } end loop_rows;
+    return sum__count_i;
+}
+
+function line_total__count_i(line__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable sum__count_i range 0 .. 10_000__count_i := 0;
+    start loop_cells for cell__count_i in line__count_i {
+        sum__count_i := sum__count_i + cell__count_i;
+        restart loop_cells;
+    } end loop_cells;
+    return sum__count_i;
+}
+
+procedure main(void) {
+    variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100__count_i := { all := 0 };
+    variable block_sum__count_i range 0 .. 10_000__count_i := 0;
+    variable column_sum__count_i range 0 .. 10_000__count_i := 0;
+    start loop_y if loop_y.restarts() < HEIGHT__COUNT_I {
+        start loop_x if loop_x.restarts() < WIDTH__COUNT_I {
+            grid__count_i[x: first + loop_y.restarts(), y: first + loop_x.restarts()] := (loop_y.restarts() * 10__count_i) + loop_x.restarts();
+            restart loop_x;
+        } end loop_x;
+        restart loop_y;
+    } end loop_y;
+    block_sum__count_i := total__count_i(grid__count_i[x: first + 1__count_i .. first + 2__count_i, y: first + 2__count_i .. first + 4__count_i]);
+    column_sum__count_i := line_total__count_i(grid__count_i[x: all, y: first + 2__count_i]);
+    write_output(\"{block_sum__count_i} {column_sum__count_i} {line_total__count_i(grid__count_i[x: first + 1__count_i, y: all])}\\n\");
+    return;
+}
+";
+
 /// A program to build: its name, source, recipe and main procedure.
 pub(super) struct Prog {
     name: &'static str,
@@ -114,6 +158,11 @@ pub(super) const PROGRAMS: &[Prog] = &[
     Prog {
         name: "fails",
         src: FAILS,
+        recipe: None,
+    },
+    Prog {
+        name: "views",
+        src: VIEWS,
         recipe: None,
     },
 ];
@@ -580,6 +629,36 @@ fn decode_ranges(b: &[u8], at: usize) -> Vec<(u64, u64)> {
     }
 }
 
+/// A `.debug_loc` list, by its offset: (begin, end, expression).
+fn decode_loc(b: &[u8], at: usize) -> Vec<(u64, u64, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut k = at;
+    loop {
+        let (lo, hi) = (u64_at(b, k), u64_at(b, k + 8));
+        k += 16;
+        if lo == 0 && hi == 0 {
+            return out;
+        }
+        let len = u16_at(b, k) as usize;
+        out.push((lo, hi, b[k + 2..k + 2 + len].to_vec()));
+        k += 2 + len;
+    }
+}
+
+/// The code a DIE covers, as addresses: its `DW_AT_low_pc` and
+/// `DW_AT_high_pc` (a length), or its `DW_AT_ranges` (offsets from the
+/// compile unit's base, `text`).
+fn code_of(d: &Die, s: &HashMap<String, Vec<u8>>, text: u64) -> Vec<(u64, u64)> {
+    match (d.uint(0x11), d.uint(0x12), d.get(0x55)) {
+        (Some(lo), Some(len), _) => vec![(lo, lo + len)],
+        (_, _, Some(Val::U(r))) => decode_ranges(&s[".debug_ranges"], *r as usize)
+            .into_iter()
+            .map(|(a, b)| (text + a, text + b))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 // ----- .debug_frame ----------------------------------------------------------------
 
 /// The rule for the CFA and for rbp and the return address at `pc`:
@@ -945,7 +1024,8 @@ fn routines_values_and_types_are_described() {
                 .find(|(_, n)| n.eq_ignore_ascii_case(f))
                 .unwrap();
             assert_eq!(low, text + *at as u64, "{f}");
-            assert_eq!(d.get(0x40), Some(&Val::Block(vec![0x56]))); // frame base rbp
+            // The frame base is the CFA (LN-1615).
+            assert_eq!(d.get(0x40), Some(&Val::Block(vec![0x9c])));
         }
         // main has another routine compiled in the middle of it.
         let main = named(0x2e, "main");
@@ -1097,6 +1177,205 @@ fn the_frame_is_described_at_every_statement() {
             let start = dies.iter().find(|d| d.name() == Some("start")).unwrap();
             let (_, _, _, ra) = frame_at(frame, start.uint(0x11).unwrap()).unwrap();
             assert_eq!(ra, None, "{name}");
+        }
+    }
+}
+
+/// Each routine that gives a whole number, a flag, a character or a
+/// choice has its result's type (LN-1623), so `finish` shows the value
+/// it gives; a procedure that gives nothing has none.
+#[test]
+fn a_routine_has_the_type_of_its_result() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[0], target);
+        let (s, _) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let by_offset: HashMap<u64, &Die> = dies.iter().map(|d| (d.offset, d)).collect();
+        let result = |f: &str| {
+            let d = dies
+                .iter()
+                .find(|d| d.tag == 0x2e && d.name() == Some(f))
+                .unwrap();
+            match d.get(0x49) {
+                Some(Val::Ref(r)) => by_offset[r].name().map(str::to_string),
+                None => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(result("twice__metres_i").as_deref(), Some("metres_i"));
+        assert_eq!(result("total__count_i").as_deref(), Some("count_i"));
+        assert_eq!(result("main"), None);
+    }
+}
+
+/// A local is described only where its name means something and it has
+/// its value (LN-1615): in a lexical block from the end of its
+/// declaration's code to the end of its block's, inside the block of the
+/// locals declared before it; so a breakpoint on its declaration doesn't
+/// show it. A parameter the prologue loads into a register is in its
+/// argument word until the load, then in the register.
+#[test]
+fn a_local_is_in_scope_from_its_declaration_to_its_blocks_end() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[0], target);
+        let (s, text) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let at_line = |line: u32| {
+            debug
+                .statements
+                .iter()
+                .filter(|(_, sp)| sp.line == line)
+                .map(|(at, _)| text + *at as u64)
+                .min()
+                .unwrap()
+        };
+        let inside = |code: &[(u64, u64)], a: u64| code.iter().any(|&(lo, hi)| lo <= a && a < hi);
+        // The DIE that holds the DIE at `k`: the last before it one level up.
+        let parent = |k: usize| {
+            dies[..k]
+                .iter()
+                .rev()
+                .find(|d| d.depth + 1 == dies[k].depth)
+                .unwrap()
+        };
+        let find = |tag: u64, name: &str, after: &str| {
+            let from = dies
+                .iter()
+                .position(|d| d.tag == 0x2e && d.name() == Some(after))
+                .unwrap();
+            from + dies[from..]
+                .iter()
+                .position(|d| d.tag == tag && d.name() == Some(name))
+                .unwrap()
+        };
+        // `doubled__metres_i`, declared on line 4: not at line 4's start,
+        // in scope at line 5's.
+        let k = find(0x34, "doubled__metres_i", "twice__metres_i");
+        let block = parent(k);
+        assert_eq!(block.tag, 0x0b, "a lexical block");
+        let code = code_of(block, &s, text);
+        assert!(!inside(&code, at_line(4)), "{code:x?}");
+        assert!(inside(&code, at_line(5)), "{code:x?}");
+        // `total__count_i`: the loop's item in a block inside its sum's.
+        let sum = parent(find(0x34, "sum__count_i", "total__count_i"));
+        let item_k = find(0x34, "c__count_i", "total__count_i");
+        let item = parent(item_k);
+        assert_eq!((sum.tag, item.tag), (0x0b, 0x0b));
+        assert!(item.depth > sum.depth);
+        assert!(inside(&code_of(item, &s, text), at_line(11)));
+        assert!(!inside(&code_of(item, &s, text), at_line(9)));
+        assert!(
+            !inside(&code_of(item, &s, text), at_line(14)),
+            "after its loop"
+        );
+        assert!(inside(&code_of(sum, &s, text), at_line(14)));
+        // The main procedure's locals too, though they are static memory.
+        let far = parent(find(0x34, "far__metres_i", "main"));
+        assert!(!inside(&code_of(far, &s, text), at_line(35)));
+        assert!(inside(&code_of(far, &s, text), at_line(36)));
+        // `distance__metres_i` is held in a register: a location list, its
+        // argument word (from the CFA) from the routine's start, then the
+        // register once the prologue has loaded it.
+        let twice = dies
+            .iter()
+            .find(|d| d.tag == 0x2e && d.name() == Some("twice__metres_i"))
+            .unwrap();
+        let low = twice.uint(0x11).unwrap();
+        let param = &dies[find(0x05, "distance__metres_i", "twice__metres_i")];
+        let Some(Val::U(list)) = param.get(0x02) else {
+            panic!("a location list: {param:?}")
+        };
+        let entries = decode_loc(&s[".debug_loc"], *list as usize);
+        assert_eq!(entries.len(), 2, "{entries:x?}");
+        assert_eq!(text + entries[0].0, low);
+        assert_eq!(entries[0].2, vec![0x91, 0x00], "fbreg 0: the CFA");
+        assert_eq!(entries[0].1, entries[1].0);
+        assert!((0x5c..=0x5f).contains(&entries[1].2[0]), "r12 to r15");
+        // The breakpoint on its first line finds it in one place or the
+        // other: the load is in the first statement's code.
+        assert!(at_line(4) < text + entries[1].1);
+    }
+}
+
+/// A parameter that may be passed a block or a column takes a step in
+/// bytes per dimension (R84), and its type says so (LN-1616): each
+/// dimension's `DW_AT_byte_stride`, read from its step's argument word
+/// as its count is from its length's; an array laid out row after row
+/// has none.
+#[test]
+fn a_parameter_that_may_be_a_view_has_its_steps() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[2], target);
+        let (s, _) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let by_offset: HashMap<u64, &Die> = dies.iter().map(|d| (d.offset, d)).collect();
+        let subranges = |v: &str, tag: u64| -> Vec<&Die> {
+            let d = dies
+                .iter()
+                .find(|d| d.tag == tag && d.name() == Some(v))
+                .unwrap();
+            let Some(Val::Ref(t)) = d.get(0x49) else {
+                panic!("{v}: a type")
+            };
+            let t = by_offset[t];
+            assert_eq!(t.tag, 0x01, "{v}: an array");
+            dies.iter()
+                .skip_while(|d| d.offset != t.offset)
+                .skip(1)
+                .take_while(|d| d.depth > t.depth)
+                .collect()
+        };
+        let block = subranges("block__count_i", 0x05);
+        assert_eq!(block.len(), 2);
+        // The block's argument words: its address, its two lengths, then
+        // its two steps, from rbp + 16.
+        for (k, d) in block.iter().enumerate() {
+            let breg = |at: u64| match d.get(at) {
+                Some(Val::Block(e)) => (e[0], e[1], e[2]),
+                other => panic!("{other:?}"),
+            };
+            let o = 16 + 8 * (1 + k as u8);
+            assert_eq!(breg(0x37), (0x76, o, 0x06), "count: [rbp+{o}]");
+            assert_eq!(breg(0x51), (0x76, o + 16, 0x06), "stride");
+        }
+        assert!(subranges("line__count_i", 0x05)[0].get(0x51).is_some());
+        // The grid itself is laid out row after row.
+        let grid = subranges("grid__count_i", 0x34);
+        assert!(grid.iter().all(|d| d.get(0x51).is_none()));
+    }
+}
+
+/// Every routine's frame is described (LN-1617), the runtime's too, from
+/// the machine code: at each runtime routine's first instruction the
+/// CFA is rsp + 8, and in `fail`'s body, after `push rbx; push rsi; sub
+/// rsp, 0x88`, it is rsp + 0xa0; a backtrace from any of them walks out.
+#[test]
+fn every_routines_frame_is_described() {
+    for &target in ALL {
+        for (name, _, debug) in all_builds(target) {
+            let (s, _) = dwarf_of(&debug.exe, target);
+            let frame = &s[".debug_frame"];
+            let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+            let mut described = 0;
+            for d in dies
+                .iter()
+                .filter(|d| d.tag == 0x2e && d.get(0x34).is_some())
+            {
+                let (Some(low), Some(n)) = (d.uint(0x11), d.name()) else {
+                    continue;
+                };
+                if n == "start" || n == "initialization" {
+                    continue;
+                }
+                let rule = frame_at(frame, low);
+                assert_eq!(rule, Some((7, 8, None, Some(-8))), "{name}: {n}");
+                described += 1;
+                if n == "fail" {
+                    let body = frame_at(frame, low + 1 + 1 + 7);
+                    assert_eq!(body, Some((7, 0xa0, None, Some(-8))), "{name}: fail");
+                }
+            }
+            assert!(described >= 10, "{name}: {described}");
         }
     }
 }

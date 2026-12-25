@@ -39,6 +39,14 @@
 //!   store before `ret`) has an entry of its own describing what is left.
 //! - **Leaves** that never move rsp have no entry, as Windows expects.
 //!
+//! The same analysis gives DWARF's call frame information (`frames`,
+//! LN-1617), for every target and both `--debug-info` forms: each
+//! instruction's state is a rule for the CFA and the saved registers.
+//!
+//! Only what control reaches from the routines' entries is decoded, so
+//! bytes kept among the code (the Linux runtime's `/proc/self/exe`) are
+//! never read as instructions.
+//!
 //! Before the tables are used, every instruction the paths reach is
 //! unwound by a model of Windows' unwinder (`RtlVirtualUnwind`, epilogues
 //! and chains included) from a stack laid out as that instruction's state
@@ -279,27 +287,47 @@ type Reached = BTreeMap<usize, (usize, usize, State)>;
 /// Follow every path from each named routine's entry (and from each
 /// routine a call goes to).
 fn analyse(code: &[u8], named: &[(usize, String)]) -> Result<(Vec<Routine>, Reached), String> {
-    let mut decoded = BTreeMap::new();
+    let mut decoded: BTreeMap<usize, disasm::Insn> = BTreeMap::new();
     let mut entries: BTreeMap<usize, String> = BTreeMap::new();
     for (at, name) in named {
         if *at < code.len() {
             entries.entry(*at).or_insert_with(|| name.clone());
         }
     }
-    let mut pc = 0;
-    while pc < code.len() {
+    // Decode what control can reach from each entry, and from each routine
+    // a call reached goes to: never the bytes between (the Linux runtime
+    // keeps `/proc/self/exe` among its code).
+    let mut work: Vec<usize> = entries.keys().copied().collect();
+    while let Some(pc) = work.pop() {
+        if pc >= code.len() || decoded.contains_key(&pc) {
+            continue;
+        }
         let insn = disasm::decode(code, pc, pc as u64)
             .ok_or_else(|| format!("no instruction the decoder knows at {pc:#x}"))?;
-        if let Kind::Call(Some(t)) = kind(&insn) {
-            if t < code.len() {
-                entries
-                    .entry(t)
-                    .or_insert_with(|| format!("the routine at {t:#x}"));
+        let next = pc + insn.len;
+        match kind(&insn) {
+            Kind::Ret | Kind::Stop => {}
+            Kind::Jump(t) => work.push(t),
+            Kind::Branch(t) => work.extend([t, next]),
+            Kind::Call(t) => {
+                if let Some(t) = t.filter(|&t| t < code.len()) {
+                    entries
+                        .entry(t)
+                        .or_insert_with(|| format!("the routine at {t:#x}"));
+                    work.push(t);
+                }
+                work.push(next);
             }
+            _ => work.push(next),
         }
-        let len = insn.len;
         decoded.insert(pc, insn);
-        pc += len;
+    }
+    let mut end = 0;
+    for (&pc, insn) in &decoded {
+        if pc < end {
+            return Err(format!("control reaches {pc:#x}, inside an instruction"));
+        }
+        end = pc + insn.len;
     }
     let names: Vec<String> = entries.values().cloned().collect();
     let mut routines = Vec::new();
@@ -451,6 +479,153 @@ fn analyse(code: &[u8], named: &[(usize, String)]) -> Result<(Vec<Routine>, Reac
         }
     }
     Ok((routines, reached))
+}
+
+// ----- the same analysis, for DWARF's call frame information ----------------------
+
+/// The DWARF number of a register numbered as unwind codes number them.
+fn dwarf_number(r: u8) -> u8 {
+    match r {
+        1 => 2, // rcx
+        2 => 1, // rdx
+        4 => 7, // rsp
+        5 => 6, // rbp
+        6 => 4, // rsi
+        7 => 5, // rdi
+        r => r, // rax, rbx, r8 to r15
+    }
+}
+
+/// Where the caller's frame is at an instruction, as DWARF's `.debug_frame`
+/// says it (LN-1617): the CFA (the caller's rsp before its call, so the
+/// return address is at CFA - 8) is rbp + `offset` when `framed`, else
+/// rsp + `offset`; each register kept for the caller is saved `n` bytes
+/// below the CFA.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub framed: bool,
+    pub offset: u64,
+    /// (DWARF register number, bytes below the CFA), by register number.
+    pub saved: Vec<(u8, u64)>,
+}
+
+impl Rule {
+    /// On entry: the return address at rsp, nothing kept yet.
+    pub fn entry() -> Rule {
+        Rule {
+            framed: false,
+            offset: 8,
+            saved: Vec::new(),
+        }
+    }
+
+    fn of(st: &State) -> Result<Rule, String> {
+        let (mut bytes, mut frame, mut saved) = (8u64, None, Vec::new());
+        for op in &st.ops {
+            match *op {
+                Op::Push(r) => {
+                    bytes += 8;
+                    saved.push((dwarf_number(r), bytes));
+                }
+                Op::Reserve(n) => bytes += n as u64,
+                Op::Frame => frame = Some(bytes),
+                Op::Store(r, off) => {
+                    // `[rbp + off]`, rbp being CFA - frame.
+                    let below = frame.map(|f| f as i64 - off as i64).unwrap_or(0);
+                    if below <= 0 {
+                        return Err(format!("keeps {} at rbp{off:+}", NAMES[r as usize]));
+                    }
+                    saved.push((dwarf_number(r), below as u64));
+                }
+            }
+        }
+        if let Some(&(r, n)) = saved.iter().find(|(_, n)| n % 8 != 0) {
+            return Err(format!(
+                "keeps register {r} {n} bytes below the CFA, not a multiple of 8"
+            ));
+        }
+        saved.sort_unstable();
+        Ok(match frame {
+            Some(f) => Rule {
+                framed: true,
+                offset: f,
+                saved,
+            },
+            None => Rule {
+                framed: false,
+                offset: bytes,
+                saved,
+            },
+        })
+    }
+}
+
+/// A stretch of one routine's code, from `start` to `end`, and its rule
+/// from each instruction where the rule changes. `outermost`: the
+/// process's entry point, which nothing returns to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frames {
+    pub start: usize,
+    pub end: usize,
+    pub rows: Vec<(usize, Rule)>,
+    pub outermost: bool,
+}
+
+/// The call frame information of the code `code`, whose routines start at
+/// the offsets `named` gives, from the analysis the Windows tables are
+/// made from (`describe`): each stretch of a routine whose instructions
+/// the paths reach, one after another, and its rule at each. The entry
+/// point at `entry` isn't followed (on Linux it moves rsp to its own
+/// stack, which no rule describes): it is the outermost frame, from its
+/// start to the next routine's.
+pub fn frames(code: &[u8], named: &[(usize, String)], entry: usize) -> Result<Vec<Frames>, String> {
+    let others: Vec<(usize, String)> = named.iter().filter(|(o, _)| *o != entry).cloned().collect();
+    let (routines, reached) = analyse(code, &others)?;
+    let starts: std::collections::BTreeSet<usize> = routines.iter().map(|r| r.entry).collect();
+    let mut out: Vec<Frames> = Vec::new();
+    let mut last: Option<(usize, usize)> = None; // (routine, end)
+    for (&pc, (len, r, st)) in &reached {
+        let rule = Rule::of(st).map_err(|e| format!("{}, at {pc:#x}: {e}", routines[*r].name))?;
+        let joins = last == Some((*r, pc)) && !starts.contains(&pc);
+        match out.last_mut() {
+            Some(f) if joins => {
+                if f.rows.last().map(|(_, x)| x) != Some(&rule) {
+                    f.rows.push((pc, rule));
+                }
+                f.end = pc + len;
+            }
+            _ => out.push(Frames {
+                start: pc,
+                end: pc + len,
+                rows: vec![(pc, rule)],
+                outermost: false,
+            }),
+        }
+        last = Some((*r, pc + len));
+    }
+    if entry < code.len() {
+        let end = named
+            .iter()
+            .map(|(o, _)| *o)
+            .chain(reached.keys().copied())
+            .filter(|&o| o > entry)
+            .min()
+            .unwrap_or(code.len())
+            .min(code.len());
+        if reached.contains_key(&entry) {
+            return Err(format!(
+                "the entry point at {entry:#x} is reached from a routine"
+            ));
+        }
+        out.push(Frames {
+            start: entry,
+            end,
+            rows: vec![(entry, Rule::entry())],
+            outermost: true,
+        });
+        out.sort_by_key(|f| f.start);
+    }
+    Ok(out)
 }
 
 /// How a stretch of a routine is described.
@@ -1472,6 +1647,130 @@ mod tests {
         assert!(last.codes.is_empty());
         // The second entry's own: the same prologue as open's.
         assert_eq!(u.stretches[2].info, u.stretches[1].info);
+    }
+
+    /// DWARF's call frame rules come from the same analysis (LN-1617): a
+    /// runtime routine's pushes and reserves move the CFA from rsp, and
+    /// its epilogue moves it back, each saved register at its place.
+    #[test]
+    fn the_frame_rules_follow_the_stack() {
+        let code = assemble(|a| {
+            a.push(Rbx); // 0..1
+            a.sub_rsp_imm32(0x20); // ..8
+            a.push(Rdx); // ..9, a value pushed for a while
+            a.pop(Rdx); // ..10
+            a.add_rsp_imm32(0x20); // ..17
+            a.pop(Rbx); // ..18
+            a.ret();
+        });
+        let f = frames(&code, &[(0, "g".into())], code.len()).unwrap();
+        assert_eq!(f.len(), 1);
+        let rule = |offset, saved: &[(u8, u64)]| Rule {
+            framed: false,
+            offset,
+            saved: saved.to_vec(),
+        };
+        let rbx = (3, 16);
+        assert_eq!(
+            f[0].rows,
+            vec![
+                (0, Rule::entry()),
+                (1, rule(16, &[rbx])),
+                (8, rule(0x30, &[rbx])),
+                (9, rule(0x38, &[rbx])),
+                (10, rule(0x30, &[rbx])),
+                (17, rule(16, &[rbx])),
+                (18, Rule::entry()),
+            ]
+        );
+        assert_eq!((f[0].start, f[0].end), (0, code.len()));
+    }
+
+    /// A Lane routine: the CFA is rsp + 16 once rbp is pushed, then rbp +
+    /// 16 to the epilogue; rbp is at CFA - 16, the home registers below it
+    /// (r12 at rbp - 8, CFA - 24) until `mov rsp, rbp` has given back
+    /// the frame (they are loaded back by then).
+    #[test]
+    fn a_lane_routines_frame_rules() {
+        let code = assemble(|a| {
+            a.push(Rbp); // 0..1
+            a.mov_rr(W64, Rbp, Rsp); // ..4
+            a.sub_rsp_imm32(0x20); // ..11
+            a.store(W64, crate::native::x86::Mem::Base(Rbp, -8), R12); // ..15
+            a.push(Rsi); // a value pushed: rbp still gives the CFA
+            a.pop(Rsi);
+            a.load(W64, R12, crate::native::x86::Mem::Base(Rbp, -8)); // ..21
+            a.mov_rr(W64, Rsp, Rbp); // ..24
+            a.pop(Rbp); // ..25
+            a.ret();
+        });
+        let f = frames(&code, &[(0, "f".into())], code.len()).unwrap();
+        let rbp = (6, 16);
+        assert_eq!(
+            f[0].rows,
+            vec![
+                (0, Rule::entry()),
+                (
+                    1,
+                    Rule {
+                        framed: false,
+                        offset: 16,
+                        saved: vec![rbp]
+                    }
+                ),
+                (
+                    4,
+                    Rule {
+                        framed: true,
+                        offset: 16,
+                        saved: vec![rbp]
+                    }
+                ),
+                (
+                    15,
+                    Rule {
+                        framed: true,
+                        offset: 16,
+                        saved: vec![rbp, (12, 24)]
+                    }
+                ),
+                (
+                    24,
+                    Rule {
+                        framed: true,
+                        offset: 16,
+                        saved: vec![rbp]
+                    }
+                ),
+                (25, Rule::entry()),
+            ]
+        );
+    }
+
+    /// Only what control reaches is decoded: bytes between routines (the
+    /// Linux runtime keeps a path among its code) are left alone, and no
+    /// rule covers them. The entry point isn't followed (on Linux it moves
+    /// rsp to a stack of its own): it is the outermost frame, up to the
+    /// next routine.
+    #[test]
+    fn data_between_routines_and_the_entry_point() {
+        let code = assemble(|a| {
+            let f = a.new_label();
+            a.lea(Rsp, crate::native::x86::Mem::Base(Rsp, -8)); // 0..5
+            a.call(f); // ..10
+            a.int3(); // ..11
+            a.ret(); // ..12, a routine
+            a.bytes(b"/proc/self/exe\0"); // ..27
+            a.bind(f);
+            a.ret(); // 27..28
+        });
+        let named = [(0, "start".to_string()), (11, "g".into()), (27, "f".into())];
+        let f = frames(&code, &named, 0).unwrap();
+        let spans: Vec<(usize, usize, bool)> =
+            f.iter().map(|x| (x.start, x.end, x.outermost)).collect();
+        assert_eq!(spans, vec![(0, 11, true), (11, 12, false), (27, 28, false)]);
+        // Windows' tables can't describe the entry point's `lea rsp`.
+        assert!(describe(&code, &named).is_err());
     }
 
     /// What can't be described is refused, not guessed.

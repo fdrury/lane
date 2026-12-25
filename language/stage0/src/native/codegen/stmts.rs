@@ -188,6 +188,7 @@ impl<'p> Cg<'p> {
     /// the instructions up to it that jumps go to, and record what the
     /// lowering left out before it (R100).
     pub(super) fn reach(&mut self, at: u32) {
+        self.f.dbg_reached.push((at, self.a.offset()));
         if at >= self.f.bound {
             let targets: Vec<u32> = self.f.targets.range(self.f.bound..=at).copied().collect();
             for t in targets {
@@ -625,6 +626,7 @@ impl<'p> Cg<'p> {
                             let old = self.tag_item(Ins::FrameEnter);
                             self.a.load(W64, r, at(word - 1).mem(0));
                             self.untag(old);
+                            self.f.dbg_loads.push((k as u32, self.a.offset(), word - 1));
                             Var::Scalar(*s, Loc::Reg(r))
                         }
                         None => Var::Scalar(*s, at(word - 1)),

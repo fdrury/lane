@@ -336,11 +336,6 @@ pub struct Runtime {
     /// for an empty array)`: reports `0..length-1`, or that the array is
     /// empty, and never returns.
     pub fail_bounds: Label,
-    /// `fail`'s stack as it runs, for the debug information (LN-1586):
-    /// from each offset on, the return address is this many bytes above
-    /// rsp, less 8 (the CFA is rsp + n). It never returns, so its frame
-    /// stays to its end.
-    pub fail_frame: Vec<(usize, u64)>,
     /// `read_file(rcx = path, rdx = path length, r8 = destination,
     /// r9 = capacity) -> rax = file length, rdx = position of the first
     /// non-ASCII byte (-1: none)`; or rax = -1 and rdx = the Windows error
@@ -473,9 +468,7 @@ impl Runtime {
             stderr,
             exit_status,
             os,
-            fail_frame: Vec::new(),
         };
-        let mut rt = rt;
 
         // write(rcx = handle, rdx = pointer, r8 = length).
         a.bind(rt.write);
@@ -752,18 +745,9 @@ impl Runtime {
             a.new_label(),
         );
         a.bind(rt.fail);
-        let fail_at = a.offset();
         a.push(Rbx);
-        let pushed_rbx = a.offset();
         a.push(Rsi);
-        let pushed_rsi = a.offset();
         a.sub_rsp_imm32(0x88);
-        rt.fail_frame = vec![
-            (fail_at, 8),
-            (pushed_rbx, 16),
-            (pushed_rsi, 24),
-            (a.offset(), 24 + 0x88),
-        ];
         a.store(W64, Mem::Base(Rsp, 0x20), Rdx);
         a.store(W64, Mem::Base(Rsp, 0x28), R8);
         a.store(W64, Mem::Base(Rsp, 0x30), R9);
