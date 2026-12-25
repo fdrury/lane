@@ -24,11 +24,12 @@
 //!   as the VM's, and only the VM's is in a snapshot. A snapshot keeps
 //!   the system's state too (`tasks::run::Live`: the tasks' states, the
 //!   connections, what is published and not yet seen, the time), and one
-//!   is taken at the start of each stretch. Going back to a snapshot in
-//!   the stretch the run is in puts the VM and the system back; going
-//!   back to one in an earlier stretch starts the run again, runs it
-//!   silently to that stretch's start, and puts them back there. Logical
-//!   time is the run's own, so the run comes there the same way.
+//!   is taken at the start of each stretch, the latest only kept
+//!   (`Snapshots::take`). Going back to a snapshot in the stretch the run
+//!   is in puts the VM and the system back; going back to one in an
+//!   earlier stretch starts the run again, runs it silently to that
+//!   stretch's start, and puts them back there (LN-1741). Logical time is
+//!   the run's own, so the run comes there the same way.
 //!
 //! Compared: rr and WinDbg's Time Travel Debugging record a native
 //! program's system calls and its instructions' effects, at several
