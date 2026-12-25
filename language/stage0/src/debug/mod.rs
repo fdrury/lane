@@ -72,6 +72,7 @@ use crate::ir::{Builtin, Op, Program as Ir, Slot};
 use crate::process::Process;
 use crate::span::Span;
 use crate::tasks::run::Live;
+use crate::types::Type;
 use crate::value::{rt, Value, R};
 use crate::vm::{Debugger, Vm};
 use json::Json;
@@ -1363,6 +1364,14 @@ impl Session {
                         ));
                         continue;
                     };
+                    // A connection is passed as its number in the system:
+                    // shown as the connection, not the number (LN-1751).
+                    if let Some(i) = connection_of(&slot.ty, &v, vm) {
+                        let name = slot.name.text.clone();
+                        let live = vm.process.tasks.as_deref().expect("a system");
+                        shown.push(self.connection(vm, live, i, &name));
+                        continue;
+                    }
                     shown.push(self.variable(
                         &slot.name.text,
                         slot.name.text.clone(),
@@ -1392,7 +1401,7 @@ impl Session {
             }
             Node::Time => {
                 if let Some(live) = vm.process.tasks.as_deref() {
-                    shown = self.logical_time(live);
+                    shown = self.logical_time(vm, live);
                 }
             }
             Node::Task(k) => {
@@ -1457,7 +1466,7 @@ impl Session {
     /// The `Logical time` scope (LN-1590): the time, which job runs, each
     /// task's next release (opening into its state), and each connection
     /// as a job released now would read it.
-    fn logical_time(&mut self, live: &Live) -> Vec<Json> {
+    fn logical_time(&mut self, vm: &Vm<'_>, live: &Live) -> Vec<Json> {
         let system = live.system();
         let mut shown = vec![
             label(
@@ -1506,33 +1515,79 @@ impl Session {
             if c.name.starts_with('#') {
                 continue;
             }
-            match c.kind {
-                crate::names::ConnKind::Shared => {
-                    let mut value = values::show(live.shared(i), 0, &self.dens);
-                    for (at, v) in live.publishing(i) {
-                        value.push_str(&format!(
-                            "; {} seen at {at}",
-                            values::show(v, 0, &self.dens)
-                        ));
-                    }
-                    let kind = if c.outside {
-                        "shared value, written from outside"
-                    } else {
-                        "shared value"
-                    };
-                    shown.push(label(&c.name, &value, kind));
-                }
-                crate::names::ConnKind::Channel => {
-                    let (queue, dropped) = live.channel(i);
-                    let items = Value::array(queue.iter().cloned().collect());
-                    let ty = format!("channel, capacity {}, {dropped} dropped", c.capacity);
-                    let mut v = label(&c.name, &values::show(&items, 0, &self.dens), &ty);
-                    self.open(&mut v, items, None, 0, c.name.clone());
-                    shown.push(v);
-                }
-            }
+            let v = self.connection(vm, live, i, &c.name);
+            shown.push(v);
         }
         shown
+    }
+
+    /// The parameter a routine takes connection `name` by (lowercased):
+    /// its item's type, its delta's N and its range (LN-1742). The system
+    /// keeps neither the type nor the delta: only a step's, a scenario's or
+    /// a procedure's parameter declares them, each the same (L0858).
+    fn connection_item(&self, ir: &Ir, name: &str) -> Option<(Type, u64, Option<(i128, i128)>)> {
+        ir.funcs.iter().find_map(|f| {
+            f.locals[..(f.params as usize).min(f.locals.len())]
+                .iter()
+                .find_map(|slot| match &slot.ty {
+                    Type::Connection(_, item) if slot.name.norm == name => {
+                        Some(((**item).clone(), self.dens.at(slot.name.span), slot.range))
+                    }
+                    _ => None,
+                })
+        })
+    }
+
+    /// Connection `i`, named `shown`, as a variable: a shared value's value
+    /// with what is published and not seen yet, or a channel's items,
+    /// each as a local of its item's type shows (a fixed-point one as its
+    /// real value), with the connection's kind and the item's type
+    /// (LN-1742).
+    fn connection(&mut self, vm: &Vm<'_>, live: &Live, i: usize, shown: &str) -> Json {
+        let c = &live.system().conns[i];
+        let found = self.connection_item(vm.ir(), &c.name.to_ascii_lowercase());
+        let (item, den, range) = match found {
+            Some((item, den, range)) => (Some(item), den, range.or(c.range)),
+            None => (None, 0, c.range),
+        };
+        let (capacity, outside) = (c.capacity, c.outside);
+        match c.kind {
+            crate::names::ConnKind::Shared => {
+                let now = live.shared(i).clone();
+                let mut value = values::show(&now, den, &self.dens);
+                for (at, v) in live.publishing(i) {
+                    value.push_str(&format!(
+                        "; {} seen at {at}",
+                        values::show(v, den, &self.dens)
+                    ));
+                }
+                let of = values::type_name(item.as_ref(), &now, den, range, &self.dens);
+                let ty = if outside {
+                    format!("shared value of {of}, written from outside")
+                } else {
+                    format!("shared value of {of}")
+                };
+                let mut v = label(shown, &value, &ty);
+                v.set("evaluateName", Json::from(shown));
+                self.open(&mut v, now, item, den, shown.to_string());
+                v
+            }
+            crate::names::ConnKind::Channel => {
+                let (queue, dropped) = live.channel(i);
+                let items = Value::array(queue.iter().cloned().collect());
+                let of = match &item {
+                    Some(t) => values::type_name(Some(t), &Value::Null, den, range, &self.dens),
+                    None => "items".to_string(),
+                };
+                let ty = format!("channel of {of}, capacity {capacity}, {dropped} dropped");
+                let mut v = label(shown, &values::show(&items, den, &self.dens), &ty);
+                v.set("evaluateName", Json::from(shown));
+                let array =
+                    item.map(|t| Type::Array(Box::new(t), vec![crate::types::Dim::Dynamic]));
+                self.open(&mut v, items, array, den, shown.to_string());
+                v
+            }
+        }
     }
 
     /// A task's state, as its next job is given it, and its releases.
@@ -1631,6 +1686,25 @@ impl Session {
                             ("variablesReference", Json::from(0i64)),
                         ]));
                     };
+                    // A connection parameter, as the connection (LN-1751).
+                    if let (Some(i), true) = (connection_of(&slot.ty, &v, vm), steps.is_empty()) {
+                        let name = slot.name.text.clone();
+                        let live = vm.process.tasks.as_deref().expect("a system");
+                        let shown = self.connection(vm, live, i, &name);
+                        let mut body = Json::obj([("result", Json::Null)]);
+                        for (from, to) in [
+                            ("value", "result"),
+                            ("type", "type"),
+                            ("variablesReference", "variablesReference"),
+                            ("indexedVariables", "indexedVariables"),
+                            ("namedVariables", "namedVariables"),
+                        ] {
+                            if let Some(v) = shown.get(from) {
+                                body.set(to, v.clone());
+                            }
+                        }
+                        return Ok(body);
+                    }
                     found = Some((
                         v,
                         Some(slot.ty.clone()),
@@ -2169,6 +2243,18 @@ fn releases(live: &Live, k: usize) -> String {
 /// The frame shown on the thread of a task with no job running.
 fn idle_label(live: &Live, k: usize) -> String {
     format!("no job running: {}", releases(live, k))
+}
+
+/// The connection a value of type `ty` is, if it is one: a connection
+/// parameter holds its number in the running system (`tasks::run`).
+fn connection_of(ty: &Type, v: &Value, vm: &Vm<'_>) -> Option<usize> {
+    let live = vm.process.tasks.as_deref()?;
+    match (ty, v) {
+        (Type::Connection(..), Value::Int(i)) => usize::try_from(*i)
+            .ok()
+            .filter(|&i| i < live.system().conns.len()),
+        _ => None,
+    }
 }
 
 /// A line of the `Logical time` and `Task` scopes: a name, a value and a

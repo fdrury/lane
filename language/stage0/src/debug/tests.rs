@@ -2885,3 +2885,144 @@ fn copy_value_copies_every_item() {
     );
     c.ok("disconnect", Json::obj([]));
 }
+
+/// A program with tasks whose connections carry a record with a
+/// fixed-point field and whole numbers in a range; the line numbers
+/// matter.
+const CONNS_BAKERY: &str = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared sample__probe_shared {
+    initial: START__PROBE,
+    program: sys,
+}
+
+channel ticks__count_i_channel {
+    program: sys,
+    capacity: 4,
+}
+
+task sampler {
+    program: sys,
+    step: sampled,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task logger {
+    program: sys,
+    step: logged,
+    on: ticks__count_i_channel,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const CONNS_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit volts;
+
+record probe {
+    level__volts_q range 0.0__volts_q .. 10.0__volts_q delta 0.05;
+}
+";
+
+const CONNS_SYS: &str = "constant START__PROBE := probe {
+    level__volts_q := 0.5__volts_q,
+};
+
+procedure sampled(sample__probe_shared, ticks__count_i_channel range 0 .. 100__count_i) {
+    publish(sample__probe_shared, probe {
+        level__volts_q := 2.35__volts_q,
+    });
+    send(ticks__count_i_channel, 7__count_i);
+    send(ticks__count_i_channel, 8__count_i);
+    return;
+}
+
+procedure logged(tick__count_i range 0 .. 100__count_i, sample__probe_shared,
+        ticks__count_i_channel range 0 .. 100__count_i) {
+    constant SAMPLE__PROBE := latest(sample__probe_shared);
+    write_output(\"{tick__count_i} {SAMPLE__PROBE.level__volts_q}\\n\");
+    return;
+}
+";
+
+const CONNS_TEST: &str = "constant END__RELEASE_MICROSECONDS_I := 3_500__release_microseconds_i;
+
+procedure scenario(sample__probe_shared, ticks__count_i_channel range 0 .. 100__count_i) {
+    watch(sample__probe_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+
+/// LN-1742, LN-1751: the `Logical time` scope shows each connection with
+/// its item's type and its values as a local of that type shows them, and
+/// a step's connection parameter shows as the connection, not as the
+/// number the system passes it by.
+#[test]
+fn connections_show_with_their_items_types() {
+    let f = Folder::new(
+        "connections",
+        &[
+            ("lane.bakery", CONNS_BAKERY),
+            ("sys.recipe", CONNS_RECIPE),
+            ("sys.lane", CONNS_SYS),
+            ("test.lane", CONNS_TEST),
+        ],
+    );
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    let mut c = Client::launch(&test, &[]);
+    assert_eq!(c.breakpoints(&sys, &[11]), vec![(11, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    let (thread, _) = c.stopped();
+    assert_eq!(thread, 2);
+    let job = c.stack_of(2);
+    let time = c.scope(job[0].0, "Logical time");
+    let vars = c.variables(time);
+    let sample = find(&vars, "sample__probe_shared");
+    assert_eq!(
+        sample.value,
+        "probe { level__volts_q := 0.50 }; probe { level__volts_q := 2.35 } seen at 1000"
+    );
+    assert_eq!(sample.ty, "shared value of record probe");
+    let opened = c.variables(sample.reference);
+    assert_eq!(find(&opened, "level__volts_q").value, "0.50");
+    assert_eq!(
+        find(&opened, "level__volts_q").ty,
+        "fixed point, delta 0.05"
+    );
+    let ticks = find(&vars, "ticks__count_i_channel");
+    assert_eq!(ticks.value, "{7, 8}");
+    assert_eq!(
+        ticks.ty,
+        "channel of whole range 0 .. 100, capacity 4, 0 dropped"
+    );
+    let items = c.variables(ticks.reference);
+    assert_eq!(find(&items, "[first + 1]").value, "8");
+    assert_eq!(find(&items, "[first + 1]").ty, "whole");
+    // The step's parameters, as the connections.
+    let locals = c.scope(job[0].0, "Locals");
+    let vars = c.variables(locals);
+    assert_eq!(find(&vars, "ticks__count_i_channel").value, "{7, 8}");
+    assert_eq!(
+        find(&vars, "sample__probe_shared").ty,
+        "shared value of record probe"
+    );
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "ticks__count_i_channel"),
+        "{7, 8}"
+    );
+    c.ok("disconnect", Json::obj([]));
+}

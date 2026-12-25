@@ -7769,6 +7769,14 @@ only a step's or the scenario's parameter names. To do: each
 connection's type from a parameter that takes it, shown as a local of
 that type is. Compared: Delve shows a channel's buffered items with
 their element type, and gdb shows a C variable's type with its value.
+Built on the debugpolish branch: the type comes from a routine's
+parameter that names the connection, and the scope says `shared value
+of record probe` or `channel of whole range 0 .. 100, capacity 4, 0
+dropped`, with the values at the delta that parameter declares and a
+record opening into its fields with their types. A connection's item
+can't itself be fixed point (a `_q` connection takes no delta, L0303),
+so stored steps could show only through a record's field, which already
+showed its real value; what was missing was the type.
 
 #### LN-1743: Step Over at a job's end goes to whatever runs next
 - Status: open (built as (a); for the owner to decide)
@@ -7993,6 +8001,23 @@ recursion's measure), since it is never called. Compared: gdb, LLDB and
 Delve evaluate against debug information and never check the frame's
 routine again, so they have no such step to get wrong; Lane's evaluate
 does, because it reuses the checker (LN-1591).
+
+#### LN-1751: A step's connection parameter showed its number as its value
+- Status: fixed (debugpolish branch): shown as the connection
+- Source: building LN-1742, 2026-12-25
+- Rules: related LN-1590, LN-1742
+
+A connection is passed to a step, a scenario or a procedure as its
+number in the running system (`tasks::run`), so `lane debug`'s Locals
+showed `speed__rpm_i_shared = 1`, typed `shared of whole range 0 ..
+9000`, which reads as a speed of 1 rpm; evaluating the name gave the
+same. A connection parameter is now shown as the `Logical time` scope
+shows the connection: a shared value's value and what is published and
+not seen yet, or a channel's items, with its item's type (LN-1742).
+Compared: Delve shows a Go channel parameter as the channel, with its
+buffer and length, not as the pointer it is passed by; gdb shows a C
+handle as the number it is, which is why programs that pass handles
+add pretty-printers.
 
 ## Certification
 
