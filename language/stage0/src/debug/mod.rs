@@ -26,6 +26,25 @@
 //! called it (LN-1642), as gdb's `reverse-finish`, Delve's `rev
 //! stepout` and WinDbg's `g-u` do.
 //!
+//! A test program that drives a program with tasks through a scenario
+//! (LN-1265) is debugged as `lane run` runs it (LN-1590): each task is a
+//! DAP thread of its own, named as the bakery names it, and the scenario
+//! is thread 1. A job's frames are under its task's thread, above the
+//! scenario's, which waits at its `run_until`; a task with no job running
+//! shows one frame that says when it is next released, and its state.
+//! A stop holds logical time: nothing runs while the program is stopped,
+//! and going on runs the jobs in the order and at the times `lane run`
+//! would, so the output is the same. Every stop says the time and whose
+//! job it is in, and a `Logical time` scope shows the time, each task's
+//! state and next release, and each connection. Step Over at a job's last
+//! statement goes where logical time goes next: the next job's first
+//! statement (at this instant or a later one), or the scenario's
+//! statement after its `run_until`. Step Out of a job goes back to the
+//! scenario, after the `run_until`. A step asked on another thread than
+//! the one stopped is taken on that thread: on the scenario's, to its
+//! next statement; on an idle task's, to its next job. Stepping back
+//! crosses jobs (`replay.rs`).
+//!
 //! Compared: Go's Delve (`dlv dap`) and Python's debugpy speak DAP
 //! themselves, as this does, and an editor's extension only starts
 //! them; C, Rust and Ada leave debugging to gdb or LLDB reading DWARF
@@ -52,6 +71,7 @@ use crate::diag::{self, Diagnostic, Severity};
 use crate::ir::{Builtin, Op, Program as Ir, Slot};
 use crate::process::Process;
 use crate::span::Span;
+use crate::tasks::run::Live;
 use crate::value::{rt, Value, R};
 use crate::vm::{Debugger, Vm};
 use json::Json;
@@ -252,6 +272,17 @@ struct Launch {
     /// proved that fails is a soundness failure (L1090), as `lane run
     /// --audit-checks` reports it.
     ranges: crate::ranges::Report,
+    /// For a test program, the scenario that drives the tasks (LN-1590).
+    scenario: Option<Scenario>,
+}
+
+/// A test program's scenario, ready to drive its system (LN-1265,
+/// LN-1590).
+struct Scenario {
+    system: crate::tasks::System,
+    /// The scenario's routine, and the connections it is given.
+    index: u32,
+    conns: Vec<usize>,
 }
 
 /// Standard input, read from the launch's `input` file: shared by every
@@ -283,6 +314,9 @@ enum Mode {
     Entry(u32),
     /// To the next statement shallower than the depth given (`stepOut`).
     Out(usize),
+    /// To the first statement of task `k`'s next job (a step asked on
+    /// the thread of a task with no job running, LN-1590).
+    Job(usize),
     /// Back to the position given (`stepBack`, LN-1585), stopping there
     /// for the reason given and nowhere before it.
     To(u64, &'static str),
@@ -311,12 +345,22 @@ struct FrameInfo {
     /// The instruction it is at: the statement's first, or its call; a
     /// local is shown if its declaration's block holds it (LN-1593).
     pc: Option<u32>,
+    /// The DAP thread it is on: 1 for the main procedure or the scenario,
+    /// 2 and on for the tasks (LN-1590).
+    thread: i64,
+    /// For a task with no job running, the task: the frame is a label that
+    /// says when it is next released, with no source.
+    idle: Option<usize>,
 }
 
 /// What a variables reference opens.
 enum Node {
     Locals(usize),
     Module,
+    /// The system's time, tasks and connections (LN-1590).
+    Time,
+    /// A task's state and releases.
+    Task(usize),
     Value {
         value: Value,
         ty: Option<crate::types::Type>,
@@ -389,6 +433,13 @@ struct Session {
     note: Option<&'static str>,
     /// `evaluate` of an expression (LN-1591, `eval.rs`).
     evaluator: eval::Evaluator,
+    /// Each DAP thread's name, thread 1 first: the main procedure or the
+    /// scenario, then each task, as the bakery names it (LN-1590); and the
+    /// thread stopped.
+    threads: Vec<String>,
+    stopped: i64,
+    /// The program is a test program driving a program with tasks.
+    logical: bool,
 }
 
 /// Where a local is declared, and the block its name means something in:
@@ -455,6 +506,9 @@ impl Session {
             restarting: false,
             note: None,
             evaluator: eval::Evaluator::default(),
+            threads: vec!["main".to_string()],
+            stopped: 1,
+            logical: false,
         }
     }
 
@@ -524,16 +578,21 @@ impl Session {
     fn common(&mut self, request: &Json, ir: Option<&Ir>) {
         let args = request.get("arguments").cloned().unwrap_or(Json::obj([]));
         match request.str_at("command").unwrap_or("") {
-            "threads" => self.wire.respond(
-                request,
-                Json::obj([(
-                    "threads",
-                    Json::Arr(vec![Json::obj([
-                        ("id", Json::from(1i64)),
-                        ("name", Json::from("main")),
-                    ])]),
-                )]),
-            ),
+            "threads" => {
+                let threads = self
+                    .threads
+                    .iter()
+                    .enumerate()
+                    .map(|(k, name)| {
+                        Json::obj([
+                            ("id", Json::from(k as i64 + 1)),
+                            ("name", Json::from(name.clone())),
+                        ])
+                    })
+                    .collect();
+                self.wire
+                    .respond(request, Json::obj([("threads", Json::Arr(threads))]));
+            }
             "setBreakpoints" => {
                 let body = self.set_breakpoints(&args, ir);
                 self.wire.respond(request, body);
@@ -615,10 +674,13 @@ impl Session {
                 })
             }
         };
-        if loaded.tests.is_some() || loaded.has_tasks {
-            return Err("a program with tasks can't be debugged yet: its test program runs its steps in logical time (LN-1590)".into());
-        }
         let main = args.str_at("main").filter(|m| !m.is_empty());
+        // A program with tasks has no main of its own: its test program's
+        // scenario drives it, as `lane run` says (LN-1265).
+        if loaded.has_tasks && loaded.tests.is_none() && main.is_none() {
+            let name = loaded.name.as_deref().unwrap_or("?");
+            return Err(format!("program `{name}` has tasks, and no main: its steps run in logical time when a test program drives them. Debug its test program, the one the bakery declares with `tests: {name},`, which runs its scenario (LN-1590)"));
+        }
         let Some(entry) = loaded.entry(main) else {
             return Err(crate::no_main_of(&loaded, "lane debug"));
         };
@@ -631,7 +693,29 @@ impl Session {
                 code: diag::exit::of_failure(&loaded.diags),
             });
         }
-        let exit_codes = match crate::start::find(&loaded.program, &entry) {
+        // A test program's scenario, checked against the system it drives,
+        // as `lane run` checks it (LN-1265).
+        let mut scenario = None;
+        let found = match (&loaded.tests, &loaded.system) {
+            (Some(_), None) => {
+                return Ok(Prepared::Ended {
+                    stderr: render(&loaded.diags),
+                    code: diag::exit::COMPILE,
+                })
+            }
+            (Some(_), Some(system)) => crate::tasks::run::scenario(&loaded.program, system, &entry)
+                .map(|(f, conns)| {
+                    scenario = Some((system.clone(), f.name.norm.clone(), conns));
+                    self.threads = vec![f.name.text.clone()];
+                    self.logical = true;
+                    self.threads
+                        .extend(system.tasks.iter().map(|t| t.name.clone()));
+                    f
+                }),
+            (None, _) => crate::start::find(&loaded.program, &entry),
+        };
+        let exit_codes = match found {
+            Ok(f) if loaded.tests.is_some() && f.result.is_none() => Vec::new(),
             Ok(f) => crate::start::exit_codes(&loaded.program, f).unwrap_or_default(),
             Err(d) => {
                 let d = [d];
@@ -642,6 +726,11 @@ impl Session {
             }
         };
         let ir = crate::ir::lower(&loaded.program);
+        let scenario = scenario.map(|(system, name, conns)| Scenario {
+            index: ir.func_index[&name],
+            system,
+            conns,
+        });
         let input = match args.str_at("input").filter(|i| !i.is_empty()) {
             None => Vec::new(),
             Some(i) => {
@@ -682,6 +771,7 @@ impl Session {
             warnings: loaded.diags,
             stop_on_entry: args.get("stopOnEntry").and_then(Json::as_bool) == Some(true),
             ranges,
+            scenario,
         })))
     }
 
@@ -846,23 +936,42 @@ impl Session {
             .get(vm.debug_depth())
             .copied()
             .filter(|&pc| pc != u32::MAX);
-        self.frames = frames_of(vm, top, top_pc);
+        let job = job_of(vm);
+        self.stopped = job.map_or(1, |(k, _)| k as i64 + 2);
+        self.frames = frames_of(vm, top, top_pc, job, &self.at_depth, &self.starts);
+        if let Some(live) = vm.process.tasks.as_deref() {
+            for k in (0..live.system().tasks.len()).filter(|&k| live.job() != Some(k)) {
+                self.frames.push(FrameInfo {
+                    name: idle_label(live, k),
+                    func: None,
+                    base: 0,
+                    span: Span::default(),
+                    from: Span::default(),
+                    pc: None,
+                    thread: k as i64 + 2,
+                    idle: Some(k),
+                });
+            }
+        }
         self.refs.clear();
         let mut body = Json::obj([
             ("reason", Json::from(reason)),
-            ("threadId", Json::from(1i64)),
+            ("threadId", Json::from(self.stopped)),
             ("allThreadsStopped", Json::from(true)),
         ]);
-        if let Some(note) = self.note.take() {
-            body.set("description", Json::from(note));
-        }
+        let mut description = self.note.take().map(str::to_string);
         self.exception = exception.map(|d| (d.clone(), self.sources.render(d)));
         if let Some((d, text)) = &self.exception {
-            body.set(
-                "description",
-                Json::from(format!("[{}] {}", d.code, d.message)),
-            );
+            description = Some(format!("[{}] {}", d.code, d.message));
             body.set("text", Json::from(text.clone()));
+        }
+        // In a program with tasks, when and where in logical time.
+        if let Some(live) = vm.process.tasks.as_deref() {
+            let said = description.unwrap_or_else(|| format!("Paused on {reason}"));
+            description = Some(format!("{said}, {}", whereabouts(live)));
+        }
+        if let Some(description) = description {
+            body.set("description", Json::from(description));
         }
         self.wire.event("stopped", body);
         let depth = level(vm);
@@ -888,6 +997,44 @@ impl Session {
                         Json::obj([("allThreadsContinued", Json::from(true))]),
                     );
                     break;
+                }
+                // A step asked on a thread that isn't the one stopped
+                // (LN-1590): on the scenario's, waiting at its `run_until`,
+                // to its next statement; on a task's with no job running,
+                // to its next job's first statement.
+                command @ ("next" | "stepIn" | "stepOut")
+                    if args.int_at("threadId").is_some_and(|t| t != self.stopped) =>
+                {
+                    let thread = args.int_at("threadId").unwrap_or(1);
+                    let idle = usize::try_from(thread - 2)
+                        .ok()
+                        .filter(|&k| k + 1 < self.threads.len());
+                    match (idle, job_of(vm)) {
+                        (Some(k), _) if command != "stepOut" => {
+                            go(self, Mode::Job(k), Json::obj([]));
+                            break;
+                        }
+                        (Some(k), _) => self.wire.fail(
+                            &request,
+                            &format!(
+                                "`{}` has no job running to step out of: Step Over or Step Into on its thread goes to its next job",
+                                self.threads[k + 1]
+                            ),
+                        ),
+                        (None, Some((_, split))) if thread == 1 && command != "stepIn" => {
+                            let mode = match command {
+                                "next" => Mode::Over(split),
+                                _ => Mode::Out(split),
+                            };
+                            go(self, mode, Json::obj([]));
+                            break;
+                        }
+                        (None, _) if thread == 1 => {
+                            go(self, Mode::In("step"), Json::obj([]));
+                            break;
+                        }
+                        _ => self.wire.fail(&request, "there is no such thread"),
+                    }
                 }
                 "next" => {
                     go(self, Mode::Over(depth), Json::obj([]));
@@ -952,7 +1099,7 @@ impl Session {
                         self.wire.event(
                             "continued",
                             Json::obj([
-                                ("threadId", Json::from(1i64)),
+                                ("threadId", Json::from(self.stopped)),
                                 ("allThreadsContinued", Json::from(true)),
                             ]),
                         );
@@ -1048,13 +1195,30 @@ impl Session {
             n if n > 0 => n as usize,
             _ => usize::MAX,
         };
-        let frames: Vec<Json> = self
+        // Each thread's frames (LN-1590), numbered across all threads so a
+        // frame's number says which it is.
+        let thread = args.int_at("threadId").unwrap_or(self.stopped);
+        let theirs: Vec<(usize, &FrameInfo)> = self
             .frames
             .iter()
             .enumerate()
+            .filter(|(_, f)| f.thread == thread)
+            .collect();
+        let total = theirs.len();
+        let frames: Vec<Json> = theirs
+            .into_iter()
             .skip(start)
             .take(levels)
             .map(|(k, f)| {
+                if f.idle.is_some() {
+                    return Json::obj([
+                        ("id", Json::from(k)),
+                        ("name", Json::from(f.name.clone())),
+                        ("line", Json::from(0i64)),
+                        ("column", Json::from(0i64)),
+                        ("presentationHint", Json::from("label")),
+                    ]);
+                }
                 let mut frame = Json::obj([
                     ("id", Json::from(k)),
                     ("name", Json::from(f.name.clone())),
@@ -1078,7 +1242,7 @@ impl Session {
             .collect();
         Json::obj([
             ("stackFrames", Json::Arr(frames)),
-            ("totalFrames", Json::from(self.frames.len())),
+            ("totalFrames", Json::from(total)),
         ])
     }
 
@@ -1095,6 +1259,22 @@ impl Session {
             scopes.push(Json::obj([
                 ("name", Json::from("Locals")),
                 ("presentationHint", Json::from("locals")),
+                ("variablesReference", Json::from(r)),
+                ("expensive", Json::from(false)),
+            ]));
+        }
+        if let Some(k) = self.frames.get(frame).and_then(|f| f.idle) {
+            let r = self.reference(Node::Task(k));
+            scopes.push(Json::obj([
+                ("name", Json::from("Task")),
+                ("variablesReference", Json::from(r)),
+                ("expensive", Json::from(false)),
+            ]));
+        }
+        if self.logical {
+            let r = self.reference(Node::Time);
+            scopes.push(Json::obj([
+                ("name", Json::from("Logical time")),
                 ("variablesReference", Json::from(r)),
                 ("expensive", Json::from(false)),
             ]));
@@ -1204,6 +1384,17 @@ impl Session {
                     ));
                 }
             }
+            Node::Time => {
+                if let Some(live) = vm.process.tasks.as_deref() {
+                    shown = self.logical_time(vm, live);
+                }
+            }
+            Node::Task(k) => {
+                let k = *k;
+                if let Some(live) = vm.process.tasks.as_deref() {
+                    shown = self.task(vm, live, k);
+                }
+            }
             Node::Value {
                 value,
                 ty,
@@ -1255,6 +1446,122 @@ impl Session {
         ]);
         self.open(&mut v, value, ty, den, path);
         v
+    }
+
+    /// The `Logical time` scope (LN-1590): the time, which job runs, each
+    /// task's next release (opening into its state), and each connection
+    /// as a job released now would read it.
+    fn logical_time(&mut self, vm: &Vm<'_>, live: &Live) -> Vec<Json> {
+        let system = live.system();
+        let mut shown = vec![
+            label(
+                &format!("now__{}_i", system.clock),
+                &live.now().to_string(),
+                &format!(
+                    "the clock, {}: {}",
+                    system.clock,
+                    match live.job() {
+                        Some(_) => "the running job's release",
+                        None => "the scenario's time",
+                    }
+                ),
+            ),
+            label(
+                "running",
+                &match live.job() {
+                    Some(k) => format!("`{}`'s job", system.tasks[k].name),
+                    None => format!("the scenario `{}`", self.threads[0]),
+                },
+                "",
+            ),
+        ];
+        for (k, task) in system.tasks.iter().enumerate() {
+            let kind = if let Some((period, _)) = task.every {
+                format!("task, every {period} {}", system.base)
+            } else if task.interrupt {
+                format!(
+                    "interrupt, at least {} {} apart",
+                    task.separation, system.base
+                )
+            } else if task.on.is_some() && task.on == system.health {
+                "health step".to_string()
+            } else {
+                let on = task.on.map_or("", |c| system.conns[c].name.as_str());
+                format!("event task on {on}")
+            };
+            let mut v = label(&task.name, &releases(live, k), &kind);
+            let r = self.reference(Node::Task(k));
+            v.set("variablesReference", Json::from(r));
+            shown.push(v);
+        }
+        for (i, c) in system.conns.iter().enumerate() {
+            // The health step's own fault channel has no name in the
+            // program.
+            if c.name.starts_with('#') {
+                continue;
+            }
+            match c.kind {
+                crate::names::ConnKind::Shared => {
+                    let mut value = values::show(live.shared(i), 0, &self.dens);
+                    for (at, v) in live.publishing(i) {
+                        value.push_str(&format!(
+                            "; {} seen at {at}",
+                            values::show(v, 0, &self.dens)
+                        ));
+                    }
+                    let kind = if c.outside {
+                        "shared value, written from outside"
+                    } else {
+                        "shared value"
+                    };
+                    shown.push(label(&c.name, &value, kind));
+                }
+                crate::names::ConnKind::Channel => {
+                    let (queue, dropped) = live.channel(i);
+                    let items = Value::array(queue.iter().cloned().collect());
+                    let ty = format!("channel, capacity {}, {dropped} dropped", c.capacity);
+                    let mut v = label(&c.name, &values::show(&items, 0, &self.dens), &ty);
+                    self.open(&mut v, items, None, 0, c.name.clone());
+                    shown.push(v);
+                }
+            }
+        }
+        let _ = vm;
+        shown
+    }
+
+    /// A task's state, as its next job is given it, and its releases.
+    fn task(&mut self, vm: &Vm<'_>, live: &Live, k: usize) -> Vec<Json> {
+        let mut shown = Vec::new();
+        if let Some(state) = live.state(k) {
+            let step = &vm.ir().funcs[live.step(k) as usize];
+            match step.locals.first() {
+                Some(slot) => {
+                    let den = self.dens.at(slot.name.span);
+                    shown.push(self.variable(
+                        &slot.name.text,
+                        slot.name.text.clone(),
+                        state.clone(),
+                        Some(slot.ty.clone()),
+                        den,
+                        slot.range,
+                    ));
+                }
+                None => shown.push(label("state", &values::show(state, 0, &self.dens), "")),
+            }
+        }
+        let last = live
+            .last_release(k)
+            .map_or("not yet".to_string(), |t| t.to_string());
+        shown.push(label("last release", &last, ""));
+        shown.push(label("next", &releases(live, k), ""));
+        let task = &live.system().tasks[k];
+        shown.push(label(
+            "priority",
+            &task.priority.to_string(),
+            "0 is the highest (LN-506)",
+        ));
+        shown
     }
 
     /// Give `v` a reference to open its value by, if it opens.
@@ -1411,6 +1718,8 @@ impl Session {
     fn restore(&mut self, vm: &mut Vm<'_>, target: u64) -> usize {
         let snap = self.snapshots.before(target);
         vm.debug_restore(&snap.state);
+        // The system's tasks, connections and time too (LN-1590).
+        vm.process.tasks.clone_from(&snap.live);
         self.count = snap.pos + 1;
         self.tape.at = snap.tape_at;
         self.outputs.borrow_mut().written = snap.written;
@@ -1470,6 +1779,7 @@ impl Session {
                 .then_some("entry"),
             Mode::Over(d) => (depth <= d).then_some("step"),
             Mode::Out(d) => (depth < d).then_some("step"),
+            Mode::Job(k) => job_of(vm).is_some_and(|(j, _)| j == k).then_some("step"),
         };
         let reason = reason?;
         self.here = pos;
@@ -1509,11 +1819,12 @@ impl Debugger for Session {
         }
         let mut pc = pc;
         match self.pending {
-            // Started again to go back to a snapshot of the main
-            // procedure: the module values' code runs first, silently.
+            // Started again to go back to a snapshot of a later stretch
+            // (`replay.rs`): the run goes there first, silently (the
+            // module values' code before the main procedure; in a program
+            // with tasks, the jobs and the scenario before that job).
             Some(target) => {
-                let part = self.snapshots.before(target).state.in_module_values();
-                if part != vm.debug_in_module_values() {
+                if self.snapshots.before(target).stretch != stretch(vm) {
                     return Ok(pc);
                 }
                 self.pending = None;
@@ -1526,8 +1837,8 @@ impl Debugger for Session {
             let depth = vm.debug_depth();
             self.at_depth.resize(depth + 1, u32::MAX);
             self.at_depth[depth] = pc as u32;
-            let module_values = vm.debug_in_module_values();
-            if self.snapshots.due(pos, module_values) {
+            let here = stretch(vm);
+            if self.snapshots.due(pos, here) {
                 let written = self.outputs.borrow().written;
                 self.snapshots.take(
                     Snapshot::new(
@@ -1538,6 +1849,8 @@ impl Debugger for Session {
                         written,
                         self.at_depth.clone(),
                         self.latest.clone(),
+                        here,
+                        vm.process.tasks.clone(),
                     ),
                     self.tape.bytes(),
                 );
@@ -1560,12 +1873,13 @@ impl Debugger for Session {
             let Some(target) = back else {
                 return Ok(pc);
             };
-            if self.snapshots.before(target).state.in_module_values() == module_values {
+            if self.snapshots.before(target).stretch == here {
                 pc = self.restore(vm, target);
                 continue;
             }
-            // The snapshot is in the module values' code and this is the
-            // main procedure: start the run again (`run`).
+            // The snapshot is in an earlier stretch (the module values'
+            // code, from the main procedure; an earlier job or part of the
+            // scenario): start the run again (`run`).
             self.pending = Some(target);
             self.restarting = true;
             return Err(ended_by_debugger());
@@ -1619,7 +1933,14 @@ fn run(session: &Rc<RefCell<Session>>, wire: &Rc<Wire>, launch: &Launch) {
         let mut vm = Vm::new(&launch.ir, launch.base.clone(), &mut out);
         vm.process = process;
         vm.attach(session.clone());
-        let result = vm.run_entry(&launch.entry);
+        let result = match &launch.scenario {
+            None => vm.run_entry(&launch.entry),
+            // A test program: its scenario drives the tasks in logical
+            // time, as `lane run` runs it (LN-1590).
+            Some(s) => crate::tasks::run::start(&mut vm, &s.system)
+                .and_then(|()| crate::tasks::run::drive(&mut vm, s.index, &s.conns))
+                .map(|_| ()),
+        };
         let again = std::mem::take(&mut session.borrow_mut().restarting);
         let ended = match result {
             _ if again => None,
@@ -1683,8 +2004,18 @@ fn level(vm: &Vm<'_>) -> usize {
 /// The stopped program's frames, the innermost first: each at the call
 /// it is in, and the innermost at `top`, in the statement that starts at
 /// `top_pc`. Below a routine the module values' code called, that code,
-/// at the call (LN-1701).
-fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
+/// at the call (LN-1701). In a program with tasks, while task `k`'s job
+/// runs (`job`, its step's frame at `split`), the job's frames are on its
+/// thread, and the scenario's below them on thread 1, the innermost at
+/// the statement it was last at (`at_depth`), its `run_until` (LN-1590).
+fn frames_of(
+    vm: &Vm<'_>,
+    top: Span,
+    top_pc: Option<u32>,
+    job: Option<(usize, usize)>,
+    at_depth: &[u32],
+    starts: &HashMap<u32, Span>,
+) -> Vec<FrameInfo> {
     let running = vm.debug_frames();
     if running.is_empty() {
         return vec![FrameInfo {
@@ -1694,6 +2025,8 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             span: top,
             from: top,
             pc: top_pc,
+            thread: 1,
+            idle: None,
         }];
     }
     // A caller is at its call, in the innermost statement that holds the
@@ -1709,15 +2042,27 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             .map_or(inner.call_span, |s| s.span);
         (inner.call_span, from)
     };
+    let split = job.map(|(_, split)| split);
     let mut frames = Vec::new();
     for (k, f) in running.iter().enumerate().rev() {
-        let pc = match running.get(k + 1) {
-            Some(inner) => Some(inner.return_pc.saturating_sub(1)),
-            None => top_pc,
+        let thread = match job {
+            Some((task, split)) if k >= split => task as i64 + 2,
+            _ => 1,
         };
-        let (span, from) = match running.get(k + 1) {
-            Some(inner) => at_call(inner),
-            None => (top, top),
+        // The scenario's innermost frame waits in the statement that ran
+        // the job, which no call of the VM's marks.
+        let inner = running.get(k + 1).filter(|_| Some(k + 1) != split);
+        let (pc, span, from) = match inner {
+            Some(inner) => {
+                let (span, from) = at_call(inner);
+                (Some(inner.return_pc.saturating_sub(1)), span, from)
+            }
+            None if Some(k + 1) == split => {
+                let pc = at_depth.get(k + 1).copied().filter(|&pc| pc != u32::MAX);
+                let span = pc.and_then(|pc| starts.get(&pc)).copied().unwrap_or(top);
+                (pc, span, span)
+            }
+            None => (top_pc, top, top),
         };
         let name = vm
             .ir()
@@ -1731,6 +2076,8 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             span,
             from,
             pc,
+            thread,
+            idle: None,
         });
     }
     if vm.debug_in_module_values() {
@@ -1742,9 +2089,81 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             span,
             from,
             pc: Some(running[0].return_pc.saturating_sub(1)),
+            thread: 1,
+            idle: None,
         });
     }
     frames
+}
+
+/// In a program with tasks, the task whose job is running and the place
+/// of its step's frame among the VM's (above the scenario's): the first
+/// after the scenario's that no call of the VM's made (LN-1590).
+fn job_of(vm: &Vm<'_>) -> Option<(usize, usize)> {
+    let k = vm.process.tasks.as_deref()?.job()?;
+    let split = vm
+        .debug_frames()
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, f)| f.return_pc == u32::MAX)?
+        .0;
+    Some((k, split))
+}
+
+/// Which stretch of the run the VM is in (`replay.rs`): the module values'
+/// code is 0; the main procedure is 1, and in a program with tasks each
+/// job and each part of the scenario between jobs after it is one more
+/// (LN-1590). The VM can be put back to a snapshot of the stretch it is
+/// in, and to no other.
+fn stretch(vm: &Vm<'_>) -> u64 {
+    if vm.debug_in_module_values() {
+        return 0;
+    }
+    1 + vm.process.tasks.as_deref().map_or(0, Live::stretch)
+}
+
+/// When and where in logical time the program is, for a stop's
+/// description: `at 10000 microseconds, in `idle_control`'s job`.
+fn whereabouts(live: &Live) -> String {
+    let system = live.system();
+    let place = match live.job() {
+        Some(k) => format!("in `{}`'s job", system.tasks[k].name),
+        None => "in the scenario".to_string(),
+    };
+    format!("at {} {}, {place}", live.now(), system.base)
+}
+
+/// Task `k`'s next release, as the `Logical time` scope says it.
+fn releases(live: &Live, k: usize) -> String {
+    let system = live.system();
+    let task = &system.tasks[k];
+    if live.job() == Some(k) {
+        return format!("running, released at {}", live.now());
+    }
+    match (live.next_release(k), task.on) {
+        (Some(t), _) => format!("next released at {t}"),
+        (None, Some(c)) if Some(c) == system.health => "waiting for a fault".to_string(),
+        (None, Some(c)) => format!("waiting for an item on {}", system.conns[c].name),
+        (None, None) if task.interrupt => "waiting to be raised".to_string(),
+        (None, None) => "not released again".to_string(),
+    }
+}
+
+/// The frame shown on the thread of a task with no job running.
+fn idle_label(live: &Live, k: usize) -> String {
+    format!("no job running: {}", releases(live, k))
+}
+
+/// A line of the `Logical time` and `Task` scopes: a name, a value and a
+/// type, which opens into nothing and is no expression to evaluate.
+fn label(name: &str, value: &str, ty: &str) -> Json {
+    Json::obj([
+        ("name", Json::from(name)),
+        ("value", Json::from(value)),
+        ("type", Json::from(ty)),
+        ("variablesReference", Json::from(0i64)),
+    ])
 }
 
 /// Each routine's locals: the first instruction that declares each, and
@@ -1866,8 +2285,18 @@ fn capabilities() -> Json {
 }
 
 /// A path made absolute and plain: from the current folder, with `.` and
-/// `..` taken out, as an editor names a file.
+/// `..` taken out, as an editor names a file. A Windows path the loader
+/// made canonical (`\\?\C:\...`, a test program's tested file, LN-1740)
+/// is named as an editor names it, `C:\...`.
 fn absolute(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\") {
+        Some(rest) if cfg!(windows) => match rest.strip_prefix("UNC\\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_string(),
+        },
+        _ => path.to_string(),
+    };
+    let path = path.as_str();
     let p = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let mut plain = PathBuf::new();
     for c in p.components() {

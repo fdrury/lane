@@ -16,6 +16,19 @@
 //!   statements while the run goes further than before, and kept within
 //!   a memory budget: over it, every other one is dropped and they are
 //!   taken half as often.
+//! - **A stretch** of the run is a part of it the VM can be put back
+//!   into while it runs: the module values' code, and the main
+//!   procedure. In a program with tasks (LN-1590) each job is a stretch,
+//!   and so is the scenario between two jobs, because a job runs inside
+//!   the scenario's `run_until` (`tasks::run`), on the Rust stack as well
+//!   as the VM's, and only the VM's is in a snapshot. A snapshot keeps
+//!   the system's state too (`tasks::run::Live`: the tasks' states, the
+//!   connections, what is published and not yet seen, the time), and one
+//!   is taken at the start of each stretch. Going back to a snapshot in
+//!   the stretch the run is in puts the VM and the system back; going
+//!   back to one in an earlier stretch starts the run again, runs it
+//!   silently to that stretch's start, and puts them back there. Logical
+//!   time is the run's own, so the run comes there the same way.
 //!
 //! Compared: rr and WinDbg's Time Travel Debugging record a native
 //! program's system calls and its instructions' effects, at several
@@ -30,6 +43,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::ir::Builtin;
+use crate::tasks::run::Live;
 use crate::value::{Value, R};
 use crate::vm::VmState;
 
@@ -207,11 +221,16 @@ pub struct Snapshot {
     /// The last statement started at each depth or shallower
     /// (`Session::latest`), before this one.
     pub latest: Vec<Option<u64>>,
+    /// The stretch of the run it is in (`Session::stretch`).
+    pub stretch: u64,
+    /// A program with tasks' system as it was (LN-1590).
+    pub live: Option<Box<Live>>,
     /// The values it keeps that the snapshots before it don't share.
     cells: usize,
 }
 
 impl Snapshot {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         pos: u64,
         pc: usize,
@@ -220,6 +239,8 @@ impl Snapshot {
         written: [usize; 2],
         starts: Vec<u32>,
         latest: Vec<Option<u64>>,
+        stretch: u64,
+        live: Option<Box<Live>>,
     ) -> Snapshot {
         Snapshot {
             pos,
@@ -229,6 +250,8 @@ impl Snapshot {
             written,
             starts,
             latest,
+            stretch,
+            live,
             cells: 0,
         }
     }
@@ -273,14 +296,15 @@ impl Snapshots {
         self.budget
     }
 
-    /// Is a snapshot due at position `pos`, in the module values' code or
-    /// the main procedure? One is taken at the first statement, at the
-    /// main procedure's first, and every so often after the last.
-    pub fn due(&self, pos: u64, module_values: bool) -> bool {
+    /// Is a snapshot due at position `pos`, in stretch `stretch`? One is
+    /// taken at the first statement, at the first of each stretch after
+    /// (the main procedure's first; each job's, and the scenario's first
+    /// after a job), and every so often after the last.
+    pub fn due(&self, pos: u64, stretch: u64) -> bool {
         match self.list.last() {
             None => true,
             Some(last) if pos <= last.pos => false,
-            Some(last) => pos >= self.next || (last.state.in_module_values() && !module_values),
+            Some(last) => pos >= self.next || last.stretch != stretch,
         }
     }
 
@@ -290,7 +314,7 @@ impl Snapshots {
     /// kept of its own, so a program whose state changes a lot spends no
     /// more time on snapshots than on running.
     pub fn take(&mut self, mut snapshot: Snapshot, tape: usize) {
-        snapshot.cells = measure(&snapshot.state, &mut self.seen);
+        snapshot.cells = measure(&snapshot, &mut self.seen);
         self.cells += snapshot.cells;
         self.next = snapshot.pos + self.interval.max(snapshot.cells as u64);
         self.list.push(snapshot);
@@ -321,7 +345,7 @@ impl Snapshots {
         self.seen.clear();
         self.cells = 0;
         for s in &mut self.list {
-            s.cells = measure(&s.state, &mut self.seen);
+            s.cells = measure(s, &mut self.seen);
             self.cells += s.cells;
         }
         self.list.len() < before
@@ -343,9 +367,16 @@ impl Snapshots {
     }
 }
 
-/// The values `state` keeps that aren't in `seen`, counted as VM values.
-fn measure(state: &VmState, seen: &mut HashSet<usize>) -> usize {
-    state.values().map(|v| 1 + cells(v, seen)).sum()
+/// The values a snapshot keeps that aren't in `seen`, counted as VM
+/// values: the VM's, and the system's in a program with tasks.
+fn measure(snapshot: &Snapshot, seen: &mut HashSet<usize>) -> usize {
+    let live = snapshot.live.iter().flat_map(|l| l.values());
+    snapshot
+        .state
+        .values()
+        .chain(live)
+        .map(|v| 1 + cells(v, seen))
+        .sum()
 }
 
 fn cells(v: &Value, seen: &mut HashSet<usize>) -> usize {

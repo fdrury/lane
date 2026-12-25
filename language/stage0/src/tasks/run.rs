@@ -82,7 +82,10 @@ use crate::vm::Vm;
 
 /// The connections of a running system, the job that runs now, and the
 /// simulation the scenario drives: what the concurrency built-ins see
-/// (`builtins::run`).
+/// (`builtins::run`). A debugger keeps copies of it to step back by
+/// (`debug/replay.rs`, LN-1590), so it is cheap to copy: its values share
+/// their parts.
+#[derive(Clone)]
 pub struct Live {
     conns: Vec<ConnState>,
     /// The current job's release, or the scenario's time (LN-509).
@@ -128,6 +131,12 @@ pub struct Live {
     in_job: bool,
     /// Lines to write at the next flush, in order.
     trace: Vec<String>,
+    /// The task whose job is running, kept when the job fails a check so
+    /// a debugger shows it (LN-1590).
+    job: Option<usize>,
+    /// How many times a job has started or ended: a debugger's measure of
+    /// which stretch of the run it is in (LN-1590).
+    stretch: u64,
 }
 
 /// What the runtime tells the health step (LN-508): the members of
@@ -163,6 +172,7 @@ impl Fault {
     }
 }
 
+#[derive(Clone)]
 struct ConnState {
     name: String,
     /// A shared value's latest visible value.
@@ -369,6 +379,90 @@ impl Live {
     }
 }
 
+/// What a debugger shows of a running system (`lane debug`, LN-1590): it
+/// reads, never changes, but for putting back a copy it kept.
+impl Live {
+    /// The system it runs.
+    pub fn system(&self) -> &System {
+        &self.system
+    }
+
+    /// Which stretch of the run this is: it goes up by one each time a job
+    /// starts and each time one ends, so two places in one stretch are in
+    /// the same job, or between the same two jobs in the scenario.
+    pub fn stretch(&self) -> u64 {
+        self.stretch
+    }
+
+    /// The task whose job is running, if one is.
+    pub fn job(&self) -> Option<usize> {
+        self.job
+    }
+
+    /// The logical time: the running job's release, or the scenario's
+    /// time.
+    pub fn now(&self) -> i64 {
+        self.now
+    }
+
+    /// Task `k`'s step, by its index in the IR.
+    pub fn step(&self, k: usize) -> u32 {
+        self.steps[k]
+    }
+
+    /// Task `k`'s state, as its next job is given it, if it has one.
+    pub fn state(&self, k: usize) -> Option<&Value> {
+        self.states[k].as_ref()
+    }
+
+    /// Task `k`'s last release, if it has been released.
+    pub fn last_release(&self, k: usize) -> Option<i64> {
+        self.last[k]
+    }
+
+    /// When task `k` is next released, if anything says so yet: a
+    /// periodic task's next period, or an interrupt raised or an event
+    /// task's channel holding an item, once its separation has passed.
+    pub fn next_release(&self, k: usize) -> Option<i64> {
+        let task = &self.system.tasks[k];
+        if task.every.is_some() {
+            return self.next_release[k];
+        }
+        let waiting = (task.interrupt && self.raised[k])
+            || task.on.is_some_and(|c| !self.conns[c].queue.is_empty());
+        waiting.then(|| self.last[k].map_or(self.t, |l| (l + task.separation).max(self.t)))
+    }
+
+    /// Connection `i`'s value as a job released now reads it (a shared
+    /// value).
+    pub fn shared(&self, i: usize) -> &Value {
+        &self.conns[i].value
+    }
+
+    /// Channel `i`'s items, oldest first, and how many it has dropped.
+    pub fn channel(&self, i: usize) -> (&VecDeque<Value>, i64) {
+        (&self.conns[i].queue, self.conns[i].dropped)
+    }
+
+    /// What has been published on shared value `i` and is not seen yet:
+    /// when each becomes visible, in order, and the value (LN-503).
+    pub fn publishing(&self, i: usize) -> Vec<(i64, &Value)> {
+        let mut found: Vec<&(i64, u64, usize, Value)> =
+            self.pending.iter().filter(|p| p.2 == i).collect();
+        found.sort_by_key(|p| (p.0, p.1));
+        found.into_iter().map(|p| (p.0, &p.3)).collect()
+    }
+
+    /// Every value it holds, for a debugger's measure of its copies.
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.conns
+            .iter()
+            .flat_map(|c| std::iter::once(&c.value).chain(&c.queue))
+            .chain(self.states.iter().flatten())
+            .chain(self.pending.iter().map(|p| &p.3))
+    }
+}
+
 /// The scenario `entry` of a test program, checked against the system it
 /// drives (LN-1265): a procedure, each of whose parameters is one of the
 /// system's connections, giving nothing or a status (R122). Its
@@ -473,13 +567,22 @@ pub fn run_scenario(
     let mut vm = Vm::new(&ir, base_dir, out);
     vm.process = process;
     vm.process.exit_codes = exit_codes;
+    start(&mut vm, system)?;
+    drive(&mut vm, ir.func_index[&f.name.norm], &args)
+}
+
+/// Give the module values theirs, then set `system` up on `vm`, at time
+/// 0 with nothing released yet, for a scenario to drive (`drive`).
+/// `lane run` and `lane debug` (LN-1590) both start a run so.
+pub fn start(vm: &mut Vm, system: &System) -> R<()> {
     vm.init_globals()?;
+    let ir = vm.ir();
     let conns: Vec<ConnState> = system
         .conns
         .iter()
         .map(|c| ConnState {
             name: c.name.clone(),
-            value: c.initial.as_ref().map_or(Value::Null, |v| value_of(&vm, v)),
+            value: c.initial.as_ref().map_or(Value::Null, |v| value_of(vm, v)),
             queue: VecDeque::new(),
             capacity: c.capacity as usize,
             dropped: 0,
@@ -490,7 +593,7 @@ pub fn run_scenario(
     let states: Vec<Option<Value>> = system
         .tasks
         .iter()
-        .map(|t| t.initial.as_ref().map(|v| value_of(&vm, v)))
+        .map(|t| t.initial.as_ref().map(|v| value_of(vm, v)))
         .collect();
     let steps: Vec<u32> = system
         .tasks
@@ -529,13 +632,21 @@ pub fn run_scenario(
         t: 0,
         in_job: false,
         trace: Vec::new(),
+        job: None,
+        stretch: 0,
     }));
-    let index = ir.func_index[&f.name.norm];
-    let args = args.into_iter().map(|i| Value::Int(i as i64)).collect();
+    Ok(())
+}
+
+/// Run the scenario, routine `index` of the program, given its
+/// connections `conns` (as `scenario` found them), on a VM `start` set
+/// up: the exit status, the scenario's or 0.
+pub fn drive(vm: &mut Vm, index: u32, conns: &[usize]) -> R<u8> {
+    let args = conns.iter().map(|&i| Value::Int(i as i64)).collect();
     let result = vm.call_step(index, args)?;
     // What the scenario did after its last `run_until` is written; nothing
     // else at that time runs.
-    flush(&mut vm)?;
+    flush(vm)?;
     if let Some(Value::Choice { index, .. }) = result {
         vm.process.set_status(index);
     }
@@ -669,12 +780,16 @@ fn instant(vm: &mut Vm, t: i64) -> R<()> {
             }
             args.extend(task.args.iter().map(|&i| Value::Int(i as i64)));
             l.in_job = true;
+            l.job = Some(k);
+            l.stretch += 1;
             (l.steps[k], args, stopped, l.seq)
         };
         let result = vm.call_step(step, args);
         let l = live(vm);
         l.in_job = false;
         let result = result?;
+        l.job = None;
+        l.stretch += 1;
         if stopped {
             l.pending.retain(|p| p.1 < first_seq);
             l.late.push((t + task.budget, k));
