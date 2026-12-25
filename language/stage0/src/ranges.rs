@@ -5492,6 +5492,21 @@ impl<'p, 'g> Fa<'p, 'g> {
                 };
                 Some(if *used { Iv::new(0, len.hi) } else { len })
             }
+            // A later dimension's length, `grid.y.capacity()`: the
+            // argument's (LN-1702).
+            ExprKind::DimLength { base, dim, .. } => {
+                let of = match param(base) {
+                    Some(a) => a,
+                    None if self.mentions_any(base, sub) => return None,
+                    None => base,
+                };
+                Some(
+                    self.dim_ivs(of, facts)
+                        .get(*dim)
+                        .copied()
+                        .unwrap_or(self.unknown_len()),
+                )
+            }
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,

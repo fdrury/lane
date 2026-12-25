@@ -504,7 +504,9 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
   assignment, or a `return` (L0630); one that gives nothing is a statement:
   `declarations();`. Drop a result: `null := f(x);`.
 - Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__count_i[x:, y:]`.
-  Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
+  A copy to change takes the parameter's shape, `variable copy__count_i[same as xs__count_i]
+  range ? := xs__count_i;`, its storage the most `-- requires xs__count_i.capacity() <=
+  MAX__COUNT_I;` states (L0868, L0869); a fixed size needs `== N` there (L0877). Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
 - `x.f(a)` means `f(x, a)`: `y__metres_f := y__metres_f.clamped__metres_f(LIMIT__METRES_F);`.
   There is no statement `x.f(a);` (L0809). No overloading or lambdas.
 - A routine may recurse, directly or through others, with `-- recursion <= N;` (at most

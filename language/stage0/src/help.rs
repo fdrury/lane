@@ -743,7 +743,14 @@ NAMED DIMENSIONS
   Every index names every dimension, in the order they are declared
   (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
   order); an argument names the same dimensions as its parameter
-  (L0637). An array of one dimension names none:
+  (L0637). A parameter is read-only; a copy to change takes its shape,
+  its lengths and dimensions' names (LN-058):
+      variable copy__flag[same as grid__flag] := grid__flag;
+  in storage of the most the routine's `-- requires` states,
+  `grid__flag.x.capacity() <= 140__count_i` and the same for y (L0869).
+  A local of a fixed size takes such a copy only when `-- requires`
+  states the length equal, `== 140__count_i` (L0877).
+  An array of one dimension names none:
   `line__text[80__count_i]`. An array's size (`x[10__count_i]`) and a
   view's length are counts, not positions, and a map's key (`m["ab"]`)
   is a key. On text `last` is the last slot (as `.capacity()` is the

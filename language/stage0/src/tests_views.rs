@@ -1141,3 +1141,102 @@ fn a_held_view_may_be_empty() {
         Ok("0 3\n0\n".to_string())
     );
 }
+
+// ----- LN-058: a local takes a parameter's shape ----------------------------
+
+/// Locals of their parameters' shapes, `[same as xs]`: a one-dimensional
+/// array, a text, and a grid with named dimensions, each sized from the
+/// routine's `-- requires` and written without changing the caller's
+/// array (LN-058).
+pub(crate) const SAME_AS: &str = r#"constant MAX__COUNT_I := 8__count_i;
+constant SIDE__COUNT_I := 4__count_i;
+
+function ends__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 18__count_i
+-- requires xs__count_i.capacity() <= MAX__COUNT_I;
+{
+    variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;
+    copy__count_i[first] := 9__count_i;
+    return copy__count_i[first] + copy__count_i[last];
+}
+
+function shouted__count_i(line__text[]) range 0 .. 9_999__count_i
+-- requires line__text.capacity() < 20__count_i;
+{
+    variable copy__text[same as line__text] := line__text;
+    copy__text[first] := "J";
+    return (character_code(copy__text[first]) * 10__count_i) + copy__text.used();
+}
+
+function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 99__count_i
+-- requires (grid__count_i.x.capacity() <= SIDE__COUNT_I) and (grid__count_i.y.capacity() == 3__count_i);
+{
+    variable copy__count_i[same as grid__count_i] range 0 .. 9__count_i := grid__count_i;
+    copy__count_i[x: last, y: last] := 7__count_i;
+    return (copy__count_i[x: last, y: last] * 10__count_i) + copy__count_i.y.capacity();
+}
+
+procedure main(void) {
+    variable values__count_i[3__count_i] range 0 .. 9__count_i := { all := 2__count_i };
+    variable line__text[12__count_i] := "hello";
+    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    constant S__COUNT_I := ends__count_i(values__count_i);
+    constant HEAD__COUNT_I := values__count_i[first];
+    constant C__COUNT_I := corner__count_i(grid__count_i);
+    constant LAST__COUNT_I := grid__count_i[x: last, y: last];
+    write_output("{S__COUNT_I} {HEAD__COUNT_I}\n");
+    write_output("{shouted__count_i(line__text)} {line__text}\n");
+    write_output("{C__COUNT_I} {LAST__COUNT_I}\n");
+    return;
+}
+"#;
+
+pub(crate) const SAME_AS_OUTPUT: &str = "11 2\n745 hello\n73 1\n";
+
+/// The copies run on the VM and natively, each in storage of the most
+/// its parameter's `-- requires` allows: 8 elements, 19 characters, and
+/// 4 by 3 (LN-058).
+#[test]
+fn a_local_takes_a_parameters_shape() {
+    assert_eq!(
+        run_in(&[], SAME_AS, "main", ".".into()),
+        Ok(SAME_AS_OUTPUT.to_string())
+    );
+    assert_eq!(held_views(SAME_AS), vec![Some(8), Some(19), Some(12)]);
+}
+
+/// `[same as ...]` naming no array parameter, or starting from another
+/// value, is L0868 and only that; a parameter whose most isn't stated is
+/// L0869; a fixed-size copy of a parameter whose length isn't stated
+/// equal is L0877, and stated, it checks (LN-058, LN-1652).
+#[test]
+fn a_shape_names_an_array_parameter_whose_most_is_stated() {
+    let routine = |requires: &str, decl: &str| {
+        format!(
+            "function f__count_i(xs__count_i[] range 0 .. 9__count_i, n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n{requires}{{\n    {decl}\n    return n__count_i;\n}}\n"
+        )
+    };
+    let stated = "-- requires xs__count_i.capacity() <= 4__count_i;\n";
+    for decl in [
+        "variable copy__count_i[same as ys__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "variable copy__count_i[same as n__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := { all := 0 };",
+    ] {
+        assert_eq!(codes(&routine(stated, decl)), vec!["L0868"], "{decl}");
+    }
+    assert_eq!(
+        codes(
+            "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := { all := 0 };\n"
+        ),
+        vec!["L0868"]
+    );
+    let copy = "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;";
+    assert_eq!(codes(&routine("", copy)), vec!["L0869"]);
+    assert!(codes(&routine(stated, copy)).is_empty());
+    let fixed = "variable copy__count_i[4__count_i] range 0 .. 9__count_i := xs__count_i;";
+    assert_eq!(codes(&routine(stated, fixed)), vec!["L0877"]);
+    let equal = "-- requires xs__count_i.capacity() == 4__count_i;\n";
+    assert!(codes(&routine(equal, fixed)).is_empty());
+    // Text is copied by what it holds.
+    let text = "function g__count_i(line__text[]) range 0 .. 99__count_i {\n    variable copy__text[80__count_i] := line__text;\n    return copy__text.used();\n}\n";
+    assert!(codes(text).is_empty());
+}

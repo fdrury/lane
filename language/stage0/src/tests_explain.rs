@@ -51,6 +51,31 @@ const NOT_CHECKED: &[(&str, &str, &str)] = &[
         "write_output(\"Total: {total__cents_i:money}\\n\");",
         "names a bakery's format",
     ),
+    (
+        "L0606",
+        "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "needs a routine's array parameter (LN-058)",
+    ),
+    (
+        "L0868",
+        "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "needs a routine's array parameter (LN-058)",
+    ),
+    (
+        "L0877",
+        "variable copy__count_i[8__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "needs a routine's array parameter (LN-1652)",
+    ),
+    (
+        "L0877",
+        "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "needs a routine's array parameter (LN-058)",
+    ),
+    (
+        "help",
+        "variable copy__flag[same as grid__flag] := grid__flag;",
+        "needs a routine's array parameter (LN-058)",
+    ),
 ];
 
 /// What an example takes as given, declared before it: (code, example,

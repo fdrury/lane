@@ -1231,7 +1231,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0606",
         "Assignment to a read-only value",
         "Constants and parameters cannot be assigned. Parameters are read-only copies; \
-      declare a local variable to work on.",
+      declare a local variable to work on, starting as a copy: `variable copy__count_i \
+      range 0 .. 9__count_i := n__count_i;` for a single value, and for an array \
+      parameter one of its shape, `variable copy__count_i[same as xs__count_i] range 0 .. \
+      9__count_i := xs__count_i;` (LN-058), with the most it holds stated in the routine's \
+      `-- requires` (L0869).",
     ),
     (
         "L0627",
@@ -1347,7 +1351,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `row__character[WIDTH__COUNT_I]`. Variables, calls, and a constant worked out while \
       the program runs (from its input, an argument, or a call) are not: declare the most \
       the input can need as a constant, `[MAX_WIDTH__COUNT_I]`, and use the part in use. \
-      A constant declared later in the file can't be used yet.",
+      A constant declared later in the file can't be used yet. A parameter's \
+      `.capacity()` is known only when the program runs, so it isn't a size either: a \
+      local of a parameter's shape is `[same as xs__count_i]` (LN-058).",
     ),
     (
         "L0616",
@@ -3923,6 +3929,47 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: store the value first in a variable whose declared range fits 64 bits, which \
       checks that it fits: `variable code__count_i range 0 .. 127__count_i := 100__count_i;`, \
       then use that name.",
+    ),
+    (
+        "L0868",
+        "`[same as ...]` that names no array parameter",
+        "`variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;` declares, in a \
+      routine, a local of its array parameter `xs__count_i`'s shape: its lengths, known \
+      only when the program runs, and its dimensions' names (LN-058). It starts as a copy \
+      of the parameter, so its value is the parameter itself. `same as` a name that isn't \
+      a parameter of the routine, a single value, a declaration outside a routine, or \
+      another starting value is this error. Compared: Ada writes `Copy : Vector := Xs;` \
+      and takes `Xs`'s bounds; C99's variable-length array `int copy[n];` takes a length \
+      and no value; Rust copies a slice into a `Vec`, on the heap.\n\
+      Fix: name an array parameter and start from it, or write a constant size.",
+    ),
+    (
+        "L0869",
+        "`[same as xs]` whose most isn't stated",
+        "A local of a parameter's shape (LN-058) has storage fixed when compiling (R5): the \
+      most the parameter holds, from the routine's `-- requires` (`xs__count_i.capacity() \
+      <= MAX__COUNT_I`, `< N`, or `== N`, one line per dimension, `grid__count_i.y.capacity()` \
+      for a named one; LN-034), or the parameter's own size when it states one. A \
+      parameter with neither is this error. Every call shows the requires line, so the copy \
+      always fits. C99's variable-length array sizes the stack when it runs, which MISRA C \
+      (rule 18.8) forbids; Ada sizes a secondary stack when it runs; Lane keeps the \
+      shape from the parameter and the storage from its stated most.\n\
+      Fix: add `-- requires xs__count_i.capacity() <= MAX__COUNT_I;` before the body.",
+    ),
+    (
+        "L0877",
+        "Copying a parameter into a local whose size may differ",
+        "`variable copy__count_i[8__count_i] range 0 .. 9__count_i := xs__count_i;`, for an array parameter \
+      whose length is known only when the program runs, stops when it runs unless the \
+      lengths are equal (L1011), so it is refused when compiling unless the routine \
+      states the length, `-- requires xs__count_i.capacity() == 8__count_i;` (LN-1652). \
+      Text is copied by what it holds and isn't this error. Compared: Ada checks the \
+      lengths when it runs (Constraint_Error); SPARK must prove them equal from the \
+      subprogram's own precondition, as Lane does; Rust makes the conversion fallible, \
+      `<[T; N]>::try_from(xs)`. Filling the rest was weighed and left out: nobody wrote \
+      the values of the elements past the parameter's.\n\
+      Fix: take the parameter's shape, `variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := \
+      xs__count_i;` (LN-058), or state its length in `-- requires`.",
     ),
     (
         "L0870",

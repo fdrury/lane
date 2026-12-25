@@ -635,6 +635,13 @@ fn kitchen_sink_matches_the_vm() {
     ok("kitchen_sink", KITCHEN_SINK, "main", &[], expected);
 }
 
+/// Locals of their parameters' shapes (LN-058), on Windows and Linux too.
+#[test]
+fn locals_of_a_parameters_shape_match_the_vm() {
+    use crate::tests_views::{SAME_AS, SAME_AS_OUTPUT};
+    ok("same_as", SAME_AS, "main", &[], SAME_AS_OUTPUT);
+}
+
 #[test]
 fn run_time_errors_match_the_vm() {
     let ensures = "constant LIMIT__COUNT_I := 10__count_i;
@@ -668,7 +675,7 @@ procedure main(void) {
     let compare = "procedure main(void) {\n    variable a__character[2__count_i] := \"ab\";\n    variable b__character[3__count_i] := \"abc\";\n    start context_shown_20 if \"ab\" == \"abc\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20;\n    write_output(\"\\n\");\n    start context_y if a__character == b__character {\n        leave context_y;\n    } end context_y;\n    return;\n}\n";
     let o = fails("text_compare", compare, &[], "L1011", 12);
     assert_eq!(o.stdout, "false\n");
-    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    variable out__count_i[3__count_i] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2__count_i] range ? := { all := 1__count_i };\n    write_output(\"{first_three__count_i(two__count_i)[first]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
+    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    variable out__count_i[3__count_i] range ? := values__count_i[first + 1__count_i .. last];\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2__count_i] range ? := { all := 1__count_i };\n    write_output(\"{first_three__count_i(two__count_i)[first]}\");\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
         "procedure main(void) {\n    write_output(\"1\\n\");\n    write_output(\"a\" + 1__count_i);\n    return;\n}\n";

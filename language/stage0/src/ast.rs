@@ -911,6 +911,12 @@ pub struct Decl {
     /// when compiling, otherwise a placeholder (`Expr::view_length`) that
     /// no pass evaluates, as a parameter's `[]` has no size.
     pub holds_view: bool,
+    /// A local the shape of an array parameter, `[same as xs__count_i]`
+    /// (LN-058), set by `same_as::lower`: it holds a copy of the
+    /// parameter (`holds_view`, its lengths the parameter's), in storage
+    /// of this many elements, the most the routine's `-- requires` lets
+    /// the parameter hold.
+    pub copy_room: Option<u64>,
     pub span: Span,
 }
 

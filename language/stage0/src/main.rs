@@ -49,6 +49,7 @@ mod project;
 mod proofcheck;
 mod ranges;
 mod recursion;
+mod same_as;
 mod scalars;
 mod semantics;
 mod sha256;
@@ -384,6 +385,9 @@ pub fn check_parsed_in(
     // `decoded` becomes a call of a Lane function written for it, which
     // everything below checks as it checks the program's own.
     let expanded = bitpack::expand(&mut program);
+    // LN-058: a local the shape of an array parameter, `[same as xs]`,
+    // takes its sizes and dimensions' names, before they are read.
+    diags.extend(same_as::lower(&mut program));
     // R56: named dimensions are checked, and every named index becomes
     // the positional form the rest of the compiler reads.
     diags.extend(dims::resolve(&mut program));
@@ -1848,7 +1852,9 @@ constant STARTING_VALUES__COUNT_I[3__count_i] := {
     2__count_i,
     3__count_i,
 };
-function double_all__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
+function double_all__count_i(values__count_i[] range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i
+-- requires values__count_i.capacity() == LENGTH__COUNT_I;
+{
     variable out__count_i[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i := values__count_i;
     variable i__count_i range ? := 0;
     start loop_each if i__count_i < LENGTH__COUNT_I {
