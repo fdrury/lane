@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1567 | 8 | 8 | 5 | 20 | 0 | 0 | 0 | 41 |
-| **Total** | | **319** | **57** | **125** | **428** | **8** | **1** | **2** | **940** |
+| Advent of Code 2026 feedback | 1514-1674 | 31 | 17 | 5 | 20 | 0 | 0 | 0 | 73 |
+| **Total** | | **342** | **66** | **125** | **428** | **8** | **1** | **2** | **972** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -624,7 +624,7 @@ lines in the procedure instead.
 
 #### LN-058: A local can't take its argument's shape
 - Status: decided (owner, 2026-11-26): a local may take an argument's shape (`[same as screen__flag]`), sized from the parameter's stated maximum (LN-034)
-- Source: AoC 2016 findings 20, 39; notes OQ 13a
+- Source: AoC 2016 findings 20, 39; notes OQ 13a; owner, AoC 2026 day 4, 2026-12-25 (LN-1652)
 - Rules: R42, R75
 
 A function's locals and result have constant sizes, so 2016 day 8's
@@ -6358,7 +6358,7 @@ with trailing spaces, or a pattern that keeps them.
 
 #### LN-129: CRLF input
 - Status: open
-- Source: AoC 2015 finding 36; AoC 2016 finding 51
+- Source: AoC 2015 finding 36; AoC 2016 finding 51; owner, AoC 2026 day 3, 2026-12-25 (the right-hand grid corners were `\r`, LN-1661)
 
 A Windows line ending stops with L1011 or makes line 1 malformed.
 Wanted: a line helper that drops `\r`.
@@ -11151,7 +11151,7 @@ Keywords ignore case, so `True` is `true` with no warning, while a type's case i
 
 #### LN-1482: A position prints counted from 0
 - Status: decided (owner, 2026-12-02): no distinction is visible: printing a position is refused (print `at - first`, a count), and run-time messages name positions from `first` (`first + 5 is past last, first + 2`); the owner notes 1 would fit Lane's other choices best as the hidden base (LN-1511); not built
-- Source: help audit, 2026-11-30
+- Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 ("array out of bounds shows numbers": L1001 still says `index 4 is outside 0..2`, and in 2-D doesn't say which dimension)
 - Rules: R99, L1001; LN-1392, LN-1399
 
 `{AT__INDEX_I_N}` prints `2` and L1001 says "index 5 is outside 0..2", which answers R99's 0-or-1 question. Goes with LN-1392: refuse printing an index (print `at - first`), or print from 1; L1001 should say "first + 5 is past last (first + 2)".
@@ -11193,7 +11193,7 @@ Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an ar
 
 #### LN-1488: No warning for a condition that is always true or false
 - Status: decided (owner, 2026-12-02): an error, Lane's style for dead code (the owner: defensive code would make it a warning, but Lane treats it as an error); not built
-- Source: help audit, 2026-11-30
+- Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 (day 3's `(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I` is always true and checks cleanly; this error would have found the day's bug)
 - Rules: R100
 
 `if i > 20` when `i` is 0..9, `if true`, `n == n`, identical `if` and `else` arms, `x * 0`, `x + 0` get nothing (MISRA C 14.3, GCC `-Wtype-limits`). Options: (a) an error, as dead code; (b) a warning; (c) as now.
@@ -11382,7 +11382,7 @@ libraries are binary only.
 
 #### LN-1537: The cursor is one place off on lines with errors
 - Status: fixed (owner, 2026-12-02: drop the smaller font, dim instead): the unit part is dimmed with a decoration's opacity (`lane.units.dim`, `lane.units.opacity`, 0.6), which leaves every character's width alone; extension 0.1.1
-- Source: owner, 2026-12-02, after installing the VS Code extension 0.1.0
+- Source: owner, 2026-12-02, after installing the VS Code extension 0.1.0; seen again on day 3 (2026-12-25), with the dimming: LN-1663
 - Rules: LN-1535, LN-1562
 
 The compiler's columns are right (1-based, end exclusive, checked with
@@ -11404,7 +11404,7 @@ to match), fragile across fonts.
 
 ## Advent of Code 2026 feedback
 
-The owner's notes from days 1 and 2.
+The owner's notes from days 1 and 2; days 3 and 4 start at LN-1643.
 
 #### LN-1514: A map read through a range looks odd
 - Status: open
@@ -11855,3 +11855,459 @@ character"). Metres into a count parameter is refused (L0713), so the
 check compares units of numbers but not a value's kind. Expected: each
 call refused when checking. Found while writing
 `editors/samples/colours.lane`, which no longer does it.
+
+The owner's notes from days 3 and 4 (2026-12-25), with the owner's
+programs in their own folder, outside this repository.
+
+#### LN-1643: `start loop_x while ...` says only "expected `{`"
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: R7, L0201, L0212; related LN-1480
+
+A bare `while x < 10 { ... }` gets L0212 ("Lane has no `while`") with the
+loop's form in its help (LN-1480), but `start loop_x while x__count_i <
+10__count_i {` is L0201, "expected `{`, found name `while`", with no
+help. Expected: L0212 here too, with the help built from the line:
+`start loop_x if x__count_i < 10__count_i {`, ending the body with
+`restart loop_x;`.
+
+#### LN-1644: The help for counting with `..` in a for-each is fixed text
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: R7, L0201; related LN-1480
+
+`for i__count_i in 3__count_i .. 7__count_i {` is L0201, "expected `{`,
+found `..`", whose help always says `start loop_i if loop_i.restarts() <
+10__count_i {`, whatever the program's loop name and bounds, and never
+says how to get the value (`3__count_i + loop_k.restarts()`) or that the
+item name won't exist. `for i in range(10)` gets only "expected an
+expression, found keyword `range`". Expected: the help built from the
+line, with the loop's own name, its count (`7 - 3 + 1`) and the value
+written from `.restarts()`.
+
+#### LN-1645: `repeat loop_x;` gets no hint that the word is `restart`
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: L0201, L0212; related LN-1538
+
+`repeat loop_x;`, `repeat loop_x if c;` and a misspelling such as
+`restrat loop_x;` are L0201, "expected `:=` or a function call, found
+name `loop_x`", with no help. LN-1538 covered only `loop_x.repeats()`.
+Expected: a statement that starts with a word close to `restart`,
+`leave` or `return` (`repeat`, `continue`, `break`, `restrat`, `retrun`),
+followed by a context's name, says which keyword it means. Compared:
+rustc says "did you mean" for a near-miss keyword; GCC suggests a
+declared name but not a keyword.
+
+#### LN-1646: A `-- decreases` naming a name declared inside its loop is a bare "not declared"
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("decreases often looks at a not yet declared scoped variable")
+- Rules: R77, L0605, L0955; related LN-1102
+
+A loop's proof lines name only what is in scope where its block starts
+(design notes 12). `-- decreases LEFT__COUNT_I;` with `LEFT__COUNT_I`
+declared in the loop's body is L0605, "`LEFT__COUNT_I` is not declared",
+with no help; L0955 and `lane explain L0955` don't state the rule.
+Expected: "`LEFT__COUNT_I` is declared inside `loop_x`, after its
+measure: a loop's `-- decreases` names only what is in scope where the
+loop starts", with the help writing the measure from names declared
+before it.
+
+#### LN-1647: A 2-D index with a comma and no names is said to be a view
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("non-descriptive hints for 2-D array relative indexing, e.g. first/last")
+- Rules: R84, R99, L0201, L0633, L0827; related LN-1456, LN-1464
+
+On `grid__character[y: 3, x: 3]`:
+- `grid[first + i, first + j]` is L0201, "expected `]` (a view is
+  written `[start .. end]`), found `,`", about views, not dimensions.
+  Expected: L0633's help, `grid__character[y: first + i__count_i, x:
+  first + j__count_i]`.
+- `grid[y: i, x: j]` (no anchors) is two L0827s: the first quotes
+  `grid__character[i__count_i]`, without `y:`; the second quotes the
+  compiler's own rewrite, `grid__character[y: i__count_i, x:
+  all][j__count_i]`, and its help, `...[y: i__count_i, x: all][first +
+  j__count_i]`, is itself L0633. Expected: one L0827, help
+  `grid__character[y: first + i__count_i, x: first + j__count_i]`.
+- `grid[i][j]` (L0633) and the wrong order (L0636) are good.
+
+#### LN-1648: `x[(first + i) - 1]` is refused, `x[(first + i) + 1]` accepted, and two helps give two anchors
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("`first` doesn't work for anchoring if in brackets")
+- Rules: R99, R101, L0301, L0826, L0827; related LN-1390
+
+`x[(first + i)]`, `x[(first + i) + 1]` and `x[first + (i - 1)]` check;
+`x[(first + i) - 1__count_i]` is L0827, "a position is written from an
+anchor", though it is (an index minus a count is an index, R101). Its
+help, `x[first + (i - 1)]`, is right, but for `x[(last - i) + 1]` the
+help is `x[first + (last - i) + 1]`, which has two anchors and is
+L0826, and so is the 2-D one for `x: (last - i) - 1`. `x[first + i -
+1]` is two errors (L0827 and L0301) for one mistake. Options: (a) accept
+an anchored term in parentheses, plus or minus a count, as R101 already
+reads it; (b) refuse it with one error, "`first` stands outside the
+parentheses: `x[first + (i - 1)]`", and fix the two helps. Recommended:
+(a), since the value is a position either way; with LN-1655 (b) most
+of these parentheses would go.
+
+#### LN-1649: L0912 "never calls itself" when the self-call has an error
+- Status: open
+- Source: owner, AoC 2026 day 4, 2026-12-25 ("recursion warning on not calling self appears even when calling self")
+- Rules: R5, L0912, L0605
+
+A call is recorded only once its callee resolves (`check.rs`, the call
+graph), so `fact(n - 1)` (the name misspelled) in `fact__count_i` gives
+L0912, "`fact__count_i` states how deep it may recurse, but it never
+calls itself", listed before the L0605 that causes it; so does a
+self-call with a lexical error in an argument (L0111). Unrelated errors
+elsewhere in the routine don't. Expected: no L0912 in a routine with an
+unresolved call, or L0912 naming the call that may be meant ("`fact` on
+line 6 is not declared; did you mean `fact__count_i`?").
+
+#### LN-1650: `loop_` alone is told to start with `loop_`
+- Status: open
+- Source: reproducing the owner's notes (AoC 2026 day 3), 2026-12-25
+- Rules: R39, L0401
+
+A context named `loop_` or `context_` is L0401, "context name `loop_`
+must start with `context_` or `loop_`", help `loop_loop_`; `loop`
+alone gets `loop_loop`. Expected: "the prefix needs a word after it:
+`loop_scan`". (The owner's "linting error for loop context name" was
+L0307 on a loop not yet finished, LN-1665.)
+
+#### LN-1651: Should a position convert to a count by itself?
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("should an index be automatically castable to a count?")
+- Rules: R99, R101, L0716; LN-1013, LN-1390, LN-1391
+
+A position (`index`) is a reading and a count a difference, as a
+temperature and a temperature change are (LN-1013): `AT__INDEX_I_N -
+first` and `to_count(AT__INDEX_I_N)` are counts, and `n__count_i :=
+AT__INDEX_I_N;` is L0716. Its help names a made-up `start__index_i`
+(`AT__INDEX_I_N - start__index_i is a count`). Options: (a) as decided,
+with the help leading with `AT__INDEX_I_N - first`; (b) a position
+stored into a count converts to its count from `first`, as `to_count`
+does. Compared: C, Rust and Go use one integer type for both; Ada keeps
+an array's index subtype apart but converts with a plain type
+conversion. Recommended: (a), since (b) would bring back the 0-or-1
+question at every such store; the help is to be fixed either way.
+
+#### LN-1652: Copying an array parameter into a local takes three lines, and two helps mislead
+- Status: open
+- Source: owner, AoC 2026 day 4, 2026-12-25 ("should it be possible to make a local copy of an array less verbosely?")
+- Rules: R22, L0606, L0615, L1011; LN-058
+
+The shortest copy today states a maximum in `-- requires`, declares a
+filled local of that size, and stores the parameter into a view of it,
+`copy[first .. first + (xs.capacity() - 1)] := xs;`. `variable
+copy__count_i[CAP] range ... := xs__count_i;` checks but stops when
+running unless the lengths are equal (L1011); `[xs.capacity()]` as a
+size is L0615, whose help says an array's `.capacity()` is allowed
+(not a parameter's); L0606's "declare a local variable" shows no form.
+Text copies in one line (`variable copy__text[80] := line__text;`).
+LN-058 (decided, not built) is the language's answer, `variable
+copy__count_i[same as xs__count_i] := xs__count_i;`. To do: build
+LN-058, make the store into a larger local checked when compiling, and
+fix the two helps.
+
+#### LN-1653: A routine has no `end name`
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("functions and procedures don't have an `end`")
+- Rules: R39; LN-1515
+
+A context ends `} end context_x;`, a routine with `}` alone; `} end
+solve;` is two errors, L0904 ("each declaration goes on its own line")
+and L0201. Options: (a) as now, with one error for `end name` on a
+routine ("a routine ends with `}`; `end name;` closes a context");
+(b) every routine ends `} end solve;`, as a context does, added by the
+editor as context ends are (LN-1529), migrated by script. Compared: Ada
+ends a subprogram `end Solve;` and checks the name; C, Rust and Go end
+with `}`. Recommended: (b), for one rule for every block and a name at
+the end of a long routine.
+
+#### LN-1654: Off-by-one mistakes: a view includes both its ends
+- Status: decision needed
+- Source: owner, AoC 2026 days 3 and 4, 2026-12-25 ("I'm REALLY struggling with off-by-one errors; could point to a language design issue")
+- Rules: R84, R99; LN-010
+
+Since LN-010 a view is written `[start .. end]`, both ends included, so
+n items from `s` are `[first + s .. first + s + (n - 1)]`. The owner's
+day 4 writes `remaining__text[first .. first + matching__text.capacity()]`
+three times meaning the first n characters, and gets n + 1, with no
+error. Day 3 counts rows and columns from 1 and subtracts 1 by hand
+(LN-1661). Options: (a) as now; (b) a view by start and length,
+`[first + s for n]`, which LN-010 retired, in place of `..` in views
+(ranges of values keep `a .. b`); (c) a view's end excluded,
+`[first + s ..< first + s + n]`, both ends written; (d) keep (a), and
+warn where a view's end is its start plus a length (`first + x.capacity()`,
+`first + n` with `n` a count of items). Compared: Ada and MATLAB include
+both ends; Python, Go and Rust (`s..e`) exclude the end, and Rust writes
+`s..=e` to include it; Swift has both, `s..<e` and `s...e`; C++'s
+`span.subspan(s, n)` takes a start and a length. Recommended: (b), since
+the length is what the program has in hand and no `- 1` is written.
+
+#### LN-1655: A chain of `+` and `-` read left to right
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("some orders are not bracket-dependent, e.g. add then subtract"; "maybe subtraction should be chainable left to right?")
+- Rules: R14, L0301, L0302; LN-040
+
+R14 lets only a chain of one associative operator go without
+parentheses: `a + b - c` is L0301 and `a - b - c` L0302. Every
+expression means its exact value (5.3), so `a + b - c` has one value
+however it is grouped. Options: (a) as now; (b) a chain of `+` and `-`
+alone reads left to right, `a - b - c` as `(a - b) - c`, so `x[first + w
+- 1]` needs no parentheses; `*` with `/` and every other mix keeps them.
+Compared: C, Rust, Ada and Python give `+` and `-` one precedence, left
+to right; Smalltalk reads every binary operator left to right. LN-040
+(wontfix) kept R14 for precedence between different levels, which (b)
+leaves alone. Recommended: (b).
+
+#### LN-1656: One bracket per dimension
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("for 2-D arrays, I'd like multiple square brackets instead of single square brackets and a comma")
+- Rules: R84, R99, L0633; LN-074, LN-254
+
+Today: `grid[y: first + i, x: first + j]`, declared `[y: 3, x: 3]`;
+`grid[i][j]` is L0633. Options: (a) as now; (b) one bracket per
+dimension, names kept, `grid[y: first + i][x: first + j]`, declared
+`[y: 3][x: 3]`; (c) one bracket per dimension without names, in the
+declared order, `grid[first + i][first + j]`. Compared: C, Java and Rust
+write `a[i][j]` (arrays of arrays); Ada, Fortran, MATLAB and NumPy write
+one bracket with commas. Recommended: (b), since the names still catch a
+swapped order (L0636) and a row stays `grid[y: first + i]`.
+
+#### LN-1657: Should a context's end leave by itself?
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("maybe the end of a context should be an implicit leave? Same with restarts at the end of a loop?")
+- Rules: R7, R39
+
+R7: every path through a context ends in `leave`, `restart` or
+`return`, so `leave context_x;` stands before most ends. Options:
+(a) as now; (b) reaching the end of a `context_` leaves it, and a
+`loop_` still ends every path in `restart` or `leave`, so a loop's
+repeat is always written; (c) reaching the end of a `loop_` restarts it
+too. Compared: C, Rust and Ada leave a block at its end and repeat a
+loop body at its end. Recommended:
+(a) with the editor writing the jump (LN-1658), or (b): the `context_`
+prefix already says it doesn't loop, so its trailing `leave` tells the
+reader nothing; (c) hides the loop's one important line.
+
+#### LN-1658: The editor could write the `leave` or `restart` with a context's end
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("automatically add leave/restart at end of context/loop?")
+- Rules: R7, R39; LN-1529, LN-1563, LN-1657
+
+The `{` that opens a context adds ` end loop_x;` (LN-1529). It could
+also add the jump the prefix implies on the line above the end:
+`restart loop_x;` for a `start loop_x if`, `leave context_x;` for a
+`context_`, none for a for-each (it restarts by itself). That also
+keeps L0307 (LN-1665) from marking a loop as never restarting while it
+is being written.
+
+#### LN-1659: A value chosen by a condition must be a variable
+- Status: decision needed (to confirm with the owner: read from "I can cheat and use variables instead of constants" and day 4's three `variable ... := RECURSION__COUNT_I;` set in the branches)
+- Source: owner, AoC 2026 days 3 and 4, 2026-12-25
+- Rules: R47; LN-041
+
+A constant takes its value where it is declared, so a value set in each
+arm of an `if` must be a variable with a dummy first value, which then
+can change anywhere. Options: (a) as now; (b) a constant declared
+without a value, `constant BEST__COUNT_I;`, set exactly once on every
+path before it is read, checked by the compiler; (c) a conditional
+expression (LN-041). Compared: Rust allows `let x; if c { x = 1; } else
+{ x = 2; }` with definite assignment, and Java `final` the same; Ada
+2012 and C have conditional expressions. Recommended: (b), which keeps
+one way to choose (the context) and makes the value a constant.
+
+#### LN-1660: Fixing errors shows new ones
+- Status: open (the owner: "not a need, just curious")
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: L0201; related LN-1489, LN-1504
+
+A parse error stops the check, so the type, unit, range and flow errors
+appear only once the file parses, and some (L0918, L0307) only once
+others are gone. Options: (a) as now; (b) after a parse error, the
+parser inserts what it expected (a `;`, an `end`), and the checker goes
+on, its errors marked "after assuming the missing `;`"; (c) the
+checker stops per routine, so other routines are still checked.
+Compared: rustc goes on checking after errors, with an error type that
+silences their follow-ons; TypeScript checks a file with syntax errors;
+Go stops after ten errors.
+
+#### LN-1661: A grid read from a text is indexed by hand
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 (the corners printed garbled)
+- Rules: R84; LN-129
+
+Day 3 takes the width from `input__text.find("\n") + 1`, which, on a
+Windows file, counts the `\r`, and works out `row * COLUMNS + column`
+with `+ 1` and `- 1` by hand; the right-hand corners read were `\r`,
+which sent the printed line back to its start. `common::grid`'s
+`grid_shape_of__grid_shape_n` handles a `\r` (its width leaves it out),
+but STARTER.md doesn't lead with it, and there is no 2-D view of a
+text's lines. Options: (a) STARTER.md leads with `common::grid` for
+any grid day; (b) a built-in 2-D view of a text whose lines are equal,
+`input__text.as_grid()`, rows without their line ends (LN-129 for the
+`\r`); (c) both.
+
+#### LN-1662: A constant read from a file gives six errors
+- Status: open
+- Source: reproducing the owner's notes (AoC 2026 day 3), 2026-12-25
+- Rules: L0852, L0823, L0824, L0609; LN-1483
+
+`constant INPUT__TEXT := read_file("x.txt");` is L0852 and five
+follow-ons (L0824, three L0609, L0823); LN-1483 made the `variable`
+form one error. Expected: one error, whose help gives the `variable`
+form with a capacity.
+
+#### LN-1663: An error is shown at its old column until the file is saved
+- Status: open (to reproduce with the owner)
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("lines with errors put cursor in wrong spot by one"); LN-1537
+- Rules: LN-1537, LN-1564
+
+LN-1537's cause, the smaller font, is gone: the unit part is dimmed,
+which keeps every width, and the extension's columns match `lane check`
+on the owner's day 4 and on tab-indented CRLF files. But `lane check`
+runs on save (LN-1564), so after a character is typed or deleted before
+an error, the error and a click on it in Problems sit one place off
+until the next save. To ask: whether the cursor is off after clicking in
+the text, after a Problems click, or after F8. Options: (a) clear a
+file's errors at its first edit after a check; (b) check while typing,
+which needs `lane check` to read the buffer from stdin. Compared:
+rust-analyzer and TypeScript's server check as one types; `cargo check`
+on save has the same stale positions.
+
+#### LN-1664: Keywords show in the theme's red in Dark 2026
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("`procedure`, `constant`, `first` all still linted in red"); LN-1518
+- Rules: LN-1518, LN-1565
+
+VS Code's new default theme, Dark 2026, colours `keyword` and
+`storage.type` `#ff7b72`, close to its error colour (`#ffa198`, italic),
+and `procedure` and `constant` are `storage.type.declaration.lane`,
+`first` `keyword.other.lane`. LN-1518 was checked in Dark+ and Light+
+only. C's `int` and TypeScript's `const` are the same red there; Lane
+has more such words per line. Options: (a) as now, documented;
+(b) declaration words and anchors in a scope that common themes don't
+colour red (`keyword.control`, purple in Dark 2026); (c) the extension
+sets colours for Lane's scopes in Dark 2026 only (intrusive). Also: the
+owner runs extension 0.1.1; the repository is at 0.3.0. Recommended:
+(b), and repeat LN-1518's check in Dark 2026 and Light 2026.
+
+#### LN-1665: L0307 marks a loop as wrongly named while it is being written
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("linting error for loop context name")
+- Rules: R39, L0307; LN-1658
+
+Saving after `start loop_top_right if ... {` and before writing
+`restart loop_top_right;` gives L0307, "`loop_top_right` never
+restarts, so it is named `context_top_right`", on the name, which stays
+until the next save. Options: (a) LN-1658 (the editor writes the
+`restart`); (b) L0307 a warning; (c) as now. Recommended: (a).
+
+#### LN-1666: A name's unit part is coloured only once a letter follows `__`
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("change syntax highlighting as soon as `__` is written")
+- Rules: LN-1560, LN-1562
+
+The grammar's name patterns and the dimming need a letter after `__`
+(`lane.tmLanguage.json`, `lane-text.js`), so `speed__` is plain until
+`speed__m`, and a number being typed, `5__`, `5__count`, is
+`invalid.illegal.numeric` until its `_i`. To do: the unit text optional
+after `__`; a half-typed named number coloured as one, left to `lane
+check`. Compared: Rust's grammar colours any number suffix and leaves
+a bad one to rustc.
+
+#### LN-1667: Enter doesn't indent a continued line twice
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: R117
+
+R117 indents a continued line two levels. `language-configuration.json`
+has no `onEnterRules`, so Enter keeps the indent (one more level after
+an open bracket). To do: an on-type formatter on Enter that finds the
+statement's start and indents two levels while the statement is open.
+Compared: VS Code has no continuation indent of its own; C and C++ get
+it from clang-format (`ContinuationIndentWidth`), JetBrains IDEs from a
+setting.
+
+#### LN-1668: Enter inside a comment doesn't continue it
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: none
+
+To do: VS Code's own rule for `//` in C++, Rust, Go and TypeScript (an
+`onEnterRule` that writes `// ` when text follows the cursor), and one
+for `///`.
+
+#### LN-1669: TODO isn't highlighted in VS Code
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: none
+
+Vim highlights it (`laneTodo`); the VS Code grammar's comments have no
+inner scope, and Dark 2026 has no colour for one (a `keyword` scope
+would be red, LN-1664). To do: a decoration for `TODO`, `FIXME` and
+`XXX` in comments with a colour the extension contributes
+(`lane.todoForeground`), which a theme can change.
+
+#### LN-1670: `{` typed before a string's closing quote doesn't close
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: none
+
+VS Code closes a bracket only before a character in `autoCloseBefore`,
+whose default lacks `"`, so `{` typed just before a text's closing quote
+(the usual place for a hole) gets no `}`. To do: add `"` to
+`autoCloseBefore`. Compared: TypeScript's configuration adds a backtick
+for `${`.
+
+#### LN-1671: The second level of bracket colours looks red
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("the purple nested braces look a bit like red")
+- Rules: LN-1664
+
+VS Code's default second bracket colour (`#DA70D6`, orchid) sits next to
+Dark 2026's keywords. An extension may choose which pairs are coloured
+(`colorizedBracketPairs`) but not the colours. Options: (a) colour only
+`()` and `[]`, since a context's braces carry its name; (b) as now, with
+the owner's colour setting (`editorBracketHighlight.foreground2`)
+in the README. Recommended: (a).
+
+#### LN-1672: A typed `]` makes a second `]`
+- Status: open (to reproduce with the owner)
+- Source: owner, AoC 2026 day 4, 2026-12-25
+- Rules: none
+
+Nothing in the extension handles `[` or `]`. VS Code types over a
+closing bracket only while it tracks it as one it added: Enter inside
+the pair, a selection, or moving out of it ends that. To ask: the keys
+typed. The `}` the extension adds with a context's end is a snippet,
+not tracked, so a `}` typed over it doubles too.
+
+#### LN-1673: No names offered inside a hole
+- Status: open
+- Source: owner, AoC 2026 day 3, 2026-12-25
+- Rules: none
+
+A hole's inside is coloured as code but is still a string to VS Code,
+which offers no suggestions in strings by default. To do, in steps:
+(a) mark a hole's inside as embedded code (`contentName:
+meta.embedded.line.lane`), as TypeScript does for `${}`, so VS Code's
+word suggestions, bracket closing and matching work there; (b) a
+completion provider offering the names declared above the cursor;
+(c) a `lane lsp` for completion by scope (design notes 13).
+
+#### LN-1674: Spaces on blank lines
+- Status: decision needed
+- Source: owner, AoC 2026 day 3, 2026-12-25 ("what should we do about white space in indented blank lines?")
+- Rules: R117
+
+The owner's files have 21 lines of spaces only. R117 doesn't mention
+them, `lane check` doesn't, and the extension sets no default.
+Options: (a) the extension trims line ends on save for Lane files
+(`files.trimTrailingWhitespace`), and R117 says a line ends at its last
+visible character, so the formatter removes the rest; (b) also an
+error in `lane check`; (c) as now. Compared: gofmt and rustfmt remove
+them; GNAT's `-gnatyb` style check and Python's pycodestyle (W293)
+flag them. Recommended: (a); a string can't run past a line's end, so
+trimming changes no value.
