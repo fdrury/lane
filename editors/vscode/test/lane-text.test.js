@@ -14,6 +14,7 @@ const {
   enterIndent,
   holeAt,
   namesInScope,
+  expressionAt,
 } = require('../lane-text');
 
 let passed = 0;
@@ -348,6 +349,47 @@ test('Step Back Out: a toolbar button after Step Back Into, and the launch field
   }
   assert.deepStrictEqual([fields.keepChecks.type, fields.auditChecks.type, fields.stepBackMemory.type], ['boolean', 'boolean', 'integer']);
   assert.strictEqual(fields.stepBackMemory.default, 256);
+});
+
+/** What a hover at the `|` of `marked` asks the debugger for, or null. */
+function hovered(marked) {
+  const col = marked.indexOf('|');
+  const text = marked.replace('|', '');
+  const found = expressionAt(text, col);
+  return found && text.slice(found[0], found[1]);
+}
+
+test('a hover takes the whole path the word under the mouse ends (LN-1727)', () => {
+  const line = '    total__metres_q := sample__probe.level__metres_q + grid__count_i[first + 2__count_i].x__count_i;';
+  const at = (word, k = 0) => {
+    const col = line.indexOf(word) + k;
+    return hovered(line.slice(0, col) + '|' + line.slice(col));
+  };
+  assert.strictEqual(at('total__metres_q'), 'total__metres_q');
+  assert.strictEqual(at('level__metres_q', 3), 'sample__probe.level__metres_q');
+  assert.strictEqual(at('sample__probe', 2), 'sample__probe');
+  assert.strictEqual(at('.x__count_i', 1), 'grid__count_i[first + 2__count_i].x__count_i');
+  // On the `]`, the element; on a name in the index, that name.
+  assert.strictEqual(at('].x__count_i'), 'grid__count_i[first + 2__count_i]');
+  assert.strictEqual(at('first'), 'first');
+  // A number, a dot or an operator: VS Code's word, or nothing.
+  assert.strictEqual(at('2__count_i'), null);
+  assert.strictEqual(at('.level__metres_q'), null);
+  assert.strictEqual(at('+ grid'), null);
+  assert.strictEqual(hovered('    a__count_i[first][f|irst + 1__count_i]'), 'first');
+  assert.strictEqual(hovered('    a__count_i[first][first + 1__count_i|]'), 'a__count_i[first][first + 1__count_i]');
+  assert.strictEqual(hovered('    rows__row[last].cells__count_i[first].v|alue__count_i'), 'rows__row[last].cells__count_i[first].value__count_i');
+});
+
+test('a hover takes a method with no arguments, a hole, and nothing in a literal or a comment (LN-1727)', () => {
+  assert.strictEqual(hovered('    n__count_i := line__text.us|ed();'), 'line__text.used()');
+  assert.strictEqual(hovered('    n__count_i := li|ne__text.used();'), 'line__text');
+  assert.strictEqual(hovered('    x__count_i := twice__count_i(he|re__point.x__count_i);'), 'here__point');
+  assert.strictEqual(hovered('    write_output("at {here__point.x|__count_i} now");'), 'here__point.x__count_i');
+  assert.strictEqual(hovered('    write_output("at here__point.x|__count_i now");'), null);
+  assert.strictEqual(hovered('    x__count_i := 1__count_i; // see a__probe.le|vel'), null);
+  assert.strictEqual(hovered('    x__count_i := { 1__count_i, 2__count_i |};'), null);
+  assert.strictEqual(hovered('    x__count_i := [1__count_i|];'), null);
 });
 
 console.log(`${passed} test(s) passed`);

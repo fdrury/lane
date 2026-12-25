@@ -5218,8 +5218,15 @@ comes first, and the VS Code extension starts it as its debugger
   frame's values, so the program is never changed. It is checked as a
   function's body is, so it calls no procedure and touches nothing
   outside (R37); a check that fails in it is its error, and it stops
-  after a million statements. Hover takes a name, a path (`a.b`,
-  `x[first + 2]`), and an expression that calls no routine. Compared:
+  after a million statements. In a module's routine it is checked
+  inside the module, so it sees the module's own names (LN-1720); every
+  expression is loaded from the files as the launch read them, so
+  edits made since don't leak in (LN-1722), and the modules checked
+  once are reused for later expressions in the program's own file
+  (LN-1721). Hover takes a name, a path (`a.b`, `x[first + 2]`; the
+  extension sends the whole path under the mouse, LN-1727), and an
+  expression that calls no routine. Copy Value copies every item, up
+  to 100,000 (LN-1726). Compared:
   gdb and Delve evaluate their language's expressions with an
   interpreter of their own; Lane's reuses the checker and the VM, so
   an expression means what it means in the program. A local is shown in the block that declares it, once its

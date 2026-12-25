@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1764 | 47 | 1 | 4 | 41 | 0 | 0 | 0 | 93 |
+| Tooling | 140-1764 | 40 | 1 | 4 | 51 | 0 | 0 | 0 | 96 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1773 | 18 | 9 | 11 | 45 | 1 | 0 | 0 | 84 |
-| **Total** | | **342** | **51** | **135** | **476** | **9** | **1** | **2** | **1016** |
+| **Total** | | **335** | **51** | **135** | **486** | **9** | **1** | **2** | **1019** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -7258,7 +7258,7 @@ overlap their payloads (the planned tag plus largest payload), since
 the layout and the description should change together.
 
 #### LN-1720: An expression isn't evaluated in a routine of another file
-- Status: open
+- Status: fixed (2026-12-25, 13fc0f2): an expression in a module's routine is checked inside the module, so it sees the module's names
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: R26; related LN-1584, LN-1591
 
@@ -7276,7 +7276,7 @@ information describes, whichever file the function is in; debugpy
 evaluates in the frame's own globals and locals.
 
 #### LN-1721: Each new expression, and each new place, checks the whole program again
-- Status: open
+- Status: fixed (2026-12-25, 0f0a2e3): the modules checked for the first expression are reused by later ones in the program's own file (about 135 ms to 60 ms on 2016 day 21, release); what is left is checking the program's own file whole, and a module's frame still checks the modules again
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1591
 
@@ -7297,8 +7297,26 @@ statement. Compared: LLDB compiles each expression with Clang, which
 is known to take noticeable time too; Delve's own evaluator and
 Python's `compile` take an expression alone and are quick.
 
+Measured on 2016 day 21 (541 lines, importing `common::parsing`, 399
+lines) with release builds, 2026-12-25, seven runs each on a busy
+machine, medians (fastest in brackets): an expression after the first,
+at the same place or a new one, took about 135 ms (72 to 88 ms) and now
+takes about 60 ms (36 to 43 ms); the first expression after the launch
+about 150 ms (100 ms), now about 100 ms (68 ms). Two things changed:
+the files the launch read are kept (LN-1722), so the bakery's checks
+(each program block's file, each dependency's hash) and the recipes no
+longer touch the disk, which was a fifth to a quarter of the time; and
+the modules are checked once, for the first expression, and taken as
+checked by each later one whose routine isn't in a module
+(`project::Kept`), since an expression in the program's own file
+changes no module. What is left is the program's own file, checked and
+lowered whole: about 35 to 55 ms of the 60, most of it the range
+analysis. An expression in a routine of a module (LN-1720) checks the
+modules again, as that module changes: about twice the time. Going
+further is (b), a checker that takes one routine at a time.
+
 #### LN-1722: `evaluate` reads the modules, recipes and bakery from disk again
-- Status: open
+- Status: fixed (2026-12-25, 13fc0f2): `lane debug` keeps every answer the launch's load got from the file system (`project::Reads`) and loads each expression from them
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1591
 
@@ -7362,7 +7380,7 @@ would, and shows the copy. Compared: gdb shows part of an array with
 `@` (`*a@3`), and Delve and debugpy take slices (`a[1:3]`).
 
 #### LN-1726: Copy Value copies the summary of an array
-- Status: open
+- Status: fixed (2026-12-25, aef9090): `supportsClipboardContext`, and Copy Value gives every item, up to 100,000 in a value
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1584, LN-1591
 
@@ -7375,7 +7393,7 @@ with every item. Compared: debugpy announces the `clipboard` context
 and answers it without the cutting its variables view does.
 
 #### LN-1727: Hovering a path's field shows nothing
-- Status: open
+- Status: fixed (2026-12-25, 8888e51): the extension's `EvaluatableExpressionProvider` sends the whole path under the mouse
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1584, LN-1591
 
@@ -7692,7 +7710,7 @@ stops in the middle of the statement in both debuggers, or at the next
 line with code.
 
 #### LN-1740: A test program's tested file is named by its canonical path
-- Status: open
+- Status: fixed (2026-12-25, c6f8171): the tested file is named from the folder as given, not its canonical path; the debugger's workaround is gone
 - Source: building task debugging (LN-1590), 2026-12-25
 - Rules: related LN-1265, LN-1590
 
@@ -7737,7 +7755,7 @@ deterministic simulators (FoundationDB's simulation, TigerBeetle's
 VOPR) replay from the seed to the point, as (a) does.
 
 #### LN-1742: The Logical time scope shows a connection's values without their type
-- Status: open
+- Status: fixed (2026-12-25, 2975a1b): each connection shows with its item's type, and records open with their fields' types and real values
 - Source: building task debugging (LN-1590), 2026-12-25
 - Rules: related LN-1272, LN-1590
 
@@ -7751,6 +7769,14 @@ only a step's or the scenario's parameter names. To do: each
 connection's type from a parameter that takes it, shown as a local of
 that type is. Compared: Delve shows a channel's buffered items with
 their element type, and gdb shows a C variable's type with its value.
+Built on the debugpolish branch: the type comes from a routine's
+parameter that names the connection, and the scope says `shared value
+of record probe` or `channel of whole range 0 .. 100, capacity 4, 0
+dropped`, with the values at the delta that parameter declares and a
+record opening into its fields with their types. A connection's item
+can't itself be fixed point (a `_q` connection takes no delta, L0303),
+so stored steps could show only through a record's field, which already
+showed its real value; what was missing was the type.
 
 #### LN-1743: Step Over at a job's end goes to whatever runs next
 - Status: open (built as (a); for the owner to decide)
@@ -8057,6 +8083,58 @@ list or a choice-indexed size it reads as a plain name, as a unit does
 in a value's name. Notepad++ never coloured types. Expected, if the
 colour matters: the literal's form (`name {` after `:=`) and the `use`
 list, which a regex can see.
+
+#### LN-1750: An expression couldn't be evaluated in a routine whose body rests on its `-- requires`
+- Status: fixed (13fc0f2): the copy keeps its `-- requires`
+- Source: measuring LN-1721 on 2016 day 21, 2026-12-25
+- Rules: R37; related LN-1591, LN-1720
+
+`evaluate` checks an expression in a copy of the stopped routine
+(`debug/eval.rs`), and the copy dropped all its contracts, `-- requires`
+among them. A `-- requires` is what the body may assume, so a check in
+the body that rests on it failed in the copy: in 2016 day 21's
+`run_scramble`, whose `-- requires` says both passwords hold letters,
+every expression was refused with the L0909 of a call further down
+(`after_steps__password` needs `password__password.used() > 0`), however
+simple the expression. The copy now keeps its `-- requires` and drops
+only what is checked at its callers or its end (`-- ensures`, its
+recursion's measure), since it is never called. Compared: gdb, LLDB and
+Delve evaluate against debug information and never check the frame's
+routine again, so they have no such step to get wrong; Lane's evaluate
+does, because it reuses the checker (LN-1591).
+
+#### LN-1751: A step's connection parameter showed its number as its value
+- Status: fixed (2975a1b): shown as the connection
+- Source: building LN-1742, 2026-12-25
+- Rules: related LN-1590, LN-1742
+
+A connection is passed to a step, a scenario or a procedure as its
+number in the running system (`tasks::run`), so `lane debug`'s Locals
+showed `speed__rpm_i_shared = 1`, typed `shared of whole range 0 ..
+9000`, which reads as a speed of 1 rpm; evaluating the name gave the
+same. A connection parameter is now shown as the `Logical time` scope
+shows the connection: a shared value's value and what is published and
+not seen yet, or a channel's items, with its item's type (LN-1742).
+Compared: Delve shows a Go channel parameter as the channel, with its
+buffer and length, not as the pointer it is passed by; gdb shows a C
+handle as the number it is, which is why programs that pass handles
+add pretty-printers.
+
+#### LN-1752: `evaluate` checked an expression for the default target, not the launch's
+- Status: fixed (13fc0f2): checked with the launch's options
+- Source: building LN-1722, 2026-12-25
+- Rules: related LN-524, LN-1591, LN-1595
+
+A launch may name a `target` (LN-1595), whose memory limit the program
+is checked against, but `evaluate` loaded each expression's program with
+no target (`debug/eval.rs`), so with a bakery whose first target for
+this system differs from the one launched, an expression was checked
+against other limits than the running program, and could be refused
+where the program's own code was accepted, or the other way round. The
+launch's options are now kept with what it read (LN-1722) and used for
+every expression. Compared: gdb and LLDB evaluate against the debug
+information of the build they are attached to, so the target can't
+differ.
 
 ## Certification
 

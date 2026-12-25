@@ -48,6 +48,7 @@
 //!   engines and the native back end then run one ordinary program, and
 //!   every span still says which file it came from.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -141,6 +142,8 @@ pub struct Loaded {
     pub tests: Option<String>,
     /// The project's bakery, read and checked, and its file.
     pub bakery: Option<(Rc<Bakery>, String)>,
+    /// What the load read from the file system (LN-1722).
+    pub reads: Rc<Reads>,
 }
 
 impl Loaded {
@@ -177,6 +180,172 @@ impl Loaded {
 pub struct Options {
     pub target: Option<String>,
     pub proven: bool,
+}
+
+/// What a load asked of the file system, with the answers (LN-1722): each
+/// file's text, whether each path is a file or a folder, the recipes in
+/// each folder, each dependency's content hash and each canonical path.
+/// `lane debug` keeps what its launch read and loads each expression's
+/// program from it, so a module, recipe or bakery edited since the launch
+/// is read as the running program was built from it, and the file system
+/// isn't asked again.
+#[derive(Debug, Default)]
+pub struct Reads {
+    texts: HashMap<PathBuf, Result<String, String>>,
+    files: HashMap<PathBuf, bool>,
+    folders: HashMap<PathBuf, bool>,
+    recipes: HashMap<PathBuf, Result<Vec<PathBuf>, String>>,
+    hashes: HashMap<PathBuf, Result<String, String>>,
+    canonical: HashMap<PathBuf, Result<PathBuf, String>>,
+}
+
+/// What `lane debug` keeps from its launch's load for each expression's
+/// (LN-1721, LN-1722): what the launch read from the file system, and the
+/// modules as the first expression's load checked them.
+pub struct Kept {
+    reads: Rc<Reads>,
+    modules: RefCell<Option<Modules>>,
+}
+
+impl Kept {
+    pub fn new(reads: Rc<Reads>) -> Kept {
+        Kept {
+            reads,
+            modules: RefCell::new(None),
+        }
+    }
+}
+
+/// What a load may take from an earlier one.
+#[derive(Clone, Copy)]
+pub struct Earlier<'k> {
+    pub kept: &'k Kept,
+    /// The splice leaves every module's body as it is, so the modules
+    /// check as they did in the load that kept them (LN-1721).
+    pub same_modules: bool,
+}
+
+/// The modules a load checked and what loading them added to the loader,
+/// to be added again by a load of the same files that imports the same
+/// (LN-1721): the program's own `use` lines, as written, and how many
+/// files and recipes were loaded before them, which numbers the modules'
+/// files; then what `Loader::resolve` gave and added.
+struct Modules {
+    key: (String, usize, usize),
+    found: (Vec<Imported>, Vec<Resolved>, Vec<Item>),
+    files: Vec<SourceFile>,
+    recipes: Vec<Recipe>,
+    diags: Vec<Diagnostic>,
+    modules: HashMap<String, Option<Rc<Module>>>,
+    order: Vec<String>,
+    canonical: HashMap<String, PathBuf>,
+    liners: HashMap<String, String>,
+}
+
+/// The file system as a load sees it: the answers kept from an earlier
+/// load, if it is given them, else the disk's, each remembered.
+#[derive(Default)]
+struct Disk {
+    kept: Option<Rc<Reads>>,
+    reads: Reads,
+}
+
+/// The answer `kept` has for `p`, else the one remembered in `mine`, else
+/// `ask`'s, remembered.
+fn answer<T: Clone>(
+    kept: Option<&HashMap<PathBuf, T>>,
+    mine: &mut HashMap<PathBuf, T>,
+    p: &Path,
+    ask: impl FnOnce() -> T,
+) -> T {
+    if let Some(v) = kept.and_then(|k| k.get(p)).or_else(|| mine.get(p)) {
+        return v.clone();
+    }
+    let v = ask();
+    mine.insert(p.to_path_buf(), v.clone());
+    v
+}
+
+impl Disk {
+    /// The text of file `p`, or why it can't be read.
+    fn text(&mut self, p: &Path) -> Result<String, String> {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.texts),
+            &mut self.reads.texts,
+            p,
+            || std::fs::read_to_string(p).map_err(|e| e.to_string()),
+        )
+    }
+
+    fn is_file(&mut self, p: &Path) -> bool {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.files),
+            &mut self.reads.files,
+            p,
+            || p.is_file(),
+        )
+    }
+
+    fn is_dir(&mut self, p: &Path) -> bool {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.folders),
+            &mut self.reads.folders,
+            p,
+            || p.is_dir(),
+        )
+    }
+
+    /// The recipe files in folder `p`, in file-name order.
+    fn recipes_in(&mut self, p: &Path) -> Result<Vec<PathBuf>, String> {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.recipes),
+            &mut self.reads.recipes,
+            p,
+            || {
+                let entries = std::fs::read_dir(p).map_err(|e| e.to_string())?;
+                let mut paths: Vec<PathBuf> = entries
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "recipe"))
+                    .collect();
+                paths.sort();
+                Ok(paths)
+            },
+        )
+    }
+
+    /// The content hash of dependency folder `p` (LN-522).
+    fn hash(&mut self, p: &Path) -> Result<String, String> {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.hashes),
+            &mut self.reads.hashes,
+            p,
+            || content_hash(p),
+        )
+    }
+
+    fn canonical(&mut self, p: &Path) -> Result<PathBuf, String> {
+        let kept = self.kept.clone();
+        answer(
+            kept.as_ref().map(|k| &k.canonical),
+            &mut self.reads.canonical,
+            p,
+            || std::fs::canonicalize(p).map_err(|e| e.to_string()),
+        )
+    }
+
+    /// What this load read, for a later one: the answers it was given, if
+    /// it was given some.
+    fn into_reads(self) -> Rc<Reads> {
+        match self.kept {
+            Some(k) => k,
+            None => Rc::new(self.reads),
+        }
+    }
 }
 
 /// The target of a build: a bakery `target` block, or a system's
@@ -385,7 +554,7 @@ struct Package {
     formats: Rc<Vec<bakery::Format>>,
 }
 
-struct Loader {
+struct Loader<'s> {
     sources: Sources,
     /// The root folder: as shown in messages, and its canonical path.
     root: Option<(PathBuf, PathBuf)>,
@@ -411,6 +580,12 @@ struct Loader {
     /// The members of its `task_part` (LN-1301).
     parts: Vec<String>,
     diags: Vec<Diagnostic>,
+    /// The file system, or what an earlier load read from it (LN-1722).
+    disk: Disk,
+    /// Given each file's program as parsed, before it is checked: the
+    /// program's own (`load_spliced`), then each module's body, with its
+    /// file's number.
+    splice: &'s mut dyn FnMut(&mut Program, u16),
 }
 
 /// Load the program in `path` (whose text is `source`) with its project:
@@ -423,21 +598,78 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
 
 /// `load`, for a chosen target and profile.
 pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded, LoadError> {
-    load_spliced(path, source, options, &mut |_| {})
+    load_spliced(path, source, options, None, &mut |_, _| {})
+}
+
+/// The modules' items for `uses`, loaded and checked (`Loader::resolve`),
+/// or, when `earlier` says nothing changed them, as an earlier load of the
+/// same files with the same `use` lines left them (LN-1721).
+#[allow(clippy::type_complexity)]
+fn modules_for(
+    ld: &mut Loader<'_>,
+    earlier: Option<Earlier<'_>>,
+    uses: &[Use],
+    recipes: &[Recipe],
+) -> Result<(Vec<Imported>, Vec<Resolved>, Vec<Item>), String> {
+    let Some(kept) = earlier.filter(|e| e.same_modules).map(|e| e.kept) else {
+        return ld.resolve(uses, recipes, None);
+    };
+    let key = (
+        format!("{uses:?}"),
+        ld.sources.files.len(),
+        ld.sources.recipes.len(),
+    );
+    if let Some(m) = kept.modules.borrow().as_ref().filter(|m| m.key == key) {
+        ld.sources.files.extend(m.files.iter().cloned());
+        ld.sources.recipes.extend(m.recipes.iter().cloned());
+        ld.diags.extend(m.diags.iter().cloned());
+        ld.modules.clone_from(&m.modules);
+        ld.order.clone_from(&m.order);
+        ld.canonical.clone_from(&m.canonical);
+        ld.liners.clone_from(&m.liners);
+        return Ok(m.found.clone());
+    }
+    let (files, recipes_before, diags) = (
+        ld.sources.files.len(),
+        ld.sources.recipes.len(),
+        ld.diags.len(),
+    );
+    let found = ld.resolve(uses, recipes, None)?;
+    *kept.modules.borrow_mut() = Some(Modules {
+        key,
+        found: found.clone(),
+        files: ld.sources.files[files..].to_vec(),
+        recipes: ld.sources.recipes[recipes_before..].to_vec(),
+        diags: ld.diags[diags..].to_vec(),
+        modules: ld.modules.clone(),
+        order: ld.order.clone(),
+        canonical: ld.canonical.clone(),
+        liners: ld.liners.clone(),
+    });
+    Ok(found)
 }
 
 /// `load_with`, with `splice` given the file's own program as parsed (a
-/// test program's with the tested program's file joined to it), before
-/// anything checks it: `lane debug` adds the routine it makes up to
-/// evaluate an expression in (LN-1591).
+/// test program's with the tested program's file joined to it), and then
+/// each module's body, each with its file's number, before anything
+/// checks it: `lane debug` adds the routine it makes up to evaluate an
+/// expression in (LN-1591), in the file of the routine the program is
+/// stopped in (LN-1720). With `earlier`, what an earlier load kept, every
+/// file is read as it was then (LN-1722), and the modules are checked
+/// again only if the splice changes one (LN-1721).
 pub fn load_spliced(
     path: &Path,
     source: &str,
     options: &Options,
-    splice: &mut dyn FnMut(&mut Program),
+    earlier: Option<Earlier<'_>>,
+    splice: &mut dyn FnMut(&mut Program, u16),
 ) -> Result<Loaded, LoadError> {
+    let mut disk = Disk {
+        kept: earlier.map(|e| e.kept.reads.clone()),
+        reads: Reads::default(),
+    };
     let shown_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
-    let dir = canonical_dir(&shown_dir)?;
+    let dir = canonical_dir(&mut disk, &shown_dir)?;
     let mut ld = Loader {
         sources: Sources {
             files: vec![SourceFile {
@@ -458,6 +690,8 @@ pub fn load_spliced(
         clock: None,
         parts: Vec::new(),
         diags: Vec::new(),
+        disk,
+        splice,
     };
     ld.find_root(&shown_dir, &dir)?;
     let target = ld.select_target(options)?;
@@ -483,7 +717,7 @@ pub fn load_spliced(
                     .filter(|q| q.clock.is_some() && q.shown() != p.shown()),
                 None => Some(p),
             };
-            if let (Some(q), Some((_, root))) = (owner, ld.root.as_ref()) {
+            if let (Some(q), Some((root_shown, root))) = (owner, ld.root.as_ref()) {
                 ld.clock = q.clock.as_ref().map(|c| c.value.clone());
                 has_tasks = ld.clock.is_some();
                 if has_tasks {
@@ -491,7 +725,17 @@ pub fn load_spliced(
                     tasks_of = Some(q.shown());
                 }
                 if p.tests.is_some() {
-                    tested_file = Some(root.join(q.file()));
+                    // Read from the canonical root, named from the root as
+                    // shown, as the test program's own file is named
+                    // (LN-1740): a canonical path on Windows is a verbatim
+                    // one (`\\?\C:\...`), which no editor writes.
+                    let shown = q
+                        .path
+                        .value
+                        .iter()
+                        .fold(root_shown.clone(), |at, part| at.join(part))
+                        .with_extension("lane");
+                    tested_file = Some((shown, root.join(q.file())));
                 }
             }
         }
@@ -513,12 +757,14 @@ pub fn load_spliced(
     // one program: its own file is file 0, whose routines alone drive the
     // system.
     let tests = tested_file.as_ref().and(tasks_of.clone());
-    if let Some(tested) = &tested_file {
-        let text = std::fs::read_to_string(tested)
-            .map_err(|e| format!("cannot read `{}`: {e}", tested.display()))?;
+    if let Some((shown, tested)) = &tested_file {
+        let text = ld
+            .disk
+            .text(tested)
+            .map_err(|e| format!("cannot read `{}`: {e}", shown.display()))?;
         let id = file_id(ld.sources.files.len())?;
         ld.sources.files.push(SourceFile {
-            path: tested.display().to_string(),
+            path: shown.display().to_string(),
             source: text.clone(),
         });
         let mut other = parse_file_with(&text, id, &ld.limits);
@@ -546,12 +792,14 @@ pub fn load_spliced(
     }
     // After a test program's tested file joins it, so a routine of that
     // file can be spliced too (`lane debug`'s evaluate, LN-1590).
-    splice(&mut parsed.program);
+    (ld.splice)(&mut parsed.program, 0);
     // A module's body checked on its own (`lane check common/parsing.lane`)
     // is checked with its spec, as its importers see it.
     let spec_path = path.with_extension("liner");
-    if spec_path.is_file() {
-        let spec_text = std::fs::read_to_string(&spec_path)
+    if ld.disk.is_file(&spec_path) {
+        let spec_text = ld
+            .disk
+            .text(&spec_path)
             .map_err(|e| format!("cannot read `{}`: {e}", spec_path.display()))?;
         let spec_id = file_id(ld.sources.files.len())?;
         ld.sources.files.push(SourceFile {
@@ -572,7 +820,7 @@ pub fn load_spliced(
         parsed.program.items = items;
     }
     let uses = parsed.program.uses.clone();
-    let (imported, resolved, types) = ld.resolve(&uses, &recipes, None)?;
+    let (imported, resolved, types) = modules_for(&mut ld, earlier, &uses, &recipes)?;
     let mut items = types;
     items.append(&mut parsed.program.items);
     parsed.program.items = items;
@@ -635,6 +883,7 @@ pub fn load_spliced(
         name,
         tests,
         bakery: ld.bakery.clone(),
+        reads: ld.disk.into_reads(),
     })
 }
 
@@ -773,13 +1022,14 @@ fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Str
     Ok(())
 }
 
-fn canonical_dir(shown: &Path) -> Result<PathBuf, String> {
+fn canonical_dir(disk: &mut Disk, shown: &Path) -> Result<PathBuf, String> {
     let at = if shown.as_os_str().is_empty() {
         Path::new(".")
     } else {
         shown
     };
-    std::fs::canonicalize(at).map_err(|e| format!("cannot read folder `{}`: {e}", at.display()))
+    disk.canonical(at)
+        .map_err(|e| format!("cannot read folder `{}`: {e}", at.display()))
 }
 
 /// The folder above `shown`, as messages show it.
@@ -792,6 +1042,7 @@ fn shown_parent(shown: &Path) -> PathBuf {
 }
 
 /// An item the importer named in a `use` line, found in its module.
+#[derive(Clone)]
 struct Resolved {
     module: String,
     /// The item's name in the importer: its new name if the `use` line
@@ -803,15 +1054,17 @@ struct Resolved {
     is_type: bool,
 }
 
-impl Loader {
+impl Loader<'_> {
     /// The nearest folder at or above `dir` that holds the bakery, and the
     /// bakery, read and checked.
     fn find_root(&mut self, shown_dir: &Path, dir: &Path) -> Result<(), String> {
         let (mut shown, mut at) = (shown_dir.to_path_buf(), dir.to_path_buf());
         loop {
             let bakery = at.join(BAKERY);
-            if bakery.is_file() {
-                let text = std::fs::read_to_string(&bakery)
+            if self.disk.is_file(&bakery) {
+                let text = self
+                    .disk
+                    .text(&bakery)
                     .map_err(|e| format!("cannot read `{}`: {e}", bakery.display()))?;
                 let file = shown.join(BAKERY).display().to_string();
                 let b = self.read_bakery(&file, &text);
@@ -948,7 +1201,7 @@ impl Loader {
         };
         for p in &b.programs {
             let path = root.join(p.file());
-            if !path.is_file() {
+            if !self.disk.is_file(&path) {
                 let shown = root_shown.join(p.file()).display().to_string();
                 let mut d = Diagnostic::error(
                     "L0889",
@@ -963,12 +1216,14 @@ impl Loader {
     }
 
     /// The bakery `program` block whose file is `path`, if one is.
-    fn program_of<'b>(&self, b: &'b Bakery, path: &Path) -> Option<&'b bakery::Program> {
-        let (_, root) = self.root.as_ref()?;
-        let me = std::fs::canonicalize(path).ok()?;
-        b.programs
-            .iter()
-            .find(|p| std::fs::canonicalize(root.join(p.file())).is_ok_and(|c| c == me))
+    fn program_of<'b>(&mut self, b: &'b Bakery, path: &Path) -> Option<&'b bakery::Program> {
+        let (_, root) = self.root.clone()?;
+        let me = self.disk.canonical(path).ok()?;
+        b.programs.iter().find(|p| {
+            self.disk
+                .canonical(&root.join(p.file()))
+                .is_ok_and(|c| c == me)
+        })
     }
 
     /// The dependencies (LN-521, LN-522, LN-470): each one's folder holds a
@@ -993,7 +1248,7 @@ impl Loader {
             let dir = root.join(&rel);
             let shown_dir = root_shown.join(&rel);
             let name = &dep.name.value;
-            if !dir.is_dir() {
+            if !self.disk.is_dir(&dir) {
                 let help = if dep.url.is_some() {
                     "run `lane fetch` to copy it into the project from its `url` (LN-521)"
                         .to_string()
@@ -1017,7 +1272,7 @@ impl Loader {
             }
             let their_file = shown_dir.join(BAKERY).display().to_string();
             let bakery_path = dir.join(BAKERY);
-            let Ok(text) = std::fs::read_to_string(&bakery_path) else {
+            let Ok(text) = self.disk.text(&bakery_path) else {
                 report(self, "L0885", dep.name.span, format!("dependency `{name}` has no `{their_file}`"), "a dependency is a project: its folder holds its bakery, whose `project` block names the package and its version".to_string());
                 continue;
             };
@@ -1058,7 +1313,7 @@ impl Loader {
                 }
             }
             // LN-522: the hash, on every build.
-            let hash = content_hash(&dir)?;
+            let hash = self.disk.hash(&dir)?;
             match &dep.sha256 {
                 None => {
                     report(
@@ -1214,15 +1469,14 @@ impl Loader {
         folders.reverse();
         let mut recipes = Vec::new();
         for (shown, at) in folders {
-            let entries = std::fs::read_dir(&at)
+            let paths = self
+                .disk
+                .recipes_in(&at)
                 .map_err(|e| format!("cannot list `{}`: {e}", at.display()))?;
-            let mut paths: Vec<PathBuf> = entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "recipe"))
-                .collect();
-            paths.sort();
             for p in paths {
-                let source = std::fs::read_to_string(&p)
+                let source = self
+                    .disk
+                    .text(&p)
                     .map_err(|e| format!("cannot read `{}`: {e}", p.display()))?;
                 let file = shown
                     .join(p.file_name().unwrap_or_default())
@@ -1601,10 +1855,10 @@ impl Loader {
             .display()
             .to_string();
         let mut missing = Vec::new();
-        if !body_path.is_file() {
+        if !self.disk.is_file(&body_path) {
             missing.push(format!("its body `{body_shown}`"));
         }
-        if !spec_path.is_file() {
+        if !self.disk.is_file(&spec_path) {
             missing.push(format!("its spec `{spec_shown}`"));
         }
         if !missing.is_empty() {
@@ -1632,8 +1886,10 @@ impl Loader {
             self.modules.insert(module.to_string(), None);
             return Ok(None);
         }
-        let read = |p: &Path| {
-            std::fs::read_to_string(p).map_err(|e| format!("cannot read `{}`: {e}", p.display()))
+        let mut read = |p: &Path| {
+            self.disk
+                .text(p)
+                .map_err(|e| format!("cannot read `{}`: {e}", p.display()))
         };
         let body_text = read(&body_path)?;
         let spec_text = read(&spec_path)?;
@@ -1649,11 +1905,12 @@ impl Loader {
         });
         self.stack.push(module.to_string());
         let mut parsed = parse_file_with(&body_text, body_id, &self.limits);
+        (self.splice)(&mut parsed.program, body_id);
         let spec = parse_spec(&spec_text, spec_id, &self.limits, &mut self.diags);
         let spec = self.liner_types(spec, &spec_shown, &spec_path, &spec_text, Some(module))?;
         // R108 holds in a module's contracts too.
         self.diags.extend(crate::literals::check(&spec));
-        let dir = canonical_dir(&dir)?;
+        let dir = canonical_dir(&mut self.disk, &dir)?;
         let recipes = self.recipes_for(&shown_dir, &dir, Some(&root))?;
         let uses = parsed.program.uses.clone();
         let (imported, resolved, imported_types) = self.resolve(&uses, &recipes, package)?;
@@ -1760,7 +2017,9 @@ impl Loader {
         if !any {
             return Ok(spec);
         }
-        let canonical = std::fs::canonicalize(path)
+        let canonical = self
+            .disk
+            .canonical(path)
             .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
         self.canonical.insert(shown.to_string(), canonical);
         if !self.sources.recipes.iter().any(|r| r.file == shown) {
@@ -2042,6 +2301,11 @@ impl Loader {
         // can't fail (R100) go with its items.
         for (_, m) in &modules {
             program.ranges.absorb(&m.program.ranges);
+            // An expression `lane debug` put in a module's routine
+            // (LN-1720): its unit and delta, as the module's check found.
+            if m.program.evaluated.is_some() {
+                program.evaluated.clone_from(&m.program.evaluated);
+            }
         }
         // The merged program is one program: its names and types again,
         // with every module's items (renamed) beside the program's own.
@@ -2407,4 +2671,61 @@ fn shape(e: &Expr) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    /// LN-1721, LN-1722: a load given what an earlier one kept reads the
+    /// files as that one read them, and takes the modules it checked when
+    /// nothing changed them, to the same program.
+    #[test]
+    fn a_load_takes_the_modules_an_earlier_one_checked() {
+        let dir = std::env::temp_dir().join(format!("lane-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("common")).unwrap();
+        std::fs::write(dir.join(BAKERY), "").unwrap();
+        std::fs::write(
+            dir.join("common").join("twice.liner"),
+            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("common").join("twice.lane"),
+            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return n__count_i * 2__count_i;\n}\n",
+        )
+        .unwrap();
+        let source = "use local common::twice { twice__count_i };\n\nprocedure main(void) {\n    write_output(\"{twice__count_i(4__count_i)}\\n\");\n    return;\n}\n";
+        let path = dir.join("main.lane");
+        std::fs::write(&path, source).unwrap();
+        let first = load(&path, source).unwrap();
+        assert!(first.diags.is_empty(), "{:#?}", first.diags);
+        let kept = Kept::new(first.reads.clone());
+        // Edited since: not read again.
+        std::fs::write(dir.join("common").join("twice.lane"), "not Lane").unwrap();
+        let options = Options::default();
+        let names = |l: &Loaded| -> Vec<String> {
+            l.program
+                .items
+                .iter()
+                .filter_map(item_text)
+                .map(str::to_string)
+                .collect()
+        };
+        for same_modules in [true, true, false] {
+            let earlier = Earlier {
+                kept: &kept,
+                same_modules,
+            };
+            let again =
+                load_spliced(&path, source, &options, Some(earlier), &mut |_, _| {}).unwrap();
+            assert!(again.diags.is_empty(), "{:#?}", again.diags);
+            assert!(kept.modules.borrow().is_some());
+            assert_eq!(names(&again), names(&first));
+            let files = |l: &Loaded| -> Vec<(String, String)> { l.sources.file_table() };
+            assert_eq!(files(&again), files(&first));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

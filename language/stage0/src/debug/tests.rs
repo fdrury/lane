@@ -19,7 +19,9 @@ impl Folder {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (file, text) in files {
-            std::fs::write(dir.join(file), text).unwrap();
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         Folder(dir)
     }
@@ -2678,4 +2680,349 @@ fn a_check_that_fails_in_a_job_stops_on_its_tasks_thread() {
     c.go("continue");
     assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
     assert!(c.output("stdout").ends_with("3000 microseconds: speed__rpm_i_shared := 700\n4000 microseconds: speed__rpm_i_shared := 900\n4000: job 2 sees 900\n"), "{}", c.output("stdout"));
+}
+
+/// A project with a module: the module's spec and body, whose routines
+/// have private names of their own; the line numbers matter.
+const SHAPES_LINER: &str = "function area__count_i(width__count_i range 0 .. 100__count_i,
+        height__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i;
+";
+
+const SHAPES: &str = "constant SCALE__COUNT_I := 2__count_i;
+
+function scaled__count_i(n__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
+    return n__count_i * SCALE__COUNT_I;
+}
+
+function area__count_i(width__count_i range 0 .. 100__count_i,
+        height__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable result__count_i range 0 .. 10_000__count_i := width__count_i * height__count_i;
+    return result__count_i;
+}
+";
+
+/// The program that imports it; a routine whose body rests on its
+/// `-- requires`.
+const SHAPES_MAIN: &str = "use local common::shapes { area__count_i };
+
+function initial__character(word__text[])
+-- requires word__text.used() > 0;
+{
+    return word__text[first];
+}
+
+procedure greet(word__text[])
+-- requires word__text.used() > 0;
+{
+    constant LETTER__CHARACTER := initial__character(word__text);
+    write_output(\"{LETTER__CHARACTER}\\n\");
+    return;
+}
+
+procedure main(void) {
+    variable total__count_i range 0 .. 10_000__count_i := area__count_i(3__count_i, 4__count_i);
+    greet(\"Lane\");
+    write_output(\"{total__count_i}\\n\");
+    return;
+}
+";
+
+/// The project, stopped at the breakpoint on `line` of `file`.
+fn shapes(name: &str, file: &str, line: i64) -> (Folder, Client) {
+    let f = Folder::new(
+        name,
+        &[
+            ("lane.bakery", ""),
+            ("main.lane", SHAPES_MAIN),
+            ("common/shapes.liner", SHAPES_LINER),
+            ("common/shapes.lane", SHAPES),
+        ],
+    );
+    let mut c = Client::launch(&f.path("main.lane"), &[main_arg()]);
+    assert_eq!(c.breakpoints(&f.path(file), &[line]), vec![(line, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    (f, c)
+}
+
+/// The message of a failed evaluate in frame `frame`.
+fn refused_at(c: &mut Client, frame: i64, expression: &str) -> String {
+    let r = evaluate_at(c, frame, expression);
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    r.str_at("message").unwrap().to_string()
+}
+
+/// LN-1750: the copy of the routine an expression is checked in keeps
+/// what the routine may assume, so a call in its body that needs it
+/// still checks.
+#[test]
+fn evaluate_in_a_routine_assumes_what_it_requires() {
+    let (_f, mut c) = shapes("eval-requires", "main.lane", 13);
+    assert_eq!(c.stack()[0], ("greet".to_string(), 13));
+    assert_eq!(
+        console(&mut c, "word__text.used() + 1__count_i"),
+        ("5".to_string(), "whole, count".to_string())
+    );
+    assert_eq!(console(&mut c, "initial__character(word__text)").0, "'L'");
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// LN-1720: in a routine of a module, an expression is checked in the
+/// module, with its private names, and the program's frames with theirs.
+#[test]
+fn evaluate_in_a_modules_routine_sees_the_modules_names() {
+    let (_f, mut c) = shapes("eval-module", "common/shapes.lane", 10);
+    assert_eq!(
+        c.stack(),
+        vec![("area__count_i".to_string(), 10), ("main".to_string(), 18)]
+    );
+    assert_eq!(
+        evaluated(&mut c, 0, "(width__count_i * height__count_i) + 1__count_i"),
+        "13"
+    );
+    // The module's private function and constant.
+    assert_eq!(
+        evaluated(&mut c, 0, "scaled__count_i(height__count_i)"),
+        "8"
+    );
+    assert_eq!(evaluated(&mut c, 0, "SCALE__COUNT_I + 1__count_i"), "3");
+    assert_eq!(evaluated(&mut c, 0, "result__count_i + 0__count_i"), "12");
+    // The program's names aren't the module's.
+    let m = refused_at(&mut c, 0, "total__count_i + 1__count_i");
+    assert!(m.starts_with("[L0"), "{m}");
+    // The program's frame: its imported function, and not the module's
+    // private one.
+    assert_eq!(
+        evaluated(&mut c, 1, "area__count_i(2__count_i, 2__count_i)"),
+        "4"
+    );
+    let m = refused_at(&mut c, 1, "scaled__count_i(1__count_i)");
+    assert!(m.starts_with("[L0"), "{m}");
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// LN-1722: an expression is checked against the files as the launch read
+/// them, not as they are now: the module, the bakery and a new recipe
+/// written since change nothing.
+#[test]
+fn evaluate_reads_the_files_as_the_launch_read_them() {
+    let (f, mut c) = shapes("eval-launch-files", "common/shapes.lane", 10);
+    assert_eq!(
+        evaluated(&mut c, 0, "scaled__count_i(height__count_i)"),
+        "8"
+    );
+    std::fs::write(
+        f.0.join("common").join("shapes.lane"),
+        SHAPES.replace("2__count_i;", "5__count_i;"),
+    )
+    .unwrap();
+    std::fs::write(f.0.join("common").join("shapes.liner"), "this is not Lane").unwrap();
+    std::fs::write(f.0.join("lane.bakery"), "program {").unwrap();
+    std::fs::write(f.0.join("clash.recipe"), "unit count;\n").unwrap();
+    assert_eq!(evaluated(&mut c, 0, "scaled__count_i(width__count_i)"), "6");
+    assert_eq!(evaluated(&mut c, 0, "SCALE__COUNT_I * 1__count_i"), "2");
+    assert_eq!(
+        evaluated(&mut c, 1, "area__count_i(1__count_i, 5__count_i)"),
+        "5"
+    );
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// Arrays longer than the summary shows; the line numbers matter.
+const ITEMS: &str =
+    "function filled__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable out__count_i[10__count_i] range 0 .. 9__count_i := { all := n__count_i };
+    return out__count_i;
+}
+
+procedure main(void) {
+    variable sevens__count_i[12__count_i] range 0 .. 9__count_i := { all := 7__count_i };
+    write_output(\"{sevens__count_i[first]}\\n\");
+    return;
+}
+";
+
+/// LN-1726: the debugger says it answers Copy Value (`clipboard`), and
+/// gives it every item where the views show the first 8.
+#[test]
+fn copy_value_copies_every_item() {
+    let f = Folder::new("clipboard", &[("main.lane", ITEMS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::start();
+    let caps = c.ok("initialize", Json::obj([("adapterID", Json::from("lane"))]));
+    assert_eq!(
+        caps.get("supportsClipboardContext"),
+        Some(&Json::Bool(true))
+    );
+    drop(c);
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[8]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let result = |c: &mut Client, expression: &str, context: &str| -> String {
+        let r = evaluate_in(c, expression, context);
+        r.get("body")
+            .and_then(|b| b.str_at("result"))
+            .unwrap_or_else(|| panic!("{}", r.text()))
+            .to_string()
+    };
+    assert_eq!(
+        result(&mut c, "sevens__count_i", "watch"),
+        "{7, 7, 7, 7, 7, 7, 7, 7, ... (12 items)}"
+    );
+    assert_eq!(
+        result(&mut c, "sevens__count_i", "clipboard"),
+        "{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7}"
+    );
+    // An expression's value, checked and run, the same.
+    assert_eq!(
+        result(&mut c, "filled__count_i(3__count_i)", "repl"),
+        "{3, 3, 3, 3, 3, 3, 3, 3, ... (10 items)}"
+    );
+    assert_eq!(
+        result(&mut c, "filled__count_i(3__count_i)", "clipboard"),
+        "{3, 3, 3, 3, 3, 3, 3, 3, 3, 3}"
+    );
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// A program with tasks whose connections carry a record with a
+/// fixed-point field and whole numbers in a range; the line numbers
+/// matter.
+const CONNS_BAKERY: &str = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared sample__probe_shared {
+    initial: START__PROBE,
+    program: sys,
+}
+
+channel ticks__count_i_channel {
+    program: sys,
+    capacity: 4,
+}
+
+task sampler {
+    program: sys,
+    step: sampled,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task logger {
+    program: sys,
+    step: logged,
+    on: ticks__count_i_channel,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const CONNS_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit volts;
+
+record probe {
+    level__volts_q range 0.0__volts_q .. 10.0__volts_q delta 0.05;
+}
+";
+
+const CONNS_SYS: &str = "constant START__PROBE := probe {
+    level__volts_q := 0.5__volts_q,
+};
+
+procedure sampled(sample__probe_shared, ticks__count_i_channel range 0 .. 100__count_i) {
+    publish(sample__probe_shared, probe {
+        level__volts_q := 2.35__volts_q,
+    });
+    send(ticks__count_i_channel, 7__count_i);
+    send(ticks__count_i_channel, 8__count_i);
+    return;
+}
+
+procedure logged(tick__count_i range 0 .. 100__count_i, sample__probe_shared,
+        ticks__count_i_channel range 0 .. 100__count_i) {
+    constant SAMPLE__PROBE := latest(sample__probe_shared);
+    write_output(\"{tick__count_i} {SAMPLE__PROBE.level__volts_q}\\n\");
+    return;
+}
+";
+
+const CONNS_TEST: &str = "constant END__RELEASE_MICROSECONDS_I := 3_500__release_microseconds_i;
+
+procedure scenario(sample__probe_shared, ticks__count_i_channel range 0 .. 100__count_i) {
+    watch(sample__probe_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+
+/// LN-1742, LN-1751: the `Logical time` scope shows each connection with
+/// its item's type and its values as a local of that type shows them, and
+/// a step's connection parameter shows as the connection, not as the
+/// number the system passes it by.
+#[test]
+fn connections_show_with_their_items_types() {
+    let f = Folder::new(
+        "connections",
+        &[
+            ("lane.bakery", CONNS_BAKERY),
+            ("sys.recipe", CONNS_RECIPE),
+            ("sys.lane", CONNS_SYS),
+            ("test.lane", CONNS_TEST),
+        ],
+    );
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    let mut c = Client::launch(&test, &[]);
+    assert_eq!(c.breakpoints(&sys, &[11]), vec![(11, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    let (thread, _) = c.stopped();
+    assert_eq!(thread, 2);
+    let job = c.stack_of(2);
+    let time = c.scope(job[0].0, "Logical time");
+    let vars = c.variables(time);
+    let sample = find(&vars, "sample__probe_shared");
+    assert_eq!(
+        sample.value,
+        "probe { level__volts_q := 0.50 }; probe { level__volts_q := 2.35 } seen at 1000"
+    );
+    assert_eq!(sample.ty, "shared value of record probe");
+    let opened = c.variables(sample.reference);
+    assert_eq!(find(&opened, "level__volts_q").value, "0.50");
+    assert_eq!(
+        find(&opened, "level__volts_q").ty,
+        "fixed point, delta 0.05"
+    );
+    let ticks = find(&vars, "ticks__count_i_channel");
+    assert_eq!(ticks.value, "{7, 8}");
+    assert_eq!(
+        ticks.ty,
+        "channel of whole range 0 .. 100, capacity 4, 0 dropped"
+    );
+    let items = c.variables(ticks.reference);
+    assert_eq!(find(&items, "[first + 1]").value, "8");
+    assert_eq!(find(&items, "[first + 1]").ty, "whole");
+    // The step's parameters, as the connections.
+    let locals = c.scope(job[0].0, "Locals");
+    let vars = c.variables(locals);
+    assert_eq!(find(&vars, "ticks__count_i_channel").value, "{7, 8}");
+    assert_eq!(
+        find(&vars, "sample__probe_shared").ty,
+        "shared value of record probe"
+    );
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "ticks__count_i_channel"),
+        "{7, 8}"
+    );
+    c.ok("disconnect", Json::obj([]));
 }

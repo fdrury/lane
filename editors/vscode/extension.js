@@ -5,7 +5,8 @@
 // hole (LN-1673), `lane check` on save, its warnings as warnings, never as
 // errors (LN-1518), the `lane` debug type, which starts `lane debug --dap`
 // (LN-1584), and its Step Back Into and Step Back Out buttons (LN-1620,
-// LN-1642). Colouring is the
+// LN-1642), and the whole path under the mouse for a hover while
+// debugging (LN-1727). Colouring is the
 // grammar's (syntaxes/lane.tmLanguage.json).
 // Plain JavaScript with no dependencies, so the folder installs as it is.
 'use strict';
@@ -24,6 +25,7 @@ const {
   parseCheck,
   debugConfiguration,
   stepBackIntoTarget,
+  expressionAt,
 } = require('./lane-text');
 
 const LANE = 'lane';
@@ -419,6 +421,21 @@ async function stepBackRequest(request, title) {
   }
 }
 
+/**
+ * What a hover asks the debugger for (LN-1727): the whole path the word
+ * under the mouse ends (`sample__probe.level__metres_q`, `x__count_i[first
+ * + 2]`), where VS Code would send the word alone.
+ */
+const hoverExpressions = {
+  provideEvaluatableExpression(document, position) {
+    const text = document.lineAt(position.line).text;
+    const found = expressionAt(text, position.character);
+    if (!found) return undefined;
+    const range = new vscode.Range(position.line, found[0], position.line, found[1]);
+    return new vscode.EvaluatableExpression(range, text.slice(found[0], found[1]));
+  },
+};
+
 const stepBackInto = () => stepBackRequest('stepBackInto', 'Step Back Into');
 const stepBackOut = () => stepBackRequest('stepBackOut', 'Step Back Out');
 
@@ -454,6 +471,7 @@ function activate(context) {
     }),
     vscode.languages.registerOnTypeFormattingEditProvider(LANE, enterFormatter, '\n'),
     vscode.languages.registerCompletionItemProvider(LANE, holeNames, '{'),
+    vscode.languages.registerEvaluatableExpressionProvider(LANE, hoverExpressions),
     vscode.workspace.onDidSaveTextDocument((doc) => checker.check(doc)),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       if (!doc.isDirty) checker.check(doc);
