@@ -654,6 +654,20 @@ pub fn from_whole(n: i64) -> f64 {
     n as f64
 }
 
+/// `to_float(n)` of a 128-bit whole number (LN-1575): the float nearest
+/// it, ties to even, rounded once (Rust's `as` from `i128` rounds so;
+/// natively `wide_runtime`'s `float`). Every one is finite: 2^127 is
+/// below binary64's largest, and binary32's.
+pub fn from_wide(n: i128) -> f64 {
+    n as f64
+}
+
+/// `from_wide` in a binary32 place (LN-620): rounded once, straight to
+/// binary32, not through binary64.
+pub fn from_wide32(n: i128) -> f32 {
+    n as f32
+}
+
 /// 2^63, the first float too large for a whole number.
 const TWO_TO_63: f64 = 9_223_372_036_854_775_808.0;
 

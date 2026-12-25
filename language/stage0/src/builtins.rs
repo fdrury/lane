@@ -712,14 +712,15 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 .map(|v| Some(Value::Int(v)))
                 .map_err(|f| rt(f.code(), span, f.message()))
         }
-        Id::ToFloat => {
-            let n = int(next())?;
-            Ok(Some(Value::Float(crate::floats::from_whole(n))))
-        }
-        Id::ToFloat32 => {
-            let n = int(next())?;
-            Ok(Some(Value::Float32(crate::floats::from_whole32(n))))
-        }
+        // A 128-bit one too (LN-1575), rounded once to the nearest float.
+        Id::ToFloat => match next() {
+            Value::Wide(w) => Ok(Some(Value::Float(crate::floats::from_wide(w)))),
+            v => Ok(Some(Value::Float(crate::floats::from_whole(int(v)?)))),
+        },
+        Id::ToFloat32 => match next() {
+            Value::Wide(w) => Ok(Some(Value::Float32(crate::floats::from_wide32(w)))),
+            v => Ok(Some(Value::Float32(crate::floats::from_whole32(int(v)?)))),
+        },
         Id::FixedToFloat | Id::FixedToFloat32 => {
             let k = int(next())?;
             let den = int(next())?;

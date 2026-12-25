@@ -3917,7 +3917,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       declared range of 64 bits, which is checked (L1020). Anywhere else a 64-bit number is \
       needed, a 128-bit one is this error: an index or a view's bracket, an array's size, \
       the argument of a built-in other than `minimum`, `maximum`, `absolute_value`, \
-      `to_count` and `compare`, a shift's amount, the value an `on` chooses by, a \
+      `to_count`, `compare` and `to_float` (which rounds it to the nearest float, ties to \
+      even, LN-1575), a shift's amount, the value an `on` chooses by, a \
       recursion's measure, a hole with a bakery format, and an array operation on 128-bit \
       elements. `variable c__character := character_from_code(100_000_000_000_000_000_000__count_i);` \
       is this error. Rust and Ada convert explicitly; C and `_BitInt(128)` narrow silently; \

@@ -474,6 +474,71 @@ fn a_range_question_mark_local_takes_128_bits_from_what_is_stored() {
 }
 
 #[test]
+fn to_float_of_a_128_bit_number_rounds_once_to_nearest_even() {
+    // LN-1575: `to_float` takes a 128-bit number, rounded once to the
+    // nearest float, ties to even, as Rust's `as f64` rounds an `i128`;
+    // the 64-bit ones beside them as before. Ties at 2^80 (whose step is
+    // 2^28): 2^80 + 2^27 rounds down to the even 2^80, 2^80 + 2^28 + 2^27
+    // up, and one more than a tie up; and the extremes, 2^127 - 1 rounding
+    // to 2^127.
+    let vals: [i128; 12] = [
+        1 << 100,
+        -(1 << 100),
+        i128::MAX,
+        i128::MIN,
+        (1 << 53) + 1,
+        (1 << 64) + 1,
+        (1 << 80) + (1 << 27),
+        (1 << 80) + (1 << 28) + (1 << 27),
+        (1 << 80) + (1 << 27) + 1,
+        -((1 << 80) + (1 << 27) + 1),
+        -(1 << 63) - 1,
+        12_345_678_901_234_567_890_123_456_789,
+    ];
+    let mut src = String::from("procedure main(void) {\n");
+    for (k, v) in vals.iter().enumerate() {
+        src += &format!("    constant N{k}__COUNT_I := {};\n", named(*v));
+    }
+    for k in 0..vals.len() {
+        src += &format!("    write_output(\"{{to_float(N{k}__COUNT_I):exact}}\\n\");\n");
+    }
+    src += "    return;\n}\n";
+    let want: String = vals
+        .iter()
+        .map(|&v| {
+            let f = v as f64;
+            let sign = if f < 0.0 { "-" } else { "" };
+            format!("{sign}{}.0\n", f.abs() as u128)
+        })
+        .collect();
+    assert_eq!(
+        crate::tests::run_in_formats(&[], &crate::tests::exact_format(), &src),
+        Ok(want)
+    );
+    // In a binary32 place, rounded once to binary32: 2^100 + 2^75 is a
+    // tie between 2^100 and 2^100 + 2^77 (binary32's step there), so it
+    // rounds to the even 2^100.
+    let src = format!(
+        "procedure main(void) {{
+    constant N__VOLTS_I := {};
+    constant X__VOLTS_F := to_float(N__VOLTS_I);
+    write_output(\"{{X__VOLTS_F:exact}}\\n\");
+    return;
+}}
+",
+        named((1 << 100) + (1 << 75)).replace("count", "volts")
+    );
+    let units = crate::Recipe {
+        file: "units.recipe".into(),
+        source: crate::tests_floats::SINGLE_UNITS.into(),
+    };
+    assert_eq!(
+        crate::tests::run_in_formats(&[units], &crate::tests::exact_format(), &src),
+        Ok(format!("{}.0\n", ((1u128 << 100) as f32) as u128))
+    );
+}
+
+#[test]
 fn where_64_bits_are_needed_a_128_bit_number_is_l0839() {
     let src = |body: &str| {
         format!(
@@ -491,7 +556,7 @@ fn where_64_bits_are_needed_a_128_bit_number_is_l0839() {
         "    xs__count_i[first + w__count_i] := 1__count_i;",
         "    write_output(character_from_code(w__count_i));",
         "    b__bits8 := b__bits8 << w__count_i;",
-        "    variable f__count_f := to_float(w__count_i);",
+        "    variable p__bits64 := to_bits64(w__count_i);",
     ] {
         assert!(
             codes(&src(body)).contains(&"L0866"),

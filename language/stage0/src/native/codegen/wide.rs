@@ -404,6 +404,17 @@ impl<'p> Cg<'p> {
             .lea(Rdx, Mem::Symbol(text, crate::native::wide_runtime::TEXT));
     }
 
+    /// `to_float(n)` of a 128-bit number (LN-1575): the nearest float,
+    /// ties to even, rounded once (binary32 when `single`, held widened).
+    pub(super) fn wide_to_float(&mut self, n: X, single: bool) -> CR<Val> {
+        let o = self.wide_obj(n)?;
+        self.wide.text(&mut self.img);
+        self.addr_of(Rcx, o.base);
+        self.a.mov_ri(W32, Rdx, i32::from(single));
+        self.a.call(self.wide.float);
+        Ok(Val::of(if single { Sc::Float32 } else { Sc::Float }))
+    }
+
     /// `t.parse_integer()` where 128 bits are wanted (LN-1571): the
     /// nullable 128-bit number at `dest`, from the text in (`tp`, `tn`).
     pub(super) fn wide_parse(&mut self, tp: Loc, tn: Loc, dest: ABase) {

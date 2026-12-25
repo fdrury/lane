@@ -737,6 +737,9 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         },
         "absolute_value" if first == Operand::Wide => Ok(Operand::Wide),
         "absolute_value" => whole(first).map(|_| Operand::Whole),
+        // A 128-bit one too (LN-1575).
+        "to_float" if first == Operand::Wide => Ok(Operand::Float),
+        crate::floats::TO_FLOAT32 if first == Operand::Wide => Ok(Operand::Float32),
         "to_float" => whole(first).map(|_| Operand::Float),
         crate::floats::TO_FLOAT32 => whole(first).map(|_| Operand::Float32),
         // LN-923: a fixed-point value's stored whole number and its

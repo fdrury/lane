@@ -57,6 +57,10 @@ pub struct WideRuntime {
     /// 128 bits: null)`: an optional sign and the digits after it, as
     /// `collections::parse_wide`.
     pub parse: Label,
+    /// `float(rcx = &a, rdx = 1 for binary32, else 0) -> rax`: the float
+    /// nearest `a`, ties to even, rounded once (LN-1575); a binary32 one
+    /// held widened to binary64, as `codegen/floats.rs` holds it.
+    pub float: Label,
     /// The text buffer, made on first use, which also marks them used.
     text: Option<Symbol>,
 }
@@ -70,6 +74,7 @@ impl WideRuntime {
             cmp: a.new_label(),
             fmt: a.new_label(),
             parse: a.new_label(),
+            float: a.new_label(),
             text: None,
         }
     }
@@ -91,6 +96,7 @@ impl WideRuntime {
             (self.cmp, "wide_cmp"),
             (self.fmt, "wide_fmt"),
             (self.parse, "wide_parse"),
+            (self.float, "wide_float"),
         ] {
             a.name_label(label, name);
         }
@@ -106,6 +112,103 @@ impl WideRuntime {
         self.emit_cmp(a);
         self.emit_fmt(a);
         self.emit_parse(a);
+        self.emit_float(a);
+    }
+
+    /// One that fits 64 bits is converted as a 64-bit one is
+    /// (`cvtsi2sd`). Any other has its magnitude's top 64 bits taken, a
+    /// bit below them that is set kept in the lowest (sticky), so they
+    /// round as the whole magnitude does; then halved, the lowest bit kept
+    /// again, so the signed conversion takes it and rounds once; then
+    /// scaled back by a power of two, exactly, and given its sign.
+    fn emit_float(&self, a: &mut Asm) {
+        use super::x86::{Shift, Sse, Xmm};
+        let (wide, top, no_sticky, single, scale, positive, done, single_narrow) = (
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+        );
+        a.bind(self.float);
+        a.load(W64, R8, Mem::Base(Rcx, 0));
+        a.load(W64, R9, Mem::Base(Rcx, 8));
+        a.mov_rr(W64, R10, Rdx);
+        a.mov_rr(W64, Rax, R8);
+        a.shift_ri(Shift::Sar, W64, Rax, 63);
+        a.cmp_rr(W64, Rax, R9);
+        a.jcc(Cond::Ne, wide);
+        a.test_rr(W64, R10, R10);
+        a.jcc(Cond::Ne, single_narrow);
+        a.cvtsi2sd(Xmm(0), R8);
+        a.jmp(done);
+        a.bind(single_narrow);
+        a.cvtsi2ss(Xmm(0), R8);
+        a.cvtss2sd(Xmm(0), Xmm(0));
+        a.jmp(done);
+        a.bind(wide);
+        // r11's top bit: the sign; r9:r8 the magnitude, at least 2^63.
+        a.mov_rr(W64, R11, R9);
+        Self::magnitude(a, R8, R9);
+        // A high word of 0: the low word is the top 64 bits, scale 2^1.
+        a.mov_rr(W64, Rax, R8);
+        a.mov_ri(W32, Rsi, 1);
+        a.test_rr(W64, R9, R9);
+        a.jcc(Cond::E, top);
+        // i = the high word's top bit: the top 64 bits are the magnitude
+        // shifted right by i + 1 (two shifts, as one by 64 is none), the
+        // bits shifted out are the low word's shifted left by 63 - i, then
+        // by 1, and the scale is 2^(i + 2).
+        a.bsr(W64, Rcx, R9);
+        a.mov_rr(W64, Rsi, Rcx);
+        a.shift_cl(Shift::Shr, W64, Rax);
+        a.shift_ri(Shift::Shr, W64, Rax, 1);
+        a.mov_rr(W64, Rdx, R8);
+        a.mov_ri(W32, Rcx, 63);
+        a.alu_rr(Alu::Sub, W32, Rcx, Rsi);
+        a.shift_cl(Shift::Shl, W64, Rdx);
+        a.shift_ri(Shift::Shl, W64, Rdx, 1);
+        a.shift_cl(Shift::Shl, W64, R9);
+        a.alu_rr(Alu::Or, W64, Rax, R9);
+        a.alu_ri(Alu::Add, W64, Rsi, 2);
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::E, no_sticky);
+        a.alu_ri(Alu::Or, W64, Rax, 1);
+        a.bind(no_sticky);
+        a.bind(top);
+        // Halved, its lowest bit kept: the rounding bit and the sticky
+        // bits stay below the 53 (or 24) kept.
+        a.mov_rr(W64, Rdx, Rax);
+        a.alu_ri(Alu::And, W64, Rdx, 1);
+        a.shift_ri(Shift::Shr, W64, Rax, 1);
+        a.alu_rr(Alu::Or, W64, Rax, Rdx);
+        a.test_rr(W64, R10, R10);
+        a.jcc(Cond::Ne, single);
+        a.cvtsi2sd(Xmm(0), Rax);
+        a.jmp(scale);
+        a.bind(single);
+        a.cvtsi2ss(Xmm(0), Rax);
+        a.cvtss2sd(Xmm(0), Xmm(0));
+        a.bind(scale);
+        // Times 2^scale, exactly: (scale + 1023) << 52 is that float.
+        a.mov_rr(W64, Rax, Rsi);
+        a.alu_ri(Alu::Add, W64, Rax, 1023);
+        a.shift_ri(Shift::Shl, W64, Rax, 52);
+        a.movq_to_xmm(Xmm(1), Rax);
+        a.sse(Sse::Mul, Xmm(0), Xmm(1));
+        a.test_rr(W64, R11, R11);
+        a.jcc(Cond::Ns, positive);
+        a.movq_from_xmm(Rax, Xmm(0));
+        a.mov_ri64(Rcx, i64::MIN);
+        a.alu_rr(Alu::Xor, W64, Rax, Rcx);
+        a.ret();
+        a.bind(positive);
+        a.bind(done);
+        a.movq_from_xmm(Rax, Xmm(0));
+        a.ret();
     }
 
     /// The magnitude of the two-word number `hi:lo` in place (2^127 for

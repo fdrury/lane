@@ -5130,6 +5130,10 @@ impl<'p> Cg<'p> {
         if let Some(v) = self.io_scalar(name) {
             return Ok(v);
         }
+        // `to_float` of a 128-bit number (LN-1575).
+        if matches!(name, "to_float" | "to_float (binary32)") && self.wide_at(args[0]) {
+            return self.wide_to_float(args[0], name != "to_float");
+        }
         let vals = self.builtin_args(args)?;
         let expected = |what: &str, a: &Arg| {
             trap(

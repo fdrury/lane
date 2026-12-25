@@ -726,6 +726,13 @@ impl Asm {
         self.op_rr(w.rex_w(), &[0x0F, 0xAF], dst.num(), src.num(), false);
     }
 
+    /// `bsr dst, src`: the number of `src`'s highest bit that is set
+    /// (`src` must not be 0; 128-bit numbers, LN-1575).
+    pub fn bsr(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.start();
+        self.op_rr(w.rex_w(), &[0x0F, 0xBD], dst.num(), src.num(), false);
+    }
+
     /// `imul dst, src, imm`.
     pub fn imul_rri(&mut self, w: Width, dst: Reg, src: Reg, imm: i32) {
         self.start();
@@ -1123,6 +1130,8 @@ mod tests {
 
     #[test]
     fn multiply_divide_unary() {
+        check!("48 0F BD C1", |a| a.bsr(W64, Rax, Rcx));
+        check!("4D 0F BD C1", |a| a.bsr(W64, R8, R9));
         check!("48 0F AF C3", |a| a.imul_rr(W64, Rax, Rbx));
         check!("4C 0F AF C1", |a| a.imul_rr(W64, R8, Rcx));
         check!("0F AF C3", |a| a.imul_rr(W32, Rax, Rbx));

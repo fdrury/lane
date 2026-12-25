@@ -13,7 +13,8 @@
 //! 64-bit number is needed, a 128-bit one is this error, rather than a
 //! narrowing nobody wrote: an index or a view's bracket, an array's size,
 //! the argument of a built-in other than `minimum`, `maximum`,
-//! `absolute_value`, `to_count` and `compare`, a shift's amount, the value
+//! `absolute_value`, `to_count`, `compare` and `to_float` (rounded to the
+//! nearest float, ties to even, LN-1575), a shift's amount, the value
 //! an `on` chooses by, a recursion's measure, a hole with a bakery format,
 //! and an array operation (LN-590) on 128-bit elements. The help says to
 //! store it in a 64-bit name first, which is where its range is checked.
@@ -66,13 +67,17 @@ pub fn widen_hole_caps(program: &mut Program) {
     program.typed = table;
 }
 
-/// The built-ins that take a 128-bit whole number (LN-1403).
+/// The built-ins that take a 128-bit whole number (LN-1403), and
+/// `to_float`, which rounds it to the nearest float, ties to even, as it
+/// rounds a 64-bit one beyond 2^53 (LN-1575).
 const TAKES_WIDE: &[&str] = &[
     "minimum",
     "maximum",
     "absolute_value",
     "to_count",
     "compare",
+    "to_float",
+    crate::floats::TO_FLOAT32,
 ];
 
 /// Every place in the program where a 128-bit whole number stands where a
