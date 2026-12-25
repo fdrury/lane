@@ -377,6 +377,10 @@ pub struct Checker {
     /// Operators known to work on single values, by node address and
     /// place, so a long chain is asked once (`array_ops.rs`).
     single_ops: std::cell::RefCell<HashSet<(usize, Span)>>,
+    /// The expression `lane debug` evaluates (LN-1591,
+    /// `Program::evaluate`): the value of a `null :=` that is shown, not
+    /// discarded.
+    evaluate: Option<Span>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -421,6 +425,7 @@ impl Checker {
             clashed: HashSet::new(),
             array_at: None,
             single_ops: std::cell::RefCell::new(HashSet::new()),
+            evaluate: None,
             diags: Vec::new(),
         }
     }
@@ -2885,6 +2890,7 @@ impl Checker {
     // ----- program --------------------------------------------------------
 
     pub fn check_program(&mut self, program: &Program) {
+        self.evaluate = program.evaluate;
         // Pass 0: records, choices, and outcomes from recipes.
         self.check_types(program);
         // Imported items come first, so a local name that clashes with one
@@ -5200,6 +5206,14 @@ impl Checker {
                         "copy a view into an array or text, or index it: `line__text[first + 6__count_i]`",
                     );
                 }
+            }
+            // `lane debug`'s expression (LN-1591): its value is shown, so it
+            // may be any expression, checked as a function's body is (R37):
+            // it calls no procedure and changes nothing outside.
+            StmtKind::Discard(e) if self.evaluate == Some(e.span) => {
+                let in_function = std::mem::replace(&mut self.in_function, true);
+                self.expr(e);
+                self.in_function = in_function;
             }
             StmtKind::Discard(e) => match &e.kind {
                 ExprKind::MethodCall {

@@ -1161,3 +1161,334 @@ fn a_local_shows_only_where_its_name_means_something() {
     );
     c.ok("disconnect", Json::obj([]));
 }
+
+/// Values, a function that loops as long as it is asked to, and a
+/// procedure that writes; the line numbers matter.
+const EVALS: &str = "function spin__count_i(n__count_i range 0 .. 10_000_000__count_i) range 0 .. 10_000_000__count_i {
+    variable k__count_i range 0 .. 10_000_000__count_i := 0;
+    start loop_spin if k__count_i < n__count_i {
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_spin;
+    } end loop_spin;
+    return k__count_i;
+}
+
+function pair__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable out__count_i[2__count_i] range 0 .. 9__count_i := { all := n__count_i };
+    return out__count_i;
+}
+
+procedure shout(void) {
+    write_output(\"loud\\n\");
+    return;
+}
+
+procedure main(void) {
+    variable name__text[10__count_i] := \"Lane\";
+    variable distance__metres_i range 0 .. 1_000__metres_i := 150__metres_i;
+    variable time__seconds_i range 0 .. 100__seconds_i := 10__seconds_i;
+    variable level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05 := 2.35__metres_q;
+    variable counts__count_i[3__count_i] range 0 .. 9__count_i := {
+        4__count_i,
+        5__count_i,
+        6__count_i,
+    };
+    variable sample__probe := probe {
+        level__metres_q := -1.5__metres_q,
+        at__seconds_i := 7__seconds_i,
+    };
+    shout();
+    write_output(\"{name__text} {distance__metres_i} {level__metres_q} {spin__count_i(3__count_i)}\\n\");
+    return;
+}
+";
+
+/// Launch `EVALS` and stop at `shout();`, before anything is written.
+fn evals(name: &str) -> (Folder, Client) {
+    let f = Folder::new(name, &[("main.lane", EVALS), ("types.recipe", RECIPE)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[34]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    (f, c)
+}
+
+/// `evaluate` in the innermost frame, in `context`: the whole response.
+fn evaluate_in(c: &mut Client, expression: &str, context: &str) -> Json {
+    c.request(
+        "evaluate",
+        Json::obj([
+            ("expression", Json::from(expression)),
+            ("frameId", Json::from(0i64)),
+            ("context", Json::from(context)),
+        ]),
+    )
+}
+
+/// The result and type of a successful evaluate in the Debug Console.
+fn console(c: &mut Client, expression: &str) -> (String, String) {
+    let r = evaluate_in(c, expression, "repl");
+    assert_eq!(
+        r.get("success"),
+        Some(&Json::Bool(true)),
+        "`{expression}`: {}",
+        r.text()
+    );
+    let body = r.get("body").unwrap();
+    (
+        body.str_at("result").unwrap().to_string(),
+        body.str_at("type").unwrap_or("").to_string(),
+    )
+}
+
+/// The message of a failed evaluate.
+fn refused(c: &mut Client, expression: &str, context: &str) -> String {
+    let r = evaluate_in(c, expression, context);
+    assert_eq!(
+        r.get("success"),
+        Some(&Json::Bool(false)),
+        "`{expression}` was evaluated: {}",
+        r.text()
+    );
+    r.str_at("message").unwrap().to_string()
+}
+
+#[test]
+fn evaluate_takes_any_expression_with_its_units() {
+    let (_f, mut c) = evals("eval-expressions");
+    let (v, ty) = console(&mut c, "distance__metres_i + 1__metres_i");
+    assert_eq!((v.as_str(), ty.as_str()), ("151", "whole, metres"));
+    // Fixed point shows at its delta, with its unit.
+    let (v, ty) = console(&mut c, "level__metres_q + level__metres_q");
+    assert_eq!(
+        (v.as_str(), ty.as_str()),
+        ("4.70", "fixed point, delta 0.05, metres")
+    );
+    assert_eq!(
+        console(&mut c, "level__metres_q + 0.05__metres_q").0,
+        "2.40"
+    );
+    assert_eq!(
+        console(&mut c, "distance__metres_i > 100__metres_i").0,
+        "true"
+    );
+    // A conversion, and a quotient with its rounding written (R104).
+    assert_eq!(
+        console(&mut c, "to_float(distance__metres_i)"),
+        ("150.0".to_string(), "float, metres".to_string())
+    );
+    assert_eq!(
+        console(
+            &mut c,
+            "(distance__metres_i / 4__count_i).round_toward_zero()"
+        )
+        .0,
+        "37"
+    );
+    // `last`, a method, a field of a record.
+    assert_eq!(console(&mut c, "counts__count_i[last]").0, "6");
+    assert_eq!(console(&mut c, "name__text.used()").0, "4");
+    assert_eq!(
+        console(&mut c, "sample__probe.at__seconds_i + time__seconds_i").0,
+        "17"
+    );
+    // An array opens element by element, as a variable does.
+    let r = evaluate_in(&mut c, "pair__count_i(4__count_i)", "watch");
+    let body = r.get("body").cloned().unwrap_or(Json::Null);
+    assert_eq!(body.str_at("result"), Some("{4, 4}"), "{}", r.text());
+    let elements = c.variables(body.int_at("variablesReference").unwrap());
+    let shown: Vec<(&str, &str)> = elements
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(shown, vec![("[first]", "4"), ("[first + 1]", "4")]);
+    assert_eq!(
+        console(&mut c, "(counts__count_i + counts__count_i).sum()").0,
+        "30"
+    );
+    // A view is read where it is written (L0823), as in the program.
+    let m = refused(
+        &mut c,
+        "counts__count_i[first + 1__count_i .. last]",
+        "watch",
+    );
+    assert!(m.contains("[L0823]"), "{m}");
+    // The program goes on as it would have.
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "loud\nLane 150 2.35 3\n");
+}
+
+#[test]
+fn evaluate_refuses_what_lane_refuses_with_its_code() {
+    let (_f, mut c) = evals("eval-refused");
+    // Units must agree.
+    let m = refused(&mut c, "distance__metres_i + time__seconds_i", "repl");
+    assert!(m.starts_with("[L0"), "{m}");
+    assert!(m.contains("seconds"), "{m}");
+    // Every number but 0 carries its unit.
+    let m = refused(&mut c, "distance__metres_i + 1", "repl");
+    assert!(m.contains("[L0311]"), "{m}");
+    // A name that isn't there.
+    let m = refused(&mut c, "distance__metres_i + nowhere__metres_i", "repl");
+    assert!(m.contains("[L0605]"), "{m}");
+    // No precedence: operators of two kinds take parentheses.
+    let m = refused(
+        &mut c,
+        "level__metres_q - 0.05__metres_q > 0.0__metres_q",
+        "repl",
+    );
+    assert!(m.contains("[L0301]"), "{m}");
+    // Not an expression at all.
+    let m = refused(&mut c, "distance__metres_i +", "repl");
+    assert!(m.contains("[L0"), "{m}");
+    let m = refused(&mut c, "1__count_i; procedure p(void) { return; }", "repl");
+    assert!(
+        m.contains("[L0") || m.contains("isn't an expression"),
+        "{m}"
+    );
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn evaluate_calls_a_function_and_a_failed_check_leaves_the_program_as_it_was() {
+    let f = Folder::new("eval-calls", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[8]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let (v, ty) = console(&mut c, "bumped__count_i(small__count_i, 1__count_i)");
+    assert_eq!((v.as_str(), ty.as_str()), ("6", "whole, count"));
+    // 5 + 7 is past the local's range of 0 to 9: the check fails in the
+    // function, and only the evaluate says so.
+    let m = refused(
+        &mut c,
+        "bumped__count_i(small__count_i, 7__count_i)",
+        "watch",
+    );
+    assert!(m.contains("failed a check: [L1"), "{m}");
+    assert!(m.contains("the program is where it was"), "{m}");
+    assert_eq!(value_of(&mut c, "small__count_i"), "5");
+    assert_eq!(c.stack(), vec![("main".to_string(), 8)]);
+    c.go("next");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("step"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 9)]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "before\nafter 5\n");
+}
+
+#[test]
+fn evaluate_runs_nothing_that_writes() {
+    let (_f, mut c) = evals("eval-writes");
+    // A procedure may write or change the program's values: an
+    // expression is checked as a function's body is, which calls none.
+    let m = refused(&mut c, "shout()", "repl");
+    assert!(m.contains("[L06"), "{m}");
+    let m = refused(&mut c, "argument_count()", "repl");
+    assert!(m.contains("[L0622]"), "{m}");
+    assert_eq!(c.output("stdout"), "");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    // Written once, by the program.
+    assert_eq!(c.output("stdout"), "loud\nLane 150 2.35 3\n");
+}
+
+#[test]
+fn hovering_shows_an_expression_but_runs_no_routine() {
+    let (_f, mut c) = evals("eval-hover");
+    let r = evaluate_in(&mut c, "counts__count_i[last]", "hover");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("6"));
+    let r = evaluate_in(&mut c, "distance__metres_i * 2__count_i", "hover");
+    assert_eq!(r.get("body").unwrap().str_at("result"), Some("300"));
+    let m = refused(&mut c, "spin__count_i(3__count_i)", "hover");
+    assert!(m.contains("Debug Console"), "{m}");
+    assert_eq!(console(&mut c, "spin__count_i(3__count_i)").0, "3");
+    // A word that names no value is answered at once.
+    let m = refused(&mut c, "loop_spin", "hover");
+    assert!(m.contains("is not a value here"), "{m}");
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn an_evaluated_loop_stops_after_its_steps() {
+    let (_f, mut c) = evals("eval-steps");
+    let m = refused(&mut c, "spin__count_i(5_000_000__count_i)", "repl");
+    assert!(
+        m.contains(&format!("stopped after {} statements", super::eval::STEPS)),
+        "{m}"
+    );
+    assert_eq!(console(&mut c, "spin__count_i(1_000__count_i)").0, "1000");
+    assert_eq!(value_of(&mut c, "distance__metres_i"), "150");
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "loud\nLane 150 2.35 3\n");
+}
+
+/// `evaluate` in frame `frame`, in the Debug Console: the whole response.
+fn evaluate_at(c: &mut Client, frame: i64, expression: &str) -> Json {
+    c.request(
+        "evaluate",
+        Json::obj([
+            ("expression", Json::from(expression)),
+            ("frameId", Json::from(frame)),
+            ("context", Json::from("repl")),
+        ]),
+    )
+}
+
+#[test]
+fn evaluate_sees_the_names_in_scope_where_each_frame_is() {
+    let f = Folder::new("eval-frames", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[12]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    // In the loop, its item is a name.
+    assert_eq!(
+        console(&mut c, "cell__count_i + total__count_i"),
+        ("1".to_string(), "whole, count".to_string())
+    );
+    // A variable declared with no value is read only once it has one
+    // (R112), as the checker says where it would be written.
+    let m = refused(&mut c, "spare__count_i + 1__count_i", "repl");
+    assert!(m.starts_with("[L0"), "{m}");
+    // A context's count of its restarts, the lowering's own slot.
+    assert_eq!(console(&mut c, "loop_add.restarts()").0, "0");
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(console(&mut c, "loop_add.restarts()").0, "1");
+    assert_eq!(console(&mut c, "cell__count_i + total__count_i").0, "2");
+    // In a call, each frame sees its own names.
+    c.breakpoints(&file, &[3]);
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("squared__count_i".to_string(), 3),
+            ("main".to_string(), 16)
+        ]
+    );
+    let r = evaluate_at(&mut c, 0, "n__count_i * 2__count_i");
+    assert_eq!(
+        r.get("body").unwrap().str_at("result"),
+        Some("6"),
+        "{}",
+        r.text()
+    );
+    let r = evaluate_at(&mut c, 1, "total__count_i + 1__count_i");
+    assert_eq!(
+        r.get("body").unwrap().str_at("result"),
+        Some("4"),
+        "{}",
+        r.text()
+    );
+    // After the loop, its item is not.
+    let r = evaluate_at(&mut c, 1, "cell__count_i + 1__count_i");
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    c.ok("disconnect", Json::obj([]));
+}

@@ -1519,6 +1519,15 @@ pub struct Program {
     /// For a test program (LN-1265), its own file: only that file's
     /// routines call the scenario built-ins.
     pub test_file: Option<u16>,
+    /// The expression `lane debug` evaluates (LN-1591), where it stands:
+    /// the value of the one `null := e;` it puts in the routine it makes
+    /// up. That value is shown, not discarded, so it may be any
+    /// expression; it is checked as a function's body is (R37), so it
+    /// calls no procedure and changes nothing outside the program.
+    pub evaluate: Option<Span>,
+    /// Its unit and its delta's N (0 if not fixed point), as the unit
+    /// checker found them (`units::apply`).
+    pub evaluated: Option<(String, u64)>,
 }
 
 /// An item imported from a module, with the module's path for messages.

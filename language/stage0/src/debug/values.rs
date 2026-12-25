@@ -411,8 +411,12 @@ pub fn parse_path(text: &str) -> Option<(String, Vec<Step>)> {
 fn index(text: &str) -> Option<usize> {
     let number = |t: &str| -> Option<usize> {
         let t = t.trim();
-        let digits = t.split("__").next()?.replace('_', "");
-        digits.parse().ok()
+        // A unit is a name: `2__count_i .. last` is not a position.
+        let (digits, unit) = t.split_once("__").unwrap_or((t, "unit"));
+        if !unit.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        digits.replace('_', "").parse().ok()
     };
     let t = text.trim();
     match t.strip_prefix("first") {
@@ -476,6 +480,7 @@ mod tests {
         assert_eq!(parse_path("2 + 3"), None);
         assert_eq!(parse_path("a."), None);
         assert_eq!(parse_path("a[last]"), None);
+        assert_eq!(parse_path("a[first + 1__count_i .. last]"), None);
     }
 
     #[test]

@@ -29,6 +29,7 @@
 //! (LN-1586), which can't show a unit, a fixed-point delta or a failed
 //! check as Lane means them.
 
+mod eval;
 pub mod json;
 mod replay;
 pub(crate) mod values;
@@ -379,6 +380,8 @@ struct Session {
     restarting: bool,
     /// The next stop's description.
     note: Option<&'static str>,
+    /// `evaluate` of an expression (LN-1591, `eval.rs`).
+    evaluator: eval::Evaluator,
 }
 
 /// Where a local is declared, and the block its name means something in:
@@ -444,6 +447,7 @@ impl Session {
             pending: None,
             restarting: false,
             note: None,
+            evaluator: eval::Evaluator::default(),
         }
     }
 
@@ -596,7 +600,7 @@ impl Session {
                     .map_err(|e| format!("cannot read the input `{}`: {e}", at.display()))?
             }
         };
-        let arguments = args
+        let arguments: Vec<Vec<u8>> = args
             .get("args")
             .and_then(Json::as_arr)
             .unwrap_or(&[])
@@ -616,6 +620,7 @@ impl Session {
         }
         self.scopes = scopes_of(&ir);
         self.sources = loaded.sources;
+        self.evaluator = eval::Evaluator::new(path.to_path_buf(), base.clone(), arguments.clone());
         Ok(Prepared::Run(Box::new(Launch {
             ir,
             entry,
@@ -1207,12 +1212,14 @@ impl Session {
 
     /// `evaluate`: a name, or a path into one (`probe.level__metres_q`,
     /// `grid__count_i[first + 2]`), of a local of the frame or a module
-    /// value. Enough for hovering.
+    /// value, read from the frame; any other expression is checked and
+    /// run as Lane runs it (`eval.rs`, LN-1591).
     fn evaluate(&mut self, vm: &Vm<'_>, args: &Json) -> Result<Json, String> {
         let expression = args.str_at("expression").unwrap_or("").to_string();
         let frame = args.int_at("frameId").unwrap_or(0).max(0) as usize;
+        let context = args.str_at("context").unwrap_or("repl").to_string();
         let Some((name, steps)) = values::parse_path(&expression) else {
-            return Err(format!("`{expression}` isn't a name or a path into one: only those are shown yet (LN-1591)"));
+            return eval::evaluate(self, vm, frame, &expression, &context);
         };
         let mut found = None;
         if let Some(func) = self.frames.get(frame).and_then(|f| f.func) {
@@ -1251,12 +1258,18 @@ impl Session {
                 }
             }
         }
+        // Not a value's name (a member, a constant expression), or a step
+        // the frame can't take (an index past the end): Lane says what it
+        // is. Hovering a word that isn't a value's name stays cheap.
         let Some((value, ty, den, range)) = found else {
-            return Err(format!("`{expression}` is not a value here"));
+            if context == "hover" && steps.is_empty() {
+                return Err(format!("`{expression}` is not a value here"));
+            }
+            return eval::evaluate(self, vm, frame, &expression, &context);
         };
         let range = if steps.is_empty() { range } else { None };
         let Some((value, ty, den)) = values::follow(value, ty, den, &steps, &self.dens) else {
-            return Err(format!("`{expression}` is not in the value"));
+            return eval::evaluate(self, vm, frame, &expression, &context);
         };
         let mut body = Json::obj([
             ("result", Json::from(values::show(&value, den, &self.dens))),

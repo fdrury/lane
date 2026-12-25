@@ -169,11 +169,25 @@ What you get:
   value (`2.35`, type `fixed point, delta 0.05`), a choice its member,
   text in quotes; a record opens field by field, an array element by
   element (`[first]`, `[first + 1]`, ...), a queue, set or map item by
-  item. Hovering over a name shows its value, and so does typing a name,
-  or a path into one (`probe__probe.level__metres_q`,
-  `counts__count_i[first + 2]`), in the Debug Console. A variable
-  declared with no value shows `not assigned yet` until it is assigned
-  (LN-1592).
+  item. A variable declared with no value shows `not assigned yet`
+  until it is assigned (LN-1592).
+- Hovering over a name shows its value. The Debug Console and the Watch
+  view take any Lane expression (LN-1591): `distance__metres_i +
+  1__metres_i`, `counts__count_i[last]`, `name__text.used()`,
+  `to_float(distance__metres_i)`, `half__count_i(n__count_i)`. It is
+  checked as if it were written in the routine just before the
+  statement the frame is at, so it sees the names there with their
+  declared types, and Lane's rules hold: an expression Lane would
+  refuse (units that don't agree, a number without its unit, two kinds
+  of operator without parentheses) is refused with the checker's code
+  and message. It may call the program's functions, which change
+  nothing; it runs on a copy of the program's values, so a check that
+  fails in it fails only the evaluation, and the program stays where it
+  was. A procedure, or a built-in that reads or writes outside the
+  program, is refused (L0622), and an evaluation stops after 1,000,000
+  statements. Hovering over a selected expression shows its value too,
+  if it calls none of the program's routines. A record, an array or a
+  collection opens as it does under Variables.
 - A run-time check that fails stops the program where it failed, with
   the check's code and message as `lane run` writes them, and every
   frame still there to look at. Continuing ends the program with exit
