@@ -705,8 +705,15 @@ fn alloc(at: usize, n: u32) -> Result<Vec<u16>, String> {
 /// computes, rbp less 16·F (`FrameOffset`). So F is the least that puts
 /// every such slot at or above it, and the prologue is described as one
 /// that leaves the same stack: `push rbp; sub rsp, 16·F; lea rbp, [rsp +
-/// 16·F]; sub rsp, n - 16·F`. Unwinding goes back through the same states:
-/// rsp is rbp less 16·F, then rbp, then rbp is popped.
+/// 16·F]`. Unwinding goes back through the same states: rsp is rbp less
+/// 16·F, then rbp, then rbp is popped.
+///
+/// The `sub rsp, n` after `mov rbp, rsp` has no code. Windows would
+/// ignore one (`UWOP_SET_FPREG` sets rsp from rbp, whatever the codes
+/// after it did), but LLDB's reader adds every reserve to the frame's
+/// size, also one after the frame pointer, and then finds the return
+/// address and the saved registers too high (LN-1730). MSVC and Clang
+/// never write a reserve after `UWOP_SET_FPREG` either.
 fn codes(ops: &[(usize, Op)]) -> Result<(Vec<u16>, u8), String> {
     let lowest = ops
         .iter()
@@ -721,7 +728,7 @@ fn codes(ops: &[(usize, Op)]) -> Result<(Vec<u16>, u8), String> {
         return Err(format!("keeps a register {lowest} bytes below rbp"));
     }
     let mut list: Vec<Vec<u16>> = Vec::new();
-    let (mut framed, mut lifted) = (false, 16 * f);
+    let mut framed = false;
     for &(at, op) in ops {
         if at > 0xFF {
             return Err(format!("a prologue longer than 255 bytes ({at})"));
@@ -729,14 +736,12 @@ fn codes(ops: &[(usize, Op)]) -> Result<(Vec<u16>, u8), String> {
         match op {
             Op::Push(r) => list.push(vec![slot(at, UWOP_PUSH_NONVOL, r)]),
             Op::Reserve(n) => {
-                let n = if framed {
-                    let taken = lifted.min(n);
-                    lifted -= taken;
-                    n - taken
-                } else {
-                    n
-                };
-                list.push(alloc(at, n)?);
+                if n % 8 != 0 {
+                    return Err(format!("reserves {n:#x} bytes, not a multiple of 8"));
+                }
+                if !framed {
+                    list.push(alloc(at, n)?);
+                }
             }
             Op::Frame => {
                 framed = true;
@@ -1477,7 +1482,7 @@ mod tests {
 
     /// A Lane routine's prologue: the frame pointer, its reserve, and two
     /// home registers kept below rbp, which the codes reach from rbp less
-    /// 16·F.
+    /// 16·F. The reserve after `mov rbp, rsp` has no code (LN-1730).
     #[test]
     fn a_lane_prologue_keeps_its_registers_below_rbp() {
         let code = assemble(|a| {
@@ -1507,7 +1512,6 @@ mod tests {
                 0,
                 slot(15, UWOP_SAVE_NONVOL, 12),
                 1,
-                slot(11, UWOP_ALLOC_SMALL, 1),
                 slot(4, UWOP_SET_FPREG, 0),
                 slot(4, UWOP_ALLOC_SMALL, 1),
                 slot(1, UWOP_PUSH_NONVOL, RBP),
@@ -1515,10 +1519,12 @@ mod tests {
         );
     }
 
-    /// A large frame (AoC 2016 day 21's `run_scramble`): the reserve is
-    /// `UWOP_ALLOC_LARGE` with its size in a second slot, 0x358 here,
-    /// whose operation bits read as `UWOP_SET_FPREG`. The unwinder steps
-    /// code by code, never into an operand.
+    /// A large frame (AoC 2016 day 21's `run_scramble`): a Lane routine's
+    /// reserve after `mov rbp, rsp` has no code however large (LN-1730),
+    /// and one with no frame pointer is `UWOP_ALLOC_LARGE` with its size
+    /// in a second slot, 0x35C here, whose operation bits read as
+    /// `UWOP_SET_FPREG`. The unwinder steps code by code, never into an
+    /// operand.
     #[test]
     fn a_large_frame_whose_size_looks_like_a_code() {
         let code = assemble(|a| {
@@ -1539,11 +1545,27 @@ mod tests {
         });
         let u = describe(&code, &[(0, "f".into())]).unwrap();
         let codes = &u.infos[0].codes;
+        assert!(
+            !codes
+                .iter()
+                .any(|c| matches!((*c >> 8) as u8 & 15, UWOP_ALLOC_LARGE)),
+            "{codes:x?}"
+        );
+        let code = assemble(|a| {
+            a.push(Rbx);
+            a.sub_rsp_imm32(0x1AE0);
+            a.nop();
+            a.add_rsp_imm32(0x1AE0);
+            a.pop(Rbx);
+            a.ret();
+        });
+        let u = describe(&code, &[(0, "g".into())]).unwrap();
+        let codes = &u.infos[0].codes;
         let large = codes
             .iter()
             .position(|c| (*c >> 8) as u8 & 15 == UWOP_ALLOC_LARGE)
             .unwrap();
-        assert_eq!(codes[large + 1], (0x1AE0 - 32) / 8);
+        assert_eq!(codes[large + 1], 0x1AE0 / 8);
         assert_eq!((codes[large + 1] >> 8) as u8 & 15, UWOP_SET_FPREG);
     }
 

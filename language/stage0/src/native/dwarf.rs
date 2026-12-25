@@ -1179,13 +1179,28 @@ const DW_LNS_ADVANCE_LINE: u8 = 3;
 const DW_LNS_SET_FILE: u8 = 4;
 const DW_LNS_SET_COLUMN: u8 = 5;
 const DW_LNS_NEGATE_STMT: u8 = 6;
+const DW_LNS_SET_PROLOGUE_END: u8 = 10;
 const DW_LNE_END_SEQUENCE: u8 = 1;
 const DW_LNE_SET_ADDRESS: u8 = 2;
 
 /// `.debug_line`, version 4: the files, then each sequence's rows, each
 /// written with the standard opcodes only (`advance_pc`, `advance_line`,
 /// `copy`): larger than special opcodes, and plain to check.
+///
+/// A Lane routine's first statement row after its entry is also
+/// `prologue_end`, as Clang marks it, so that a breakpoint on the routine
+/// stops there. Without it LLDB works the end of the prologue out from
+/// the rows: it keeps one row per address, and where it drops a row for
+/// the next at the same address it marks the one it keeps `prologue_end`,
+/// which the rows of no length on a statement's later lines (LN-1596)
+/// make the first statement written over several lines (LN-1731).
 fn line_section(u: &Unit) -> Vec<u8> {
+    let entries: std::collections::HashSet<u64> = u
+        .routines
+        .iter()
+        .filter(|r| r.frame.is_some())
+        .filter_map(|r| r.ranges.first().map(|&(lo, _)| lo))
+        .collect();
     let mut b = Vec::new();
     u32le(&mut b, 0); // unit_length, patched
     u16le(&mut b, 4); // version
@@ -1218,6 +1233,7 @@ fn line_section(u: &Unit) -> Vec<u8> {
         b.push(DW_LNE_SET_ADDRESS);
         u64le(&mut b, u.code_base + first.offset);
         let (mut at, mut file, mut line, mut column, mut stmt) = (first.offset, 1, 1i64, 0, true);
+        let mut in_prologue = entries.contains(&first.offset);
         for r in &seq.rows {
             if r.file != file {
                 b.push(DW_LNS_SET_FILE);
@@ -1242,6 +1258,10 @@ fn line_section(u: &Unit) -> Vec<u8> {
                 b.push(DW_LNS_ADVANCE_PC);
                 uleb(&mut b, r.offset - at);
                 at = r.offset;
+            }
+            if in_prologue && r.is_stmt && r.offset > first.offset {
+                b.push(DW_LNS_SET_PROLOGUE_END);
+                in_prologue = false;
             }
             b.push(DW_LNS_COPY);
         }

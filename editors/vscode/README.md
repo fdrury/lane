@@ -241,9 +241,10 @@ What you get:
 Not yet: a program with tasks (LN-1590). This extension debugs a
 program on the Lane VM; an executable `lane build --debug-info` made is
 debugged with the debuggers already there, reading the debug
-information written beside it (LN-1586, LN-1587): gdb on Windows so
-far; LLDB, Linux and the debuggers that read a PDB are not checked yet
-(LN-1613, LN-1614, LN-1629).
+information written beside it (LN-1586, LN-1587): gdb and LLDB on
+Windows so far (LLDB reads the PDB too, with the gaps the compiler's
+`native/README.md` lists); Linux, Visual Studio and WinDbg are not
+checked yet (LN-1614, LN-1629).
 
 `lane debug --dap` is not tied to VS Code: it speaks the Debug Adapter
 Protocol on standard input and output, so Neovim (nvim-dap), Emacs

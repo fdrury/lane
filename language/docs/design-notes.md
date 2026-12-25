@@ -5282,19 +5282,36 @@ comes first, and the VS Code extension starts it as its debugger
     each statement's start is a statement row, inserted code counts to
     the statement it serves, and a later line of a statement written
     over several stops where it starts, as in `lane debug` (LN-1596).
-    Each routine has its frame described, so a backtrace walks Lane's
-    calls. Each routine's parameters and locals and the module values
-    have their places and types: a number's type is named by its unit,
+    Every routine, the runtime's too, has its frame described, from the
+    stack states `native/unwind.rs` works out from the finished code
+    (LN-1617), so a backtrace walks from anywhere; a new code shape it
+    doesn't know stops a `--debug-info` build (LN-1711). A routine's
+    first statement ends its prologue (`prologue_end`, as Clang marks
+    it, LN-1731). A routine has its result's type when it gives a whole
+    number, a bit pattern, a flag, a character or a choice, so `finish`
+    shows the value (LN-1623; not yet floats, records, text or arrays,
+    LN-1710). Each routine's parameters and locals and the module
+    values have their places and types, each local in a lexical block
+    from just after its declaration to its block's end, as `lane debug`
+    shows it, and a register parameter in its argument word until the
+    prologue has loaded it (LN-1615); a parameter that may be passed a
+    block or a column has each dimension's step (`DW_AT_byte_stride`,
+    as gfortran describes array sections), which gdb 10 and LLDB don't
+    apply (LN-1616, LN-1712): a number's type is named by its unit,
     so the unit shows twice; fixed point is `DW_ATE_signed_fixed` with
     its scale, as GNAT's Ada does, which gdb 11 and later show as real
     values (gdb 10 doesn't, LN-1612); flags, characters, floats, text,
     records, arrays, choices as enumerations, nullables and
-    collections. Checked with gdb 10.2 on Windows (embedded); LLDB and
-    a Linux debugger not yet (LN-1613, LN-1614).
+    collections. Checked with gdb 10.2 on Windows (embedded) and LLDB
+    22 (LN-1613); LLDB shows no fixed point (LN-1612) and takes an array
+    length that is an expression for its size in bytes (LN-1734). No
+    Linux debugger yet (LN-1614).
   - **PDB** (`native/pdb.rs`): MSF 7.0, with one module for the
     program; C13 line tables (a PDB keeps one line per address, so the
     rows of LN-1596 are left out, LN-1626); each routine an `S_GPROC32`
-    with its frame, and a routine split by another's code an `S_SEPCODE`
+    with its frame and its result's type (LN-1623), its scopes as
+    `S_BLOCK32` where a scope is one stretch of code (LN-1713), and a
+    routine split by another's code an `S_SEPCODE`
     for each later stretch, as MSVC writes, and a public symbol named
     after the routine there too, for LLVM's tools, which read only the
     publics (decided, LN-1627 (b)); locals and
@@ -5302,21 +5319,27 @@ comes first, and the VS Code extension starts it as its debugger
     publics, and types in TPI. CodeView has no fixed point, so a
     fixed-point value shows as a structure named by its delta holding
     the stored number (LN-1625). Checked with LLVM's `llvm-pdbutil`,
-    `llvm-symbolizer` and `llvm-readobj`; not yet with a debugger that
-    reads PDB (LN-1629). The executable also gains `.pdata` and
+    `llvm-symbolizer` and `llvm-readobj`, and with LLDB 22, which reads
+    PDB (LN-1629): breakpoints, `bt`, values and stepping work, but LLDB
+    skips `S_SEPCODE`, so a routine's later stretches have no values and
+    `bt` there shows a frame too many (LN-1732), and `b main` sets one
+    location per stretch (LN-1631); Visual Studio and WinDbg are
+    unchecked. The executable also gains `.pdata` and
     `.xdata`, the unwind tables Windows debuggers walk the stack by,
     in sections after the image as `.dbgdir` is, so the plain build is
     unchanged (decided, LN-1628 (c)); MSVC, GCC, Clang, Rust and Go
     write them in every Windows build. They are worked out from the
     finished machine code (`native/unwind.rs`), which follows every
     path through each routine and stops the build if the stack moves
-    in a way no unwind code says (LN-1632); a routine's later stretches
+    in a way no unwind code says (LN-1632); like MSVC's and Clang's,
+    the codes give no reserve after the frame pointer, which LLDB would
+    count (LN-1730); a routine's later stretches
     chain to its first, as MSVC's do. Windows' own `RtlVirtualUnwind`
     walks the tests' programs from every instruction they run. Past
     `main`, r12 to r15 aren't restored (LN-1630), and
     `--debug-info=embedded` writes no tables (LN-1633).
-  - Both: locals show before their statement and after their block
-    (LN-1615), and routines are described as giving nothing (LN-1623).
+  - `lldb_tests.rs` runs LLDB's checks on both builds when LLDB and
+    Python 3.11 are here, and says it skipped them when not.
 
 Compared: C and C++ write DWARF or PDB and leave the rest to gdb, LLDB
 or Visual Studio, which show C's types; Rust does the same and patches

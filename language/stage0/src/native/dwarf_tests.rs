@@ -144,8 +144,8 @@ procedure main(void) {
 
 /// A program to build: its name, source, recipe and main procedure.
 pub(super) struct Prog {
-    name: &'static str,
-    src: &'static str,
+    pub(super) name: &'static str,
+    pub(super) src: &'static str,
     recipe: Option<&'static str>,
 }
 
@@ -184,6 +184,16 @@ fn build_both(p: &Prog, target: Target) -> (Output, Output) {
 /// `p` built for `target` without debug information, and with it where
 /// `place` says.
 pub(super) fn build_placed(p: &Prog, target: Target, place: DebugPlace) -> (Output, Output) {
+    build_placed_in(p, target, place, &options().comp_dir)
+}
+
+/// `build_placed`, as built in the folder `comp_dir`.
+pub(super) fn build_placed_in(
+    p: &Prog,
+    target: Target,
+    place: DebugPlace,
+    comp_dir: &str,
+) -> (Output, Output) {
     let recipes: Vec<Recipe> = p
         .recipe
         .map(|r| Recipe {
@@ -203,7 +213,7 @@ pub(super) fn build_placed(p: &Prog, target: Target, place: DebugPlace) -> (Outp
     let opts = DebugOptions {
         dens: crate::debug::values::Dens::of(&program),
         place,
-        ..options()
+        comp_dir: comp_dir.into(),
     };
     let debug = build_files_debug(&program, "main", files, target, Some(&opts)).unwrap();
     (plain, debug)
@@ -383,6 +393,7 @@ struct LineRow {
     file: u64,
     line: u64,
     is_stmt: bool,
+    prologue_end: bool,
     end: bool,
 }
 
@@ -426,6 +437,7 @@ fn decode_lines(b: &[u8]) -> (Vec<String>, Vec<LineRow>) {
         file: 1,
         line: 1,
         is_stmt: default_is_stmt,
+        prologue_end: false,
         end: false,
     };
     let mut r = fresh();
@@ -437,6 +449,7 @@ fn decode_lines(b: &[u8]) -> (Vec<String>, Vec<LineRow>) {
             r.address += (adj / line_range) * min_inst;
             r.line = (r.line as i64 + line_base + (adj % line_range) as i64) as u64;
             rows.push(r);
+            r.prologue_end = false;
             continue;
         }
         match op {
@@ -454,7 +467,10 @@ fn decode_lines(b: &[u8]) -> (Vec<String>, Vec<LineRow>) {
                 }
                 at += len;
             }
-            1 => rows.push(r),
+            1 => {
+                rows.push(r);
+                r.prologue_end = false;
+            }
             2 => r.address += read_uleb(b, &mut at) * min_inst,
             3 => r.line = (r.line as i64 + read_sleb(b, &mut at)) as u64,
             4 => r.file = read_uleb(b, &mut at),
@@ -463,6 +479,7 @@ fn decode_lines(b: &[u8]) -> (Vec<String>, Vec<LineRow>) {
             }
             6 => r.is_stmt = !r.is_stmt,
             7 | 8 => {}
+            10 => r.prologue_end = true,
             9 => {
                 r.address += u16_at(b, at);
                 at += 2;
@@ -989,6 +1006,36 @@ fn every_statement_starts_a_row_of_its_line() {
                 assert!(r.address >= text && r.address <= text + debug.code_bytes as u64);
             }
         }
+    }
+}
+
+/// Each Lane routine's prologue ends (`prologue_end`) at its first
+/// statement after its entry, where LLDB puts a breakpoint on the
+/// routine: `values`' `main` at line 18, not at line 22, whose statement
+/// is written over several lines and so has rows of no length at its
+/// address (LN-1596), which LLDB would take for the end (LN-1731). A
+/// routine's later stretches have none.
+#[test]
+fn a_routines_prologue_ends_at_its_first_statement() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[0], target);
+        let (sections, text) = dwarf_of(&debug.exe, target);
+        let (_, rows) = decode_lines(&sections[".debug_line"]);
+        let ends: Vec<&LineRow> = rows.iter().filter(|r| r.prologue_end).collect();
+        assert!(ends.iter().all(|r| r.is_stmt && !r.end), "{target:?}");
+        let mut lines: Vec<u64> = ends.iter().map(|r| r.line).collect();
+        lines.sort();
+        // The module values' initialization, `twice__metres_i`,
+        // `total__count_i` and `main`.
+        assert_eq!(lines, vec![1, 4, 9, 18], "{target:?}");
+        // `main`'s at its first statement's first byte.
+        let main = debug
+            .statements
+            .iter()
+            .find(|s| s.1.line == 18)
+            .map(|s| text + s.0 as u64);
+        let end = ends.iter().find(|r| r.line == 18).map(|r| r.address);
+        assert_eq!(end, main, "{target:?}");
     }
 }
 
