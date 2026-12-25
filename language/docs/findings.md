@@ -7172,6 +7172,139 @@ request for it, so it would be another request of Lane's own,
 `stepBackOut`, and another button in the extension, as Step Back Into
 is.
 
+#### LN-1720: An expression isn't evaluated in a routine of another file
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: R26; related LN-1584, LN-1591
+
+`evaluate` checks an expression by copying the stopped routine, with the
+expression put in it, into the program's own file (`debug/eval.rs`).
+A routine of a module the program imports (`use local
+common::parsing`) is checked in its own file, with that file's private
+names, so the copy can't go in the program's file: in such a frame a
+name or a path still shows (it is read from the frame), but any other
+expression is refused with this ID. To do: give the copy to the
+module's own check (`project.rs` loads each module through its own
+parse, where a splice like `load_spliced`'s would go). Compared: gdb,
+LLDB and Delve evaluate in any frame with the scope its debug
+information describes, whichever file the function is in; debugpy
+evaluates in the frame's own globals and locals.
+
+#### LN-1721: Each new expression, and each new place, checks the whole program again
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: related LN-1591
+
+An expression is checked and lowered with the whole program around it,
+once per expression and statement (kept, 64 at most); the same
+expression at the same statement then runs at once. On 2015 day 2 (140
+lines and a module), with a debug build of the compiler, the first
+evaluate took about 0.65 s and the second 0.3 ms; a release build is
+faster, not measured. A watch is checked again at every statement the
+program stops at, so with several watches each step waits for each.
+The place matters to the check (the names in scope, what is assigned
+there (R112), which nullable values are known present), so the key
+can't simply drop it. Options: (a) as built; (b) check only the copied
+routine against the program already checked, which needs the checker
+to take one routine at a time; (c) key by what the check depends on
+(the names in scope, their assignment and presence) rather than the
+statement. Compared: LLDB compiles each expression with Clang, which
+is known to take noticeable time too; Delve's own evaluator and
+Python's `compile` take an expression alone and are quick.
+
+#### LN-1722: `evaluate` reads the modules, recipes and bakery from disk again
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: related LN-1591
+
+The program's own file is checked as it was at the launch, but its
+modules, recipes and bakery are read again each time an expression is
+checked. If one was edited after the launch, the expression is checked
+against the edited text while the program runs the old one: a record
+may have a field the running value hasn't, and a call of a module's
+function runs its new code. To do: keep every source the launch read
+(`Sources` has them) and load the expression's program from those.
+Compared: gdb, LLDB and Delve read the debug information written when
+the program was built, which can't change under them.
+
+#### LN-1723: A procedure can't be called from `evaluate`, even when asked
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: R37; related LN-1585, LN-1591
+
+An evaluated expression is checked as a function's body is (R37): it
+may call the program's functions, which change nothing, but a procedure
+or a built-in that reads or writes outside the program is refused
+(L0622). So `shout()` or `parsed__entry_n(line__text)`, if that one is a
+procedure, can't be tried from the Debug Console. Options: (a) as
+built; (b) a word that asks for it, as Delve's `call`, which runs the
+procedure on the evaluate's own VM: its output shown in the Debug
+Console, its file built-ins refused, its changes to module values
+thrown away; (c) run it in the program, as gdb's `call` and debugpy
+do, changing the program's state, which a replay (LN-1585) could not
+repeat. Compared: gdb, LLDB and debugpy run any call, side effects
+included; Delve evaluates without calls unless asked with `call`.
+Recommended: (a), or (b) if it is wanted; not (c).
+
+#### LN-1724: The limit on an evaluation's steps is fixed
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: related LN-1591
+
+An evaluation stops after 1,000,000 statements (`eval::STEPS`), so a
+loop that doesn't end can't hold up the debugger. It can't be changed
+from the launch, and a statement that is one built-in over a large
+array counts as one, so the limit bounds statements, not time.
+Options: (a) as built; (b) a launch field (`evaluateSteps`); (c) a
+limit on time as well. Compared: LLDB's `expression` takes a timeout
+(`--timeout`); debugpy warns when an evaluation runs for more than a few
+seconds (`PYDEVD_WARN_EVALUATION_TIMEOUT`) and goes on waiting; gdb has
+no limit, and a call is interrupted with Ctrl-C.
+
+#### LN-1725: A view or an array operation can't be evaluated
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: R84; related LN-590, LN-1591
+
+An evaluated expression follows the program's rules, so a view is read
+only where it is written (L0823) and an array operation is never a
+value by itself (L0920): `counts__count_i[first .. first + 1__count_i]`
+and `xs__count_i + ys__count_i` are refused, though seeing part of an
+array, or two added element by element, is a common thing to ask a
+debugger. Options: (a) as built, the program's rules; (b) the debugger
+gives such an expression a place to be stored, as `variable x := ...;`
+would, and shows the copy. Compared: gdb shows part of an array with
+`@` (`*a@3`), and Delve and debugpy take slices (`a[1:3]`).
+
+#### LN-1726: Copy Value copies the summary of an array
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: related LN-1584, LN-1591
+
+The variables view and `evaluate` show an array or a collection on one
+line, cut after 8 items (`{0, 1, 2, 3, 4, 5, 6, 7, ... (10 items)}`).
+`lane debug` doesn't say it answers DAP's `clipboard` context
+(`supportsClipboardContext`), so VS Code's Copy Value copies that line,
+not the value. To do: announce the capability and answer `clipboard`
+with every item. Compared: debugpy announces the `clipboard` context
+and answers it without the cutting its variables view does.
+
+#### LN-1727: Hovering a path's field shows nothing
+- Status: open
+- Source: building expressions in `evaluate` (LN-1591), 2026-12-25
+- Rules: related LN-1584, LN-1591
+
+VS Code's hover sends the word under the mouse, so hovering
+`level__metres_q` in `sample__probe.level__metres_q` asks for
+`level__metres_q`, which is not a value there; a path or an expression
+shows only when it is selected first. The extension has no
+`EvaluatableExpressionProvider`, VS Code's way for a language's
+extension to say what expression is under the mouse, which would send
+the whole path the word is part of. Compared: without one, VS Code takes
+the word by the language's word pattern, as here; the extensions of
+languages with member access (`a.b.c`) supply one so a hover over `c`
+shows `a.b.c`.
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
