@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1674 | 31 | 17 | 5 | 20 | 0 | 0 | 0 | 73 |
-| **Total** | | **342** | **66** | **125** | **428** | **8** | **1** | **2** | **972** |
+| Advent of Code 2026 feedback | 1514-1674 | 30 | 12 | 10 | 20 | 1 | 0 | 0 | 73 |
+| **Total** | | **341** | **61** | **130** | **428** | **9** | **1** | **2** | **972** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -12010,7 +12010,7 @@ LN-058, make the store into a larger local checked when compiling, and
 fix the two helps.
 
 #### LN-1653: A routine has no `end name`
-- Status: decision needed
+- Status: decided (owner, 2026-12-25): (b) every routine ends `} end solve;`; not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("functions and procedures don't have an `end`")
 - Rules: R39; LN-1515
 
@@ -12046,7 +12046,7 @@ both ends; Python, Go and Rust (`s..e`) exclude the end, and Rust writes
 the length is what the program has in hand and no `- 1` is written.
 
 #### LN-1655: A chain of `+` and `-` read left to right
-- Status: decision needed
+- Status: decided (owner, 2026-12-25): (b) a chain of `+` and `-` alone reads left to right; not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("some orders are not bracket-dependent, e.g. add then subtract"; "maybe subtraction should be chainable left to right?")
 - Rules: R14, L0301, L0302; LN-040
 
@@ -12062,7 +12062,7 @@ to right; Smalltalk reads every binary operator left to right. LN-040
 leaves alone. Recommended: (b).
 
 #### LN-1656: One bracket per dimension
-- Status: decision needed
+- Status: decided (owner, 2026-12-25): (b) one bracket per dimension, names kept, `grid[y: first + i][x: first + j]`, declared `[y: 3][x: 3]`; not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("for 2-D arrays, I'd like multiple square brackets instead of single square brackets and a comma")
 - Rules: R84, R99, L0633; LN-074, LN-254
 
@@ -12160,7 +12160,7 @@ form one error. Expected: one error, whose help gives the `variable`
 form with a capacity.
 
 #### LN-1663: An error is shown at its old column until the file is saved
-- Status: open (to reproduce with the owner)
+- Status: wontfix (owner, 2026-12-25): the owner's offset was seen with the smaller font for unit parts, since removed (LN-1537); the stale position on an unsaved edit remains as described, with no report of it
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("lines with errors put cursor in wrong spot by one"); LN-1537
 - Rules: LN-1537, LN-1564
 
@@ -12177,7 +12177,7 @@ rust-analyzer and TypeScript's server check as one types; `cargo check`
 on save has the same stale positions.
 
 #### LN-1664: Keywords show in the theme's red in Dark 2026
-- Status: decision needed
+- Status: decided (owner, 2026-12-25): (b) declaration words and anchors in a scope common themes don't colour red; not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("`procedure`, `constant`, `first` all still linted in red"); LN-1518
 - Rules: LN-1518, LN-1565
 
@@ -12298,7 +12298,7 @@ completion provider offering the names declared above the cursor;
 (c) a `lane lsp` for completion by scope (design notes 13).
 
 #### LN-1674: Spaces on blank lines
-- Status: decision needed
+- Status: decided (owner, 2026-12-25): (a) the extension trims line ends on save, and R117 says a line ends at its last visible character; not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("what should we do about white space in indented blank lines?")
 - Rules: R117
 
