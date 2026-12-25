@@ -12092,7 +12092,7 @@ prefix already says it doesn't loop, so its trailing `leave` tells the
 reader nothing; (c) hides the loop's one important line.
 
 #### LN-1658: The editor could write the `leave` or `restart` with a context's end
-- Status: open
+- Status: fixed (125af55): typing the `{` that opens a context writes its body line, then `restart loop_x;` (for `start loop_x if ...` and a bare `start loop_x`) or `leave context_x;`, none for a for-each or an `on`, then `} end x;`, the cursor on the body line, one undo step; setting `lane.contexts.addJump` beside `lane.contexts.addEnd`. This is LN-1563's option (b), the whole block at once
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("automatically add leave/restart at end of context/loop?")
 - Rules: R7, R39; LN-1529, LN-1563, LN-1657
 
@@ -12102,6 +12102,13 @@ also add the jump the prefix implies on the line above the end:
 `context_`, none for a for-each (it restarts by itself). That also
 keeps L0307 (LN-1665) from marking a loop as never restarting while it
 is being written.
+
+Built as the whole block at once, the cursor on the body line.
+Compared: JetBrains IDEs' "complete current statement" and live
+templates write a block's braces and put the cursor inside; GNAT
+Studio's Ada aliases write `loop ... end loop;` with a cursor mark;
+rust-analyzer's postfix snippets do the same. None writes a jump,
+which Lane's prefixes alone make certain.
 
 #### LN-1659: A value chosen by a condition must be a variable
 - Status: decision needed (to confirm with the owner: read from "I can cheat and use variables instead of constants" and day 4's three `variable ... := RECURSION__COUNT_I;` set in the branches)
@@ -12177,7 +12184,7 @@ rust-analyzer and TypeScript's server check as one types; `cargo check`
 on save has the same stale positions.
 
 #### LN-1664: Keywords show in the theme's red in Dark 2026
-- Status: decided (owner, 2026-12-25): (b) declaration words and anchors in a scope common themes don't colour red; not built
+- Status: fixed (125af55): as decided, (b): declarations are `storage.modifier.declaration.lane`, contract words and the proof marks `keyword.control.contract.lane`, the anchors `all`, `first`, `last` `constant.language.anchor.lane`; checked with VS Code's own engine and themes (`editors/vscode/test/colours.js`, which LN-1518's check now is) on the repository's 227 Lane files and the owner's 11: 0 red characters of code in Dark 2026, Light 2026, Dark+ and Light+ (98,757 in each of Dark 2026 and Light 2026 before), but Light+'s context names, LN-1680
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("`procedure`, `constant`, `first` all still linted in red"); LN-1518
 - Rules: LN-1518, LN-1565
 
@@ -12193,8 +12200,37 @@ sets colours for Lane's scopes in Dark 2026 only (intrusive). Also: the
 owner runs extension 0.1.1; the repository is at 0.3.0. Recommended:
 (b), and repeat LN-1518's check in Dark 2026 and Light 2026.
 
+Built (b) with these scopes. Compared: TypeScript's grammar has `const`
+and `function` as `storage.type`, Python's `def` too, Rust's `fn` and
+`let` as `keyword.other` and `struct` as `storage.type`: all red in
+Dark 2026, where only their density differs from Lane's. Java and C
+put modifiers (`public`, `static`, `const`) in `storage.modifier`, which
+Dark 2026 and Light 2026 take from Dark+ and Light+ (blue), as they take
+`keyword.control` (purple) and `constant.language` (blue). Declarations
+went to `storage.modifier` rather than `keyword.control`, so they keep
+Dark+'s and Light+'s blue and stay apart from the control words'
+purple; the anchors are positions, so `constant.language`, as `true`.
+Scopes now, in Dark 2026 / Light 2026 / Dark+ / Light+: declarations
+`#569cd6` / `#0000ff` / `#569cd6` / `#0000ff`; control and contract
+words and proof marks `#c586c0` / `#af00db` / `#c586c0` / `#af00db`;
+anchors and `true`, `false`, `null` the declarations' blue; context
+names `#7ee787` / `#116329` / `#569cd6` / `#800000`; unit parts and
+declared types `#4ec9b0` / `#267f99` / `#4ec9b0` / `#267f99`; routines
+`#d2a8ff` / `#8250df` / `#dcdcaa` / `#795e26`; constants `#79c0ff` /
+`#0550ae` / `#4fc1ff` / `#0070c1`; values `#c9d1d9` / `#1f2328` /
+`#9cdcfe` / `#001080`; numbers `#b5cea8` / `#098658` / `#b5cea8` /
+`#098658`; operators `#d4d4d4` / `#000000` / `#d4d4d4` / `#000000`;
+comments `#8b949e` / `#6e7781` / `#6a9955` / `#008000`; strings
+`#a5d6ff` / `#0a3069` / `#ce9178` / `#a31515`; escapes `#d7ba7d` /
+`#ee0000` / `#d7ba7d` / `#ee0000` (the light themes' escape red, for
+every language); the grammar's error marks the themes' error colours.
+Vim needs nothing: its
+groups (`StorageClass`, `Statement`, `PreProc`, `Keyword`) are not red
+in its default schemes. Third-party themes that colour every
+`keyword` and `storage` alike (GitHub Dark, Monokai) still do.
+
 #### LN-1665: L0307 marks a loop as wrongly named while it is being written
-- Status: open
+- Status: fixed (125af55): as (a), through LN-1658: the `restart` is written with the loop's `{`, so L0307 has nothing to report while the body is written
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("linting error for loop context name")
 - Rules: R39, L0307; LN-1658
 
@@ -12205,7 +12241,7 @@ until the next save. Options: (a) LN-1658 (the editor writes the
 `restart`); (b) L0307 a warning; (c) as now. Recommended: (a).
 
 #### LN-1666: A name's unit part is coloured only once a letter follows `__`
-- Status: open
+- Status: fixed (125af55): VS Code's grammar and dimming and Vim colour a name's unit part from its `__` (`speed__`, `MAX__`, `total__(`), and a named number being typed (`5__`, `5__count`, `5__count_`) as a named number, the rest left to `lane check`; `5_` alone stays an error mark, as `12_` is (LN-1565)
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("change syntax highlighting as soon as `__` is written")
 - Rules: LN-1560, LN-1562
 
@@ -12218,7 +12254,7 @@ check`. Compared: Rust's grammar colours any number suffix and leaves
 a bad one to rustc.
 
 #### LN-1667: Enter doesn't indent a continued line twice
-- Status: open
+- Status: fixed (125af55): an on-type formatter on Enter (`editor.formatOnType`, turned on for Lane): in an unfinished statement two levels in from its first line, later lines there too; after its `;` back at its first line's level; after its `{` one level in, and a `}` below at the first line's level; list items in braces, comments and proof lines kept; setting `lane.indent.continuation`
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: R117
 
@@ -12230,8 +12266,11 @@ Compared: VS Code has no continuation indent of its own; C and C++ get
 it from clang-format (`ContinuationIndentWidth`), JetBrains IDEs from a
 setting.
 
+Built: the on-type formatter. IntelliJ's default for Java, a
+continuation indent of 8 with an indent of 4, is the same two levels.
+
 #### LN-1668: Enter inside a comment doesn't continue it
-- Status: open
+- Status: fixed (125af55): VS Code's own rule for `//` (C++, Rust, Go, TypeScript: `// ` when text follows the cursor), and `/// ` after any `///` line with text, as rust-analyzer does, so an empty `///` line ends the comment
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: none
 
@@ -12239,8 +12278,13 @@ To do: VS Code's own rule for `//` in C++, Rust, Go and TypeScript (an
 `onEnterRule` that writes `// ` when text follows the cursor), and one
 for `///`.
 
+Compared: C++, Rust, Go and TypeScript in VS Code continue `//` only
+when text follows the cursor (splitting a comment); rust-analyzer
+continues `///` on every Enter, and C#'s tools do for `///`. Built the
+first for `//`, the second for `///` while the line has text.
+
 #### LN-1669: TODO isn't highlighted in VS Code
-- Status: open
+- Status: fixed (125af55): a decoration on `TODO`, `FIXME` and `XXX` in comments, bold, in the extension's colour `lane.todoForeground` (a theme or `workbench.colorCustomizations` changes it), with a mark beside the scroll bar; setting `lane.todo.highlight`
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: none
 
@@ -12250,8 +12294,13 @@ would be red, LN-1664). To do: a decoration for `TODO`, `FIXME` and
 `XXX` in comments with a colour the extension contributes
 (`lane.todoForeground`), which a theme can change.
 
+Compared: JetBrains IDEs mark TODO in comments themselves, Vim through
+its `Todo` group, VS Code only through extensions such as Todo Tree,
+which use decorations for the same reason: no scope is safe in every
+theme. Colours chosen: `#E2C08D` dark, `#8A6100` light.
+
 #### LN-1670: `{` typed before a string's closing quote doesn't close
-- Status: open
+- Status: fixed (125af55): `"` added to `autoCloseBefore` (with VS Code's default characters)
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: none
 
@@ -12262,7 +12311,7 @@ whose default lacks `"`, so `{` typed just before a text's closing quote
 for `${`.
 
 #### LN-1671: The second level of bracket colours looks red
-- Status: open
+- Status: fixed (125af55): as (a), `colorizedBracketPairs` is `()` and `[]`
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("the purple nested braces look a bit like red")
 - Rules: LN-1664
 
@@ -12273,6 +12322,9 @@ Dark 2026's keywords. An extension may choose which pairs are coloured
 the owner's colour setting (`editorBracketHighlight.foreground2`)
 in the README. Recommended: (a).
 
+Compared: HTML's configuration colours no pairs, C#'s and TypeScript's
+add `<>`; Lane's braces are named by the context, so it takes (a).
+
 #### LN-1672: A typed `]` makes a second `]`
 - Status: open (to reproduce with the owner)
 - Source: owner, AoC 2026 day 4, 2026-12-25
@@ -12281,11 +12333,12 @@ in the README. Recommended: (a).
 Nothing in the extension handles `[` or `]`. VS Code types over a
 closing bracket only while it tracks it as one it added: Enter inside
 the pair, a selection, or moving out of it ends that. To ask: the keys
-typed. The `}` the extension adds with a context's end is a snippet,
-not tracked, so a `}` typed over it doubles too.
+typed. The `}` the extension writes with a context's end is not
+tracked either, so a `}` typed over it doubles too; since LN-1658 the
+cursor is on the body line, not before that `}`.
 
 #### LN-1673: No names offered inside a hole
-- Status: open
+- Status: fixed (125af55): (a) a hole's inside is `meta.embedded.line.lane` and the hole `other` in `tokenTypes`, its braces `punctuation.definition.template-expression` (blue in all four themes, as TypeScript's); (b) inside a hole, a completion provider offers the routine's variables, constants and for-each items declared above the line, its parameters, and the file's constants and functions, nearest first, and leaves a field after `.` to VS Code's word suggestions; (c) remains with design notes 13
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: none
 
@@ -12297,8 +12350,17 @@ word suggestions, bracket closing and matching work there; (b) a
 completion provider offering the names declared above the cursor;
 (c) a `lane lsp` for completion by scope (design notes 13).
 
+Compared: TypeScript marks `${}`'s inside `meta.embedded.line.ts` and its
+braces `punctuation.definition.template-expression`; Python's grammar
+scopes an f-string's holes `meta.fstring` and colours their code as
+code. Built
+both parts of (a) as TypeScript does, and (b) without scopes: names of
+blocks already ended are offered too, and `lane check` says if one is
+used. Only inside holes, since a provider's suggestions replace VS
+Code's word suggestions, which in code also give keywords and fields.
+
 #### LN-1674: Spaces on blank lines
-- Status: decided (owner, 2026-12-25): (a) the extension trims line ends on save, and R117 says a line ends at its last visible character; not built
+- Status: fixed (125af55): as decided, (a): the extension's defaults for `[lane]` turn on `files.trimTrailingWhitespace` and `files.insertFinalNewline`, and R117 says a line ends at its last visible character, the formatter removing the rest
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("what should we do about white space in indented blank lines?")
 - Rules: R117
 
@@ -12311,3 +12373,43 @@ error in `lane check`; (c) as now. Compared: gofmt and rustfmt remove
 them; GNAT's `-gnatyb` style check and Python's pycodestyle (W293)
 flag them. Recommended: (a); a string can't run past a line's end, so
 trimming changes no value.
+
+Built as VS Code's own language support sets a language's editing
+defaults, through `configurationDefaults`: `[go]` and `[makefile]` get
+tabs, `[yaml]` two spaces, `[shellscript]` its line ends; `[lane]` gets
+trimmed line ends and a final newline, with four spaces (R117).
+
+#### LN-1680: Light+ shows context names in its dark red
+- Status: decision needed
+- Source: building LN-1664, 2026-12-25
+- Rules: LN-1012, LN-1518, LN-1664
+
+A context's name is `entity.name.tag.context.lane`, which Light+ shows
+`#800000`, the dark red it gives HTML tags: 125,225 characters of the
+repository's Lane files (`loop_walk`, `context_kind`), the only red in
+code `editors/vscode/test/colours.js` finds in the four default themes
+(it reports them as known). Dark 2026 and Light 2026 show tags green,
+Dark+ blue. Options: (a) as now; (b) `entity.name.label`, the scope C's
+and Rust's grammars give a label, which Dark+ and Light+ show as plain
+text (`#c8c8c8`, black), so a context name loses its colour; (c)
+`entity.name.section`, orange in Dark 2026 and plain in Dark+.
+Compared: Rust's loop labels (`'outer`) and C's `goto` labels are
+labels in their grammars and plain in Dark+. Recommended: (a); the
+owner uses Dark 2026, and a context name's colour helps more than
+Light+'s red hurts.
+
+#### LN-1681: The extension's typing features are tried on a stand-in for VS Code
+- Status: open
+- Source: building LN-1658 and LN-1667, 2026-12-25
+- Rules: none
+
+`editors/vscode/test/extension.test.js` runs `extension.js` against a
+stand-in for VS Code's API: it types a context's `{`, presses Enter and
+asks for a hole's names, and checks the text and cursor. What VS Code
+does around them (its own indentation before the on-type formatter, the
+cursor after the formatter's edit, the onEnterRules, the suggestions
+widget in a hole) was not tried in a running VS Code. Options: (a) try
+them by hand on the next install; (b) tests with `@vscode/test-electron`,
+which downloads a VS Code of its own and runs the extension in it, as
+the extensions of TypeScript and Rust do; (c) as now. Recommended: (a)
+now, (b) when the extension gets a `package.json` build.
