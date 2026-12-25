@@ -94,8 +94,10 @@ pub(super) struct Evaluator {
     /// as one of the program's own file does (LN-1590).
     pub(super) merged: Option<u16>,
     /// What the launch read from the file system: the modules, recipes and
-    /// bakery as the running program was built from them (LN-1722).
-    pub(super) reads: Option<Rc<crate::project::Reads>>,
+    /// bakery as the running program was built from them (LN-1722); and
+    /// the modules as checked for the first expression, for each later one
+    /// that changes none (LN-1721).
+    pub(super) kept: Option<crate::project::Kept>,
     /// The launch's target (LN-1595), which the expression is checked for
     /// too.
     pub(super) options: crate::project::Options,
@@ -128,7 +130,7 @@ impl Evaluator {
             arguments,
             cache: HashMap::new(),
             merged: None,
-            reads: None,
+            kept: None,
             options: crate::project::Options::default(),
         }
     }
@@ -328,7 +330,13 @@ fn compile(
         &s.evaluator.path,
         &text,
         &s.evaluator.options,
-        s.evaluator.reads.clone(),
+        s.evaluator
+            .kept
+            .as_ref()
+            .map(|kept| crate::project::Earlier {
+                kept,
+                same_modules: home == 0,
+            }),
         &mut add,
     )
     .map_err(|e| format!("cannot check `{expression}`: {}", e.message))?;

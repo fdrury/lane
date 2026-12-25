@@ -765,7 +765,7 @@ impl Session {
         // program, that program's file second (`project::load_with`), so
         // an expression goes in a job's routine as in the scenario's.
         self.evaluator.merged = loaded.tests.as_ref().map(|_| 1);
-        self.evaluator.reads = Some(loaded.reads.clone());
+        self.evaluator.kept = Some(crate::project::Kept::new(loaded.reads.clone()));
         self.evaluator.options = options;
         Ok(Prepared::Run(Box::new(Launch {
             ir,

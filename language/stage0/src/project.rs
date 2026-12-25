@@ -48,6 +48,7 @@
 //!   engines and the native back end then run one ordinary program, and
 //!   every span still says which file it came from.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -196,6 +197,49 @@ pub struct Reads {
     recipes: HashMap<PathBuf, Result<Vec<PathBuf>, String>>,
     hashes: HashMap<PathBuf, Result<String, String>>,
     canonical: HashMap<PathBuf, Result<PathBuf, String>>,
+}
+
+/// What `lane debug` keeps from its launch's load for each expression's
+/// (LN-1721, LN-1722): what the launch read from the file system, and the
+/// modules as the first expression's load checked them.
+pub struct Kept {
+    reads: Rc<Reads>,
+    modules: RefCell<Option<Modules>>,
+}
+
+impl Kept {
+    pub fn new(reads: Rc<Reads>) -> Kept {
+        Kept {
+            reads,
+            modules: RefCell::new(None),
+        }
+    }
+}
+
+/// What a load may take from an earlier one.
+#[derive(Clone, Copy)]
+pub struct Earlier<'k> {
+    pub kept: &'k Kept,
+    /// The splice leaves every module's body as it is, so the modules
+    /// check as they did in the load that kept them (LN-1721).
+    pub same_modules: bool,
+}
+
+/// The modules a load checked and what loading them added to the loader,
+/// to be added again by a load of the same files that imports the same
+/// (LN-1721): the program's own `use` lines, as written, and how many
+/// files and recipes were loaded before them, which numbers the modules'
+/// files; then what `Loader::resolve` gave and added.
+struct Modules {
+    key: (String, usize, usize),
+    found: (Vec<Imported>, Vec<Resolved>, Vec<Item>),
+    files: Vec<SourceFile>,
+    recipes: Vec<Recipe>,
+    diags: Vec<Diagnostic>,
+    modules: HashMap<String, Option<Rc<Module>>>,
+    order: Vec<String>,
+    canonical: HashMap<String, PathBuf>,
+    liners: HashMap<String, String>,
 }
 
 /// The file system as a load sees it: the answers kept from an earlier
@@ -557,22 +601,71 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     load_spliced(path, source, options, None, &mut |_, _| {})
 }
 
+/// The modules' items for `uses`, loaded and checked (`Loader::resolve`),
+/// or, when `earlier` says nothing changed them, as an earlier load of the
+/// same files with the same `use` lines left them (LN-1721).
+#[allow(clippy::type_complexity)]
+fn modules_for(
+    ld: &mut Loader<'_>,
+    earlier: Option<Earlier<'_>>,
+    uses: &[Use],
+    recipes: &[Recipe],
+) -> Result<(Vec<Imported>, Vec<Resolved>, Vec<Item>), String> {
+    let Some(kept) = earlier.filter(|e| e.same_modules).map(|e| e.kept) else {
+        return ld.resolve(uses, recipes, None);
+    };
+    let key = (
+        format!("{uses:?}"),
+        ld.sources.files.len(),
+        ld.sources.recipes.len(),
+    );
+    if let Some(m) = kept.modules.borrow().as_ref().filter(|m| m.key == key) {
+        ld.sources.files.extend(m.files.iter().cloned());
+        ld.sources.recipes.extend(m.recipes.iter().cloned());
+        ld.diags.extend(m.diags.iter().cloned());
+        ld.modules.clone_from(&m.modules);
+        ld.order.clone_from(&m.order);
+        ld.canonical.clone_from(&m.canonical);
+        ld.liners.clone_from(&m.liners);
+        return Ok(m.found.clone());
+    }
+    let (files, recipes_before, diags) = (
+        ld.sources.files.len(),
+        ld.sources.recipes.len(),
+        ld.diags.len(),
+    );
+    let found = ld.resolve(uses, recipes, None)?;
+    *kept.modules.borrow_mut() = Some(Modules {
+        key,
+        found: found.clone(),
+        files: ld.sources.files[files..].to_vec(),
+        recipes: ld.sources.recipes[recipes_before..].to_vec(),
+        diags: ld.diags[diags..].to_vec(),
+        modules: ld.modules.clone(),
+        order: ld.order.clone(),
+        canonical: ld.canonical.clone(),
+        liners: ld.liners.clone(),
+    });
+    Ok(found)
+}
+
 /// `load_with`, with `splice` given the file's own program as parsed (a
 /// test program's with the tested program's file joined to it), and then
 /// each module's body, each with its file's number, before anything
 /// checks it: `lane debug` adds the routine it makes up to evaluate an
 /// expression in (LN-1591), in the file of the routine the program is
-/// stopped in (LN-1720). With `kept`, what an earlier load
-/// read (`Loaded::reads`), every file is read as it was then (LN-1722).
+/// stopped in (LN-1720). With `earlier`, what an earlier load kept, every
+/// file is read as it was then (LN-1722), and the modules are checked
+/// again only if the splice changes one (LN-1721).
 pub fn load_spliced(
     path: &Path,
     source: &str,
     options: &Options,
-    kept: Option<Rc<Reads>>,
+    earlier: Option<Earlier<'_>>,
     splice: &mut dyn FnMut(&mut Program, u16),
 ) -> Result<Loaded, LoadError> {
     let mut disk = Disk {
-        kept,
+        kept: earlier.map(|e| e.kept.reads.clone()),
         reads: Reads::default(),
     };
     let shown_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -727,7 +820,7 @@ pub fn load_spliced(
         parsed.program.items = items;
     }
     let uses = parsed.program.uses.clone();
-    let (imported, resolved, types) = ld.resolve(&uses, &recipes, None)?;
+    let (imported, resolved, types) = modules_for(&mut ld, earlier, &uses, &recipes)?;
     let mut items = types;
     items.append(&mut parsed.program.items);
     parsed.program.items = items;
@@ -949,6 +1042,7 @@ fn shown_parent(shown: &Path) -> PathBuf {
 }
 
 /// An item the importer named in a `use` line, found in its module.
+#[derive(Clone)]
 struct Resolved {
     module: String,
     /// The item's name in the importer: its new name if the `use` line
@@ -2577,4 +2671,61 @@ fn shape(e: &Expr) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    /// LN-1721, LN-1722: a load given what an earlier one kept reads the
+    /// files as that one read them, and takes the modules it checked when
+    /// nothing changed them, to the same program.
+    #[test]
+    fn a_load_takes_the_modules_an_earlier_one_checked() {
+        let dir = std::env::temp_dir().join(format!("lane-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("common")).unwrap();
+        std::fs::write(dir.join(BAKERY), "").unwrap();
+        std::fs::write(
+            dir.join("common").join("twice.liner"),
+            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("common").join("twice.lane"),
+            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return n__count_i * 2__count_i;\n}\n",
+        )
+        .unwrap();
+        let source = "use local common::twice { twice__count_i };\n\nprocedure main(void) {\n    write_output(\"{twice__count_i(4__count_i)}\\n\");\n    return;\n}\n";
+        let path = dir.join("main.lane");
+        std::fs::write(&path, source).unwrap();
+        let first = load(&path, source).unwrap();
+        assert!(first.diags.is_empty(), "{:#?}", first.diags);
+        let kept = Kept::new(first.reads.clone());
+        // Edited since: not read again.
+        std::fs::write(dir.join("common").join("twice.lane"), "not Lane").unwrap();
+        let options = Options::default();
+        let names = |l: &Loaded| -> Vec<String> {
+            l.program
+                .items
+                .iter()
+                .filter_map(item_text)
+                .map(str::to_string)
+                .collect()
+        };
+        for same_modules in [true, true, false] {
+            let earlier = Earlier {
+                kept: &kept,
+                same_modules,
+            };
+            let again =
+                load_spliced(&path, source, &options, Some(earlier), &mut |_, _| {}).unwrap();
+            assert!(again.diags.is_empty(), "{:#?}", again.diags);
+            assert!(kept.modules.borrow().is_some());
+            assert_eq!(names(&again), names(&first));
+            let files = |l: &Loaded| -> Vec<(String, String)> { l.sources.file_table() };
+            assert_eq!(files(&again), files(&first));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

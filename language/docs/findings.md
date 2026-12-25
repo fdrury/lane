@@ -7297,6 +7297,24 @@ statement. Compared: LLDB compiles each expression with Clang, which
 is known to take noticeable time too; Delve's own evaluator and
 Python's `compile` take an expression alone and are quick.
 
+Measured on 2016 day 21 (541 lines, importing `common::parsing`, 399
+lines) with release builds, 2026-12-25, seven runs each on a busy
+machine, medians (fastest in brackets): an expression after the first,
+at the same place or a new one, took about 135 ms (72 to 88 ms) and now
+takes about 60 ms (36 to 43 ms); the first expression after the launch
+about 150 ms (100 ms), now about 100 ms (68 ms). Two things changed:
+the files the launch read are kept (LN-1722), so the bakery's checks
+(each program block's file, each dependency's hash) and the recipes no
+longer touch the disk, which was a fifth to a quarter of the time; and
+the modules are checked once, for the first expression, and taken as
+checked by each later one whose routine isn't in a module
+(`project::Kept`), since an expression in the program's own file
+changes no module. What is left is the program's own file, checked and
+lowered whole: about 35 to 55 ms of the 60, most of it the range
+analysis. An expression in a routine of a module (LN-1720) checks the
+modules again, as that module changes: about twice the time. Going
+further is (b), a checker that takes one routine at a time.
+
 #### LN-1722: `evaluate` reads the modules, recipes and bakery from disk again
 - Status: open
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
