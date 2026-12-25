@@ -21,8 +21,12 @@ constant SIGNED_EXPONENT_DIGIT__COUNT_I := 2__count_i;
 // of one letter, `_`, and the letter of the form: `x_i` (LN-1144).
 constant NAME_MARK_LENGTH__COUNT_I := 2__count_i;
 constant SHORTEST_NAME__COUNT_I := 3__count_i;
-// A whole number is at most 2^63 - 1, so its 64th bit is clear.
-constant SIGN_BIT_SHIFT__COUNT_I := 63__count_i;
+// A whole number written in binary or hex and named is at most 2^127 - 1
+// (CODE_LIMIT__COUNT_I, LN-1576), as one in decimal is: of 127 bits at
+// most.
+constant CODE_BIT_LIMIT__COUNT_I := 127__count_i;
+constant HEX_BASE__COUNT_I := 16__count_i;
+constant BINARY_BASE__COUNT_I := 2__count_i;
 
 // A bit pattern's digits: hex digits hold four bits each, binary one;
 // at most 16 hex or 64 binary digits count, not including leading
@@ -561,17 +565,25 @@ function form_letter__count_i(name__byte[], letter__count_i range -1__count_i ..
     return 0;
 }
 
+// How many bits a digit other than 0 takes, of the four a hex digit
+// holds: 1 for 1, 2 for 2 and 3, 3 for 4 to 7, 4 for 8 to 15.
+function digit_bits__count_i(digit__count_i range 1__count_i .. 15__count_i)
+        range 1__count_i .. HEX_DIGIT_BITS__COUNT_I {
+    return 4__count_i if digit__count_i >= 8__count_i;
+    return 3__count_i if digit__count_i >= 4__count_i;
+    return 2__count_i if digit__count_i >= 2__count_i;
+    return 1__count_i;
+}
+
 // Whether a binary or hex number's digits are a whole number stage 0
 // takes (LN-994): at least one digit, each of its base, `_` anywhere
-// between, and at most 2^63 - 1.
+// between, and at most 2^127 - 1 (LN-1576), so at most 127 bits from its
+// first digit other than 0.
 function code_digits__flag(written__byte[], hex__flag) {
     variable digits__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
-    variable significant__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
-    variable limit__count_i range 0 .. BINARY_DIGIT_LIMIT__COUNT_I := BINARY_DIGIT_LIMIT__COUNT_I;
-    variable value__bits64 := NO_BITS__BITS64;
+    variable bits__count_i range 0 .. CODE_BIT_LIMIT__COUNT_I := 0;
     variable shift__count_i range 0 .. HEX_DIGIT_BITS__COUNT_I := 1__count_i;
     start context_base if hex__flag {
-        limit__count_i := HEX_DIGIT_LIMIT__COUNT_I;
         shift__count_i := HEX_DIGIT_BITS__COUNT_I;
         leave context_base;
     } end context_base;
@@ -581,33 +593,36 @@ function code_digits__flag(written__byte[], hex__flag) {
         restart loop_digits if CODE__COUNT_I == character_code("_");
         return false if DIGIT__COUNT_I_N is null;
         digits__count_i := digits__count_i + 1__count_i;
-        start context_significant if (DIGIT__COUNT_I_N != 0) or (significant__count_i > 0) {
-            significant__count_i := significant__count_i + 1__count_i;
+        start context_significant if bits__count_i > 0 {
+            return false if bits__count_i > (CODE_BIT_LIMIT__COUNT_I - shift__count_i);
+            bits__count_i := bits__count_i + shift__count_i;
             leave context_significant;
         } end context_significant;
-        return false if significant__count_i > limit__count_i;
-        value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
+        start context_first if (bits__count_i == 0) and (DIGIT__COUNT_I_N != 0) {
+            bits__count_i := digit_bits__count_i(DIGIT__COUNT_I_N);
+            leave context_first;
+        } end context_first;
         restart loop_digits;
     } end loop_digits;
-    return (digits__count_i > 0) and (to_count(value__bits64 >> SIGN_BIT_SHIFT__COUNT_I) == 0);
+    return digits__count_i > 0;
 }
 
 // The value of a binary or hex number's digits, `_` anywhere between,
-// which `code_digits__flag` takes.
-function code_value__bits64(written__byte[], hex__flag) {
-    variable value__bits64 := NO_BITS__BITS64;
-    variable shift__count_i range 0 .. HEX_DIGIT_BITS__COUNT_I := 1__count_i;
+// which `code_digits__flag` takes: computed in 128 bits (LN-1576).
+function code_value__count_i(written__byte[], hex__flag) range 0 .. CODE_LIMIT__COUNT_I {
+    variable value__count_i range 0 .. CODE_LIMIT__COUNT_I := 0;
+    variable base__count_i range BINARY_BASE__COUNT_I .. HEX_BASE__COUNT_I := BINARY_BASE__COUNT_I;
     start context_base if hex__flag {
-        shift__count_i := HEX_DIGIT_BITS__COUNT_I;
+        base__count_i := HEX_BASE__COUNT_I;
         leave context_base;
     } end context_base;
     start loop_digits for byte__byte in written__byte {
         constant DIGIT__COUNT_I_N := bits_digit__count_i_n(to_count(byte__byte), hex__flag);
         restart loop_digits if DIGIT__COUNT_I_N is null;
-        value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
+        value__count_i := (value__count_i * base__count_i) + DIGIT__COUNT_I_N;
         restart loop_digits;
     } end loop_digits;
-    return value__bits64;
+    return value__count_i;
 }
 
 // A bit pattern: `0x` or `0b`, then every letter, digit, and `_`; or,
@@ -629,9 +644,9 @@ function bits__scan(source__byte[], state__lexer_state) {
         return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, REFUSED_CODE__COUNT_I, NO_BITS__BITS64, END__CURSOR)
                 if (not WHOLE__FLAG) or (not code_digits__flag(source__byte[first + DIGITS__CURSOR.at__count_i
                     .. first + (NAME_MARK__CURSOR.at__count_i - 1__count_i)], HEX__FLAG));
-        value__bits64 := code_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i
-                .. first + (NAME_MARK__CURSOR.at__count_i - 1__count_i)], HEX__FLAG);
-        return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, NAMED_CODE__COUNT_I, value__bits64, END__CURSOR);
+        // Its value, of up to 127 bits, is `code_value__count_i` of its
+        // digits (LN-1576); the token holds none.
+        return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, NAMED_CODE__COUNT_I, NO_BITS__BITS64, END__CURSOR);
     } end context_named;
     value__bits64 := bits_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i
             .. first + (END__CURSOR.at__count_i - 1__count_i)], HEX__FLAG);

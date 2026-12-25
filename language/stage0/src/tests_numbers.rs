@@ -487,19 +487,28 @@ procedure main(void) {
 "#;
     assert_eq!(codes(src), Vec::<&str>::new(), "{:?}", diags(src));
     assert_eq!(run(src).unwrap(), "4095 255 4095 0\nnot available\n");
-    // The largest whole number fits; one more doesn't (L0106).
-    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF__count_i;
+    // The largest whole number fits, 2^127 - 1 (LN-1576), held in 128
+    // bits as a decimal one beyond 64 bits is, on both engines; one more
+    // doesn't (L0106).
+    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i;
+constant WORD__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF__count_i;
+constant BITS__COUNT_I := 0b1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i;
 procedure main(void) {
-    write_output("{TOP__COUNT_I}\n");
+    write_output("{TOP__COUNT_I} {WORD__COUNT_I} {BITS__COUNT_I}\n");
     return;
 }
 "#;
-    assert_eq!(run(largest).unwrap(), "9223372036854775807\n");
-    let d = diags("constant TOP__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF__count_i;\n");
+    assert_eq!(codes(largest), Vec::<&str>::new(), "{:?}", diags(largest));
+    assert_eq!(
+        run(largest).unwrap(),
+        "170141183460469231731687303715884105727 18446744073709551615 18446744073709551616\n"
+    );
+    let d = diags("constant TOP__COUNT_I := 0x8000_0000_0000_0000_0000_0000_0000_0000__count_i;\n");
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0106"]);
     assert!(
-        d[0].message
-            .contains("`0xFFFF_FFFF_FFFF_FFFF__count_i` is beyond the largest whole number"),
+        d[0].message.contains(
+            "`0x8000_0000_0000_0000_0000_0000_0000_0000__count_i` is beyond the largest whole number"
+        ),
         "{}",
         d[0].message
     );

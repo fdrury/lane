@@ -9,11 +9,16 @@
 // the repository, coreutils' numfmt.lane, is 135_232 bytes.
 constant SOURCE_LIMIT__COUNT_I := 1_048_576__count_i;
 
+// The largest whole number written in binary or hex and named, 2^127 - 1
+// (LN-1576), as for one in decimal.
+constant CODE_LIMIT__COUNT_I := 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+
 // What a number token's `keyword__count_i` says (LN-1144): 0 for a bare
 // number; NAMED_NUMBER__COUNT_I for a named one, whose unit and letter
 // follow its digits and `__` (`5__metres_i`); NAMED_CODE__COUNT_I for a
-// whole number written in binary or hex and named, whose value is the
-// token's `value__bits64` (`0xFFF__kilopascals_i`); and
+// whole number written in binary or hex and named, whose value, of up to
+// 127 bits, `code_value__count_i` gives from its digits
+// (`0xFFF__kilopascals_i`, LN-1576); and
 // REFUSED_CODE__COUNT_I for one of those stage 0 refuses (L0106, L0312),
 // which it lists as 0.
 constant NAMED_NUMBER__COUNT_I := 1__count_i;
@@ -117,3 +122,8 @@ function text_step__text_step(source__byte[], cursor__cursor);
 // The offset of a hole's first `:` outside brackets, or its length if it
 // names no format (LN-1240).
 function format_colon__count_i(inner__byte[]) range 0 .. SOURCE_LIMIT__COUNT_I;
+
+// The value of a binary or hex number's digits after `0x` or `0b`, `_`
+// anywhere between, where the token is a named one stage 0 takes
+// (NAMED_CODE__COUNT_I): computed in 128 bits (LN-1576).
+function code_value__count_i(written__byte[], hex__flag) range 0 .. CODE_LIMIT__COUNT_I;

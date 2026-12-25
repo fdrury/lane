@@ -324,13 +324,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       lost `-` shows, and only a float has one (`1.0e+3__count_q` is this error). C, \
       Rust and Fortran write `6.022e23` with the sign optional; Ada writes `6.022E+23` \
       and allows `E23` too. A named float has no `f` (LN-1144; its form is L0312). A \
-      whole number written in binary or hex and named (LN-994, LN-1144) is at most 2^63 \
-      - 1 (`0x7FFF_FFFF_FFFF_FFFF__count_i`): `constant ALL_ONES__COUNT_I := \
-      0xFFFF_FFFF_FFFF_FFFF__count_i;` is this error, and a 64-bit raw code belongs in a \
-      bit pattern (`ALL_ONES__BITS64`). A whole number written in decimal is at most 128 \
+      whole number written in binary or hex and named (LN-994, LN-1144) is at most 2^127 \
+      - 1 (`0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i`, LN-1576), as one in \
+      decimal is: `constant TOO_BIG__COUNT_I := \
+      0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i;` is this error. A whole number \
+      written in decimal is at most 128 \
       bits (LN-1343, LN-1403): one beyond 64 bits is a 128-bit one, as a range beyond 64 \
       bits makes a value one (L0866), up to \
-
       `170_141_183_460_469_231_731_687_303_715_884_105_727`, and \
       `170_141_183_460_469_231_731_687_303_715_884_105_728` only straight after a `-`, \
       the least whole number; `constant BIG__COUNT_I := \
@@ -1826,7 +1826,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       there: `start context_new if not m.contains(k) { ... } end context_new;` adds it, and \
       `m[k] := ...` updates it.",
     ),
-
     (
         "L1019",
         "Not a character code (run time)",

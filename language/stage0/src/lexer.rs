@@ -1033,9 +1033,10 @@ fn lex_in(
                 }
                 let name = source[from..c.pos].to_ascii_lowercase();
                 let t = make(&c, Tok::Int("0".into()));
-                let value = u64::from_str_radix(&digits, radix)
+                // Up to 2^127 - 1, as a decimal one (LN-1576).
+                let value = u128::from_str_radix(&digits, radix)
                     .ok()
-                    .filter(|v| *v <= i64::MAX as u64 && !digits.is_empty());
+                    .filter(|v| *v <= i128::MAX as u128 && !digits.is_empty());
                 let wanted = grouped(&digits, 4);
                 if value.is_some() && written != wanted {
                     let prefix = &source[begin..start];
@@ -1055,7 +1056,7 @@ fn lex_in(
                                 t.span,
                                 format!("`{}` is beyond the largest whole number", &source[begin..c.pos]),
                             )
-                            .with_help("a whole number written in binary or hex is at most 2^63 - 1 (`0x7FFF_FFFF_FFFF_FFFF`), as one in decimal is (LN-1343)"),
+                            .with_help("a whole number written in binary or hex is at most 2^127 - 1 (`0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF`), as one in decimal is (LN-1343, LN-1576)"),
                         );
                         Tok::Int("0".into())
                     }

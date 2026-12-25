@@ -9,7 +9,7 @@
 // Run: lane run tokens.lane -- FILE.lane
 
 use local lexer { SOURCE_LIMIT__COUNT_I, START__LEXER_STATE, KEYWORDS__KEYWORD_WORD, scanned__scan, text_step__text_step,
-        format_colon__count_i, NAMED_NUMBER__COUNT_I, REFUSED_CODE__COUNT_I };
+        format_colon__count_i, NAMED_NUMBER__COUNT_I, REFUSED_CODE__COUNT_I, code_value__count_i };
 
 // The most tokens and comments one file may hold. numfmt.lane, the
 // largest file in the repository, has about 30_000 tokens.
@@ -38,6 +38,8 @@ constant CASE_SHIFT__COUNT_I := 32__count_i;
 
 // The `__` between a named number and its name (LN-1144).
 constant NAME_MARK_LENGTH__COUNT_I := 2__count_i;
+// A binary or hex number's `0x` or `0b` before its digits.
+constant CODE_PREFIX__COUNT_I := 2__count_i;
 
 // The printable ASCII codes, space to `~`: other bytes are written
 // `\xHH`.
@@ -158,12 +160,19 @@ procedure write_code(source__byte[], token__token) {
     constant START__COUNT_I := token__token.start__cursor.at__count_i;
     constant LENGTH__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
     constant DIGITS__COUNT_I := number_length__count_i(source__byte, START__COUNT_I, LENGTH__COUNT_I);
-    constant VALUE__COUNT_I := to_count(token__token.value__bits64);
     start context_refused if token__token.keyword__count_i == REFUSED_CODE__COUNT_I {
         write_output("0\n");
         return;
     } end context_refused;
-    write_output("{VALUE__COUNT_I} ");
+    start context_value {
+        // Its value, of up to 127 bits (LN-1576), from its digits after
+        // `0x` or `0b`.
+        constant VALUE__COUNT_I := code_value__count_i(source__byte[first + START__COUNT_I + CODE_PREFIX__COUNT_I
+                .. first + START__COUNT_I + (DIGITS__COUNT_I - 1__count_i)],
+                source__byte[first + START__COUNT_I + 1__count_i] == to_byte("x"));
+        write_output("{VALUE__COUNT_I} ");
+        leave context_value;
+    } end context_value;
     write_small(source__byte[first + START__COUNT_I + DIGITS__COUNT_I + NAME_MARK_LENGTH__COUNT_I
             .. first + START__COUNT_I + (LENGTH__COUNT_I - 1__count_i)]);
     write_output("\n");
