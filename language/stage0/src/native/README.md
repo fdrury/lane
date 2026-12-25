@@ -733,8 +733,15 @@ signature come from a SHA-256 of both files, never the clock.
   real value; floats, flags (`DW_ATE_boolean`) and characters; text as a
   structure of its length and its characters (`text[16]`), or, as a
   parameter, its characters in use; records as structures with their
-  fields as written; arrays with their counts (a parameter's read from
-  its length word), and, for a parameter that may be passed a block or
+  fields as written; arrays with their counts (a count known only when
+  running, a parameter's or text's characters in use, is an artificial
+  variable `counts__count_i__length`, `__length_0`, `__length_1`, ... for
+  several, whose place is the length word, and the array's type beside
+  the value names it by `DW_AT_count`, as Clang describes a C
+  variable-length array with `__vla_expr0`, LN-1734: LLDB reads a count
+  only so, and took an expression's own length for it; gdb lists the
+  variable among the locals, LLDB doesn't; LLDB shows only one such
+  dimension, LN-1760), and, for a parameter that may be passed a block or
   a column (R84), each dimension's `DW_AT_byte_stride` read from its
   step word, as gfortran describes an array section (LN-1616: gdb 10
   and LLDB here read the steps but show the elements as if laid out
@@ -816,7 +823,10 @@ when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
 - **DWARF build:** fixed point not at all (`(void) level__metres_q =
   <type does not have a size>`, and a record's fixed-point field is
   left out, LN-1612); an array whose length is known only when running
-  with the wrong length (LN-1734); the main procedure's values in static
+  with its length (`(long long[]) counts__count_i = ([0] = 7, ..., [4] =
+  4)`, `(unsigned char[]) words__text = "hello there"`, LN-1734), but one
+  with two such lengths (a block parameter) as rows of unknown length
+  (LN-1760); the main procedure's values in static
   memory only with `frame variable -g` (LN-1733).
 
 ## Stack

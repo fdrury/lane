@@ -1172,14 +1172,28 @@ fn routines_values_and_types_are_described() {
             .find(|d| d.offset > counts.offset && d.tag == 0x21)
             .unwrap();
         assert_eq!(sub.uint(0x37), Some(3));
-        // A parameter of any length: its count is read from its slot.
+        // A parameter of any length: its count is an artificial variable
+        // whose place is its length word, beside it in its routine, as
+        // Clang describes a variable-length array (LN-1734).
         let param = named(0x05, "counts__count_i");
         let arr = type_of(param);
+        assert_eq!(arr.depth, param.depth, "the array's type is beside it");
         let sub = dies
             .iter()
             .find(|d| d.offset > arr.offset && d.tag == 0x21)
             .unwrap();
-        assert!(matches!(sub.get(0x37), Some(Val::Block(_))), "{sub:?}");
+        let Some(Val::Ref(count)) = sub.get(0x37) else {
+            panic!("a count by reference: {sub:?}")
+        };
+        let count = by_offset[count];
+        assert_eq!(
+            (count.tag, count.name(), count.get(0x34)),
+            (0x34, Some("counts__count_i__length"), Some(&Val::Flag))
+        );
+        assert_eq!(count.depth, param.depth);
+        assert_eq!(type_of(count).name(), Some("count_i"));
+        // The length word follows the address, from the CFA.
+        assert_eq!(count.get(0x02), Some(&Val::Block(vec![0x91, 8])));
         // Its place: the address in its argument word.
         let Some(Val::Block(loc)) = param.get(0x02) else {
             panic!("a location")
@@ -1397,15 +1411,22 @@ fn a_parameter_that_may_be_a_view_has_its_steps() {
         let block = subranges("block__count_i", 0x05);
         assert_eq!(block.len(), 2);
         // The block's argument words: its address, its two lengths, then
-        // its two steps, from rbp + 16.
+        // its two steps, from rbp + 16: each count an artificial variable
+        // there (LN-1734), each step an expression reading it.
         for (k, d) in block.iter().enumerate() {
-            let breg = |at: u64| match d.get(at) {
-                Some(Val::Block(e)) => (e[0], e[1], e[2]),
-                other => panic!("{other:?}"),
-            };
             let o = 16 + 8 * (1 + k as u8);
-            assert_eq!(breg(0x37), (0x76, o, 0x06), "count: [rbp+{o}]");
-            assert_eq!(breg(0x51), (0x76, o + 16, 0x06), "stride");
+            let Some(Val::Ref(count)) = d.get(0x37) else {
+                panic!("{d:?}")
+            };
+            let count = by_offset[count];
+            let name = format!("block__count_i__length_{k}");
+            assert_eq!(count.name(), Some(name.as_str()));
+            // From the CFA, rbp + 16.
+            assert_eq!(count.get(0x02), Some(&Val::Block(vec![0x91, o - 16])));
+            let Some(Val::Block(e)) = d.get(0x51) else {
+                panic!("{d:?}")
+            };
+            assert_eq!((e[0], e[1], e[2]), (0x76, o + 16, 0x06), "stride");
         }
         assert!(subranges("line__count_i", 0x05)[0].get(0x51).is_some());
         // The grid itself is laid out row after row.

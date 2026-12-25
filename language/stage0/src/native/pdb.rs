@@ -1026,7 +1026,7 @@ impl Types {
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => *n,
-                        dwarf::Bound::Expr(_) => 0,
+                        dwarf::Bound::Word(_) => 0,
                     })
                     .product();
                 n * Types::size(unit, *element)
@@ -1160,7 +1160,7 @@ impl Types {
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => Some(*n),
-                        dwarf::Bound::Expr(_) => None,
+                        dwarf::Bound::Word(_) => None,
                     })
                     .collect();
                 match counts {
@@ -1210,17 +1210,17 @@ impl Types {
     fn pointer_to(&mut self, unit: &dwarf::Unit, ty: dwarf::TypeId) -> u32 {
         let referent = match &unit.types[ty] {
             dwarf::Type::Array { element, dims, .. }
-                if dims.iter().any(|d| matches!(d, dwarf::Bound::Expr(_))) =>
+                if dims.iter().any(|d| matches!(d, dwarf::Bound::Word(_))) =>
             {
                 let last = dims
                     .iter()
-                    .rposition(|d| matches!(d, dwarf::Bound::Expr(_)))
+                    .rposition(|d| matches!(d, dwarf::Bound::Word(_)))
                     .unwrap_or(0);
                 let inner: Option<Vec<u64>> = dims[last + 1..]
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => Some(*n),
-                        dwarf::Bound::Expr(_) => None,
+                        dwarf::Bound::Word(_) => None,
                     })
                     .collect();
                 self.array(unit, *element, &inner.unwrap_or_default())

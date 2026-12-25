@@ -862,23 +862,16 @@ impl Types<'_, '_> {
         }
     }
 
-    /// The value at `loc`, as an expression giving it (an array's length
-    /// slot, for its bound).
-    fn value_at(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
-        let e = match loc {
-            Loc::Frame(o) => dwarf::op_breg(dwarf::REG_RBP, o as i64),
-            Loc::Sym(..) => self.place(loc, at)?.expr(),
-            Loc::Reg(r) => return Some(dwarf::op_breg(dwarf_reg(r), 0)),
-        };
-        Some(dwarf::op_deref(e))
-    }
-
     /// A dimension's count or step: known when compiling, or read from
-    /// its slot.
-    fn bound(&self, d: &DimV, at: &Addresses) -> Option<Bound> {
+    /// its slot, a whole number of 8 bytes (whose type the DWARF writer
+    /// gives the artificial variable it names a count by, LN-1734).
+    fn bound(&mut self, d: &DimV, at: &Addresses) -> Option<Bound> {
         Some(match d {
             DimV::K(n) => Bound::Count(*n),
-            DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
+            DimV::At(loc) => {
+                self.base("count_i", dwarf::DW_ATE_SIGNED, 8);
+                Bound::Word(self.place(*loc, at)?)
+            }
         })
     }
 
