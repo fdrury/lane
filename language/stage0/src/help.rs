@@ -113,7 +113,15 @@ COMMANDS
       the statement that called the routine, refused in the main
       procedure as gdb's `reverse-finish` is; Reverse Continue goes back
       to the last breakpoint. The run is replayed: output is shown and
-      files written only once.
+      files written only once. A test program that drives a program
+      with tasks is debugged as `lane run` runs it (`main` picks the
+      scenario; the program with tasks alone is refused): each task is
+      a thread, named as the bakery names it, the scenario the first;
+      a stop holds logical time and says it (at 10000 microseconds, in
+      idle_control's job), and a `Logical time` scope shows each
+      task's state and next release and each connection. Step Over at
+      a job's last statement goes to the next job or the scenario, Step
+      Out of a job back to the scenario; stepping back crosses jobs.
 
   test [<file.lane> | <folder>]...
       Runs the project's tests on the VM and says which pass: each start

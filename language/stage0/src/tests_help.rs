@@ -503,6 +503,25 @@ fn help_documents_every_launch_field_of_debug() {
     }
 }
 
+/// `lane help` says a test program that drives tasks is debugged, and how
+/// its threads, logical time and steps go (LN-1590).
+#[test]
+fn help_says_how_a_program_with_tasks_is_debugged() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  debug --dap").expect("a debug section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "A test program that drives a program with tasks is debugged",
+        "each task is a thread",
+        "a stop holds logical time",
+        "`Logical time` scope",
+        "Step Over at a job's last statement goes to the next job",
+    ] {
+        assert!(flat.contains(said), "`lane help` doesn't say: {said}");
+    }
+}
+
 /// `lane help` documents every flag `lane build` takes, `--debug-info`
 /// and `--debug-info=embedded` (LN-1586, LN-1610) among them, in the
 /// command's own section.
