@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1582 | 103 | 27 | 78 | 193 | 7 | 1 | 2 | 411 |
+| Language design | 001-1582 | 103 | 20 | 85 | 193 | 7 | 1 | 2 | 411 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1693 | 15 | 13 | 7 | 43 | 1 | 0 | 0 | 79 |
-| **Total** | | **336** | **62** | **127** | **465** | **9** | **1** | **2** | **1002** |
+| Advent of Code 2026 feedback | 1514-1737 | 16 | 9 | 11 | 43 | 1 | 0 | 0 | 80 |
+| **Total** | | **337** | **51** | **138** | **465** | **9** | **1** | **2** | **1003** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4579,7 +4579,7 @@ today. A changelog in Rust's or Python's repository keeps the old
 syntax it quotes. Recommended: (a).
 
 #### LN-1570: A `range ?` local takes 128 bits from what is stored in it
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (a) as built
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R98; LN-1403
 
@@ -4596,7 +4596,7 @@ its uses; Ada declares every object's type. Recommended: (a), the `?`
 rule already reads every store.
 
 #### LN-1571: `parse_integer()` gives 128 bits only where it is stored into 128 bits
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decision needed (owner, 2026-12-25: leans to (b), always 128 bits, for seamlessness, noting (a)'s narrowing check is needed anyway)
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R100; LN-1403
 
@@ -4611,7 +4611,7 @@ would become 128 bits); (c) a second built-in for 128 bits.
 Recommended: (a).
 
 #### LN-1572: A 64-bit number widens silently where it meets a 128-bit one
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (c) a 64-bit value widens to 128 bits silently and exactly, and a 64-bit operation whose result goes straight into a 128-bit name is done in 128 bits; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R14; LN-1403
 
@@ -4628,7 +4628,7 @@ stored straight into 128 bits. Recommended: (a); (c) hides where the
 width changes.
 
 #### LN-1573: A fixed-point value stays within 64 bits
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (b) 128-bit fixed point, rescaled in 256 bits; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R86; LN-108, LN-1403
 
@@ -4640,7 +4640,7 @@ needs its products and quotients rescaled in 256 bits. Recommended: (a)
 until a program needs it.
 
 #### LN-1574: A 128-bit unit conversion's product must fit 128 bits
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (b) the same as a 64-bit conversion: exact inside, in 256 bits; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R25, R101; LN-1403
 
@@ -4653,7 +4653,7 @@ needs a 256-bit routine natively. Recommended: (a); a unit's factor is
 small next to 2^127.
 
 #### LN-1575: A 128-bit number where 64 bits are needed is an error, not a checked narrowing
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (c) an error (L0866), but `to_float` of a 128-bit number is allowed; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R100; LN-1403, L0866
 
@@ -4671,7 +4671,7 @@ number allowed (rounded to nearest). Rust and Ada need an explicit
 conversion. Recommended: (a), and (c) when a program needs it.
 
 #### LN-1576: A named binary or hex whole number stays within 64 bits
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (b) a named hex or binary number up to 2^127 - 1; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R61, R105; LN-994, LN-1395, LN-1403
 
@@ -4685,7 +4685,7 @@ A raw code wider than 64 bits is rare, and a 128-bit pattern has no type
 (`bits128` isn't built). Recommended: (a) until `bits128` is decided.
 
 #### LN-1577: Native code keeps a 128-bit number in memory, not in a register pair
-- Status: decision needed (built as (a), f23a3a5)
+- Status: decided (owner, 2026-12-25): (b) register pairs with inline `mul`/`div`, as GCC and Clang do for `__int128`; not built
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, 13.1a; LN-1403
 
@@ -12076,7 +12076,7 @@ A missing nested `end` makes the outer for-each look as if it never restarts.
 The owner suggests the part after `__` in a smaller font, for readability (VS Code decorations can do it).
 
 #### LN-1540: Null checks follow every path, and a store of a present value counts
-- Status: decision needed (built as flow narrowing, as Kotlin's and TypeScript's: what every path out of a context knows holds after it, and a store of a value that is never null makes its place present until the next store)
+- Status: decided (owner, 2026-12-25): (a) as built, flow narrowing as Kotlin and TypeScript do
 - Source: AoC 2026 feedback (LN-1522, LN-1523), 2026-12-02
 - Rules: R82, L0815
 
@@ -12108,7 +12108,7 @@ as built, with narrowing by a store left out (a reviewer can then find
 every check by its `is null`).
 
 #### LN-1541: A map's lookup is checked as a name is
-- Status: decision needed (built as: `m[k]` with a key that is a name, a field, or a literal is present after `m.contains(k)`, `m[k] is not null`, `on m[k]`, or `m := m.add(k, v);` (LN-1524), until the map is assigned whole or the key changes, and inside a `for k in m` that never assigns `m` whole)
+- Status: decided (owner, 2026-12-25): (a) as built
 - Source: AoC 2026 feedback (LN-1520), 2026-12-02
 - Rules: R82, R92, L0815
 
@@ -12126,7 +12126,7 @@ that stops the program on a missing key (`m[k]`, as Rust), with `get`
 for the nullable form.
 
 #### LN-1542: Is there a default for null?
-- Status: decision needed (built as none: `??`, `?:` and `otherwise` are L0825, whose help gives the forms)
+- Status: decision needed (owner, 2026-12-25: not sure; R91 decided no null default earlier)
 - Source: AoC 2026 feedback (LN-1521), 2026-12-02
 - Rules: R91, L0825
 
@@ -12142,7 +12142,7 @@ none. Options: (a) none, as built; (b) `x ?? 0`; (c) a method,
 every use for review.
 
 #### LN-1543: A plain hole shows `null`
-- Status: decision needed (built as: a nullable whole number, fixed-point value or character in a hole with no format shows `null` when it is null, written or as text, on both engines)
+- Status: decided (owner, 2026-12-25): (a) as built, a plain hole shows `null`
 - Source: AoC 2026 feedback (LN-1531), 2026-12-02
 - Rules: R82, R85, L0860
 
@@ -12223,7 +12223,7 @@ a whole number, so it declares a range"), and with `range 0 ..
 bounds the keys, or nothing, isn't said.
 
 #### LN-1550: What `m.add(key, value)` does to a key already there
-- Status: decision needed (built as: it gives the present key the new value, as the store before it did)
+- Status: decided (owner, 2026-12-25): (b) `m.add` of a key already present is an error, as Ada's `Insert` is: at run time a check failure, and when checking wherever the key is known present; updating stays `m[k] := v`; not built
 - Source: LN-1524's build, 2026-12-02
 - Rules: R92, L0839
 
@@ -13013,3 +13013,13 @@ constant quotient always outside a parameter's range, such as `-4` into
 it is not LN-1655's. The default 200 seeds pass. Expected: the generator
 keeps constant arithmetic within 64 bits and an argument within its
 parameter's range, as it does for values known only when running.
+
+#### LN-1737: A declaration with `??` in its value is lost, so its name is "not declared"
+- Status: open
+- Source: checking LN-1542's message, 2026-12-25
+- Rules: L0825, L0605
+
+`variable y__count_i range 0 .. 9__count_i := x__count_i_n ?? 0;` gives
+L0825, then L0605 "`y__count_i` is not declared" at its next use: the
+declaration is dropped with the error. The declaration should be kept
+(its value read as the left operand) so only L0825 is reported.
