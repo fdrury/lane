@@ -729,6 +729,7 @@ fn routines_and_values_are_symbols() {
     let mut vars: HashMap<String, Vec<(u32, String)>> = HashMap::new();
     let mut sepcodes: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
     let mut current = String::new();
+    let mut blocks = 0;
     for (at, kind, f) in &records {
         match kind {
             0x1110 => {
@@ -747,6 +748,17 @@ fn routines_and_values_are_symbols() {
                     .entry(current.clone())
                     .or_default()
                     .push((le32(f, 16), le32(f, 8)));
+                open.push(*at);
+            }
+            // A lexical block (LN-1615): inside its parent's code.
+            0x1103 => {
+                assert_eq!(le32(f, 0) as usize, *open.last().unwrap(), "its parent");
+                let end = le32(f, 4) as usize;
+                assert_eq!(records.iter().find(|r| r.0 == end).unwrap().1, 0x0006);
+                let (len, off) = (le32(f, 8), le32(f, 12));
+                let (_, start, size, _) = procs[&current];
+                assert!(start <= off && off + len <= start + size, "{current}");
+                blocks += 1;
                 open.push(*at);
             }
             0x0006 => {
@@ -784,6 +796,7 @@ fn routines_and_values_are_symbols() {
         }
     }
     assert!(open.is_empty());
+    assert!(blocks > 0, "no S_BLOCK32");
     // Each Lane routine where the listing names it.
     for (at, name) in &split.listing.names {
         let Some(&(_, off, size, flags)) = procs.get(name) else {
@@ -1102,10 +1115,12 @@ fn values_have_their_types() {
         }
     }
     let t = |r: &str, v: &str| of[&(r.to_string(), v.to_string())].clone();
-    assert_eq!(t("twice__metres_i", ""), "void(int64)");
+    // Each routine's type gives its result's (LN-1623).
+    assert_eq!(t("twice__metres_i", ""), "int64(int64)");
     assert_eq!(t("twice__metres_i", "distance__metres_i"), "param int64");
     assert_eq!(t("twice__metres_i", "doubled__metres_i"), "int64");
-    assert_eq!(t("total__count_i", ""), "void(int64*)");
+    assert_eq!(t("total__count_i", ""), "int64(int64*)");
+    assert_eq!(t("main", ""), "void()");
     assert_eq!(t("total__count_i", "counts__count_i"), "param int64*");
     assert_eq!(
         t("main", "level__metres_q"),

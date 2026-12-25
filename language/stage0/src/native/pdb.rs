@@ -502,6 +502,7 @@ const S_DEFRANGE_REGISTER: u16 = 0x1141;
 const S_DEFRANGE_FRAMEPOINTER_REL: u16 = 0x1142;
 const S_FRAMEPROC: u16 = 0x1012;
 const S_PROCREF: u16 = 0x1125;
+const S_BLOCK32: u16 = 0x1103;
 const S_SEPCODE: u16 = 0x1132;
 const S_END: u16 = 0x0006;
 
@@ -580,7 +581,8 @@ impl Globals {
 
 /// A routine's symbols in the module stream: `S_GPROC32` with its first
 /// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
-/// where the code keeps them (`variable`), an `S_SEPCODE` for each further stretch
+/// where the code keeps them (`variable`), its scopes (`scope`), an
+/// `S_SEPCODE` for each further stretch
 /// (after a routine compiled in the middle of it), and `S_END`; a
 /// reference to it among the globals (`S_PROCREF`), and a public symbol
 /// at each stretch (decided, LN-1627 (b)): LLVM's tools ignore
@@ -623,7 +625,7 @@ fn routine(
     u32le(&mut b, start as u32);
     u32le(&mut b, end as u32);
     let params: Vec<&dwarf::Variable> = r.vars.iter().filter(|v| v.param).collect();
-    u32le(&mut b, types.procedure(unit, &params));
+    u32le(&mut b, types.procedure(unit, &params, r.result));
     u32le(&mut b, off);
     u16le(&mut b, sect);
     b.push(if r.frame.is_some() { 0x01 } else { 0 }); // a frame pointer
@@ -641,8 +643,12 @@ fn routine(
         u32le(&mut b, (2 << 14) | (2 << 16));
         syms.extend(symbol(S_FRAMEPROC, &b));
     }
+    let framed = r.frame.as_ref().map(|f| f.framed);
     for v in &r.vars {
-        syms.extend(variable(w, v, types, Some(&r.ranges)));
+        syms.extend(variable(w, v, types, Some(&r.ranges), framed));
+    }
+    for sc in &r.scopes {
+        scope(w, sc, syms, types, proc_at, (lo, hi), framed);
     }
     let mut sepcodes = Vec::new();
     let mut later = Vec::new();
@@ -683,19 +689,69 @@ fn routine(
     }
 }
 
+/// A lexical scope (LN-1615): when its code is one stretch inside the
+/// routine's first, an `S_BLOCK32` holding its locals and the scopes
+/// inside it, closed by `S_END`, as MSVC writes a C++ block; otherwise
+/// (its code in several stretches: a failure path at the routine's end,
+/// another routine compiled in the middle) its locals and inner scopes
+/// are written in the scope around it, each local's ranges its scope's
+/// code, as Clang does with a block it can't describe in one range.
+/// `parent` is the record of the scope around it.
+fn scope(
+    w: &Writer,
+    sc: &dwarf::Scope,
+    syms: &mut Vec<u8>,
+    types: &mut Types,
+    parent: usize,
+    (lo, hi): (u64, u64),
+    framed: Option<u64>,
+) {
+    let block = match sc.ranges.as_slice() {
+        &[(a, b)] if lo <= a && b <= hi && a < b => Some((a, b)),
+        _ => None,
+    };
+    let mut me = parent;
+    if let Some((a, b)) = block {
+        let (sect, off) = w.sect_off(w.input.unit.code_base + a);
+        me = syms.len();
+        let mut body = Vec::new();
+        u32le(&mut body, parent as u32);
+        u32le(&mut body, 0); // end, once known
+        u32le(&mut body, (b - a) as u32);
+        u32le(&mut body, off);
+        u16le(&mut body, sect);
+        body.push(0); // no name
+        syms.extend(symbol(S_BLOCK32, &body));
+    }
+    for v in &sc.vars {
+        syms.extend(variable(w, v, types, Some(&sc.ranges), framed));
+    }
+    for inner in &sc.scopes {
+        scope(w, inner, syms, types, me, (lo, hi), framed);
+    }
+    if block.is_some() {
+        let end = syms.len();
+        syms.extend(symbol(S_END, &[]));
+        syms[me + 8..me + 12].copy_from_slice(&(end as u32).to_le_bytes());
+    }
+}
+
 /// A variable's symbols where its value is: in a routine, `S_LOCAL`
-/// (which says whether it is a parameter) and, for each stretch of the
-/// routine's code (`ranges`), where it is there: a frame slot from rbp
+/// (which says whether it is a parameter) and, for each stretch of its
+/// scope's code (`ranges`), where it is there: a frame slot from rbp
 /// (`S_DEFRANGE_FRAMEPOINTER_REL`, rbp being the frame pointer
 /// `S_FRAMEPROC` names) or a register (`S_DEFRANGE_REGISTER`), as Clang
 /// writes them; static memory is `S_LDATA32` in a routine, `S_GDATA32`
 /// among the globals. A value passed by address is described as a
-/// pointer to it, where the address is.
+/// pointer to it, where the address is. A parameter the prologue loads
+/// into a register is in its argument word from where rbp is set
+/// (`framed`) up to the load.
 fn variable(
     w: &Writer,
     v: &dwarf::Variable,
     types: &mut Types,
     ranges: Option<&[(u64, u64)]>,
+    framed: Option<u64>,
 ) -> Vec<u8> {
     let (place, ty) = match (&v.stored, &v.place) {
         (Some((ty, p)), _) => (p, types.of(w.input.unit, *ty)),
@@ -725,7 +781,20 @@ fn variable(
     u16le(&mut b, v.param as u16); // flags: a parameter
     cstr(&mut b, &v.name);
     let mut out = symbol(S_LOCAL, &b);
+    // Where it is over each stretch: at first in its argument word, for a
+    // parameter loaded into a register.
+    let mut pieces: Vec<(u64, u64, &dwarf::Place)> = Vec::new();
     for &(lo, hi) in ranges {
+        match (&v.entry, framed) {
+            (Some((until, before)), Some(framed)) => {
+                pieces.push((lo.max(framed), hi.min(*until), before));
+                pieces.push((lo.max(*until), hi, place));
+            }
+            (Some((until, _)), None) => pieces.push((lo.max(*until), hi, place)),
+            (None, _) => pieces.push((lo, hi, place)),
+        }
+    }
+    for (lo, hi, place) in pieces {
         let mut at = lo;
         while at < hi {
             // A range's length is 16 bits.
@@ -758,7 +827,7 @@ fn variable(
 
 /// A module-level value: `S_GDATA32` among the globals, and a public.
 fn global(w: &Writer, g: &dwarf::Variable, types: &mut Types, globals: &mut Globals) {
-    let record = variable(w, g, types, None);
+    let record = variable(w, g, types, None, None);
     if record.is_empty() {
         return;
     }
@@ -917,7 +986,7 @@ impl Types {
             | dwarf::Type::Fixed { size, .. }
             | dwarf::Type::Struct { size, .. }
             | dwarf::Type::Enum { size, .. } => *size,
-            dwarf::Type::Array { element, dims } => {
+            dwarf::Type::Array { element, dims, .. } => {
                 let n: u64 = dims
                     .iter()
                     .map(|d| match d {
@@ -1049,7 +1118,9 @@ impl Types {
                     .collect();
                 self.structure(name, *size, &fields)
             }
-            dwarf::Type::Array { element, dims } => {
+            // Steps of its own (a block or a column, R84) CodeView can't
+            // say (LN-1714): its elements as if laid out row after row.
+            dwarf::Type::Array { element, dims, .. } => {
                 let counts: Option<Vec<u64>> = dims
                     .iter()
                     .map(|d| match d {
@@ -1103,7 +1174,7 @@ impl Types {
     /// element (or row), whose type is known.
     fn pointer_to(&mut self, unit: &dwarf::Unit, ty: dwarf::TypeId) -> u32 {
         let referent = match &unit.types[ty] {
-            dwarf::Type::Array { element, dims }
+            dwarf::Type::Array { element, dims, .. }
                 if dims.iter().any(|d| matches!(d, dwarf::Bound::Expr(_))) =>
             {
                 let last = dims
@@ -1133,10 +1204,15 @@ impl Types {
         self.add(LF_POINTER, &b)
     }
 
-    /// The type of a routine with `params`: `LF_PROCEDURE` of no result
-    /// (the model has none, as DWARF's routines have none) and an
-    /// argument list.
-    fn procedure(&mut self, unit: &dwarf::Unit, params: &[&dwarf::Variable]) -> u32 {
+    /// The type of a routine with `params` and `result`: `LF_PROCEDURE` of
+    /// its result's type (`void`: none, or none a debugger can read,
+    /// LN-1623) and an argument list.
+    fn procedure(
+        &mut self,
+        unit: &dwarf::Unit,
+        params: &[&dwarf::Variable],
+        result: Option<dwarf::TypeId>,
+    ) -> u32 {
         let args: Vec<u32> = params
             .iter()
             .map(|v| match v.place {
@@ -1150,8 +1226,9 @@ impl Types {
             u32le(&mut b, *a);
         }
         let list = self.add(LF_ARGLIST, &b);
+        let result = result.map_or(T_VOID, |t| self.of(unit, t));
         let mut b = Vec::new();
-        u32le(&mut b, T_VOID);
+        u32le(&mut b, result);
         b.push(0); // calling convention: near C
         b.push(0); // attributes
         u16le(&mut b, args.len() as u16);

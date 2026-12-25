@@ -629,6 +629,9 @@ struct Stub {
     /// The check's diagnostic code and position, for the listing.
     code: &'static str,
     span: Span,
+    /// Where the code was when the check asked for it (for the debug
+    /// information's scopes).
+    site: usize,
 }
 
 /// Per-function compilation state.
@@ -708,6 +711,17 @@ struct FnState<'p> {
     /// epilogue's `pop rbp` and `ret` end.
     dbg_frame: (usize, usize, usize),
     dbg_epilogues: Vec<(usize, usize)>,
+    /// Where the code of each instruction compiled as a root starts (its
+    /// first offset), by instruction: where a local's scope starts and
+    /// ends (LN-1615).
+    dbg_reached: Vec<(u32, usize)>,
+    /// Each failure path: where it starts and ends, and where the check
+    /// that jumps to it is (a local is in scope there if it is at the
+    /// check).
+    dbg_stubs: Vec<(usize, usize, usize)>,
+    /// Each parameter the prologue loads into a register: its slot, where
+    /// the load ends, and its argument word.
+    dbg_loads: Vec<(u32, usize, i32)>,
 }
 
 /// A scalar in rax, with its type, and its value if it is a bit-pattern
@@ -1190,7 +1204,14 @@ pub fn build_ir_debug(
     let unit = match (debug, &addresses) {
         (Some(opts), Ok(at)) => Some((
             opts,
-            cg.debug_unit(&code, &listing.trace, at, opts, entry_offset),
+            cg.debug_unit(&code, &listing.trace, at, opts, entry_offset)
+                .map_err(|e| {
+                    Diagnostic::error(
+                        "L0701",
+                        Span::default(),
+                        format!("internal code generation error: the call frame information: {e}"),
+                    )
+                })?,
         )),
         _ => None,
     };
@@ -1981,6 +2002,7 @@ impl<'p> Cg<'p> {
     fn stub(&mut self, d: &Diagnostic, routine: Label, pre: Vec<Pre>) -> Label {
         let record = self.record(d);
         let label = self.a.new_label();
+        let site = self.a.offset();
         self.f.stubs.push(Stub {
             label,
             record,
@@ -1988,6 +2010,7 @@ impl<'p> Cg<'p> {
             pre,
             code: d.code,
             span: d.span,
+            site,
         });
         label
     }
@@ -2000,6 +2023,7 @@ impl<'p> Cg<'p> {
 
     fn emit_stubs(&mut self) {
         for s in std::mem::take(&mut self.f.stubs) {
+            let start = self.a.offset();
             self.a.bind(s.label);
             self.tag(What::Inserted(Ins::Check(s.code)), s.span);
             self.stub_labels.push((s.label, s.code, s.span));
@@ -2024,6 +2048,7 @@ impl<'p> Cg<'p> {
             self.a.lea(Rcx, Mem::Symbol(s.record, 0));
             self.a.call(s.routine);
             self.a.int3();
+            self.f.dbg_stubs.push((start, self.a.offset(), s.site));
         }
     }
 

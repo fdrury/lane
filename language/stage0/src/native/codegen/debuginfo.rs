@@ -18,13 +18,25 @@
 //!   generated routines have no rows: debuggers step over them.
 //! - **Routines**: each Lane routine, by its name as written, with its
 //!   code (in several ranges when another routine was compiled in the
-//!   middle of it), its frame for unwinding, its parameters and locals;
-//!   the initialization of module-level values; and each runtime routine
-//!   by its name, so a backtrace names `fail` or `out`.
+//!   middle of it), the type of what it gives (LN-1623), its parameters
+//!   and locals; the initialization of module-level values; and each
+//!   runtime routine by its name, so a backtrace names `fail` or `out`.
+//! - **Frames**: every routine's, runtime routines' too, from the
+//!   machine code by the analysis `unwind.rs` makes the Windows tables
+//!   from (LN-1617), so a backtrace walks out of any instruction it
+//!   reaches.
 //! - **Values** where the code keeps them: a frame slot (`[rbp - n]`), a
 //!   home register (r12 to r15, 13.1a rule 1), static memory (module-level
 //!   values and the main procedure's locals, LN-1125), or, for a
-//!   parameter passed by address, the address in its argument word.
+//!   parameter passed by address, the address in its argument word; a
+//!   parameter loaded into a home register is in its argument word until
+//!   the prologue loads it.
+//! - **Scopes** (LN-1615): a local is described only where its name means
+//!   something and has its value: from the end of its declaration's code
+//!   to the end of its block's (the block `lane debug` shows it in), and
+//!   in each failure path of a check there. Each set of locals in scope
+//!   over the same code is a lexical block, inside the block of the
+//!   locals declared before them.
 //! - **Types** as the code lays them out (`README.md`, "Static types"):
 //!   whole numbers named by their unit, fixed point by its delta, records,
 //!   arrays, choices, text, nullable values and collections.
@@ -55,6 +67,16 @@ pub(super) struct RoutineRecord {
     epilogues: Vec<(usize, usize)>,
     vars: Vec<(u32, VarInfo)>,
     frame_size: u64,
+    /// Where each instruction compiled as a root starts, by instruction
+    /// (the first time).
+    reached: std::collections::BTreeMap<u32, usize>,
+    /// Each failure path (start, end) and the check's place.
+    stubs: Vec<(usize, usize, usize)>,
+    /// Where the body's code ends: the failure paths follow.
+    body_end: usize,
+    /// Each parameter loaded into a register: where the load ends, and
+    /// its argument word.
+    loads: HashMap<u32, (usize, i32)>,
 }
 
 /// The DWARF number of a general register.
@@ -99,6 +121,12 @@ impl<'p> Cg<'p> {
                 _ => None,
             })
             .collect();
+        let mut reached = std::collections::BTreeMap::new();
+        for &(at, o) in &self.f.dbg_reached {
+            reached.entry(at).or_insert(o);
+        }
+        let stubs = self.f.dbg_stubs.clone();
+        let body_end = stubs.first().map_or(self.a.offset(), |s| s.0);
         self.dbg.routines.push(RoutineRecord {
             func,
             start,
@@ -108,11 +136,22 @@ impl<'p> Cg<'p> {
             epilogues: self.f.dbg_epilogues.clone(),
             vars,
             frame_size: self.frame_bytes(),
+            reached,
+            stubs,
+            body_end,
+            loads: self
+                .f
+                .dbg_loads
+                .iter()
+                .map(|&(k, o, w)| (k, (o, w)))
+                .collect(),
         });
     }
 
     /// The debug information of the finished program: its code `code`,
-    /// traced by `trace`, loaded at `at`, entered at offset `entry`.
+    /// traced by `trace`, loaded at `at`, entered at offset `entry`; an
+    /// error if the frames can't be described from the machine code
+    /// (LN-1632).
     pub(super) fn debug_unit(
         &self,
         code: &Assembled,
@@ -120,7 +159,7 @@ impl<'p> Cg<'p> {
         at: &Addresses,
         opts: &DebugOptions,
         entry: usize,
-    ) -> dwarf::Unit {
+    ) -> Result<dwarf::Unit, String> {
         let files: Vec<String> = self.files.iter().map(|(p, _)| opts.path(p)).collect();
         let mut u = dwarf::Unit {
             producer: format!(
@@ -201,7 +240,9 @@ impl<'p> Cg<'p> {
                 }
                 None => ("initialization".to_string(), 1, 0, &[][..], 0),
             };
+            let scopes = r.func.map(|idx| self.scopes_of(idx, r, &ranges));
             let mut vars = Vec::new();
+            let mut scoped = Vec::new();
             for (slot, v) in &r.vars {
                 let Some(info) = locals.get(*slot as usize) else {
                     continue;
@@ -210,10 +251,44 @@ impl<'p> Cg<'p> {
                 if info.name.span == Span::default() {
                     continue;
                 }
-                if let Some(var) = types.variable(info, &v.var, *slot < params, at) {
-                    vars.push(var);
+                let Some(mut var) = types.variable(info, &v.var, *slot < params, at) else {
+                    continue;
+                };
+                // A parameter the prologue loads into a register is in its
+                // argument word until then.
+                if let Some(&(loaded, word)) = r.loads.get(slot) {
+                    var.entry = Some((loaded as u64, dwarf::Place::Frame(16 + 8 * word as i64)));
+                }
+                match scopes
+                    .as_ref()
+                    .and_then(|s| s.get(*slot as usize))
+                    .cloned()
+                    .flatten()
+                {
+                    Some(live) if *slot >= params => {
+                        if !live.is_empty() {
+                            scoped.push((live, var));
+                        }
+                    }
+                    _ => vars.push(var),
                 }
             }
+            let result = r.func.and_then(|idx| {
+                let f = &self.ir.funcs[idx];
+                let den = opts.dens.at(f.fname.span);
+                match self.funcs[idx].result {
+                    // Given in rax, where a debugger reads a whole number,
+                    // a flag, a character or an enumeration of 8 bytes or
+                    // fewer. A float is in rax too, not in xmm0, where a
+                    // debugger reads one, and a record, text or array is
+                    // written where the caller says, whose address isn't
+                    // left in rax (LN-1710).
+                    Some(Ty::S(
+                        sc @ (Sc::Int | Sc::Bool | Sc::Char | Sc::Choice(_) | Sc::Bits(_)),
+                    )) => Some(types.scalar(sc, unit_of(&f.fname.text), den, false)),
+                    _ => None,
+                }
+            });
             u.routines.push(dwarf::Routine {
                 name,
                 file,
@@ -235,10 +310,10 @@ impl<'p> Cg<'p> {
                         .map(|&(p, q)| (p as u64, q as u64))
                         .collect(),
                 }),
-                outermost: false,
-                stack: Vec::new(),
                 artificial: r.func.is_none(),
+                result,
                 vars,
+                scopes: nest(scoped),
             });
         }
         // Module-level values, in slot order.
@@ -271,10 +346,6 @@ impl<'p> Cg<'p> {
         bounds.extend(lane.iter().map(|(s, _)| *s));
         bounds.push(code.code.len());
         bounds.sort_unstable();
-        // `fail` and `fail_bounds`, where a failed check goes, have their
-        // stacks described, so a backtrace from them reaches the check.
-        let fail = code.label_offset(self.rt.fail);
-        let fail_bounds = code.label_offset(self.rt.fail_bounds);
         for (o, n) in named {
             let end = bounds
                 .iter()
@@ -284,24 +355,90 @@ impl<'p> Cg<'p> {
             u.routines.push(dwarf::Routine {
                 name: n.to_string(),
                 ranges: vec![(o as u64, end as u64)],
-                outermost: o == entry,
-                stack: if o == fail {
-                    self.rt
-                        .fail_frame
-                        .iter()
-                        .map(|&(at, n)| (at as u64, n))
-                        .collect()
-                } else if o == fail_bounds {
-                    vec![(o as u64, 8)]
-                } else {
-                    Vec::new()
-                },
                 artificial: true,
                 ..dwarf::Routine::default()
             });
         }
+        // Every routine's frame, from the machine code (LN-1617).
+        u.frames = super::super::unwind::frames(&code.code, &code.names, entry)?
+            .into_iter()
+            .map(|f| dwarf::Fde {
+                start: f.start as u64,
+                end: f.end as u64,
+                rows: f
+                    .rows
+                    .into_iter()
+                    .map(|(at, r)| {
+                        (
+                            at as u64,
+                            dwarf::Cfa {
+                                reg: if r.framed {
+                                    dwarf::REG_RBP
+                                } else {
+                                    dwarf::REG_RSP
+                                },
+                                offset: r.offset,
+                                saved: r.saved,
+                            },
+                        )
+                    })
+                    .collect(),
+                outermost: f.outermost,
+            })
+            .collect();
         u.types = types.list;
-        u
+        Ok(u)
+    }
+
+    /// Where each local of routine `idx` (compiled as `r`, its code
+    /// `ranges`) is in scope (LN-1615), by slot: from the end of the code
+    /// of the instruction that declares it to the end of its block's
+    /// code, as `lane debug` shows it (`debug::scopes_of`): the block is
+    /// the innermost of `Program::blocks` holding the declaration, or for
+    /// a for-each's item its loop; and in each failure path of a check
+    /// made there. `None`: no instruction declares it.
+    fn scopes_of(
+        &self,
+        idx: usize,
+        r: &RoutineRecord,
+        ranges: &[(u64, u64)],
+    ) -> Vec<Option<Vec<(u64, u64)>>> {
+        let ir = self.ir;
+        let f = &ir.funcs[idx];
+        // Where the code of the first root instruction at or after `at`
+        // starts; past the last, the end of the body.
+        let code_at = |at: u32| r.reached.range(at..).next().map_or(r.body_end, |(_, &o)| o);
+        let innermost = |spans: &mut dyn Iterator<Item = (u32, u32)>, at: u32| {
+            spans
+                .filter(|&(start, end)| start <= at && at < end)
+                .min_by_key(|&(start, end)| end - start)
+        };
+        let mut out = vec![None; f.locals.len()];
+        for at in f.entry..f.end.min(ir.code.len() as u32) {
+            let (slot, each) = match ir.code[at as usize] {
+                Op::Declare(Slot::Local(k), _) | Op::DeclareView(Slot::Local(k), _) => (k, false),
+                Op::EachItem(_, _, k) => (k, true),
+                _ => continue,
+            };
+            let Some(scope @ None) = out.get_mut(slot as usize) else {
+                continue;
+            };
+            let block = if each {
+                innermost(&mut ir.stmts.iter().map(|s| (s.start, s.end)), at)
+            } else {
+                innermost(&mut ir.blocks.iter().map(|b| (b.0, b.1)), at)
+            };
+            let (_, end) = block.unwrap_or((f.entry, f.end));
+            let (from, to) = (code_at(at + 1), code_at(end));
+            let mut live = vec![(from as u64, to.max(from) as u64)];
+            for &(s, e, site) in &r.stubs {
+                if from <= site && site < to {
+                    live.push((s as u64, e as u64));
+                }
+            }
+            *scope = Some(within(&live, ranges));
+        }
+        out
     }
 
     /// The line rows of the code from `lo` to `hi`, one of a Lane routine's
@@ -385,6 +522,67 @@ impl<'p> Cg<'p> {
         }
         rows
     }
+}
+
+/// The parts of `ranges` (each a stretch of code) inside `within`, sorted
+/// and joined where they touch; none empty.
+fn within(ranges: &[(u64, u64)], within: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for &(a, b) in ranges {
+        for &(c, d) in within {
+            let (lo, hi) = (a.max(c), b.min(d));
+            if lo < hi {
+                out.push((lo, hi));
+            }
+        }
+    }
+    out.sort_unstable();
+    let mut joined: Vec<(u64, u64)> = Vec::new();
+    for (lo, hi) in out {
+        match joined.last_mut() {
+            Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+            _ => joined.push((lo, hi)),
+        }
+    }
+    joined
+}
+
+/// Whether every stretch of `inner` is inside a stretch of `outer`.
+fn holds(outer: &[(u64, u64)], inner: &[(u64, u64)]) -> bool {
+    inner
+        .iter()
+        .all(|&(a, b)| outer.iter().any(|&(c, d)| c <= a && b <= d))
+}
+
+/// The lexical blocks of locals each in scope over its code: one block
+/// per set of locals in scope over the same code, inside the block whose
+/// code holds its own. Lane declares a block's locals at its top, so a
+/// local's code holds that of each local declared after it in its block
+/// and in the blocks inside, and the blocks nest.
+fn nest(mut locals: Vec<(Vec<(u64, u64)>, dwarf::Variable)>) -> Vec<dwarf::Scope> {
+    let size = |r: &[(u64, u64)]| r.iter().map(|(a, b)| b - a).sum::<u64>();
+    // Larger first, so a block is made before those inside it; then in
+    // order of the code.
+    locals.sort_by(|(a, _), (b, _)| size(b).cmp(&size(a)).then(a.cmp(b)));
+    fn place(scopes: &mut Vec<dwarf::Scope>, live: Vec<(u64, u64)>, var: dwarf::Variable) {
+        if let Some(s) = scopes.iter_mut().find(|s| s.ranges == live) {
+            s.vars.push(var);
+        } else if let Some(s) = scopes.iter_mut().find(|s| holds(&s.ranges, &live)) {
+            place(&mut s.scopes, live, var);
+        } else {
+            scopes.push(dwarf::Scope {
+                ranges: live,
+                vars: vec![var],
+                scopes: Vec::new(),
+            });
+            scopes.sort_by(|a, b| a.ranges.cmp(&b.ranges));
+        }
+    }
+    let mut scopes = Vec::new();
+    for (live, var) in locals {
+        place(&mut scopes, live, var);
+    }
+    scopes
 }
 
 /// The types described so far, each once.
@@ -477,6 +675,7 @@ impl Types<'_, '_> {
         let chars = self.add(dwarf::Type::Array {
             element: ch,
             dims: vec![Bound::Count(n)],
+            strides: Vec::new(),
         });
         self.add(dwarf::Type::Struct {
             name: format!("text[{n}]"),
@@ -562,12 +761,23 @@ impl Types<'_, '_> {
         }
     }
 
-    /// `element` in `dims` (none: `element` itself).
+    /// `element` in `dims` (none: `element` itself), laid out row after
+    /// row.
     fn array(&mut self, element: TypeId, dims: Vec<Bound>) -> TypeId {
+        self.strided(element, dims, Vec::new())
+    }
+
+    /// `element` in `dims`, each dimension's step `strides` in bytes
+    /// (none: row after row).
+    fn strided(&mut self, element: TypeId, dims: Vec<Bound>, strides: Vec<Bound>) -> TypeId {
         if dims.is_empty() {
             return element;
         }
-        self.add(dwarf::Type::Array { element, dims })
+        self.add(dwarf::Type::Array {
+            element,
+            dims,
+            strides,
+        })
     }
 
     /// A collection's block (`coll.rs`): its count, head and capacity,
@@ -663,6 +873,15 @@ impl Types<'_, '_> {
         Some(dwarf::op_deref(e))
     }
 
+    /// A dimension's count or step: known when compiling, or read from
+    /// its slot.
+    fn bound(&self, d: &DimV, at: &Addresses) -> Option<Bound> {
+        Some(match d {
+            DimV::K(n) => Bound::Count(*n),
+            DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
+        })
+    }
+
     /// The variable or parameter of `info` held as `var`.
     fn variable(
         &mut self,
@@ -680,10 +899,15 @@ impl Types<'_, '_> {
                 let e = self.scalar(r.elem, unit, den, false);
                 let mut dims = Vec::new();
                 for d in &r.dims {
-                    dims.push(match d {
-                        DimV::K(n) => Bound::Count(*n),
-                        DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
-                    });
+                    dims.push(self.bound(d, at)?);
+                }
+                // A view with steps of its own, or a parameter that may be
+                // passed one (a block or a column, R84): each dimension's
+                // step in bytes, read from its word as for its length, as
+                // gfortran describes an array section (LN-1616).
+                let mut strides = Vec::new();
+                for d in r.steps.iter().flatten() {
+                    strides.push(self.bound(d, at)?);
                 }
                 // Text kept where it is stored, for the PDB, which has no
                 // length known only when running: its length is the word
@@ -699,7 +923,7 @@ impl Types<'_, '_> {
                     };
                     stored = whole.map(|p| (self.text(cap), p));
                 }
-                (self.array(e, dims), self.base_place(r.base, at)?)
+                (self.strided(e, dims, strides), self.base_place(r.base, at)?)
             }
             Var::Obj(o) => (self.agg(o.sc, unit, den), self.base_place(o.base, at)?),
             Var::Coll(c) => (self.coll(c.ty, c.cap), self.base_place(c.base, at)?),
@@ -711,6 +935,7 @@ impl Types<'_, '_> {
             file: info.name.span.file as u32 + 1,
             line: info.name.span.line,
             param,
+            entry: None,
             stored,
         })
     }

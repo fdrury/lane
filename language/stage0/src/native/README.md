@@ -574,7 +574,7 @@ signature come from a SHA-256 of both files, never the clock.
   for the PDB's section, with the string table's place too (LN-1611).
 - **DWARF sections:** DWARF 4 (`dwarf.rs` says why not 5):
   `.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_str`,
-  `.debug_ranges`, `.debug_aranges` and `.debug_frame`. The compile unit
+  `.debug_ranges`, `.debug_loc`, `.debug_aranges` and `.debug_frame`. The compile unit
   is the whole program, in C99's terms (Lane names are C identifiers).
 - **PDB streams:** the PDB info stream (version, signature, age, GUID,
   the named streams with `/names`, the IPI feature); TPI (the types) and
@@ -609,16 +609,34 @@ signature come from a SHA-256 of both files, never the clock.
   (in two or more ranges when another routine was compiled in the
   middle of it: DWARF's `DW_AT_ranges`, the PDB's `S_SEPCODE`, LN-1627),
   and the initialization of module-level values; each runtime routine by
-  its name (`fail`, `out`, `start`). In the PDB, each is an `S_GPROC32`
-  whose type lists its parameters' types (no result: the description
-  has none, as DWARF's routines have none), with its frame
-  (`S_FRAMEPROC`: rbp is the frame pointer).
-- **Unwinding:** `.debug_frame` describes the fixed frame: `push rbp; mov
-  rbp, rsp` (CFA = rbp + 16 after it), the home registers saved below
-  rbp, and each return's `pop rbp`. `fail` and `fail_bounds` are
-  described too, so a backtrace from a failed check reaches it; the entry
-  point ends every backtrace. The other runtime routines have no
-  description (LN-1617).
+  its name (`fail`, `out`, `start`). A routine that gives a whole
+  number, fixed point, a flag, a character or a choice has its result's
+  type (DWARF's `DW_AT_type`, the return type of the PDB's procedure
+  type, LN-1623), so `finish` in gdb shows what it gives (`Value
+  returned is $1 = 300`); one that gives a float, a record, text, an
+  array or a collection doesn't, since the code doesn't leave those
+  where debuggers read a result (a float in rax, not xmm0; no address
+  in rax), and a debugger would show a wrong value (LN-1710). In the
+  PDB, each is an `S_GPROC32` whose type lists its parameters' types,
+  with its frame (`S_FRAMEPROC`: rbp is the frame pointer).
+- **Unwinding:** `.debug_frame` describes every routine, Lane's and the
+  runtime's and the generated ones, from the machine code, by the same
+  analysis the Windows tables come from (`unwind.rs`, below, LN-1617):
+  each stretch of code whose instructions the paths reach has an FDE,
+  with a row wherever the stack changes. A Lane routine's CFA is rsp + 16
+  after `push rbp`, rbp + 16 after `mov rbp, rsp`, with rbp and the home
+  registers saved below it, and rsp + 8 again after each return's `pop
+  rbp`; a runtime routine's CFA moves with its pushes and reserves, each
+  pushed register saved where it is; a leaf's is the CIE's (rsp + 8). So
+  a backtrace from any instruction of a runtime routine (`break
+  out_i64`, `stepi` into `fmt_i64`) reaches its Lane caller. The entry
+  point isn't followed (on Linux it moves rsp to its own stack): its FDE
+  says the return address is undefined, so it ends every backtrace. The
+  same applies on Linux, whose runtime keeps a path (`/proc/self/exe`)
+  among its code: only what control reaches is decoded. With either
+  `--debug-info` form a code shape the analysis doesn't know stops the
+  build (L0701), on Linux and with `--debug-info=embedded` too
+  (LN-1711).
 - **Unwinding, Windows (`unwind.rs`, LN-1628):** Windows unwinds x64
   through the image's `.pdata` (a sorted table of code ranges, each
   naming its unwind information) and `.xdata` (the unwind information:
@@ -658,11 +676,32 @@ signature come from a SHA-256 of both files, never the clock.
   slot, a home register (r12 to r15, 13.1a rule 1, for the whole
   routine), static memory (module-level values and the main procedure's
   locals, LN-1125), or the address in an argument word (a parameter
-  passed by address; in the PDB, a pointer to it). A value shows before
-  its statement has run, and after its block ends (LN-1615). In the PDB,
-  a local or parameter is an `S_LOCAL` (which says which are
-  parameters) with `S_DEFRANGE_FRAMEPOINTER_REL` or `S_DEFRANGE_REGISTER`
-  over each stretch of its routine's code, as Clang writes them; a
+  passed by address; in the PDB, a pointer to it). A routine's frame
+  base is its CFA (`DW_OP_call_frame_cfa`), so a parameter in its
+  argument word is right from the routine's first instruction; a
+  parameter the prologue loads into a home register has a location
+  list: its argument word up to the load, then the register.
+- **Scopes (LN-1615):** a local is described only where its name means
+  something and it has its value, as `lane debug` shows it: from the end
+  of its declaration's code to the end of its block's code (a for-each's
+  item: its loop's), and in each failure path of a check made there, so
+  a backtrace from a failed check shows the locals the check saw. In
+  DWARF, the locals in scope over the same code are a
+  `DW_TAG_lexical_block` (one range, or a range list), inside the block
+  of the locals declared before them; gdb then lists none before its
+  declaration has run (`break` on `variable doubled__metres_i := ...`,
+  `info locals`: `No locals.`; `next`: `doubled__metres_i = 300`). A
+  lexical block per declaration is the simplest form that hides a
+  name: a location list alone leaves it listed as `<optimized out>`;
+  `DW_AT_start_scope` would say where a scope starts in one attribute,
+  but GCC and Clang don't write it, and it wasn't tried with gdb. In the PDB, a local or
+  parameter is an `S_LOCAL` (which says which are parameters) with
+  `S_DEFRANGE_FRAMEPOINTER_REL` or `S_DEFRANGE_REGISTER` over each
+  stretch of its scope's code, as Clang writes them; a scope whose code
+  is one stretch inside its routine's first is an `S_BLOCK32` around its
+  locals, as MSVC writes a C++ block, and one in several (a failure path
+  at the routine's end, another routine compiled in the middle) has its
+  locals written in the scope around it, as Clang does (LN-1713). A
   static one is `S_LDATA32`, a module-level value `S_GDATA32`.
 - **Types:** a whole number is a signed base type named by its unit
   (`metres_i`; `whole` for a name with none), sized as stored; fixed
@@ -673,7 +712,11 @@ signature come from a SHA-256 of both files, never the clock.
   structure of its length and its characters (`text[16]`), or, as a
   parameter, its characters in use; records as structures with their
   fields as written; arrays with their counts (a parameter's read from
-  its length word); choices as enumerations of their members; nullable
+  its length word), and, for a parameter that may be passed a block or
+  a column (R84), each dimension's `DW_AT_byte_stride` read from its
+  step word, as gfortran describes an array section (LN-1616: gdb 10
+  and LLDB here read the steps but show the elements as if laid out
+  row after row, LN-1712; CodeView has no steps at all, LN-1714); choices as enumerations of their members; nullable
   values as their value and a `present` flag; collections as their
   count, head and capacity, then their items (and a map's values). In
   the PDB, a whole number is CodeView's integer of its size, and its
@@ -687,7 +730,11 @@ signature come from a SHA-256 of both files, never the clock.
 What the debuggers show, checked with gdb 10.2 on Windows (DWARF,
 `--debug-info=embedded`): breakpoints by `file.lane:line` and by routine,
 `next`, `step`, `finish`, `bt` with Lane names and lines, and every value
-above but fixed point, which gdb shows from 11 on (LN-1612). LLDB could
+above but fixed point, which gdb shows from 11 on (LN-1612); `info
+locals` lists a local from its declaration to its block's end, `finish`
+shows a whole-number result, and `bt` works from inside a runtime
+routine, but a block or column parameter prints row after row, its
+steps not applied (LN-1712). LLDB could
 not be run here (LN-1613), nor a debugger on Linux (LN-1614): WSL has
 `readelf` and `objdump`, which read the `.debug` file's sections, lines
 and DWARF without a warning, and the executable runs with
