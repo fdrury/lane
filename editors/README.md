@@ -127,7 +127,7 @@ its settings (`lane.units.dim`, `lane.units.opacity`,
 To update, close VS Code, delete the old `lane-language` folder, copy the
 new one in its place, and start VS Code again (or run **Developer: Reload
 Window** from the Command Palette, `Ctrl+Shift+P`). The Extensions view
-then shows version 0.4.0.
+then shows version 0.5.0.
 
 For `lane check` on save, VS Code must find the `lane` program: put it on
 your PATH, or set **lane.path** in the settings (`Ctrl+,`, search for
@@ -203,12 +203,14 @@ Adapter Protocol on standard input and output, so any editor with a DAP
 client can start it. In Neovim (nvim-dap), Emacs (dape or dap-mode),
 Helix and Zed, declare an adapter whose command is `lane debug --dap`
 and a `launch` request with `program` (the `.lane` file) and, if
-needed, `main`, `args`, `input` and `stopOnEntry`, as
+needed, `main`, `args`, `input`, `stopOnEntry`, `target`,
+`keepChecks`, `auditChecks` and `stepBackMemory`, as
 [`vscode/README.md`](vscode/README.md) describes. Step back, reverse
-continue, and Step Back Into, a request of Lane's own (`stepBackInto`,
-with a `threadId`, LN-1620), work from any client that can send them;
-a DAP client sends only the requests DAP has unless it is told
-otherwise, so Step Back Into needs a key or command of its own there.
+continue, and Step Back Into and Step Back Out, requests of Lane's own
+(`stepBackInto` and `stepBackOut`, with a `threadId`, LN-1620,
+LN-1642), work from any client that can send them; a DAP client sends
+only the requests DAP has unless it is told otherwise, so those two
+need a key or command of their own there.
 Only VS Code's has been tried.
 
 ## Install in Notepad++

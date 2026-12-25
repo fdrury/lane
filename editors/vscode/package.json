@@ -2,7 +2,7 @@
   "name": "lane-language",
   "displayName": "Lane",
   "description": "Syntax colouring, dimmed unit parts, TODO marks, context bodies and ends, continuation indents, names in holes, lane check on save, and a debugger for the Lane programming language",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,
@@ -22,7 +22,8 @@
     "onLanguage:lane",
     "onDebugResolve:lane",
     "onDebugDynamicConfigurations:lane",
-    "onCommand:lane.stepBackInto"
+    "onCommand:lane.stepBackInto",
+    "onCommand:lane.stepBackOut"
   ],
   "contributes": {
     "languages": [
@@ -93,6 +94,27 @@
                 "type": "boolean",
                 "description": "Stop at the main procedure's first statement.",
                 "default": false
+              },
+              "target": {
+                "type": "string",
+                "description": "The target to check the program for, as `lane run --target` names it: a bakery `target` block (its memory limit), or a system. Without it, the bakery's first target for this system."
+              },
+              "keepChecks": {
+                "type": "boolean",
+                "description": "Keep every run-time check, even one the compiler proved can't fail, as `lane run --keep-checks` does.",
+                "default": false
+              },
+              "auditChecks": {
+                "type": "boolean",
+                "description": "Evaluate every run-time check the compiler left out as proved, as `lane run --audit-checks` does: one that fails is a bug in `lane` (L1090).",
+                "default": false
+              },
+              "stepBackMemory": {
+                "type": "integer",
+                "description": "The memory, in MiB, stepping back may keep for its copies of the program's state and the input it recorded (an estimate). Past it, fewer copies are kept, so going back replays further.",
+                "minimum": 1,
+                "maximum": 65536,
+                "default": 256
               }
             }
           }
@@ -140,6 +162,13 @@
         "category": "Lane",
         "icon": "$(sign-in)",
         "enablement": "debugType == 'lane' && debugState == 'stopped'"
+      },
+      {
+        "command": "lane.stepBackOut",
+        "title": "Step Back Out",
+        "category": "Lane",
+        "icon": "$(sign-out)",
+        "enablement": "debugType == 'lane' && debugState == 'stopped'"
       }
     ],
     "menus": {
@@ -148,11 +177,20 @@
           "command": "lane.stepBackInto",
           "when": "debugType == 'lane' && debugState == 'stopped'",
           "group": "navigation@51"
+        },
+        {
+          "command": "lane.stepBackOut",
+          "when": "debugType == 'lane' && debugState == 'stopped'",
+          "group": "navigation@52"
         }
       ],
       "commandPalette": [
         {
           "command": "lane.stepBackInto",
+          "when": "debugType == 'lane' && debugState == 'stopped'"
+        },
+        {
+          "command": "lane.stepBackOut",
           "when": "debugType == 'lane' && debugState == 'stopped'"
         }
       ]

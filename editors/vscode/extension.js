@@ -4,7 +4,8 @@
 // line indented twice on Enter (LN-1667), the names in scope offered in a
 // hole (LN-1673), `lane check` on save, its warnings as warnings, never as
 // errors (LN-1518), the `lane` debug type, which starts `lane debug --dap`
-// (LN-1584), and its Step Back Into button (LN-1620). Colouring is the
+// (LN-1584), and its Step Back Into and Step Back Out buttons (LN-1620,
+// LN-1642). Colouring is the
 // grammar's (syntaxes/lane.tmLanguage.json).
 // Plain JavaScript with no dependencies, so the folder installs as it is.
 'use strict';
@@ -399,22 +400,27 @@ class DebugConfigurations {
 }
 
 /**
- * Step Back Into (LN-1620): DAP has one step back, which `lane debug`
- * makes go over a call (LN-1602), so going back into one is a request of
- * Lane's own, `stepBackInto`, sent from the debug toolbar's button.
+ * Step Back Into (LN-1620) and Step Back Out (LN-1642): DAP has one step
+ * back, which `lane debug` makes go over a call (LN-1602), so going back
+ * into one, and back out of the routine to its call, are requests of
+ * Lane's own, `stepBackInto` and `stepBackOut`, sent from the debug
+ * toolbar's buttons.
  */
-async function stepBackInto() {
+async function stepBackRequest(request, title) {
   const target = stepBackIntoTarget(vscode.debug.activeStackItem, vscode.debug.activeDebugSession);
   if (!target) {
-    vscode.window.showInformationMessage('Lane: Step Back Into works while a Lane program is stopped in the debugger.');
+    vscode.window.showInformationMessage(`Lane: ${title} works while a Lane program is stopped in the debugger.`);
     return;
   }
   try {
-    await target.session.customRequest('stepBackInto', { threadId: target.threadId });
+    await target.session.customRequest(request, { threadId: target.threadId });
   } catch (e) {
-    vscode.window.showErrorMessage(`Lane: Step Back Into: ${e && e.message ? e.message : e}`);
+    vscode.window.showErrorMessage(`Lane: ${title}: ${e && e.message ? e.message : e}`);
   }
 }
+
+const stepBackInto = () => stepBackRequest('stepBackInto', 'Step Back Into');
+const stepBackOut = () => stepBackRequest('stepBackOut', 'Step Back Out');
 
 // ---------------------------------------------------------------- activation
 
@@ -461,6 +467,7 @@ function activate(context) {
       vscode.DebugConfigurationProviderTriggerKind.Dynamic,
     ),
     vscode.commands.registerCommand('lane.stepBackInto', stepBackInto),
+    vscode.commands.registerCommand('lane.stepBackOut', stepBackOut),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('lane.units')) {
         units.configure();
