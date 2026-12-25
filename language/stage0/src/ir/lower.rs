@@ -1023,6 +1023,9 @@ impl Compiler<'_> {
         for (k, s) in b.stmts.iter().enumerate() {
             if let StmtKind::Decl(d) = &s.kind {
                 self.view_copy = match (d.holds_view, &d.init) {
+                    // A local the shape of a parameter (LN-058) is written,
+                    // so it is always a copy, in its stated room.
+                    (true, Some(Init::Expr(_))) if d.copy_room.is_some() => Some(d.copy_room),
                     (true, Some(Init::Expr(e))) => Some(self.view_copy(e, &b.stmts[k + 1..])),
                     _ => None,
                 };

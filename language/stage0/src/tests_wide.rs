@@ -234,7 +234,7 @@ procedure main(void) {{
     variable p__count_i range ? := power_mod__count_i(123_456_789__count_i, 1_000_000__count_i, 999_999_999_999_999_989__count_i);
     variable g__count_i range ? := 0;
     g__count_i := f__count_i - small__count_i;
-    start context_c if (f__count_i > small__count_i) and (MIN__COUNT_I < small__count_i) and (small__count_i != f__count_i) {{
+    start context_c if (f__count_i > small__count_i) and (small__count_i < (MAX__COUNT_I - f__count_i)) and (g__count_i != f__count_i) {{
         write_output(\"{{f__count_i}} {{g__count_i}} {{p__count_i}}\\n\");
         leave context_c;
     }} end context_c;

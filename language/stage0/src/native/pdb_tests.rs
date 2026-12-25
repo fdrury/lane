@@ -710,11 +710,12 @@ fn hashed_names(table: &[u8], records: &[u8]) -> Vec<String> {
 
 /// Each routine has its `S_GPROC32`, at its code with its code's length,
 /// framed by `S_FRAMEPROC` (a Lane routine) and closed by its `S_END`;
-/// a routine compiled in two or more stretches has an `S_SEPCODE` for
-/// each further one; each parameter and local is a symbol of its place;
-/// the globals find each routine (`S_PROCREF`) and module-level value
-/// (`S_GDATA32`) by name, and the publics find each routine by name and
-/// list them in address order.
+/// no `S_SEPCODE`: each routine's code is one stretch, `main`'s too,
+/// though two routines are compiled at its calls; each parameter and
+/// local is a symbol of its place; the globals find each routine
+/// (`S_PROCREF`) and module-level value (`S_GDATA32`) by name, and the
+/// publics find each routine by name, once, and list them in address
+/// order.
 #[test]
 fn routines_and_values_are_symbols() {
     let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
@@ -727,7 +728,6 @@ fn routines_and_values_are_symbols() {
     let mut open: Vec<usize> = Vec::new();
     let mut procs: HashMap<String, (usize, u32, u32, u32)> = HashMap::new();
     let mut vars: HashMap<String, Vec<(u32, String)>> = HashMap::new();
-    let mut sepcodes: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
     let mut current = String::new();
     let mut blocks = 0;
     for (at, kind, f) in &records {
@@ -740,14 +740,6 @@ fn routines_and_values_are_symbols() {
                 assert_eq!(sect, 1);
                 current = name_at(f, 35);
                 procs.insert(current.clone(), (*at, off, size, f[34] as u32));
-                open.push(*at);
-            }
-            0x1132 => {
-                assert_eq!(le32(f, 0) as usize, *open.last().unwrap(), "its parent");
-                sepcodes
-                    .entry(current.clone())
-                    .or_default()
-                    .push((le32(f, 16), le32(f, 8)));
                 open.push(*at);
             }
             // A lexical block (LN-1615): inside its parent's code.
@@ -772,16 +764,11 @@ fn routines_and_values_are_symbols() {
                 .or_default()
                 .push((0x113e, name_at(f, 6))),
             0x1141 | 0x1142 => {
-                // Over a stretch of the routine's code.
+                // Over the routine's code.
                 let (start, len) = (le32(f, 4), le16(f, 10));
-                let (proc_at, off, size, _) = procs[&current];
-                let inside = |(o, n): (u32, u32)| start >= o && start + len <= o + n;
-                let stretches = records
-                    .iter()
-                    .filter(|r| r.1 == 0x1132 && le32(&r.2, 0) as usize == proc_at)
-                    .map(|r| (le32(&r.2, 16), le32(&r.2, 8)));
+                let (_, off, size, _) = procs[&current];
                 assert!(
-                    inside((off, size)) || stretches.into_iter().any(inside),
+                    start >= off && start + len <= off + size,
                     "{current}: a range outside its code"
                 );
                 let last = vars.get_mut(&current).unwrap().last_mut().unwrap();
@@ -791,7 +778,7 @@ fn routines_and_values_are_symbols() {
                 .entry(current.clone())
                 .or_default()
                 .push((0x110c, name_at(f, 10))),
-            0x1101 | 0x113c => {}
+            0x1101 | 0x113c | 0x114c => {}
             other => panic!("symbol {other:#x}"),
         }
     }
@@ -816,8 +803,6 @@ fn routines_and_values_are_symbols() {
     ] {
         assert!(procs.contains_key(f), "{f}: {:?}", procs.keys());
     }
-    // main is in three stretches: two routines are compiled in it.
-    assert_eq!(sepcodes["main"].len(), 2, "{sepcodes:?}");
     // Parameters and locals, by where the code keeps them.
     let kinds = |f: &str| -> Vec<(u32, String)> { vars[f].clone() };
     assert!(kinds("twice__metres_i")
@@ -858,9 +843,9 @@ fn routines_and_values_are_symbols() {
     for n in ["main", "total__count_i", "start"] {
         assert!(publics.iter().any(|p| p == n), "{n}");
     }
-    // Each of main's later stretches has a public named main too (LN-1627
-    // (b)), so a reader that names an address by the public before it, as
-    // LLVM's do, names main there and not the routine compiled before.
+    // One public per routine, and every address of main's code has main
+    // as the public before it, as LLVM's readers name an address
+    // (LN-1627): no routine's code is in the middle of main's.
     let by_address: Vec<((u32, u32), String)> = (0..map_len / 4)
         .map(|k| {
             let at = le32(psi, 28 + hash_len + 4 * k) as usize;
@@ -870,15 +855,79 @@ fn routines_and_values_are_symbols() {
             )
         })
         .collect();
-    assert_eq!(publics.iter().filter(|p| *p == "main").count(), 3);
-    for &(start, len) in &sepcodes["main"] {
-        for inside in [start, start + len / 2, start + len - 1] {
-            let before = by_address
-                .iter()
-                .rev()
-                .find(|(place, _)| *place <= (1, inside))
-                .unwrap();
-            assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
+    for n in ["main", "twice__metres_i", "total__count_i"] {
+        assert_eq!(publics.iter().filter(|p| *p == n).count(), 1, "{n}");
+    }
+    let (_, start, len, _) = procs["main"];
+    for inside in [start, start + len / 2, start + len - 1] {
+        let before = by_address
+            .iter()
+            .rev()
+            .find(|(place, _)| *place <= (1, inside))
+            .unwrap();
+        assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
+    }
+}
+
+/// A scope whose code is several stretches (its block's code and the
+/// failure paths of the checks made there, at the routine's end) is an
+/// `S_BLOCK32` per stretch, each with the scope's locals over that
+/// stretch only, as C's sibling blocks each declare their own (LN-1713):
+/// each block lies inside the block around it, and each local's ranges
+/// inside its block. In `views`, `total__count_i`'s loop over rows has a
+/// check whose failure path is at the end, so its item, `row__count_i`,
+/// and the scope inside it are in two blocks.
+#[test]
+fn a_scope_in_several_stretches_is_a_block_per_stretch() {
+    for p in PROGRAMS {
+        let (_, split) = build_placed(p, Target::WindowsX64, separate(p.name));
+        let msf = read_msf(split.debug_file.as_ref().unwrap());
+        let dbi = read_dbi(&msf.streams[3]);
+        let m = &msf.streams[dbi.module_stream];
+        // The open scopes: (record, code start, code end, is a block).
+        let mut open: Vec<(usize, u32, u32, bool)> = Vec::new();
+        let mut routine = String::new();
+        let mut in_blocks: HashMap<(String, String), usize> = HashMap::new();
+        for (at, kind, f) in read_records(&m[..dbi.sym_bytes], 4) {
+            match kind {
+                0x1110 => {
+                    routine = name_at(&f, 35);
+                    open.push((at, le32(&f, 28), le32(&f, 28) + le32(&f, 12), false));
+                }
+                0x1132 => open.push((at, 0, 0, false)),
+                0x1103 => {
+                    let (len, off) = (le32(&f, 8), le32(&f, 12));
+                    let &(parent, lo, hi, _) = open.last().unwrap();
+                    assert_eq!(le32(&f, 0) as usize, parent);
+                    assert!(lo <= off && off + len <= hi, "{}: {routine}", p.name);
+                    open.push((at, off, off + len, true));
+                }
+                0x0006 => {
+                    open.pop();
+                }
+                0x113e | 0x110c => {
+                    let name = name_at(&f, if kind == 0x113e { 6 } else { 10 });
+                    if open.last().unwrap().3 {
+                        *in_blocks.entry((routine.clone(), name)).or_default() += 1;
+                    }
+                }
+                0x1141 | 0x1142 => {
+                    let &(_, lo, hi, block) = open.last().unwrap();
+                    let (start, len) = (le32(&f, 4), le16(&f, 10));
+                    if block {
+                        assert!(lo <= start && start + len <= hi, "{}: {routine}", p.name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if p.name == "views" {
+            for v in ["row__count_i", "cell__count_i"] {
+                let n = in_blocks[&("total__count_i".to_string(), v.to_string())];
+                assert_eq!(n, 2, "{v}: {in_blocks:?}");
+            }
+            let n = in_blocks[&("total__count_i".to_string(), "sum__count_i".to_string())];
+            assert_eq!(n, 1);
         }
     }
 }
@@ -917,6 +966,7 @@ fn read_tpi(s: &[u8], streams: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     for (k, (kind, fields, whole)) in records.iter().enumerate() {
         let expected = match kind {
             0x1505 => string_hash(&zstr(fields, 16 + leaf_len(fields, 16))),
+            0x1506 => string_hash(&zstr(fields, 8 + leaf_len(fields, 8))),
             0x1507 => string_hash(&zstr(fields, 12)),
             _ => crc_from_zero(whole),
         } % buckets;
@@ -1047,6 +1097,13 @@ fn describe(types: &[(u32, Vec<u8>)], ti: u32) -> String {
             assert_eq!(le16(f, 0) as usize, members.len());
             format!("struct {name}[{size}]{{{}}}", members.join(","))
         }
+        0x1506 => {
+            let size = leaf(f, 8);
+            let name = zstr(f, 8 + leaf_len(f, 8));
+            let members = fields(le32(f, 4));
+            assert_eq!(le16(f, 0) as usize, members.len());
+            format!("union {name}[{size}]{{{}}}", members.join(","))
+        }
         0x1507 => {
             let name = zstr(f, 12);
             format!(
@@ -1083,8 +1140,6 @@ fn values_have_their_types() {
     let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
     let msf = read_msf(split.debug_file.as_ref().unwrap());
     let types = read_tpi(&msf.streams[2], &msf.streams);
-    let ipi = read_tpi(&msf.streams[4], &msf.streams);
-    assert!(ipi.is_empty());
     let dbi = read_dbi(&msf.streams[3]);
     let m = &msf.streams[dbi.module_stream];
     let mut of: HashMap<(String, String), String> = HashMap::new();
@@ -1158,4 +1213,81 @@ fn values_have_their_types() {
     for n in ["metres_i", "probe", "colour", "fixed_delta_0_05", "flag"] {
         assert!(globals.iter().any(|g| g == n), "{n}: {globals:?}");
     }
+}
+
+/// The module's build information (LN-1735): an `S_BUILDINFO` after
+/// `S_COMPILE3` names an `LF_BUILDINFO` in IPI, whose five arguments are
+/// `LF_STRING_ID`s: the build's folder, the tool, the main source file,
+/// the PDB and the command line (none), as clang-cl writes them; LLDB
+/// names the compile unit by the folder and the file.
+#[test]
+fn the_module_names_its_build() {
+    let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let msf = read_msf(split.debug_file.as_ref().unwrap());
+    let ipi = read_tpi(&msf.streams[4], &msf.streams);
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let records = read_records(&m[..dbi.sym_bytes], 4);
+    let kinds: Vec<u32> = records.iter().take(3).map(|r| r.1).collect();
+    assert_eq!(kinds, [0x1101, 0x113c, 0x114c]);
+    let id = le32(&records[2].2, 0);
+    let (kind, info) = &ipi[(id - 0x1000) as usize];
+    assert_eq!(*kind, 0x1603);
+    assert_eq!(le16(info, 0), 5);
+    let args: Vec<String> = (0..5)
+        .map(|k| {
+            let (kind, s) = &ipi[(le32(info, 2 + 4 * k) - 0x1000) as usize];
+            assert_eq!((*kind, le32(s, 0)), (0x1605, 0), "an LF_STRING_ID");
+            zstr(s, 4)
+        })
+        .collect();
+    let folder = "/lane/build".to_string(); // the tests' build folder
+    let file = std::path::Path::new(&folder).join("values.lane");
+    assert_eq!(
+        args,
+        [
+            folder.clone(),
+            "lane".to_string(),
+            file.display().to_string(),
+            "values.pdb".to_string(),
+            String::new()
+        ]
+    );
+}
+
+/// An outcome (LN-1703): CodeView has no variant, so a union of its
+/// member and a structure per member holding that member's payloads
+/// only, each at offset 0 with its payloads where they are in the record
+/// it is lowered to, as Rust writes an enum for Windows; it is named
+/// among the globals.
+#[test]
+fn an_outcome_is_a_union_of_its_members() {
+    let (_, split) = build_placed(&PROGRAMS[3], Target::WindowsX64, separate("outcomes"));
+    let msf = read_msf(split.debug_file.as_ref().unwrap());
+    let types = read_tpi(&msf.streams[2], &msf.streams);
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let mut of: HashMap<String, String> = HashMap::new();
+    for (_, kind, f) in read_records(&m[..dbi.sym_bytes], 4) {
+        match kind {
+            0x113e => {
+                of.insert(name_at(&f, 6), describe(&types, le32(&f, 0)));
+            }
+            0x110c => {
+                of.insert(name_at(&f, 10), describe(&types, le32(&f, 0)));
+            }
+            _ => {}
+        }
+    }
+    let probe = "union probe_read[32]{\
+member:enum probe_read member:int{LEVEL__PROBE_READ=0,PAIR__PROBE_READ=1,MISSING__PROBE_READ=2}@0,\
+LEVEL__PROBE_READ:struct LEVEL__PROBE_READ[32]{level__metres_q:struct fixed_delta_0_05[8]{stored:int64@0}@8}@0,\
+PAIR__PROBE_READ:struct PAIR__PROBE_READ[32]{low__count_i:int64@16,high__count_i:int64@24}@0,\
+MISSING__PROBE_READ:struct MISSING__PROBE_READ[32]{}@0}";
+    assert_eq!(of["span__probe_read"], probe);
+    assert_eq!(of["depth__probe_read"], probe);
+    assert_eq!(of["read__probe_read"], format!("{probe}*"));
+    let syms = &msf.streams[dbi.symbols];
+    let globals = hashed_names(&msf.streams[dbi.gsi], syms);
+    assert!(globals.iter().any(|g| g == "probe_read"), "{globals:?}");
 }

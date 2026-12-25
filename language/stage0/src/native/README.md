@@ -463,9 +463,15 @@ design notes 13.1a (13.1):
   character as text of one, a named text's length, an exact size), are
   made by the caller here: the fits when every argument is known, the
   sizes when compiling.
-- A function is emitted the first time it is needed (its result type is
-  needed at the call), with a jump over it when that is in the middle of
-  another function. Functions nobody calls are not compiled.
+- A function is compiled the first time a call to it is compiled (the
+  call needs what compiling it finds: its result's type and capacity,
+  its parameters, its stack), in the middle of its caller; its code
+  then moves to just before its caller's (`Asm::end_routine`), so each
+  function's code is one stretch, and the functions it calls come
+  before it, in the order of their first calls, as a post-order walk of
+  the calls from the entry point would lay them out. The same goes for
+  the functions the initialization of module-level values calls. No
+  jump goes over anything. Functions nobody calls are not compiled.
 
 ## Run-time checks
 
@@ -572,23 +578,32 @@ signature come from a SHA-256 of both files, never the clock.
   sections), read-only and discardable. PE has no section the loader
   skips, so Windows maps them too, after the data; the headers differ as
   for the PDB's section, with the string table's place too (LN-1611).
+  `.pdata` and `.xdata` follow them, as in the PDB build (LN-1633), so a
+  debugger that walks the stack by the image's unwind tables finds them
+  here too, as in every executable MinGW's GCC and Clang write; they add
+  data directory 3 and `SizeOfInitializedData` to what differs.
 - **DWARF sections:** DWARF 4 (`dwarf.rs` says why not 5):
   `.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_str`,
   `.debug_ranges`, `.debug_loc`, `.debug_aranges` and `.debug_frame`. The compile unit
   is the whole program, in C99's terms (Lane names are C identifiers).
 - **PDB streams:** the PDB info stream (version, signature, age, GUID,
   the named streams with `/names`, the IPI feature); TPI (the types) and
-  IPI (no ids yet), each with its hash stream; DBI, with one module for
-  the program (as DWARF has one compile unit: a routine of one file may
-  be compiled in the middle of another's code, and debuggers find a
-  `file:line` through every module's file list), its section
-  contributions, the section map, the source files, and the optional
-  debug header naming the section headers stream; the module's symbols
-  and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
-  per stretch of a routine's code); the global symbols (`S_PROCREF`,
-  `S_GDATA32`, `S_UDT`) and public symbols (`S_PUB32`) with their hash
-  tables, and a second `S_PUB32` named after a routine at each of its
-  later stretches, which LLVM's tools fall back to (LN-1627).
+  IPI (the module's build information), each with its hash stream; DBI,
+  with one module for the program (as DWARF has one compile unit: the
+  routines of different files are interleaved, each just before the
+  routine that first calls it, and debuggers find a `file:line` through
+  every module's file list), its section contributions, the section
+  map, the source files, and the optional debug header naming the
+  section headers stream; the module's symbols (after `S_OBJNAME` and
+  `S_COMPILE3`, an `S_BUILDINFO` naming an `LF_BUILDINFO` in IPI: the
+  build's folder, the tool `lane`, the main source file, the PDB and an
+  empty command line, each an `LF_STRING_ID`, as clang-cl writes them
+  with `-gno-codeview-command-line`, so the build stays repeatable,
+  LN-1764; LLDB names the compile unit by the folder and the file,
+  LN-1735) and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES`
+  block per routine); the global symbols (`S_PROCREF`, `S_GDATA32`,
+  `S_UDT`) and public symbols (`S_PUB32`, one per routine) with their
+  hash tables.
   `llvm-pdbutil dump --all` reads every stream without a warning.
 - **Lines:** from the tags the listing gives every instruction: a source
   operation is on its own line; inserted code (a prologue, a check's
@@ -609,9 +624,8 @@ signature come from a SHA-256 of both files, never the clock.
   stepping goes over them; code of no line is CodeView's hidden line
   (0xF00F00).
 - **Routines:** each Lane routine by its name as written, with its code
-  (in two or more ranges when another routine was compiled in the
-  middle of it: DWARF's `DW_AT_ranges`, the PDB's `S_SEPCODE`, LN-1627),
-  and the initialization of module-level values; each runtime routine by
+  (one stretch: DWARF's `DW_AT_low_pc` and `DW_AT_high_pc`, the PDB's
+  `S_GPROC32`), and the initialization of module-level values; each runtime routine by
   its name (`fail`, `out`, `start`). A routine that gives a whole
   number, fixed point, a flag, a character or a choice has its result's
   type (DWARF's `DW_AT_type`, the return type of the PDB's procedure
@@ -665,12 +679,11 @@ signature come from a SHA-256 of both files, never the clock.
   (`start`: `sub rsp, 0x28`; `fail`: `push rbx; push rsi; sub rsp,
   0x88`); the routines that touch neither `rsp` nor a kept register
   (`fmt_i64`, `text_size`, ...) are leaves, with no entry, as Windows
-  allows. A routine split into stretches (another compiled in its
-  middle), and a stretch of a routine's body where it has pushed or
-  reserved more (an argument area, a value pushed for a while), has an
-  entry of its own, chained to the routine's first (`UNW_FLAG_CHAININFO`),
-  as MSVC chains the parts of a routine it splits; Windows then takes
-  them as one routine, so a jump between them isn't read as a return.
+  allows. A stretch of a routine's body where it has pushed or reserved
+  more (an argument area, a value pushed for a while) has an entry of
+  its own, chained to the routine's first (`UNW_FLAG_CHAININFO`), as
+  MSVC chains the parts of a routine it splits; Windows then takes them
+  as one routine, so a jump between them isn't read as a return.
   The runtime's `open` has three entries (reading, writing, appending),
   each with the same prologue, that jump into one body: each entry's
   prologue is an entry of its own, and the code past it is `open`'s,
@@ -702,12 +715,17 @@ signature come from a SHA-256 of both files, never the clock.
   but GCC and Clang don't write it, and it wasn't tried with gdb. In the PDB, a local or
   parameter is an `S_LOCAL` (which says which are parameters) with
   `S_DEFRANGE_FRAMEPOINTER_REL` or `S_DEFRANGE_REGISTER` over each
-  stretch of its scope's code, as Clang writes them; a scope whose code
-  is one stretch inside its routine's first is an `S_BLOCK32` around its
-  locals, as MSVC writes a C++ block, and one in several (a failure path
-  at the routine's end, another routine compiled in the middle) has its
-  locals written in the scope around it, as Clang does (LN-1713). A
-  static one is `S_LDATA32`, a module-level value `S_GDATA32`.
+  stretch of its scope's code, as Clang writes them; a scope is an
+  `S_BLOCK32` around its locals, as MSVC writes a C++ block, but
+  CodeView's block is one stretch of code, so a scope in several (its
+  block's code and the failure paths of the checks made there, at the
+  routine's end) is a block per stretch, each with the scope's locals
+  over that stretch, as C's sibling blocks each declare their own
+  (LN-1713): LLDB lists a local only where it is in scope (before, it
+  listed one before its declaration as `<variable not available>`),
+  and from `fail` the locals the check saw. A static
+  one is `S_LDATA32` (which has no ranges, so a block is all that limits
+  where it is listed), a module-level value `S_GDATA32`.
 - **Types:** a whole number is a signed base type named by its unit
   (`metres_i`; `whole` for a name with none), sized as stored; fixed
   point is `DW_ATE_signed_fixed` with `DW_AT_binary_scale` (delta
@@ -716,29 +734,59 @@ signature come from a SHA-256 of both files, never the clock.
   real value; floats, flags (`DW_ATE_boolean`) and characters; text as a
   structure of its length and its characters (`text[16]`), or, as a
   parameter, its characters in use; records as structures with their
-  fields as written; arrays with their counts (a parameter's read from
-  its length word), and, for a parameter that may be passed a block or
+  fields as written; arrays with their counts (a count known only when
+  running, a parameter's or text's characters in use, is an artificial
+  variable `counts__count_i__length`, `__length_0`, `__length_1`, ... for
+  several, whose place is the length word, and the array's type beside
+  the value names it by `DW_AT_count`, as Clang describes a C
+  variable-length array with `__vla_expr0`, LN-1734: LLDB reads a count
+  only so, and took an expression's own length for it; gdb lists the
+  variable among the locals, LLDB doesn't, LN-1763; LLDB shows only one such
+  dimension, LN-1760), and, for a parameter that may be passed a block or
   a column (R84), each dimension's `DW_AT_byte_stride` read from its
   step word, as gfortran describes an array section (LN-1616: gdb 10
   and LLDB here read the steps but show the elements as if laid out
   row after row, LN-1712; CodeView has no steps at all, LN-1714); choices as enumerations of their members; nullable
   values as their value and a `present` flag; collections as their
-  count, head and capacity, then their items (and a map's values). In
+  count, head and capacity, then their items (and a map's values);
+  outcomes (LN-1703) as `lane debug` shows them (LN-1600), not as the
+  record they are lowered to: a structure of their member (`member`, an
+  enumeration) and a variant part naming it, with a variant per member
+  holding a structure named by the member of that member's payloads
+  only, where they are in the record, as Rust describes an enum (the
+  member a member of the structure, as GNAT writes an Ada record's
+  discriminant: Rust's inside the variant part is lost with it in
+  LLDB), so gdb shows the variant in use alone (`{member =
+  PAIR__PROBE_READ, PAIR__PROBE_READ = {low__count_i = 3, high__count_i
+  = 4}}`; `MISSING__PROBE_READ = {<No data fields>}`); LLDB reads a
+  variant part only in a Rust compile unit, so it shows the member
+  alone (`(member = PAIR__PROBE_READ)`, LN-1761). In
   the PDB, a whole number is CodeView's integer of its size, and its
   unit a typedef of it (`S_UDT`), since every value's name ends in its
   unit already; fixed point, which CodeView lacks, is its stored whole
   number in a structure named by its delta (`fixed_delta_0_05 {
   stored }`, LN-1625); stored text is its whole form, length then
   characters to its capacity; an array whose length is known only when
-  running is a pointer to its first element (LN-1624).
+  running is a pointer to its first element (LN-1624); an outcome, as
+  CodeView has no variant, is a union (`LF_UNION`) of its member and a
+  structure per member holding that member's payloads, each at offset
+  0, as Rust writes an enum for Windows: a debugger shows the member and
+  every member's structure, the one the member names holding the
+  payloads (LLDB: `member = PAIR__PROBE_READ`, `PAIR__PROBE_READ =
+  (low__count_i = 3, high__count_i = 4)`, the others' empty or zero);
+  Rust adds natvis files that show the member in use alone in Visual
+  Studio and WinDbg, which Lane doesn't write (LN-1762).
 
 What the debuggers show, checked with gdb 10.2 on Windows (DWARF,
 `--debug-info=embedded`): breakpoints by `file.lane:line` and by routine,
 `next`, `step`, `finish`, `bt` with Lane names and lines, and every value
 above but fixed point, which gdb shows from 11 on (LN-1612); `info
 locals` lists a local from its declaration to its block's end, `finish`
-shows a whole-number result, and `bt` works from inside a runtime
-routine, but a block or column parameter prints row after row, its
+shows a whole-number result, `bt` works from inside a runtime
+routine, an outcome shows its member and that member's payloads alone,
+and `info locals` also lists the artificial variables a length known
+only when running is read through (`counts__count_i__length = 5`,
+LN-1734), but a block or column parameter prints row after row, its
 steps not applied (LN-1712; LLDB doesn't apply them either). No debugger
 was run on Linux (LN-1614): WSL has `readelf` and `objdump`, which read
 the `.debug` file's sections, lines and DWARF without a warning, and the
@@ -764,7 +812,7 @@ export PATH="$(cygpath -u "$PY"):$PATH" PYTHONHOME="$PY"
   -o "b values.lane:5" -o run -o bt -o "frame variable" -o "thread step-out" -o kill values.exe
 ```
 
-`lldb_tests.rs` runs these checks on `values` and `fails`, both builds,
+`lldb_tests.rs` runs these checks on `values`, `fails` and `outcomes`, both builds,
 when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
 `LANE_LLDB_PYTHONHOME` the Python folder; otherwise the newest 3.11 that
 `uv` installed), and says it skipped them when not. What LLDB shows, on
@@ -779,26 +827,29 @@ when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
   through the routine whose check failed, at the check's line; `frame
   variable` with parameters, locals, whole numbers, flags, choices
   (`GREEN__COLOUR`), nullable values (`(value = 0, present = false)`),
-  records and arrays of a known length; `image lookup -a` names `main`
-  and its line in a later stretch (LN-1627). A breakpoint on a
-  statement's later line goes to the next statement (LN-1736), and in
-  the frame above `main` r12 to r15 show `main`'s values (LN-1630).
-  `step` goes into a call in the DWARF build only (below).
+  records and arrays of a known length; `image lookup -a` names the
+  routine and line of an address anywhere in a Lane routine's code
+  (LN-1627). A breakpoint on a statement's later line goes to the next
+  statement (LN-1736), and in the frame above `main` r12 to r15 show
+  `main`'s values (LN-1630). `step` goes into a call, and `b main` sets
+  one location.
 - **PDB build:** fixed point as its stored whole number
   (`(fixed_delta_0_05) level__metres_q = (stored = 47)`, LN-1625); an
   array or text parameter as a pointer (LN-1624; `parray 3
   counts__count_i` shows the elements); none of the main procedure's
-  values in static memory (LN-1733); and in a routine's later stretch
-  (all of `fails`' `main`) no values, a frame in `bt` that isn't there,
-  and `step` that doesn't go into the call (every call in these three
-  programs is in one: each routine was compiled at its first call),
-  because LLDB skips `S_SEPCODE` (LN-1732); `b main` on a split `main`
-  sets a location per stretch (LN-1631). The compile unit has no file
-  name (LN-1735).
+  values in static memory (LN-1733). The compile unit is named by its
+  source file (`image dump line-table values.lane` lists its lines,
+  LN-1735). An outcome shows its member and every member's structure
+  (LN-1703); a local isn't listed before its declaration where its scope
+  is several stretches (LN-1713).
 - **DWARF build:** fixed point not at all (`(void) level__metres_q =
   <type does not have a size>`, and a record's fixed-point field is
   left out, LN-1612); an array whose length is known only when running
-  with the wrong length (LN-1734); the main procedure's values in static
+  with its length (`(long long[]) counts__count_i = ([0] = 7, ..., [4] =
+  4)`, `(unsigned char[]) words__text = "hello there"`, LN-1734), but one
+  with two such lengths (a block parameter) as rows of unknown length
+  (LN-1760); an outcome by its member alone, its payloads not at all
+  (LN-1761); the main procedure's values in static
   memory only with `frame variable -g` (LN-1733).
 
 ## Stack

@@ -665,7 +665,8 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
     // `None` when no row of the dimension before is known (an array that
     // never had one): those after it have no positions.
     let mut at = Some(base);
-    for &cut in cuts {
+    for (k, &cut) in cuts.iter().enumerate() {
+        let dim = crate::value::dimension(k, cuts.len());
         let n = match at {
             Some(Value::Array(items)) => items.len() as i64,
             None => 0,
@@ -680,17 +681,37 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
         sels.push(match cut {
             Cut::Index(i) => {
                 if i < 0 || i >= n {
-                    return Err(rt("L1001", span, crate::value::outside(i, n as usize)));
+                    return Err(rt(
+                        "L1001",
+                        span,
+                        crate::value::outside(i, n as usize, dim),
+                    ));
                 }
                 Sel::Index(i as usize)
             }
             Cut::Range(start, length) => {
-                if start < 0 || start > n {
+                // Positions from `first`, lengths as counts (LN-1482).
+                let from = crate::value::from_first(start);
+                let within = crate::value::in_dimension(dim);
+                if start < 0 {
                     return Err(rt(
                         "L1001",
                         span,
-                        format!("a view starts at {start}, outside 0..{n}"),
+                        format!("a view starts at {from}, before first{within}"),
                     ));
+                }
+                // Native code's order (`fail_bounds`): an empty array,
+                // then `last`; a view may start just past it, empty.
+                if start > n {
+                    let message = if n == 0 {
+                        format!("a view starts at {from}, in an empty array{within}")
+                    } else {
+                        format!(
+                            "a view starts at {from}, past last ({}){within}",
+                            crate::value::from_first(n - 1)
+                        )
+                    };
+                    return Err(rt("L1001", span, message));
                 }
                 let length = length.unwrap_or(n - start);
                 if length < 0 || length > n - start {
@@ -698,7 +719,7 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
                         "L1001",
                         span,
                         format!(
-                            "the view from position {start}, {length} long, goes past the end of an array of {n}"
+                            "the view from {from}, {length} long, goes past the end of an array of {n}{within}"
                         ),
                     ));
                 }

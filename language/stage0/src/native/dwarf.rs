@@ -37,7 +37,7 @@ pub struct Unit {
     /// below is from that address.
     pub code_base: u64,
     pub code_len: u64,
-    /// The line table: one sequence per stretch of Lane code.
+    /// The line table: one sequence per Lane routine.
     pub sequences: Vec<Sequence>,
     /// The types, each after the types it refers to.
     pub types: Vec<Type>,
@@ -140,6 +140,18 @@ pub enum Type {
         size: u64,
         members: Vec<String>,
     },
+    /// A value of one of several shapes, as an outcome (LN-1703): the
+    /// member `discr` says which, and each variant, by the value of
+    /// `discr` that selects it, is a member holding that shape (a
+    /// structure of the size of the whole, its fields where they are in
+    /// it) at offset 0. DWARF's variant part, as Rust describes its enums
+    /// and GNAT Ada's variant records.
+    Variant {
+        name: String,
+        size: u64,
+        discr: Member,
+        variants: Vec<(u64, Member)>,
+    },
 }
 
 /// A fixed-point type's delta: 2^k, 10^k, or numerator / denominator.
@@ -157,12 +169,14 @@ pub struct Member {
     pub offset: u64,
 }
 
-/// An array dimension's element count: known when compiling, or a DWARF
-/// expression that computes it (a parameter's length, read from its slot).
+/// An array dimension's element count or step: known when compiling, or
+/// known only when running, as the 8-byte word at a place (a parameter's
+/// length or step, read from its slot; text's characters in use, from its
+/// length word).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Bound {
     Count(u64),
-    Expr(Vec<u8>),
+    Word(Place),
 }
 
 /// A named value and where it is.
@@ -186,7 +200,7 @@ pub struct Variable {
 }
 
 /// Where a value is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     /// `[rbp + offset]`: a frame slot, or a parameter's argument word.
     Frame(i64),
@@ -212,6 +226,18 @@ impl Place {
             Place::Via(p) => op_deref(p.expr()),
         }
     }
+
+    /// An expression whose value is the 8-byte word here (an array's
+    /// length or step), from rbp in a frame, as a type's attribute is
+    /// evaluated in the frame of the value it describes.
+    pub fn value(&self) -> Vec<u8> {
+        match self {
+            Place::Frame(o) => op_deref(op_breg(REG_RBP, *o)),
+            Place::Reg(r) => op_breg(*r, 0),
+            Place::Static(a) => op_deref(op_addr(*a)),
+            Place::Via(p) => op_deref(p.value()),
+        }
+    }
 }
 
 /// A routine: a Lane function or procedure, the initialization of the
@@ -222,9 +248,9 @@ pub struct Routine {
     /// Where it is declared (file from 1); line 0 for compiler-made code.
     pub file: u32,
     pub line: u32,
-    /// Its code, as offsets: more than one range when another routine was
-    /// compiled in the middle of it (and is jumped over).
-    pub ranges: Vec<(u64, u64)>,
+    /// Its code, as offsets: from its start to its end (a routine's code
+    /// is one stretch).
+    pub code: (u64, u64),
     /// A Lane routine's frame (for the PDB); `None` for a runtime
     /// routine.
     pub frame: Option<Frame>,
@@ -271,6 +297,8 @@ const DW_TAG_ENUMERATION_TYPE: u64 = 0x04;
 const DW_TAG_FORMAL_PARAMETER: u64 = 0x05;
 const DW_TAG_LEXICAL_BLOCK: u64 = 0x0b;
 const DW_TAG_MEMBER: u64 = 0x0d;
+const DW_TAG_VARIANT: u64 = 0x19;
+const DW_TAG_VARIANT_PART: u64 = 0x33;
 const DW_TAG_COMPILE_UNIT: u64 = 0x11;
 const DW_TAG_STRUCTURE_TYPE: u64 = 0x13;
 const DW_TAG_SUBRANGE_TYPE: u64 = 0x21;
@@ -284,6 +312,8 @@ const DW_AT_LOCATION: u64 = 0x02;
 const DW_AT_NAME: u64 = 0x03;
 const DW_AT_BYTE_SIZE: u64 = 0x0b;
 const DW_AT_STMT_LIST: u64 = 0x10;
+const DW_AT_DISCR: u64 = 0x15;
+const DW_AT_DISCR_VALUE: u64 = 0x16;
 const DW_AT_LOW_PC: u64 = 0x11;
 const DW_AT_HIGH_PC: u64 = 0x12;
 const DW_AT_LANGUAGE: u64 = 0x13;
@@ -589,19 +619,6 @@ const ABBREVS: &[Abbrev] = &[
         ],
     ),
     (
-        A_SUBPROGRAM_RANGES,
-        DW_TAG_SUBPROGRAM,
-        true,
-        &[
-            (DW_AT_NAME, DW_FORM_STRP),
-            (DW_AT_DECL_FILE, DW_FORM_UDATA),
-            (DW_AT_DECL_LINE, DW_FORM_UDATA),
-            (DW_AT_RANGES, DW_FORM_SEC_OFFSET),
-            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
-            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
-        ],
-    ),
-    (
         A_SUBPROGRAM_RUNTIME,
         DW_TAG_SUBPROGRAM,
         false,
@@ -660,20 +677,6 @@ const ABBREVS: &[Abbrev] = &[
             (DW_AT_TYPE, DW_FORM_REF4),
             (DW_AT_LOW_PC, DW_FORM_ADDR),
             (DW_AT_HIGH_PC, DW_FORM_DATA8),
-            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
-            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
-        ],
-    ),
-    (
-        A_SUBPROGRAM_RANGES_TYPED,
-        DW_TAG_SUBPROGRAM,
-        true,
-        &[
-            (DW_AT_NAME, DW_FORM_STRP),
-            (DW_AT_DECL_FILE, DW_FORM_UDATA),
-            (DW_AT_DECL_LINE, DW_FORM_UDATA),
-            (DW_AT_TYPE, DW_FORM_REF4),
-            (DW_AT_RANGES, DW_FORM_SEC_OFFSET),
             (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
             (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
         ],
@@ -750,6 +753,53 @@ const ABBREVS: &[Abbrev] = &[
             (DW_AT_BYTE_STRIDE, DW_FORM_EXPRLOC),
         ],
     ),
+    (
+        A_SUBRANGE_REF,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[(DW_AT_COUNT, DW_FORM_REF4)],
+    ),
+    (
+        A_SUBRANGE_REF_STRIDE,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_REF4),
+            (DW_AT_BYTE_STRIDE, DW_FORM_UDATA),
+        ],
+    ),
+    (
+        A_SUBRANGE_REF_STRIDE_EXPR,
+        DW_TAG_SUBRANGE_TYPE,
+        false,
+        &[
+            (DW_AT_COUNT, DW_FORM_REF4),
+            (DW_AT_BYTE_STRIDE, DW_FORM_EXPRLOC),
+        ],
+    ),
+    (
+        A_VARIANT_PART,
+        DW_TAG_VARIANT_PART,
+        true,
+        &[(DW_AT_DISCR, DW_FORM_REF4)],
+    ),
+    (
+        A_VARIANT,
+        DW_TAG_VARIANT,
+        true,
+        &[(DW_AT_DISCR_VALUE, DW_FORM_UDATA)],
+    ),
+    (
+        A_VARIABLE_ARTIFICIAL,
+        DW_TAG_VARIABLE,
+        false,
+        &[
+            (DW_AT_NAME, DW_FORM_STRP),
+            (DW_AT_TYPE, DW_FORM_REF4),
+            (DW_AT_LOCATION, DW_FORM_EXPRLOC),
+            (DW_AT_ARTIFICIAL, DW_FORM_FLAG_PRESENT),
+        ],
+    ),
 ];
 
 const A_CU: u64 = 1;
@@ -767,13 +817,11 @@ const A_SUBRANGE_EXPR: u64 = 12;
 const A_ENUM: u64 = 13;
 const A_ENUMERATOR: u64 = 14;
 const A_SUBPROGRAM: u64 = 15;
-const A_SUBPROGRAM_RANGES: u64 = 16;
 const A_SUBPROGRAM_RUNTIME: u64 = 17;
 const A_PARAM: u64 = 18;
 const A_VARIABLE: u64 = 19;
 const A_GLOBAL: u64 = 20;
 const A_SUBPROGRAM_TYPED: u64 = 21;
-const A_SUBPROGRAM_RANGES_TYPED: u64 = 22;
 const A_BLOCK: u64 = 23;
 const A_BLOCK_RANGES: u64 = 24;
 const A_PARAM_LIST: u64 = 25;
@@ -782,6 +830,12 @@ const A_SUBRANGE_STRIDE: u64 = 27;
 const A_SUBRANGE_STRIDE_EXPR: u64 = 28;
 const A_SUBRANGE_EXPR_STRIDE: u64 = 29;
 const A_SUBRANGE_EXPR_STRIDE_EXPR: u64 = 30;
+const A_SUBRANGE_REF: u64 = 31;
+const A_SUBRANGE_REF_STRIDE: u64 = 32;
+const A_SUBRANGE_REF_STRIDE_EXPR: u64 = 33;
+const A_VARIABLE_ARTIFICIAL: u64 = 34;
+const A_VARIANT_PART: u64 = 35;
+const A_VARIANT: u64 = 36;
 
 fn abbrev_section() -> Vec<u8> {
     let mut b = Vec::new();
@@ -811,6 +865,7 @@ pub fn sections(u: &Unit) -> Vec<(&'static str, Vec<u8>)> {
         loc: Vec::new(),
         type_at: Vec::new(),
         code_base: u.code_base,
+        types: &u.types,
     };
     out_info.unit(u, &mut strings);
     let Info {
@@ -837,18 +892,19 @@ pub fn sections(u: &Unit) -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// `.debug_info` (one compile unit) as it is written, with the
-/// `.debug_ranges` its split routines and scopes need and the `.debug_loc`
+/// `.debug_ranges` its scopes need and the `.debug_loc`
 /// its parameters' location lists need.
-struct Info {
+struct Info<'u> {
     b: Vec<u8>,
     ranges: Vec<u8>,
     loc: Vec<u8>,
     /// Each type's DIE, by its offset.
     type_at: Vec<u32>,
     code_base: u64,
+    types: &'u [Type],
 }
 
-impl Info {
+impl Info<'_> {
     fn ty(&self, id: TypeId) -> u32 {
         *self
             .type_at
@@ -869,13 +925,15 @@ impl Info {
         at
     }
 
-    /// An array dimension's count or step: a constant, or an expression.
+    /// An array dimension's count or step: a constant, or an expression
+    /// reading its word.
     fn bound(&mut self, d: &Bound) {
         match d {
             Bound::Count(n) => uleb(&mut self.b, *n),
-            Bound::Expr(e) => {
+            Bound::Word(p) => {
+                let e = p.value();
                 uleb(&mut self.b, e.len() as u64);
-                self.b.extend_from_slice(e);
+                self.b.extend_from_slice(&e);
             }
         }
     }
@@ -1012,11 +1070,11 @@ impl Info {
                     let stride = strides.get(k);
                     let code = match (d, stride) {
                         (Bound::Count(_), None) => A_SUBRANGE,
-                        (Bound::Expr(_), None) => A_SUBRANGE_EXPR,
+                        (Bound::Word(_), None) => A_SUBRANGE_EXPR,
                         (Bound::Count(_), Some(Bound::Count(_))) => A_SUBRANGE_STRIDE,
-                        (Bound::Count(_), Some(Bound::Expr(_))) => A_SUBRANGE_STRIDE_EXPR,
-                        (Bound::Expr(_), Some(Bound::Count(_))) => A_SUBRANGE_EXPR_STRIDE,
-                        (Bound::Expr(_), Some(Bound::Expr(_))) => A_SUBRANGE_EXPR_STRIDE_EXPR,
+                        (Bound::Count(_), Some(Bound::Word(_))) => A_SUBRANGE_STRIDE_EXPR,
+                        (Bound::Word(_), Some(Bound::Count(_))) => A_SUBRANGE_EXPR_STRIDE,
+                        (Bound::Word(_), Some(Bound::Word(_))) => A_SUBRANGE_EXPR_STRIDE_EXPR,
                     };
                     uleb(&mut self.b, code);
                     self.bound(d);
@@ -1043,17 +1101,55 @@ impl Info {
                 }
                 b.push(0);
             }
+            // The structure holds the discriminant, then the variant part
+            // naming it, with a variant per value, each holding its shape.
+            // The discriminant is the structure's member, as GNAT writes
+            // an Ada record's: Rust's enums have it inside the variant
+            // part, which LLDB reads only in a Rust compile unit and
+            // otherwise drops, discriminant and all (LN-1761).
+            Type::Variant {
+                name,
+                size,
+                discr,
+                variants,
+            } => {
+                let discr_ty = self.ty(discr.ty);
+                let refs: Vec<u32> = variants.iter().map(|(_, m)| self.ty(m.ty)).collect();
+                let b = &mut self.b;
+                self.type_at.push(b.len() as u32);
+                uleb(b, A_STRUCT);
+                u32le(b, s.add(name));
+                uleb(b, *size);
+                let discr_at = b.len() as u32;
+                uleb(b, A_MEMBER);
+                u32le(b, s.add(&discr.name));
+                u32le(b, discr_ty);
+                uleb(b, discr.offset);
+                uleb(b, A_VARIANT_PART);
+                u32le(b, discr_at);
+                for ((value, m), ty) in variants.iter().zip(refs) {
+                    uleb(b, A_VARIANT);
+                    uleb(b, *value);
+                    uleb(b, A_MEMBER);
+                    u32le(b, s.add(&m.name));
+                    u32le(b, ty);
+                    uleb(b, m.offset);
+                    b.push(0); // the variant's children end
+                }
+                b.push(0); // the variant part's
+                b.push(0); // the structure's
+            }
         }
     }
 
     /// A routine: a runtime routine by its name and code alone; a Lane
-    /// routine with its declaration, its result's type, its code (one
-    /// range, or a range list), its frame base (the CFA), its parameters
-    /// and locals, and its scopes.
+    /// routine with its declaration, its result's type, its code, its
+    /// frame base (the CFA), its parameters and locals, and its scopes.
     fn routine(&mut self, r: &Routine, s: &mut Strings) {
-        let Some(&(low, high)) = r.ranges.first() else {
+        let (low, high) = r.code;
+        if low >= high {
             return;
-        };
+        }
         if r.frame.is_none() {
             let b = &mut self.b;
             uleb(b, A_SUBPROGRAM_RUNTIME);
@@ -1063,15 +1159,12 @@ impl Info {
             return;
         }
         let result = r.result.map(|t| self.ty(t));
-        let list = (r.ranges.len() > 1).then(|| self.range_list(&r.ranges));
         let b = &mut self.b;
         uleb(
             b,
-            match (list.is_some(), result.is_some()) {
-                (false, false) => A_SUBPROGRAM,
-                (false, true) => A_SUBPROGRAM_TYPED,
-                (true, false) => A_SUBPROGRAM_RANGES,
-                (true, true) => A_SUBPROGRAM_RANGES_TYPED,
+            match result {
+                None => A_SUBPROGRAM,
+                Some(_) => A_SUBPROGRAM_TYPED,
             },
         );
         u32le(b, s.add(&r.name));
@@ -1080,17 +1173,12 @@ impl Info {
         if let Some(t) = result {
             u32le(b, t);
         }
-        match list {
-            Some(at) => u32le(b, at),
-            None => {
-                u64le(b, self.code_base + low);
-                u64le(b, high - low);
-            }
-        }
+        u64le(b, self.code_base + low);
+        u64le(b, high - low);
         b.push(1); // frame base: one byte,
         b.push(DW_OP_CALL_FRAME_CFA);
         for v in &r.vars {
-            self.variable(v, &r.ranges, s);
+            self.variable(v, &[r.code], s);
         }
         for sc in &r.scopes {
             self.scope(sc, s);
@@ -1127,7 +1215,7 @@ impl Info {
     /// as one expression, or, when it is somewhere else at first, as a
     /// location list over that code.
     fn variable(&mut self, v: &Variable, ranges: &[(u64, u64)], s: &mut Strings) {
-        let ty = self.ty(v.ty);
+        let ty = self.counted(v, s).unwrap_or_else(|| self.ty(v.ty));
         let list = v.entry.as_ref().map(|(until, before)| {
             let at = self.loc.len() as u32;
             let place = v.place.expr();
@@ -1173,6 +1261,95 @@ impl Info {
     }
 }
 
+impl Info<'_> {
+    /// For a variable that is an array with a count known only when
+    /// running (LN-1734): each such count as an artificial variable whose
+    /// place is the count's word, then the array's type here, beside the
+    /// variable, its `DW_AT_count` naming that variable, as Clang
+    /// describes a C variable-length array (`__vla_expr0`). LLDB reads a
+    /// count given so (by the variable's name, in the frame), where it
+    /// takes the length of an expression for the count; gdb reads both.
+    /// A step stays an expression. The type's offset, or `None` when the
+    /// variable's type has no such count.
+    fn counted(&mut self, v: &Variable, s: &mut Strings) -> Option<u32> {
+        let Type::Array {
+            element,
+            dims,
+            strides,
+        } = self.types.get(v.ty)?
+        else {
+            return None;
+        };
+        if !dims.iter().any(|d| matches!(d, Bound::Word(_))) {
+            return None;
+        }
+        let whole = |t: &Type, named: bool| {
+            matches!(t, Type::Base { name, encoding, size: 8 }
+                if *encoding == DW_ATE_SIGNED && (!named || name == "count_i"))
+        };
+        let count_ty = (self.types.iter().position(|t| whole(t, true)))
+            .or_else(|| self.types.iter().position(|t| whole(t, false)))?;
+        let count_ty = self.ty(count_ty);
+        let words = dims.iter().filter(|d| matches!(d, Bound::Word(_))).count();
+        let mut counts = Vec::new();
+        for (k, d) in dims.iter().enumerate() {
+            let Bound::Word(p) = d else {
+                counts.push(None);
+                continue;
+            };
+            let name = if words == 1 {
+                format!("{}__length", v.name)
+            } else {
+                format!("{}__length_{k}", v.name)
+            };
+            counts.push(Some(self.b.len() as u32));
+            let b = &mut self.b;
+            uleb(b, A_VARIABLE_ARTIFICIAL);
+            u32le(b, s.add(&name));
+            u32le(b, count_ty);
+            let location = p.expr();
+            uleb(b, location.len() as u64);
+            b.extend_from_slice(&location);
+        }
+        let element = self.ty(*element);
+        let at = self.b.len() as u32;
+        uleb(&mut self.b, A_ARRAY);
+        u32le(&mut self.b, element);
+        for (k, d) in dims.iter().enumerate() {
+            let stride = strides.get(k);
+            match (counts[k], stride) {
+                (Some(var), st) => {
+                    uleb(
+                        &mut self.b,
+                        match st {
+                            None => A_SUBRANGE_REF,
+                            Some(Bound::Count(_)) => A_SUBRANGE_REF_STRIDE,
+                            Some(Bound::Word(_)) => A_SUBRANGE_REF_STRIDE_EXPR,
+                        },
+                    );
+                    u32le(&mut self.b, var);
+                }
+                (None, st) => {
+                    uleb(
+                        &mut self.b,
+                        match st {
+                            None => A_SUBRANGE,
+                            Some(Bound::Count(_)) => A_SUBRANGE_STRIDE,
+                            Some(Bound::Word(_)) => A_SUBRANGE_STRIDE_EXPR,
+                        },
+                    );
+                    self.bound(d);
+                }
+            }
+            if let Some(st) = stride {
+                self.bound(st);
+            }
+        }
+        self.b.push(0);
+        Some(at)
+    }
+}
+
 const DW_LNS_COPY: u8 = 1;
 const DW_LNS_ADVANCE_PC: u8 = 2;
 const DW_LNS_ADVANCE_LINE: u8 = 3;
@@ -1199,7 +1376,7 @@ fn line_section(u: &Unit) -> Vec<u8> {
         .routines
         .iter()
         .filter(|r| r.frame.is_some())
-        .filter_map(|r| r.ranges.first().map(|&(lo, _)| lo))
+        .map(|r| r.code.0)
         .collect();
     let mut b = Vec::new();
     u32le(&mut b, 0); // unit_length, patched

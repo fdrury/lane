@@ -373,9 +373,13 @@ impl<'p> Cg<'p> {
 
     // ----- functions -------------------------------------------------------
 
-    /// Compile function `idx` if it has not been compiled yet. In the middle
-    /// of other code (`nested`), the new function is jumped over.
-    pub(super) fn ensure_fn(&mut self, idx: usize, nested: bool) -> CR<()> {
+    /// Compile function `idx` if it has not been compiled yet. A call
+    /// needs what compiling its callee finds (its result's type and
+    /// capacity, its stack, its parameters), so a callee is compiled at
+    /// its first call, in the middle of its caller; its code then moves to
+    /// just before its caller's (`begin_routine`), so each routine's code
+    /// is one stretch, callees before callers.
+    pub(super) fn ensure_fn(&mut self, idx: usize) -> CR<()> {
         match self.funcs[idx].status {
             Status::Done => Ok(()),
             // A recursive call (R5, LN-065): the routine is being compiled
@@ -386,34 +390,68 @@ impl<'p> Cg<'p> {
                 "recursion without `-- recursion <= N;` (L0619)",
             )),
             Status::Pending => {
-                let skip = self.a.new_label();
-                if nested {
-                    let old = self.tag_item(Ins::SkipNested);
-                    self.a.jmp(skip);
-                    self.untag(old);
-                }
                 let saved = std::mem::take(&mut self.f);
                 let (section, tag) = (self.section, self.a.tag());
+                self.begin_routine();
                 let r = self.compile_fn(idx);
+                let moved = self.end_routine();
                 self.section = section;
                 self.untag(tag);
                 self.f = saved;
-                self.a.bind(skip);
+                if let Some(m) = moved {
+                    self.f.moved(&|at| m.outer(at));
+                }
                 r
             }
         }
     }
 
-    fn prologue(&mut self) -> usize {
+    /// A routine's code starts here: the encoder's, and the statements'
+    /// and routines' records for the debug information so far.
+    fn begin_routine(&mut self) {
+        self.a.begin_routine();
+        let stmts = self.dbg.stmts.len();
+        self.routine_marks
+            .push((stmts, stmts, self.dbg.routines.len()));
+    }
+
+    /// The routine begun last ends here; inside another, its code moves
+    /// before that one's own (`Asm::end_routine`), and so do the offsets
+    /// recorded for it: its statements' and its routines' (with those
+    /// compiled inside it). The outer routine's own state (`FnState`) is
+    /// its caller's to move.
+    fn end_routine(&mut self) -> Option<crate::native::x86::Moved> {
+        let (stmts, _, routines) = self.routine_marks.pop().expect("a routine begun");
+        let m = self.a.end_routine()?;
+        let outer = &mut self.routine_marks.last_mut()?.1;
+        let list = &mut self.dbg.stmts;
+        for (k, s) in list.iter_mut().enumerate().skip(*outer) {
+            s.1 = if k < stmts {
+                m.outer(s.1)
+            } else {
+                m.inner(s.1)
+            };
+        }
+        list[*outer..].rotate_left(stmts - *outer);
+        *outer += list.len() - stmts;
+        for r in &mut self.dbg.routines[routines..] {
+            r.moved(&|at| m.inner(at));
+        }
+        Some(m)
+    }
+
+    /// The prologue, at the routine's start (`FnState::code`), with its
+    /// frame's size patched in by `finish_frame`.
+    fn prologue(&mut self) {
+        self.f.code = self.a.offset();
         let old = self.tag_item(Ins::FrameEnter);
         self.a.push(Rbp);
         let pushed = self.a.offset();
         self.a.mov_rr(W64, Rbp, Rsp);
         let framed = self.a.offset();
         self.f.dbg_frame = (pushed, framed, framed);
-        let patch = self.a.sub_rsp_imm32(0);
+        self.f.frame_patch = self.a.sub_rsp_imm32(0);
         self.untag(old);
-        patch
     }
 
     pub(super) fn epilogue(&mut self) {
@@ -516,9 +554,9 @@ impl<'p> Cg<'p> {
     }
 
     /// Patch the frame size; returns the stack this function needs.
-    fn finish_frame(&mut self, patch: usize) -> u64 {
+    fn finish_frame(&mut self) -> u64 {
         let total = self.frame_bytes();
-        self.a.patch_u32(patch, total as u32);
+        self.a.patch_u32(self.f.frame_patch, total as u32);
         16 + total + self.f.callee_stack.max(STACK_BYTES)
     }
 
@@ -593,8 +631,7 @@ impl<'p> Cg<'p> {
         self.tag(What::Source, f.span);
         self.a.bind(self.funcs[idx].label);
         self.a.name_label(self.funcs[idx].label, &f.name);
-        let dbg_start = self.a.offset();
-        let patch = self.prologue();
+        self.prologue();
         // The home registers this function uses keep their callers'
         // values in the frame (13.1a, rule 1).
         self.f.homes = self.choose_homes(f, &params);
@@ -739,8 +776,8 @@ impl<'p> Cg<'p> {
             ));
         }
         self.emit_stubs();
-        self.record_routine(Some(idx), dbg_start);
-        let stack = self.finish_frame(patch);
+        self.record_routine(Some(idx), self.f.code);
+        let stack = self.finish_frame();
         let outside = self.f.callee_stack.max(STACK_BYTES);
         let e = &mut self.funcs[idx];
         e.stack = stack;
@@ -946,10 +983,11 @@ impl<'p> Cg<'p> {
             .tracer
             .section("initialization of module-level values".into());
         self.tag(What::Source, Span::default());
+        // A routine of its own, before which the routines it calls go.
+        self.begin_routine();
         self.a.bind(label);
         self.a.name_label(label, "initialization");
-        let dbg_start = self.a.offset();
-        let patch = self.prologue();
+        self.prologue();
         let first = ir.stmts.partition_point(|s| s.start < ir.init_entry);
         for (k, s) in ir.stmts.iter().enumerate().skip(first) {
             if s.start >= ir.init_end {
@@ -968,8 +1006,9 @@ impl<'p> Cg<'p> {
         }
         self.epilogue();
         self.emit_stubs();
-        self.record_routine(None, dbg_start);
-        let stack = self.finish_frame(patch);
+        self.record_routine(None, self.f.code);
+        let stack = self.finish_frame();
+        self.end_routine();
         self.f.callee_stack = stack;
         Ok(())
     }
@@ -2886,7 +2925,7 @@ impl<'p> Cg<'p> {
         }
         if let Op::Call(f, _, false) = *self.op(value) {
             let idx = f as usize;
-            self.ensure_fn(idx, true)?;
+            self.ensure_fn(idx)?;
             if let Some(Ty::A(elem, dims)) = self.funcs[idx].result.clone() {
                 let same = elem == dst.elem
                     && dims.len() == dst.dims.len()

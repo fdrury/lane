@@ -188,8 +188,7 @@ fn lldb_runs_the_debugger_checks() {
         );
     }
     // By routine: the first statement, not the first statement written
-    // over several lines (LN-1731). (The PDB build has three `main`s,
-    // LN-1631.)
+    // over several lines (LN-1731).
     let out = session(&values_dwarf, &["b main", "run", "kill"]).unwrap();
     expect(&out, "values, DWARF, b main", &["`main at values.lane:18"]);
     let out = session(
@@ -212,6 +211,76 @@ fn lldb_runs_the_debugger_checks() {
             "(fixed_delta_0_05) level__metres_q = (stored = 47)",
         ],
     );
+    // Each routine's code is one stretch, `main`'s too, though the
+    // routines it calls are compiled at its calls (LN-1732): so in the PDB
+    // build, which describes a routine's code from one start, `b main`
+    // sets one location (LN-1631), `step` goes into a call, and anywhere
+    // in `main` it has its values and a backtrace of the frames there
+    // are (no frame at a small address, as LLDB made up for a stretch it
+    // read as a routine's entry).
+    let one_stretch = [
+        (
+            "values, PDB, all of main",
+            &values_pdb,
+            &[
+                "b main",
+                "b values.lane:36",
+                "b values.lane:37",
+                "run",
+                "continue",
+                "step",
+                "bt",
+                "continue",
+                "frame variable",
+                "bt",
+                "kill",
+            ][..],
+            &[
+                "Breakpoint 1: where = values.exe`main + ",
+                "Breakpoint 2: where = values.exe`main + ",
+                "Breakpoint 3: where = values.exe`main + ",
+                "values.exe`total__count_i(counts__count_i=0x",
+                "values.exe`main at values.lane:36",
+                "(long long) distance__metres_i = 150",
+            ][..],
+        ),
+        (
+            "fails, PDB, all of main",
+            &fails_pdb,
+            &[
+                "b main",
+                "b fails.lane:9",
+                "b fails.lane:10",
+                "run",
+                "continue",
+                "step",
+                "bt",
+                "continue",
+                "frame variable",
+                "bt",
+                "kill",
+            ][..],
+            &[
+                "Breakpoint 1: where = fails.exe`main + ",
+                "Breakpoint 2: where = fails.exe`main + ",
+                "fails.exe`bumped__count_i(start__count_i=5, step__count_i=2) at fails.lane:2",
+                "fails.exe`main at fails.lane:9",
+                "(long long) small__count_i = 7",
+            ][..],
+        ),
+    ];
+    for (what, exe, commands, wanted) in one_stretch {
+        let out = session(exe, commands).unwrap();
+        expect(&out, what, wanted);
+        assert!(
+            !out.contains("locations."),
+            "{what}: a breakpoint in two places:\n{out}"
+        );
+        assert!(
+            !out.contains(": 0x000000000000"),
+            "{what}: a frame that isn't there:\n{out}"
+        );
+    }
     let from_fail = ["b fail", "run", "bt", "kill"];
     for (what, exe) in [("fails, PDB", &fails_pdb), ("fails, DWARF", &fails_dwarf)] {
         let out = session(exe, &from_fail).unwrap();
@@ -226,5 +295,83 @@ fn lldb_runs_the_debugger_checks() {
             ],
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What LN-1713, LN-1734, LN-1735 and LN-1703 changed, as LLDB shows it:
+/// an array's length known only when running, read through the
+/// artificial variable its count names (DWARF); the compile unit's
+/// source file (PDB); a local not listed before its declaration where
+/// its scope is several stretches (PDB); and an outcome, by its members
+/// in the PDB's union, and by its member alone in DWARF, whose variant
+/// part LLDB reads only in a Rust compile unit (LN-1761).
+#[test]
+fn lldb_shows_lengths_scopes_outcomes_and_the_compile_unit() {
+    let dir = std::env::temp_dir().join(format!("lane-lldb2-{}", std::process::id()));
+    let (values_pdb, values_dwarf) = write_builds(&dir, 0);
+    let (outcomes_pdb, outcomes_dwarf) = write_builds(&dir, 3);
+    if session(&values_pdb, &["version"]).is_none() {
+        eprintln!(
+            "note: LLDB or the Python 3.11 it needs is not here, so the LLDB checks are skipped"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let out = session(
+        &values_dwarf,
+        &[
+            "b total__count_i",
+            "b values.lane:38",
+            "run",
+            "frame variable counts__count_i",
+            "continue",
+            "frame variable -g greeting__text",
+            "kill",
+        ],
+    )
+    .unwrap();
+    expect(
+        &out,
+        "values, DWARF, lengths",
+        &[
+            "(long long[]) counts__count_i = ([0] = 4, [1] = 5, [2] = 6)",
+            "(unsigned char[]) greeting__text = \"hello\"",
+        ],
+    );
+    let out = session(&values_pdb, &["image dump line-table values.lane"]).unwrap();
+    expect(
+        &out,
+        "values, PDB, line table",
+        &["Line table for", "values.lane:5"],
+    );
+    let stops = [
+        "b outcomes.lane:2",
+        "b outcomes.lane:14",
+        "run",
+        "frame variable",
+        "continue",
+        "frame variable",
+        "kill",
+    ];
+    let out = session(&outcomes_pdb, &stops).unwrap();
+    assert!(
+        !out.contains("not available"),
+        "outcomes, PDB: a local listed before its declaration:\n{out}"
+    );
+    expect(
+        &out,
+        "outcomes, PDB",
+        &[
+            "(long long) result__count_i = 5",
+            "member = PAIR__PROBE_READ",
+            "PAIR__PROBE_READ = (low__count_i = 3, high__count_i = 4)",
+        ],
+    );
+    let out = session(&outcomes_dwarf, &stops).unwrap();
+    expect(
+        &out,
+        "outcomes, DWARF",
+        &["(probe_read) span__probe_read = (member = PAIR__PROBE_READ)"],
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

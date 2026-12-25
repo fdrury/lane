@@ -363,6 +363,88 @@ function holeAt(text, col) {
   return inString ? hole : -1;
 }
 
+// ---------------------------------------------------------------- hover
+
+const isWordChar = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+
+/** The column of the `[` that the `]` at column `close` of `code` closes, or -1. */
+function openBracket(code, close) {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (code[i] === ']') depth++;
+    else if (code[i] === '[') {
+      depth--;
+      if (depth === 0) return i;
+    } else if (code[i] === ';' || code[i] === '{' || code[i] === '}') {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The [start, end) columns of the expression a hover at column `col` of
+ * `text` asks the debugger for (LN-1727), or null to leave it to VS Code's
+ * word: the whole path the word under the mouse ends, so hovering `c` in
+ * `a.b.c` gives `a.b.c` and hovering `b` gives `a.b`; on a `]`, the path
+ * that element ends (`x[first + 2]`); a built-in method with nothing
+ * between its brackets is taken with them (`line__text.used()`), as the
+ * debugger shows it without running the program's routines. In a hole of
+ * a text literal the hole's text is read; anywhere else in a literal, or
+ * in a comment, nothing is.
+ */
+function expressionAt(text, col) {
+  const hole = holeAt(text, col);
+  let code;
+  if (hole >= 0) {
+    let end = hole + 1;
+    while (end < text.length && text[end] !== '}' && text[end] !== '"') end++;
+    code = ' '.repeat(hole + 1) + text.slice(hole + 1, end);
+  } else {
+    code = codeOf(text);
+  }
+  let start;
+  let end;
+  if (isWordChar(code[col])) {
+    start = col;
+    while (isWordChar(code[start - 1])) start--;
+    end = col;
+    while (isWordChar(code[end])) end++;
+    // A number, which VS Code's word covers as well.
+    if (/[0-9]/.test(code[start])) return null;
+    if (code[start - 1] === '.' && code[end] === '(' && code[end + 1] === ')') end += 2;
+  } else if (code[col] === ']') {
+    end = col + 1;
+    start = openBracket(code, col);
+    if (start < 0) return null;
+  } else {
+    return null;
+  }
+  // Take in what the path starts from: `a.` before a field, `x` before
+  // `[`, each part a name or an index.
+  for (;;) {
+    const before = code[start - 1];
+    let last;
+    if (before === '.') last = start - 2;
+    else if (code[start] === '[' && (isWordChar(before) || before === ']')) last = start - 1;
+    else break;
+    if (isWordChar(code[last])) {
+      let s = last;
+      while (isWordChar(code[s - 1])) s--;
+      if (/[0-9]/.test(code[s])) break;
+      start = s;
+    } else if (code[last] === ']') {
+      const s = openBracket(code, last);
+      if (s < 0) break;
+      start = s;
+    } else {
+      break;
+    }
+  }
+  if (code[start] === '[') return null;
+  return [start, end];
+}
+
 const NAME = /\b[A-Za-z][A-Za-z0-9_]*__[A-Za-z0-9_]*[A-Za-z0-9]\b/g;
 const ROUTINE = /^(?:function|procedure)\s+([A-Za-z][A-Za-z0-9_]*)/;
 
@@ -453,4 +535,5 @@ module.exports = {
   enterIndent,
   holeAt,
   namesInScope,
+  expressionAt,
 };

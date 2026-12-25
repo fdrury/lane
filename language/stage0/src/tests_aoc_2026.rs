@@ -562,7 +562,7 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
     );
     assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
     assert_eq!(run(&src).unwrap(), "28\n");
-    // LN-1550: adding a key known present is L0867, with a store as its
+    // LN-1550: adding a key known present is L0878, with a store as its
     // help; one that may be present stops when it is (L1027), on both
     // engines, before the map changes.
     let d = diags(&main_with(
@@ -573,7 +573,7 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
     ));
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),
-        vec!["L0867"],
+        vec!["L0878"],
         "{d:#?}"
     );
     assert!(d[0]

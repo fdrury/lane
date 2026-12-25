@@ -86,9 +86,9 @@ fn argument_bytes_are_never_text_when_checking() {
 fn a_context_that_falls_off_its_end_is_left_not_restarted() {
     // LN-1451.
     let bad = main_with(
-        "    start context_a if true {\n        write_output(\"a\");\n    } end context_a;\n",
+        "    start context_a if argument_count() > 0 {\n        write_output(\"a\");\n    } end context_a;\n",
     );
-    let good = main_with("    start context_a if true {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a;\n");
+    let good = main_with("    start context_a if argument_count() > 0 {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a;\n");
     fixes(&bad, "L0502", "`leave context_a;`", &good);
     let help = diags(&bad)[0].help.clone().unwrap_or_default();
     assert!(!help.contains("restart"), "{help}");
@@ -500,6 +500,45 @@ fn help_documents_every_launch_field_of_debug() {
             section.contains(field),
             "`lane help` doesn't say what `lane debug` does with {field}"
         );
+    }
+}
+
+/// `lane help` says what `lane debug` evaluates and where (LN-1591,
+/// LN-1720, LN-1722, LN-1726, LN-1727, LN-1742).
+#[test]
+fn help_says_what_debug_evaluates() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  debug --dap").expect("a debug section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "Copy Value copies every item of an array, up to 100,000",
+        "take any Lane expression",
+        "in a module's routine with that module's names",
+        "against the files as the launch read them",
+        "hovering a part of a path shows the path up to it",
+        "each connection with its item's type",
+    ] {
+        assert!(flat.contains(said), "`lane help` doesn't say: {said}");
+    }
+}
+
+/// `lane help` says a test program that drives tasks is debugged, and how
+/// its threads, logical time and steps go (LN-1590).
+#[test]
+fn help_says_how_a_program_with_tasks_is_debugged() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  debug --dap").expect("a debug section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "A test program that drives a program with tasks is debugged",
+        "each task is a thread",
+        "a stop holds logical time",
+        "`Logical time` scope",
+        "Step Over at a job's last statement goes to the next job",
+    ] {
+        assert!(flat.contains(said), "`lane help` doesn't say: {said}");
     }
 }
 

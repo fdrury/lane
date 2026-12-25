@@ -118,6 +118,9 @@ pub fn evaluate(src: &str, recipe: &str, engines: Engines) -> Outcome {
     let render = |d: &Diagnostic| crate::render(d, FILE, src, &rs);
     let mut o = Outcome::default();
     crate::ranges::set_audit_here(false);
+    // The conditions are random: some are constant (L0728), and the
+    // engines are still to agree on them.
+    crate::ranges::allow_constant_conditions_here(true);
     let front = catch_unwind(AssertUnwindSafe(|| {
         crate::front_end_formats(src, &rs, &formats())
     }));

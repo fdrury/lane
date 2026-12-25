@@ -388,13 +388,58 @@ pub(crate) enum Step {
     Field(String),
 }
 
-/// L1001's message: the positions an array has, or that it has none.
-pub(crate) fn outside(i: i64, len: usize) -> String {
-    if len == 0 {
-        format!("index {i} is outside an empty array")
-    } else {
-        format!("index {i} is outside 0..{}", len - 1)
+/// A position as a program writes it, from `first` (LN-1482): `first`,
+/// `first + 4`, `first - 1`. Where counting starts stays hidden (R99).
+pub(crate) fn from_first(i: i64) -> String {
+    match i {
+        0 => "first".to_string(),
+        i if i < 0 => format!("first - {}", i.unsigned_abs()),
+        i => format!("first + {i}"),
     }
+}
+
+/// L1001's message for position `i` of a dimension of `len` positions:
+/// before `first`, past `last`, or in an empty array, in that order, as
+/// native code decides (`fail_bounds`), with the dimension (1 for the
+/// first) when the array has more than one (LN-1482).
+pub(crate) fn outside(i: i64, len: usize, dim: Option<usize>) -> String {
+    let at = from_first(i);
+    let message = if i < 0 {
+        format!("{at} is before first")
+    } else if len == 0 {
+        format!("{at} is outside an empty array")
+    } else {
+        format!("{at} is past last ({})", from_first(len as i64 - 1))
+    };
+    message + &in_dimension(dim)
+}
+
+/// ` in dimension k`, for an array of more than one dimension.
+pub(crate) fn in_dimension(dim: Option<usize>) -> String {
+    dim.map(|k| format!(" in dimension {k}"))
+        .unwrap_or_default()
+}
+
+/// The dimension, 1 for the first, of the `k`th index into an array of
+/// `rank` dimensions: none for an array of one.
+pub(crate) fn dimension(k: usize, rank: usize) -> Option<usize> {
+    (rank > 1).then_some(k + 1)
+}
+
+/// How many dimensions the array `v` has, its rows' included, as native
+/// code counts them for a message (a row index into a grid still names
+/// dimension 1).
+pub(crate) fn rank_of(mut v: &Value) -> usize {
+    let mut rank = 0;
+    while let Value::Array(items) = v {
+        rank += 1;
+        // Text is a value of its own, not a dimension of its array.
+        match items.shape_row() {
+            Some(row @ Value::Array(r)) if !r.is_text() => v = row,
+            _ => break,
+        }
+    }
+    rank
 }
 
 /// Follow `steps` into `v`, for writing.
@@ -403,33 +448,44 @@ pub(crate) fn navigate_mut<'v>(
     steps: &[Step],
     span: Span,
 ) -> R<&'v mut Value> {
+    // Which dimension each index is of: the indices in a row, between
+    // fields, index one array, of `rank` dimensions.
+    let (mut k, mut rank) = (0, 0);
     for step in steps {
         v = match step {
             Step::Index(i) => {
                 let i = *i;
+                if k == 0 {
+                    rank = rank_of(v);
+                }
+                let dim = dimension(k, rank);
+                k += 1;
                 match v {
                     Value::Array(items) => {
                         if i < 0 || i as usize >= items.len() {
-                            return Err(rt("L1001", span, outside(i, items.len())));
+                            return Err(rt("L1001", span, outside(i, items.len(), dim)));
                         }
                         &mut items.make_mut()[i as usize]
                     }
                     _ => return Err(rt("L1010", span, "indexing something that is not an array")),
                 }
             }
-            Step::Field(f) => match v {
-                Value::Record(r) => match r.info.fields.iter().position(|x| x == f) {
-                    Some(k) => &mut Rc::make_mut(r).fields[k],
-                    None => return Err(rt("L1010", span, format!("no field `{f}`"))),
-                },
-                _ => {
-                    return Err(rt(
-                        "L1010",
-                        span,
-                        "a field of something that is not a record",
-                    ))
+            Step::Field(f) => {
+                k = 0;
+                match v {
+                    Value::Record(r) => match r.info.fields.iter().position(|x| x == f) {
+                        Some(k) => &mut Rc::make_mut(r).fields[k],
+                        None => return Err(rt("L1010", span, format!("no field `{f}`"))),
+                    },
+                    _ => {
+                        return Err(rt(
+                            "L1010",
+                            span,
+                            "a field of something that is not a record",
+                        ))
+                    }
                 }
-            },
+            }
         };
     }
     Ok(v)
@@ -738,11 +794,13 @@ pub(crate) fn transposed(v: &Value, order: &[u8]) -> Value {
 }
 
 pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i64], span: Span) -> R<&'v Value> {
-    for &i in indices {
+    let rank = rank_of(v);
+    for (k, &i) in indices.iter().enumerate() {
         match v {
             Value::Array(items) => {
                 if i < 0 || i as usize >= items.len() {
-                    return Err(rt("L1001", span, outside(i, items.len())));
+                    let dim = dimension(k, rank);
+                    return Err(rt("L1001", span, outside(i, items.len(), dim)));
                 }
                 v = &items[i as usize];
             }

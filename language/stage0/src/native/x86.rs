@@ -238,6 +238,56 @@ struct Fixup {
     label: Label,
 }
 
+/// A position in the encoder's lists: an offset in the code, and how
+/// many instruction starts, label references, symbol references and bound
+/// labels come before it.
+#[derive(Clone, Copy)]
+struct Place {
+    code: usize,
+    marks: usize,
+    fixups: usize,
+    relocs: usize,
+    bound: usize,
+}
+
+/// A routine begun and not yet ended (`Asm::begin_routine`): where it
+/// starts, the routines compiled inside it included, and where its own
+/// code starts, after them.
+#[derive(Clone, Copy)]
+struct Region {
+    start: Place,
+    own: Place,
+}
+
+/// A routine's code moved to just before the code of the routine it was
+/// compiled inside (`Asm::end_routine`): the outer routine's code from
+/// `outer` to `inner` now follows the inner routine's, which was from
+/// `inner` to `end`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    outer: usize,
+    inner: usize,
+    end: usize,
+}
+
+impl Moved {
+    /// Where an offset the outer routine recorded is now: its code
+    /// follows the inner routine's.
+    pub fn outer(&self, at: usize) -> usize {
+        if at >= self.outer {
+            at + (self.end - self.inner)
+        } else {
+            at
+        }
+    }
+
+    /// Where an offset the inner routine recorded is now: its code starts
+    /// where the outer routine's did.
+    pub fn inner(&self, at: usize) -> usize {
+        at - (self.inner - self.outer)
+    }
+}
+
 /// The encoder. Emit instructions, bind labels, then call [`Asm::finish`].
 #[derive(Default)]
 pub struct Asm {
@@ -253,6 +303,10 @@ pub struct Asm {
     marks: Vec<Mark>,
     tag: u32,
     names: Vec<(Label, String)>,
+    /// Each label bound, in the order bound (so by offset).
+    bound: Vec<Label>,
+    /// The routines begun and not yet ended, outermost first.
+    regions: Vec<Region>,
 }
 
 fn fits_i8(v: i32) -> bool {
@@ -281,7 +335,94 @@ impl Asm {
             self.error.get_or_insert(AsmError::LabelBoundTwice(label));
         } else {
             *slot = Some(self.code.len());
+            self.bound.push(label);
         }
+    }
+
+    /// A routine's code starts here (and goes on to `end_routine`).
+    pub fn begin_routine(&mut self) {
+        let here = Place {
+            code: self.code.len(),
+            marks: self.marks.len(),
+            fixups: self.fixups.len(),
+            relocs: self.relocs.len(),
+            bound: self.bound.len(),
+        };
+        self.regions.push(Region {
+            start: here,
+            own: here,
+        });
+    }
+
+    /// The routine begun last ends here. When it was begun inside another
+    /// routine (one compiled at a call, in the middle of its caller's
+    /// code), its code moves to just before the outer routine's, so each
+    /// routine's code is one stretch, callees before callers; the
+    /// instructions are the same, their label and symbol references
+    /// follow them. Returns the move, for the offsets recorded outside
+    /// the encoder (`Moved::outer`, `Moved::inner`); `None` for a routine
+    /// begun inside none, which stays where it is.
+    pub fn end_routine(&mut self) -> Option<Moved> {
+        let inner = self.regions.pop().expect("a routine begun").start;
+        let outer = &mut self.regions.last_mut()?.own;
+        debug_assert!(
+            self.pending.is_none(),
+            "a routine ends between instructions"
+        );
+        let moved = Moved {
+            outer: outer.code,
+            inner: inner.code,
+            end: self.code.len(),
+        };
+        self.code[moved.outer..moved.end].rotate_left(moved.inner - moved.outer);
+        // Each list from the outer routine's own start: its entries, then
+        // the inner routine's, which go first.
+        fn follow<T>(
+            list: &mut [T],
+            from: usize,
+            split: usize,
+            m: &Moved,
+            mut at: impl FnMut(&mut T, &dyn Fn(usize) -> usize),
+        ) -> usize {
+            for x in &mut list[from..split] {
+                at(x, &|p| m.outer(p));
+            }
+            for x in &mut list[split..] {
+                at(x, &|p| m.inner(p));
+            }
+            list[from..].rotate_left(split - from);
+            list.len() - split
+        }
+        outer.marks += follow(&mut self.marks, outer.marks, inner.marks, &moved, |x, f| {
+            x.at = f(x.at)
+        });
+        outer.fixups += follow(
+            &mut self.fixups,
+            outer.fixups,
+            inner.fixups,
+            &moved,
+            |x, f| {
+                x.at = f(x.at);
+                x.next_ip = f(x.next_ip);
+            },
+        );
+        outer.relocs += follow(
+            &mut self.relocs,
+            outer.relocs,
+            inner.relocs,
+            &moved,
+            |x, f| {
+                x.at = f(x.at);
+                x.next_ip = f(x.next_ip);
+            },
+        );
+        let labels = &mut self.labels;
+        outer.bound += follow(&mut self.bound, outer.bound, inner.bound, &moved, |l, f| {
+            let p = labels[l.0 as usize].as_mut().expect("a bound label");
+            *p = f(*p);
+        });
+        outer.code += moved.end - moved.inner;
+        Some(moved)
     }
 
     /// Overwrite a 32-bit field written earlier (for example the frame
@@ -1282,6 +1423,37 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_routine_begun_inside_another_moves_before_it() {
+        // outer: nop; call inner; (inner: ret, compiled at the call);
+        // jmp back to outer's start; lea of a symbol.
+        let mut a = Asm::new();
+        let (outer, inner) = (a.new_label(), a.new_label());
+        a.begin_routine();
+        a.bind(outer);
+        a.nop();
+        a.call(inner);
+        let call_end = a.offset();
+        a.begin_routine();
+        a.bind(inner);
+        a.int3();
+        a.ret();
+        let moved = a.end_routine().expect("moved before the outer routine");
+        assert_eq!((moved.outer(call_end), moved.inner(call_end)), (8, 0));
+        a.jmp(outer);
+        a.lea(Rcx, Mem::Symbol(Symbol(1), 0));
+        assert_eq!(a.end_routine(), None);
+        let done = a.finish().unwrap();
+        assert_eq!(
+            hex(&done.code),
+            "CC C3 90 E8 F8 FF FF FF E9 F5 FF FF FF 48 8D 0D 00 00 00 00"
+        );
+        assert_eq!((done.label_offset(inner), done.label_offset(outer)), (0, 2));
+        let starts: Vec<usize> = done.marks.iter().map(|m| m.at).collect();
+        assert_eq!(starts, vec![0, 1, 2, 3, 8, 13]);
+        assert_eq!((done.relocs[0].at, done.relocs[0].next_ip), (16, 20));
     }
 
     #[test]

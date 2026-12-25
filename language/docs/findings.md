@@ -54,12 +54,12 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1582 | 103 | 20 | 85 | 193 | 7 | 1 | 2 | 411 |
+| Language design | 001-1582 | 103 | 20 | 84 | 194 | 7 | 1 | 2 | 411 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1736 | 44 | 1 | 4 | 35 | 0 | 0 | 0 | 84 |
+| Tooling | 140-1781 | 40 | 1 | 4 | 53 | 0 | 0 | 0 | 98 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -76,9 +76,9 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1737 | 16 | 9 | 11 | 43 | 1 | 0 | 0 | 80 |
-| **Total** | | **337** | **51** | **138** | **465** | **9** | **1** | **2** | **1003** |
+| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
+| Advent of Code 2026 feedback | 1514-1773 | 18 | 9 | 11 | 45 | 1 | 0 | 0 | 84 |
+| **Total** | | **335** | **51** | **135** | **488** | **9** | **1** | **2** | **1021** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -623,7 +623,7 @@ lines in the procedure instead.
 - Rules: R92
 
 #### LN-058: A local can't take its argument's shape
-- Status: decided (owner, 2026-11-26): a local may take an argument's shape (`[same as screen__flag]`), sized from the parameter's stated maximum (LN-034)
+- Status: fixed (b66d80b): `variable copy__count_i[same as xs__count_i] range ? := xs__count_i;` declares, in a routine, a copy of an array parameter with its lengths and dimensions' names, in storage of the most the routine's `-- requires` states per dimension (`xs.capacity() <= N`, `< N`, `== N`; `grid.y.capacity()` for a named one) or the parameter's own size, on the VM and natively, Windows and Linux alike; lowered after parsing to a held view (LN-1103) that is always copied. Naming no array parameter, or another starting value, is L0868; a most not stated is L0869. Compared: C99's variable-length arrays size the stack when running (MISRA C rule 18.8 forbids them), Ada sizes a secondary stack when running, SPARK keeps Ada's form; Lane takes Ada's spelling and fixed storage. An array result's size, and a shape with no copy, are LN-1773
 - Source: AoC 2016 findings 20, 39; notes OQ 13a; owner, AoC 2026 day 4, 2026-12-25 (LN-1652)
 - Rules: R42, R75
 
@@ -6508,7 +6508,7 @@ Visual Studio, WinDbg and VS Code's C/C++ debugger read PDB (CodeView),
 not DWARF. To do after LN-1586: a PDB beside each Windows executable.
 
 #### LN-1590: A program with tasks can't be debugged
-- Status: open
+- Status: fixed (2026-12-25, 8e09e8f): a test program that drives tasks is debugged through its scenario: a thread per task, each job's frames on its task's thread, logical time held at a stop and shown in a scope of its own, and stepping back across jobs (by replay from the start, LN-1741)
 - Source: building `lane debug --dap` (LN-1584), 2026-12-06
 - Rules: related LN-1265, LN-1584
 
@@ -6956,7 +6956,7 @@ no line (`fail`'s, the entry point's) is CodeView's hidden line
 MSVC and Clang's CodeView do the same.
 
 #### LN-1627: `llvm-symbolizer` names the wrong routine in a routine's later stretch
-- Status: fixed (2026-12-12, 0e79f8c): decided (owner) (b); each later stretch also has a public symbol named after the routine, so `llvm-symbolizer` names `main` at `values.lane:35`
+- Status: fixed (2026-12-12, 0e79f8c; owner decided (b)); since e48b508 (2026-12-25) no routine is split, so neither `S_SEPCODE` nor the extra publics are written
 - Source: checking the PDB with `llvm-symbolizer` (LN-1587), 2026-12-12
 - Rules: related LN-1587
 
@@ -7046,7 +7046,7 @@ save, so it has almost none to describe. Recommended: (a), unless a debugger use
 registers.
 
 #### LN-1631: The PDB names `main` three times in its public symbols
-- Status: open
+- Status: fixed (2026-12-25, e48b508): with each routine one stretch, the PDB has one public per routine and `b main` sets one location
 - Source: the public symbols at later stretches (LN-1627 (b)), 2026-12-12
 - Rules: related LN-1627, LN-1629
 
@@ -7107,7 +7107,7 @@ three others), and the runtime's `open` has three entries (reading,
 writing, appending) that share one body (seven coreutils).
 
 #### LN-1633: `--debug-info=embedded` writes no `.pdata` or `.xdata`
-- Status: open
+- Status: fixed (2026-12-25, 9a378d6): the embedded build writes `.pdata` and `.xdata` after its DWARF sections
 - Source: building `.pdata` and `.xdata` (LN-1628), 2026-12-12
 - Rules: related LN-1611, LN-1628
 
@@ -7236,7 +7236,7 @@ the run to go on, and going back to the start is already Reverse
 Continue's.
 
 #### LN-1703: gdb and Windows debuggers show an outcome as the record it is lowered to
-- Status: open
+- Status: fixed (2026-12-25, 4aadb71): in DWARF a structure holding the member and a variant part naming it, which gdb shows as `lane debug` does; in the PDB a union of the member and a structure per member; LLDB reads DWARF variant parts only in Rust's compile units, so it shows the member without its payloads (LN-1761)
 - Source: building LN-1600 in `lane debug`, 2026-12-25
 - Rules: related LN-1586, LN-1587, LN-1600
 
@@ -7258,7 +7258,7 @@ overlap their payloads (the planned tag plus largest payload), since
 the layout and the description should change together.
 
 #### LN-1720: An expression isn't evaluated in a routine of another file
-- Status: open
+- Status: fixed (2026-12-25, 13fc0f2): an expression in a module's routine is checked inside the module, so it sees the module's names
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: R26; related LN-1584, LN-1591
 
@@ -7276,7 +7276,7 @@ information describes, whichever file the function is in; debugpy
 evaluates in the frame's own globals and locals.
 
 #### LN-1721: Each new expression, and each new place, checks the whole program again
-- Status: open
+- Status: fixed (2026-12-25, 0f0a2e3): the modules checked for the first expression are reused by later ones in the program's own file (about 135 ms to 60 ms on 2016 day 21, release); what is left is checking the program's own file whole, and a module's frame still checks the modules again
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1591
 
@@ -7297,8 +7297,26 @@ statement. Compared: LLDB compiles each expression with Clang, which
 is known to take noticeable time too; Delve's own evaluator and
 Python's `compile` take an expression alone and are quick.
 
+Measured on 2016 day 21 (541 lines, importing `common::parsing`, 399
+lines) with release builds, 2026-12-25, seven runs each on a busy
+machine, medians (fastest in brackets): an expression after the first,
+at the same place or a new one, took about 135 ms (72 to 88 ms) and now
+takes about 60 ms (36 to 43 ms); the first expression after the launch
+about 150 ms (100 ms), now about 100 ms (68 ms). Two things changed:
+the files the launch read are kept (LN-1722), so the bakery's checks
+(each program block's file, each dependency's hash) and the recipes no
+longer touch the disk, which was a fifth to a quarter of the time; and
+the modules are checked once, for the first expression, and taken as
+checked by each later one whose routine isn't in a module
+(`project::Kept`), since an expression in the program's own file
+changes no module. What is left is the program's own file, checked and
+lowered whole: about 35 to 55 ms of the 60, most of it the range
+analysis. An expression in a routine of a module (LN-1720) checks the
+modules again, as that module changes: about twice the time. Going
+further is (b), a checker that takes one routine at a time.
+
 #### LN-1722: `evaluate` reads the modules, recipes and bakery from disk again
-- Status: open
+- Status: fixed (2026-12-25, 13fc0f2): `lane debug` keeps every answer the launch's load got from the file system (`project::Reads`) and loads each expression from them
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1591
 
@@ -7362,7 +7380,7 @@ would, and shows the copy. Compared: gdb shows part of an array with
 `@` (`*a@3`), and Delve and debugpy take slices (`a[1:3]`).
 
 #### LN-1726: Copy Value copies the summary of an array
-- Status: open
+- Status: fixed (2026-12-25, aef9090): `supportsClipboardContext`, and Copy Value gives every item, up to 100,000 in a value
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1584, LN-1591
 
@@ -7375,7 +7393,7 @@ with every item. Compared: debugpy announces the `clipboard` context
 and answers it without the cutting its variables view does.
 
 #### LN-1727: Hovering a path's field shows nothing
-- Status: open
+- Status: fixed (2026-12-25, 8888e51): the extension's `EvaluatableExpressionProvider` sends the whole path under the mouse
 - Source: building expressions in `evaluate` (LN-1591), 2026-12-25
 - Rules: related LN-1584, LN-1591
 
@@ -7484,7 +7502,7 @@ rely on gdb's Fortran support; C has no arrays with steps; Rust's
 and try a newer gdb before (b) or (c).
 
 #### LN-1713: In the PDB, a scope in several stretches has no `S_BLOCK32`
-- Status: open
+- Status: fixed (2026-12-25, 9f04d49): each stretch of such a scope is an `S_BLOCK32` of its own holding the scope's locals there, as C's sibling blocks are
 - Source: describing locals' scopes (LN-1615), 2026-12-25
 - Rules: related LN-1615, LN-1629
 
@@ -7573,7 +7591,7 @@ its prologue, which share an address only when the prologue is empty,
 the case LLDB's rule is for.
 
 #### LN-1732: LLDB's PDB reader skips `S_SEPCODE`, so a routine's later stretches belong to no routine
-- Status: open
+- Status: fixed (2026-12-25, e48b508): each routine's code is one stretch, callees before callers, so there is no `S_SEPCODE` for LLDB to skip: values in all of `main`, no phantom frame, `step` into calls
 - Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
 - Rules: related LN-1627, LN-1631
 
@@ -7632,7 +7650,7 @@ have the same gap in LLDB's PDB reader; Rust has no such values (its
 statics are module items).
 
 #### LN-1734: LLDB takes an array's length given as an expression for the expression's size
-- Status: open
+- Status: fixed (2026-12-25, 32adb67): a count known only when running names an artificial variable that reads the length word, as Clang describes variable-length arrays; LLDB shows the right length, but only one such dimension (LN-1760)
 - Source: running LLDB 22.1.2 on `--debug-info=embedded` builds (LN-1613), 2026-12-25
 - Rules: related LN-1616, LN-1624
 
@@ -7656,7 +7674,7 @@ Clang's form for C99's arrays is (b); Rust's slices are a structure of
 a pointer and a length, which LLDB shows through Rust's own formatters.
 
 #### LN-1735: The PDB's compile unit has no source file for LLDB
-- Status: open
+- Status: fixed (2026-12-25, 9459bd6): `S_BUILDINFO` with an `LF_BUILDINFO` in IPI; LLDB names the compile unit's file and dumps its line table
 - Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
 - Rules: related LN-1587
 
@@ -7690,6 +7708,198 @@ write no rows of no length; a C statement's later line has rows only
 for code of its own (an argument computed there), so a breakpoint on it
 stops in the middle of the statement in both debuggers, or at the next
 line with code.
+
+#### LN-1740: A test program's tested file is named by its canonical path
+- Status: fixed (2026-12-25, c6f8171): the tested file is named from the folder as given, not its canonical path; the debugger's workaround is gone
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1265, LN-1590
+
+`project::load_spliced` reads the program a test program tests from
+the bakery's folder joined to that program's file, and the folder it
+uses is the canonical one (`Loader::root`'s second half). On Windows a
+canonical path is a verbatim one, `\\?\C:\tmp\x\sys.lane`, and that is
+the name `Sources` keeps for the file: `lane run`'s messages about it
+show `--> \\?\C:\tmp\x\sys.lane:15:14`, and `lane debug` sent it as a
+frame's source, which matched no editor's path, so a breakpoint in a
+step was refused as "not part of the program". `lane debug` now names
+such a path as an editor does (`debug::absolute`); the loader should
+name the file from the folder as shown (the pair's first half), as it
+names the test program's own file. Compared: rustc, Clang and GCC write
+a path as it was given, and canonicalize only to compare two.
+
+#### LN-1741: Going back to an earlier job starts the run again
+- Status: open
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1585, LN-1590, LN-1603
+
+A job runs inside the scenario's `run_until`: `tasks::run::instant`
+calls `Vm::call_step` for each job, so the job's loop is a Rust call
+nested in the scenario's, and where the scheduler is (which instant,
+which tasks have run at it) is on the Rust stack, in neither the VM's
+state nor the system's (`Live`). A snapshot can only be put back in the
+stretch it was taken in (`debug/replay.rs`): within the job, or the part
+of the scenario, the program is in, stepping back restores in place;
+further back, the run starts again and runs silently to the snapshot's
+stretch, as long as running to there took. The idle speed example's
+100 ms is nothing, but a minute of a 1 kHz task is 60,000 jobs to run
+through again on each such step. Options: (a) as built; (b) the
+scheduler as part of the VM's loop: `run_until` keeps its place in
+`Live` and calls a job's step as an ordinary VM call that returns to
+it, so a job's frames are frames like any other and a snapshot of the
+VM and `Live` is put back anywhere, at the cost of a scheduler step in
+the loop that runs programs with tasks (not those without, LN-1582).
+Compared: rr and WinDbg's Time Travel Debugging go back to any
+checkpoint in about the same time wherever it is (rr's are forked
+processes); gdb's `record full` undoes recorded changes one by one;
+deterministic simulators (FoundationDB's simulation, TigerBeetle's
+VOPR) replay from the seed to the point, as (a) does.
+
+#### LN-1742: The Logical time scope shows a connection's values without their type
+- Status: fixed (2026-12-25, 2975a1b): each connection shows with its item's type, and records open with their fields' types and real values
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1272, LN-1590
+
+`lane debug`'s `Logical time` scope shows each shared value and each
+channel's items as `values::show` would, with no delta and no type: a
+fixed-point shared value shows its stored whole number of steps, as a
+watched one does in a run's output (LN-1272), and the type column says
+only `shared value` or `channel, capacity 4, 0 dropped`. The system
+keeps a connection's range (`ConnPlan::range`) but not its type, which
+only a step's or the scenario's parameter names. To do: each
+connection's type from a parameter that takes it, shown as a local of
+that type is. Compared: Delve shows a channel's buffered items with
+their element type, and gdb shows a C variable's type with its value.
+Built on the debugpolish branch: the type comes from a routine's
+parameter that names the connection, and the scope says `shared value
+of record probe` or `channel of whole range 0 .. 100, capacity 4, 0
+dropped`, with the values at the delta that parameter declares and a
+record opening into its fields with their types. A connection's item
+can't itself be fixed point (a `_q` connection takes no delta, L0303),
+so stored steps could show only through a record's field, which already
+showed its real value; what was missing was the type.
+
+#### LN-1743: Step Over at a job's end goes to whatever runs next
+- Status: open (built as (a); for the owner to decide)
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1590, LN-1602
+
+In `lane debug`, Step Over at a job's last statement goes where logical
+time goes next: the next job's first statement, of whichever task, at
+this instant or a later one, or the scenario's statement after its
+`run_until` if no job runs before that. The stop is then on another
+thread. Step Out of a job goes back to the scenario after its
+`run_until`, and a step asked on an idle task's thread goes to that
+task's next job. Options: (a) as built: a job takes no logical time
+and what runs next is fixed, so the next job is the run's next
+statement, as the next line is after a call returns; (b) the same
+task's next job, the others run without stopping; (c) back to the
+scenario, as Step Out does. Compared: Delve's `next` stays on the
+goroutine it started on and lets others run, which is (b); gdb with
+`set scheduler-locking step` keeps other threads still while stepping,
+and by default lets them run; a deterministic simulator's log is in
+logical-time order, as (a) steps. (b) and (c) are each one request
+away under (a): Step Over on the idle task's thread, and Step Out.
+
+#### LN-1760: LLDB shows one dimension of an array whose counts are known only when running
+- Status: open
+- Source: building LN-1734, 2026-12-25
+- Rules: related LN-1616, LN-1712, LN-1734
+
+LN-1734 gives each count known only when running an artificial variable
+that `DW_AT_count` names, as Clang does for a C variable-length array.
+LLDB 22 reads such a count only for one dimension (its own comment:
+"Only 1-dimensional arrays are supported"): it takes the last
+dimension's count for the first and leaves the inner rows of unknown
+length, so `views`' block parameter, two rows of three, shows `(long
+long[][]) block__count_i = ([0] = long long[] @ 0x..., [1] = ..., [2] =
+...)`, rows as addresses. Before LN-1734 it took each count as the
+expression's length in bytes, three here, and showed nine numbers,
+`long long[3][3]`, which were wrong too. gdb 10.2 shows the block as
+before, `{{12, 13, 14}, {15, 20, 21}}`. A C array `int a[n][m]` shows
+the same way in LLDB. Options: (a) as built; (b) a parameter of two or
+more such dimensions described as a pointer to its first element, as
+the PDB does (LN-1624), which LLDB shows with `parray`; (c) a fix in
+LLDB. Recommended: (a): the description is right, and gdb reads it.
+
+#### LN-1761: LLDB drops an outcome's variant part in DWARF
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1703, 2026-12-25
+- Rules: related LN-1600, LN-1703
+
+An outcome in DWARF is now a structure of its member and a variant part
+with a variant per member holding that member's payloads (LN-1703).
+gdb 10.2 shows the variant in use alone: `span__probe_read = {member =
+PAIR__PROBE_READ, PAIR__PROBE_READ = {low__count_i = 3, high__count_i =
+4}}`. LLDB 22 reads a variant part only in a compile unit whose
+language is Rust and otherwise skips it, so it shows `(probe_read)
+span__probe_read = (member = PAIR__PROBE_READ)` and no payload, and `p
+span__probe_read.PAIR__PROBE_READ.low__count_i` fails. Before, it showed
+the record with every member's payloads. (With the member inside the
+variant part, as Rust writes it, LLDB showed `{}`; it is outside, as
+GNAT writes an Ada discriminant.) Options: (a) as built: gdb by member,
+LLDB the member only; (b) the record again: both show every payload,
+neither by member; (c) a union of one structure per member, as in the
+PDB: both show every member's structure; (d) a Python formatter for
+LLDB shipped with Lane, as Rust ships `rust-lldb`; (e) a change to
+LLDB to read variant parts in any language. Compared: Rust's enums show
+by variant in LLDB through the Rust language plugin and its
+formatters; a C compile unit has neither. Recommended: (a), with (d)
+if LLDB users need the payloads.
+
+#### LN-1762: Windows debuggers show every member's structure of an outcome
+- Status: open
+- Source: building LN-1703, 2026-12-25
+- Rules: related LN-1600, LN-1703
+
+CodeView has no variant, so in the PDB an outcome is a union of its
+member and a structure per member holding that member's payloads
+(LN-1703). LLDB shows `member = PAIR__PROBE_READ`, `LEVEL__PROBE_READ
+= {level__metres_q = (stored = 0)}`, `PAIR__PROBE_READ = (low__count_i
+= 3, high__count_i = 4)`, `MISSING__PROBE_READ = {}`; Visual Studio and
+WinDbg would show the same union (unchecked: neither runs here).
+`lane debug` shows `PAIR__PROBE_READ(3, 4)`. Options: (a) as built;
+(b) a natvis file per program, embedded in the PDB as lld-link's
+`/NATVIS` embeds one (the injected sources), whose entry for each
+outcome shows the member and, by `Condition` on it, that member's
+structure alone, as Rust's `enum2$` entries do. Compared: Rust writes
+enums for Windows as such a union and embeds natvis files in every
+PDB; C and C++ unions show every member. Recommended: (b) once Visual
+Studio or WinDbg can be tried, since a natvis entry can't be checked
+here.
+
+#### LN-1763: gdb lists the variables a length is read through
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1734, 2026-12-25
+- Rules: related LN-1734
+
+A count known only when running is now an artificial variable named
+after its value: `counts__count_i__length`, or `block__count_i__length_0`
+and `__length_1` for several (LN-1734, whose name was left to choose).
+LLDB doesn't list them in `frame variable`; gdb 10.2's `info locals`
+does (`counts__count_i__length = 5`, `greeting__text__length = 11`),
+as it lists Clang's `__vla_expr0`. LLDB finds the variable by its name
+in the frame, so the name must be one a C expression can name, and
+unique in its routine. Options: (a) as built; (b) a name a Lane value
+can't have, such as `__length_counts__count_i` (a Lane name doesn't
+start with `_`), so it can't be read as a program's own; (c) Clang's
+`__vla_expr0`, numbered per routine, which says nothing of its array.
+Recommended: (a) or (b); (a) reads as the array's length.
+
+#### LN-1764: The PDB's build information has no command line
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1735, 2026-12-25
+- Rules: related LN-1622, LN-1735
+
+`S_BUILDINFO`'s `LF_BUILDINFO` names the build's folder, the tool, the
+source file, the PDB and the command line (LN-1735). The tool is
+written `lane`, not the path of the compiler that ran, and the command
+line is empty, as clang-cl writes it with `-gno-codeview-command-line`;
+LLDB reads only the folder and the file. Options: (a) as built; (b) the
+compiler's path and the `lane build` arguments, as MSVC and clang-cl
+write by default, which makes the PDB, and through its GUID the
+executable, differ with the install folder and with the arguments (`-o`
+paths), as LN-1622 found for the build folder. Recommended: (a), for
+repeatable builds.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
@@ -7873,6 +8083,113 @@ list or a choice-indexed size it reads as a plain name, as a unit does
 in a value's name. Notepad++ never coloured types. Expected, if the
 colour matters: the literal's form (`name {` after `:=`) and the `use`
 list, which a regex can see.
+
+#### LN-1750: An expression couldn't be evaluated in a routine whose body rests on its `-- requires`
+- Status: fixed (13fc0f2): the copy keeps its `-- requires`
+- Source: measuring LN-1721 on 2016 day 21, 2026-12-25
+- Rules: R37; related LN-1591, LN-1720
+
+`evaluate` checks an expression in a copy of the stopped routine
+(`debug/eval.rs`), and the copy dropped all its contracts, `-- requires`
+among them. A `-- requires` is what the body may assume, so a check in
+the body that rests on it failed in the copy: in 2016 day 21's
+`run_scramble`, whose `-- requires` says both passwords hold letters,
+every expression was refused with the L0909 of a call further down
+(`after_steps__password` needs `password__password.used() > 0`), however
+simple the expression. The copy now keeps its `-- requires` and drops
+only what is checked at its callers or its end (`-- ensures`, its
+recursion's measure), since it is never called. Compared: gdb, LLDB and
+Delve evaluate against debug information and never check the frame's
+routine again, so they have no such step to get wrong; Lane's evaluate
+does, because it reuses the checker (LN-1591).
+
+#### LN-1751: A step's connection parameter showed its number as its value
+- Status: fixed (2975a1b): shown as the connection
+- Source: building LN-1742, 2026-12-25
+- Rules: related LN-1590, LN-1742
+
+A connection is passed to a step, a scenario or a procedure as its
+number in the running system (`tasks::run`), so `lane debug`'s Locals
+showed `speed__rpm_i_shared = 1`, typed `shared of whole range 0 ..
+9000`, which reads as a speed of 1 rpm; evaluating the name gave the
+same. A connection parameter is now shown as the `Logical time` scope
+shows the connection: a shared value's value and what is published and
+not seen yet, or a channel's items, with its item's type (LN-1742).
+Compared: Delve shows a Go channel parameter as the channel, with its
+buffer and length, not as the pointer it is passed by; gdb shows a C
+handle as the number it is, which is why programs that pass handles
+add pretty-printers.
+
+#### LN-1752: `evaluate` checked an expression for the default target, not the launch's
+- Status: fixed (13fc0f2): checked with the launch's options
+- Source: building LN-1722, 2026-12-25
+- Rules: related LN-524, LN-1591, LN-1595
+
+A launch may name a `target` (LN-1595), whose memory limit the program
+is checked against, but `evaluate` loaded each expression's program with
+no target (`debug/eval.rs`), so with a bakery whose first target for
+this system differs from the one launched, an expression was checked
+against other limits than the running program, and could be refused
+where the program's own code was accepted, or the other way round. The
+launch's options are now kept with what it read (LN-1722) and used for
+every expression. Compared: gdb and LLDB evaluate against the debug
+information of the build they are attached to, so the target can't
+differ.
+
+#### LN-1780: Each offset recorded while compiling a routine must move with its code
+- Status: open
+- Source: laying out each routine's code as one stretch (LN-1732 (c)), 2026-12-25
+- Rules: related LN-1627, LN-1631, LN-1732, LN-444
+
+A routine is still compiled at its first call, in the middle of its
+caller, because the call needs what only compiling the callee finds
+(its result's type and capacity, its stack, its parameters); when it
+ends, its code moves to just before its caller's (`Asm::end_routine`).
+The encoder moves what it keeps (instruction starts, label and symbol
+references, bound labels), and the code generator moves the offsets it
+recorded for the debug information: the caller's own state
+(`FnState::moved`: its prologue, epilogues, failure paths, the
+instructions reached, the parameters loaded), the routines finished
+inside the moved one (`RoutineRecord::moved`) and the statements'
+starts. An offset kept anywhere else, and not added there, would still
+point where the code was before it moved. The code would stay right,
+since every jump, call and data reference goes through a label or a
+symbol the encoder moves, but the debug information or the listing
+would be wrong for each routine compiled at a call. A debug check
+catches two routines' code overlapping, not a wrong offset inside one;
+the listing and debug-information tests compare against the code for
+`values`, `fails` and the projects they build. Options: (a) as built;
+(b) the offsets kept relative to the routine's start, so nothing
+recorded inside a routine moves; (c) each routine compiled into a code
+buffer of its own and placed when the program is finished. Compared:
+GCC and Clang compile and emit one function at a time, since a C call
+needs only the callee's declaration, not facts from compiling it; Rust
+(LLVM) and Ada (GNAT, through GCC) do the same; Cranelift compiles each
+function into its own buffer, and Go's linker lays out functions the
+compiler built apart, which is (c). Recommended: (a) while the recorded
+offsets are this few; (c) if routines are ever compiled in parallel.
+
+#### LN-1781: The front end takes about a minute on one 328-line test program
+- Status: open
+- Source: running the native tests for LN-1780, 2026-12-25
+- Rules: related LN-1780
+
+`shared::AOC_2016_FIXES` in `main.rs` (the fixes found writing AoC
+2016 days 1 to 5: 328 lines, of which `main` is 240) takes a release
+build of 36a698b 52 s for `lane check`, 68 s for `lane ir`, 49 s for
+`lane flow` and 54 s for `lane build`, on a machine running other work
+too; the 115 programs of the projects that build natively took 3.5
+minutes all together, for both targets, plain and with `--debug-info`,
+8 at a time. So `differential::aoc_2016_fixes_match_the_vm` takes 529 s
+on its own in a debug build, the longest of `cargo test` by far, on
+main as with LN-1780's change. Every command is slow, so it is in what they share, the
+checker or something before it; which pass, and what in `main` makes
+it slow, isn't known. Options: (a) as it is; (b) find the pass, by
+timing each on this program, and make it linear in the length of a
+routine. Compared: rustc (`-Z time-passes`) and GCC (`-ftime-report`)
+report each pass's time, which is how such a pass is found; Lane has
+no such report (`lane timing` is the program's timing, not the
+compiler's). Recommended: (b).
 
 ## Certification
 
@@ -11669,7 +11986,7 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 Keywords ignore case, so `True` is `true` with no warning, while a type's case is warned of (L0901). Options: (a) warn on a keyword not in lower case, as names are warned; (b) leave it.
 
 #### LN-1482: A position prints counted from 0
-- Status: decided (owner, 2026-12-02): no distinction is visible: printing a position is refused (print `at - first`, a count), and run-time messages name positions from `first` (`first + 5 is past last, first + 2`); the owner notes 1 would fit Lane's other choices best as the hidden base (LN-1511); not built
+- Status: fixed (6304d1d): a position in a hole, `{at__index_i}` or a nullable one, is L0867, whose help writes `constant AT__COUNT_I := at__index_i - first;` and prints that count (adding "once it is known present" for a nullable one). L1001's run-time messages name positions from `first` on the VM and natively alike: `first + 4 is past last (first + 2)`, `first - 1 is before first`, `first is outside an empty array`, `a view starts at first + 4, past last (first + 2)`, `the view from first + 1, 3 long, goes past the end of an array of 3` (lengths stay counts), with ` in dimension 2` in an array of more than one, counted from 1 in declaration order (a row index into a grid says dimension 1); native records gained a position placeholder, and `fail_bounds` a record for "before first". The other run-time messages print no positions (`argument(k)`'s is a count, left for LN-1511). No repo program printed a position; eight stage 0 test programs' `show_index` helpers and one set test now print the distance from `first`, with the same output. Compared: Ada prints an index against bounds the array chose (`A'First`); C, Rust and Python print offsets from 0, Fortran and Lua from 1; Lane prints the distance from `first`, which needs no convention. LN-1511 (the hidden base) is not decided here. A view whose first bracket is a row index names no dimension in its messages, on both engines
 - Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 ("array out of bounds shows numbers": L1001 still says `index 4 is outside 0..2`, and in 2-D doesn't say which dimension)
 - Rules: R99, L1001; LN-1392, LN-1399
 
@@ -11711,7 +12028,7 @@ Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an ar
 `a[first + 5__count_i]` on a size-3 array, `xs[last + 1__count_i]`, `(i / 0).round_toward_zero()`, `xs == ys` with lengths 3 and 4, and a loop bounded at 20 adding 1 to a value of range 0..10 each check clean and always stop; R100 says a certain failure is reported when checking.
 
 #### LN-1488: No warning for a condition that is always true or false
-- Status: decided (owner, 2026-12-02): an error, Lane's style for dead code (the owner: defensive code would make it a warning, but Lane treats it as an error); not built
+- Status: fixed (ff37b61, 83aa0fb): a condition always true or always false is L0728, an error naming the constant part and why: `if`/`else if` arms, `return`/`leave`/`restart` guards, a context's start condition, and each operand of `and`/`or`; verdicts from a literal `true`/`false`, both sides the same value (`n == n`), a remainder against its own divisor (day 3's `(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I`: "always below `COLUMNS__COUNT_I` ... a remainder is smaller than its divisor"), the ranges, or the relations. The reading is modular, as GNATprove's: a routine's own requires and ranges count, its callers' arguments don't, so a general routine called once with one size stays clean. Comparisons only of named configuration constants, literals and fixed capacities are left alone (DO-178C tells deactivated code, kept on purpose for another configuration, from dead code; GNAT stays quiet on such tests too), and a value from outside has its raw range, so validating input is never flagged. MISRA C rule 14.3 and GCC's `-Wtype-limits` were compared; Lane makes it an error, as decided. Programs changed: one, `common/assembunny.lane` (used by 2016 days 12, 23 and 25), whose operand-limit test after `number_in_word__count_i_n`'s own limit could never pass: dead, not a bug; eight stage 0 test programs whose `if true` and constant guards now test live values; the fuzz oracle turns the check off, as its programs test constants on purpose. No repo program had a real bug; the owner's day 3 copy is the one found. Identical arms and `x * 0`, `x + 0` are LN-1770
 - Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 (day 3's `(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I` is always true and checks cleanly; this error would have found the day's bug)
 - Rules: R100
 
@@ -12530,7 +12847,7 @@ conversion. Recommended: (a), since (b) would bring back the 0-or-1
 question at every such store; the help is to be fixed either way.
 
 #### LN-1652: Copying an array parameter into a local takes three lines, and two helps mislead
-- Status: open
+- Status: fixed (b66d80b, d70746c): the copy is one line, `variable copy__count_i[same as xs__count_i] range ? := xs__count_i;` (LN-058). A fixed-size local copied from a parameter whose length is known only when running, which stopped then unless the lengths were equal (L1011), is refused when compiling (L0877) unless `-- requires xs.capacity() == N;` states it; text is still copied by what it holds. Filling the rest was weighed and refused: nobody wrote the values past the parameter's. Compared: Ada checks the lengths when running (Constraint_Error), SPARK proves them from the subprogram's own precondition (Lane's choice, as for every check it settles when compiling), Rust makes the conversion fallible (`try_from`). L0615 on a parameter's `.capacity()` says it is known only when running and points at `[same as xs]`, and its general help says "not a parameter's"; L0606's help shows the copy form. One repo program changed: 2016 day 8 states its screen's lengths. A precondition on a later named dimension, which a call couldn't show, is LN-1772
 - Source: owner, AoC 2026 day 4, 2026-12-25 ("should it be possible to make a local copy of an array less verbosely?")
 - Rules: R22, L0606, L0615, L1011; LN-058
 
@@ -13023,3 +13340,60 @@ parameter's range, as it does for values known only when running.
 L0825, then L0605 "`y__count_i` is not declared" at its next use: the
 declaration is dropped with the error. The declaration should be kept
 (its value read as the left operand) so only L0825 is reported.
+
+#### LN-1770: Identical arms, `x * 0` and `x + 0` aren't reported
+- Status: open
+- Source: building LN-1488, 2026-12-25
+- Rules: R100; LN-1488
+
+LN-1488 built the condition half of its examples (L0728). Its other
+examples are still silent: an `if` whose arms are the same statements,
+and arithmetic that changes nothing or always gives the same value,
+`x * 0`, `x + 0`, `x * 1`. They are dead code of another kind: the test
+or the operation can be removed without changing what the program does.
+Options: (a) each an error, as L0728, naming what can be removed;
+(b) a warning; (c) as now. Compared: MISRA C rule 2.2 forbids operations
+whose removal changes nothing, GCC's `-Wduplicated-branches` flags the
+arms, clippy's `identity_op` and `erasing_op` flag `x + 0` and `x * 0`.
+Recommended: (a), with the operation's constant named, as L0728 names
+the condition's.
+
+#### LN-1771: L0728 doesn't use a relation about a nullable value
+- Status: open
+- Source: building LN-1488, 2026-12-25
+- Rules: R100, L0728; LN-1488
+
+`t.find(p)`'s result ends inside `t` only once it is present, and the
+condition check doesn't follow which tests showed a value present, so
+it leaves out every relation that names a nullable value (else
+`t.used() == 0`, tested before `COMMA is null`, was read as always
+false). A condition proved only by such a relation after its null test
+isn't reported. Expected: facts about a nullable value kept from where
+it is known present, as the ranges already narrow its interval.
+
+#### LN-1772: A precondition on a later named dimension couldn't be shown at a call
+- Status: fixed (b66d80b): the call's proof reads `grid.y.capacity()` from the argument's sizes, as it already read the first dimension's
+- Source: building LN-058, 2026-12-25
+- Rules: R56, R75, L0909; LN-034
+
+`-- requires grid__count_i.y.capacity() == 3__count_i;` on a routine
+taking `grid__count_i[x:, y:]` was L0909 at every call, even one passing
+`grid[x: 2, y: 3]`: "the ranges give no interval for
+grid__count_i.y.capacity()". Only the first dimension could be stated,
+so `[same as grid]` couldn't size a grid.
+
+#### LN-1773: `same as` covers only a copy of a parameter
+- Status: open
+- Source: building LN-058, 2026-12-25
+- Rules: R42, R75; LN-058
+
+LN-058's decision is built for a local that starts as a copy of an
+array parameter. Not built: a local of a parameter's shape with another
+starting value (`[same as xs] := { all := 0 }`, L0868 today), the shape
+of a local or of a dimension alone, and how an array result's size is
+stated (LN-058's second question; a function returning a `[same as xs]`
+text natively is L0701). Options: (a) a fill of the same shape, sized as
+the copy is; (b) also `same as` a local; (c) a result's size by
+`-- ensures result.capacity() == xs.capacity()`. Recommended: (a) and
+(c), which day 16's growing text and day 8's screen need; (b) adds
+little, as a local's size is a constant already.

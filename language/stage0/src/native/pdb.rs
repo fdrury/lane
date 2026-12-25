@@ -16,11 +16,12 @@
 //!   the symbol records they index.
 //!
 //! The program is one module, as it is one compile unit in DWARF: one
-//! compilation of the whole program, where a routine of one file may be
-//! compiled in the middle of another's code, and debuggers find a
-//! `file:line` through every module's file list, so one module loses
-//! nothing. Lines are C13 (`DEBUG_S_FILECHKSMS`, `DEBUG_S_LINES`), one
-//! block of lines per stretch of a routine's code.
+//! compilation of the whole program, where the routines of different
+//! files are interleaved (each goes just before the routine that first
+//! calls it), and debuggers find a `file:line` through every module's
+//! file list, so one module loses nothing. Lines are C13
+//! (`DEBUG_S_FILECHKSMS`, `DEBUG_S_LINES`), one block of lines per
+//! routine.
 //!
 //! The layout follows Microsoft's published `microsoft-pdb` sources and
 //! LLVM's PDB reader and writer, which read each other's files.
@@ -62,6 +63,8 @@ pub struct Input<'a> {
     pub sources: Vec<String>,
     /// The module's name: the main source file.
     pub module: String,
+    /// The PDB's file name, which the module's build information names.
+    pub pdb_name: String,
 }
 
 /// The PDB, with its GUID and signature zero, and where they are in it,
@@ -422,6 +425,7 @@ impl TypeStream {
 
 const S_OBJNAME: u16 = 0x1101;
 const S_COMPILE3: u16 = 0x113c;
+const S_BUILDINFO: u16 = 0x114c;
 
 /// A symbol record: its length, its kind and its fields, padded to 4
 /// bytes with zeros.
@@ -503,7 +507,6 @@ const S_DEFRANGE_FRAMEPOINTER_REL: u16 = 0x1142;
 const S_FRAMEPROC: u16 = 0x1012;
 const S_PROCREF: u16 = 0x1125;
 const S_BLOCK32: u16 = 0x1103;
-const S_SEPCODE: u16 = 0x1132;
 const S_END: u16 = 0x0006;
 
 /// CodeView's x64 register numbers (`CV_AMD64_*`), by DWARF number.
@@ -579,15 +582,11 @@ impl Globals {
     }
 }
 
-/// A routine's symbols in the module stream: `S_GPROC32` with its first
-/// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
-/// where the code keeps them (`variable`), its scopes (`scope`), an
-/// `S_SEPCODE` for each further stretch
-/// (after a routine compiled in the middle of it), and `S_END`; a
-/// reference to it among the globals (`S_PROCREF`), and a public symbol
-/// at each stretch (decided, LN-1627 (b)): LLVM's tools ignore
-/// `S_SEPCODE` and name an address by the public before it, which would
-/// otherwise be the routine compiled in the middle.
+/// A routine's symbols in the module stream: `S_GPROC32` with its code
+/// (one stretch), its frame (`S_FRAMEPROC`), its parameters and locals
+/// where the code keeps them (`variable`), its scopes (`scope`), and
+/// `S_END`; a reference to it among the globals (`S_PROCREF`), and a
+/// public symbol.
 fn routine(
     w: &Writer,
     r: &dwarf::Routine,
@@ -596,9 +595,10 @@ fn routine(
     globals: &mut Globals,
 ) {
     let unit = w.input.unit;
-    let Some(&(lo, hi)) = r.ranges.first() else {
+    let (lo, hi) = r.code;
+    if lo >= hi {
         return;
-    };
+    }
     let (sect, off) = w.sect_off(unit.code_base + lo);
     let proc_at = syms.len();
     let (start, end) = match &r.frame {
@@ -645,38 +645,15 @@ fn routine(
     }
     let framed = r.frame.as_ref().map(|f| f.framed);
     for v in &r.vars {
-        syms.extend(variable(w, v, types, Some(&r.ranges), framed));
+        syms.extend(variable(w, v, types, Some(&[r.code]), framed));
     }
     for sc in &r.scopes {
         scope(w, sc, syms, types, proc_at, (lo, hi), framed);
-    }
-    let mut sepcodes = Vec::new();
-    let mut later = Vec::new();
-    for &(lo2, hi2) in &r.ranges[1..] {
-        let (s2, o2) = w.sect_off(unit.code_base + lo2);
-        later.push((s2, o2));
-        let at = syms.len();
-        let mut b = Vec::new();
-        u32le(&mut b, proc_at as u32); // parent
-        u32le(&mut b, 0); // end, once known
-        u32le(&mut b, (hi2 - lo2) as u32);
-        u32le(&mut b, 0); // flags
-        u32le(&mut b, o2);
-        u32le(&mut b, off);
-        u16le(&mut b, s2);
-        u16le(&mut b, sect);
-        syms.extend(symbol(S_SEPCODE, &b));
-        let end = syms.len();
-        syms.extend(symbol(S_END, &[]));
-        sepcodes.push((at, end));
     }
     let end_at = syms.len();
     syms.extend(symbol(S_END, &[]));
     // Each scope's end: the field after its parent's.
     syms[proc_at + 8..proc_at + 12].copy_from_slice(&(end_at as u32).to_le_bytes());
-    for (at, end) in sepcodes {
-        syms[at + 8..at + 12].copy_from_slice(&(end as u32).to_le_bytes());
-    }
     let mut b = Vec::new();
     u32le(&mut b, 0); // checksum of the name: none
     u32le(&mut b, proc_at as u32);
@@ -684,36 +661,34 @@ fn routine(
     cstr(&mut b, &r.name);
     globals.global(&r.name, symbol(S_PROCREF, &b));
     globals.public(&r.name, (sect, off), true);
-    for place in later {
-        globals.public(&r.name, place, true);
-    }
 }
 
-/// A lexical scope (LN-1615): when its code is one stretch inside the
-/// routine's first, an `S_BLOCK32` holding its locals and the scopes
-/// inside it, closed by `S_END`, as MSVC writes a C++ block; otherwise
-/// (its code in several stretches: a failure path at the routine's end,
-/// another routine compiled in the middle) its locals and inner scopes
-/// are written in the scope around it, each local's ranges its scope's
-/// code, as Clang does with a block it can't describe in one range.
-/// `parent` is the record of the scope around it.
+/// A lexical scope (LN-1615): each stretch of its code inside `within`
+/// (the routine's code, or the stretch of the block around it)
+/// is an `S_BLOCK32` holding its locals over that stretch and the blocks
+/// of the scopes inside it there, closed by `S_END`. CodeView's block is
+/// one stretch of code, and a Lane scope is often several (its block's
+/// code, and the failure path of each check made there, at the routine's
+/// end), so such a scope is a block per stretch, each with the same
+/// locals, as C's sibling blocks each declare their own (LN-1713): a
+/// debugger then lists a local only where it is in scope, a static one
+/// (`S_LDATA32`, which has no ranges) too. `parent` is the record of the
+/// scope around it.
 fn scope(
     w: &Writer,
     sc: &dwarf::Scope,
     syms: &mut Vec<u8>,
     types: &mut Types,
     parent: usize,
-    (lo, hi): (u64, u64),
+    within: (u64, u64),
     framed: Option<u64>,
 ) {
-    let block = match sc.ranges.as_slice() {
-        &[(a, b)] if lo <= a && b <= hi && a < b => Some((a, b)),
-        _ => None,
-    };
-    let mut me = parent;
-    if let Some((a, b)) = block {
+    for &(a, b) in &sc.ranges {
+        if !(within.0 <= a && b <= within.1 && a < b) {
+            continue;
+        }
         let (sect, off) = w.sect_off(w.input.unit.code_base + a);
-        me = syms.len();
+        let me = syms.len();
         let mut body = Vec::new();
         u32le(&mut body, parent as u32);
         u32le(&mut body, 0); // end, once known
@@ -722,14 +697,12 @@ fn scope(
         u16le(&mut body, sect);
         body.push(0); // no name
         syms.extend(symbol(S_BLOCK32, &body));
-    }
-    for v in &sc.vars {
-        syms.extend(variable(w, v, types, Some(&sc.ranges), framed));
-    }
-    for inner in &sc.scopes {
-        scope(w, inner, syms, types, me, (lo, hi), framed);
-    }
-    if block.is_some() {
+        for v in &sc.vars {
+            syms.extend(variable(w, v, types, Some(&[(a, b)]), framed));
+        }
+        for inner in &sc.scopes {
+            scope(w, inner, syms, types, me, (a, b), framed);
+        }
         let end = syms.len();
         syms.extend(symbol(S_END, &[]));
         syms[me + 8..me + 12].copy_from_slice(&(end as u32).to_le_bytes());
@@ -855,6 +828,7 @@ const LF_INDEX: u16 = 0x1404;
 const LF_ENUMERATE: u16 = 0x1502;
 const LF_ARRAY: u16 = 0x1503;
 const LF_STRUCTURE: u16 = 0x1505;
+const LF_UNION: u16 = 0x1506;
 const LF_ENUM: u16 = 0x1507;
 const LF_MEMBER: u16 = 0x150d;
 const S_UDT: u16 = 0x1108;
@@ -962,6 +936,7 @@ impl Types {
         // references, no unique names); every other record by its bytes.
         let hash = match kind {
             LF_STRUCTURE => hash_v1(name_of(&r, 4 + 16)),
+            LF_UNION => hash_v1(name_of(&r, 4 + 8)),
             LF_ENUM => hash_v1(name_of(&r, 4 + 12)),
             _ => hash_v8(&r),
         } % TPI_HASH_BUCKETS;
@@ -985,13 +960,14 @@ impl Types {
             dwarf::Type::Base { size, .. }
             | dwarf::Type::Fixed { size, .. }
             | dwarf::Type::Struct { size, .. }
-            | dwarf::Type::Enum { size, .. } => *size,
+            | dwarf::Type::Enum { size, .. }
+            | dwarf::Type::Variant { size, .. } => *size,
             dwarf::Type::Array { element, dims, .. } => {
                 let n: u64 = dims
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => *n,
-                        dwarf::Bound::Expr(_) => 0,
+                        dwarf::Bound::Word(_) => 0,
                     })
                     .product();
                 n * Types::size(unit, *element)
@@ -1042,6 +1018,36 @@ impl Types {
 
     /// A structure of `members` (name, type, offset).
     fn structure(&mut self, name: &str, size: u64, members: &[(String, u32, u64)]) -> u32 {
+        let list = self.members(members);
+        let mut b = Vec::new();
+        u16le(&mut b, members.len().min(0xffff) as u16);
+        u16le(&mut b, 0); // properties: none
+        u32le(&mut b, list);
+        u32le(&mut b, 0); // derived from
+        u32le(&mut b, 0); // vtable shape
+        numeric(&mut b, size);
+        cstr(&mut b, name);
+        let k = self.add(LF_STRUCTURE, &b);
+        self.udt(name, k);
+        k
+    }
+
+    /// A union of `members` (name, type, offset).
+    fn union(&mut self, name: &str, size: u64, members: &[(String, u32, u64)]) -> u32 {
+        let list = self.members(members);
+        let mut b = Vec::new();
+        u16le(&mut b, members.len().min(0xffff) as u16);
+        u16le(&mut b, 0); // properties: none
+        u32le(&mut b, list);
+        numeric(&mut b, size);
+        cstr(&mut b, name);
+        let k = self.add(LF_UNION, &b);
+        self.udt(name, k);
+        k
+    }
+
+    /// The field list of `members` (name, type, offset).
+    fn members(&mut self, members: &[(String, u32, u64)]) -> u32 {
         let fields = members
             .iter()
             .map(|(n, ty, offset)| {
@@ -1055,18 +1061,7 @@ impl Types {
                 m
             })
             .collect();
-        let list = self.field_list(fields);
-        let mut b = Vec::new();
-        u16le(&mut b, members.len().min(0xffff) as u16);
-        u16le(&mut b, 0); // properties: none
-        u32le(&mut b, list);
-        u32le(&mut b, 0); // derived from
-        u32le(&mut b, 0); // vtable shape
-        numeric(&mut b, size);
-        cstr(&mut b, name);
-        let k = self.add(LF_STRUCTURE, &b);
-        self.udt(name, k);
-        k
+        self.field_list(fields)
     }
 
     /// The CodeView type of the model's type `ty`.
@@ -1125,7 +1120,7 @@ impl Types {
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => Some(*n),
-                        dwarf::Bound::Expr(_) => None,
+                        dwarf::Bound::Word(_) => None,
                     })
                     .collect();
                 match counts {
@@ -1164,6 +1159,22 @@ impl Types {
                 self.udt(name, k);
                 k
             }
+            // CodeView has no variant (LN-1703): a union of the member
+            // that says which, and a structure per variant holding its
+            // shape, each at offset 0, as Rust writes an enum for Windows
+            // (whose natvis files then show the variant in use alone).
+            dwarf::Type::Variant {
+                name,
+                size,
+                discr,
+                variants,
+            } => {
+                let mut fields = vec![(discr.name.clone(), self.of(unit, discr.ty), discr.offset)];
+                for (_, m) in variants {
+                    fields.push((m.name.clone(), self.of(unit, m.ty), m.offset));
+                }
+                self.union(name, *size, &fields)
+            }
         };
         self.memo.insert(ty, k);
         k
@@ -1175,17 +1186,17 @@ impl Types {
     fn pointer_to(&mut self, unit: &dwarf::Unit, ty: dwarf::TypeId) -> u32 {
         let referent = match &unit.types[ty] {
             dwarf::Type::Array { element, dims, .. }
-                if dims.iter().any(|d| matches!(d, dwarf::Bound::Expr(_))) =>
+                if dims.iter().any(|d| matches!(d, dwarf::Bound::Word(_))) =>
             {
                 let last = dims
                     .iter()
-                    .rposition(|d| matches!(d, dwarf::Bound::Expr(_)))
+                    .rposition(|d| matches!(d, dwarf::Bound::Word(_)))
                     .unwrap_or(0);
                 let inner: Option<Vec<u64>> = dims[last + 1..]
                     .iter()
                     .map(|d| match d {
                         dwarf::Bound::Count(n) => Some(*n),
-                        dwarf::Bound::Expr(_) => None,
+                        dwarf::Bound::Word(_) => None,
                     })
                     .collect();
                 self.array(unit, *element, &inner.unwrap_or_default())
@@ -1242,7 +1253,7 @@ fn name_of(r: &[u8], at: usize) -> &[u8] {
     // Skip the numeric leaf (the size) of a structure; an enumeration's
     // name follows its fixed fields.
     let mut k = at;
-    if u16::from_le_bytes([r[2], r[3]]) == LF_STRUCTURE {
+    if matches!(u16::from_le_bytes([r[2], r[3]]), LF_STRUCTURE | LF_UNION) {
         let v = u16::from_le_bytes([r[k], r[k + 1]]);
         k += 2 + match v {
             0x8002 => 2,
@@ -1329,6 +1340,9 @@ pub fn write(input: &Input) -> Written {
     cstr(&mut body, &input.module);
     syms.extend(symbol(S_OBJNAME, &body));
     syms.extend(symbol(S_COMPILE3, &compile3(&unit.producer)));
+    let mut ids = Types::default();
+    let info = build_info(input, &mut ids);
+    syms.extend(symbol(S_BUILDINFO, &info.to_le_bytes()));
     let mut types = Types::default();
     let mut globals = Globals::default();
     for r in &unit.routines {
@@ -1344,7 +1358,7 @@ pub fn write(input: &Input) -> Written {
         globals.global(&name, symbol(S_UDT, &b));
     }
 
-    // Lines: the files with their checksums, then each stretch of code.
+    // Lines: the files with their checksums, then each routine's code.
     let mut checksums = Vec::new();
     let mut file_at = Vec::new();
     for (k, &name) in file_names.iter().enumerate() {
@@ -1376,7 +1390,7 @@ pub fn write(input: &Input) -> Written {
 
     // Types and ids.
     let tpi = types.stream;
-    let ipi = TypeStream::default();
+    let ipi = ids.stream;
     let (tpi_bytes, tpi_hash) = tpi.serialize(STREAM_TPI_HASH);
     let (ipi_bytes, ipi_hash) = ipi.serialize(STREAM_IPI_HASH);
 
@@ -1412,6 +1426,38 @@ pub fn write(input: &Input) -> Written {
     }
 }
 
+const LF_BUILDINFO: u16 = 0x1603;
+const LF_STRING_ID: u16 = 0x1605;
+
+/// The module's build information (LN-1735), as MSVC and clang-cl write
+/// it: an `LF_BUILDINFO` in IPI naming, each by an `LF_STRING_ID`, the
+/// folder the build ran in, the tool, the source file, the PDB and the
+/// command line (none here, as clang-cl writes with
+/// `-gno-codeview-command-line`). LLDB takes a module's source file from
+/// it. Returns the `LF_BUILDINFO`'s id, which `S_BUILDINFO` names.
+fn build_info(input: &Input, ids: &mut Types) -> u32 {
+    let unit = input.unit;
+    let mut string_id = |text: &str| {
+        let mut b = Vec::new();
+        u32le(&mut b, 0); // no substring list
+        cstr(&mut b, text);
+        ids.add(LF_STRING_ID, &b)
+    };
+    let args = [
+        string_id(&unit.comp_dir),
+        string_id("lane"),
+        string_id(&unit.name),
+        string_id(&input.pdb_name),
+        string_id(""),
+    ];
+    let mut b = Vec::new();
+    u16le(&mut b, args.len() as u16);
+    for a in args {
+        u32le(&mut b, a);
+    }
+    ids.add(LF_BUILDINFO, &b)
+}
+
 /// `S_COMPILE3`: C (whose names and types a debugger shows plainly, as
 /// for DWARF's C99), x64, the producer.
 fn compile3(producer: &str) -> Vec<u8> {
@@ -1425,7 +1471,7 @@ fn compile3(producer: &str) -> Vec<u8> {
     b
 }
 
-/// `DEBUG_S_LINES` for one stretch of a routine's code: its place and
+/// `DEBUG_S_LINES` for a routine's code: its place and
 /// length, then a block of lines per run of rows of one file. A row is a
 /// statement where the DWARF row is one; of several rows at an address
 /// (a statement over several lines, LN-1596), the last, whose line the

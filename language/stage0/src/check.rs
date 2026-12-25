@@ -1688,6 +1688,37 @@ impl Checker {
                     })
                 });
                 let used = matches!(&dim.kind, ExprKind::Length { used: true, .. });
+                // A parameter's `.capacity()` is known only when the program
+                // runs (R75): its copy takes its shape (LN-058, LN-1652).
+                let param = match &dim.kind {
+                    ExprKind::Length { base, used: false } => match &base.kind {
+                        ExprKind::Name(n)
+                            if self
+                                .lookup(&n.norm)
+                                .is_some_and(|s| s.kind == SymKind::Param) =>
+                        {
+                            Some(n.clone())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(p) = param {
+                    let unit = names::unit(&p.norm).unwrap_or("count_i");
+                    self.err_help(
+                        "L0615",
+                        dim.span,
+                        format!(
+                            "{what} must be known when compiling, and `{}` is a parameter's length, known only when the program runs",
+                            crate::units::show(dim)
+                        ),
+                        format!(
+                            "a copy of the parameter takes its shape, with storage for the most its `-- requires` states: `variable copy__{unit}[same as {0}] := {0};` (LN-058); otherwise declare the most it can need, a constant",
+                            p.text
+                        ),
+                    );
+                    return None;
+                }
                 match (late, used) {
                     (Some(n), _) => self.err_help(
                         "L0615",
@@ -1708,7 +1739,7 @@ impl Checker {
                         "L0615",
                         dim.span,
                         format!("{what} must be a positive constant"),
-                        "write a whole number, a constant, an array's or a constant text's `.capacity()` or `.used()`, or arithmetic on them: `CAPACITY__LITRES_I + 1`",
+                        "write a whole number, a constant, a declared array's `.capacity()` (not a parameter's, known only when the program runs), a constant text's `.capacity()` or `.used()`, or arithmetic on them: `CAPACITY__LITRES_I + 1`",
                     ),
                 }
             }
@@ -4246,6 +4277,34 @@ impl Checker {
             };
             self.read(h);
             let t = self.ty_of(h, true);
+            // A position has no number of its own to show: its base is
+            // hidden (R99, LN-1482), so what is printed is how far it is
+            // from `first`, a count.
+            let unit = t.unit.as_deref().unwrap_or("");
+            if names::number_unit(unit) == Some("index") && names::letter(unit) == Some('i') {
+                let shown = self.show(h);
+                // The count's name, a constant's: `AT__COUNT_I` for
+                // `at__index_i`.
+                let stem = match &h.kind {
+                    ExprKind::Name(n) => n.text.split("__").next().unwrap_or("at"),
+                    ExprKind::Field { field, .. } => field.text.split("__").next().unwrap_or("at"),
+                    _ => "at",
+                };
+                let count = format!("{}__COUNT_I", stem.to_ascii_uppercase());
+                let code = crate::units::show(h);
+                let known = if t.nullable {
+                    " once it is known present (`is not null`)"
+                } else {
+                    ""
+                };
+                self.err_help(
+                    "L0867",
+                    h.span,
+                    format!("{shown} is a position, and a position isn't printed: where counting starts is hidden (R99)"),
+                    format!("print how far it is from `first`, a count{known}: `constant {count} := {code} - first;`, then `{{{count}}}` (LN-1482)"),
+                );
+                continue;
+            }
             // A nullable number or character in a plain hole shows `null`
             // when it is null, for a quick look while debugging (LN-1531);
             // with a format it is checked first, as everywhere.
@@ -5280,7 +5339,7 @@ impl Checker {
                     if present {
                         let (key, v) = (crate::units::show(k), crate::units::show(v));
                         self.err_help(
-                            "L0867",
+                            "L0878",
                             value.span,
                             format!(
                                 "`{0}.add({key}, ...)` adds a key, and `{key}` is already in `{0}`",
@@ -6390,9 +6449,27 @@ impl Checker {
                 );
             }
             SymKind::Param => {
+                // The copy to work on, written out (LN-1652): an array
+                // takes the parameter's shape (LN-058).
+                let unit = names::unit(&name.norm).unwrap_or("count_i");
+                let range = if names::letter(unit) == Some('i') {
+                    " range ?"
+                } else {
+                    ""
+                };
+                let copy = if sym.dims > 0 {
+                    format!(
+                        "`variable copy__{unit}[same as {0}]{range} := {0};`, whose shape is `{0}`'s (LN-058)",
+                        name.text
+                    )
+                } else {
+                    format!("`variable copy__{unit}{range} := {};`", name.text)
+                };
                 self.diags.push(
                     Diagnostic::error("L0606", name.span, format!("`{}` is read-only", name.text))
-                        .with_help("parameters are read-only copies; declare a local variable"),
+                        .with_help(format!(
+                            "parameters are read-only copies: copy it into a local variable and change that, {copy}"
+                        )),
                 );
             }
             SymKind::Function => {

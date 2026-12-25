@@ -18,6 +18,13 @@
 //! program (L0622), so it can't write a file or output, or touch what the
 //! replay recorded (`replay.rs`).
 //!
+//! In a routine of a module the program imports, the copy goes in that
+//! module's check, so the expression sees the module's private names
+//! (LN-1720). The program is loaded from the files as the launch read
+//! them (`project::Kept`, LN-1722), and the modules the first expression
+//! checked serve each later one whose routine isn't in a module
+//! (LN-1721): only the program's own file is checked again.
+//!
 //! The lowered program is run on a VM of its own: the copy's locals and
 //! the module values are given the stopped frame's values (shared, and
 //! copied when written, so the program's are never changed), the VM starts
@@ -50,7 +57,7 @@ use std::rc::Rc;
 
 use super::json::Json;
 use super::{values, Session};
-use crate::ast::{Block, Item, Name, NodeId, Program, Stmt, StmtKind};
+use crate::ast::{Block, Function, Item, Name, NodeId, Program, Stmt, StmtKind};
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Builtin, Op, Program as Ir};
 use crate::process::Process;
@@ -89,6 +96,18 @@ pub(super) struct Evaluator {
     /// Each expression checked and lowered, by its text, the frame's
     /// routine and the statement it is at.
     cache: HashMap<(String, Option<u32>, Span), Rc<Compiled>>,
+    /// For a test program, the file of the program it tests, checked with
+    /// it as one program (LN-1265): a routine there takes an expression
+    /// as one of the program's own file does (LN-1590).
+    pub(super) merged: Option<u16>,
+    /// What the launch read from the file system: the modules, recipes and
+    /// bakery as the running program was built from them (LN-1722); and
+    /// the modules as checked for the first expression, for each later one
+    /// that changes none (LN-1721).
+    pub(super) kept: Option<crate::project::Kept>,
+    /// The launch's target (LN-1595), which the expression is checked for
+    /// too.
+    pub(super) options: crate::project::Options,
 }
 
 /// An expression checked and lowered, ready to run.
@@ -117,6 +136,9 @@ impl Evaluator {
             base,
             arguments,
             cache: HashMap::new(),
+            merged: None,
+            kept: None,
+            options: crate::project::Options::default(),
         }
     }
 }
@@ -256,7 +278,7 @@ fn evaluate_here(
     let mut body = Json::obj([
         (
             "result",
-            Json::from(values::show(&value, compiled.den, &s.dens)),
+            Json::from(s.result(&value, compiled.den, context)),
         ),
         ("type", Json::from(ty)),
         ("variablesReference", Json::from(0i64)),
@@ -281,15 +303,13 @@ fn compile(
     expression: &str,
 ) -> Result<Compiled, String> {
     let running = vm.ir();
-    let original = match func {
-        None => None,
-        Some(f) => {
-            let info = &running.funcs[f as usize];
-            if info.fname.span.file != 0 {
-                return Err(format!("`{expression}` isn't a name or a path into one, and only those are shown in a routine of another file yet (LN-1720)"));
-            }
-            Some(info.fname.span)
-        }
+    let original = func.map(|f| running.funcs[f as usize].fname.span);
+    // The file whose check the copy goes in: the program's own (with a
+    // test program's tested file, LN-1590), or the body of the module the
+    // routine is in, checked with its own private names (LN-1720).
+    let home = match original {
+        Some(o) if o.file != 0 && Some(o.file) != s.evaluator.merged => o.file,
+        _ => 0,
     };
     let Some(file) = s.sources.files.first() else {
         return Err("the program isn't loaded".into());
@@ -302,15 +322,31 @@ fn compile(
         file.source
     );
     let mut made: Result<(Span, String), String> = Err(String::new());
-    let mut add = |program: &mut Program| {
-        made = splice(program, lines, original, at);
+    let mut parsed: Option<Function> = None;
+    let mut add = |program: &mut Program, file: u16| {
+        if file == 0 {
+            parsed = take(program, lines);
+        }
+        if file == home {
+            if let Some(wrapper) = parsed.take() {
+                made = splice(program, wrapper, original, at);
+            }
+        }
     };
-    let options = crate::project::Options {
-        target: None,
-        proven: false,
-    };
-    let loaded = crate::project::load_spliced(&s.evaluator.path, &text, &options, &mut add)
-        .map_err(|e| format!("cannot check `{expression}`: {}", e.message))?;
+    let loaded = crate::project::load_spliced(
+        &s.evaluator.path,
+        &text,
+        &s.evaluator.options,
+        s.evaluator
+            .kept
+            .as_ref()
+            .map(|kept| crate::project::Earlier {
+                kept,
+                same_modules: home == 0,
+            }),
+        &mut add,
+    )
+    .map_err(|e| format!("cannot check `{expression}`: {}", e.message))?;
     let ours = |d: &Diagnostic| d.file.is_none() && d.span.file == 0 && d.span.line > lines;
     let errors: Vec<&Diagnostic> = loaded
         .diags
@@ -322,6 +358,7 @@ fn compile(
         return Err(own.iter().map(|d| shown(d)).collect::<Vec<_>>().join("\n"));
     }
     let (statement, routine) = made.map_err(|m| match m.as_str() {
+        "" if home != 0 => format!("the debugger couldn't find the module `{expression}` is to be checked in (has a file changed since the launch?)"),
         "" => format!("`{expression}` isn't an expression"),
         _ => m,
     })?;
@@ -333,7 +370,15 @@ fn compile(
         ));
     }
     let mut ir = crate::ir::lower(&loaded.program);
-    let Some(&index) = ir.func_index.get(&routine) else {
+    // A module's private routine is renamed `module:name` in the merged
+    // program (`project.rs`).
+    let renamed = format!(":{routine}");
+    let found = ir
+        .func_index
+        .iter()
+        .find(|(name, _)| **name == routine || name.ends_with(&renamed))
+        .map(|(_, &k)| k);
+    let Some(index) = found else {
         return Err(format!(
             "the debugger lost the routine it made for `{expression}`"
         ));
@@ -410,28 +455,34 @@ fn shown(d: &Diagnostic) -> String {
     }
 }
 
-/// Put the expression where the frame is: take it out of the routine it
-/// was parsed in (`WRAPPER`, the one item past line `lines`), and put it
-/// in a copy of the routine whose name is at `original`, before the
-/// statement that starts at `at`; for the module values' code, the routine
-/// it was parsed in is its own. The statement's place and the routine's
-/// name, or why not.
-fn splice(
-    program: &mut Program,
-    lines: u32,
-    original: Option<Span>,
-    at: Span,
-) -> Result<(Span, String), String> {
+/// Take out of the program's own file the routine the expression was
+/// parsed in (`WRAPPER`, the one item past line `lines`), if it is there.
+fn take(program: &mut Program, lines: u32) -> Option<Function> {
     let past = |i: &Item| item_span(i).is_some_and(|s| s.file == 0 && s.line > lines);
     let ours: Vec<usize> = (0..program.items.len())
         .filter(|&k| past(&program.items[k]))
         .collect();
     let &[k] = ours.as_slice() else {
-        return Err(String::new());
+        return None;
     };
-    let Item::Function(mut wrapper) = program.items.remove(k) else {
-        return Err(String::new());
-    };
+    match program.items.remove(k) {
+        Item::Function(f) => Some(f),
+        _ => None,
+    }
+}
+
+/// Put the expression where the frame is: take it out of `wrapper`, the
+/// routine it was parsed in, and put it in a copy of the routine whose
+/// name is at `original` in `program` (the program's own file, or the
+/// module the routine is in, LN-1720), before the statement that starts at
+/// `at`; for the module values' code, the routine it was parsed in is its
+/// own. The statement's place and the routine's name, or why not.
+fn splice(
+    program: &mut Program,
+    mut wrapper: Function,
+    original: Option<Span>,
+    at: Span,
+) -> Result<(Span, String), String> {
     let statement = match &wrapper.body.stmts[..] {
         [Stmt {
             kind: StmtKind::Discard(e),
@@ -460,15 +511,17 @@ fn splice(
         return Err("the debugger can't find the stopped routine in the program's text (has the file changed since the launch?)".into());
     };
     let stmt = wrapper.body.stmts.swap_remove(0);
-    // The copy is never called: its contracts and proof lines would only
-    // be checked again, and its result is named by its own name.
+    // The copy is never called, and its result is named by its own name:
+    // what it promises (`-- ensures`), how its recursion ends and its
+    // proof lines would only be checked again. What it may assume (`--
+    // requires`) stays, since the body's checks rest on it, as a call's
+    // that needs `x.used() > 0` does (LN-1750).
     copy.name.text = format!("{COPY}{}", copy.name.text);
     copy.name.norm = format!("{COPY}{}", copy.name.norm);
     if let Some(r) = &mut copy.result {
         r.text.clone_from(&copy.name.text);
         r.norm.clone_from(&copy.name.norm);
     }
-    copy.requires.clear();
     copy.ensures.clear();
     copy.decreases.clear();
     copy.recursion = None;

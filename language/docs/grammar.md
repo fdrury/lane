@@ -447,8 +447,13 @@ DeclaredName = name [ Sizes ] [ Range ] [ Delta ] [ Order ] .
    as an expression so the grammar stays LL(1) (LN-392). Checked: it is
    a plain word, not a value's name or a keyword (L0634); names are
    unique (L0635); one dimension has no name (L0638); two or more must
-   be named (L0633); a collection has one capacity (L0820). *)
-Sizes = "[" Expression [ ":" Expression { "," name ":" Expression } ] "]" .
+   be named (L0633); a collection has one capacity (L0820). A local of an
+   array parameter's shape is `[same as xs]` (LN-058), read the same way:
+   the expression is the word `same`, then `as` and the parameter's name.
+   Checked: in a routine, a parameter of it that is an array, the value
+   the parameter itself (L0868), its most stated (L0869). *)
+Sizes = "[" Expression [ ":" Expression { "," name ":" Expression }
+                       | "as" name ] "]" .
 
 (* A whole number's range (R22): `range -10 .. 10`, both bounds
    included, or `range ?` for a range the compiler calculates (R98); a
@@ -1233,7 +1238,8 @@ decides, without changing the language:
 
 - **Named dimensions (LN-392).** `[x: 3]` and `[i]` both start `[ name`.
   `Sizes` and `Bracket` read the first item as an expression and then
-  look for `:`; the checker requires a plain word before it (L0634).
+  look for `:`, or for `as` after the word `same` (LN-058); the checker
+  requires a plain word before `:` (L0634).
   Later dimensions start with a name (`NamedItem`), and the token after
   it decides: `:` a position, range, or `all`, `is` a new name (LN-596). `ParameterShape` needs no
   factoring: `]` or a name follows `[`.

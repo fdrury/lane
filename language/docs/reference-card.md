@@ -154,7 +154,8 @@ function parsed__parsed_leg(line__log_line);
   `bits8` to `bits64`. `index` is a reading of `count` (R101): `first`, `last`, `find` and
   `index_of` give one; an index minus an index is a count, an index plus or minus a count is an
   index, and two indexes never add (`x[first + at__index_i]` is L0716). `first` stands anywhere:
-  `at__index_i - first` is how far a position is from the start.
+  `at__index_i - first` is how far a position is from the start, and that count is what is
+  printed: `{at__index_i}` is L0867. Run-time messages say `first + 4 is past last (first + 2)`.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), or `_f` (float,
   binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
@@ -457,7 +458,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
 - Guards: `leave context_x if c;`, `restart loop_x if c;`, `return if c;`,
   `return v if c;`. An `else if` chain ends in `else` (L0211); an `else` that only exits
   says why in a comment (L0210). `loop_x.restarts()` counts passes from 0 (the index in
-  a `for`), so `N` passes is `if loop_x.restarts() < N`.
+  a `for`), so `N` passes is `if loop_x.restarts() < N`. A condition, or a part of an
+  `and` or `or`, the checker proves always true or always false where it is tested is
+  dead code, an error (L0728): `(i rem C) != C`, `i > 20` when `i` is 0 to 9, `n == n`.
 - `on narrow(raw to dest)` checks an outside value into a smaller range: `dest` is a local
   with a range and no `-- invariant`. `FITS__NARROWED` runs with `dest` set; the other
   two arms run otherwise (L0950 to L0954).
@@ -503,7 +506,9 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
   assignment, or a `return` (L0630); one that gives nothing is a statement:
   `declarations();`. Drop a result: `null := f(x);`.
 - Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__count_i[x:, y:]`.
-  Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
+  A copy to change takes the parameter's shape, `variable copy__count_i[same as xs__count_i]
+  range ? := xs__count_i;`, its storage the most `-- requires xs__count_i.capacity() <=
+  MAX__COUNT_I;` states (L0868, L0869); a fixed size needs `== N` there (L0877). Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
 - `x.f(a)` means `f(x, a)`: `y__metres_f := y__metres_f.clamped__metres_f(LIMIT__METRES_F);`.
   There is no statement `x.f(a);` (L0809). No overloading or lambdas.
 - A routine may recurse, directly or through others, with `-- recursion <= N;` (at most
