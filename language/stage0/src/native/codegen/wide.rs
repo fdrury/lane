@@ -4,10 +4,15 @@
 //! copied, passed by address, returned through a result slot, and kept in
 //! arrays, records and collections by the code that does those for
 //! records. Here are its templates: each value it computes goes to a new
-//! temporary of the frame; a sum, a difference and a negation are written
-//! in place (`add`/`adc`, `sub`/`sbb`, the overflow flag of the high word);
-//! a product, a quotient (every rounding), `rem`, `mod`, a comparison, its
-//! text and its parsing call the routines of `wide_runtime.rs`.
+//! temporary of the frame, worked out in a register pair (LN-1577), as
+//! GCC and Clang do `__int128`: a sum, a difference and a negation with
+//! `add`/`adc`, `sub`/`sbb` (the overflow flag of the high word); a
+//! comparison with `cmp`/`sbb` (or `xor` and `or` for equality); a product
+//! of two numbers that fit 64 bits with one `imul` (exact in 128 bits),
+//! and a quotient or remainder toward zero of such numbers, by a positive
+//! divisor, with one `idiv`. The rest call the routines of
+//! `wide_runtime.rs`: a larger product, other quotients, `mod`, a
+//! conversion, text and parsing.
 //!
 //! A 64-bit operand meeting a 128-bit one is widened (`cqo`) into a
 //! temporary, exactly as the VM widens it. A 128-bit value narrows to 64
@@ -178,11 +183,14 @@ impl<'p> Cg<'p> {
                             self.a.new_label(),
                             self.a.new_label(),
                         );
-                        self.wide_call_cmp(&l, &r);
-                        self.a.cmp_ri(W64, Rax, 0);
                         // As the VM: `minimum` takes the left one only
                         // when it is less, `maximum` unless it is less.
-                        let cond = if name == "minimum" { Cond::Ge } else { Cond::L };
+                        let less = self.wide_flags(BinOp::Lt, &l, &r);
+                        let cond = if name == "minimum" {
+                            opposite(less)
+                        } else {
+                            less
+                        };
                         self.a.jcc(cond, take_r);
                         self.copy_bytes(l.base, dst, 16);
                         self.a.jmp(done);
@@ -240,12 +248,33 @@ impl<'p> Cg<'p> {
             BinOp::Mul => {
                 let stub = (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
                     .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+                // Both within 64 bits: one `imul`, exact in 128 bits.
+                let (slow, done) = (self.a.new_label(), self.a.new_label());
+                let (lfits, rfits) = (self.a.new_label(), self.a.new_label());
+                self.addr_of(Rcx, l.base);
+                self.jump_if_fits64(lfits);
+                self.a.jmp(slow);
+                self.a.bind(lfits);
+                self.addr_of(Rcx, r.base);
+                self.jump_if_fits64(rfits);
+                self.a.jmp(slow);
+                self.a.bind(rfits);
+                self.a.load(W64, R8, Mem::Base(Rcx, 0));
+                self.addr_of(Rcx, l.base);
+                self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+                self.a.imul_wide(W64, R8);
+                self.addr_of(Rcx, dst);
+                self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+                self.a.store(W64, Mem::Base(Rcx, 8), Rdx);
+                self.a.jmp(done);
+                self.a.bind(slow);
                 self.wide_routine_args(&l, &r, dst);
                 self.a.call(self.wide.mul);
                 if let Some(stub) = stub {
                     self.a.test_rr(W32, Rax, Rax);
                     self.a.jcc(Cond::Ne, stub);
                 }
+                self.a.bind(done);
             }
             BinOp::Div(_) | BinOp::Rem | BinOp::Mod => {
                 let zero = (!self.proved_at(e, CheckKind::Division, "L1002 divisor"))
@@ -253,8 +282,36 @@ impl<'p> Cg<'p> {
                 let overflow = (matches!(op, BinOp::Div(_))
                     && !self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
                 .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
+                // Toward zero, or `rem`, of two numbers within 64 bits by
+                // a positive divisor: one `idiv`, which can't overflow.
+                let code = division_code(op);
+                let done = self.a.new_label();
+                if code == 0 || code == 5 {
+                    let (slow, lfits, rfits) =
+                        (self.a.new_label(), self.a.new_label(), self.a.new_label());
+                    self.addr_of(Rcx, r.base);
+                    self.jump_if_fits64(rfits);
+                    self.a.jmp(slow);
+                    self.a.bind(rfits);
+                    self.a.load(W64, R8, Mem::Base(Rcx, 0));
+                    self.a.test_rr(W64, R8, R8);
+                    self.a.jcc(Cond::Le, slow);
+                    self.addr_of(Rcx, l.base);
+                    self.jump_if_fits64(lfits);
+                    self.a.jmp(slow);
+                    self.a.bind(lfits);
+                    self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+                    self.a.cqo();
+                    self.a.idiv(W64, R8);
+                    if code == 5 {
+                        self.a.mov_rr(W64, Rax, Rdx);
+                    }
+                    self.store_sign_extended(dst);
+                    self.a.jmp(done);
+                    self.a.bind(slow);
+                }
                 self.wide_routine_args(&l, &r, dst);
-                self.a.mov_ri(W32, R9, division_code(op));
+                self.a.mov_ri(W32, R9, code);
                 self.a.call(self.wide.div);
                 if let Some(stub) = zero {
                     self.a.cmp_ri(W32, Rax, 2);
@@ -264,6 +321,7 @@ impl<'p> Cg<'p> {
                     self.a.cmp_ri(W32, Rax, 1);
                     self.a.jcc(Cond::E, stub);
                 }
+                self.a.bind(done);
             }
             _ => {
                 return Err(unsupported(
@@ -284,12 +342,49 @@ impl<'p> Cg<'p> {
         self.addr_of(Rcx, l.base);
     }
 
-    /// rax = -1, 0 or 1 as `l` is less than, equal to, or greater than `r`.
-    fn wide_call_cmp(&mut self, l: &ObjRef, r: &ObjRef) {
-        self.wide.text(&mut self.img);
-        self.addr_of(Rdx, r.base);
-        self.addr_of(Rcx, l.base);
-        self.a.call(self.wide.cmp);
+    /// The flags of `l` against `r`, inline (LN-1577), and the condition
+    /// that holds when `l op r`: for `=` and `!=` the words `xor`ed and
+    /// `or`ed (ZF); for `<` and `>=` `l - r` by `cmp` and `sbb` (SF and OF,
+    /// signed); for `>` and `<=` `r - l` the same way. Uses rax, rcx, rdx.
+    fn wide_flags(&mut self, op: BinOp, l: &ObjRef, r: &ObjRef) -> Cond {
+        let (first, second, cond) = match op {
+            BinOp::Eq => (l, r, Cond::E),
+            BinOp::Ne => (l, r, Cond::Ne),
+            BinOp::Lt => (l, r, Cond::L),
+            BinOp::Ge => (l, r, Cond::Ge),
+            BinOp::Gt => (r, l, Cond::L),
+            _ => (r, l, Cond::Ge),
+        };
+        self.addr_of(Rcx, first.base);
+        self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+        self.a.load(W64, Rdx, Mem::Base(Rcx, 8));
+        self.addr_of(Rcx, second.base);
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            self.a.alu_rm(Alu::Xor, W64, Rax, Mem::Base(Rcx, 0));
+            self.a.alu_rm(Alu::Xor, W64, Rdx, Mem::Base(Rcx, 8));
+            self.a.alu_rr(Alu::Or, W64, Rax, Rdx);
+        } else {
+            self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, 0));
+            self.a.alu_rm(Alu::Sbb, W64, Rdx, Mem::Base(Rcx, 8));
+        }
+        cond
+    }
+
+    /// Jumps to `fits` when the 128-bit number at `rcx` fits 64 bits (its
+    /// high word is its low word's sign). Uses rax.
+    fn jump_if_fits64(&mut self, fits: Label) {
+        self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+        self.a.shift_ri(Shift::Sar, W64, Rax, 63);
+        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, 8));
+        self.a.jcc(Cond::E, fits);
+    }
+
+    /// rax:rdx's low word stored at `dst` with its sign above it.
+    fn store_sign_extended(&mut self, dst: ABase) {
+        self.addr_of(Rcx, dst);
+        self.a.cqo();
+        self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+        self.a.store(W64, Mem::Base(Rcx, 8), Rdx);
     }
 
     /// `-x` into a new temporary, stopping when `x` is the smallest number
@@ -338,11 +433,15 @@ impl<'p> Cg<'p> {
         };
         let l = self.wide_obj(self.arg(e, 0))?;
         let r = self.wide_obj(self.arg(e, 1))?;
-        self.wide_call_cmp(&l, &r);
-        self.a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
-        self.f.fuse_now = fuse;
-        self.compare(op, true);
-        self.f.fuse_now = None;
+        let cond = self.wide_flags(op, &l, &r);
+        if let Some((label, when)) = fuse {
+            // 13.1a, rule 4: the jump reads the comparison's flags.
+            self.a.jcc(if when { cond } else { opposite(cond) }, label);
+            self.f.fused = true;
+        } else {
+            self.a.setcc(cond, Rax);
+            self.a.movzx_r8(W32, Rax, Rax);
+        }
         Ok(Val::of(Sc::Bool))
     }
 
@@ -380,12 +479,17 @@ impl<'p> Cg<'p> {
         };
         let stub = self.fail_stub("L1020", span, &msg, vec![pre]);
         let old = self.tag_item(Ins::Check("L1020"));
-        for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
+        let w = self.wide_sc();
+        for (bound, op) in [(low, BinOp::Lt), (high, BinOp::Gt)] {
             let b = self.wide_const(bound);
-            self.a.load(W64, Rcx, at.mem(0));
-            self.addr_of(Rdx, b.base);
-            self.a.call(self.wide.cmp);
-            self.a.cmp_ri(W64, Rax, 0);
+            let cond = self.wide_flags(
+                op,
+                &ObjRef {
+                    base: o.base,
+                    sc: w,
+                },
+                &b,
+            );
             self.a.jcc(cond, stub);
         }
         self.untag(old);

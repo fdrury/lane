@@ -851,3 +851,55 @@ procedure main(void) {
         "1234567890123456789012.50 is outside the range -1000000000000000000000.00 to 1000000000000000000000.00 of `total__metres_q`"
     );
 }
+
+#[test]
+fn products_quotients_and_comparisons_agree_inline_and_in_routines() {
+    // LN-1577: natively a product of numbers within 64 bits is one
+    // `imul`, a quotient toward zero or `rem` of such numbers by a
+    // positive divisor one `idiv`, and a comparison, `minimum` and
+    // `maximum` `cmp`/`sbb` in a register pair; the rest call routines.
+    // Both ways, at each edge, as the VM gives them; the expected values
+    // are Python's.
+    let src = format!(
+        "{LIMITS}procedure show(a__count_i range MIN__COUNT_I .. MAX__COUNT_I, b__count_i range MIN__COUNT_I .. MAX__COUNT_I) {{
+    variable p__count_i range MIN__COUNT_I .. MAX__COUNT_I := a__count_i * b__count_i;
+    variable q__count_i range MIN__COUNT_I .. MAX__COUNT_I := (a__count_i / b__count_i).round_toward_zero();
+    variable r__count_i range MIN__COUNT_I .. MAX__COUNT_I := a__count_i rem b__count_i;
+    variable flags__count_i range 0 .. 111__count_i := 0;
+    start context_lt if a__count_i < b__count_i {{
+        flags__count_i := flags__count_i + 100__count_i;
+        leave context_lt;
+    }} end context_lt;
+    start context_le if a__count_i <= b__count_i {{
+        flags__count_i := flags__count_i + 10__count_i;
+        leave context_le;
+    }} end context_le;
+    start context_eq if a__count_i == b__count_i {{
+        flags__count_i := flags__count_i + 1__count_i;
+        leave context_eq;
+    }} end context_eq;
+    write_output(\"{{p__count_i}} {{q__count_i}} {{r__count_i}} {{flags__count_i}} {{minimum(a__count_i, b__count_i)}} {{maximum(a__count_i, b__count_i)}}\\n\");
+    return;
+}}
+
+procedure main(void) {{
+    show(9_223_372_036_854_775_807__count_i, 9_223_372_036_854_775_807__count_i);
+    show(-9_223_372_036_854_775_808__count_i, -9_223_372_036_854_775_808__count_i);
+    show(-9_223_372_036_854_775_808__count_i, 9_223_372_036_854_775_807__count_i);
+    show(18_446_744_073_709_551_616__count_i, 3__count_i);
+    show(-18_446_744_073_709_551_609__count_i, -1__count_i);
+    show(1_000_000_000_000_000_000_000_000_000_000__count_i, 7__count_i);
+    show(-1_000_000_000_000_000_000_000_000_000_001__count_i, 7__count_i);
+    show(7__count_i, -1_000_000_000_000_000_000_000_000_000_001__count_i);
+    show(-17__count_i, 5__count_i);
+    show(17__count_i, -5__count_i);
+    show(-9_223_372_036_854_775_808__count_i, 1__count_i);
+    return;
+}}
+"
+    );
+    assert_eq!(
+        run(&src),
+        Ok("85070591730234615847396907784232501249 1 0 11 9223372036854775807 9223372036854775807\n85070591730234615865843651857942052864 1 0 11 -9223372036854775808 -9223372036854775808\n-85070591730234615856620279821087277056 -1 -1 110 -9223372036854775808 9223372036854775807\n55340232221128654848 6148914691236517205 1 0 3 18446744073709551616\n18446744073709551609 18446744073709551609 0 110 -18446744073709551609 -1\n7000000000000000000000000000000 142857142857142857142857142857 1 0 7 1000000000000000000000000000000\n-7000000000000000000000000000007 -142857142857142857142857142857 -2 110 -1000000000000000000000000000001 7\n-7000000000000000000000000000007 0 7 0 -1000000000000000000000000000001 7\n-85 -3 -2 110 -17 5\n-85 -3 2 0 -5 17\n-9223372036854775808 -9223372036854775808 0 110 -9223372036854775808 1\n".to_string())
+    );
+}
