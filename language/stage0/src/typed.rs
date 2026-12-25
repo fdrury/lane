@@ -792,8 +792,12 @@ impl<'p> Typer<'p> {
         self.parse_wide(want, value);
     }
 
-    /// `x.parse_integer()` stored straight where a 128-bit whole number is
-    /// held parses 128 bits (LN-1571).
+    /// A value stored straight where a 128-bit whole number is held (a
+    /// declaration's value, an assignment, a `return` from a 128-bit
+    /// function, an argument for a 128-bit parameter): `x.parse_integer()`
+    /// parses 128 bits (LN-1571), and arithmetic is done in 128 bits
+    /// (LN-1572), so `big__count_i := a__count_i * b__count_i;` of two
+    /// 64-bit numbers can't overflow at 64 bits.
     fn parse_wide(&mut self, want: &Type, value: &'p Expr) {
         if *want.present() != Type::Wide {
             return;
@@ -810,6 +814,63 @@ impl<'p> Typer<'p> {
                 for e in wrappers.into_iter().chain(std::iter::once(v)) {
                     self.set_ty(e, Type::Nullable(Box::new(Type::Wide)));
                 }
+                return;
+            }
+        }
+        if self.widen_arithmetic(v) {
+            for e in wrappers {
+                self.set_ty(e, Type::Wide);
+            }
+        }
+    }
+
+    /// Arithmetic whose result is stored where 128 bits are held, done in
+    /// 128 bits (LN-1572): `+`, `-`, `*`, `/`, `rem`, `mod`, negation and
+    /// a unit conversion of whole numbers, and the same operations among
+    /// their operands, all the way down (`big := (a * b) + c;` multiplies
+    /// in 128 bits too), as Ada's universal integer arithmetic is exact;
+    /// not into a call's arguments, which are typed where they stand.
+    /// Whether `e` is now one done in 128 bits.
+    fn widen_arithmetic(&mut self, e: &Expr) -> bool {
+        let whole = matches!(self.table.ty(e), Type::Whole | Type::Wide);
+        match &e.kind {
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod,
+                lhs,
+                rhs,
+            } if whole => {
+                self.widen_arithmetic(lhs);
+                self.widen_arithmetic(rhs);
+                self.set_ty(e, Type::Wide);
+                true
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } if whole => {
+                self.widen_arithmetic(operand);
+                self.set_ty(e, Type::Wide);
+                true
+            }
+            ExprKind::Convert { value, .. } if whole => {
+                self.widen_arithmetic(value);
+                self.set_ty(e, Type::Wide);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The arguments of a call of a routine of this program (`id`) that
+    /// go to a 128-bit whole-number parameter: stored straight there
+    /// (LN-1572).
+    fn wide_arguments(&mut self, id: SymbolId, args: impl IntoIterator<Item = &'p Expr>) {
+        let Some(f) = self.functions.get(&id).map(|i| i.ast) else {
+            return;
+        };
+        for (p, a) in f.params.iter().zip(args) {
+            if p.dims.is_empty() && self.wide_range(&p.range) {
+                self.parse_wide(&Type::Wide, a);
             }
         }
     }
@@ -1678,7 +1739,11 @@ impl<'p> Typer<'p> {
             }
             ExprKind::Call { callee, args } => {
                 let arg_types: Vec<Type> = args.iter().map(|a| self.expr(a)).collect();
-                self.call(callee, args, &arg_types)
+                let t = self.call(callee, args, &arg_types);
+                if let Some(id) = self.table.symbol_of(callee) {
+                    self.wide_arguments(id, args);
+                }
+                t
             }
             ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
                 self.expr(base);
@@ -1773,7 +1838,11 @@ impl<'p> Typer<'p> {
                 }
                 // `receiver.f(args)` is `f(receiver, args)` (R85).
                 match self.resolve(method) {
-                    Some(id) => self.callee_type(id),
+                    Some(id) => {
+                        let t = self.callee_type(id);
+                        self.wide_arguments(id, std::iter::once(&**receiver).chain(args));
+                        t
+                    }
                     None => Type::Unknown,
                 }
             }

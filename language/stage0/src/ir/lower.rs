@@ -2442,6 +2442,14 @@ impl Compiler<'_> {
                     } else {
                         self.expr(rhs);
                         self.emit(Op::Binary(*op), n.span);
+                        // Each step its own type from the table: one done
+                        // in 128 bits because its result is stored there
+                        // (LN-1572) has 64-bit operands.
+                        let t = self.table.ty(n);
+                        if *t != Type::Unknown {
+                            let t = t.clone();
+                            self.typed(&t);
+                        }
                     }
                 }
             }

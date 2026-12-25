@@ -474,6 +474,64 @@ fn a_range_question_mark_local_takes_128_bits_from_what_is_stored() {
 }
 
 #[test]
+fn a_64_bit_operation_stored_into_128_bits_is_done_in_128_bits() {
+    // LN-1572: arithmetic stored straight into a 128-bit name (a
+    // declaration, an assignment, a `return` from a 128-bit function, an
+    // argument for a 128-bit parameter, method style too) is done in 128
+    // bits, all of it, so the product of two 64-bit maxima can't overflow
+    // at 64 bits; a 64-bit value stays exact wherever it widens.
+    let src = "constant MAX__COUNT_I := 9_223_372_036_854_775_807__count_i;
+constant LIMIT__COUNT_I := 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+
+function same__count_i(x__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
+    return x__count_i;
+}
+
+function square__count_i(a__count_i range 0 .. MAX__COUNT_I) range 0 .. LIMIT__COUNT_I {
+    return a__count_i * a__count_i;
+}
+
+procedure main(void) {
+    variable a__count_i range 0 .. MAX__COUNT_I := MAX__COUNT_I;
+    variable b__count_i range 0 .. MAX__COUNT_I := MAX__COUNT_I;
+    variable big__count_i range 0 .. LIMIT__COUNT_I := a__count_i * b__count_i;
+    write_output(\"{big__count_i}\\n\");
+    big__count_i := (a__count_i * b__count_i) + a__count_i;
+    write_output(\"{big__count_i}\\n\");
+    write_output(\"{square__count_i(b__count_i)}\\n\");
+    write_output(\"{same__count_i(a__count_i * 4__count_i)}\\n\");
+    write_output(\"{a__count_i.same__count_i()}\\n\");
+    return;
+}
+";
+    assert!(diags(src).is_empty(), "{:#?}", diags(src));
+    let m = i128::from(i64::MAX);
+    assert_eq!(
+        run(src),
+        Ok(format!(
+            "{}\n{}\n{}\n{}\n{m}\n",
+            m * m,
+            m * m + m,
+            m * m,
+            m * 4
+        ))
+    );
+    // Stored into 64 bits, the same product still overflows at 64 bits,
+    // and one beyond 128 bits at 128 (L1009), on both engines.
+    let narrow = src.replace(
+        "variable big__count_i range 0 .. LIMIT__COUNT_I := a__count_i * b__count_i;",
+        "variable big__count_i range 0 .. LIMIT__COUNT_I := 0;
+    variable small__count_i range 0 .. MAX__COUNT_I := a__count_i * b__count_i;",
+    );
+    assert_eq!(run(&narrow), Err(vec!["L1009"]));
+    let beyond = src.replace(
+        "big__count_i := (a__count_i * b__count_i) + a__count_i;",
+        "big__count_i := (a__count_i * b__count_i) * a__count_i;",
+    );
+    assert_eq!(run(&beyond), Err(vec!["L1009"]));
+}
+
+#[test]
 fn to_float_of_a_128_bit_number_rounds_once_to_nearest_even() {
     // LN-1575: `to_float` takes a 128-bit number, rounded once to the
     // nearest float, ties to even, as Rust's `as f64` rounds an `i128`;
