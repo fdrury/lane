@@ -144,7 +144,7 @@ for standard input, or the options `lane run` takes, add a
 | Field | What it says |
 |-------|--------------|
 | `program` | The `.lane` file, loaded as `lane run` loads it: its project, bakery and modules too. |
-| `main` | The main procedure, as `lane run --main` names it (a procedure, or a start the bakery names). Without it, the bakery's `main`. |
+| `main` | The main procedure, as `lane run --main` names it (a procedure, or a start the bakery names); for a test program, the scenario. Without it, the bakery's `main`. |
 | `args` | The program's arguments, as after `--` on `lane run`'s command line. |
 | `input` | A file whose bytes are the program's standard input, from the program's folder if the path is relative. Without it, standard input is empty. |
 | `stopOnEntry` | Stop at the main procedure's first statement. |
@@ -238,9 +238,60 @@ What you get:
   an estimate, from the values the copies hold), and past that it keeps
   fewer copies, so going back replays further.
 
-Not yet: a program with tasks (LN-1590). This extension debugs a
-program on the Lane VM; an executable `lane build --debug-info` made is
-debugged with the debuggers already there, reading the debug
+### A program with tasks
+
+A program with tasks has no main of its own, so you debug its test
+program (LN-1265), which runs a scenario as `lane run` does (LN-1590):
+open `idle_speed_test.lane` and press F5, or name another scenario in
+`main` (`"main": "faulted"`). Debugging the program with tasks itself
+is refused, and the message names its test program.
+
+- **A thread per task.** The Call Stack shows the scenario as the
+  first thread and each task after it, by the name the bakery gives it
+  (`speed_input`, `idle_control`, `overspeed_switch`, the health step's
+  `monitor`). A breakpoint in a step stops on its task's thread. A
+  job's frames are on its task's thread, and the scenario's below them
+  on the scenario's thread, at the `run_until` that runs the job. A task
+  with no job running shows one line, `no job running: next released
+  at 20000`, and clicking it shows a Task scope with its state (as its
+  next job will get it), its last release and its priority.
+- **A stop holds logical time.** Nothing runs while the program is
+  stopped, and going on runs the jobs in the same order and at the same
+  times as `lane run`, so the output is the same, stopped or not. Each
+  stop says when and where, `Paused on breakpoint, at 10000
+  microseconds, in `idle_control`'s job`, and every frame has a
+  Logical time scope: the time (`now__release_microseconds_i`), whose
+  job is running, each task's next release (opening into its state),
+  each shared value as a job released now reads it, with what is
+  published and not seen yet (`22; 38 seen at 20000`), and each
+  channel's items.
+- **Stepping.** Step Over and Step Into stay in the job. Step Over at a
+  job's last statement goes where logical time goes next: the next
+  job's first statement, at this instant or a later one, whichever task
+  it belongs to, or the scenario's statement after its `run_until` if no
+  job runs before then. Step Out of a job goes back to the scenario,
+  after its `run_until`, running the jobs left before that time. In the
+  scenario, Step Over a `run_until` runs the jobs up to its time, and
+  Step Into goes to the first of them. A step on a thread other than
+  the one stopped steps that thread: on the scenario's, to its next
+  statement; on a task's with no job running, to that task's next job
+  (Step Out there is refused).
+- **Stepping back** works across jobs: Step Back at a job's first
+  statement goes to the statement before it in logical time (the job
+  before, or the scenario's `run_until`), Step Back Out of a job goes
+  to the `run_until` that ran it, and Reverse Continue finds a
+  breakpoint in any earlier job. Going back to an earlier job starts
+  the run again and replays it silently to there, so in a long
+  scenario it takes as long as running to that point (LN-1741).
+- Hover, the Watch view and the Debug Console work in a job's frames
+  as in any other, though the steps are in the program's file and not
+  the test program's: an expression is checked where the job is
+  stopped.
+
+### Other debuggers and editors
+
+This extension debugs a program on the Lane VM; an executable `lane
+build --debug-info` made is debugged with the debuggers already there, reading the debug
 information written beside it (LN-1586, LN-1587): gdb and LLDB on
 Windows so far (LLDB reads the PDB too, with the gaps the compiler's
 `native/README.md` lists); Linux, Visual Studio and WinDbg are not
@@ -252,7 +303,7 @@ Protocol on standard input and output, so Neovim (nvim-dap), Emacs
 with an adapter whose command is `lane debug --dap` and a launch request
 with the fields above. Step Back Into and Step Back Out are requests of
 Lane's own, which DAP doesn't have: a client sends `stepBackInto` or
-`stepBackOut` with `{ "threadId": 1 }`, as it sends `stepBack`, and gets
+`stepBackOut` with the stopped thread's `threadId`, as it sends `stepBack`, and gets
 the same answer and a `stopped` event, after a `continued` event, since a
 client can't know that a request of Lane's own sets the program going.
 
