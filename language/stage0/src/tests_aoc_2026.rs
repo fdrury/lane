@@ -571,7 +571,11 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 8__count_i);
 ",
     ));
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0867"], "{d:#?}");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L0867"],
+        "{d:#?}"
+    );
     assert!(d[0]
         .help
         .as_deref()
@@ -594,7 +598,6 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
         run(&src.replace("k__count_i := 3__count_i;", "k__count_i := 4__count_i;")).unwrap(),
         "added\n8\n"
     );
-
     // An update of a key that may be missing, and `add` anywhere but its
     // own statement.
     let d = diags(&main_with(

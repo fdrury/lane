@@ -598,7 +598,6 @@ impl Compiler<'_> {
     }
 }
 
-
 /// What a for-each walks: an array as it is, a collection's items (a map's
 /// keys) in order (R92).
 /// The elements an array of type `t` holds, counting text by its capacity

@@ -5275,9 +5275,8 @@ impl Checker {
                     crate::builtins::in_place_method(target, value)
                 {
                     let present = is_map_name(&m.norm)
-                        && map_key(k).is_some_and(|key| {
-                            self.proven.contains(&format!("{}[{key}]", m.norm))
-                        });
+                        && map_key(k)
+                            .is_some_and(|key| self.proven.contains(&format!("{}[{key}]", m.norm)));
                     if present {
                         let (key, v) = (crate::units::show(k), crate::units::show(v));
                         self.err_help(
@@ -5294,7 +5293,6 @@ impl Checker {
                         );
                     }
                 }
-
                 // `m[key] := value;` updates a key that is present: one
                 // the checker can't show present is added with `add`.
                 if let ExprKind::Index { base, indices } = &target.kind {
@@ -9199,7 +9197,6 @@ pub fn guard_map_updates(program: &mut Program) {
                         kind: ExprKind::Stop { code, message },
                         span: target.span,
                     };
-
                     let body = Block {
                         open: s.span,
                         close: s.span,

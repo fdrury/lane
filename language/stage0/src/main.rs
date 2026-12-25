@@ -6123,7 +6123,6 @@ procedure main(void) {
         m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := REVISED_COST__COUNT_I;
         leave context_revise;
     } end context_revise;
-
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);
