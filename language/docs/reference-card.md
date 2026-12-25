@@ -456,7 +456,9 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
 - Guards: `leave context_x if c;`, `restart loop_x if c;`, `return if c;`,
   `return v if c;`. An `else if` chain ends in `else` (L0211); an `else` that only exits
   says why in a comment (L0210). `loop_x.restarts()` counts passes from 0 (the index in
-  a `for`), so `N` passes is `if loop_x.restarts() < N`.
+  a `for`), so `N` passes is `if loop_x.restarts() < N`. A condition, or a part of an
+  `and` or `or`, the checker proves always true or always false where it is tested is
+  dead code, an error (L0728): `(i rem C) != C`, `i > 20` when `i` is 0 to 9, `n == n`.
 - `on narrow(raw to dest)` checks an outside value into a smaller range: `dest` is a local
   with a range and no `-- invariant`. `FITS__NARROWED` runs with `dest` set; the other
   two arms run otherwise (L0950 to L0954).

@@ -599,3 +599,154 @@ fn a_calculated_range_stored_from_an_unknown_value_is_an_error() {
         Some(Some(crate::ranges::Iv::point(0)))
     );
 }
+
+/// L0728 (LN-1488, R100): a condition, or a part of one, the checker
+/// proves always true or always false where it is tested.
+#[test]
+fn a_condition_always_true_or_false_is_an_error() {
+    let l0728 = |src: &str| -> Vec<String> {
+        messages(src)
+            .into_iter()
+            .filter(|m| m.starts_with("L0728"))
+            .collect()
+    };
+    // AoC 2026 day 3: a remainder is always below its divisor, so the
+    // second part of the start line is always true, whatever the divisor.
+    let day3 = "procedure main(void) {
+    variable line__text[40__count_i] := \"#.#.\\n#..#\\n\";
+    constant AT__INDEX_I_N := line__text.find(\"\\n\");
+    start context_valid if AT__INDEX_I_N is not null {
+        constant COLUMNS__COUNT_I := (AT__INDEX_I_N - first) + 1__count_i;
+        variable squares__count_i range 0 .. 99__count_i := 0;
+        start loop_walk for symbol__character in line__text {
+            start context_square if (symbol__character == \"#\") and ((loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I) {
+                squares__count_i := minimum(squares__count_i + 1__count_i, 99__count_i);
+                leave context_square;
+            } end context_square;
+            restart loop_walk;
+        } end loop_walk;
+        write_output(\"{squares__count_i}\\n\");
+        leave context_valid;
+    } end context_valid;
+    return;
+}
+";
+    let found = l0728(day3);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains(
+            "`(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I` is always true"
+        ) && found[0].contains("always below `COLUMNS__COUNT_I`"),
+        "{found:?}"
+    );
+    // A comparison its ranges settle, with the range in the message; an
+    // `else if` read with the arms above it false; a part of an `and`
+    // read with the parts before it true; both sides the same; a literal.
+    let settled = "procedure main(void) {
+    variable i__count_i range 0 .. 9__count_i := 3__count_i;
+    variable n__count_i range 0 .. 99__count_i := 5__count_i;
+    start context_a if i__count_i > 20__count_i {
+        write_output(\"big\\n\");
+        leave context_a;
+    } else if n__count_i < 50__count_i {
+        write_output(\"small\\n\");
+        leave context_a;
+    } else if n__count_i >= 50__count_i {
+        write_output(\"large\\n\");
+        leave context_a;
+    } else {
+        // nothing else
+        leave context_a;
+    } end context_a;
+    start context_b if (n__count_i > 10__count_i) and (n__count_i > 5__count_i) {
+        write_output(\"more\\n\");
+        leave context_b;
+    } end context_b;
+    start loop_c {
+        leave loop_c if n__count_i == n__count_i;
+        restart loop_c if true;
+        leave loop_c;
+    } end loop_c;
+    return;
+}
+";
+    let found = l0728(settled);
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(
+        found[0]
+            .contains("`i__count_i > 20__count_i` is always false here: `i__count_i` is 0 to 9"),
+        "{found:?}"
+    );
+    assert!(
+        found[1].contains("`n__count_i >= 50__count_i` is always true"),
+        "{found:?}"
+    );
+    assert!(
+        found[2].contains("`n__count_i > 5__count_i` is always true"),
+        "{found:?}"
+    );
+    assert!(
+        found[3].contains("both sides are `n__count_i`"),
+        "{found:?}"
+    );
+    assert!(found[4].contains("the literal `true`"), "{found:?}");
+    // A loop's pass count reaches its bound on the pass that ends it, so
+    // a bound on the start line or at a `restart` is never constant.
+    let passes = "procedure main(void) {
+    variable total__count_i range 0 .. 99__count_i := 0;
+    start loop_a if loop_a.restarts() < 5__count_i {
+        total__count_i := total__count_i + 1__count_i;
+        restart loop_a;
+    } end loop_a;
+    start loop_b {
+        total__count_i := minimum(total__count_i + 1__count_i, 99__count_i);
+        restart loop_b if loop_b.restarts() < 3__count_i;
+        leave loop_b;
+    } end loop_b;
+    write_output(\"{total__count_i}\\n\");
+    return;
+}
+";
+    assert_eq!(l0728(passes), Vec::<String>::new());
+    // A choice of configuration: only named constants and literals.
+    let configured = "constant WIDTH__COUNT_I := 100__count_i;
+procedure main(void) {
+    start context_wide if WIDTH__COUNT_I > 80__count_i {
+        write_output(\"wide\\n\");
+        leave context_wide;
+    } end context_wide;
+    return;
+}
+";
+    assert_eq!(l0728(configured), Vec::<String>::new());
+    // A routine is read on its own: its callers pass only short arrays,
+    // but it states no such thing, so its test is live.
+    let own =
+        "function at_most__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {
+    constant SIZE__COUNT_I := xs__count_i.capacity();
+    return 0 if SIZE__COUNT_I > 50__count_i;
+    return 1__count_i;
+}
+
+procedure main(void) {
+    variable xs__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    write_output(\"{at_most__count_i(xs__count_i)}\\n\");
+    return;
+}
+";
+    assert_eq!(l0728(own), Vec::<String>::new());
+    // A value from outside enters with its raw range: its test is live.
+    let outside = "procedure main(void) {
+    constant N__COUNT_I_N := \"12\".parse_integer();
+    start context_n if N__COUNT_I_N is not null {
+        start context_big if N__COUNT_I_N > 1_000__count_i {
+            write_output(\"big\\n\");
+            leave context_big;
+        } end context_big;
+        leave context_n;
+    } end context_n;
+    return;
+}
+";
+    assert_eq!(l0728(outside), Vec::<String>::new());
+}

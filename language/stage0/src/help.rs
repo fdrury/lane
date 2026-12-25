@@ -212,6 +212,9 @@ COMMANDS
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.
+      Nor does a program: a condition `lane check` proves always true or
+      always false where it is tested, `(i rem C) != C` or `i > 20`
+      with `i` 0 to 9, is an error (L0728).
 
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder and in each folder above it, up to the project

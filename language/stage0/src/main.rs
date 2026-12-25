@@ -1632,13 +1632,13 @@ constant ARM_B1__COUNT_I := 4__count_i;
 constant ARM_B2__COUNT_I := 5__count_i;
 constant ARM_B3__COUNT_I := 6__count_i;
 procedure main(void) {
-    variable n__count_i range ? := START__COUNT_I;
-    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };
-    variable i__count_i range ? := SIZE__COUNT_I;
-    start context_a if n__count_i > LOW_BAR__COUNT_I {
+    variable n__count_i range 0 .. 9__count_i := START__COUNT_I;
+    variable a__count_i[SIZE__COUNT_I] range 0 .. 9__count_i := { all := 0 };
+    variable i__count_i range 0 .. 9__count_i := SIZE__COUNT_I;
+    start context_a if n__count_i > HIGH_BAR__COUNT_I {
         write_output(\"1\\n\");
         leave context_a;
-    } else if n__count_i > HIGH_BAR__COUNT_I {
+    } else if n__count_i > LOW_BAR__COUNT_I {
         write_output(\"{ARM_A2__COUNT_I}\\n\");
         leave context_a;
     } else {
@@ -1667,8 +1667,8 @@ constant STEP__COUNT_I := 2__count_i;
 constant NEVER_SHOWN__COUNT_I := 999__count_i;
 
 procedure main(void) {
-    variable count__count_i range ? := START__COUNT_I;
-    variable total__count_i range ? := 0;
+    variable count__count_i range 0 .. 100__count_i := START__COUNT_I;
+    variable total__count_i range 0 .. 1_000__count_i := 0;
     start context_clamp if count__count_i > LIMIT__COUNT_I {
         count__count_i := LIMIT__COUNT_I;
         leave context_clamp;
@@ -1685,11 +1685,11 @@ procedure main(void) {
         leave loop_add;
     } end loop_add;
     write_output("{total__count_i}\n");
-    start context_skipped if total__count_i < 0 {
+    start context_skipped if total__count_i > LIMIT__COUNT_I {
         write_output("{NEVER_SHOWN__COUNT_I}\n");
         leave context_skipped;
     } else {
-        // never negative
+        // not past the limit
         leave context_skipped;
     } end context_skipped;
     return;
@@ -2493,13 +2493,13 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9__count_i) {
 
     #[test]
     fn conditional_contexts_need_explained_else() {
-        let single = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a;\n    return;\n}\n";
+        let single = "procedure f(ready__flag) {\n    start context_a if ready__flag {\n        return;\n    } end context_a;\n    return;\n}\n";
         assert!(codes(single).is_empty());
         let no_else = "variable x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i := 0;\nprocedure f(void) {\n    start context_a if x__count_i > 1__count_i {\n        return;\n    } else if x__count_i < 0 {\n        return;\n    } end context_a;\n    return;\n}\n";
         assert!(codes(no_else).contains(&"L0211"));
-        let silent = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        leave context_a;\n    } end context_a;\n    return;\n}\n";
+        let silent = "procedure f(ready__flag) {\n    start context_a if ready__flag {\n        return;\n    } else {\n        leave context_a;\n    } end context_a;\n    return;\n}\n";
         assert!(codes(silent).contains(&"L0210"));
-        let explained = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        // nothing to do\n        leave context_a;\n    } end context_a;\n    return;\n}\n";
+        let explained = "procedure f(ready__flag) {\n    start context_a if ready__flag {\n        return;\n    } else {\n        // nothing to do\n        leave context_a;\n    } end context_a;\n    return;\n}\n";
         assert!(codes(explained).is_empty());
     }
 

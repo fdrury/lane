@@ -28,7 +28,7 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 /// An index below a parameter that every call relates to an array's
 /// length, a view whose length comes from a callee's `-- ensures`, and a
 /// loop whose exit condition bounds what follows it.
-const RELATIONS: &str = "constant CAP__COUNT_I := 64__count_i;
+const RELATIONS: &str = "constant CAP__COUNT_I := 4__count_i;
 constant TEXT_LIMIT__COUNT_I := 400__count_i;
 
 function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I

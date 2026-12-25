@@ -1672,6 +1672,31 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       divisor it knows is 0.",
     ),
     (
+        "L0728",
+        "Condition always true or always false",
+        "A condition that chooses a path, an arm's (`if`, `else if`, a loop's start line, \
+      tested on every pass) or a guard's (`leave`, `restart`, `return ... if`), or a part \
+      of one joined by `and` or `or`, can't go both ways, so the path it closes or the test \
+      itself is dead code (R100, LN-1488). The checker reads it where it is tested, with \
+      what is known there, and the parts before it in an `and` (true) or an `or` (false): \
+      the literals `true` and `false`; both sides written the same (`n__count_i == \
+      n__count_i`); a remainder against its own divisor (`(i__count_i rem COLUMNS__COUNT_I) \
+      != COLUMNS__COUNT_I` is always true, since a remainder is below its divisor); and a \
+      comparison the ranges settle (`i__count_i > 20__count_i` when `i__count_i` is 0 to 9, \
+      or `i__count_i < n__count_i` inside an arm that already tested it). The ranges hold \
+      on every pass: a loop's `loop_x.restarts() < N` is never constant, since the count \
+      reaches N on the pass that ends the loop. A routine is read on its own, by its \
+      parameters' declared ranges, its `-- requires`, and its body, never by what its \
+      callers pass, so the test is dead in every program, and the fix is in the routine. A \
+      comparison of named constants only (`WIDTH__COUNT_I > 80__count_i`) is a choice of \
+      configuration and is left alone, and a value from outside the program enters with \
+      its raw range, so the test that validates it is live. Remove the test (keeping what \
+      it guards when it is always true), or correct it if it was meant to test something \
+      else. MISRA C (rule 14.3) forbids such a condition; GCC warns of a comparison its \
+      type settles (`-Wtype-limits`) and GNATprove of a condition it proves constant; Lane \
+      makes it an error, as it does all dead code.",
+    ),
+    (
         "L0726",
         "Index or view always past its array",
         "An index, or a view's start, length, or index (R84), lies outside a dimension \

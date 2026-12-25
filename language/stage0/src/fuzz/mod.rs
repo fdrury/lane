@@ -427,6 +427,8 @@ fn the_generator_writes_128_bit_numbers() {
 /// doesn't, which are read in place.
 #[test]
 fn the_generator_writes_held_views() {
+    // The conditions are random, as in `oracle::evaluate` (L0728).
+    crate::ranges::allow_constant_conditions_here(true);
     let (mut copied, mut in_place) = (0, 0);
     for seed in 0..600 {
         let g = Gen::program(seed);

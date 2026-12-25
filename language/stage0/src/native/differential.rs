@@ -367,6 +367,10 @@ constant PRIMES__COUNT_I[4__count_i] := {
 };
 // The values the operators below are tried on.
 constant SMALLER__COUNT_I := -3__count_i;
+// Flags the operators below are tried on, named so the conditions are
+// configuration rather than dead tests (L0728).
+constant YES__FLAG := true;
+constant NO__FLAG := false;
 constant LARGER__COUNT_I := 9__count_i;
 constant BELOW_ZERO__COUNT_I := -12__count_i;
 constant DIVIDEND__COUNT_I := 17__count_i;
@@ -590,21 +594,21 @@ procedure main(void) {
         write_output("false\n");
         leave context_shown_162;
     } end context_shown_162;
-    start context_shown_163 if true and (0 < 1__count_i) {
+    start context_shown_163 if YES__FLAG and (SMALLER__COUNT_I < LARGER__COUNT_I) {
         write_output("true\n");
         leave context_shown_163;
     } else {
         write_output("false\n");
         leave context_shown_163;
     } end context_shown_163;
-    start context_shown_164 if false or (1__count_i <= 0) {
+    start context_shown_164 if NO__FLAG or (LARGER__COUNT_I <= SMALLER__COUNT_I) {
         write_output("true\n");
         leave context_shown_164;
     } else {
         write_output("false\n");
         leave context_shown_164;
     } end context_shown_164;
-    start context_shown_165 if not (0 >= 1__count_i) {
+    start context_shown_165 if not (SMALLER__COUNT_I >= LARGER__COUNT_I) {
         write_output("true\n");
         leave context_shown_165;
     } else {

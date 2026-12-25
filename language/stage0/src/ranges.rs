@@ -78,6 +78,9 @@ use crate::typed::{SymbolId, Table};
 use crate::units::show;
 
 pub mod big;
+mod conditions;
+#[cfg(test)]
+pub use conditions::allow_constant_conditions_here;
 mod congruence;
 
 pub use big::Big;
@@ -1442,6 +1445,12 @@ struct Fa<'p, 'g> {
     /// statement assigns (a parameter, an input read once) keeps the
     /// length it starts with, as an array does.
     changed_texts: HashSet<String>,
+    /// Each condition that chooses a path (an arm's, a guard's), with
+    /// what is known where it is tested: L0728 (LN-1488).
+    conds: Vec<(&'p Expr, Vec<Fact<'p>>)>,
+    /// Reading conditions for L0728: an array parameter's sizes are what
+    /// the routine states, not what its callers pass.
+    modular: std::cell::Cell<bool>,
 }
 
 /// The names a routine assigns (`x := ...`, `x[i] := ...`, `x.f := ...`).
@@ -1515,6 +1524,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             proving: std::cell::Cell::new(false),
             predicates: Vec::new(),
             changed_texts: HashSet::new(),
+            conds: Vec::new(),
+            modular: std::cell::Cell::new(false),
         }
     }
 
@@ -2461,6 +2472,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let mut at = facts.clone();
                 if let Some(c) = cond {
                     self.scan(c, facts);
+                    self.conds.push((c, facts.clone()));
                     let mut new = Vec::new();
                     self.facts_of(c, true, &mut new);
                     self.add_facts(new, &mut at);
@@ -2484,6 +2496,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             StmtKind::Leave { cond, .. } => {
                 if let Some(c) = cond {
                     self.scan(c, facts);
+                    self.conds.push((c, facts.clone()));
                     let mut new = Vec::new();
                     self.facts_of(c, false, &mut new);
                     self.add_facts(new, facts);
@@ -2493,6 +2506,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let mut at = facts.clone();
                 if let Some(c) = cond {
                     self.scan(c, facts);
+                    self.conds.push((c, facts.clone()));
                     let mut new = Vec::new();
                     self.facts_of(c, true, &mut new);
                     self.add_facts(new, &mut at);
@@ -2672,6 +2686,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let mut at = entry.clone();
                 at.extend(negated.iter().cloned());
                 self.scan(&arm.cond, &at);
+                self.conds.push((&arm.cond, at.clone()));
                 let mut new = Vec::new();
                 self.facts_of(&arm.cond, true, &mut new);
                 let mut inside = at.clone();
@@ -3826,6 +3841,9 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// The sizes dimension `k` of local array `v` can have.
     fn len_iv(&self, v: usize, k: usize) -> Iv {
         let unknown = self.unknown_len();
+        if self.modular.get() && self.vars[v].is_param {
+            return unknown;
+        }
         match self.vars[v].lens.get(k) {
             Some(Len::Iv(iv)) if iv.hi >= INF => unknown,
             Some(Len::Iv(iv)) => *iv,
@@ -5923,6 +5941,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         let past = self.decide_views(report);
         self.diags.extend(past);
         let mut certain = self.decide_proofs(report);
+        certain.extend(self.decide_conditions());
         // One for each place, however many paths reach it.
         certain.sort_by_key(|d| (d.span.file, d.span.line, d.span.col));
         certain.dedup_by_key(|d| (d.span.file, d.span.line, d.span.col));
