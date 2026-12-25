@@ -154,7 +154,8 @@ function parsed__parsed_leg(line__log_line);
   `bits8` to `bits64`. `index` is a reading of `count` (R101): `first`, `last`, `find` and
   `index_of` give one; an index minus an index is a count, an index plus or minus a count is an
   index, and two indexes never add (`x[first + at__index_i]` is L0716). `first` stands anywhere:
-  `at__index_i - first` is how far a position is from the start.
+  `at__index_i - first` is how far a position is from the start, and that count is what is
+  printed: `{at__index_i}` is L0867. Run-time messages say `first + 4 is past last (first + 2)`.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), or `_f` (float,
   binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,

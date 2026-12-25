@@ -447,22 +447,22 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
         (
             "[x: first + LATE__COUNT_I .. first + LATE__COUNT_I + (PAIR__COUNT_I - 1__count_i), y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
             "constant LATE__COUNT_I := 3__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "the view from position 3, 2 long, goes past the end of an array of 4",
+            "the view from first + 3, 2 long, goes past the end of an array of 4 in dimension 1",
         ),
         (
             "[x: first .. first + (PAIR__COUNT_I - 1__count_i), y: first + LATE__COUNT_I .. last]",
             "constant LATE__COUNT_I := 7__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "a view starts at 7, outside 0..6",
+            "a view starts at first + 7, past last (first + 5) in dimension 2",
         ),
         (
             "[x: all, y: first + LATE__COUNT_I]",
             "constant LATE__COUNT_I := 6__count_i;\n",
-            "index 6 is outside 0..5",
+            "first + 6 is past last (first + 5) in dimension 2",
         ),
         (
             "[x: first + 1__count_i .. first + PAIR__COUNT_I, y: first + 1__count_i .. first + LATE__COUNT_I]",
             "constant LATE__COUNT_I := 6__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "the view from position 1, 6 long, goes past the end of an array of 6",
+            "the view from first + 1, 6 long, goes past the end of an array of 6 in dimension 2",
         ),
     ]
     .iter()
@@ -730,7 +730,11 @@ fn last_in_a_later_dimension_reads_no_row() {
     );
     assert_eq!(
         errors(&read),
-        vec![("L1001", "index 5 is outside 0..2".to_string(), 6)]
+        vec![(
+            "L1001",
+            "first + 5 is past last (first + 2) in dimension 1".to_string(),
+            6
+        )]
     );
     let fine = last_in_a_later_dimension(
         "    start context_written_2 {\n        constant SHOWN_2__COUNT_I := g__count_i[row: last, col: last] + g__count_i.col.capacity();\n        write_output(\"{SHOWN_2__COUNT_I}\");\n        leave context_written_2;\n    } end context_written_2;\n",
@@ -1239,4 +1243,37 @@ fn a_shape_names_an_array_parameter_whose_most_is_stated() {
     // Text is copied by what it holds.
     let text = "function g__count_i(line__text[]) range 0 .. 99__count_i {\n    variable copy__text[80__count_i] := line__text;\n    return copy__text.used();\n}\n";
     assert!(codes(text).is_empty());
+}
+
+// ----- LN-1482: a position isn't printed -------------------------------------
+
+/// A position in a hole, nullable or not, is L0867, whose help prints
+/// how far it is from `first`; that count prints (LN-1482).
+#[test]
+fn a_position_is_printed_as_its_distance_from_first() {
+    let src = main_with(
+        "    variable line__text[20__count_i] := \"ab,cd\";\n    constant COMMA__INDEX_I_N := line__text.find(\",\");\n    variable at__index_i range ? := first + 1__count_i;\n    write_output(\"{COMMA__INDEX_I_N} {at__index_i}\\n\");\n",
+    );
+    let (_, diags) = crate::front_end(&src);
+    let found: Vec<(&str, String)> = diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| (d.code, d.help.clone().unwrap_or_default()))
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|(c, _)| *c == "L0867"), "{found:?}");
+    assert!(found[0]
+        .1
+        .contains("constant COMMA__COUNT_I := COMMA__INDEX_I_N - first;"));
+    assert!(found[0].1.contains("is not null"));
+    assert!(found[1]
+        .1
+        .contains("constant AT__COUNT_I := at__index_i - first;"));
+    let fixed = main_with(
+        "    variable line__text[20__count_i] := \"ab,cd\";\n    constant COMMA__INDEX_I_N := line__text.find(\",\");\n    start context_found if COMMA__INDEX_I_N is not null {\n        constant COMMA__COUNT_I := COMMA__INDEX_I_N - first;\n        write_output(\"{COMMA__COUNT_I}\\n\");\n        leave context_found;\n    } end context_found;\n",
+    );
+    assert_eq!(
+        run_in(&[], &fixed, "main", ".".into()),
+        Ok("2\n".to_string())
+    );
 }

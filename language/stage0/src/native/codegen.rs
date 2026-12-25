@@ -1998,6 +1998,43 @@ impl<'p> Cg<'p> {
         self.stub(&d, fail, pre)
     }
 
+    /// A stub for `fail_bounds` (rdx = a position, r8 = its dimension's
+    /// length): `start`, the position from `first`, then `past` and
+    /// `last` (`{p1}`), `empty`, or `before`, then the dimension in an
+    /// array of more than one: the VM's texts (`value::outside`,
+    /// `collections::view_cuts`, LN-1482).
+    pub(super) fn bounds_stub(
+        &mut self,
+        span: Span,
+        start: &str,
+        [past, empty, before]: [&str; 3],
+        dim: Option<usize>,
+    ) -> Label {
+        let within = crate::value::in_dimension(dim);
+        let at = format!("{start}{}", ph('p', 0));
+        let message =
+            |rest: String| Diagnostic::error("L1001", span, format!("{at}{rest}{within}"));
+        let d = message(format!("{past} ({})", ph('p', 1)));
+        let empty = self.record(&message(empty.to_string()));
+        let before = self.record(&message(before.to_string()));
+        let routine = self.rt.fail_bounds;
+        self.stub(
+            &d,
+            routine,
+            vec![Pre::Record(R9, empty), Pre::Record(R10, before)],
+        )
+    }
+
+    /// `bounds_stub` for an index (L1001).
+    pub(super) fn index_stub(&mut self, span: Span, dim: Option<usize>) -> Label {
+        let words = [
+            " is past last",
+            " is outside an empty array",
+            " is before first",
+        ];
+        self.bounds_stub(span, "", words, dim)
+    }
+
     fn emit_stubs(&mut self) {
         for s in std::mem::take(&mut self.f.stubs) {
             self.a.bind(s.label);
@@ -2329,17 +2366,18 @@ impl<'p> Cg<'p> {
             .enumerate()
             .map(|(k, ix)| self.index_proof(ix, r.dims[k], decided.next().flatten()))
             .collect();
-        let stub = if proofs.iter().any(|p| p.is_none()) {
-            let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
-            let d = Diagnostic::error("L1001", span, msg);
-            let msg = format!("index {} is outside an empty array", ph('d', 0));
-            let empty = self.record(&Diagnostic::error("L1001", span, msg));
-            let routine = self.rt.fail_bounds;
-            Some(self.stub(&d, routine, vec![Pre::Record(R9, empty)]))
-        } else {
-            None
-        };
-        for (k, (ix, proof)) in idx.iter().zip(proofs).enumerate() {
+        // A stub for each unproved index, naming its dimension in an
+        // array of more than one (LN-1482).
+        let rank = r.dims.len();
+        let stubs: Vec<Option<Label>> = proofs
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                p.is_none()
+                    .then(|| self.index_stub(span, crate::value::dimension(k, rank)))
+            })
+            .collect();
+        for (k, ((ix, proof), stub)) in idx.iter().zip(proofs).zip(stubs).enumerate() {
             match ix.src {
                 IxSrc::At(t) => self.a.load(W64, Rdx, t.mem(0)),
                 IxSrc::Leaf(leaf) => self.leaf_into(Rdx, leaf),

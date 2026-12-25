@@ -756,7 +756,12 @@ NAMED DIMENSIONS
   is a key. On text `last` is the last slot (as `.capacity()` is the
   capacity). Positions that `find` and `index_of` give are `index`
   values, their own anchor: `line__text[COMMA__INDEX_I + 1__count_i ..
-  last]`. An index past either end is an error, never a wrap-around.
+  last]`. An index past either end is an error, never a wrap-around;
+  its message counts from `first`: `first + 4 is past last (first +
+  2)`, and `in dimension 2` in a grid (L1001). A position isn't
+  printed, since where counting starts is hidden (L0867); print how
+  far it is from `first`, a count: `{AT__COUNT_I}` after
+  `constant AT__COUNT_I := at__index_i - first;`.
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each

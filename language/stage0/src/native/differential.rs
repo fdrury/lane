@@ -635,6 +635,57 @@ fn kitchen_sink_matches_the_vm() {
     ok("kitchen_sink", KITCHEN_SINK, "main", &[], expected);
 }
 
+/// L1001's messages name positions from `first`, and the dimension in an
+/// array of more than one, alike on every engine (LN-1482): an index
+/// past `last`, before `first`, into an empty view, and a view that
+/// starts past `last` or runs past the end.
+#[test]
+fn bounds_messages_count_from_first_on_every_engine() {
+    let program = |at: &str, read: &str| {
+        format!(
+            "constant AT__COUNT_I := {at};\nprocedure main(void) {{\n    variable xs__count_i[3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable i__count_i range -9__count_i .. 9__count_i := AT__COUNT_I;\n    constant NONE__COUNT_I := xs__count_i[first .. first + (i__count_i - 4__count_i)];\n    write_output(\"{{{read}}}\\n\");\n    return;\n}}\n"
+        )
+    };
+    for (k, (at, read, message)) in [
+        (
+            "3__count_i",
+            "xs__count_i[first + i__count_i]",
+            "first + 3 is past last (first + 2)",
+        ),
+        (
+            "3__count_i",
+            "xs__count_i[first + (i__count_i - 4__count_i)]",
+            "first - 1 is before first",
+        ),
+        (
+            "3__count_i",
+            "grid__count_i[x: first + 1__count_i, y: first + i__count_i]",
+            "first + 3 is past last (first + 2) in dimension 2",
+        ),
+        (
+            "3__count_i",
+            "NONE__COUNT_I[first]",
+            "first is outside an empty array",
+        ),
+        (
+            "5__count_i",
+            "xs__count_i[first + (i__count_i - 1__count_i) .. last].sum()",
+            "a view starts at first + 4, past last (first + 2)",
+        ),
+        (
+            "3__count_i",
+            "xs__count_i[first + 1__count_i .. first + i__count_i].sum()",
+            "the view from first + 1, 3 long, goes past the end of an array of 3",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let o = fails(&format!("bounds_{k}"), &program(at, read), &[], "L1001", 7);
+        assert!(o.stderr.contains(message), "{read}: {}", o.stderr);
+    }
+}
+
 /// Locals of their parameters' shapes (LN-058), on Windows and Linux too.
 #[test]
 fn locals_of_a_parameters_shape_match_the_vm() {
@@ -1277,7 +1328,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;
@@ -2013,6 +2065,12 @@ fn named_text_types_match_the_vm() {
     let [parameter, assigned] = shared::named_text_too_long();
     recipes_fail("named_text_parameter_long", &parameter, &more, "L1011", 5);
     recipes_fail("named_text_assigned_long", &assigned, &more, "L1011", 3);
+    // An array of named text past its end names the same dimension on
+    // both engines (LN-1482).
+    let past = shared::main_with(
+        "    variable names__wire_name[2__count_i] := { all := \"b\" };\n    variable i__count_i range 0 .. 9__count_i := 2__count_i;\n    write_output(\"{names__wire_name[first + i__count_i]}\\n\");\n",
+    );
+    recipes_fail("named_text_past_end", &past, &more, "L1001", 4);
 }
 
 #[test]
@@ -2220,7 +2278,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;
@@ -2820,7 +2879,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;
@@ -4554,7 +4614,7 @@ fn findings_2016_fixes_match_the_vm() {
     );
     let o = fails("empty_index", f::EMPTY_INDEX, &[], "L1001", 4);
     assert!(
-        o.stderr.contains("index 0 is outside an empty array"),
+        o.stderr.contains("first is outside an empty array"),
         "{}",
         o.stderr
     );
@@ -5201,5 +5261,10 @@ fn named_dimensions_match_the_vm() {
     );
     let past = "constant FOUR__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable grid__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable at__count_i range 0 .. 9__count_i := FOUR__COUNT_I;\n    write_output(\"{grid__count_i[x: first + 1__count_i, y: first + at__count_i]}\");\n    return;\n}\n";
     let o = fails("named_past_end", past, &[], "L1001", 5);
-    assert!(o.stderr.contains("index 4 is outside 0..2"), "{}", o.stderr);
+    assert!(
+        o.stderr
+            .contains("first + 4 is past last (first + 2) in dimension 2"),
+        "{}",
+        o.stderr
+    );
 }

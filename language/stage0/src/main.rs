@@ -3111,7 +3111,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output(\"{n__index_i_n}\\n\");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output(\"{N__COUNT_I}\\n\");
             leave context_show;
         }
     } end context_show;
@@ -3976,7 +3977,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output(\"{n__index_i_n}\\n\");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output(\"{N__COUNT_I}\\n\");
             leave context_show;
         }
     } end context_show;
@@ -5285,11 +5287,11 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000__count_i .. 1_
         for (view, message) in [
             (
                 "[x: first + (at__count_i - 1__count_i), y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
-                "index 3 is outside 0..2",
+                "first + 3 is past last (first + 2) in dimension 1",
             ),
             (
                 "[x: first + 1__count_i, y: first + at__count_i .. first + at__count_i + (PAIR__COUNT_I - 1__count_i)]",
-                "the view from position 4, 2 long, goes past the end of an array of 5",
+                "the view from first + 4, 2 long, goes past the end of an array of 5",
             ),
         ] {
             // A view of whole numbers has no bytes to write (L0834,
@@ -5708,7 +5710,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;
@@ -6167,7 +6170,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;
@@ -6497,7 +6501,8 @@ procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__co
             leave context_show;
         }
         not null {
-            write_output("{n__index_i_n}\n");
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("{N__COUNT_I}\n");
             leave context_show;
         }
     } end context_show;

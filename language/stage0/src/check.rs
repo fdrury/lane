@@ -4240,6 +4240,34 @@ impl Checker {
             };
             self.read(h);
             let t = self.ty_of(h, true);
+            // A position has no number of its own to show: its base is
+            // hidden (R99, LN-1482), so what is printed is how far it is
+            // from `first`, a count.
+            let unit = t.unit.as_deref().unwrap_or("");
+            if names::number_unit(unit) == Some("index") && names::letter(unit) == Some('i') {
+                let shown = self.show(h);
+                // The count's name, a constant's: `AT__COUNT_I` for
+                // `at__index_i`.
+                let stem = match &h.kind {
+                    ExprKind::Name(n) => n.text.split("__").next().unwrap_or("at"),
+                    ExprKind::Field { field, .. } => field.text.split("__").next().unwrap_or("at"),
+                    _ => "at",
+                };
+                let count = format!("{}__COUNT_I", stem.to_ascii_uppercase());
+                let code = crate::units::show(h);
+                let known = if t.nullable {
+                    " once it is known present (`is not null`)"
+                } else {
+                    ""
+                };
+                self.err_help(
+                    "L0867",
+                    h.span,
+                    format!("{shown} is a position, and a position isn't printed: where counting starts is hidden (R99)"),
+                    format!("print how far it is from `first`, a count{known}: `constant {count} := {code} - first;`, then `{{{count}}}` (LN-1482)"),
+                );
+                continue;
+            }
             // A nullable number or character in a plain hole shows `null`
             // when it is null, for a quick look while debugging (LN-1531);
             // with a format it is checked first, as everywhere.

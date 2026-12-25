@@ -1753,8 +1753,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1001",
         "Index out of bounds (run time)",
-        "An array index was outside the array (\"index 3 is outside 0..2\", or \"index 0 \
-      is outside an empty array\" for an array or view with no elements), or a view \
+        "An array index was outside the array. The message names positions as a program \
+      writes them, from `first`, since where counting starts is hidden (R99, LN-1482): \
+      \"first + 3 is past last (first + 2)\", \"first - 1 is before first\", or \"first \
+      is outside an empty array\" for an array or view with no elements, with \"in \
+      dimension 2\" after it in an array of more than one (dimensions counted from 1, in \
+      the order they are declared). Lengths stay counts: \"the view from first + 4, 2 \
+      long, goes past the end of an array of 5\". Or a view \
       (`line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, R84) reached past its end: a view needs `first` <= \
       start and start + length <= the array's length. The prover will rule this out at \
       compile time; stage 0 checks it while running.",
@@ -3929,6 +3934,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: store the value first in a variable whose declared range fits 64 bits, which \
       checks that it fits: `variable code__count_i range 0 .. 127__count_i := 100__count_i;`, \
       then use that name.",
+    ),
+    (
+        "L0867",
+        "Printing a position",
+        "A position, a whole number in the unit `index` (`at__index_i`, `find`'s result), \
+      is counted from where the array starts, and where that is stays hidden (R99): a \
+      program writes `first + 3`, never 3. Printing one would show the hidden base, so a \
+      position in a hole, `{at__index_i}`, is this error (LN-1482). Print how far it is \
+      from `first` instead, a count, which means the same on every engine: \
+      `constant AT__COUNT_I := at__index_i - first;`, then `{AT__COUNT_I}`; a nullable \
+      position once it is known present. The run-time messages name positions the same \
+      way (L1001). Compared: Ada prints `I'Image` against bounds the array chose, \
+      `A'First` itself; C, Rust and Python print offsets from 0, Fortran and Lua from 1, \
+      so a printed position is read against a convention the reader must know; Lane \
+      prints the distance from `first`, whose meaning doesn't depend on one.\n\
+      Fix: print `at__index_i - first`, named as a count.",
     ),
     (
         "L0868",
