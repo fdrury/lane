@@ -709,7 +709,6 @@ fn scope(
     }
 }
 
-
 /// A variable's symbols where its value is: in a routine, `S_LOCAL`
 /// (which says whether it is a parameter) and, for each stretch of its
 /// scope's code (`ranges`), where it is there: a frame slot from rbp
