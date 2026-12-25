@@ -243,7 +243,11 @@ procedure ends(tallies__letter_count_set order (count__count_i descending, lette
     return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__INDEX_I_N is null);
     write_output("{FIRST__LETTER_COUNT_N.letter__character}\n");
     write_output("{LAST__LETTER_COUNT_N.letter__character}\n");
-    write_output("{AT__INDEX_I_N}\n");
+    start context_shown {
+        constant AT__COUNT_I := AT__INDEX_I_N - first;
+        write_output("{AT__COUNT_I}\n");
+        leave context_shown;
+    } end context_shown;
     return;
 }
 

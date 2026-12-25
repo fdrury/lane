@@ -169,7 +169,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
     let errors = crate::run_program(EMPTY_INDEX, &[], "main", ".".into(), &mut out).unwrap_err();
     assert_eq!(String::from_utf8(out).unwrap(), "0\n");
     assert_eq!(errors[0].code, "L1001");
-    assert_eq!(errors[0].message, "index 0 is outside an empty array");
+    assert_eq!(errors[0].message, "first is outside an empty array");
     assert_eq!(run(EMPTY_INDEX), Err(vec!["L1001"]));
     // A store, and an array that isn't empty.
     let src = main_with(
@@ -178,7 +178,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
     let errors = crate::tests::run_shown(&[], &src, "main", ".".into())
         .1
         .unwrap_err();
-    assert_eq!(errors[0].message, "index 3 is outside 0..2");
+    assert_eq!(errors[0].message, "first + 3 is past last (first + 2)");
 }
 
 #[test]

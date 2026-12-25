@@ -1774,6 +1774,7 @@ impl<'a> Parser<'a> {
             init,
             no_value: false,
             holds_view: false,
+            copy_room: None,
             span: start.to(end),
         })
     }
@@ -4042,6 +4043,20 @@ impl<'a> Parser<'a> {
             return Ok((dims, names));
         }
         let open = self.span();
+        // `[same as xs__count_i]`: a local the shape of an array parameter
+        // (LN-058), sized by `same_as::lower`.
+        if *self.peek() == Tok::LBracket
+            && matches!(self.peek_at(1), Tok::Ident(w) if w == "same")
+            && *self.peek_at(2) == Tok::Keyword(Kw::As)
+        {
+            let at = self.bump().span;
+            self.bump();
+            self.bump();
+            let of = self.name("the parameter whose shape it takes")?;
+            let close = self.expect(Tok::RBracket, "`]`")?;
+            dims.push(crate::same_as::marker(of, at.to(close)));
+            return Ok((dims, names));
+        }
         while self.eat(&Tok::LBracket) {
             dims.push(self.expr()?);
             while self.eat(&Tok::Comma) {

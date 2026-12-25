@@ -447,22 +447,22 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
         (
             "[x: first + LATE__COUNT_I .. first + LATE__COUNT_I + (PAIR__COUNT_I - 1__count_i), y: first .. first + (PAIR__COUNT_I - 1__count_i)]",
             "constant LATE__COUNT_I := 3__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "the view from position 3, 2 long, goes past the end of an array of 4",
+            "the view from first + 3, 2 long, goes past the end of an array of 4 in dimension 1",
         ),
         (
             "[x: first .. first + (PAIR__COUNT_I - 1__count_i), y: first + LATE__COUNT_I .. last]",
             "constant LATE__COUNT_I := 7__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "a view starts at 7, outside 0..6",
+            "a view starts at first + 7, past last (first + 5) in dimension 2",
         ),
         (
             "[x: all, y: first + LATE__COUNT_I]",
             "constant LATE__COUNT_I := 6__count_i;\n",
-            "index 6 is outside 0..5",
+            "first + 6 is past last (first + 5) in dimension 2",
         ),
         (
             "[x: first + 1__count_i .. first + PAIR__COUNT_I, y: first + 1__count_i .. first + LATE__COUNT_I]",
             "constant LATE__COUNT_I := 6__count_i;\nconstant PAIR__COUNT_I := 2__count_i;\n",
-            "the view from position 1, 6 long, goes past the end of an array of 6",
+            "the view from first + 1, 6 long, goes past the end of an array of 6 in dimension 2",
         ),
     ]
     .iter()
@@ -730,7 +730,11 @@ fn last_in_a_later_dimension_reads_no_row() {
     );
     assert_eq!(
         errors(&read),
-        vec![("L1001", "index 5 is outside 0..2".to_string(), 6)]
+        vec![(
+            "L1001",
+            "first + 5 is past last (first + 2) in dimension 1".to_string(),
+            6
+        )]
     );
     let fine = last_in_a_later_dimension(
         "    start context_written_2 {\n        constant SHOWN_2__COUNT_I := g__count_i[row: last, col: last] + g__count_i.col.capacity();\n        write_output(\"{SHOWN_2__COUNT_I}\");\n        leave context_written_2;\n    } end context_written_2;\n",
@@ -1139,5 +1143,137 @@ fn a_held_view_may_be_empty() {
     assert_eq!(
         run_in(&[], src, "main", ".".into()),
         Ok("0 3\n0\n".to_string())
+    );
+}
+
+// ----- LN-058: a local takes a parameter's shape ----------------------------
+
+/// Locals of their parameters' shapes, `[same as xs]`: a one-dimensional
+/// array, a text, and a grid with named dimensions, each sized from the
+/// routine's `-- requires` and written without changing the caller's
+/// array (LN-058).
+pub(crate) const SAME_AS: &str = r#"constant MAX__COUNT_I := 8__count_i;
+constant SIDE__COUNT_I := 4__count_i;
+
+function ends__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 18__count_i
+-- requires xs__count_i.capacity() <= MAX__COUNT_I;
+{
+    variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;
+    copy__count_i[first] := 9__count_i;
+    return copy__count_i[first] + copy__count_i[last];
+}
+
+function shouted__count_i(line__text[]) range 0 .. 9_999__count_i
+-- requires line__text.capacity() < 20__count_i;
+{
+    variable copy__text[same as line__text] := line__text;
+    copy__text[first] := "J";
+    return (character_code(copy__text[first]) * 10__count_i) + copy__text.used();
+}
+
+function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 99__count_i
+-- requires (grid__count_i.x.capacity() <= SIDE__COUNT_I) and (grid__count_i.y.capacity() == 3__count_i);
+{
+    variable copy__count_i[same as grid__count_i] range 0 .. 9__count_i := grid__count_i;
+    copy__count_i[x: last, y: last] := 7__count_i;
+    return (copy__count_i[x: last, y: last] * 10__count_i) + copy__count_i.y.capacity();
+}
+
+procedure main(void) {
+    variable values__count_i[3__count_i] range 0 .. 9__count_i := { all := 2__count_i };
+    variable line__text[12__count_i] := "hello";
+    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    constant S__COUNT_I := ends__count_i(values__count_i);
+    constant HEAD__COUNT_I := values__count_i[first];
+    constant C__COUNT_I := corner__count_i(grid__count_i);
+    constant LAST__COUNT_I := grid__count_i[x: last, y: last];
+    write_output("{S__COUNT_I} {HEAD__COUNT_I}\n");
+    write_output("{shouted__count_i(line__text)} {line__text}\n");
+    write_output("{C__COUNT_I} {LAST__COUNT_I}\n");
+    return;
+}
+"#;
+
+pub(crate) const SAME_AS_OUTPUT: &str = "11 2\n745 hello\n73 1\n";
+
+/// The copies run on the VM and natively, each in storage of the most
+/// its parameter's `-- requires` allows: 8 elements, 19 characters, and
+/// 4 by 3 (LN-058).
+#[test]
+fn a_local_takes_a_parameters_shape() {
+    assert_eq!(
+        run_in(&[], SAME_AS, "main", ".".into()),
+        Ok(SAME_AS_OUTPUT.to_string())
+    );
+    assert_eq!(held_views(SAME_AS), vec![Some(8), Some(19), Some(12)]);
+}
+
+/// `[same as ...]` naming no array parameter, or starting from another
+/// value, is L0868 and only that; a parameter whose most isn't stated is
+/// L0869; a fixed-size copy of a parameter whose length isn't stated
+/// equal is L0877, and stated, it checks (LN-058, LN-1652).
+#[test]
+fn a_shape_names_an_array_parameter_whose_most_is_stated() {
+    let routine = |requires: &str, decl: &str| {
+        format!(
+            "function f__count_i(xs__count_i[] range 0 .. 9__count_i, n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n{requires}{{\n    {decl}\n    return n__count_i;\n}}\n"
+        )
+    };
+    let stated = "-- requires xs__count_i.capacity() <= 4__count_i;\n";
+    for decl in [
+        "variable copy__count_i[same as ys__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "variable copy__count_i[same as n__count_i] range 0 .. 9__count_i := xs__count_i;",
+        "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := { all := 0 };",
+    ] {
+        assert_eq!(codes(&routine(stated, decl)), vec!["L0868"], "{decl}");
+    }
+    assert_eq!(
+        codes(
+            "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := { all := 0 };\n"
+        ),
+        vec!["L0868"]
+    );
+    let copy = "variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;";
+    assert_eq!(codes(&routine("", copy)), vec!["L0869"]);
+    assert!(codes(&routine(stated, copy)).is_empty());
+    let fixed = "variable copy__count_i[4__count_i] range 0 .. 9__count_i := xs__count_i;";
+    assert_eq!(codes(&routine(stated, fixed)), vec!["L0877"]);
+    let equal = "-- requires xs__count_i.capacity() == 4__count_i;\n";
+    assert!(codes(&routine(equal, fixed)).is_empty());
+    // Text is copied by what it holds.
+    let text = "function g__count_i(line__text[]) range 0 .. 99__count_i {\n    variable copy__text[80__count_i] := line__text;\n    return copy__text.used();\n}\n";
+    assert!(codes(text).is_empty());
+}
+
+// ----- LN-1482: a position isn't printed -------------------------------------
+
+/// A position in a hole, nullable or not, is L0867, whose help prints
+/// how far it is from `first`; that count prints (LN-1482).
+#[test]
+fn a_position_is_printed_as_its_distance_from_first() {
+    let src = main_with(
+        "    variable line__text[20__count_i] := \"ab,cd\";\n    constant COMMA__INDEX_I_N := line__text.find(\",\");\n    variable at__index_i range ? := first + 1__count_i;\n    write_output(\"{COMMA__INDEX_I_N} {at__index_i}\\n\");\n",
+    );
+    let (_, diags) = crate::front_end(&src);
+    let found: Vec<(&str, String)> = diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| (d.code, d.help.clone().unwrap_or_default()))
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|(c, _)| *c == "L0867"), "{found:?}");
+    assert!(found[0]
+        .1
+        .contains("constant COMMA__COUNT_I := COMMA__INDEX_I_N - first;"));
+    assert!(found[0].1.contains("is not null"));
+    assert!(found[1]
+        .1
+        .contains("constant AT__COUNT_I := at__index_i - first;"));
+    let fixed = main_with(
+        "    variable line__text[20__count_i] := \"ab,cd\";\n    constant COMMA__INDEX_I_N := line__text.find(\",\");\n    start context_found if COMMA__INDEX_I_N is not null {\n        constant COMMA__COUNT_I := COMMA__INDEX_I_N - first;\n        write_output(\"{COMMA__COUNT_I}\\n\");\n        leave context_found;\n    } end context_found;\n",
+    );
+    assert_eq!(
+        run_in(&[], &fixed, "main", ".".into()),
+        Ok("2\n".to_string())
     );
 }

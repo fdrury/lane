@@ -742,14 +742,16 @@ impl<'a> Vm<'a> {
                     let v = self.pop();
                     let (idx, k) = self.pop_indices(*n, span)?;
                     let mut target = self.slot_mut(*slot);
-                    for &i in &idx[..k] {
+                    let rank = crate::value::rank_of(target);
+                    for (d, &i) in idx[..k].iter().enumerate() {
                         match target {
                             Value::Array(items) => {
                                 if i < 0 || i as usize >= items.len() {
+                                    let dim = crate::value::dimension(d, rank);
                                     return Err(rt(
                                         "L1001",
                                         span,
-                                        crate::value::outside(i, items.len()),
+                                        crate::value::outside(i, items.len(), dim),
                                     ));
                                 }
                                 target = &mut items.make_mut()[i as usize];

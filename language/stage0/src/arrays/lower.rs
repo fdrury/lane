@@ -168,6 +168,7 @@ fn local(name: &Name, init: Expr, constant: bool, span: Span) -> Stmt {
             init: Some(Init::Expr(init)),
             no_value: false,
             holds_view: false,
+            copy_room: None,
             span,
         }),
         span,

@@ -227,6 +227,9 @@ COMMANDS
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.
+      Nor does a program: a condition `lane check` proves always true or
+      always false where it is tested, `(i rem C) != C` or `i > 20`
+      with `i` 0 to 9, is an error (L0728).
 
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder and in each folder above it, up to the project
@@ -763,13 +766,25 @@ NAMED DIMENSIONS
   Every index names every dimension, in the order they are declared
   (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
   order); an argument names the same dimensions as its parameter
-  (L0637). An array of one dimension names none:
+  (L0637). A parameter is read-only; a copy to change takes its shape,
+  its lengths and dimensions' names (LN-058):
+      variable copy__flag[same as grid__flag] := grid__flag;
+  in storage of the most the routine's `-- requires` states,
+  `grid__flag.x.capacity() <= 140__count_i` and the same for y (L0869).
+  A local of a fixed size takes such a copy only when `-- requires`
+  states the length equal, `== 140__count_i` (L0877).
+  An array of one dimension names none:
   `line__text[80__count_i]`. An array's size (`x[10__count_i]`) and a
   view's length are counts, not positions, and a map's key (`m["ab"]`)
   is a key. On text `last` is the last slot (as `.capacity()` is the
   capacity). Positions that `find` and `index_of` give are `index`
   values, their own anchor: `line__text[COMMA__INDEX_I + 1__count_i ..
-  last]`. An index past either end is an error, never a wrap-around.
+  last]`. An index past either end is an error, never a wrap-around;
+  its message counts from `first`: `first + 4 is past last (first +
+  2)`, and `in dimension 2` in a grid (L1001). A position isn't
+  printed, since where counting starts is hidden (L0867); print how
+  far it is from `first`, a count: `{AT__COUNT_I}` after
+  `constant AT__COUNT_I := at__index_i - first;`.
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each

@@ -86,9 +86,9 @@ fn argument_bytes_are_never_text_when_checking() {
 fn a_context_that_falls_off_its_end_is_left_not_restarted() {
     // LN-1451.
     let bad = main_with(
-        "    start context_a if true {\n        write_output(\"a\");\n    } end context_a;\n",
+        "    start context_a if argument_count() > 0 {\n        write_output(\"a\");\n    } end context_a;\n",
     );
-    let good = main_with("    start context_a if true {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a;\n");
+    let good = main_with("    start context_a if argument_count() > 0 {\n        write_output(\"a\");\n        leave context_a;\n    } end context_a;\n");
     fixes(&bad, "L0502", "`leave context_a;`", &good);
     let help = diags(&bad)[0].help.clone().unwrap_or_default();
     assert!(!help.contains("restart"), "{help}");

@@ -49,11 +49,14 @@ const TAG_TEXT: u8 = 0;
 const TAG_DECIMAL: u8 = 1;
 const TAG_HEX: u8 = 2;
 const TAG_DYNAMIC_TEXT: u8 = 3;
+/// A position from `first` (LN-1482): `first`, `first + 4`, `first - 1`.
+const TAG_POSITION: u8 = 4;
 const TAG_END: u8 = 0xFF;
 
 /// Encode a rendered diagnostic as a failure record. The text may hold
 /// placeholders `\u{1}d0\u{1}` (argument 0 in decimal), `\u{1}x1\u{1}`
-/// (argument 1 in hex) and `\u{1}t0\u{1}` (text: pointer in argument 0,
+/// (argument 1 in hex), `\u{1}p0\u{1}` (argument 0 as a position from
+/// `first`, LN-1482) and `\u{1}t0\u{1}` (text: pointer in argument 0,
 /// length in argument 1). Arguments 0..2 arrive in rdx, r8, r9.
 pub fn encode_record(text: &str) -> Vec<u8> {
     let mut out = Vec::new();
@@ -69,6 +72,7 @@ pub fn encode_record(text: &str) -> Vec<u8> {
             out.push(match kind {
                 "d" => TAG_DECIMAL,
                 "x" => TAG_HEX,
+                "p" => TAG_POSITION,
                 _ => TAG_DYNAMIC_TEXT,
             });
             out.push(k.parse::<u8>().expect("placeholder argument number"));
@@ -78,7 +82,7 @@ pub fn encode_record(text: &str) -> Vec<u8> {
     out
 }
 
-/// A placeholder for [`encode_record`]: `kind` is `d`, `x` or `t`.
+/// A placeholder for [`encode_record`]: `kind` is `d`, `x`, `p` or `t`.
 /// `fmt_f64(rcx = a float's bits, rdx = destination) -> rax = one past
 /// the last character`, a leaf: the float's exact value in decimal, as
 /// `floats::show` gives it (the VM's), with no rounding at all. A float is
@@ -333,8 +337,10 @@ pub struct Runtime {
     /// `fail(rcx = record, rdx, r8, r9 = arguments)`: never returns.
     pub fail: Label,
     /// `fail_bounds(rcx = record, rdx = index, r8 = length, r9 = record
-    /// for an empty array)`: reports `0..length-1`, or that the array is
-    /// empty, and never returns.
+    /// for an empty array, r10 = record for an index before `first`)`:
+    /// reports the index before `first`, the array empty, or the index
+    /// past `last` (`length - 1` for the record), and never returns
+    /// (LN-1482).
     pub fail_bounds: Label,
     /// `read_file(rcx = path, rdx = path length, r8 = destination,
     /// r9 = capacity) -> rax = file length, rdx = position of the first
@@ -723,9 +729,15 @@ impl Runtime {
         a.jmp(rt.out);
 
         // fail_bounds(rcx = record, rdx = index, r8 = length, r9 = the
-        // record for an empty array).
-        let not_empty = a.new_label();
+        // record for an empty array, r10 = the record for an index before
+        // `first`), in the VM's order (`value::outside`).
+        let (not_empty, not_negative) = (a.new_label(), a.new_label());
         a.bind(rt.fail_bounds);
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::Ns, not_negative);
+        a.mov_rr(W64, Rcx, R10);
+        a.jmp(rt.fail);
+        a.bind(not_negative);
         a.test_rr(W64, R8, R8);
         a.jcc(Cond::Ne, not_empty);
         a.mov_rr(W64, Rcx, R9);
@@ -744,6 +756,7 @@ impl Runtime {
             a.new_label(),
             a.new_label(),
         );
+        let (not_position, offset, signed) = (a.new_label(), a.new_label(), a.new_label());
         a.bind(rt.fail);
         a.push(Rbx);
         a.push(Rsi);
@@ -795,6 +808,43 @@ impl Runtime {
         a.call(rt.write);
         a.jmp(top);
         a.bind(not_hex);
+        a.cmp_ri(W32, Rax, TAG_POSITION as i32);
+        a.jcc(Cond::Ne, not_position);
+        // A position from `first` (LN-1482): `first`, then ` + n` or
+        // ` - n`, built in the number buffer: the words at its start, the
+        // digits (fmt_i64's) at its end, written in two pieces.
+        for (k, ch) in b"first".iter().enumerate() {
+            a.mov_ri(W32, R11, *ch as i32);
+            a.store8(Mem::Base(Rsp, 0x40 + k as i32), R11);
+        }
+        a.load(W64, Rcx, Mem::Base(Rsi, 0));
+        a.test_rr(W64, Rcx, Rcx);
+        a.jcc(Cond::Ne, offset);
+        a.lea(Rdx, Mem::Base(Rsp, 0x40));
+        a.mov_ri(W32, R8, 5);
+        a.load(W64, Rcx, Mem::Symbol(stderr, 0));
+        a.call(rt.write);
+        a.jmp(top);
+        a.bind(offset);
+        a.mov_ri(W32, R11, b'+' as i32);
+        a.jcc(Cond::Ns, signed);
+        a.mov_ri(W32, R11, b'-' as i32);
+        a.neg(W64, Rcx);
+        a.bind(signed);
+        a.store8(Mem::Base(Rsp, 0x46), R11);
+        a.mov_ri(W32, R11, b' ' as i32);
+        a.store8(Mem::Base(Rsp, 0x45), R11);
+        a.store8(Mem::Base(Rsp, 0x47), R11);
+        a.lea(Rdx, Mem::Base(Rsp, 0x80));
+        a.call(rt.fmt_i64);
+        a.store(W64, Mem::Base(Rsp, 0x38), Rax);
+        a.lea(Rdx, Mem::Base(Rsp, 0x40));
+        a.mov_ri(W32, R8, 8);
+        a.load(W64, Rcx, Mem::Symbol(stderr, 0));
+        a.call(rt.write);
+        a.load(W64, Rax, Mem::Base(Rsp, 0x38));
+        a.jmp(write_number);
+        a.bind(not_position);
         // Dynamic text: pointer in argument k, length in argument k + 1.
         a.load(W64, Rdx, Mem::Base(Rsi, 0));
         a.load(W64, R8, Mem::Base(Rsi, 8));

@@ -91,7 +91,7 @@ procedure main(void) {
     start loop_up {
         small__count_i := bumped__count_i(small__count_i, 2__count_i);
         write_output(\"{small__count_i}\\n\");
-        leave loop_up if small__count_i > 100__count_i;
+        leave loop_up if small__count_i == 0;
         restart loop_up;
     } end loop_up;
     return;

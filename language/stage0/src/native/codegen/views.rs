@@ -165,6 +165,7 @@ impl<'p> Cg<'p> {
                 DimV::At(_) => None,
             };
             let (start_proof, length_proof) = self.range_proofs(span, k);
+            let dim = crate::value::dimension(k, brackets.len());
             self.a.load(W64, Rdx, st.mem(0));
             self.dim(R8, b.dims[k]);
             match l {
@@ -180,12 +181,7 @@ impl<'p> Cg<'p> {
                     match proof {
                         Some(reason) => self.omit("L1001 view index", s_span, reason),
                         None => {
-                            let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
-                            let d = Diagnostic::error("L1001", span, msg);
-                            let msg = format!("index {} is outside an empty array", ph('d', 0));
-                            let empty = self.record(&Diagnostic::error("L1001", span, msg));
-                            let routine = self.rt.fail_bounds;
-                            let stub = self.stub(&d, routine, vec![Pre::Record(R9, empty)]);
+                            let stub = self.index_stub(span, dim);
                             let old = self.tag_item(Ins::Check("L1001"));
                             self.a.cmp_rr(W64, Rdx, R8);
                             self.a.jcc(Cond::Ae, stub);
@@ -203,13 +199,8 @@ impl<'p> Cg<'p> {
                     match proof {
                         Some(reason) => self.omit("L1001 view start", s_span, reason),
                         None => {
-                            let outside = format!(
-                                "a view starts at {}, outside 0..{}",
-                                ph('d', 0),
-                                ph('d', 1)
-                            );
-                            let d = Diagnostic::error("L1001", span, outside);
-                            let stub = self.stub(&d, fail, vec![]);
+                            let words = [", past last", ", in an empty array", ", before first"];
+                            let stub = self.bounds_stub(span, "a view starts at ", words, dim);
                             let old = self.tag_item(Ins::Check("L1001"));
                             // Unsigned: a negative start is above any length.
                             self.a.cmp_rr(W64, Rdx, R8);
@@ -235,10 +226,11 @@ impl<'p> Cg<'p> {
                                 Some(reason) => self.omit("L1001 view length", span, reason),
                                 None => {
                                     let past = format!(
-                                        "the view from position {}, {} long, goes past the end of an array of {}",
-                                        ph('d', 0),
+                                        "the view from {}, {} long, goes past the end of an array of {}{}",
+                                        ph('p', 0),
                                         ph('d', 1),
-                                        ph('d', 2)
+                                        ph('d', 2),
+                                        crate::value::in_dimension(dim)
                                     );
                                     let d = Diagnostic::error("L1001", span, past);
                                     let stub = self.stub(&d, fail, vec![]);
