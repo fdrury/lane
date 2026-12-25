@@ -227,6 +227,8 @@ pub struct Snapshot {
     pub live: Option<Box<Live>>,
     /// The values it keeps that the snapshots before it don't share.
     cells: usize,
+    /// It was taken only because a stretch began (`Snapshots::take`).
+    extra: bool,
 }
 
 impl Snapshot {
@@ -253,6 +255,7 @@ impl Snapshot {
             stretch,
             live,
             cells: 0,
+            extra: false,
         }
     }
 }
@@ -313,10 +316,35 @@ impl Snapshots {
     /// after as many statements as the interval, or as values this one
     /// kept of its own, so a program whose state changes a lot spends no
     /// more time on snapshots than on running.
+    ///
+    /// One taken only because a stretch began (a job, or the scenario
+    /// after one, LN-1590) is there so that going back in that stretch
+    /// needn't start the run again; going back to an earlier stretch
+    /// starts it again whatever is kept. So only the latest such is kept:
+    /// a new one replaces it, and it doesn't put the next one off, so a
+    /// program with many short jobs keeps as many snapshots as one
+    /// without.
     pub fn take(&mut self, mut snapshot: Snapshot, tape: usize) {
-        snapshot.cells = measure(&snapshot, &mut self.seen);
+        snapshot.extra = self.list.last().is_some_and(|last| {
+            snapshot.pos < self.next
+                && last.state.in_module_values() == snapshot.state.in_module_values()
+        });
+        if snapshot.extra && self.list.last().is_some_and(|last| last.extra) {
+            if let Some(last) = self.list.pop() {
+                self.cells -= last.cells;
+            }
+        }
+        // A snapshot that may be replaced is counted whole, its values
+        // shared or not, and leaves no mark in `seen`: the values only it
+        // kept go when it goes, and their places may be used again.
+        snapshot.cells = match snapshot.extra {
+            true => measure(&snapshot, &mut HashSet::new()),
+            false => measure(&snapshot, &mut self.seen),
+        };
         self.cells += snapshot.cells;
-        self.next = snapshot.pos + self.interval.max(snapshot.cells as u64);
+        if !snapshot.extra {
+            self.next = snapshot.pos + self.interval.max(snapshot.cells as u64);
+        }
         self.list.push(snapshot);
         while self.bytes() + tape > self.budget && self.thin() {}
     }
