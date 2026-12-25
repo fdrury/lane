@@ -477,6 +477,32 @@ fn an_unknown_start_names_the_file_and_the_starts() {
     );
 }
 
+/// `lane help` names every launch field `lane debug --dap` reads, and the
+/// requests of Lane's own (LN-1595, LN-1603, LN-1620, LN-1642).
+#[test]
+fn help_documents_every_launch_field_of_debug() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  debug --dap").expect("a debug section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    for field in [
+        "`main`",
+        "`args`",
+        "`input`",
+        "`stopOnEntry`",
+        "`target`",
+        "`keepChecks`",
+        "`auditChecks`",
+        "`stepBackMemory`",
+        "`stepBackInto`",
+        "`stepBackOut`",
+    ] {
+        assert!(
+            section.contains(field),
+            "`lane help` doesn't say what `lane debug` does with {field}"
+        );
+    }
+}
+
 /// `lane help` documents every flag `lane build` takes, `--debug-info`
 /// and `--debug-info=embedded` (LN-1586, LN-1610) among them, in the
 /// command's own section.

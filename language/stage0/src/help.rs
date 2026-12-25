@@ -92,11 +92,15 @@ COMMANDS
       Lane extension starts it when you press F5 on a .lane file; Neovim,
       Emacs, Helix and Zed start it through their DAP clients. The
       launch names the program, and may name `main`, `args`, `input` (a
-      file read as standard input) and `stopOnEntry`. It stops at a
+      file read as standard input), `stopOnEntry`, `target`,
+      `keepChecks` and `auditChecks` (as `lane run --target`,
+      `--keep-checks` and `--audit-checks`), and `stepBackMemory` (the
+      MiB stepping back may keep, 256 without it). It stops at a
       breakpoint on a line, steps a statement at a time (over, into,
       out), and shows the call stack and every local and module value
       under its name as written, so its unit comes with it; a
-      fixed-point value as its real value, a choice by its member, a
+      fixed-point value as its real value, a choice by its member, an
+      outcome by its member opened into that member's payloads, a
       record and an array opened field by field and element by
       element. A run-time check that fails stops the program where it
       failed, with its code and message as `lane run` writes them; going
@@ -105,8 +109,11 @@ COMMANDS
       statement, over a call as Step Over goes over one; Step Back Into
       (`stepBackInto`, a request of Lane's own, which the Lane
       extension's button sends) goes back into the end of a call that
-      just returned; Reverse Continue goes back to the last breakpoint.
-      The run is replayed: output is shown and files written only once.
+      just returned; Step Back Out (`stepBackOut`, another) goes back to
+      the statement that called the routine, refused in the main
+      procedure as gdb's `reverse-finish` is; Reverse Continue goes back
+      to the last breakpoint. The run is replayed: output is shown and
+      files written only once.
 
   test [<file.lane> | <folder>]...
       Runs the project's tests on the VM and says which pass: each start

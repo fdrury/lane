@@ -315,6 +315,22 @@ impl Client {
         self.ok(command, Json::obj([("threadId", Json::from(1i64))]));
     }
 
+    /// Step back out (LN-1642): the `continued` event, then the stop's
+    /// body.
+    fn back_out(&mut self) -> Json {
+        self.go("stepBackOut");
+        let continued = self.event("continued");
+        assert_eq!(continued.int_at("threadId"), Some(1));
+        self.event("stopped")
+    }
+
+    /// A request refused while stopped: its message.
+    fn refused(&mut self, command: &str) -> String {
+        let r = self.request(command, Json::obj([("threadId", Json::from(1i64))]));
+        assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+        r.str_at("message").unwrap_or("").to_string()
+    }
+
     /// Step back into (LN-1620): the `continued` event the client is told
     /// of, then the stop's body.
     fn back_into(&mut self) -> Json {
@@ -851,10 +867,12 @@ fn stepping_back_into_from_a_failed_check_and_at_the_start_as_stepping_back_does
     let r = c.request("stepBackInto", Json::obj([("threadId", Json::from(1i64))]));
     assert_eq!(r.get("success"), Some(&Json::Bool(false)));
     assert_eq!(r.str_at("message"), Some("the program is not stopped"));
-    // A request Lane doesn't know is still refused by name.
     let r = c.request("stepBackOut", Json::obj([("threadId", Json::from(1i64))]));
+    assert_eq!(r.str_at("message"), Some("the program is not stopped"));
+    // A request Lane doesn't know is still refused by name.
+    let r = c.request("stepBackOver", Json::obj([("threadId", Json::from(1i64))]));
     assert_eq!(r.get("success"), Some(&Json::Bool(false)));
-    assert_eq!(r.str_at("message"), Some("`stepBackOut` is not supported"));
+    assert_eq!(r.str_at("message"), Some("`stepBackOver` is not supported"));
     c.ok("configurationDone", Json::obj([]));
     assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
     // From a failed check: the statement that failed, before it ran.
@@ -1053,8 +1071,11 @@ fn a_replay_writes_no_file_twice() {
         c.go("stepIn");
         c.event("stopped");
     }
-    let written = value_of(&mut c, "outcome__write_result");
-    assert!(written.contains("WRITTEN__WRITE_RESULT"), "{written}");
+    // An outcome by its member (LN-1600).
+    assert_eq!(
+        value_of(&mut c, "outcome__write_result"),
+        "WRITTEN__WRITE_RESULT"
+    );
     c.go("continue");
     c.event("stopped");
     c.go("continue");
@@ -1159,5 +1180,457 @@ fn a_local_shows_only_where_its_name_means_something() {
         names,
         vec!["cells__count_i", "total__count_i", "spare__count_i"]
     );
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// Three routines deep; the line numbers matter.
+const NESTED: &str =
+    "function inner__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable kept__count_i range 0 .. 9__count_i := n__count_i;
+    return kept__count_i;
+}
+
+function outer__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable given__count_i range 0 .. 9__count_i := n__count_i;
+    variable got__count_i range 0 .. 9__count_i := inner__count_i(given__count_i);
+    return got__count_i;
+}
+
+procedure main(void) {
+    variable result__count_i range 0 .. 9__count_i := outer__count_i(3__count_i);
+    write_output(\"{result__count_i}\\n\");
+    return;
+}
+";
+
+#[test]
+fn stepping_back_out_goes_to_the_statement_that_called_the_routine() {
+    let f = Folder::new("back-out", &[("main.lane", NESTED)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[3]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("inner__count_i".to_string(), 3),
+            ("outer__count_i".to_string(), 8),
+            ("main".to_string(), 13)
+        ]
+    );
+    // Back out one routine at a time (LN-1642): to the caller's statement
+    // that made the call, before it ran, so what it declares isn't there.
+    assert_eq!(c.back_out().str_at("reason"), Some("step"));
+    assert_eq!(
+        c.stack(),
+        vec![("outer__count_i".to_string(), 8), ("main".to_string(), 13)]
+    );
+    let names = local_names(&mut c);
+    assert_eq!(names, vec!["n__count_i", "given__count_i"]);
+    assert_eq!(value_of(&mut c, "given__count_i"), "3");
+    c.back_out();
+    assert_eq!(c.stack(), vec![("main".to_string(), 13)]);
+    // In the main procedure nothing called it: refused, as gdb's
+    // `reverse-finish` is in the outermost frame, and the program stays.
+    let message = c.refused("stepBackOut");
+    assert!(message.contains("main procedure"), "{message}");
+    assert_eq!(c.stack(), vec![("main".to_string(), 13)]);
+    // Forward again: the same run, to the breakpoint and the end.
+    c.go("continue");
+    c.event("stopped");
+    assert_eq!(c.stack()[0], ("inner__count_i".to_string(), 3));
+    c.breakpoints(&file, &[]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "3\n");
+}
+
+#[test]
+fn stepping_back_out_from_a_failed_check_and_after_a_call_returned() {
+    let f = Folder::new("back-out-fails", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let args = ("args", Json::Arr(vec![Json::from("a"), Json::from("b")]));
+    let mut c = Client::launch(&file, &[main_arg(), args]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    // From a failed check in a routine: the statement that called it.
+    assert_eq!(c.back_out().str_at("reason"), Some("step"));
+    assert_eq!(c.stack(), vec![("main".to_string(), 9)]);
+    assert_eq!(value_of(&mut c, "small__count_i"), "5");
+    c.go("continue");
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+    assert_eq!(c.output("stdout"), "before\n");
+
+    // Deep in a routine, past a call it made: out to its own caller, not
+    // to the call it made.
+    let f = Folder::new("back-out-steps", &[("main.lane", STEPS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[4]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(c.stack()[0], ("squared__count_i".to_string(), 4));
+    c.back_out();
+    assert_eq!(c.stack(), vec![("main".to_string(), 16)]);
+    assert_eq!(value_of(&mut c, "cells__count_i[first + 1]"), "1");
+    c.ok("disconnect", Json::obj([]));
+}
+
+const PROBE_RECIPE: &str = "unit metres;
+
+outcome probe_read {
+    LEVEL__PROBE_READ gives level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05,
+    PAIR__PROBE_READ gives (low__count_i range 0 .. 9__count_i, high__count_i range 0 .. 9__count_i),
+    MISSING__PROBE_READ,
+}
+";
+
+/// A program's own outcome, and a module value a routine gives; the line
+/// numbers matter.
+const OUTCOMES: &str =
+    "function doubled__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {
+    variable twice__count_i range 0 .. 18__count_i := n__count_i * 2__count_i;
+    return twice__count_i;
+}
+
+constant BASE__COUNT_I := doubled__count_i(4__count_i);
+
+procedure main(void) {
+    variable depth__probe_read := LEVEL__PROBE_READ(2.35__metres_q);
+    variable span__probe_read := PAIR__PROBE_READ(3__count_i, 4__count_i);
+    variable lost__probe_read := MISSING__PROBE_READ;
+    write_output(\"{BASE__COUNT_I}\\n\");
+    return;
+}
+";
+
+#[test]
+fn an_outcome_shows_by_its_member_opened_into_its_payloads() {
+    let f = Folder::new(
+        "outcomes",
+        &[("main.lane", OUTCOMES), ("types.recipe", PROBE_RECIPE)],
+    );
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[12]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    // By its member, its payloads as a call gives them, not as the record
+    // it is lowered to (LN-1600); its fixed-point payload at its delta.
+    let depth = find(&vars, "depth__probe_read");
+    assert_eq!(
+        (depth.value.as_str(), depth.ty.as_str()),
+        ("LEVEL__PROBE_READ(2.35)", "outcome probe_read")
+    );
+    let payloads = c.variables(depth.reference);
+    let shown: Vec<(&str, &str)> = payloads
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(shown, vec![("level__metres_q", "2.35")]);
+    let span = find(&vars, "span__probe_read");
+    assert_eq!(span.value, "PAIR__PROBE_READ(3, 4)");
+    let payloads = c.variables(span.reference);
+    let shown: Vec<(&str, &str)> = payloads
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(shown, vec![("low__count_i", "3"), ("high__count_i", "4")]);
+    // A member with no payload doesn't open.
+    let lost = find(&vars, "lost__probe_read");
+    assert_eq!(
+        (lost.value.as_str(), lost.reference),
+        ("MISSING__PROBE_READ", 0)
+    );
+    // Hovering and the Debug Console show it the same; another member's
+    // payload isn't there, as an `on` arm can't read it.
+    let body = c.ok(
+        "evaluate",
+        Json::obj([
+            ("expression", Json::from("span__probe_read")),
+            ("frameId", Json::from(0i64)),
+            ("context", Json::from("hover")),
+        ]),
+    );
+    assert_eq!(body.str_at("result"), Some("PAIR__PROBE_READ(3, 4)"));
+    assert_eq!(body.str_at("type"), Some("outcome probe_read"));
+    assert!(body.int_at("variablesReference").unwrap() > 0);
+    assert_eq!(value_of(&mut c, "span__probe_read.high__count_i"), "4");
+    let r = c.request(
+        "evaluate",
+        Json::obj([
+            ("expression", Json::from("span__probe_read.level__metres_q")),
+            ("frameId", Json::from(0i64)),
+            ("context", Json::from("repl")),
+        ]),
+    );
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)));
+    let message = r.str_at("message").unwrap();
+    assert!(
+        message.contains("isn't a payload of PAIR__PROBE_READ"),
+        "{message}"
+    );
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+}
+
+#[test]
+fn a_built_in_outcome_shows_its_members_payloads_only() {
+    let f = Folder::new(
+        "outcomes-built-in",
+        &[
+            ("main.lane", READS),
+            ("data.txt", "hello"),
+            ("input.txt", "abcde"),
+        ],
+    );
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg(), ("input", Json::from("input.txt"))]);
+    c.breakpoints(&file, &[6]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let scope = c.scope(0, "Locals");
+    let vars = c.variables(scope);
+    let got = find(&vars, "got__read_result");
+    assert!(got.value.starts_with("DATA__READ_RESULT({"), "{got:?}");
+    assert!(got.value.ends_with(", 5)"), "{got:?}");
+    assert_eq!(got.ty, "outcome read_result");
+    // Its member's payloads, not the hidden member field nor
+    // `read_error__file_error`, which only FAILED__READ_RESULT gives.
+    let names: Vec<String> = c
+        .variables(got.reference)
+        .into_iter()
+        .map(|v| v.name)
+        .collect();
+    assert_eq!(names, vec!["data__byte", "size__count_i"]);
+    let r = c.request(
+        "evaluate",
+        Json::obj([
+            (
+                "expression",
+                Json::from("got__read_result.read_error__file_error"),
+            ),
+            ("frameId", Json::from(0i64)),
+            ("context", Json::from("hover")),
+        ]),
+    );
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)));
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn a_routine_a_module_value_calls_is_one_level_deeper() {
+    let f = Folder::new(
+        "module-calls",
+        &[("main.lane", OUTCOMES), ("types.recipe", PROBE_RECIPE)],
+    );
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[3]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    assert_eq!(
+        c.stack(),
+        vec![
+            ("doubled__count_i".to_string(), 3),
+            ("module values".to_string(), 6)
+        ]
+    );
+    // Back out to the module value's statement that called it (LN-1642),
+    // and no further: no routine called that code.
+    c.back_out();
+    assert_eq!(c.stack(), vec![("module values".to_string(), 6)]);
+    let message = c.refused("stepBackOut");
+    assert!(message.contains("module values"), "{message}");
+    // Into the routine again, then out of it (LN-1700): the next statement
+    // shallower than the routine, the main procedure's first, where before
+    // Step Out ran on to the end.
+    c.breakpoints(&file, &[]);
+    c.go("stepIn");
+    c.event("stopped");
+    assert_eq!(c.stack()[0], ("doubled__count_i".to_string(), 2));
+    c.go("stepOut");
+    c.event("stopped");
+    assert_eq!(c.stack(), vec![("main".to_string(), 9)]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "8\n");
+}
+
+/// A store the ranges prove in range: `wide__count_i` holds the sum.
+const PROVED: &str = "procedure main(void) {
+    variable small__count_i range 0 .. 9__count_i := 3__count_i;
+    variable wide__count_i range 0 .. 20__count_i := small__count_i + small__count_i;
+    write_output(\"{wide__count_i}\\n\");
+    return;
+}
+";
+
+/// A session that has read the launch `args`, and what it made of them.
+fn launched(args: Json) -> (super::Session, Result<super::Prepared, String>) {
+    use std::cell::{Cell, RefCell};
+    let wire = std::rc::Rc::new(super::Wire {
+        out: RefCell::new(Box::new(std::io::sink())),
+        seq: Cell::new(1),
+    });
+    let (_tx, rx) = channel();
+    let mut s = super::Session::new(wire, rx);
+    let r = s.launch(&args);
+    (s, r)
+}
+
+/// The program `args` launches, lowered.
+fn lowered(args: Json) -> crate::ir::Program {
+    match launched(args).1 {
+        Ok(super::Prepared::Run(l)) => l.ir,
+        Ok(super::Prepared::Ended { stderr, .. }) => panic!("ended: {stderr}"),
+        Err(m) => panic!("refused: {m}"),
+    }
+}
+
+#[test]
+fn keep_checks_and_audit_checks_lower_as_lane_run_does() {
+    let f = Folder::new("checks", &[("main.lane", PROVED)]);
+    let program = |more: &[(&str, Json)]| {
+        let mut args = Json::obj([("program", Json::from(f.path("main.lane"))), main_arg()]);
+        for (k, v) in more {
+            args.set(k, v.clone());
+        }
+        args
+    };
+    use crate::ir::Decision;
+    // As `lane run`: the store the ranges prove has no check.
+    let plain = lowered(program(&[]));
+    // `keepChecks` (LN-1595), as `lane run --keep-checks`: every check
+    // kept, that store's among them.
+    let kept = lowered(program(&[("keepChecks", Json::from(true))]));
+    assert!(kept.ranges.len() > plain.ranges.len());
+    assert!(kept.ranges.iter().all(|r| r.3.is_none()));
+    assert!(kept.sites.iter().all(|s| s.decision == Decision::Kept));
+    assert!(plain.sites.iter().any(|s| s.decision != Decision::Kept));
+    // `auditChecks`, as `lane run --audit-checks`: the proved store's
+    // check is in, audited, so a failure would be a soundness failure.
+    let audited = lowered(program(&[("auditChecks", Json::from(true))]));
+    assert!(audited.ranges.iter().any(|r| r.3.is_some()));
+    assert!(audited
+        .sites
+        .iter()
+        .any(|s| matches!(s.decision, Decision::Audited(_))));
+    // Each launch sets both for its own thread: none is left on.
+    let again = lowered(program(&[]));
+    assert_eq!(again.ranges.len(), plain.ranges.len());
+    assert!(!crate::ranges::keep_checks() && !crate::ranges::audit());
+    // A field of the wrong kind is refused, saying what it takes.
+    let Err(m) = launched(program(&[("keepChecks", Json::from("yes"))])).1 else {
+        panic!("a text keepChecks was taken");
+    };
+    assert!(m.contains("true or false"), "{m}");
+}
+
+#[test]
+fn step_back_memory_sets_the_budget_in_mebibytes() {
+    let f = Folder::new("memory", &[("main.lane", PROVED)]);
+    let args = |memory: Option<Json>| {
+        let mut a = Json::obj([("program", Json::from(f.path("main.lane"))), main_arg()]);
+        if let Some(m) = memory {
+            a.set("stepBackMemory", m);
+        }
+        a
+    };
+    let (s, r) = launched(args(None));
+    assert!(r.is_ok());
+    assert_eq!(s.snapshots.budget(), 256 << 20);
+    let (s, r) = launched(args(Some(Json::from(64i64))));
+    assert!(r.is_ok());
+    assert_eq!(s.snapshots.budget(), 64 << 20);
+    for wrong in [Json::from(0i64), Json::Num(1.5), Json::from("64")] {
+        let Err(m) = launched(args(Some(wrong))).1 else {
+            panic!("a wrong stepBackMemory was taken");
+        };
+        assert!(m.contains("whole number of MiB"), "{m}");
+    }
+}
+
+#[test]
+fn a_launch_target_is_chosen_as_lane_run_chooses_it() {
+    let host = crate::native::target::Target::host().name();
+    // The first target for this system is the one without `target`; the
+    // second has too little memory for the program's array.
+    let bakery = format!(
+        "target roomy {{\n    system: \"{host}\",\n}}\n\ntarget tiny {{\n    system: \"{host}\",\n    memory__mebibytes: 1,\n}}\n"
+    );
+    let program = "procedure main(void) {
+    variable cells__count_i[200_000__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    write_output(\"{cells__count_i[first]}\\n\");
+    return;
+}
+";
+    let f = Folder::new(
+        "target",
+        &[("main.lane", program), ("lane.bakery", bakery.as_str())],
+    );
+    let file = f.path("main.lane");
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "1\n");
+    c.ok("disconnect", Json::obj([]));
+    drop(c);
+    // `target: tiny`, as `lane run --target tiny`: the array doesn't fit.
+    let mut c = Client::start();
+    c.ok("initialize", Json::obj([]));
+    c.ok(
+        "launch",
+        Json::obj([
+            ("program", Json::from(file.as_str())),
+            main_arg(),
+            ("target", Json::from("tiny")),
+        ]),
+    );
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(65));
+    assert!(
+        c.output("stderr").contains("L0871"),
+        "{}",
+        c.output("stderr")
+    );
+    c.ok("disconnect", Json::obj([]));
+    drop(c);
+    // A target nobody declared, as `lane run` refuses it.
+    let mut c = Client::start();
+    c.ok("initialize", Json::obj([]));
+    c.ok(
+        "launch",
+        Json::obj([
+            ("program", Json::from(file.as_str())),
+            main_arg(),
+            ("target", Json::from("nowhere")),
+        ]),
+    );
+    c.event("exited");
+    assert!(
+        c.output("stderr").contains("unknown target `nowhere`"),
+        "{}",
+        c.output("stderr")
+    );
+    c.ok("disconnect", Json::obj([]));
+}
+
+#[test]
+fn keep_checks_and_audit_checks_run_the_program_alike() {
+    let f = values_folder("checks-run");
+    let more = [
+        main_arg(),
+        ("keepChecks", Json::from(true)),
+        ("auditChecks", Json::from(true)),
+    ];
+    let mut c = Client::launch(&f.path("main.lane"), &more);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), "300\n2.35 5\n");
     c.ok("disconnect", Json::obj([]));
 }

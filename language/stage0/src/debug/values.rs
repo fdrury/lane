@@ -2,8 +2,9 @@
 //! so its unit comes with it; a whole number as a hole writes it; a
 //! fixed-point value as its exact decimal (`fixed::show`, as a hole shows
 //! it); a float as Lane writes one (`floats::show`); text quoted; a choice
-//! by its member; a record, an array and a collection opened field by
-//! field, element by element, item by item.
+//! by its member; an outcome by its member, opened into that member's
+//! payloads (LN-1600); a record, an array and a collection opened field
+//! by field, element by element, item by item.
 
 use std::collections::HashMap;
 
@@ -15,11 +16,16 @@ use crate::value::Value;
 /// The delta 1/N of every fixed-point name (LN-108): a declaration's or a
 /// parameter's by where its name is written, a record field's by its
 /// record and its name. The IR keeps a slot's name but not its delta, so
-/// the debugger reads them from the checked program.
+/// the debugger reads them from the checked program. And each outcome's
+/// members' payloads, which the record it is lowered to doesn't keep
+/// apart (LN-1600).
 #[derive(Debug, Default)]
 pub struct Dens {
     by_span: HashMap<Span, u64>,
     fields: HashMap<(String, String), u64>,
+    /// By the outcome's name, lowercased: by each member's, lowercased,
+    /// the record fields that are its payloads.
+    outcomes: HashMap<String, HashMap<String, Vec<usize>>>,
 }
 
 impl Dens {
@@ -53,7 +59,60 @@ impl Dens {
                 _ => {}
             }
         }
+        dens.outcomes_of(program);
         dens
+    }
+
+    /// Each outcome's members' payloads. An outcome is lowered to a choice
+    /// of its members, `read_result member`, and a record whose first
+    /// field, `member__read_result member`, holds the member, then every
+    /// member's payloads in turn (`outcomes.rs`). Each payload is written
+    /// after its member in the outcome's declaration (`DATA__READ_RESULT
+    /// gives (data__byte[...], size__count_i ...)`), so it belongs to the
+    /// last member written before it.
+    fn outcomes_of(&mut self, program: &Program) {
+        let mut members: HashMap<&str, &[crate::ast::Name]> = HashMap::new();
+        for item in &program.items {
+            if let Item::Choice(c) = item {
+                if let Some(outcome) = c.name.norm.strip_suffix(" member") {
+                    members.insert(outcome, &c.members);
+                }
+            }
+        }
+        for item in &program.items {
+            let Item::Record(r) = item else {
+                continue;
+            };
+            let tag = format!("member__{} member", r.name.norm);
+            if r.fields.first().is_none_or(|f| f.name.norm != tag) {
+                continue;
+            }
+            let Some(declared) = members.get(r.name.norm.as_str()) else {
+                continue;
+            };
+            let mut payloads: HashMap<String, Vec<usize>> = declared
+                .iter()
+                .map(|m| (m.norm.clone(), Vec::new()))
+                .collect();
+            for (k, f) in r.fields.iter().enumerate().skip(1) {
+                let at = f.name.span;
+                let owner = declared
+                    .iter()
+                    .filter(|m| {
+                        m.span.file == at.file && (m.span.line, m.span.col) < (at.line, at.col)
+                    })
+                    .max_by_key(|m| (m.span.line, m.span.col));
+                if let Some(m) = owner {
+                    payloads.entry(m.norm.clone()).or_default().push(k);
+                }
+            }
+            self.outcomes.insert(r.name.norm.clone(), payloads);
+        }
+    }
+
+    /// Is `record` (lowercased) an outcome?
+    fn is_outcome(&self, record: &str) -> bool {
+        self.outcomes.contains_key(record)
     }
 
     fn block(&mut self, b: &Block) {
@@ -97,6 +156,32 @@ impl Dens {
     }
 }
 
+/// An outcome as an `on` arm sees it (LN-1600): its member, and the
+/// record fields that are that member's payloads, in order. `None` if
+/// `r` isn't an outcome. An outcome the program's declarations don't
+/// describe (a program read from IR) shows the payloads that hold a value.
+fn outcome<'r>(r: &'r crate::value::RecordValue, dens: &Dens) -> Option<(&'r str, Vec<usize>)> {
+    let tag = r.info.fields.first()?;
+    if !(tag.starts_with("member__") && tag.ends_with(" member")) {
+        return None;
+    }
+    let Some(Value::Choice { member, .. }) = r.fields.first() else {
+        return None;
+    };
+    let record = r.info.name.to_ascii_lowercase();
+    let payloads = match dens
+        .outcomes
+        .get(&record)
+        .and_then(|m| m.get(&member.to_ascii_lowercase()))
+    {
+        Some(p) => p.clone(),
+        None => (1..r.fields.len())
+            .filter(|&k| !matches!(r.fields[k], Value::Null))
+            .collect(),
+    };
+    Some((&**member, payloads))
+}
+
 /// The most elements an array's or a collection's one-line summary shows.
 const SUMMARY_ITEMS: usize = 8;
 
@@ -117,6 +202,20 @@ pub fn show(v: &Value, den: u64, dens: &Dens) -> String {
                 parts.push(format!("... ({} items)", a.len()));
             }
             format!("{{{}}}", parts.join(", "))
+        }
+        // An outcome as Lane writes one: its member, with its payloads
+        // as a call gives them (`DATA__READ_RESULT({...}, 5)`).
+        Value::Record(r) if outcome(r, dens).is_some() => {
+            let (member, payloads) = outcome(r, dens).expect("an outcome");
+            if payloads.is_empty() {
+                return member.to_string();
+            }
+            let record = r.info.name.to_ascii_lowercase();
+            let parts: Vec<String> = payloads
+                .iter()
+                .map(|&k| show(&r.fields[k], dens.field(&record, &r.info.fields[k]), dens))
+                .collect();
+            format!("{member}({})", parts.join(", "))
         }
         Value::Record(r) => {
             let record = r.info.name.to_ascii_lowercase();
@@ -187,13 +286,21 @@ fn escaped(c: u8, quote: char) -> String {
 
 /// The type a value shows: its static type when it is known
 /// (`ir::type_text`: `whole`, `text[80]`, `record probe`), else its
-/// kind; a fixed-point one with its delta, a whole number with its range.
-pub fn type_name(ty: Option<&Type>, v: &Value, den: u64, range: Option<(i128, i128)>) -> String {
+/// kind; a fixed-point one with its delta, a whole number with its range;
+/// an outcome as `outcome read_result`, not the record it is lowered to.
+pub fn type_name(
+    ty: Option<&Type>,
+    v: &Value,
+    den: u64,
+    range: Option<(i128, i128)>,
+    dens: &Dens,
+) -> String {
     let known = ty.filter(|t| t.is_known());
     let base = match known {
         Some(t) => crate::ir::type_text(t),
         None => kind_type(v),
     };
+    let base = outcome_words(&base, dens);
     let scalar = match known {
         Some(t) => !matches!(
             t.present(),
@@ -217,6 +324,29 @@ pub fn type_name(ty: Option<&Type>, v: &Value, den: u64, range: Option<(i128, i1
         }
         _ => base,
     }
+}
+
+/// A type's text with each record that is an outcome named as one:
+/// `record read_result?` is `outcome read_result?`.
+fn outcome_words(text: &str, dens: &Dens) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("record ") {
+        let name_at = at + "record ".len();
+        let name_end = rest[name_at..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(rest.len(), |e| name_at + e);
+        let word = if dens.is_outcome(&rest[name_at..name_end].to_ascii_lowercase()) {
+            "outcome "
+        } else {
+            "record "
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(word);
+        rest = &rest[name_at..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A value's kind, when its static type isn't known (a record's field).
@@ -244,11 +374,15 @@ fn kind_type(v: &Value) -> String {
     }
 }
 
-/// How many parts the value opens into: 0 for a value that doesn't open.
-pub fn parts(v: &Value) -> usize {
+/// How many parts the value opens into: 0 for a value that doesn't open;
+/// an outcome its member's payloads.
+pub fn parts(v: &Value, dens: &Dens) -> usize {
     match v {
         Value::Array(a) if a.is_text() => 0,
         Value::Array(a) => a.len(),
+        Value::Record(r) if outcome(r, dens).is_some() => {
+            outcome(r, dens).map_or(0, |(_, p)| p.len())
+        }
         Value::Record(r) => r.fields.len(),
         Value::Collection(c) => c.items().len(),
         _ => 0,
@@ -306,6 +440,25 @@ pub fn parts_of(
                     value: item.clone(),
                     den,
                     ty: element.clone(),
+                })
+                .collect()
+        }
+        // An outcome opens into its member's payloads alone, as an `on`
+        // arm reads them: not the member's field, nor the other members'
+        // payloads, which hold nothing (LN-1600).
+        Value::Record(r) if outcome(r, dens).is_some() => {
+            let record = r.info.name.to_ascii_lowercase();
+            let (_, payloads) = outcome(r, dens).expect("an outcome");
+            payloads
+                .into_iter()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .map(|k| Part {
+                    name: r.info.texts[k].clone(),
+                    path: format!(".{}", r.info.texts[k]),
+                    value: r.fields[k].clone(),
+                    den: dens.field(&record, &r.info.fields[k]),
+                    ty: None,
                 })
                 .collect()
         }
@@ -422,18 +575,29 @@ fn index(text: &str) -> Option<usize> {
     }
 }
 
-/// Follow `steps` into `v`: the part and its delta and static type.
+/// Follow `steps` into `v`: the part and its delta and static type; or
+/// why it isn't there, if it is another member's payload of an outcome
+/// (`Some`), or isn't in the value at all (`None`).
 pub fn follow(
     mut v: Value,
     mut ty: Option<Type>,
     mut den: u64,
     steps: &[Step],
     dens: &Dens,
-) -> Option<(Value, Option<Type>, u64)> {
+) -> Result<(Value, Option<Type>, u64), Option<String>> {
     for step in steps {
         let next = match (step, &v) {
             (Step::Field(f), Value::Record(r)) => {
-                let k = r.info.fields.iter().position(|n| n == f)?;
+                let k = r.info.fields.iter().position(|n| n == f).ok_or(None)?;
+                // An outcome's payload is read only in its own member's arm.
+                if let Some((member, payloads)) = outcome(r, dens) {
+                    if !payloads.contains(&k) {
+                        return Err(Some(format!(
+                            "`{}` isn't a payload of {member}, the outcome's member here",
+                            r.info.texts[k]
+                        )));
+                    }
+                }
                 let record = r.info.name.to_ascii_lowercase();
                 (r.fields[k].clone(), None, dens.field(&record, f))
             }
@@ -442,14 +606,16 @@ pub fn follow(
                     .as_ref()
                     .map(|t| t.present().indexed(1))
                     .filter(Type::is_known);
-                (a.get(*k)?.clone(), element, den)
+                (a.get(*k).ok_or(None)?.clone(), element, den)
             }
-            (Step::Index(k), Value::Collection(c)) => (c.items().get(*k)?.clone(), None, 0),
-            _ => return None,
+            (Step::Index(k), Value::Collection(c)) => {
+                (c.items().get(*k).ok_or(None)?.clone(), None, 0)
+            }
+            _ => return Err(None),
         };
         (v, ty, den) = next;
     }
-    Some((v, ty, den))
+    Ok((v, ty, den))
 }
 
 #[cfg(test)]
@@ -490,11 +656,11 @@ mod tests {
             "{0, 1, 2, 3, 4, 5, 6, 7, ... (10 items)}"
         );
         assert_eq!(
-            type_name(Some(&Type::Whole), &Value::Int(5), 0, Some((0, 9))),
+            type_name(Some(&Type::Whole), &Value::Int(5), 0, Some((0, 9)), &dens),
             "whole range 0 .. 9"
         );
         assert_eq!(
-            type_name(Some(&Type::Whole), &Value::Int(5), 100, None),
+            type_name(Some(&Type::Whole), &Value::Int(5), 100, None, &dens),
             "fixed point, delta 0.01"
         );
     }
