@@ -722,6 +722,36 @@ struct FnState<'p> {
     /// Each parameter the prologue loads into a register: its slot, where
     /// the load ends, and its argument word.
     dbg_loads: Vec<(u32, usize, i32)>,
+    /// Where the routine's code starts (its prologue), and the frame
+    /// size's field in it, which `finish_frame` patches.
+    code: usize,
+    frame_patch: usize,
+}
+
+impl FnState<'_> {
+    /// The routine's code moved (`Asm::end_routine`): each offset it
+    /// recorded, where `to` puts it.
+    fn moved(&mut self, to: &dyn Fn(usize) -> usize) {
+        self.code = to(self.code);
+        self.frame_patch = to(self.frame_patch);
+        let (a, b, c) = self.dbg_frame;
+        self.dbg_frame = (to(a), to(b), to(c));
+        for e in &mut self.dbg_epilogues {
+            *e = (to(e.0), to(e.1));
+        }
+        for r in &mut self.dbg_reached {
+            r.1 = to(r.1);
+        }
+        for s in &mut self.dbg_stubs {
+            *s = (to(s.0), to(s.1), to(s.2));
+        }
+        for l in &mut self.dbg_loads {
+            l.1 = to(l.1);
+        }
+        for s in &mut self.stubs {
+            s.site = to(s.site);
+        }
+    }
 }
 
 /// A scalar in rax, with its type, and its value if it is a bit-pattern
@@ -834,6 +864,11 @@ struct Cg<'p> {
     /// What `--debug-info` describes (LN-1586), recorded while compiling
     /// whether or not it is asked for: it never changes the code.
     dbg: debuginfo::Record,
+    /// For each routine begun and not yet ended, outermost first: how
+    /// many statements `dbg` held when it began and before its own (after
+    /// those of the routines compiled inside it, which moved before it),
+    /// and how many routines when it began.
+    routine_marks: Vec<(usize, usize, usize)>,
 }
 
 /// A compiled program.
@@ -1046,6 +1081,7 @@ pub fn build_ir_debug(
         sites: HashMap::new(),
         literals: literal_globals(ir),
         dbg: debuginfo::Record::default(),
+        routine_marks: Vec::new(),
     };
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
@@ -1124,7 +1160,7 @@ pub fn build_ir_debug(
         cg.a.int3();
         l
     } else {
-        unwrap(cg.ensure_fn(entry_index, false))?;
+        unwrap(cg.ensure_fn(entry_index))?;
         cg.funcs[entry_index].label
     };
     let entry_stack = cg.funcs[entry_index].stack;
@@ -1179,6 +1215,15 @@ pub fn build_ir_debug(
     );
     cg.a.name_label(start, "start");
     cg.img.set_stack(stack, stack);
+    // Each routine's code is one stretch (`ensure_fn`): no two overlap.
+    debug_assert!(
+        {
+            let mut spans: Vec<(usize, usize)> = cg.dbg.routines.iter().map(|r| r.span()).collect();
+            spans.sort_unstable();
+            spans.windows(2).all(|w| w[0].1 <= w[1].0)
+        },
+        "a routine's code is in the middle of another's"
+    );
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
     let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
         Diagnostic::error(
@@ -2653,7 +2698,7 @@ impl<'p> Cg<'p> {
             }
             Op::Call(f, ..) => {
                 let idx = f as usize;
-                self.ensure_fn(idx, true)?;
+                self.ensure_fn(idx)?;
                 match self.funcs[idx].result {
                     Some(Ty::A(..)) => Shape::Array,
                     Some(Ty::S(s)) => of(s),
@@ -2816,7 +2861,7 @@ impl<'p> Cg<'p> {
             )),
             Op::Call(f, ..) => {
                 let idx = f as usize;
-                self.ensure_fn(idx, true)?;
+                self.ensure_fn(idx)?;
                 self.funcs[idx]
                     .result
                     .clone()
@@ -3592,7 +3637,7 @@ impl<'p> Cg<'p> {
         span: Span,
         dest: Option<ABase>,
     ) -> CR<Option<Called>> {
-        self.ensure_fn(idx, true)?;
+        self.ensure_fn(idx)?;
         let params = self.funcs[idx].params.clone();
         let result = match &self.funcs[idx].result {
             None if self.funcs[idx].status == Status::Compiling => {

@@ -857,7 +857,7 @@ written `-- decreases` for never-ending contexts, LN-012):
   encoder writes (`native/disasm.rs`), that refuses anything else;
 - the catalogue entries, each with its description, in the listing
   (FRAME-ENTER, FRAME-EXIT, CALL-LINE-SAVE, CALL-LINE-SET,
-  CONTEXT-COUNTER, SKIP-NESTED; CHK-* per diagnostic code, STOP-*;
+  CONTEXT-COUNTER; CHK-* per diagnostic code, STOP-*;
   CONVERT, REM-MOD, SHIFT-AMOUNT, MIN-MAX-ABS; SNAPSHOT;
   ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
 - the removals of 4.6, and L0834 in the checker;

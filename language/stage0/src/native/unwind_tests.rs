@@ -116,8 +116,8 @@ fn the_tables_are_the_codes_own() {
 /// `out_byte`, `out_f64` and `start` reserve their frame (`sub rsp`); `out`,
 /// `fail` and `read_file` push the registers they keep first; `fmt_fixed`
 /// has none, but pushes two values for a while. Lane's own set rbp, and
-/// keep the home registers they use below it. `main`, split by the two
-/// routines compiled in it, has three stretches.
+/// keep the home registers they use below it. `main` has one stretch:
+/// the two routines compiled at its calls go before it.
 #[test]
 fn each_prologue_is_described() {
     let builds = windows_builds();
@@ -158,7 +158,13 @@ fn each_prologue_is_described() {
     assert!(get("twice__metres_i")
         .1
         .ends_with("; mov [rbp-8], r12; mov [rbp-16], r13"));
-    assert_eq!(get("main").2, 3);
+    assert_eq!(get("main").2, 1);
+    // No Lane routine is in more than one stretch.
+    for (n, _, count) in &p {
+        if n.contains("__") || n == "main" || n == "initialization" {
+            assert_eq!(*count, 1, "{n}");
+        }
+    }
     // The leaves that never move rsp have no entry.
     for n in ["fmt_i64", "fmt_hex", "text_size", "text_find", "out_text"] {
         assert!(p.iter().all(|r| r.0 != n), "{n}");
@@ -171,8 +177,9 @@ fn each_prologue_is_described() {
 /// call each time it runs). At each stop the walk must come, frame by
 /// frame, to calls that ran, just after them, with the stack pointer and
 /// the registers the caller keeps (rbp, r12 to r15) as they were at the
-/// call, and end at the entry point's caller in the system. Both later
-/// stretches of `main` are run, and `fail`.
+/// call, and end at the entry point's caller in the system. The chained
+/// stretches of `fmt_fixed` (where it has pushed values) are run, and
+/// `fail`.
 #[cfg(windows)]
 #[test]
 fn windows_walks_the_stack_from_every_instruction_run() {
@@ -209,7 +216,7 @@ fn windows_walks_the_stack_from_every_instruction_run() {
         assert!(walked.stops.len() > 150, "{name}: {}", walked.stops.len());
         assert!(walked.deepest >= 3, "{name}: {}", walked.deepest);
         if name == "values" {
-            assert!(chained_hit >= 2, "{name}: main's later stretches");
+            assert!(chained_hit >= 2, "{name}: fmt_fixed's chained stretches");
             // The walk is no formality: with `write`'s reserve described
             // 8 bytes larger than it is, Windows' walk goes wrong.
             let mut wrong = split.exe.clone();

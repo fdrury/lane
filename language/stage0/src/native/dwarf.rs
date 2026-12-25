@@ -37,7 +37,7 @@ pub struct Unit {
     /// below is from that address.
     pub code_base: u64,
     pub code_len: u64,
-    /// The line table: one sequence per stretch of Lane code.
+    /// The line table: one sequence per Lane routine.
     pub sequences: Vec<Sequence>,
     /// The types, each after the types it refers to.
     pub types: Vec<Type>,
@@ -222,9 +222,9 @@ pub struct Routine {
     /// Where it is declared (file from 1); line 0 for compiler-made code.
     pub file: u32,
     pub line: u32,
-    /// Its code, as offsets: more than one range when another routine was
-    /// compiled in the middle of it (and is jumped over).
-    pub ranges: Vec<(u64, u64)>,
+    /// Its code, as offsets: from its start to its end (a routine's code
+    /// is one stretch).
+    pub code: (u64, u64),
     /// A Lane routine's frame (for the PDB); `None` for a runtime
     /// routine.
     pub frame: Option<Frame>,
@@ -589,19 +589,6 @@ const ABBREVS: &[Abbrev] = &[
         ],
     ),
     (
-        A_SUBPROGRAM_RANGES,
-        DW_TAG_SUBPROGRAM,
-        true,
-        &[
-            (DW_AT_NAME, DW_FORM_STRP),
-            (DW_AT_DECL_FILE, DW_FORM_UDATA),
-            (DW_AT_DECL_LINE, DW_FORM_UDATA),
-            (DW_AT_RANGES, DW_FORM_SEC_OFFSET),
-            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
-            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
-        ],
-    ),
-    (
         A_SUBPROGRAM_RUNTIME,
         DW_TAG_SUBPROGRAM,
         false,
@@ -660,20 +647,6 @@ const ABBREVS: &[Abbrev] = &[
             (DW_AT_TYPE, DW_FORM_REF4),
             (DW_AT_LOW_PC, DW_FORM_ADDR),
             (DW_AT_HIGH_PC, DW_FORM_DATA8),
-            (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
-            (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
-        ],
-    ),
-    (
-        A_SUBPROGRAM_RANGES_TYPED,
-        DW_TAG_SUBPROGRAM,
-        true,
-        &[
-            (DW_AT_NAME, DW_FORM_STRP),
-            (DW_AT_DECL_FILE, DW_FORM_UDATA),
-            (DW_AT_DECL_LINE, DW_FORM_UDATA),
-            (DW_AT_TYPE, DW_FORM_REF4),
-            (DW_AT_RANGES, DW_FORM_SEC_OFFSET),
             (DW_AT_FRAME_BASE, DW_FORM_EXPRLOC),
             (DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT),
         ],
@@ -767,13 +740,11 @@ const A_SUBRANGE_EXPR: u64 = 12;
 const A_ENUM: u64 = 13;
 const A_ENUMERATOR: u64 = 14;
 const A_SUBPROGRAM: u64 = 15;
-const A_SUBPROGRAM_RANGES: u64 = 16;
 const A_SUBPROGRAM_RUNTIME: u64 = 17;
 const A_PARAM: u64 = 18;
 const A_VARIABLE: u64 = 19;
 const A_GLOBAL: u64 = 20;
 const A_SUBPROGRAM_TYPED: u64 = 21;
-const A_SUBPROGRAM_RANGES_TYPED: u64 = 22;
 const A_BLOCK: u64 = 23;
 const A_BLOCK_RANGES: u64 = 24;
 const A_PARAM_LIST: u64 = 25;
@@ -837,7 +808,7 @@ pub fn sections(u: &Unit) -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// `.debug_info` (one compile unit) as it is written, with the
-/// `.debug_ranges` its split routines and scopes need and the `.debug_loc`
+/// `.debug_ranges` its scopes need and the `.debug_loc`
 /// its parameters' location lists need.
 struct Info {
     b: Vec<u8>,
@@ -1047,13 +1018,13 @@ impl Info {
     }
 
     /// A routine: a runtime routine by its name and code alone; a Lane
-    /// routine with its declaration, its result's type, its code (one
-    /// range, or a range list), its frame base (the CFA), its parameters
-    /// and locals, and its scopes.
+    /// routine with its declaration, its result's type, its code, its
+    /// frame base (the CFA), its parameters and locals, and its scopes.
     fn routine(&mut self, r: &Routine, s: &mut Strings) {
-        let Some(&(low, high)) = r.ranges.first() else {
+        let (low, high) = r.code;
+        if low >= high {
             return;
-        };
+        }
         if r.frame.is_none() {
             let b = &mut self.b;
             uleb(b, A_SUBPROGRAM_RUNTIME);
@@ -1063,15 +1034,12 @@ impl Info {
             return;
         }
         let result = r.result.map(|t| self.ty(t));
-        let list = (r.ranges.len() > 1).then(|| self.range_list(&r.ranges));
         let b = &mut self.b;
         uleb(
             b,
-            match (list.is_some(), result.is_some()) {
-                (false, false) => A_SUBPROGRAM,
-                (false, true) => A_SUBPROGRAM_TYPED,
-                (true, false) => A_SUBPROGRAM_RANGES,
-                (true, true) => A_SUBPROGRAM_RANGES_TYPED,
+            match result {
+                None => A_SUBPROGRAM,
+                Some(_) => A_SUBPROGRAM_TYPED,
             },
         );
         u32le(b, s.add(&r.name));
@@ -1080,17 +1048,12 @@ impl Info {
         if let Some(t) = result {
             u32le(b, t);
         }
-        match list {
-            Some(at) => u32le(b, at),
-            None => {
-                u64le(b, self.code_base + low);
-                u64le(b, high - low);
-            }
-        }
+        u64le(b, self.code_base + low);
+        u64le(b, high - low);
         b.push(1); // frame base: one byte,
         b.push(DW_OP_CALL_FRAME_CFA);
         for v in &r.vars {
-            self.variable(v, &r.ranges, s);
+            self.variable(v, &[r.code], s);
         }
         for sc in &r.scopes {
             self.scope(sc, s);
@@ -1199,7 +1162,7 @@ fn line_section(u: &Unit) -> Vec<u8> {
         .routines
         .iter()
         .filter(|r| r.frame.is_some())
-        .filter_map(|r| r.ranges.first().map(|&(lo, _)| lo))
+        .map(|r| r.code.0)
         .collect();
     let mut b = Vec::new();
     u32le(&mut b, 0); // unit_length, patched

@@ -17,8 +17,8 @@
 //!   steps a statement at a time; a failure path is never one. Runtime and
 //!   generated routines have no rows: debuggers step over them.
 //! - **Routines**: each Lane routine, by its name as written, with its
-//!   code (in several ranges when another routine was compiled in the
-//!   middle of it), the type of what it gives (LN-1623), its parameters
+//!   code (one stretch: a routine compiled at a call goes before its
+//!   caller, `ensure_fn`), the type of what it gives (LN-1623), its parameters
 //!   and locals; the initialization of module-level values; and each
 //!   runtime routine by its name, so a backtrace names `fail` or `out`.
 //! - **Frames**: every routine's, runtime routines' too, from the
@@ -77,6 +77,32 @@ pub(super) struct RoutineRecord {
     /// Each parameter loaded into a register: where the load ends, and
     /// its argument word.
     loads: HashMap<u32, (usize, i32)>,
+}
+
+impl RoutineRecord {
+    /// Its code: from its start to its end.
+    pub(super) fn span(&self) -> (usize, usize) {
+        (self.start, self.end)
+    }
+
+    /// Its code moved (`Asm::end_routine`): each offset, where `to` puts
+    /// it.
+    pub(super) fn moved(&mut self, to: &dyn Fn(usize) -> usize) {
+        (self.start, self.end, self.body_end) = (to(self.start), to(self.end), to(self.body_end));
+        self.frame = (to(self.frame.0), to(self.frame.1), to(self.frame.2));
+        for e in &mut self.epilogues {
+            *e = (to(e.0), to(e.1));
+        }
+        for o in self.reached.values_mut() {
+            *o = to(*o);
+        }
+        for s in &mut self.stubs {
+            *s = (to(s.0), to(s.1), to(s.2));
+        }
+        for l in self.loads.values_mut() {
+            l.0 = to(l.0);
+        }
+    }
 }
 
 /// The DWARF number of a general register.
@@ -173,28 +199,8 @@ impl<'p> Cg<'p> {
             code_len: code.code.len() as u64,
             ..dwarf::Unit::default()
         };
-        // Each Lane routine's code, less the routines compiled inside it.
-        let spans: Vec<(usize, usize)> =
-            self.dbg.routines.iter().map(|r| (r.start, r.end)).collect();
-        let ranges_of = |r: &RoutineRecord| -> Vec<(u64, u64)> {
-            let mut holes: Vec<(usize, usize)> = spans
-                .iter()
-                .copied()
-                .filter(|&(s, e)| r.start < s && e <= r.end)
-                .collect();
-            holes.sort_unstable();
-            let (mut out, mut cur) = (Vec::new(), r.start);
-            for (s, e) in holes {
-                if s > cur {
-                    out.push((cur as u64, s as u64));
-                }
-                cur = cur.max(e);
-            }
-            if cur < r.end {
-                out.push((cur as u64, r.end as u64));
-            }
-            out
-        };
+        // Each Lane routine's code.
+        let spans: Vec<(usize, usize)> = self.dbg.routines.iter().map(|r| r.span()).collect();
         // Where each statement starts; at an offset where several do (a
         // context and its first statement, a declaration with no code),
         // the last, whose code it is.
@@ -217,15 +223,13 @@ impl<'p> Cg<'p> {
             memo: HashMap::new(),
         };
         for r in &self.dbg.routines {
-            let ranges = ranges_of(r);
-            if ranges.is_empty() {
+            if r.start == r.end {
                 continue;
             }
-            for (k, &(lo, hi)) in ranges.iter().enumerate() {
-                let rows = self.rows(code, trace, &stmt_at, &starts, &stubs, lo, hi, k == 0);
-                if !rows.is_empty() {
-                    u.sequences.push(dwarf::Sequence { rows, end: hi });
-                }
+            let (lo, hi) = (r.start as u64, r.end as u64);
+            let rows = self.rows(code, trace, &stmt_at, &starts, &stubs, lo, hi);
+            if !rows.is_empty() {
+                u.sequences.push(dwarf::Sequence { rows, end: hi });
             }
             let (name, file, line, locals, params) = match r.func {
                 Some(idx) => {
@@ -240,7 +244,7 @@ impl<'p> Cg<'p> {
                 }
                 None => ("initialization".to_string(), 1, 0, &[][..], 0),
             };
-            let scopes = r.func.map(|idx| self.scopes_of(idx, r, &ranges));
+            let scopes = r.func.map(|idx| self.scopes_of(idx, r, &[(lo, hi)]));
             let mut vars = Vec::new();
             let mut scoped = Vec::new();
             for (slot, v) in &r.vars {
@@ -293,7 +297,7 @@ impl<'p> Cg<'p> {
                 name,
                 file,
                 line,
-                ranges,
+                code: (lo, hi),
                 frame: Some(dwarf::Frame {
                     pushed: r.frame.0 as u64,
                     framed: r.frame.1 as u64,
@@ -354,7 +358,7 @@ impl<'p> Cg<'p> {
                 .unwrap_or(code.code.len());
             u.routines.push(dwarf::Routine {
                 name: n.to_string(),
-                ranges: vec![(o as u64, end as u64)],
+                code: (o as u64, end as u64),
                 artificial: true,
                 ..dwarf::Routine::default()
             });
@@ -441,9 +445,8 @@ impl<'p> Cg<'p> {
         out
     }
 
-    /// The line rows of the code from `lo` to `hi`, one of a Lane routine's
-    /// ranges (`first`: the one it starts with). `starts` holds each
-    /// (file, line) a statement starts on.
+    /// The line rows of a Lane routine's code, from `lo` to `hi`. `starts`
+    /// holds each (file, line) a statement starts on.
     #[allow(clippy::too_many_arguments)]
     fn rows(
         &self,
@@ -454,7 +457,6 @@ impl<'p> Cg<'p> {
         stubs: &std::collections::HashSet<usize>,
         lo: u64,
         hi: u64,
-        first: bool,
     ) -> Vec<dwarf::Row> {
         let mut rows: Vec<dwarf::Row> = Vec::new();
         let from = code.marks.partition_point(|m| (m.at as u64) < lo);
@@ -472,7 +474,7 @@ impl<'p> Cg<'p> {
                     span: Span::default(),
                 });
             let mut span = tag.span;
-            let mut is_stmt = first && m.at as u64 == lo;
+            let mut is_stmt = m.at as u64 == lo;
             if let Some(&k) = stmt_at.get(&m.at) {
                 if !stubs.contains(&m.at) {
                     span = self.ir.stmts[k].span;

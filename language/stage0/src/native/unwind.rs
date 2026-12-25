@@ -27,12 +27,14 @@
 //!   runtime's) keeps rsp where its prologue left it; a stretch where it
 //!   has pushed or reserved more has an entry of its own, chained to the
 //!   routine's (`UNW_FLAG_CHAININFO`), whose codes undo only the extra.
-//! - **A routine split** by another compiled in its middle (LN-1627) has an
-//!   entry for each later stretch, chained to its first and with no codes
-//!   of its own: its frame is set up there. Chained, rather than a copy of
-//!   the codes, so that Windows takes the stretches as one routine: a `jmp`
-//!   from one stretch to another is then not read as a tail call (an
-//!   epilogue), which it would be between two routines.
+//! - **A routine in more than one stretch** (the runtime's `open`, whose
+//!   three entries jump into one body; a Lane routine's code is one
+//!   stretch) has an entry for each later stretch, chained to its first
+//!   and with no codes of its own: its frame is set up there. Chained,
+//!   rather than a copy of the codes, so that Windows takes the stretches
+//!   as one routine: a `jmp` from one stretch to another is then not read
+//!   as a tail call (an epilogue), which it would be between two
+//!   routines.
 //! - **Epilogues**: Windows recognises `add rsp, n`, pops and `ret` by
 //!   reading the code, and undoes them itself. A stretch that has undone
 //!   part of its prologue but isn't in that form (`pop rdi` and then a

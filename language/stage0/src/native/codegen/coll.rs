@@ -799,7 +799,7 @@ impl<'p> Cg<'p> {
                 let direct = match *self.op(e) {
                     Op::Call(f, ..) => {
                         let idx = f as usize;
-                        self.ensure_fn(idx, true)?;
+                        self.ensure_fn(idx)?;
                         self.funcs[idx].result == Some(Ty::C(ct, Some(cap)))
                     }
                     _ => false,
@@ -880,7 +880,7 @@ impl<'p> Cg<'p> {
         };
         if let Op::Call(f, ..) = *self.op(e) {
             let idx = f as usize;
-            self.ensure_fn(idx, true)?;
+            self.ensure_fn(idx)?;
             if let Some(Ty::C(_, Some(cap))) = self.funcs[idx].result {
                 // The callee writes straight into our own result.
                 self.set_result(Ty::C(ct, Some(cap)), span)?;
