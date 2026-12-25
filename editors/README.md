@@ -6,7 +6,7 @@ compiler (see [Keeping the editors in sync](#keeping-the-editors-in-sync)).
 
 | Folder | Editor | What it is |
 |--------|--------|------------|
-| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, context ends, `lane check` on save, and a debugger (`lane debug --dap`) |
+| `vscode/` | Visual Studio Code (also JetBrains IDEs, and Sublime Text after conversion) | A small extension: a TextMate grammar, dimmed unit parts, TODO marks, context bodies and ends, continuation indents, names in holes, `lane check` on save, and a debugger (`lane debug --dap`) |
 | `vim/` | Vim and Neovim | A syntax file and a file-type detector |
 | `notepad++/` | Notepad++ | A User Defined Language (UDL) file |
 
@@ -58,7 +58,7 @@ match a scope by its first words (`entity.name.type`).
 the `;`, over every line they go on to. They are code, not comments, so
 their words keep their colours, and the line as a whole is marked: VS
 Code gives it the scope `meta.annotation.proof.lane` and the `--` marks
-`keyword.other.contract.proof.lane`; Vim links `laneProofLine` to
+`keyword.control.contract.proof.lane`; Vim links `laneProofLine` to
 `Special` and `laneProofMark` to `PreProc`; Notepad++ shows it in its
 second delimiter style (slate on a pale violet background, italic).
 
@@ -97,12 +97,16 @@ speaks LSP, including the parts these grammars can only guess at.
 
 The extension is a plain folder of JSON and JavaScript with no
 dependencies, so there is nothing to build. Besides the colours it shows
-each unit part dimmed, adds a context's `} end loop_x` line when
-you type its `{`, and runs `lane check` on save, its warnings as warnings;
-[`vscode/README.md`](vscode/README.md) lists its settings
-(`lane.units.dim`, `lane.units.opacity`, `lane.contexts.addEnd`,
-`lane.check.onSave`, `lane.path`). It colours `.recipe` and `.liner` files
-too.
+each unit part dimmed and TODO marked in comments, writes a context's
+body, its `leave` or `restart`, and its `} end loop_x;` line when you
+type its `{`, indents a continued line twice on Enter (R117), continues a
+comment on Enter, offers the names in scope inside a hole, trims spaces
+at line ends on save, and runs `lane check` on save, its warnings as
+warnings; [`vscode/README.md`](vscode/README.md) describes each and lists
+its settings (`lane.units.dim`, `lane.units.opacity`,
+`lane.todo.highlight`, `lane.contexts.addEnd`, `lane.contexts.addJump`,
+`lane.indent.continuation`, `lane.check.onSave`, `lane.path`). It colours
+`.recipe` and `.liner` files too.
 
 1. Close VS Code.
 2. Copy the whole `editors/vscode` folder into your VS Code extensions
@@ -123,7 +127,7 @@ too.
 To update, close VS Code, delete the old `lane-language` folder, copy the
 new one in its place, and start VS Code again (or run **Developer: Reload
 Window** from the Command Palette, `Ctrl+Shift+P`). The Extensions view
-then shows version 0.1.0.
+then shows version 0.4.0.
 
 For `lane check` on save, VS Code must find the `lane` program: put it on
 your PATH, or set **lane.path** in the settings (`Ctrl+,`, search for
@@ -270,15 +274,19 @@ without updating the editors fails the build.
 
    | Kind | VS Code (`keywords` in the grammar) | Vim (`syn keyword`) | Notepad++ |
    |------|-------------------------------------|---------------------|-----------|
-   | declaration | `storage.type.declaration.lane` | `laneDeclaration` | `Keywords1` |
+   | declaration | `storage.modifier.declaration.lane` | `laneDeclaration` | `Keywords1` |
    | control | `keyword.control.lane` | `laneControl` | `Keywords2` |
    | operator | `keyword.operator.word.lane` | `laneOperator` | `Keywords3` |
-   | contract | `keyword.other.contract.lane` | `laneContract` | `Keywords4` |
+   | contract | `keyword.control.contract.lane` | `laneContract` | `Keywords4` |
    | literal | `constant.language.lane` | `laneLiteral` | `Keywords5` |
-   | other | `keyword.other.lane` | `laneOther` | `Keywords6` |
+   | other | `constant.language.anchor.lane` | `laneOther` | `Keywords6` |
    | collection | `support.type.collection.lane` | `laneCollection` | `Keywords7` |
 
    In VS Code, a planned keyword goes in the pattern whose scope has
-   `.planned` before `.lane` (add one if that kind has none yet).
+   `.planned` before `.lane` (add one if that kind has none yet). No
+   kind uses `storage.type` or bare `keyword` (`keyword.other`): VS
+   Code's default themes, Dark 2026 and Light 2026, show those in a red
+   next to their error colour (LN-1664); `editors/vscode/test/colours.js`
+   checks the colours.
 3. Run `cargo test` in `language/stage0`. The failure messages say which
    file and group to fix.

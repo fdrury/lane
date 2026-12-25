@@ -21,14 +21,14 @@
         {
           "match": "\\b(record|choice|outcome|type|encoding)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
           "captures": {
-            "1": { "name": "storage.type.declaration.lane" },
+            "1": { "name": "storage.modifier.declaration.lane" },
             "2": { "name": "entity.name.type.lane" }
           }
         },
         {
           "match": "\\b(unit)\\s+([A-Za-z][A-Za-z0-9_]*)\\b",
           "captures": {
-            "1": { "name": "storage.type.declaration.lane" },
+            "1": { "name": "storage.modifier.declaration.lane" },
             "2": { "name": "entity.name.type.unit.lane" }
           }
         }
@@ -38,11 +38,11 @@
       "comment": "A proof line (LN-206): `-- ` first on a line, to its `;`; each line it goes on to starts with `-- ` too. It is code, not a comment: its words keep their scopes inside meta.annotation.proof.lane, and the marks are scoped as contract keywords.",
       "name": "meta.annotation.proof.lane",
       "begin": "^\\s*(--)(?= )",
-      "beginCaptures": { "1": { "name": "keyword.other.contract.proof.lane" } },
+      "beginCaptures": { "1": { "name": "keyword.control.contract.proof.lane" } },
       "end": ";",
       "endCaptures": { "0": { "name": "punctuation.terminator.proof.lane" } },
       "patterns": [
-        { "match": "^\\s*(--)(?= )", "captures": { "1": { "name": "keyword.other.contract.proof.lane" } } },
+        { "match": "^\\s*(--)(?= )", "captures": { "1": { "name": "keyword.control.contract.proof.lane" } } },
         { "include": "#comments" },
         { "include": "#strings" },
         { "include": "#numbers" },
@@ -56,7 +56,7 @@
     "proof-keywords": {
       "comment": "The proof-line words (LN-206) are keywords only inside a proof line (R93, K11), so only proof-lines includes them. Checked against `lane keywords` (scope `proof`) by language/stage0/tests/editor_grammars.rs.",
       "patterns": [
-        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" }
+        { "name": "keyword.control.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" }
       ]
     },
     "comments": {
@@ -85,12 +85,13 @@
             { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"ntrabefv]" },
             { "name": "constant.character.escape.lane", "match": "\\{\\{|\\}\\}" },
             {
-              "comment": "A hole (LN-253, LN-1240): `{name}`, `{record.field}`, `{grid__character[first + k__count_i]}`, `{total__count_i(xs__count_i)}`, `{x__metres_f:column}`. It is code and is coloured as code, so its names split as names do. It holds no brace and no quote, so a `{` opens one only if a `}` comes before either.",
+              "comment": "A hole (LN-253, LN-1240): `{name}`, `{record.field}`, `{grid__character[first + k__count_i]}`, `{total__count_i(xs__count_i)}`, `{x__metres_f:column}`. It is code and is coloured as code, so its names split as names do. Its inside is embedded code (meta.embedded.line, as TypeScript's `${}`), so VS Code offers suggestions and matches brackets there, and its braces are a template expression's, as TypeScript's are, which no common theme colours red (LN-1673). It holds no brace and no quote, so a `{` opens one only if a `}` comes before either.",
               "name": "meta.interpolation.lane",
+              "contentName": "meta.embedded.line.lane",
               "begin": "\\{(?=[^\"{}]*\\})",
-              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lane" } },
+              "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.lane" } },
               "end": "\\}",
-              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lane" } },
+              "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.lane" } },
               "patterns": [
                 {
                   "match": "(:)([A-Za-z][A-Za-z0-9_]*)(?=\\s*\\})",
@@ -115,6 +116,7 @@
     "numbers": {
       "patterns": [
         { "comment": "A named number (LN-1144): the number, then its unit part (`__`, unit, `_`, letter), scoped as a name's unit part is (LN-1518).", "match": "\\b(0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0b[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:e[+-][0-9]+)?)(__)([A-Za-z][A-Za-z0-9_]*?)(_)([iqfIQF])\\b", "captures": { "1": { "name": "constant.numeric.named.lane" }, "2": { "name": "entity.name.type.unit.separator.lane" }, "3": { "name": "entity.name.type.unit.lane" }, "4": { "name": "entity.name.type.unit.separator.lane" }, "5": { "name": "entity.name.type.unit.representation.lane" } } },
+        { "comment": "A named number being typed (LN-1666): `5__`, `5__count`, `5__count_` take a named number's colours as soon as the `__` is there, and what is still missing is left to `lane check`.", "match": "\\b(0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0b[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:e[+-][0-9]+)?)(__)([A-Za-z][A-Za-z0-9_]*)?\\b", "captures": { "1": { "name": "constant.numeric.named.lane" }, "2": { "name": "entity.name.type.unit.separator.lane" }, "3": { "name": "entity.name.type.unit.lane" } } },
         { "comment": "A bare float is zero, `0.0f` (LN-1144).", "name": "constant.numeric.float.lane", "match": "\\b[0-9]+(?:_[0-9]+)*\\.[0-9]+(?:_[0-9]+)*(?:e[+-][0-9]+)?f\\b" },
         { "comment": "Digits may be grouped with `_` between them (R105); the compiler checks the grouping.", "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*\\b" },
         { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+(?:_[01]+)*\\b" },
@@ -124,13 +126,13 @@
       ]
     },
     "keywords": {
-      "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope. Proof-line words are in proof-keywords, and the bakery's words are in no `.lane` grammar (K11).",
+      "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope. Proof-line words are in proof-keywords, and the bakery's words are in no `.lane` grammar (K11). No keyword is in `storage.type` or bare `keyword` (`keyword.other`): Dark 2026 and Light 2026 colour those in the red next to their error colour (LN-1664). Declarations are storage.modifier (blue in Dark 2026, Light 2026, Dark+ and Light+), control and contract words keyword.control (purple), the anchors constant.language (blue), checked with editors/vscode/test/colours.js.",
       "patterns": [
-        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|as|outcome|gives|range|to|delta|order|ascending|descending|encoding|unused|ordered)\\b" },
+        { "name": "storage.modifier.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|as|outcome|gives|range|to|delta|order|ascending|descending|encoding|unused|ordered)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on|narrow)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
-        { "name": "keyword.other.lane", "match": "\\b(all|first|last)\\b" },
+        { "name": "constant.language.anchor.lane", "match": "\\b(all|first|last)\\b" },
         { "name": "support.type.collection.lane", "match": "\\b(queue|set|map|channel|shared)\\b" }
       ]
     },
@@ -154,7 +156,7 @@
       }
     },
     "constant-with-unit": {
-      "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)(?:(_)([IQRF]))?(?:(_)(N))?\\b",
+      "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)?(?:(_)([IQRF]))?(?:(_)(N))?\\b",
       "captures": {
         "1": { "name": "variable.other.constant.lane" },
         "2": { "name": "entity.name.type.unit.separator.lane" },
@@ -166,7 +168,7 @@
       }
     },
     "function-with-unit": {
-      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b(?=\\s*\\()",
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)?(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b(?=\\s*\\()",
       "captures": {
         "1": { "name": "entity.name.function.lane" },
         "2": { "name": "entity.name.type.unit.separator.lane" },
@@ -178,7 +180,7 @@
       }
     },
     "name-with-unit": {
-      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b",
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)?(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b",
       "captures": {
         "1": { "name": "variable.other.lane" },
         "2": { "name": "entity.name.type.unit.separator.lane" },

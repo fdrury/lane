@@ -3,7 +3,18 @@
 'use strict';
 
 const assert = require('assert');
-const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration, stepBackIntoTarget } = require('../lane-text');
+const {
+  unitRanges,
+  contextToClose,
+  contextEnd,
+  parseCheck,
+  debugConfiguration,
+  stepBackIntoTarget,
+  todoRanges,
+  enterIndent,
+  holeAt,
+  namesInScope,
+} = require('../lane-text');
 
 let passed = 0;
 function test(name, body) {
@@ -42,6 +53,11 @@ test('unit parts of every name form', () => {
   assert.deepStrictEqual(parts('"{here__point.x__count_i}"'), ['__point', '__count_i']);
 });
 
+test('a unit part from the moment its `__` is typed (LN-1666)', () => {
+  assert.deepStrictEqual(parts('speed__ := 5__ + MAX__;'), ['__', '__', '__']);
+  assert.deepStrictEqual(parts('x := 5__count + total__('), ['__count', '__']);
+});
+
 test('no unit part in names without one', () => {
   assert.deepStrictEqual(parts('start loop_walk for x in y { } end loop_walk'), []);
   assert.deepStrictEqual(parts('record wheel_state { write_output(x); __init__ 12_ }'), []);
@@ -68,16 +84,32 @@ test('a context opened at the end of a block gets its end', () => {
   assert.deepStrictEqual(close('procedure p(void) {\n    start loop_walk for c__character in t__text {|}\n    return;\n}'), {
     name: 'loop_walk',
     indent: '    ',
+    jump: null,
   });
-  assert.deepStrictEqual(close('    start context_kind if x__flag {|'), { name: 'context_kind', indent: '    ' });
-  assert.deepStrictEqual(close('start context_number on N__COUNT_I_N {|}'), { name: 'context_number', indent: '' });
+  assert.deepStrictEqual(close('    start context_kind if x__flag {|'), {
+    name: 'context_kind',
+    indent: '    ',
+    jump: 'leave context_kind;',
+  });
+  assert.deepStrictEqual(close('start context_number on N__COUNT_I_N {|}'), { name: 'context_number', indent: '', jump: null });
 });
 
 test('a long condition on the lines above', () => {
   assert.deepStrictEqual(
     close('    start loop_scan if (a__count_i > 0)\n            and (b__count_i > 0) {|}\n    return;'),
-    { name: 'loop_scan', indent: '    ' },
+    { name: 'loop_scan', indent: '    ', jump: 'restart loop_scan;' },
   );
+});
+
+test('the jump a context\'s prefix implies (LN-1658)', () => {
+  const jump = (t) => close(t).jump;
+  assert.strictEqual(jump('    start loop_top_right if row__count_i > 0 {|}'), 'restart loop_top_right;');
+  assert.strictEqual(jump('    start loop_mine {|}'), 'restart loop_mine;');
+  assert.strictEqual(jump('    start context_x {|}'), 'leave context_x;');
+  assert.strictEqual(jump('    start context_x if a__flag {|}'), 'leave context_x;');
+  // A for-each goes on by itself; an `on`'s body is its arms.
+  assert.strictEqual(jump('    start loop_walk for c__character in t__text {|}'), null);
+  assert.strictEqual(jump('    start context_key on LENGTH__COUNT_I_N {|}'), null);
 });
 
 test('never twice: an end already there', () => {
@@ -148,6 +180,151 @@ test('Step Back Into goes to the focused Lane session and thread', () => {
   // No session, or one that isn't Lane's: nothing to send.
   assert.strictEqual(stepBackIntoTarget(undefined, undefined), undefined);
   assert.strictEqual(stepBackIntoTarget({ session: { id: 'p', type: 'python' }, threadId: 1 }, { id: 'p', type: 'python' }), undefined);
+});
+
+test('TODO, FIXME and XXX in comments only (LN-1669)', () => {
+  const marks = (t) => todoRanges(t).map(([a, b]) => t.slice(a, b));
+  assert.deepStrictEqual(marks('x := 1; // TODO: FIXME later, XXX'), ['TODO', 'FIXME', 'XXX']);
+  assert.deepStrictEqual(marks('/// TODO document'), ['TODO']);
+  assert.deepStrictEqual(marks('write_output("TODO // not a comment"); x := TODO__count_i;'), []);
+  assert.deepStrictEqual(marks('write_output("a // b"); // TODOS, but TODO'), ['TODO']);
+});
+
+// Enter at the end of the line before `|`: the indentation the new line
+// gets, or [it, the `}` line's below] when that moves too.
+function enter(text, unit = '    ') {
+  const all = text.split('\n');
+  const line = all.findIndex((l) => l.includes('|'));
+  all[line] = all[line].replace('|', '');
+  const r = enterIndent((k) => all[k], all.length, line, unit);
+  return r && (r.closeIndent === null ? r.indent : [r.indent, r.closeIndent]);
+}
+
+test('Enter in an unfinished statement indents twice (LN-1667, R117)', () => {
+  assert.strictEqual(enter('    constant EXAMPLE__TEXT :=\n|'), '            ');
+  assert.strictEqual(enter('    x__count_i := total__count_i(a__count_i,\n|'), '            ');
+  // Later continuation lines stay where the first went.
+  assert.strictEqual(enter('    x__count_i := total__count_i(a__count_i,\n            b__count_i,\n|'), '            ');
+  assert.strictEqual(enter('    x__count_i := a__count_i\n            + b__count_i // why\n|'), '            ');
+  assert.strictEqual(enter('    start loop_scan if (a__count_i > 0)\n|'), '            ');
+  // A tab for a level when the file is indented with tabs.
+  assert.strictEqual(enter('\tx__count_i := a__count_i\n|', '\t'), '\t\t\t');
+});
+
+test('Enter after a statement goes back to its level (LN-1667)', () => {
+  assert.strictEqual(enter('    x__count_i := a__count_i\n            + b__count_i;\n|'), '    ');
+  assert.strictEqual(enter('    constant T__TEXT :=\n            "a\\n"\n            "b; {c__count_i}\\n";\n|'), '    ');
+  assert.strictEqual(enter('    x__count_i := 1__count_i;\n|'), '    ');
+  // After a long condition's `{`: the body one level in from `start`, and
+  // the `}` below back at `start`'s level.
+  assert.deepStrictEqual(enter('    start loop_scan if (a__count_i > 0)\n            and (b__count_i > 0) {\n|\n            } end loop_scan;'), [
+    '        ',
+    '    ',
+  ]);
+  assert.strictEqual(enter('procedure p(void) {\n|'), '    ');
+  assert.strictEqual(enter('    constant X__count_i[3__count_i] := {\n        1__count_i,\n        2__count_i,\n    };\n|'), '    ');
+});
+
+test('Enter leaves lists, blocks, comments and proof lines alone', () => {
+  assert.strictEqual(enter('    constant X__count_i[3__count_i] := {\n        1__count_i,\n|'), null);
+  assert.strictEqual(enter('record point {\n    x__count_i,\n|'), null);
+  assert.strictEqual(enter('        leave context_x;\n    }\n|'), null);
+  assert.strictEqual(enter('    // a comment that goes on\n|'), null);
+  assert.strictEqual(enter('    x := 1; // note\n// |'), null);
+  assert.strictEqual(enter('-- requires a__count_i > 0\n|'), null);
+  assert.strictEqual(enter('|'), null);
+});
+
+test('holes: inside one or not (LN-1673)', () => {
+  const at = (t) => holeAt(t.replace('|', ''), t.indexOf('|'));
+  assert.strictEqual(at('write_output("a {|}");'), 16);
+  assert.strictEqual(at('write_output("a {x__co|unt_i}");'), 16);
+  assert.strictEqual(at('write_output("a {x__count_i} |");'), -1);
+  assert.strictEqual(at('write_output("a {{|");'), -1);
+  assert.strictEqual(at('x := {|}'), -1);
+  assert.strictEqual(at('// "a {|}"'), -1);
+  assert.strictEqual(at('write_output("a \\" {|}");'), 19);
+});
+
+test('the names a hole can use (LN-1673)', () => {
+  const text = [
+    'constant LIMIT__COUNT_I := 10__count_i;',
+    'function twice__count_i(x__count_i) {',
+    '    return x__count_i * 2__count_i;',
+    '}',
+    'procedure solve(input__text,',
+    '        rows__count_i) {',
+    '    variable total__count_i := 0__count_i;',
+    '    start loop_walk for c__character in input__text {',
+    '        constant SEEN__COUNT_I := 1__count_i; // constant NOT__THIS',
+    '        write_output("{|}");',
+    '        constant LATER__COUNT_I := 2__count_i;',
+    '    } end loop_walk;',
+    '}',
+    'constant BELOW__COUNT_I := 3__count_i;',
+  ];
+  const line = text.findIndex((l) => l.includes('|'));
+  const got = namesInScope((k) => text[k], text.length, line).map((n) => `${n.kind} ${n.name}`);
+  assert.deepStrictEqual(got, [
+    'constant SEEN__COUNT_I',
+    'variable c__character',
+    'variable total__count_i',
+    'parameter input__text',
+    'parameter rows__count_i',
+    'constant LIMIT__COUNT_I',
+    'function twice__count_i',
+    'constant BELOW__COUNT_I',
+  ]);
+  // In another routine, its own parameter; outside any, the file's names.
+  assert.deepStrictEqual(namesInScope((k) => text[k], text.length, 2).map((n) => n.name), [
+    'x__count_i',
+    'LIMIT__COUNT_I',
+    'twice__count_i',
+    'BELOW__COUNT_I',
+  ]);
+  assert.deepStrictEqual(namesInScope((k) => text[k], text.length, 13).map((n) => n.name), [
+    'LIMIT__COUNT_I',
+    'twice__count_i',
+    'BELOW__COUNT_I',
+  ]);
+});
+
+const languageConfiguration = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'language-configuration.json'), 'utf8'));
+
+// What VS Code appends on Enter with `before` left of the cursor and
+// `after` right of it, by the first onEnterRule that matches.
+function onEnter(before, after = '') {
+  for (const r of languageConfiguration.onEnterRules) {
+    if (!new RegExp(r.beforeText).test(before)) continue;
+    if (r.afterText && !new RegExp(r.afterText).test(after)) continue;
+    return r.action.appendText;
+  }
+  return undefined;
+}
+
+test('Enter continues a comment as C++, Rust and Go do, and a doc comment (LN-1668)', () => {
+  // `//`: when text follows the cursor, as VS Code's own rule.
+  assert.strictEqual(onEnter('    // split this ', 'comment'), '// ');
+  assert.strictEqual(onEnter('    x := 1; // note ', 'more'), '// ');
+  assert.strictEqual(onEnter('    // the end of a comment', ''), undefined);
+  // `///`: always while it has text, so an empty `///` line ends it.
+  assert.strictEqual(onEnter('/// Gives the total', ''), '/// ');
+  assert.strictEqual(onEnter('    ///', ''), undefined);
+  assert.strictEqual(onEnter('///', 'text'), '/// ');
+  assert.strictEqual(onEnter('    x := 1;', ''), undefined);
+});
+
+test('editing settings: `{` closes before a quote, braces are not coloured (LN-1670, LN-1671)', () => {
+  assert.ok(languageConfiguration.autoCloseBefore.includes('"'));
+  for (const c of ';:.,=}])> \n\t') assert.ok(languageConfiguration.autoCloseBefore.includes(c), JSON.stringify(c));
+  assert.deepStrictEqual(languageConfiguration.colorizedBracketPairs, [
+    ['(', ')'],
+    ['[', ']'],
+  ]);
+  const pkg = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'package.json'), 'utf8'));
+  const lane = pkg.contributes.configurationDefaults['[lane]'];
+  assert.strictEqual(lane['files.trimTrailingWhitespace'], true); // LN-1674
+  assert.strictEqual(lane['editor.formatOnType'], true); // LN-1667
 });
 
 console.log(`${passed} test(s) passed`);

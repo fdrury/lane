@@ -1,15 +1,29 @@
 // The Lane extension's code: the unit part of a name dimmed
-// (LN-1535), a context's end line added when its `{` is typed (LN-1529),
-// `lane check` on save, its warnings as warnings, never as errors
-// (LN-1518), the `lane` debug type, which starts `lane debug --dap`
-// (LN-1584), and its Step Back Into button (LN-1620). Colouring is the grammar's (syntaxes/lane.tmLanguage.json).
+// (LN-1535), TODO marked in comments (LN-1669), a context's body, jump and
+// end line added when its `{` is typed (LN-1529, LN-1658), a continued
+// line indented twice on Enter (LN-1667), the names in scope offered in a
+// hole (LN-1673), `lane check` on save, its warnings as warnings, never as
+// errors (LN-1518), the `lane` debug type, which starts `lane debug --dap`
+// (LN-1584), and its Step Back Into button (LN-1620). Colouring is the
+// grammar's (syntaxes/lane.tmLanguage.json).
 // Plain JavaScript with no dependencies, so the folder installs as it is.
 'use strict';
 
 const vscode = require('vscode');
 const childProcess = require('child_process');
 const path = require('path');
-const { unitRanges, contextToClose, contextEnd, parseCheck, debugConfiguration, stepBackIntoTarget } = require('./lane-text');
+const {
+  unitRanges,
+  todoRanges,
+  contextToClose,
+  contextEnd,
+  enterIndent,
+  holeAt,
+  namesInScope,
+  parseCheck,
+  debugConfiguration,
+  stepBackIntoTarget,
+} = require('./lane-text');
 
 const LANE = 'lane';
 // Whole documents up to this size get their unit parts found at once;
@@ -40,10 +54,18 @@ function lengthOf(doc) {
   return doc.offsetAt(new vscode.Position(last, doc.lineAt(last).text.length));
 }
 
-// ---------------------------------------------------------------- units
+// ---------------------------------------------------------------- units and TODO
 
-class UnitSizer {
-  constructor() {
+/**
+ * A decoration on what `rangesOf(lineText)` finds in each line: the unit
+ * parts dimmed (LN-1535), TODO, FIXME and XXX in comments (LN-1669).
+ * `make()` gives the decoration from the settings, or undefined when it is
+ * turned off.
+ */
+class LineMarks {
+  constructor(make, rangesOf) {
+    this.make = make;
+    this.rangesOf = rangesOf;
     this.decoration = undefined;
     this.timers = new Map();
   }
@@ -51,16 +73,7 @@ class UnitSizer {
   /** (Re)create the decoration from the settings; none when turned off. */
   configure() {
     if (this.decoration) this.decoration.dispose();
-    this.decoration = undefined;
-    const c = config();
-    if (!c.get('units.dim', true)) return;
-    let opacity = Number(c.get('units.opacity', 0.6));
-    if (!(opacity >= 0.2 && opacity <= 1)) opacity = 0.6;
-    // Dimmed, not smaller: a smaller font through CSS changes a character's
-    // width without VS Code knowing, and moves the cursor (LN-1537).
-    this.decoration = vscode.window.createTextEditorDecorationType({
-      opacity: String(opacity),
-    });
+    this.decoration = this.make(config());
   }
 
   refresh(editor) {
@@ -68,19 +81,16 @@ class UnitSizer {
     if (!this.decoration) return;
     const doc = editor.document;
     const ranges = [];
+    const mark = (line) => {
+      for (const [a, b] of this.rangesOf(doc.lineAt(line).text)) ranges.push(new vscode.Range(line, a, line, b));
+    };
     if (lengthOf(doc) <= WHOLE_DOCUMENT_CHARS) {
-      for (const [a, b] of unitRanges(doc.getText())) {
-        ranges.push(new vscode.Range(doc.positionAt(a), doc.positionAt(b)));
-      }
+      for (let line = 0; line < doc.lineCount; line++) mark(line);
     } else {
       for (const visible of editor.visibleRanges) {
         const first = Math.max(0, visible.start.line - SCREEN_MARGIN_LINES);
         const last = Math.min(doc.lineCount - 1, visible.end.line + SCREEN_MARGIN_LINES);
-        for (let line = first; line <= last; line++) {
-          for (const [a, b] of unitRanges(doc.lineAt(line).text)) {
-            ranges.push(new vscode.Range(line, a, line, b));
-          }
-        }
+        for (let line = first; line <= last; line++) mark(line);
       }
     }
     editor.setDecorations(this.decoration, ranges);
@@ -110,9 +120,47 @@ class UnitSizer {
   }
 }
 
+function unitDimming(c) {
+  if (!c.get('units.dim', true)) return undefined;
+  let opacity = Number(c.get('units.opacity', 0.6));
+  if (!(opacity >= 0.2 && opacity <= 1)) opacity = 0.6;
+  // Dimmed, not smaller: a smaller font through CSS changes a character's
+  // width without VS Code knowing, and moves the cursor (LN-1537).
+  return vscode.window.createTextEditorDecorationType({ opacity: String(opacity) });
+}
+
+function todoMarking(c) {
+  if (!c.get('todo.highlight', true)) return undefined;
+  // A colour of the extension's own (package.json), which a theme or the
+  // user's workbench.colorCustomizations can change.
+  const colour = new vscode.ThemeColor('lane.todoForeground');
+  return vscode.window.createTextEditorDecorationType({
+    color: colour,
+    fontWeight: 'bold',
+    overviewRulerColor: colour,
+    overviewRulerLane: vscode.OverviewRulerLane.Right,
+  });
+}
+
 // ---------------------------------------------------------------- context ends
 
-/** Add `} end loop_x;` (or its missing ` end loop_x;`) when a `{` opens a context. */
+/** One level of indentation in `editor`: its tab size in spaces, or a tab. */
+function indentUnit(editor) {
+  const o = editor.options;
+  return o.insertSpaces === false ? '\t' : ' '.repeat(Number(o.tabSize) || 4);
+}
+
+/**
+ * When a `{` opens a context, write its body line, the jump its prefix
+ * implies (LN-1658: `restart loop_x;` after `start loop_x if`, `leave
+ * context_x;`, none for a for-each or an `on`) and its end (LN-1529),
+ * and put the cursor on the body line:
+ *
+ *     start loop_x if a__flag {
+ *         |
+ *         restart loop_x;
+ *     } end loop_x;
+ */
 function addContextEnd(event) {
   if (event.document.languageId !== LANE) return;
   if (!config().get('contexts.addEnd', true)) return;
@@ -128,19 +176,80 @@ function addContextEnd(event) {
   const found = contextToClose((i) => doc.lineAt(i).text, doc.lineCount, at.line, at.character);
   if (!found) return;
   const version = doc.version;
-  const closed = doc.lineAt(at.line).text[at.character + 1] === '}';
   // After this change has been applied everywhere, and only if nothing
   // else was typed meanwhile.
   setTimeout(() => {
     if (doc.version !== version || vscode.window.activeTextEditor !== editor) return;
-    if (closed) {
-      // `{|}` becomes `{|} end loop_x;`; Enter then puts the end on its own line.
-      editor.edit((b) => b.insert(at.translate(0, 2), ` ${contextEnd(found.name)}`));
-    } else {
-      editor.insertSnippet(new vscode.SnippetString(`$0} ${contextEnd(found.name)}`), at.translate(0, 1));
-    }
+    const body = found.indent + indentUnit(editor);
+    const jump = found.jump && config().get('contexts.addJump', true) ? `${body}${found.jump}\n` : '';
+    // Everything after the `{`: the `}` VS Code closed it with, if any,
+    // and trailing spaces.
+    const rest = new vscode.Range(at.translate(0, 1), doc.lineAt(at.line).range.end);
+    const text = `\n${body}\n${jump}${found.indent}} ${contextEnd(found.name)}`;
+    editor.edit((b) => b.replace(rest, text)).then((done) => {
+      if (!done) return;
+      const p = new vscode.Position(at.line + 1, body.length);
+      editor.selection = new vscode.Selection(p, p);
+    });
   }, 0);
 }
+
+// ---------------------------------------------------------------- Enter
+
+/**
+ * On Enter, a continued line two levels in from its statement's first line,
+ * later ones at the same place, and the line after the statement back at
+ * its first line's level (LN-1667, R117). VS Code runs it when
+ * `editor.formatOnType` is on, which the extension turns on for Lane.
+ */
+const enterFormatter = {
+  provideOnTypeFormattingEdits(doc, position, ch, options) {
+    if (!config().get('indent.continuation', true)) return [];
+    const unit = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
+    const found = enterIndent((i) => doc.lineAt(i).text, doc.lineCount, position.line, unit);
+    if (!found) return [];
+    const edits = [];
+    const reindent = (line, indent) => {
+      const l = doc.lineAt(line);
+      const lead = l.firstNonWhitespaceCharacterIndex;
+      if (l.text.slice(0, lead) !== indent) edits.push(vscode.TextEdit.replace(new vscode.Range(line, 0, line, lead), indent));
+    };
+    reindent(position.line, found.indent);
+    if (found.closeIndent !== null) reindent(position.line + 1, found.closeIndent);
+    return edits;
+  },
+};
+
+// ---------------------------------------------------------------- names in holes
+
+const COMPLETION_KIND = {
+  variable: vscode.CompletionItemKind.Variable,
+  parameter: vscode.CompletionItemKind.Variable,
+  constant: vscode.CompletionItemKind.Constant,
+  function: vscode.CompletionItemKind.Function,
+};
+
+/**
+ * Inside a hole, the names declared above it in its routine, its
+ * parameters, and the file's constants and functions, nearest first
+ * (LN-1673). Elsewhere, and after a `.` (a field), nothing, so VS Code's
+ * own word suggestions show.
+ */
+const holeNames = {
+  provideCompletionItems(doc, position) {
+    const text = doc.lineAt(position.line).text;
+    if (holeAt(text, position.character) < 0) return undefined;
+    const word = doc.getWordRangeAtPosition(position);
+    const start = word ? word.start.character : position.character;
+    if (text[start - 1] === '.') return undefined;
+    return namesInScope((i) => doc.lineAt(i).text, doc.lineCount, position.line).map((n, i) => {
+      const item = new vscode.CompletionItem(n.name, COMPLETION_KIND[n.kind]);
+      item.detail = n.kind;
+      item.sortText = String(i).padStart(5, '0');
+      return item;
+    });
+  },
+};
 
 // ---------------------------------------------------------------- lane check
 
@@ -311,24 +420,34 @@ async function stepBackInto() {
 
 function activate(context) {
   output = vscode.window.createOutputChannel('Lane');
-  const sizer = new UnitSizer();
+  const units = new LineMarks(unitDimming, unitRanges);
+  const todos = new LineMarks(todoMarking, todoRanges);
+  const marks = [units, todos];
   const checker = new Checker();
-  sizer.configure();
-  sizer.refreshAll();
+  for (const m of marks) {
+    m.configure();
+    m.refreshAll();
+  }
   context.subscriptions.push(
     output,
-    sizer,
+    ...marks,
     checker,
-    vscode.window.onDidChangeVisibleTextEditors(() => sizer.refreshAll()),
+    vscode.window.onDidChangeVisibleTextEditors(() => {
+      for (const m of marks) m.refreshAll();
+    }),
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
-      if (lengthOf(e.textEditor.document) > WHOLE_DOCUMENT_CHARS) sizer.later(e.textEditor, 50);
+      if (lengthOf(e.textEditor.document) <= WHOLE_DOCUMENT_CHARS) return;
+      for (const m of marks) m.later(e.textEditor, 50);
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       addContextEnd(e);
       for (const editor of vscode.window.visibleTextEditors) {
-        if (editor.document === e.document) sizer.later(editor, 100);
+        if (editor.document !== e.document) continue;
+        for (const m of marks) m.later(editor, 100);
       }
     }),
+    vscode.languages.registerOnTypeFormattingEditProvider(LANE, enterFormatter, '\n'),
+    vscode.languages.registerCompletionItemProvider(LANE, holeNames, '{'),
     vscode.workspace.onDidSaveTextDocument((doc) => checker.check(doc)),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       if (!doc.isDirty) checker.check(doc);
@@ -344,8 +463,12 @@ function activate(context) {
     vscode.commands.registerCommand('lane.stepBackInto', stepBackInto),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('lane.units')) {
-        sizer.configure();
-        sizer.refreshAll();
+        units.configure();
+        units.refreshAll();
+      }
+      if (e.affectsConfiguration('lane.todo')) {
+        todos.configure();
+        todos.refreshAll();
       }
       if (e.affectsConfiguration('lane.path') || e.affectsConfiguration('lane.check')) {
         checker.missing = false;

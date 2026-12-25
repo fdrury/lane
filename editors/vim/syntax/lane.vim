@@ -42,7 +42,8 @@ syn keyword laneCollection  channel shared
 " number, then `_n`, always last, if it is nullable (LN-005). One scheme for
 " every form (LN-1518): the description takes the colour of what the name is,
 " its underscores too, and the unit part, from `__` to the end, takes the
-" unit's colour (each piece has its own group, all linked to laneUnit). When
+" unit's colour (each piece has its own group, all linked to laneUnit), from
+" the moment the `__` is typed (LN-1666). When
 " several items start at the same place, the one defined last wins, so the
 " general items come first.
 syn match laneConstant "\<\u[A-Z0-9_]*\>"
@@ -53,9 +54,9 @@ syn match laneType     "\%(\<\%(record\|choice\|outcome\|type\|encoding\)\s\+\)\
 syn match laneUnitDeclared "\%(\<unit\s\+\)\@<=\a\w*"
 syn match laneFunction "\<\a\w*\ze\s*("
 
-syn match laneDescription         "\<\a\w\{-}\ze__\a" nextgroup=laneUnitSep
-syn match laneFunctionDescription "\<\a\w\{-}\ze__\a\w*\s*(" nextgroup=laneUnitSep
-syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\u" nextgroup=laneUnitSep
+syn match laneDescription         "\<\a\w\{-}\ze__\%(\a\|\W\|$\)" nextgroup=laneUnitSep
+syn match laneFunctionDescription "\<\a\w\{-}\ze__\%(\a\w*\)\=\s*(" nextgroup=laneUnitSep
+syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\%(\u\|\W\|$\)" nextgroup=laneUnitSep
 
 syn match laneUnitSep  "__" contained nextgroup=laneUnit
 syn match laneUnit     "\a\w\{-}\ze\%(_[iqrfIQRF]\)\=\%(_[nN]\)\=\>" contained nextgroup=laneRepSep,laneNullSep
@@ -79,8 +80,10 @@ syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\>"
 syn match laneNumber      "\<0x[0-9A-Fa-f]\+\(_[0-9A-Fa-f]\+\)*\>"
 syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
 " A named number (LN-1144): the number, then its unit part (`__`, unit,
-" `_`, letter), coloured as a name's unit part is; a bare float is zero, 0.0f.
-syn match laneNumber      "\<\(0[xb][0-9A-Fa-f_]\+\|\d\+\(_\d\+\)*\(\.\d\+\(_\d\+\)*\)\=\(e[+-]\d\+\)\=\)\ze__\a[A-Za-z0-9_]\{-}_[iqfIQF]\>" nextgroup=laneUnitSep
+" `_`, letter), coloured as a name's unit part is, from the moment its `__`
+" is typed (LN-1666: `5__`, `5__count`; what is missing is left to `lane
+" check`); a bare float is zero, 0.0f.
+syn match laneNumber      "\<\(0[xb][0-9A-Fa-f_]\+\|\d\+\(_\d\+\)*\(\.\d\+\(_\d\+\)*\)\=\(e[+-]\d\+\)\=\)\ze__\%(\a\w*\)\=\>" nextgroup=laneUnitSep
 syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\(e[+-]\d\+\)\=f\>"
 
 syn match  laneEscapeError +\\.+ contained

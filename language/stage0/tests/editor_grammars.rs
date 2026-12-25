@@ -146,15 +146,17 @@ fn textmate() -> Json {
     parse_json(&read_repo_file(TEXTMATE)).unwrap_or_else(|e| panic!("{TEXTMATE}: {e}"))
 }
 
-/// The scope a keyword of `kind` gets in the TextMate grammar.
+/// The scope a keyword of `kind` gets in the TextMate grammar. None is
+/// `storage.type` or `keyword.other`, which Dark 2026 and Light 2026 show
+/// in the red next to their error colour (LN-1664).
 fn textmate_scope(kind: &str, planned: bool) -> String {
     let base = match kind {
-        "declaration" => "storage.type.declaration",
+        "declaration" => "storage.modifier.declaration",
         "control" => "keyword.control",
         "operator" => "keyword.operator.word",
-        "contract" => "keyword.other.contract",
+        "contract" => "keyword.control.contract",
         "literal" => "constant.language",
-        "other" => "keyword.other",
+        "other" => "constant.language.anchor",
         "collection" => "support.type.collection",
         _ => panic!("no TextMate scope for kind {kind}"),
     };
@@ -214,7 +216,9 @@ fn textmate_grammar_structure() {
                         assert!(c.get("name").and_then(Json::as_str).is_some());
                     }
                 }
-                "name" | "comment" => assert!(value.as_str().is_some(), "{path}.{key}"),
+                "name" | "comment" | "contentName" => {
+                    assert!(value.as_str().is_some(), "{path}.{key}")
+                }
                 other => panic!("{path}: unexpected key {other}"),
             }
         }
@@ -409,18 +413,30 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
     // is declared, and as a plain name elsewhere.
     (
         "record wheel_state {",
-        "record=storage.type.declaration wheel_state=entity.name.type \
+        "record=storage.modifier.declaration wheel_state=entity.name.type \
          {=punctuation.section.braces",
     ),
     ("wheel_state", ""),
     // A unit where it is declared takes the colour of a name's unit part.
     (
         "unit metres_per_second is metres / seconds;",
-        "unit=storage.type.declaration metres_per_second=entity.name.type.unit \
+        "unit=storage.modifier.declaration metres_per_second=entity.name.type.unit \
          is=keyword.operator.word /=keyword.operator.arithmetic \
          ;=punctuation.terminator.statement",
     ),
     ("GATE_AND", "GATE_AND=variable.other.constant"),
+    // A name being typed takes its unit colour from its `__` (LN-1666).
+    ("speed__", "speed=variable.other __=entity.name.type.unit.separator"),
+    ("MAX__", "MAX=variable.other.constant __=entity.name.type.unit.separator"),
+    (
+        "total__(",
+        "total=entity.name.function __=entity.name.type.unit.separator (=punctuation.section.parens",
+    ),
+    // The anchors are language constants, never `keyword.other` (LN-1664).
+    (
+        "xs[first]",
+        "[=punctuation.section.brackets first=constant.language.anchor ]=punctuation.section.brackets",
+    ),
     (
         "digit_value__count_i(x)",
         "digit_value=entity.name.function __=entity.name.type.unit.separator count=entity.name.type.unit \
@@ -460,6 +476,19 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
          metres=entity.name.type.unit _=entity.name.type.unit.separator \
          i=entity.name.type.unit.representation +=keyword.operator.arithmetic \
          0.0f=constant.numeric.float ;=punctuation.terminator.statement",
+    ),
+    // A named number being typed (LN-1666): coloured as one from its `__`,
+    // and left to `lane check` until it is whole.
+    (
+        "x := 5__;",
+        ":==keyword.operator.assignment 5=constant.numeric.named __=entity.name.type.unit.separator \
+         ;=punctuation.terminator.statement",
+    ),
+    (
+        "x := 5__count + 2__count_;",
+        ":==keyword.operator.assignment 5=constant.numeric.named __=entity.name.type.unit.separator \
+         count=entity.name.type.unit +=keyword.operator.arithmetic 2=constant.numeric.named \
+         __=entity.name.type.unit.separator count_=entity.name.type.unit ;=punctuation.terminator.statement",
     ),
     (
         "x := 12_345.678_9;",
