@@ -623,7 +623,7 @@ lines in the procedure instead.
 - Rules: R92
 
 #### LN-058: A local can't take its argument's shape
-- Status: decided (owner, 2026-11-26): a local may take an argument's shape (`[same as screen__flag]`), sized from the parameter's stated maximum (LN-034)
+- Status: fixed (b66d80b): `variable copy__count_i[same as xs__count_i] range ? := xs__count_i;` declares, in a routine, a copy of an array parameter with its lengths and dimensions' names, in storage of the most the routine's `-- requires` states per dimension (`xs.capacity() <= N`, `< N`, `== N`; `grid.y.capacity()` for a named one) or the parameter's own size, on the VM and natively, Windows and Linux alike; lowered after parsing to a held view (LN-1103) that is always copied. Naming no array parameter, or another starting value, is L0868; a most not stated is L0869. Compared: C99's variable-length arrays size the stack when running (MISRA C rule 18.8 forbids them), Ada sizes a secondary stack when running, SPARK keeps Ada's form; Lane takes Ada's spelling and fixed storage. An array result's size, and a shape with no copy, are LN-1703
 - Source: AoC 2016 findings 20, 39; notes OQ 13a; owner, AoC 2026 day 4, 2026-12-25 (LN-1652)
 - Rules: R42, R75
 
@@ -11150,7 +11150,7 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 Keywords ignore case, so `True` is `true` with no warning, while a type's case is warned of (L0901). Options: (a) warn on a keyword not in lower case, as names are warned; (b) leave it.
 
 #### LN-1482: A position prints counted from 0
-- Status: decided (owner, 2026-12-02): no distinction is visible: printing a position is refused (print `at - first`, a count), and run-time messages name positions from `first` (`first + 5 is past last, first + 2`); the owner notes 1 would fit Lane's other choices best as the hidden base (LN-1511); not built
+- Status: fixed (6304d1d): a position in a hole, `{at__index_i}` or a nullable one, is L0867, whose help writes `constant AT__COUNT_I := at__index_i - first;` and prints that count (adding "once it is known present" for a nullable one). L1001's run-time messages name positions from `first` on the VM and natively alike: `first + 4 is past last (first + 2)`, `first - 1 is before first`, `first is outside an empty array`, `a view starts at first + 4, past last (first + 2)`, `the view from first + 1, 3 long, goes past the end of an array of 3` (lengths stay counts), with ` in dimension 2` in an array of more than one, counted from 1 in declaration order (a row index into a grid says dimension 1); native records gained a position placeholder, and `fail_bounds` a record for "before first". The other run-time messages print no positions (`argument(k)`'s is a count, left for LN-1511). No repo program printed a position; eight stage 0 test programs' `show_index` helpers and one set test now print the distance from `first`, with the same output. Compared: Ada prints an index against bounds the array chose (`A'First`); C, Rust and Python print offsets from 0, Fortran and Lua from 1; Lane prints the distance from `first`, which needs no convention. LN-1511 (the hidden base) is not decided here. A view whose first bracket is a row index names no dimension in its messages, on both engines
 - Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 ("array out of bounds shows numbers": L1001 still says `index 4 is outside 0..2`, and in 2-D doesn't say which dimension)
 - Rules: R99, L1001; LN-1392, LN-1399
 
@@ -11192,7 +11192,7 @@ Titled "Wrong number of indices", it fires on `out__text + "..."` with "is an ar
 `a[first + 5__count_i]` on a size-3 array, `xs[last + 1__count_i]`, `(i / 0).round_toward_zero()`, `xs == ys` with lengths 3 and 4, and a loop bounded at 20 adding 1 to a value of range 0..10 each check clean and always stop; R100 says a certain failure is reported when checking.
 
 #### LN-1488: No warning for a condition that is always true or false
-- Status: decided (owner, 2026-12-02): an error, Lane's style for dead code (the owner: defensive code would make it a warning, but Lane treats it as an error); not built
+- Status: fixed (ff37b61, 83aa0fb): a condition always true or always false is L0728, an error naming the constant part and why: `if`/`else if` arms, `return`/`leave`/`restart` guards, a context's start condition, and each operand of `and`/`or`; verdicts from a literal `true`/`false`, both sides the same value (`n == n`), a remainder against its own divisor (day 3's `(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I`: "always below `COLUMNS__COUNT_I` ... a remainder is smaller than its divisor"), the ranges, or the relations. The reading is modular, as GNATprove's: a routine's own requires and ranges count, its callers' arguments don't, so a general routine called once with one size stays clean. Comparisons only of named configuration constants, literals and fixed capacities are left alone (DO-178C tells deactivated code, kept on purpose for another configuration, from dead code; GNAT stays quiet on such tests too), and a value from outside has its raw range, so validating input is never flagged. MISRA C rule 14.3 and GCC's `-Wtype-limits` were compared; Lane makes it an error, as decided. Programs changed: one, `common/assembunny.lane` (used by 2016 days 12, 23 and 25), whose operand-limit test after `number_in_word__count_i_n`'s own limit could never pass: dead, not a bug; eight stage 0 test programs whose `if true` and constant guards now test live values; the fuzz oracle turns the check off, as its programs test constants on purpose. No repo program had a real bug; the owner's day 3 copy is the one found. Identical arms and `x * 0`, `x + 0` are LN-1700
 - Source: help audit, 2026-11-30; owner, AoC 2026 day 3, 2026-12-25 (day 3's `(loop_walk.restarts() rem COLUMNS__COUNT_I) != COLUMNS__COUNT_I` is always true and checks cleanly; this error would have found the day's bug)
 - Rules: R100
 
@@ -11992,7 +11992,7 @@ conversion. Recommended: (a), since (b) would bring back the 0-or-1
 question at every such store; the help is to be fixed either way.
 
 #### LN-1652: Copying an array parameter into a local takes three lines, and two helps mislead
-- Status: open
+- Status: fixed (b66d80b, d70746c): the copy is one line, `variable copy__count_i[same as xs__count_i] range ? := xs__count_i;` (LN-058). A fixed-size local copied from a parameter whose length is known only when running, which stopped then unless the lengths were equal (L1011), is refused when compiling (L0877) unless `-- requires xs.capacity() == N;` states it; text is still copied by what it holds. Filling the rest was weighed and refused: nobody wrote the values past the parameter's. Compared: Ada checks the lengths when running (Constraint_Error), SPARK proves them from the subprogram's own precondition (Lane's choice, as for every check it settles when compiling), Rust makes the conversion fallible (`try_from`). L0615 on a parameter's `.capacity()` says it is known only when running and points at `[same as xs]`, and its general help says "not a parameter's"; L0606's help shows the copy form. One repo program changed: 2016 day 8 states its screen's lengths. A precondition on a later named dimension, which a call couldn't show, is LN-1702
 - Source: owner, AoC 2026 day 4, 2026-12-25 ("should it be possible to make a local copy of an array less verbosely?")
 - Rules: R22, L0606, L0615, L1011; LN-058
 
@@ -12311,3 +12311,60 @@ error in `lane check`; (c) as now. Compared: gofmt and rustfmt remove
 them; GNAT's `-gnatyb` style check and Python's pycodestyle (W293)
 flag them. Recommended: (a); a string can't run past a line's end, so
 trimming changes no value.
+
+#### LN-1700: Identical arms, `x * 0` and `x + 0` aren't reported
+- Status: open
+- Source: building LN-1488, 2026-12-25
+- Rules: R100; LN-1488
+
+LN-1488 built the condition half of its examples (L0728). Its other
+examples are still silent: an `if` whose arms are the same statements,
+and arithmetic that changes nothing or always gives the same value,
+`x * 0`, `x + 0`, `x * 1`. They are dead code of another kind: the test
+or the operation can be removed without changing what the program does.
+Options: (a) each an error, as L0728, naming what can be removed;
+(b) a warning; (c) as now. Compared: MISRA C rule 2.2 forbids operations
+whose removal changes nothing, GCC's `-Wduplicated-branches` flags the
+arms, clippy's `identity_op` and `erasing_op` flag `x + 0` and `x * 0`.
+Recommended: (a), with the operation's constant named, as L0728 names
+the condition's.
+
+#### LN-1701: L0728 doesn't use a relation about a nullable value
+- Status: open
+- Source: building LN-1488, 2026-12-25
+- Rules: R100, L0728; LN-1488
+
+`t.find(p)`'s result ends inside `t` only once it is present, and the
+condition check doesn't follow which tests showed a value present, so
+it leaves out every relation that names a nullable value (else
+`t.used() == 0`, tested before `COMMA is null`, was read as always
+false). A condition proved only by such a relation after its null test
+isn't reported. Expected: facts about a nullable value kept from where
+it is known present, as the ranges already narrow its interval.
+
+#### LN-1702: A precondition on a later named dimension couldn't be shown at a call
+- Status: fixed (b66d80b): the call's proof reads `grid.y.capacity()` from the argument's sizes, as it already read the first dimension's
+- Source: building LN-058, 2026-12-25
+- Rules: R56, R75, L0909; LN-034
+
+`-- requires grid__count_i.y.capacity() == 3__count_i;` on a routine
+taking `grid__count_i[x:, y:]` was L0909 at every call, even one passing
+`grid[x: 2, y: 3]`: "the ranges give no interval for
+grid__count_i.y.capacity()". Only the first dimension could be stated,
+so `[same as grid]` couldn't size a grid.
+
+#### LN-1703: `same as` covers only a copy of a parameter
+- Status: open
+- Source: building LN-058, 2026-12-25
+- Rules: R42, R75; LN-058
+
+LN-058's decision is built for a local that starts as a copy of an
+array parameter. Not built: a local of a parameter's shape with another
+starting value (`[same as xs] := { all := 0 }`, L0868 today), the shape
+of a local or of a dimension alone, and how an array result's size is
+stated (LN-058's second question; a function returning a `[same as xs]`
+text natively is L0701). Options: (a) a fill of the same shape, sized as
+the copy is; (b) also `same as` a local; (c) a result's size by
+`-- ensures result.capacity() == xs.capacity()`. Recommended: (a) and
+(c), which day 16's growing text and day 8's screen need; (b) adds
+little, as a local's size is a constant already.
