@@ -70,10 +70,13 @@ fn windows_builds() -> Vec<(String, Output, Output)> {
 /// address order inside `.text` and don't overlap, each `UNWIND_INFO` and
 /// each chain is where it should be, and the model of Windows' unwinder
 /// unwinds every instruction the program can reach, through the bytes as
-/// written. A build without `--debug-info` has no exception table.
+/// written. A build without `--debug-info` has no exception table. The
+/// same holds with `--debug-info=embedded`, whose tables follow the DWARF
+/// (LN-1633).
 #[test]
 fn the_tables_are_the_codes_own() {
-    for (name, plain, split) in windows_builds() {
+    let embedded = all_builds_placed(Target::WindowsX64, |_| DebugPlace::Embedded);
+    for (name, plain, split) in windows_builds().into_iter().chain(embedded) {
         assert_eq!(exception_table(&plain.exe), (0, 0), "{name}");
         let all = sections(&split.exe);
         let (text, pdata, xdata) = (

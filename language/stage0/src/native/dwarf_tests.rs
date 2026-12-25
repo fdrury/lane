@@ -848,9 +848,11 @@ pub(super) fn all_builds_placed(
 /// section-header fields (outside every loaded page), and the debug bytes
 /// start on a page no segment maps. PE: the image's own sections keep
 /// their names, addresses, sizes, flags and bytes; the debug sections
-/// follow them, read-only and discardable; the headers differ only in
-/// the count of sections, the string table's place, the image's size and
-/// (when the section table outgrows them) the headers' size.
+/// follow them, read-only and discardable, then `.pdata` and `.xdata`
+/// (LN-1633); the headers differ only in the count of sections, the
+/// string table's place, the initialized data's size, the image's size,
+/// the exception table and (when the section table outgrows them) the
+/// headers' size.
 #[test]
 fn debug_information_changes_no_loaded_byte() {
     for &target in ALL {
@@ -897,11 +899,29 @@ fn debug_information_changes_no_loaded_byte() {
                     }
                     let last = ps.last().unwrap();
                     let image_end = last.address + last.size.div_ceil(0x1000) * 0x1000;
-                    for s in &ds[ps.len()..] {
+                    // The DWARF sections, then the unwind tables (LN-1633),
+                    // read-only and kept.
+                    let extra = &ds[ps.len()..];
+                    let n = extra.len() - 2;
+                    for s in &extra[..n] {
                         assert!(s.name.starts_with(".debug_"), "{name}: {}", s.name);
                         assert_eq!(s.flags, 0x4200_0040, "{name}: {}", s.name);
                         assert!(s.address >= image_end);
                     }
+                    let unwind: Vec<_> = extra[n..].iter().map(|s| s.name.as_str()).collect();
+                    assert_eq!(unwind, [".pdata", ".xdata"], "{name}");
+                    let mut end = extra[n - 1].address;
+                    for s in &extra[n..] {
+                        assert_eq!(s.flags, 0x4000_0040, "{name}: {}", s.name);
+                        assert!(s.address > end, "{name}: {}", s.name);
+                        end = s.address;
+                    }
+                    let opt = u32_at(d, 0x3C) as usize + 24;
+                    assert_eq!(
+                        (u32_at(d, opt + 112 + 24), u32_at(d, opt + 112 + 28)),
+                        (extra[n].address - u64_at(d, opt + 24), extra[n].size),
+                        "{name}: the exception table is .pdata"
+                    );
                     // The headers: the same, but for the fields that
                     // describe the debug sections.
                     let pe = u32_at(p, 0x3C) as usize;
@@ -911,7 +931,9 @@ fn debug_information_changes_no_loaded_byte() {
                     for v in [&mut x, &mut y] {
                         v[pe + 6..pe + 8].fill(0); // NumberOfSections
                         v[pe + 8 + 4..pe + 8 + 8].fill(0); // PointerToSymbolTable
+                        v[opt + 8..opt + 12].fill(0); // SizeOfInitializedData
                         v[opt + 56..opt + 64].fill(0); // SizeOfImage, SizeOfHeaders
+                        v[opt + 112 + 24..opt + 112 + 32].fill(0); // the exception table
                     }
                     assert!(x == y, "{name}: a header field changed");
                 }

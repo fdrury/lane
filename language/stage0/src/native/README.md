@@ -572,6 +572,10 @@ signature come from a SHA-256 of both files, never the clock.
   sections), read-only and discardable. PE has no section the loader
   skips, so Windows maps them too, after the data; the headers differ as
   for the PDB's section, with the string table's place too (LN-1611).
+  `.pdata` and `.xdata` follow them, as in the PDB build (LN-1633), so a
+  debugger that walks the stack by the image's unwind tables finds them
+  here too, as in every executable MinGW's GCC and Clang write; they add
+  data directory 3 and `SizeOfInitializedData` to what differs.
 - **DWARF sections:** DWARF 4 (`dwarf.rs` says why not 5):
   `.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_str`,
   `.debug_ranges`, `.debug_loc`, `.debug_aranges` and `.debug_frame`. The compile unit
