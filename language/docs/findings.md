@@ -7957,6 +7957,61 @@ in a value's name. Notepad++ never coloured types. Expected, if the
 colour matters: the literal's form (`name {` after `:=`) and the `use`
 list, which a regex can see.
 
+#### LN-1770: Each offset recorded while compiling a routine must move with its code
+- Status: open
+- Source: laying out each routine's code as one stretch (LN-1732 (c)), 2026-12-25
+- Rules: related LN-1627, LN-1631, LN-1732, LN-444
+
+A routine is still compiled at its first call, in the middle of its
+caller, because the call needs what only compiling the callee finds
+(its result's type and capacity, its stack, its parameters); when it
+ends, its code moves to just before its caller's (`Asm::end_routine`).
+The encoder moves what it keeps (instruction starts, label and symbol
+references, bound labels), and the code generator moves the offsets it
+recorded for the debug information: the caller's own state
+(`FnState::moved`: its prologue, epilogues, failure paths, the
+instructions reached, the parameters loaded), the routines finished
+inside the moved one (`RoutineRecord::moved`) and the statements'
+starts. An offset kept anywhere else, and not added there, would still
+point where the code was before it moved. The code would stay right,
+since every jump, call and data reference goes through a label or a
+symbol the encoder moves, but the debug information or the listing
+would be wrong for each routine compiled at a call. A debug check
+catches two routines' code overlapping, not a wrong offset inside one;
+the listing and debug-information tests compare against the code for
+`values`, `fails` and the projects they build. Options: (a) as built;
+(b) the offsets kept relative to the routine's start, so nothing
+recorded inside a routine moves; (c) each routine compiled into a code
+buffer of its own and placed when the program is finished. Compared:
+GCC and Clang compile and emit one function at a time, since a C call
+needs only the callee's declaration, not facts from compiling it; Rust
+(LLVM) and Ada (GNAT, through GCC) do the same; Cranelift compiles each
+function into its own buffer, and Go's linker lays out functions the
+compiler built apart, which is (c). Recommended: (a) while the recorded
+offsets are this few; (c) if routines are ever compiled in parallel.
+
+#### LN-1771: The front end takes about a minute on one 328-line test program
+- Status: open
+- Source: running the native tests for LN-1770, 2026-12-25
+- Rules: related LN-1770
+
+`shared::AOC_2016_FIXES` in `main.rs` (the fixes found writing AoC
+2016 days 1 to 5: 328 lines, of which `main` is 240) takes a release
+build of 36a698b 52 s for `lane check`, 68 s for `lane ir`, 49 s for
+`lane flow` and 54 s for `lane build`, on a machine running other work
+too; the 115 programs of the projects that build natively took 3.5
+minutes all together, for both targets, plain and with `--debug-info`,
+8 at a time. So `differential::aoc_2016_fixes_match_the_vm` takes 529 s
+on its own in a debug build, the longest of `cargo test` by far, on
+main as with LN-1770's change. Every command is slow, so it is in what they share, the
+checker or something before it; which pass, and what in `main` makes
+it slow, isn't known. Options: (a) as it is; (b) find the pass, by
+timing each on this program, and make it linear in the length of a
+routine. Compared: rustc (`-Z time-passes`) and GCC (`-ftime-report`)
+report each pass's time, which is how such a pass is found; Lane has
+no such report (`lane timing` is the program's timing, not the
+compiler's). Recommended: (b).
+
 ## Certification
 
 #### LN-143: Do `and` and `or` stop early? (D1)
