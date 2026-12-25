@@ -7172,6 +7172,168 @@ request for it, so it would be another request of Lane's own,
 `stepBackOut`, and another button in the extension, as Step Back Into
 is.
 
+#### LN-1730: LLDB read a Lane routine's unwind codes with its frame too large, so `bt` stopped or skipped `start`
+- Status: fixed (2026-12-25, a4d1621): the reserve after `mov rbp, rsp` has no unwind code (`unwind.rs`); Windows' own `RtlVirtualUnwind` still walks `values` and `fails` from every instruction they run (`unwind_tests.rs`), and LLDB's `bt` reaches `start` (`lldb_tests.rs`)
+- Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1613, LN-1629), 2026-12-25
+- Rules: R110; related LN-1628, LN-1632
+
+The unwind codes described a Lane prologue as `push rbp; sub rsp, 16F;
+lea rbp, [rsp+16F]; sub rsp, N-16F` (LN-1632). Windows takes no notice
+of a reserve after `UWOP_SET_FPREG`: it sets rsp from rbp there,
+whatever the codes after it did. LLDB's reader of `.pdata` and `.xdata`
+adds every reserve to the frame's size, so past the `sub rsp` it looked
+for the return address and the saved registers N-16F bytes too high.
+For example, stopped at `values.lane:5` in `twice__metres_i`, `bt`
+showed that one frame (the caller's address came out 0) and `thread
+step-out` said "Could not create return address breakpoint"; stopped in
+`fail` in `fails`, `bt` went from `main` straight to
+`kernel32.dll`BaseThreadInitThunk`, without `start`. Now `bt` shows
+`twice__metres_i`, `main at values.lane:35`, `start + 64`, then
+Windows' own two frames, and step-out works. Compared: MSVC and Clang
+reserve the whole frame before setting the frame pointer (clang-cl 22
+with frame pointers writes `PUSH_NONVOL rbp; ALLOC_LARGE 368;
+SET_FPREG 0x80`), so neither writes a reserve after `UWOP_SET_FPREG`
+and LLDB never meets one; Rust goes through LLVM and does the same.
+
+#### LN-1731: LLDB put a breakpoint on a routine at its first statement written over several lines
+- Status: fixed (2026-12-25, a4d1621): each Lane routine's first statement row is `prologue_end` (`dwarf.rs`), as Clang marks it
+- Source: running LLDB 22.1.2 on `--debug-info=embedded` builds (LN-1613), 2026-12-25
+- Rules: related LN-1596
+
+LLDB keeps one row of a line table per address. Where two rows share
+one, it keeps the second and marks it the end of the prologue (a rule
+its source gives for GCC's tables), and with no `prologue_end` in
+the table it takes that mark for the end, if it is among the routine's
+first six rows. The rows of no length that LN-1596 gives a statement's
+later lines share the statement's address, so `b main` in `values`'
+DWARF build stopped at `main + 91 at values.lane:22`, the record
+written over lines 22 to 25, after the four statements of lines 18 to
+21 had run. Now it stops at `main + 39 at values.lane:18:5`. The PDB
+build stopped at line 18 already: CodeView has no rows of no length
+(LN-1626). Compared: Clang writes `prologue_end` on the first row after
+each prologue; GCC writes a row at a routine's start and another past
+its prologue, which share an address only when the prologue is empty,
+the case LLDB's rule is for.
+
+#### LN-1732: LLDB's PDB reader skips `S_SEPCODE`, so a routine's later stretches belong to no routine
+- Status: open
+- Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
+- Rules: related LN-1627, LN-1631
+
+A routine compiled in the middle of another (`twice__metres_i` in
+`values`' `main`, `bumped__count_i` in `fails`' `main`) splits it into
+stretches, and the PDB describes each later one with `S_SEPCODE`
+(LN-1627). LLDB's native PDB reader takes no notice of `S_SEPCODE`: its
+`main` covers the first stretch only (`image dump symfile`: `ranges =
+[0x140001aac-0x140001bdc)`), and an address in a later stretch has the
+public symbol of LN-1627 (b) and its line but no routine. So, in a later
+stretch (all of `fails`' `main` after its prologue): `frame variable`
+shows nothing, not even the values in r12 to r15 (`small__count_i`);
+`b main` sets three locations (LN-1631), the later two at `main + 27`
+and `main + 40` with no line shown, so a run stops in `main` three
+times; `step` on a call (`values.lane:36`) goes to the next stretch
+(`main at values.lane:36` again) and not into `total__count_i`; and
+`bt` has a frame that isn't there (`frame #1: 0x0000000000000096`
+before `start + 64`; `finish` then says the return address 0x96 isn't
+code), because for the frame it stopped in LLDB reads the stretch's
+instructions as a routine's entry and doesn't use its `.pdata` entry,
+which is right (`image show-unwind`: CFA = rbp + 16) and which it does
+use for the frames above. The DWARF build has none of this: one
+subprogram with `DW_AT_ranges`, whose twelve values LLDB lists at
+either later stretch. Options: (a) as built; (b) LN-1627's (c), each
+later stretch an `S_GPROC32` of its own (`main.part1`) with the
+routine's values described again, which LLDB reads as a routine
+(unchecked whether its `bt` from there is then right: it may still read
+the stretch as an entry); (c) no routine compiled in the middle of
+another, which changes the code of every plain build. Compared: MSVC
+writes `S_SEPCODE` only for code that profile-guided optimisation
+moves; GCC and Clang make split code a routine of its own
+(`main.cold`), which every reader understands, and Rust does as Clang.
+
+#### LN-1733: LLDB shows none of the main procedure's values in static memory from the PDB, and from DWARF only with `-g`
+- Status: open
+- Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
+- Rules: related LN-1125
+
+The main procedure keeps its values in static memory (LN-1125), but for
+those in r12 to r15: an `S_LDATA32` inside its `S_GPROC32` in the PDB,
+a variable at a `DW_OP_addr` in DWARF, as C describes a function's
+`static` values. LLDB's PDB reader shows no `S_LDATA32` inside a
+procedure: in `values` at line 34, `frame variable` (and `frame
+variable -g -s`) lists `distance__metres_i` and the three fixed-point
+values, and `frame variable sample__probe` says "use of undeclared
+identifier". It does the same to C: clang-cl 22's `static long long
+kept;` in a function isn't shown either. From DWARF, LLDB lists them
+only with `frame variable -g` (as STATIC), or by name; plain `frame
+variable` shows the four in registers. gdb's `info locals` lists them
+all. Options: (a) as built; (b) in the PDB, each also as a module-level
+`S_LDATA32`, which LLDB shows with `-g` (a name could then be both a
+module value's and the main procedure's); (c) the main procedure's
+values in its frame, as every other routine's (LN-1125's question, and
+a change to the code). Compared: C's `static` values in a function
+have the same gap in LLDB's PDB reader; Rust has no such values (its
+statics are module items).
+
+#### LN-1734: LLDB takes an array's length given as an expression for the expression's size
+- Status: open
+- Source: running LLDB 22.1.2 on `--debug-info=embedded` builds (LN-1613), 2026-12-25
+- Rules: related LN-1616, LN-1624
+
+In DWARF, an array whose length is known only when running (an array
+parameter, text's characters in use) has a `DW_AT_count` that is an
+expression reading its length word. LLDB doesn't evaluate it: it takes
+the expression's length in bytes for the count. A parameter passed five
+counts shows `(long long[3]) counts__count_i = ([0] = 7, [1] = 7,
+[2] = 7)` (`DW_OP_breg6`, an offset, `DW_OP_deref`: three bytes);
+`greeting__text[16__count_i]` holding "hello there" shows `(unsigned
+char[10]) greeting__text = "hello ther"` (`DW_OP_addr` and its 8 bytes,
+`DW_OP_deref`: ten), and the text passed on `words__text="hel"`.
+`values`' `counts__count_i` came out right only because it has three.
+gdb evaluates the expression. Options: (a) as built, right in gdb and
+wrong in LLDB; (b) each such count a reference to an artificial
+variable whose place is the length word, as Clang describes a C
+variable-length array (`DW_AT_count` naming `__vla_expr0`), which LLDB
+reads (by the variable's name, in the frame) and gdb too; the variable
+then also shows in `frame variable`, under a name to choose. Compared:
+Clang's form for C99's arrays is (b); Rust's slices are a structure of
+a pointer and a length, which LLDB shows through Rust's own formatters.
+
+#### LN-1735: The PDB's compile unit has no source file for LLDB
+- Status: open
+- Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
+- Rules: related LN-1587
+
+LLDB's native PDB reader takes a module's source file from its build
+information: an `S_BUILDINFO` in the module's symbols naming an
+`LF_BUILDINFO` in IPI, whose folder and file are `LF_STRING_ID`s. Lane's
+PDB has none (its IPI is empty), so LLDB's compile unit has `file =
+""`: `image dump line-table values.lane` says "No source filenames
+matched", and `image lookup -v` shows `CompileUnit: id = {0x00000000},
+file = ""`. Breakpoints by file and line, and the source shown at a
+stop, are right: they come from the lines' own file table. Compared:
+MSVC and Clang write `S_BUILDINFO` in every module (clang-cl 22: the
+folder, the compiler, `c.c`, the PDB and the command line), and LLDB
+names that unit `c.c`. To do: the three IPI records and the
+`S_BUILDINFO`, with the IPI hash stream hashing them.
+
+#### LN-1736: LLDB moves a breakpoint on a statement's later line to the next statement
+- Status: open
+- Source: running LLDB 22.1.2 on `--debug-info=embedded` builds (LN-1613), 2026-12-25
+- Rules: related LN-1596, LN-1626
+
+LLDB keeps one row per address (LN-1731), so it drops the rows of no
+length that LN-1596 (b) gives a statement's later lines, and `b
+values.lane:23`, inside the record written over lines 22 to 25,
+resolves to `main + 143 at values.lane:26:5`, the next statement, in
+the DWARF build as in the PDB build (LN-1626). gdb stops where the
+statement starts. Options: (a) as built: gdb gets LN-1596's (b), LLDB
+its (a); (b) no rows of no length, and gdb does as LLDB does; nothing
+else in a line table gives an address a second line. Compared: GCC and Clang
+write no rows of no length; a C statement's later line has rows only
+for code of its own (an argument computed there), so a breakpoint on it
+stops in the middle of the statement in both debuggers, or at the next
+line with code.
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27

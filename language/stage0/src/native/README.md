@@ -601,8 +601,11 @@ signature come from a SHA-256 of both files, never the clock.
   several lines that holds no statement has a statement row of no
   length, at its start, for each later line no statement starts on, so
   a breakpoint there stops where the statement starts, as in `lane
-  debug` (LN-1596); a PDB has one line per address, the statement's own
-  (LN-1626). The runtime and generated routines have no rows, so
+  debug` (LN-1596; gdb does, LLDB keeps one row per address and goes to
+  the next statement, LN-1736); a PDB has one line per address, the
+  statement's own (LN-1626). Each Lane routine's first statement row is
+  DWARF's `prologue_end`, where a breakpoint on the routine stops
+  (LN-1731). The runtime and generated routines have no rows, so
   stepping goes over them; code of no line is CodeView's hidden line
   (0xF00F00).
 - **Routines:** each Lane routine by its name as written, with its code
@@ -635,9 +638,11 @@ signature come from a SHA-256 of both files, never the clock.
   stack from every instruction that `values` and `fails` run. A Lane
   routine's prologue (`push rbp; mov rbp, rsp; sub rsp, N`, then
   `mov [rbp-8], r12` and so on) is described as the equivalent `push
-  rbp; sub rsp, 16F; lea rbp, [rsp+16F]; sub rsp, N-16F`, since
-  Windows counts saved registers up from `rsp`, not down from `rbp`
-  (F is the frame offset, enough 16-byte steps to cover the saves).
+  rbp; sub rsp, 16F; lea rbp, [rsp+16F]`, since Windows counts saved
+  registers up from `rsp`, not down from `rbp` (F is the frame offset,
+  enough 16-byte steps to cover the saves). The `sub rsp, N` has no
+  code: Windows would ignore one after the frame pointer, and LLDB
+  would add it to the frame (LN-1730).
   The runtime routines are described as their prologues are written
   (`start`: `sub rsp, 0x28`; `fail`: `push rbx; push rsi; sub rsp,
   0x88`); the routines that touch neither `rsp` nor a kept register
@@ -687,16 +692,67 @@ signature come from a SHA-256 of both files, never the clock.
 What the debuggers show, checked with gdb 10.2 on Windows (DWARF,
 `--debug-info=embedded`): breakpoints by `file.lane:line` and by routine,
 `next`, `step`, `finish`, `bt` with Lane names and lines, and every value
-above but fixed point, which gdb shows from 11 on (LN-1612). LLDB could
-not be run here (LN-1613), nor a debugger on Linux (LN-1614): WSL has
-`readelf` and `objdump`, which read the `.debug` file's sections, lines
-and DWARF without a warning, and the executable runs with
-`.gnu_debuglink`. No debugger that reads PDB could be run here (no
-Visual Studio, WinDbg or cdb; LLDB doesn't start, LN-1629): LLVM's tools
-read the PDB through the executable (`llvm-symbolizer --obj=x.exe 0x...`
-gives `x.lane:LINE` for every statement and names its routine;
-`llvm-readobj --coff-debug-directory` the record; `llvm-pdbutil dump
---all` every stream).
+above but fixed point, which gdb shows from 11 on (LN-1612). No debugger
+was run on Linux (LN-1614): WSL has `readelf` and `objdump`, which read
+the `.debug` file's sections, lines and DWARF without a warning, and the
+executable runs with `.gnu_debuglink`. There is no Visual Studio, WinDbg
+or cdb here; LLVM's tools read the PDB through the executable
+(`llvm-symbolizer --obj=x.exe 0x...` gives `x.lane:LINE` for every
+statement and names its routine; `llvm-readobj --coff-debug-directory`
+the record; `llvm-pdbutil dump --all` every stream).
+
+**LLDB** (22.1.2, LLVM's Windows build) reads both builds: the PDB with
+its native PDB reader, the default here (`image dump symfile` says
+`SymbolFile native-pdb`; with `LLDB_USE_NATIVE_PDB_READER=0` or
+`plugin.symbol-file.pdb.reader dia` it loads no symbols from the PDB at
+all), and the DWARF. LLVM's `lldb.exe` needs Python 3.11's
+`python311.dll` and standard library; with Python 3.11 installed by
+`uv python install 3.11`, from Git Bash:
+
+```sh
+PY="$APPDATA/uv/python/cpython-3.11.17-windows-x86_64-none"   # the folder uv made
+export PATH="$(cygpath -u "$PY"):$PATH" PYTHONHOME="$PY"
+"/c/Program Files/LLVM/bin/lldb.exe" -b \
+  -O "settings set interpreter.stop-command-source-on-error false" \
+  -o "b values.lane:5" -o run -o bt -o "frame variable" -o "thread step-out" -o kill values.exe
+```
+
+`lldb_tests.rs` runs these checks on `values` and `fails`, both builds,
+when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
+`LANE_LLDB_PYTHONHOME` the Python folder; otherwise the newest 3.11 that
+`uv` installed), and says it skipped them when not. What LLDB shows, on
+`values`, `fails` and `temperature`:
+
+- **Both builds:** breakpoints by `file.lane:line` and by routine (at
+  the first statement, LN-1731); `run`, `next`, `finish` and `thread
+  step-out` from a routine; `bt` from a Lane routine through
+  `main` to `start` (the PDB build through the unwind tables, LN-1730,
+  then Windows' own `BaseThreadInitThunk` and `RtlUserThreadStart`;
+  the DWARF build ends at `start`, the outermost frame), and from `fail`
+  through the routine whose check failed, at the check's line; `frame
+  variable` with parameters, locals, whole numbers, flags, choices
+  (`GREEN__COLOUR`), nullable values (`(value = 0, present = false)`),
+  records and arrays of a known length; `image lookup -a` names `main`
+  and its line in a later stretch (LN-1627). A breakpoint on a
+  statement's later line goes to the next statement (LN-1736), and in
+  the frame above `main` r12 to r15 show `main`'s values (LN-1630).
+  `step` goes into a call in the DWARF build only (below).
+- **PDB build:** fixed point as its stored whole number
+  (`(fixed_delta_0_05) level__metres_q = (stored = 47)`, LN-1625); an
+  array or text parameter as a pointer (LN-1624; `parray 3
+  counts__count_i` shows the elements); none of the main procedure's
+  values in static memory (LN-1733); and in a routine's later stretch
+  (all of `fails`' `main`) no values, a frame in `bt` that isn't there,
+  and `step` that doesn't go into the call (every call in these three
+  programs is in one: each routine was compiled at its first call),
+  because LLDB skips `S_SEPCODE` (LN-1732); `b main` on a split `main`
+  sets a location per stretch (LN-1631). The compile unit has no file
+  name (LN-1735).
+- **DWARF build:** fixed point not at all (`(void) level__metres_q =
+  <type does not have a size>`, and a record's fixed-point field is
+  left out, LN-1612); an array whose length is known only when running
+  with the wrong length (LN-1734); the main procedure's values in static
+  memory only with `frame variable -g` (LN-1733).
 
 ## Stack
 
