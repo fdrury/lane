@@ -483,7 +483,7 @@ pub fn load_spliced(
                     .filter(|q| q.clock.is_some() && q.shown() != p.shown()),
                 None => Some(p),
             };
-            if let (Some(q), Some((_, root))) = (owner, ld.root.as_ref()) {
+            if let (Some(q), Some((root_shown, root))) = (owner, ld.root.as_ref()) {
                 ld.clock = q.clock.as_ref().map(|c| c.value.clone());
                 has_tasks = ld.clock.is_some();
                 if has_tasks {
@@ -491,7 +491,17 @@ pub fn load_spliced(
                     tasks_of = Some(q.shown());
                 }
                 if p.tests.is_some() {
-                    tested_file = Some(root.join(q.file()));
+                    // Read from the canonical root, named from the root as
+                    // shown, as the test program's own file is named
+                    // (LN-1740): a canonical path on Windows is a verbatim
+                    // one (`\\?\C:\...`), which no editor writes.
+                    let shown = q
+                        .path
+                        .value
+                        .iter()
+                        .fold(root_shown.clone(), |at, part| at.join(part))
+                        .with_extension("lane");
+                    tested_file = Some((shown, root.join(q.file())));
                 }
             }
         }
@@ -513,12 +523,12 @@ pub fn load_spliced(
     // one program: its own file is file 0, whose routines alone drive the
     // system.
     let tests = tested_file.as_ref().and(tasks_of.clone());
-    if let Some(tested) = &tested_file {
+    if let Some((shown, tested)) = &tested_file {
         let text = std::fs::read_to_string(tested)
-            .map_err(|e| format!("cannot read `{}`: {e}", tested.display()))?;
+            .map_err(|e| format!("cannot read `{}`: {e}", shown.display()))?;
         let id = file_id(ld.sources.files.len())?;
         ld.sources.files.push(SourceFile {
-            path: tested.display().to_string(),
+            path: shown.display().to_string(),
             source: text.clone(),
         });
         let mut other = parse_file_with(&text, id, &ld.limits);

@@ -1014,3 +1014,28 @@ procedure fed(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
         );
     }
 }
+
+/// LN-1740: the file a test program tests is named from the project's
+/// folder as given, as the test program's own file is, not by its
+/// canonical path (on Windows a verbatim one, `\\?\C:\...`), so `lane
+/// run`'s messages about it and `lane debug`'s frames name it as an
+/// editor does.
+#[test]
+fn a_tested_file_is_named_as_the_test_programs_own_file_is() {
+    let wrong = "procedure helper(void) {\n    x__count_i := 1__count_i;\n    return;\n}\n";
+    let dir = project("tested-name", "", wrong, RUN_ONLY);
+    let path = dir.join("test.lane");
+    let l = crate::project::load(&path, RUN_ONLY).unwrap();
+    let expected = dir.join("sys.lane").display().to_string();
+    assert_eq!(l.sources.files[0].path, path.display().to_string());
+    assert_eq!(l.sources.files[1].path, expected);
+    assert!(!l.sources.files[1].path.starts_with(r"\\?\"));
+    // The error in it is shown at that name.
+    let d = errors(&l)
+        .into_iter()
+        .find(|d| d.span.file == 1)
+        .unwrap_or_else(|| panic!("{:#?}", l.diags));
+    let shown = l.sources.render(d);
+    assert!(shown.contains(&format!("--> {expected}:2:")), "{shown}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

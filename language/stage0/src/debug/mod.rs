@@ -2288,18 +2288,10 @@ fn capabilities() -> Json {
 }
 
 /// A path made absolute and plain: from the current folder, with `.` and
-/// `..` taken out, as an editor names a file. A Windows path the loader
-/// made canonical (`\\?\C:\...`, a test program's tested file, LN-1740)
-/// is named as an editor names it, `C:\...`.
+/// `..` taken out, as an editor names a file. The loader names every file
+/// from the program's path as given (a test program's tested file too,
+/// LN-1740), so none is a canonical Windows path (`\\?\C:\...`).
 fn absolute(path: &str) -> String {
-    let path = match path.strip_prefix(r"\\?\") {
-        Some(rest) if cfg!(windows) => match rest.strip_prefix("UNC\\") {
-            Some(share) => format!(r"\\{share}"),
-            None => rest.to_string(),
-        },
-        _ => path.to_string(),
-    };
-    let path = path.as_str();
     let p = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let mut plain = PathBuf::new();
     for c in p.components() {
