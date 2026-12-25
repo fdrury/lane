@@ -12377,3 +12377,18 @@ stored into a difference (and back) still writes `x - start__kelvin_i`
 or `start__kelvin_i + x`, a name the program doesn't have. Expected: a
 help from the program's names, or one that says "another reading" in
 words.
+
+#### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
+- Status: open
+- Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
+- Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
+
+Nine of 2,000 seeds give a program the checker refuses, so
+`random_programs_agree_on_every_engine` fails with them: L0625 (seeds
+675, 1131, 1398, 1653, 1781: constant arithmetic past 64 bits, such as
+`-9223372036854775807 * 4`) and L0724 (seeds 660, 892, 1589, 1745: a
+constant quotient always outside a parameter's range, such as `-4` into
+`0 .. 100`). Seeds 660 and 675 fail the same way on main (9f32562), so
+it is not LN-1655's. The default 200 seeds pass. Expected: the generator
+keeps constant arithmetic within 64 bits and an argument within its
+parameter's range, as it does for values known only when running.
