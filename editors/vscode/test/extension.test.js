@@ -3,9 +3,9 @@
 //   node editors/vscode/test/extension.test.js
 // It activates extension.js, then types a context's `{` (LN-1529, LN-1658),
 // presses Enter in a continued statement (LN-1667), and asks for names in
-// a hole (LN-1673), checking the text and cursor each leaves; and runs the
-// Step Back Into and Step Back Out commands (LN-1620, LN-1642), checking
-// the request each sends.
+// a hole (LN-1673), checking the text and cursor each leaves; asks what a
+// hover sends the debugger (LN-1727); and runs the Step Back Into and Step
+// Back Out commands (LN-1620, LN-1642), checking the request each sends.
 'use strict';
 
 const assert = require('assert');
@@ -70,6 +70,12 @@ const vscode = {
     }
   },
   CompletionItemKind: { Variable: 5, Constant: 20, Function: 2 },
+  EvaluatableExpression: class {
+    constructor(range, expression) {
+      this.range = range;
+      this.expression = expression;
+    }
+  },
   OverviewRulerLane: { Right: 4 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   DebugConfigurationProviderTriggerKind: { Dynamic: 2 },
@@ -99,6 +105,10 @@ const vscode = {
     },
     registerCompletionItemProvider: (lang, provider, ...chars) => {
       providers.completion = { provider, chars };
+      return disposable();
+    },
+    registerEvaluatableExpressionProvider: (lang, provider) => {
+      providers.evaluatable = { lang, provider };
       return disposable();
     },
   },
@@ -275,6 +285,16 @@ async function typeBrace(text, options) {
       ['rows__count_i', 'parameter'],
     ]);
     assert.strictEqual(providers.completion.provider.provideCompletionItems(doc, new Position(3, 5)), undefined);
+  });
+
+  await test('a hover asks the debugger for the whole path under the mouse (LN-1727)', async () => {
+    assert.strictEqual(providers.evaluatable.lang, 'lane');
+    const doc = documentOf(['procedure p(sample__probe) {', '    write_output("{sample__probe.level__metres_q}");', '    x := 1;', '}']);
+    const e = providers.evaluatable.provider.provideEvaluatableExpression(doc, new Position(1, 37));
+    assert.strictEqual(e.expression, 'sample__probe.level__metres_q');
+    assert.deepStrictEqual([e.range.start.line, e.range.start.character, e.range.end.character], [1, 19, 48]);
+    // Nothing there: VS Code's own word.
+    assert.strictEqual(providers.evaluatable.provider.provideEvaluatableExpression(doc, new Position(2, 6)), undefined);
   });
 
   await test('Step Back Into and Step Back Out send their requests to the focused Lane session (LN-1620, LN-1642)', async () => {
