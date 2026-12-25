@@ -439,6 +439,26 @@ impl<'a> Vm<'a> {
         Ok(if gives { Some(self.pop()) } else { None })
     }
 
+    /// Run routine `func` from instruction `pc`, with its locals and the
+    /// module values given, until it returns: the value it leaves on the
+    /// stack. `lane debug` evaluates an expression this way (LN-1591): one
+    /// statement of a routine it made up, on a VM of its own, so the
+    /// program it stopped is never touched.
+    pub fn debug_evaluate(
+        &mut self,
+        func: u32,
+        pc: u32,
+        locals: Vec<Value>,
+        globals: Vec<Value>,
+    ) -> R<Option<Value>> {
+        self.globals = globals;
+        self.globals.resize(self.ir.globals as usize, Value::Int(0));
+        let argc = locals.len();
+        self.stack.extend(locals);
+        self.run_with(pc, Some(func), argc)?;
+        Ok(self.stack.pop())
+    }
+
     fn slot_mut(&mut self, slot: Slot) -> &mut Value {
         match slot {
             Slot::Local(i) => {

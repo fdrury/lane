@@ -5186,8 +5186,20 @@ comes first, and the VS Code extension starts it as its debugger
   for that session alone (LN-1595). It
   gives breakpoints on a line, stepping a statement at a time (over,
   into, out), pause, the call stack, the locals and module values, and
-  hover on a name or a path (`a.b`, `x[first + 2]`; not an expression,
-  LN-1591). A local is shown in the block that declares it, once its
+  any Lane expression in the Debug Console and watches
+  (`a__count_i + 1__count_i`, `x__text.used()`, a call of one of the
+  program's functions; LN-1591): the debugger puts it, as a statement
+  of its own, where the frame is stopped, checks and lowers the program
+  so (so it sees the names in scope there, and Lane's rules and their
+  codes apply), and runs it on a VM of its own with copies of the
+  frame's values, so the program is never changed. It is checked as a
+  function's body is, so it calls no procedure and touches nothing
+  outside (R37); a check that fails in it is its error, and it stops
+  after a million statements. Hover takes a name, a path (`a.b`,
+  `x[first + 2]`), and an expression that calls no routine. Compared:
+  gdb and Delve evaluate their language's expressions with an
+  interpreter of their own; Lane's reuses the checker and the VM, so
+  an expression means what it means in the program. A local is shown in the block that declares it, once its
   declaration has run (a for-each's item in its loop); one declared with
   no value shows `not assigned yet` until it is stored. A value is shown under its name as written, so its unit
   comes with it, and as a hole writes it (`distance__metres_i =

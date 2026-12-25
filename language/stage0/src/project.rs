@@ -423,6 +423,18 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
 
 /// `load`, for a chosen target and profile.
 pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded, LoadError> {
+    load_spliced(path, source, options, &mut |_| {})
+}
+
+/// `load_with`, with `splice` given the file's own program as parsed,
+/// before anything checks it: `lane debug` adds the routine it makes up to
+/// evaluate an expression in (LN-1591).
+pub fn load_spliced(
+    path: &Path,
+    source: &str,
+    options: &Options,
+    splice: &mut dyn FnMut(&mut Program),
+) -> Result<Loaded, LoadError> {
     let shown_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     let dir = canonical_dir(&shown_dir)?;
     let mut ld = Loader {
@@ -496,6 +508,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
+    splice(&mut parsed.program);
     // LN-1265: a test program is compiled with the program it tests, as
     // one program: its own file is file 0, whose routines alone drive the
     // system.

@@ -572,6 +572,9 @@ pub struct Report {
     /// stands gives it: the recipe it is in (`None` for the program), its
     /// place, and its unit and letter (`metres_i`).
     pub named: Vec<(Option<String>, Span, String)>,
+    /// `lane debug`'s expression's unit (empty if it isn't a measurement)
+    /// and its delta's N (LN-1591, `Program::evaluated`).
+    pub evaluated: Option<(String, u64)>,
 }
 
 /// L0311's help (LN-1144): each bare number named in the unit of where it
@@ -674,6 +677,10 @@ struct UnitChecker {
     floats_fixed: Vec<(usize, Rounding, u64)>,
     /// The bakery's clock unit (LN-509), if it names one.
     clock: Option<String>,
+    /// `lane debug`'s expression (`Program::evaluate`), and its unit and
+    /// delta once checked (`Report::evaluated`).
+    evaluate: Option<Span>,
+    evaluated: Option<(String, u64)>,
 }
 
 //// The recipes' units, for working out a format's conversion before the
@@ -777,6 +784,8 @@ impl UnitChecker {
             fixed_floats: Vec::new(),
             floats_fixed: Vec::new(),
             clock: None,
+            evaluate: None,
+            evaluated: None,
         }
     }
 }
@@ -785,6 +794,7 @@ impl UnitChecker {
 pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
     let mut c = UnitChecker::new();
     c.clock.clone_from(&program.clock);
+    c.evaluate = program.evaluate;
     c.find_arrays(program);
     // Imported functions and constants (R26) are checked in their module;
     // here only their signatures count.
@@ -964,6 +974,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         fixed_floats: c.fixed_floats,
         floats_fixed: c.floats_fixed,
         named: c.named,
+        evaluated: c.evaluated,
     };
     (c.diags, report)
 }
@@ -978,6 +989,7 @@ fn delta_den(d: &Option<Delta>) -> Option<u64> {
 /// engines and native code convert it where it is stored (R25). Run on the
 /// program `check` saw, before anything else changes it.
 pub fn apply(program: &mut Program, report: &Report) {
+    program.evaluated.clone_from(&report.evaluated);
     if !report.holes.is_empty() {
         let mut h = HoleConversions(report.holes.iter().copied().collect());
         crate::walk::walk_items(&mut h, &mut program.items);
@@ -4412,7 +4424,16 @@ impl UnitChecker {
                 self.target = None;
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => {
-                self.expr(e);
+                let u = self.expr(e);
+                // `lane debug`'s expression (LN-1591): its unit and delta
+                // show with its value.
+                if self.evaluate == Some(e.span) {
+                    let unit = match &u {
+                        U::Dim { .. } => self.unit_text(&u),
+                        _ => String::new(),
+                    };
+                    self.evaluated = Some((unit, u.den()));
+                }
             }
             StmtKind::Return { value, cond } => {
                 if let Some(c) = cond {
