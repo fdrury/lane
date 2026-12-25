@@ -3,7 +3,9 @@
 //   node editors/vscode/test/extension.test.js
 // It activates extension.js, then types a context's `{` (LN-1529, LN-1658),
 // presses Enter in a continued statement (LN-1667), and asks for names in
-// a hole (LN-1673), checking the text and cursor each leaves.
+// a hole (LN-1673), checking the text and cursor each leaves; and runs the
+// Step Back Into and Step Back Out commands (LN-1620, LN-1642), checking
+// the request each sends.
 'use strict';
 
 const assert = require('assert');
@@ -44,6 +46,7 @@ class Selection extends Range {
 const listeners = {};
 const providers = {};
 const settings = {};
+const commands = {};
 const on = (name) => (f) => {
   (listeners[name] = listeners[name] || []).push(f);
   return { dispose() {} };
@@ -103,7 +106,12 @@ const vscode = {
     registerDebugAdapterDescriptorFactory: disposable,
     registerDebugConfigurationProvider: disposable,
   },
-  commands: { registerCommand: disposable },
+  commands: {
+    registerCommand: (id, f) => {
+      commands[id] = f;
+      return disposable();
+    },
+  },
 };
 
 /** A document over `lines`, which edits change in place. */
@@ -267,6 +275,27 @@ async function typeBrace(text, options) {
       ['rows__count_i', 'parameter'],
     ]);
     assert.strictEqual(providers.completion.provider.provideCompletionItems(doc, new Position(3, 5)), undefined);
+  });
+
+  await test('Step Back Into and Step Back Out send their requests to the focused Lane session (LN-1620, LN-1642)', async () => {
+    const sent = [];
+    const session = { id: 's1', type: 'lane', customRequest: (command, args) => sent.push([command, args]) };
+    vscode.debug.activeDebugSession = session;
+    vscode.debug.activeStackItem = { session, threadId: 1, frameId: 4 };
+    await commands['lane.stepBackInto']();
+    await commands['lane.stepBackOut']();
+    assert.deepStrictEqual(sent, [
+      ['stepBackInto', { threadId: 1 }],
+      ['stepBackOut', { threadId: 1 }],
+    ]);
+    // Refused (in the main procedure, say): VS Code shows why.
+    const shown = [];
+    vscode.window.showErrorMessage = (m) => shown.push(m);
+    session.customRequest = () => Promise.reject(new Error('this is the main procedure'));
+    await commands['lane.stepBackOut']();
+    assert.deepStrictEqual(shown, ['Lane: Step Back Out: this is the main procedure']);
+    vscode.debug.activeDebugSession = undefined;
+    vscode.debug.activeStackItem = undefined;
   });
 
   console.log(`${passed} test(s) passed`);

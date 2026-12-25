@@ -36,9 +36,16 @@ use crate::vm::VmState;
 /// The statements between snapshots at first.
 pub const INTERVAL: u64 = 10_000;
 
-/// The memory snapshots may hold, estimated as the values they keep that
-/// the others don't share, at the size of a VM value each.
+/// The memory snapshots and the recorded inputs may hold unless the
+/// launch's `stepBackMemory` says otherwise (LN-1603): estimated as the
+/// values the snapshots keep that the others don't share, at the size of
+/// a VM value each, and the bytes recorded. It is an estimate, not the
+/// memory allocated: a record's or an array's own header, a vector's
+/// spare capacity and the frames aren't counted.
 pub const BUDGET: usize = 256 << 20;
+
+/// The most `stepBackMemory` may give, in MiB: 64 GiB.
+pub const MAX_BUDGET_MEBIBYTES: i64 = 65_536;
 
 /// Each built-in result that came from outside, in the order the run
 /// came to them, and how far a replay has got.
@@ -236,6 +243,8 @@ pub struct Snapshots {
     cells: usize,
     interval: u64,
     next: u64,
+    /// The memory they and the recorded inputs may hold ([`BUDGET`]).
+    budget: usize,
 }
 
 impl Default for Snapshots {
@@ -246,11 +255,24 @@ impl Default for Snapshots {
             cells: 0,
             interval: INTERVAL,
             next: 0,
+            budget: BUDGET,
         }
     }
 }
 
 impl Snapshots {
+    /// Keep them and the recorded inputs within `bytes` (the launch's
+    /// `stepBackMemory`).
+    pub fn set_budget(&mut self, bytes: usize) {
+        self.budget = bytes;
+    }
+
+    /// The memory they may hold.
+    #[cfg(test)]
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
     /// Is a snapshot due at position `pos`, in the module values' code or
     /// the main procedure? One is taken at the first statement, at the
     /// main procedure's first, and every so often after the last.
@@ -272,7 +294,7 @@ impl Snapshots {
         self.cells += snapshot.cells;
         self.next = snapshot.pos + self.interval.max(snapshot.cells as u64);
         self.list.push(snapshot);
-        while self.bytes() + tape > BUDGET && self.thin() {}
+        while self.bytes() + tape > self.budget && self.thin() {}
     }
 
     /// Drop every other snapshot but the first of each part of the run

@@ -177,8 +177,9 @@ function debugConfiguration(config, file) {
   return c;
 }
 
-// Where Step Back Into (LN-1620) sends `stepBackInto`: the focused Lane
-// debug session and the thread VS Code has in focus. `item` is
+// Where Step Back Into (LN-1620) and Step Back Out (LN-1642) send
+// `stepBackInto` and `stepBackOut`: the focused Lane debug session and
+// the thread VS Code has in focus. `item` is
 // `vscode.debug.activeStackItem` (a thread or a stack frame, both with
 // `session` and `threadId`; VS Code 1.90 and later, undefined before or
 // when nothing is focused), `session` is `vscode.debug.activeDebugSession`.

@@ -1002,12 +1002,13 @@ pub fn audit() -> bool {
 }
 
 thread_local! {
-    /// `--audit-checks` for this thread alone (a test's).
+    /// `--audit-checks` for this thread alone (a test's, or a debugging
+    /// session's).
     static AUDIT_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Audit the checks the ranges left out on this thread only (tests).
-#[cfg(test)]
+/// Audit the checks the ranges left out on this thread only: a test's,
+/// or a `lane debug` session's (`auditChecks`, LN-1595).
 pub fn set_audit_here(on: bool) {
     AUDIT_HERE.with(|a| a.set(on));
 }
@@ -1024,18 +1025,19 @@ pub fn set_keep_checks(on: bool) {
 }
 
 /// Is `--keep-checks` on (by `set_keep_checks`, or on this thread alone,
-/// a test's)?
+/// a test's or a debugging session's)?
 pub fn keep_checks() -> bool {
     KEEP.load(std::sync::atomic::Ordering::Relaxed) || KEEP_HERE.with(|k| k.get())
 }
 
 thread_local! {
-    /// `--keep-checks` for this thread alone (a test's).
+    /// `--keep-checks` for this thread alone (a test's, or a debugging
+    /// session's).
     static KEEP_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Keep every run-time check on this thread only (tests).
-#[cfg(test)]
+/// Keep every run-time check on this thread only: a test's, or a `lane
+/// debug` session's (`keepChecks`, LN-1595).
 pub fn set_keep_checks_here(on: bool) {
     KEEP_HERE.with(|k| k.set(on));
 }

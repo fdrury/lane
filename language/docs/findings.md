@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1642 | 34 | 1 | 4 | 21 | 0 | 0 | 0 | 60 |
+| Tooling | 140-1703 | 33 | 1 | 4 | 26 | 0 | 0 | 0 | 64 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1674 | 30 | 12 | 10 | 20 | 1 | 0 | 0 | 73 |
-| **Total** | | **341** | **61** | **130** | **428** | **9** | **1** | **2** | **972** |
+| Advent of Code 2026 feedback | 1514-1693 | 15 | 13 | 7 | 43 | 1 | 0 | 0 | 79 |
+| **Total** | | **325** | **62** | **127** | **456** | **9** | **1** | **2** | **982** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6573,7 +6573,7 @@ no static type in the IR either, so its type shows as its value's kind
 in the IR.
 
 #### LN-1595: The debugger takes no `--target` or `--keep-checks`
-- Status: open
+- Status: fixed (2026-12-25, fe30c30): the launch's `target`, `keepChecks` and `auditChecks`, for that session alone
 - Source: building `lane debug --dap` (LN-1584), 2026-12-06
 - Rules: related LN-524, LN-1129
 
@@ -6599,7 +6599,7 @@ Delve take (a) for a line with no code of its own; most editors' users
 expect (b).
 
 #### LN-1600: The debugger shows an outcome as the record it is lowered to
-- Status: open
+- Status: fixed (2026-12-25, fe30c30): an outcome shows by its member, its payloads as a call gives them, opened into that member's payloads only
 - Source: building stepping backwards in `lane debug --dap` (LN-1585), 2026-12-11
 - Rules: related LN-1584, LN-1594
 
@@ -6659,6 +6659,15 @@ further. The recorded inputs are never dropped: a program that reads
 more than the budget from files keeps them all. Nothing in the launch
 sets the budget. To do, if a program needs it: a `stepBackMemory`
 launch field, and a measure of the real allocation.
+
+On branch `vmdebug` (fe30c30): the `stepBackMemory` launch field (MiB,
+1 to 65,536, 256 without it) sets the budget for its session, and the
+VS Code extension offers it. The size is still the estimate above, not
+measured: a record's or an array's own header, a vector's spare
+capacity and the frames aren't counted, so the memory used is somewhat
+more than the budget says. Measuring it would take a counting global
+allocator, which would slow `lane run` too, or the process's own
+memory figures, which count everything else the debugger holds.
 #### LN-1610: Where debug information goes: asked for, always, or in a file of its own
 - Status: fixed (d5552a9, dbc45cf): decided (owner, 2026-12-11) (c), in a file of its own beside the executable, written only with `--debug-info` (c2), since naming it costs more than a pointer (Windows: a debug directory entry and a CodeView record in a section of their own, a mapped page more and four header fields, LN-1621; Linux: `.gnu_debuglink`, `.shstrtab` and section headers, none loaded); `x.pdb` on Windows, `x.debug` on Linux; `--debug-info=embedded` keeps DWARF in the executable for tools that read it only there (board probes)
 - Source: building `lane build --debug-info` (LN-1586), 2026-12-11
@@ -7154,7 +7163,7 @@ extension and the compiler are in one repository and built together;
 (b) once the extension is published on its own.
 
 #### LN-1642: No step back out of a routine
-- Status: open
+- Status: fixed (2026-12-25, fe30c30, 807aa5b): `stepBackOut` in `lane debug --dap`, sent by a Step Back Out button in the VS Code extension; refused in the main procedure
 - Source: building Step Back Into (LN-1620), 2026-12-12
 - Rules: related LN-1585, LN-1602, LN-1620
 
@@ -7171,6 +7180,79 @@ Time Travel Debugging `g-u`, and Delve `rev stepout`; DAP has no
 request for it, so it would be another request of Lane's own,
 `stepBackOut`, and another button in the extension, as Step Back Into
 is.
+
+#### LN-1700: Step Out from a routine a module value calls runs to the end
+- Status: fixed (fe30c30): such a routine is one level deeper than the module values' code (`debug::level`), as a routine the main procedure calls is one deeper than it
+- Source: building Step Back Out (LN-1642), 2026-12-25
+- Rules: related LN-1584, LN-1602, LN-1642
+
+The debugger counted how deep the program is by its routines running,
+with the module values' code at the main procedure's level, 1. A
+routine that code calls (`constant BASE__COUNT_I :=
+doubled__count_i(4__count_i);`) was then at level 1 too, so Step Out
+from it waited for a statement shallower than 1, which never comes, and
+ran on to the next breakpoint or the end; Step Over in it stopped at the
+module values' next statement as if it were in the same routine; and
+Step Back Out had no caller to go to. Now that code is level 1 and a
+routine it calls level 2. Compared: gdb, Delve and debugpy step by
+frames, and a static initializer's call (C++'s, Go's `init`) has its
+caller's frame below it, so Step Out returns to it.
+
+#### LN-1701: A routine a module value calls shows no caller in the call stack
+- Status: fixed (fe30c30): below it, a `module values` frame at the call (`debug::frames_of`)
+- Source: building Step Back Out (LN-1642), 2026-12-25
+- Rules: related LN-1584, LN-1700
+
+Stopped in a routine that the module values' code called, the call
+stack showed that routine alone: the code that gives module values
+theirs has no frame in the VM, so nothing showed where the call was
+made or that the main procedure hadn't started. It is now shown below
+the routine as `module values`, at the call, with the module values to
+look at. Compared: gdb shows a C++ static initializer's caller as
+`__static_initialization_and_destruction_0` and the runtime's frames
+below it; Delve shows a Go package's `init` with the runtime's frames
+below it.
+
+#### LN-1702: Step Out in the main procedure runs on; Step Back Out there is refused
+- Status: open
+- Source: building Step Back Out (LN-1642), 2026-12-25
+- Rules: related LN-1584, LN-1642
+
+In the main procedure, which nothing called, Step Back Out is refused
+with a message, as gdb's `reverse-finish` is in the outermost frame.
+Step Out there runs on to the next breakpoint or the end, as debugpy's
+and VS Code's JavaScript debugger's do; gdb's `finish` refuses it
+instead ("not meaningful in the outermost frame"). For example, stopped
+on `main`'s third statement, Shift+F11 ends the program, while Step
+Back Out says no and stays. Options: (a) as built, each as its nearest
+model does; (b) both refused in the main procedure, as gdb does; (c)
+both go to an end: Step Out to the program's end, Step Back Out to its
+start, as Reverse Continue with no breakpoint goes to the start.
+Recommended: (a), since a person pressing Shift+F11 in VS Code expects
+the run to go on, and going back to the start is already Reverse
+Continue's.
+
+#### LN-1703: gdb and Windows debuggers show an outcome as the record it is lowered to
+- Status: open
+- Source: building LN-1600 in `lane debug`, 2026-12-25
+- Rules: related LN-1586, LN-1587, LN-1600
+
+`lane debug` now shows an outcome by its member, opened into that
+member's payloads only (LN-1600). The debug information `lane build
+--debug-info` writes describes the record an outcome is lowered to
+(`outcomes.rs`), as for any record (`native/codegen/debuginfo.rs` has no
+case for outcomes), so gdb shows `write_result` as a structure whose
+first field is the hidden `member__write_result member` and then every
+member's payloads, the others' empty beside the one that counts. Read
+from the code, not tried in gdb. Options: (a) as built; (b) in DWARF,
+a variant part (`DW_TAG_variant_part` with the member field as its
+discriminant, a `DW_TAG_variant` per member holding its payloads), which
+is how Rust describes its enums and gdb and LLDB show them by their
+variant; PDB has no variant, so there a union of one structure per
+member, as Rust writes for Windows, which Visual Studio shows with all
+members unless a natvis file picks one. Recommended: (b) once outcomes
+overlap their payloads (the planned tag plus largest payload), since
+the layout and the description should change together.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's

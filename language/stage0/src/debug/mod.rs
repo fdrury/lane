@@ -21,7 +21,10 @@
 //! outside recorded the first time (`replay.rs`). `stepBack` steps back
 //! over a call (LN-1602 (b)); `stepBackInto`, a request of Lane's own
 //! that DAP doesn't have, steps back into one (LN-1620), as gdb's
-//! `reverse-step`, Delve's `rev step` and WinDbg's `t-` do.
+//! `reverse-step`, Delve's `rev step` and WinDbg's `t-` do; and
+//! `stepBackOut`, another, back out of the routine to the statement that
+//! called it (LN-1642), as gdb's `reverse-finish`, Delve's `rev
+//! stepout` and WinDbg's `g-u` do.
 //!
 //! Compared: Go's Delve (`dlv dap`) and Python's debugpy speak DAP
 //! themselves, as this does, and an editor's extension only starts
@@ -244,6 +247,10 @@ struct Launch {
     exit_codes: Vec<u8>,
     warnings: Vec<Diagnostic>,
     stop_on_entry: bool,
+    /// What the ranges proved, for `auditChecks`: a check left out as
+    /// proved that fails is a soundness failure (L1090), as `lane run
+    /// --audit-checks` reports it.
+    ranges: crate::ranges::Report,
 }
 
 /// Standard input, read from the launch's `input` file: shared by every
@@ -530,9 +537,8 @@ impl Session {
             "setExceptionBreakpoints" => self.wire.respond(request, Json::obj([])),
             "pause" | "configurationDone" => self.wire.respond(request, Json::obj([])),
             "stackTrace" | "scopes" | "variables" | "evaluate" | "exceptionInfo" | "continue"
-            | "next" | "stepIn" | "stepOut" | "stepBack" | "stepBackInto" | "reverseContinue" => {
-                self.wire.fail(request, "the program is not stopped")
-            }
+            | "next" | "stepIn" | "stepOut" | "stepBack" | "stepBackInto" | "stepBackOut"
+            | "reverseContinue" => self.wire.fail(request, "the program is not stopped"),
             other => self
                 .wire
                 .fail(request, &format!("`{other}` is not supported")),
@@ -548,11 +554,55 @@ impl Session {
         let source =
             std::fs::read_to_string(path).map_err(|e| format!("cannot read `{program}`: {e}"))?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        // `lane run --target`, `--keep-checks` and `--audit-checks`
+        // (LN-1595): the same options, read where `lane run` reads them.
+        // The two checks options are set for this thread alone, the one
+        // that loads, lowers and runs the program, so a session's choice
+        // is its own.
+        let flag = |key: &str| -> Result<bool, String> {
+            match args.get(key) {
+                None | Some(Json::Null) => Ok(false),
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| format!("the launch's `{key}` is true or false")),
+            }
+        };
+        let keep_checks = flag("keepChecks")?;
+        let audit_checks = flag("auditChecks")?;
+        let target =
+            match args.get("target") {
+                None | Some(Json::Null) => None,
+                Some(t) => match t.as_str() {
+                    Some("") => None,
+                    Some(t) => Some(t.to_string()),
+                    None => return Err(
+                        "the launch's `target` is a target's name, as `lane run --target` takes"
+                            .into(),
+                    ),
+                },
+            };
+        // How much stepping back may keep (LN-1603), in MiB.
+        let budget = match args.get("stepBackMemory") {
+            None | Some(Json::Null) => replay::BUDGET,
+            Some(m) => match m.as_i64() {
+                Some(m @ 1..=replay::MAX_BUDGET_MEBIBYTES) => (m as usize) << 20,
+                _ => {
+                    return Err(format!(
+                        "the launch's `stepBackMemory` is a whole number of MiB from 1 to {}; without it, {}",
+                        replay::MAX_BUDGET_MEBIBYTES,
+                        replay::BUDGET >> 20
+                    ))
+                }
+            },
+        };
+        self.snapshots.set_budget(budget);
+        crate::ranges::set_keep_checks_here(keep_checks);
+        crate::ranges::set_audit_here(audit_checks);
         let options = crate::project::Options {
-            target: None,
+            target,
             proven: false,
         };
-        let loaded = match crate::project::load_with(path, &source, &options) {
+        let mut loaded = match crate::project::load_with(path, &source, &options) {
             Ok(l) => l,
             Err(e) => {
                 return Ok(Prepared::Ended {
@@ -615,6 +665,7 @@ impl Session {
             self.starts.insert(s.start, s.span);
         }
         self.scopes = scopes_of(&ir);
+        let ranges = std::mem::take(&mut loaded.program.ranges);
         self.sources = loaded.sources;
         Ok(Prepared::Run(Box::new(Launch {
             ir,
@@ -625,6 +676,7 @@ impl Session {
             exit_codes,
             warnings: loaded.diags,
             stop_on_entry: args.get("stopOnEntry").and_then(Json::as_bool) == Some(true),
+            ranges,
         })))
     }
 
@@ -844,11 +896,28 @@ impl Session {
                     go(self, Mode::Out(depth), Json::obj([]));
                     break;
                 }
-                "stepBack" | "stepBackInto" | "reverseContinue" if self.snapshots.len() == 0 => {
+                "stepBack" | "stepBackInto" | "stepBackOut" | "reverseContinue"
+                    if self.snapshots.len() == 0 =>
+                {
                     self.wire.fail(
                         &request,
                         "nothing ran before this: there is nowhere to go back to",
                     );
+                }
+                // Back out of the routine (`stepBackOut`, Lane's own
+                // request, LN-1642), as Step Out goes forward out of it: to
+                // the statement in the caller that called it, the last
+                // that started at the caller's depth. In the main
+                // procedure, or the module values' code, nothing called
+                // it: refused, as gdb's `reverse-finish` is in the
+                // outermost frame.
+                "stepBackOut" if depth <= 1 => {
+                    let message = if vm.debug_in_module_values() {
+                        "this is the code that gives module values theirs, which no routine called: there is no call to go back out to"
+                    } else {
+                        "this is the main procedure, which no routine called: there is no call to go back out to (Step Back and Reverse Continue go back in it)"
+                    };
+                    self.wire.fail(&request, message);
                 }
                 // Back over a call, as Step Over goes forward over one
                 // (LN-1602 (b)): the last statement started at this depth
@@ -857,8 +926,11 @@ impl Session {
                 // the statement that started just before, wherever it is,
                 // so into the end of a call that just returned. From a
                 // failed check, both go to the statement that failed.
-                command @ ("stepBack" | "stepBackInto") => {
+                command @ ("stepBack" | "stepBackInto" | "stepBackOut") => {
                     let target = match (&self.exception, command) {
+                        (_, "stepBackOut") => {
+                            self.latest.get(depth - 1).copied().flatten().unwrap_or(0)
+                        }
                         (Some(_), _) | (None, "stepBackInto") => self.here.saturating_sub(1),
                         (None, _) => self.over_back.unwrap_or(0),
                     };
@@ -871,7 +943,7 @@ impl Session {
                     // DAP's `continued` event is for: otherwise VS Code
                     // keeps the old stop on screen and its buttons live
                     // while the run is replayed.
-                    if command == "stepBackInto" {
+                    if command != "stepBack" {
                         self.wire.event(
                             "continued",
                             Json::obj([
@@ -1096,7 +1168,7 @@ impl Session {
                     let Some(v) = v else {
                         shown.push(unassigned(
                             &slot.name.text,
-                            values::type_name(Some(&slot.ty), &Value::Null, den, range),
+                            values::type_name(Some(&slot.ty), &Value::Null, den, range, &self.dens),
                         ));
                         continue;
                     };
@@ -1165,7 +1237,13 @@ impl Session {
             ("value", Json::from(values::show(&value, den, &self.dens))),
             (
                 "type",
-                Json::from(values::type_name(ty.as_ref(), &value, den, range)),
+                Json::from(values::type_name(
+                    ty.as_ref(),
+                    &value,
+                    den,
+                    range,
+                    &self.dens,
+                )),
             ),
             ("evaluateName", Json::from(path.clone())),
             ("variablesReference", Json::from(0i64)),
@@ -1183,7 +1261,7 @@ impl Session {
         den: u64,
         path: String,
     ) {
-        let parts = values::parts(&value);
+        let parts = values::parts(&value, &self.dens);
         if parts == 0 {
             return;
         }
@@ -1221,7 +1299,13 @@ impl Session {
                 if slot.name.norm == name {
                     let Some(v) = v else {
                         let den = self.dens.at(slot.name.span);
-                        let ty = values::type_name(Some(&slot.ty), &Value::Null, den, slot.range);
+                        let ty = values::type_name(
+                            Some(&slot.ty),
+                            &Value::Null,
+                            den,
+                            slot.range,
+                            &self.dens,
+                        );
                         return Ok(Json::obj([
                             ("result", Json::from(UNASSIGNED)),
                             ("type", Json::from(ty)),
@@ -1255,14 +1339,22 @@ impl Session {
             return Err(format!("`{expression}` is not a value here"));
         };
         let range = if steps.is_empty() { range } else { None };
-        let Some((value, ty, den)) = values::follow(value, ty, den, &steps, &self.dens) else {
-            return Err(format!("`{expression}` is not in the value"));
+        let (value, ty, den) = match values::follow(value, ty, den, &steps, &self.dens) {
+            Ok(found) => found,
+            Err(Some(why)) => return Err(format!("`{expression}`: {why}")),
+            Err(None) => return Err(format!("`{expression}` is not in the value")),
         };
         let mut body = Json::obj([
             ("result", Json::from(values::show(&value, den, &self.dens))),
             (
                 "type",
-                Json::from(values::type_name(ty.as_ref(), &value, den, range)),
+                Json::from(values::type_name(
+                    ty.as_ref(),
+                    &value,
+                    den,
+                    range,
+                    &self.dens,
+                )),
             ),
             ("variablesReference", Json::from(0i64)),
         ]);
@@ -1521,8 +1613,10 @@ fn run(session: &Rc<RefCell<Session>>, wire: &Rc<Wire>, launch: &Launch) {
             Err(_) if session.borrow().ended => Some((Vec::new(), None)),
             Err(d) => {
                 // A failed check stops the program where it failed, with
-                // its frames still there to look at, before it ends.
-                let d = d.at_run_time();
+                // its frames still there to look at, before it ends; with
+                // `auditChecks`, one the ranges proved is a soundness
+                // failure, as `lane run --audit-checks` says.
+                let d = crate::ranges::audit_remap(&launch.ranges, d).at_run_time();
                 let back = session.borrow_mut().failed(&vm, &d);
                 let mut s = session.borrow_mut();
                 match back {
@@ -1562,14 +1656,20 @@ fn run(session: &Rc<RefCell<Session>>, wire: &Rc<Wire>, launch: &Launch) {
 }
 
 /// How deep the program is, for stepping: the code that gives module
-/// values theirs counts as the main procedure's level.
+/// values theirs counts as the main procedure's level, and a routine it
+/// calls one deeper, as a routine the main procedure calls is (LN-1700).
 fn level(vm: &Vm<'_>) -> usize {
-    vm.debug_depth().max(1)
+    if vm.debug_in_module_values() {
+        vm.debug_depth() + 1
+    } else {
+        vm.debug_depth().max(1)
+    }
 }
 
 /// The stopped program's frames, the innermost first: each at the call
 /// it is in, and the innermost at `top`, in the statement that starts at
-/// `top_pc`.
+/// `top_pc`. Below a routine the module values' code called, that code,
+/// at the call (LN-1701).
 fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
     let running = vm.debug_frames();
     if running.is_empty() {
@@ -1582,6 +1682,19 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             pc: top_pc,
         }];
     }
+    // A caller is at its call, in the innermost statement that holds the
+    // call.
+    let at_call = |inner: &crate::vm::FrameView| {
+        let call = inner.return_pc.saturating_sub(1);
+        let from = vm
+            .ir()
+            .stmts
+            .iter()
+            .filter(|s| s.start <= call && call < s.end)
+            .max_by_key(|s| s.start)
+            .map_or(inner.call_span, |s| s.span);
+        (inner.call_span, from)
+    };
     let mut frames = Vec::new();
     for (k, f) in running.iter().enumerate().rev() {
         let pc = match running.get(k + 1) {
@@ -1589,19 +1702,7 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             None => top_pc,
         };
         let (span, from) = match running.get(k + 1) {
-            // A caller is at its call, in the innermost statement that
-            // holds the call.
-            Some(inner) => {
-                let call = inner.return_pc.saturating_sub(1);
-                let from = vm
-                    .ir()
-                    .stmts
-                    .iter()
-                    .filter(|s| s.start <= call && call < s.end)
-                    .max_by_key(|s| s.start)
-                    .map_or(inner.call_span, |s| s.span);
-                (inner.call_span, from)
-            }
+            Some(inner) => at_call(inner),
             None => (top, top),
         };
         let name = vm
@@ -1616,6 +1717,17 @@ fn frames_of(vm: &Vm<'_>, top: Span, top_pc: Option<u32>) -> Vec<FrameInfo> {
             span,
             from,
             pc,
+        });
+    }
+    if vm.debug_in_module_values() {
+        let (span, from) = at_call(&running[0]);
+        frames.push(FrameInfo {
+            name: "module values".into(),
+            func: None,
+            base: 0,
+            span,
+            from,
+            pc: Some(running[0].return_pc.saturating_sub(1)),
         });
     }
     frames

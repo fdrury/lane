@@ -5180,7 +5180,10 @@ comes first, and the VS Code extension starts it as its debugger
   on a `.lane` file), and Neovim, Emacs, Helix and Zed through theirs.
   The launch names the `program`, and may name `main`, `args`, `input`
   (a file read as standard input) and `stopOnEntry`, which stops at the
-  main procedure's first statement after the module values are set. It
+  main procedure's first statement after the module values are set,
+  and `target`, `keepChecks` and `auditChecks`, which load the program
+  as `lane run`'s `--target`, `--keep-checks` and `--audit-checks` do,
+  for that session alone (LN-1595). It
   gives breakpoints on a line, stepping a statement at a time (over,
   into, out), pause, the call stack, the locals and module values, and
   hover on a name or a path (`a.b`, `x[first + 2]`; not an expression,
@@ -5190,15 +5193,18 @@ comes first, and the VS Code extension starts it as its debugger
   comes with it, and as a hole writes it (`distance__metres_i =
   1500`), its type beside it (`whole range 0 .. 1000`, `fixed point,
   delta 0.05`); a fixed-point value as its real value, a choice by its
-  member, text in quotes, and a record, an array or a collection opened
-  field by field and element by element. A run-time check that fails
+  member, an outcome by its member with its payloads as a call gives
+  them (`PAIR__PROBE_READ(3, 4)`, opened into that member's payloads
+  only, as an `on` arm sees it, LN-1600), text in quotes, and a record,
+  an array or a collection opened field by field and element by
+  element. A routine a module value calls shows a `module values`
+  frame below it (LN-1701). A run-time check that fails
   stops the program where it failed, with the check's code and message
   as `lane run` writes them; continuing ends it as `lane run` does. The
   program's output goes to the editor's debug console. `lane run` is
   not slowed: the debugging VM is a separate instance of the same loop
-  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590), an
-  outcome shown by its member (LN-1600), `--ir` programs (LN-1594),
-  `--target` and `--keep-checks` (LN-1595).
+  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590) and
+  `--ir` programs (LN-1594).
   A breakpoint goes on the statements that start on its line. On a
   later line of a statement written over several (a record's field, a
   list's item), it goes where that statement starts, a line or more
@@ -5216,8 +5222,9 @@ comes first, and the VS Code extension starts it as its debugger
   recorded; a replay is handed the recorded result and touches nothing,
   so a file is written once and output already shown isn't shown again.
   The VM's state is kept every 10,000 statements (more, as snapshots
-  grow), in a budget of 256 MiB, over which every other snapshot is
-  dropped (LN-1603). `stepBack` goes to the last statement that started
+  grow), in a budget of 256 MiB (the launch's `stepBackMemory` sets
+  another), estimated, over which every other snapshot is dropped
+  (LN-1603). `stepBack` goes to the last statement that started
   at this depth or shallower, so it steps back over a call as Step Over
   steps forward over one, and from a routine's first statement out to
   its call (decided, LN-1602 (b); from a failed check, to the statement
@@ -5230,7 +5237,12 @@ comes first, and the VS Code extension starts it as its debugger
   program's start. Both work from a failed check: the question is how a
   value got out of range. Going forward again replays the same run
   until it passes where it had got to. VS Code shows the step-back and
-  reverse buttons; there is no step back out of a routine yet (LN-1642). Stepping back into the module values' code, or from
+  reverse buttons. `stepBackOut`, also Lane's own, goes back to the
+  statement that called the routine the program is in, as gdb's
+  `reverse-finish` does, and is refused in the main procedure as
+  `reverse-finish` is in the outermost frame (LN-1642; Step Out there
+  runs on, LN-1702); the extension's Step Back Out button sends it.
+  Stepping back into the module values' code, or from
   a failed check, starts the run again (LN-1601).
 - **Debug information in executables (LN-1586, LN-1587, built):**
   `lane build --debug-info` writes the debug information into a file of

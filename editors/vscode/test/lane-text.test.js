@@ -327,4 +327,27 @@ test('editing settings: `{` closes before a quote, braces are not coloured (LN-1
   assert.strictEqual(lane['editor.formatOnType'], true); // LN-1667
 });
 
+test('Step Back Out: a toolbar button after Step Back Into, and the launch fields (LN-1642, LN-1595, LN-1603)', () => {
+  const pkg = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'package.json'), 'utf8'));
+  const stopped = "debugType == 'lane' && debugState == 'stopped'";
+  const command = (id) => pkg.contributes.commands.find((c) => c.command === id);
+  assert.strictEqual(command('lane.stepBackInto').icon, '$(sign-in)');
+  const out = command('lane.stepBackOut');
+  assert.deepStrictEqual([out.title, out.category, out.icon, out.enablement], ['Step Back Out', 'Lane', '$(sign-out)', stopped]);
+  const toolbar = pkg.contributes.menus['debug/toolBar'];
+  const into = toolbar.find((m) => m.command === 'lane.stepBackInto');
+  const outButton = toolbar.find((m) => m.command === 'lane.stepBackOut');
+  assert.deepStrictEqual([into.group, outButton.group], ['navigation@51', 'navigation@52']);
+  assert.strictEqual(outButton.when, into.when);
+  assert.ok(pkg.contributes.menus.commandPalette.some((m) => m.command === 'lane.stepBackOut' && m.when === stopped));
+  assert.ok(pkg.activationEvents.includes('onCommand:lane.stepBackOut'));
+  // The launch fields `lane debug --dap` reads besides the program.
+  const fields = pkg.contributes.debuggers[0].configurationAttributes.launch.properties;
+  for (const f of ['main', 'args', 'input', 'stopOnEntry', 'target', 'keepChecks', 'auditChecks', 'stepBackMemory']) {
+    assert.ok(fields[f] && fields[f].description, f);
+  }
+  assert.deepStrictEqual([fields.keepChecks.type, fields.auditChecks.type, fields.stepBackMemory.type], ['boolean', 'boolean', 'integer']);
+  assert.strictEqual(fields.stepBackMemory.default, 256);
+});
+
 console.log(`${passed} test(s) passed`);
