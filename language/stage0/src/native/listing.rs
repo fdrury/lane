@@ -45,7 +45,6 @@ pub enum Item {
     CallLineSave,
     CallLineSet,
     ContextCounter,
-    SkipNested,
     /// A run-time check, by its diagnostic code (its compare, its jump,
     /// and its failure path).
     Check(&'static str),
@@ -176,8 +175,7 @@ impl Item {
             | Item::RecursionExit
             | Item::CallLineSave
             | Item::CallLineSet
-            | Item::ContextCounter
-            | Item::SkipNested => 'F',
+            | Item::ContextCounter => 'F',
             Item::Check(_) | Item::Stop(_) => 'C',
             Item::Convert | Item::RemMod | Item::ShiftAmount | Item::MinMax => 'H',
             Item::Snapshot => 'M',
@@ -194,7 +192,6 @@ impl Item {
             Item::CallLineSave => "CALL-LINE-SAVE".into(),
             Item::CallLineSet => "CALL-LINE-SET".into(),
             Item::ContextCounter => "CONTEXT-COUNTER".into(),
-            Item::SkipNested => "SKIP-NESTED".into(),
             Item::Check(code) => format!("CHK-{}", check_name(code)),
             Item::Stop(code) => format!("STOP-{}", check_name(code)),
             Item::Convert => "CONVERT".into(),
@@ -238,9 +235,6 @@ impl Item {
             Item::ContextCounter => "A context's restart counter (in the frame, or in a \
                 register, design notes 13.1a): zeroed on entry, incremented by `restart`. Emitted only for a for-each (it is the item's position) and for a \
                 context whose `.restarts()` is read (R77, D7 (b))."
-                .into(),
-            Item::SkipNested => "A jump over a function compiled in the middle of another (a \
-                function is compiled when first called)."
                 .into(),
             Item::Check(code) => format!(
                 "Run-time check {code} ({}): the compare and the conditional jump that fail it, \

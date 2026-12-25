@@ -16,11 +16,12 @@
 //!   the symbol records they index.
 //!
 //! The program is one module, as it is one compile unit in DWARF: one
-//! compilation of the whole program, where a routine of one file may be
-//! compiled in the middle of another's code, and debuggers find a
-//! `file:line` through every module's file list, so one module loses
-//! nothing. Lines are C13 (`DEBUG_S_FILECHKSMS`, `DEBUG_S_LINES`), one
-//! block of lines per stretch of a routine's code.
+//! compilation of the whole program, where the routines of different
+//! files are interleaved (each goes just before the routine that first
+//! calls it), and debuggers find a `file:line` through every module's
+//! file list, so one module loses nothing. Lines are C13
+//! (`DEBUG_S_FILECHKSMS`, `DEBUG_S_LINES`), one block of lines per
+//! routine.
 //!
 //! The layout follows Microsoft's published `microsoft-pdb` sources and
 //! LLVM's PDB reader and writer, which read each other's files.
@@ -506,7 +507,6 @@ const S_DEFRANGE_FRAMEPOINTER_REL: u16 = 0x1142;
 const S_FRAMEPROC: u16 = 0x1012;
 const S_PROCREF: u16 = 0x1125;
 const S_BLOCK32: u16 = 0x1103;
-const S_SEPCODE: u16 = 0x1132;
 const S_END: u16 = 0x0006;
 
 /// CodeView's x64 register numbers (`CV_AMD64_*`), by DWARF number.
@@ -582,16 +582,11 @@ impl Globals {
     }
 }
 
-/// A routine's symbols in the module stream: `S_GPROC32` with its first
-/// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
-/// where the code keeps them (`variable`), its scopes (`scope`,
-/// `outside`), an
-/// `S_SEPCODE` for each further stretch
-/// (after a routine compiled in the middle of it), and `S_END`; a
-/// reference to it among the globals (`S_PROCREF`), and a public symbol
-/// at each stretch (decided, LN-1627 (b)): LLVM's tools ignore
-/// `S_SEPCODE` and name an address by the public before it, which would
-/// otherwise be the routine compiled in the middle.
+/// A routine's symbols in the module stream: `S_GPROC32` with its code
+/// (one stretch), its frame (`S_FRAMEPROC`), its parameters and locals
+/// where the code keeps them (`variable`), its scopes (`scope`), and
+/// `S_END`; a reference to it among the globals (`S_PROCREF`), and a
+/// public symbol.
 fn routine(
     w: &Writer,
     r: &dwarf::Routine,
@@ -600,9 +595,10 @@ fn routine(
     globals: &mut Globals,
 ) {
     let unit = w.input.unit;
-    let Some(&(lo, hi)) = r.ranges.first() else {
+    let (lo, hi) = r.code;
+    if lo >= hi {
         return;
-    };
+    }
     let (sect, off) = w.sect_off(unit.code_base + lo);
     let proc_at = syms.len();
     let (start, end) = match &r.frame {
@@ -649,41 +645,15 @@ fn routine(
     }
     let framed = r.frame.as_ref().map(|f| f.framed);
     for v in &r.vars {
-        syms.extend(variable(w, v, types, Some(&r.ranges), framed));
+        syms.extend(variable(w, v, types, Some(&[r.code]), framed));
     }
     for sc in &r.scopes {
         scope(w, sc, syms, types, proc_at, (lo, hi), framed);
-    }
-    for sc in &r.scopes {
-        outside(w, sc, syms, types, (lo, hi), framed);
-    }
-    let mut sepcodes = Vec::new();
-    let mut later = Vec::new();
-    for &(lo2, hi2) in &r.ranges[1..] {
-        let (s2, o2) = w.sect_off(unit.code_base + lo2);
-        later.push((s2, o2));
-        let at = syms.len();
-        let mut b = Vec::new();
-        u32le(&mut b, proc_at as u32); // parent
-        u32le(&mut b, 0); // end, once known
-        u32le(&mut b, (hi2 - lo2) as u32);
-        u32le(&mut b, 0); // flags
-        u32le(&mut b, o2);
-        u32le(&mut b, off);
-        u16le(&mut b, s2);
-        u16le(&mut b, sect);
-        syms.extend(symbol(S_SEPCODE, &b));
-        let end = syms.len();
-        syms.extend(symbol(S_END, &[]));
-        sepcodes.push((at, end));
     }
     let end_at = syms.len();
     syms.extend(symbol(S_END, &[]));
     // Each scope's end: the field after its parent's.
     syms[proc_at + 8..proc_at + 12].copy_from_slice(&(end_at as u32).to_le_bytes());
-    for (at, end) in sepcodes {
-        syms[at + 8..at + 12].copy_from_slice(&(end as u32).to_le_bytes());
-    }
     let mut b = Vec::new();
     u32le(&mut b, 0); // checksum of the name: none
     u32le(&mut b, proc_at as u32);
@@ -691,13 +661,10 @@ fn routine(
     cstr(&mut b, &r.name);
     globals.global(&r.name, symbol(S_PROCREF, &b));
     globals.public(&r.name, (sect, off), true);
-    for place in later {
-        globals.public(&r.name, place, true);
-    }
 }
 
 /// A lexical scope (LN-1615): each stretch of its code inside `within`
-/// (the routine's first stretch, or the stretch of the block around it)
+/// (the routine's code, or the stretch of the block around it)
 /// is an `S_BLOCK32` holding its locals over that stretch and the blocks
 /// of the scopes inside it there, closed by `S_END`. CodeView's block is
 /// one stretch of code, and a Lane scope is often several (its block's
@@ -742,34 +709,6 @@ fn scope(
     }
 }
 
-/// The locals of `sc` and the scopes inside it over the stretches of
-/// their code outside the routine's first stretch `(lo, hi)` (after a
-/// routine compiled in the middle of it), where no block can be: in the
-/// routine's scope, each over those stretches only, as Clang writes the
-/// locals of a block it can't describe in one range.
-fn outside(
-    w: &Writer,
-    sc: &dwarf::Scope,
-    syms: &mut Vec<u8>,
-    types: &mut Types,
-    (lo, hi): (u64, u64),
-    framed: Option<u64>,
-) {
-    let out: Vec<(u64, u64)> = sc
-        .ranges
-        .iter()
-        .copied()
-        .filter(|&(a, b)| a < b && !(lo <= a && b <= hi))
-        .collect();
-    if !out.is_empty() {
-        for v in &sc.vars {
-            syms.extend(variable(w, v, types, Some(&out), framed));
-        }
-    }
-    for inner in &sc.scopes {
-        outside(w, inner, syms, types, (lo, hi), framed);
-    }
-}
 
 /// A variable's symbols where its value is: in a routine, `S_LOCAL`
 /// (which says whether it is a parameter) and, for each stretch of its
@@ -1420,7 +1359,7 @@ pub fn write(input: &Input) -> Written {
         globals.global(&name, symbol(S_UDT, &b));
     }
 
-    // Lines: the files with their checksums, then each stretch of code.
+    // Lines: the files with their checksums, then each routine's code.
     let mut checksums = Vec::new();
     let mut file_at = Vec::new();
     for (k, &name) in file_names.iter().enumerate() {
@@ -1533,7 +1472,7 @@ fn compile3(producer: &str) -> Vec<u8> {
     b
 }
 
-/// `DEBUG_S_LINES` for one stretch of a routine's code: its place and
+/// `DEBUG_S_LINES` for a routine's code: its place and
 /// length, then a block of lines per run of rows of one file. A row is a
 /// statement where the DWARF row is one; of several rows at an address
 /// (a statement over several lines, LN-1596), the last, whose line the

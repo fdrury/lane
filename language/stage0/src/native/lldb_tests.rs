@@ -188,8 +188,7 @@ fn lldb_runs_the_debugger_checks() {
         );
     }
     // By routine: the first statement, not the first statement written
-    // over several lines (LN-1731). (The PDB build has three `main`s,
-    // LN-1631.)
+    // over several lines (LN-1731).
     let out = session(&values_dwarf, &["b main", "run", "kill"]).unwrap();
     expect(&out, "values, DWARF, b main", &["`main at values.lane:18"]);
     let out = session(
@@ -212,6 +211,76 @@ fn lldb_runs_the_debugger_checks() {
             "(fixed_delta_0_05) level__metres_q = (stored = 47)",
         ],
     );
+    // Each routine's code is one stretch, `main`'s too, though the
+    // routines it calls are compiled at its calls (LN-1732): so in the PDB
+    // build, which describes a routine's code from one start, `b main`
+    // sets one location (LN-1631), `step` goes into a call, and anywhere
+    // in `main` it has its values and a backtrace of the frames there
+    // are (no frame at a small address, as LLDB made up for a stretch it
+    // read as a routine's entry).
+    let one_stretch = [
+        (
+            "values, PDB, all of main",
+            &values_pdb,
+            &[
+                "b main",
+                "b values.lane:36",
+                "b values.lane:37",
+                "run",
+                "continue",
+                "step",
+                "bt",
+                "continue",
+                "frame variable",
+                "bt",
+                "kill",
+            ][..],
+            &[
+                "Breakpoint 1: where = values.exe`main + ",
+                "Breakpoint 2: where = values.exe`main + ",
+                "Breakpoint 3: where = values.exe`main + ",
+                "values.exe`total__count_i(counts__count_i=0x",
+                "values.exe`main at values.lane:36",
+                "(long long) distance__metres_i = 150",
+            ][..],
+        ),
+        (
+            "fails, PDB, all of main",
+            &fails_pdb,
+            &[
+                "b main",
+                "b fails.lane:9",
+                "b fails.lane:10",
+                "run",
+                "continue",
+                "step",
+                "bt",
+                "continue",
+                "frame variable",
+                "bt",
+                "kill",
+            ][..],
+            &[
+                "Breakpoint 1: where = fails.exe`main + ",
+                "Breakpoint 2: where = fails.exe`main + ",
+                "fails.exe`bumped__count_i(start__count_i=5, step__count_i=2) at fails.lane:2",
+                "fails.exe`main at fails.lane:9",
+                "(long long) small__count_i = 7",
+            ][..],
+        ),
+    ];
+    for (what, exe, commands, wanted) in one_stretch {
+        let out = session(exe, commands).unwrap();
+        expect(&out, what, wanted);
+        assert!(
+            !out.contains("locations."),
+            "{what}: a breakpoint in two places:\n{out}"
+        );
+        assert!(
+            !out.contains(": 0x000000000000"),
+            "{what}: a frame that isn't there:\n{out}"
+        );
+    }
     let from_fail = ["b fail", "run", "bt", "kill"];
     for (what, exe) in [("fails, PDB", &fails_pdb), ("fails, DWARF", &fails_dwarf)] {
         let out = session(exe, &from_fail).unwrap();

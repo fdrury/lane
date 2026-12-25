@@ -33,8 +33,8 @@ record probe {
 ";
 
 /// Every kind of value the debug information describes, routines
-/// compiled in the middle of another, a loop, and a parameter of any
-/// length. The line numbers matter.
+/// compiled at a call in the middle of another (and placed before it), a
+/// loop, and a parameter of any length. The line numbers matter.
 const VALUES: &str = "constant LIMIT__COUNT_I := 3__count_i;
 
 function twice__metres_i(distance__metres_i range 0 .. 1_000__metres_i) range 0 .. 2_000__metres_i {
@@ -1078,8 +1078,7 @@ fn every_statement_starts_a_row_of_its_line() {
 /// statement after its entry, where LLDB puts a breakpoint on the
 /// routine: `values`' `main` at line 18, not at line 22, whose statement
 /// is written over several lines and so has rows of no length at its
-/// address (LN-1596), which LLDB would take for the end (LN-1731). A
-/// routine's later stretches have none.
+/// address (LN-1596), which LLDB would take for the end (LN-1731).
 #[test]
 fn a_routines_prologue_ends_at_its_first_statement() {
     for &target in ALL {
@@ -1139,13 +1138,15 @@ fn routines_values_and_types_are_described() {
             // The frame base is the CFA (LN-1615).
             assert_eq!(d.get(0x40), Some(&Val::Block(vec![0x9c])));
         }
-        // main has another routine compiled in the middle of it.
+        // Each routine's code is one stretch, `main`'s too, though the two
+        // routines it calls were compiled at its calls: no range lists.
         let main = named(0x2e, "main");
-        let Some(Val::U(r)) = main.get(0x55) else {
-            panic!("main has ranges")
-        };
-        let ranges = decode_ranges(&s[".debug_ranges"], *r as usize);
-        assert!(ranges.len() > 1, "{ranges:?}");
+        let (at, _) = names.iter().find(|(_, n)| n == "main").unwrap();
+        assert_eq!(main.uint(0x11), Some(text + *at as u64));
+        assert!(dies
+            .iter()
+            .filter(|d| d.tag == 0x2e)
+            .all(|d| d.get(0x55).is_none() && d.get(0x11).is_some()));
         // The runtime routines are named.
         assert!(dies
             .iter()

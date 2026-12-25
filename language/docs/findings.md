@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1764 | 40 | 1 | 4 | 51 | 0 | 0 | 0 | 96 |
+| Tooling | 140-1781 | 40 | 1 | 4 | 53 | 0 | 0 | 0 | 98 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1773 | 18 | 9 | 11 | 45 | 1 | 0 | 0 | 84 |
-| **Total** | | **335** | **51** | **135** | **486** | **9** | **1** | **2** | **1019** |
+| **Total** | | **335** | **51** | **135** | **488** | **9** | **1** | **2** | **1021** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6956,7 +6956,7 @@ no line (`fail`'s, the entry point's) is CodeView's hidden line
 MSVC and Clang's CodeView do the same.
 
 #### LN-1627: `llvm-symbolizer` names the wrong routine in a routine's later stretch
-- Status: fixed (2026-12-12, 0e79f8c): decided (owner) (b); each later stretch also has a public symbol named after the routine, so `llvm-symbolizer` names `main` at `values.lane:35`
+- Status: fixed (2026-12-12, 0e79f8c; owner decided (b)); since e48b508 (2026-12-25) no routine is split, so neither `S_SEPCODE` nor the extra publics are written
 - Source: checking the PDB with `llvm-symbolizer` (LN-1587), 2026-12-12
 - Rules: related LN-1587
 
@@ -7046,7 +7046,7 @@ save, so it has almost none to describe. Recommended: (a), unless a debugger use
 registers.
 
 #### LN-1631: The PDB names `main` three times in its public symbols
-- Status: open
+- Status: fixed (2026-12-25, e48b508): with each routine one stretch, the PDB has one public per routine and `b main` sets one location
 - Source: the public symbols at later stretches (LN-1627 (b)), 2026-12-12
 - Rules: related LN-1627, LN-1629
 
@@ -7591,7 +7591,7 @@ its prologue, which share an address only when the prologue is empty,
 the case LLDB's rule is for.
 
 #### LN-1732: LLDB's PDB reader skips `S_SEPCODE`, so a routine's later stretches belong to no routine
-- Status: open
+- Status: fixed (2026-12-25, e48b508): each routine's code is one stretch, callees before callers, so there is no `S_SEPCODE` for LLDB to skip: values in all of `main`, no phantom frame, `step` into calls
 - Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
 - Rules: related LN-1627, LN-1631
 
@@ -8135,6 +8135,61 @@ launch's options are now kept with what it read (LN-1722) and used for
 every expression. Compared: gdb and LLDB evaluate against the debug
 information of the build they are attached to, so the target can't
 differ.
+
+#### LN-1780: Each offset recorded while compiling a routine must move with its code
+- Status: open
+- Source: laying out each routine's code as one stretch (LN-1732 (c)), 2026-12-25
+- Rules: related LN-1627, LN-1631, LN-1732, LN-444
+
+A routine is still compiled at its first call, in the middle of its
+caller, because the call needs what only compiling the callee finds
+(its result's type and capacity, its stack, its parameters); when it
+ends, its code moves to just before its caller's (`Asm::end_routine`).
+The encoder moves what it keeps (instruction starts, label and symbol
+references, bound labels), and the code generator moves the offsets it
+recorded for the debug information: the caller's own state
+(`FnState::moved`: its prologue, epilogues, failure paths, the
+instructions reached, the parameters loaded), the routines finished
+inside the moved one (`RoutineRecord::moved`) and the statements'
+starts. An offset kept anywhere else, and not added there, would still
+point where the code was before it moved. The code would stay right,
+since every jump, call and data reference goes through a label or a
+symbol the encoder moves, but the debug information or the listing
+would be wrong for each routine compiled at a call. A debug check
+catches two routines' code overlapping, not a wrong offset inside one;
+the listing and debug-information tests compare against the code for
+`values`, `fails` and the projects they build. Options: (a) as built;
+(b) the offsets kept relative to the routine's start, so nothing
+recorded inside a routine moves; (c) each routine compiled into a code
+buffer of its own and placed when the program is finished. Compared:
+GCC and Clang compile and emit one function at a time, since a C call
+needs only the callee's declaration, not facts from compiling it; Rust
+(LLVM) and Ada (GNAT, through GCC) do the same; Cranelift compiles each
+function into its own buffer, and Go's linker lays out functions the
+compiler built apart, which is (c). Recommended: (a) while the recorded
+offsets are this few; (c) if routines are ever compiled in parallel.
+
+#### LN-1781: The front end takes about a minute on one 328-line test program
+- Status: open
+- Source: running the native tests for LN-1780, 2026-12-25
+- Rules: related LN-1780
+
+`shared::AOC_2016_FIXES` in `main.rs` (the fixes found writing AoC
+2016 days 1 to 5: 328 lines, of which `main` is 240) takes a release
+build of 36a698b 52 s for `lane check`, 68 s for `lane ir`, 49 s for
+`lane flow` and 54 s for `lane build`, on a machine running other work
+too; the 115 programs of the projects that build natively took 3.5
+minutes all together, for both targets, plain and with `--debug-info`,
+8 at a time. So `differential::aoc_2016_fixes_match_the_vm` takes 529 s
+on its own in a debug build, the longest of `cargo test` by far, on
+main as with LN-1780's change. Every command is slow, so it is in what they share, the
+checker or something before it; which pass, and what in `main` makes
+it slow, isn't known. Options: (a) as it is; (b) find the pass, by
+timing each on this program, and make it linear in the length of a
+routine. Compared: rustc (`-Z time-passes`) and GCC (`-ftime-report`)
+report each pass's time, which is how such a pass is found; Lane has
+no such report (`lane timing` is the program's timing, not the
+compiler's). Recommended: (b).
 
 ## Certification
 

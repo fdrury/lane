@@ -5365,21 +5365,20 @@ comes first, and the VS Code extension starts it as its debugger
     `S_BLOCK32`, one per stretch of a scope (LN-1713), the build named
     by `S_BUILDINFO` as MSVC and clang-cl write it (LN-1735), an
     outcome as a union of its member and a structure per member, as
-    Rust writes enums without its natvis (LN-1703, LN-1762), and a
-    routine split by another's code an `S_SEPCODE`
-    for each later stretch, as MSVC writes, and a public symbol named
-    after the routine there too, for LLVM's tools, which read only the
-    publics (decided, LN-1627 (b)); locals and
+    Rust writes enums without its natvis (LN-1703, LN-1762); each
+    routine's code is one stretch, its callees laid out before it, so no
+    `S_SEPCODE` is needed (LN-1732; a routine is still compiled at its
+    first call, which needs its result's type and stack, and its code is
+    then moved before its caller's, as most compilers never interleave
+    routines; LN-1780); locals and
     parameters as `S_LOCAL` with the ranges they live in; module values,
     publics, and types in TPI. CodeView has no fixed point, so a
     fixed-point value shows as a structure named by its delta holding
     the stored number (LN-1625). Checked with LLVM's `llvm-pdbutil`,
     `llvm-symbolizer` and `llvm-readobj`, and with LLDB 22, which reads
-    PDB (LN-1629): breakpoints, `bt`, values and stepping work, but LLDB
-    skips `S_SEPCODE`, so a routine's later stretches have no values and
-    `bt` there shows a frame too many (LN-1732), and `b main` sets one
-    location per stretch (LN-1631); Visual Studio and WinDbg are
-    unchecked. The executable also gains `.pdata` and
+    PDB (LN-1629): breakpoints, `bt`, values, stepping into calls and
+    out work, and `b main` sets one location; Visual Studio and WinDbg
+    are unchecked. The executable also gains `.pdata` and
     `.xdata`, the unwind tables Windows debuggers walk the stack by,
     in sections after the image as `.dbgdir` is, so the plain build is
     unchanged (decided, LN-1628 (c)); MSVC, GCC, Clang, Rust and Go
@@ -5388,8 +5387,9 @@ comes first, and the VS Code extension starts it as its debugger
     path through each routine and stops the build if the stack moves
     in a way no unwind code says (LN-1632); like MSVC's and Clang's,
     the codes give no reserve after the frame pointer, which LLDB would
-    count (LN-1730); a routine's later stretches
-    chain to its first, as MSVC's do. Windows' own `RtlVirtualUnwind`
+    count (LN-1730); a routine in several stretches (the runtime's
+    `open`, whose three entries share a body) chains them to its first,
+    as MSVC's do. Windows' own `RtlVirtualUnwind`
     walks the tests' programs from every instruction they run. Past
     `main`, r12 to r15 aren't restored (LN-1630). The embedded build
     writes them too, after its DWARF (LN-1633).

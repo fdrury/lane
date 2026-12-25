@@ -710,11 +710,12 @@ fn hashed_names(table: &[u8], records: &[u8]) -> Vec<String> {
 
 /// Each routine has its `S_GPROC32`, at its code with its code's length,
 /// framed by `S_FRAMEPROC` (a Lane routine) and closed by its `S_END`;
-/// a routine compiled in two or more stretches has an `S_SEPCODE` for
-/// each further one; each parameter and local is a symbol of its place;
-/// the globals find each routine (`S_PROCREF`) and module-level value
-/// (`S_GDATA32`) by name, and the publics find each routine by name and
-/// list them in address order.
+/// no `S_SEPCODE`: each routine's code is one stretch, `main`'s too,
+/// though two routines are compiled at its calls; each parameter and
+/// local is a symbol of its place; the globals find each routine
+/// (`S_PROCREF`) and module-level value (`S_GDATA32`) by name, and the
+/// publics find each routine by name, once, and list them in address
+/// order.
 #[test]
 fn routines_and_values_are_symbols() {
     let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
@@ -727,7 +728,6 @@ fn routines_and_values_are_symbols() {
     let mut open: Vec<usize> = Vec::new();
     let mut procs: HashMap<String, (usize, u32, u32, u32)> = HashMap::new();
     let mut vars: HashMap<String, Vec<(u32, String)>> = HashMap::new();
-    let mut sepcodes: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
     let mut current = String::new();
     let mut blocks = 0;
     for (at, kind, f) in &records {
@@ -740,14 +740,6 @@ fn routines_and_values_are_symbols() {
                 assert_eq!(sect, 1);
                 current = name_at(f, 35);
                 procs.insert(current.clone(), (*at, off, size, f[34] as u32));
-                open.push(*at);
-            }
-            0x1132 => {
-                assert_eq!(le32(f, 0) as usize, *open.last().unwrap(), "its parent");
-                sepcodes
-                    .entry(current.clone())
-                    .or_default()
-                    .push((le32(f, 16), le32(f, 8)));
                 open.push(*at);
             }
             // A lexical block (LN-1615): inside its parent's code.
@@ -772,16 +764,11 @@ fn routines_and_values_are_symbols() {
                 .or_default()
                 .push((0x113e, name_at(f, 6))),
             0x1141 | 0x1142 => {
-                // Over a stretch of the routine's code.
+                // Over the routine's code.
                 let (start, len) = (le32(f, 4), le16(f, 10));
-                let (proc_at, off, size, _) = procs[&current];
-                let inside = |(o, n): (u32, u32)| start >= o && start + len <= o + n;
-                let stretches = records
-                    .iter()
-                    .filter(|r| r.1 == 0x1132 && le32(&r.2, 0) as usize == proc_at)
-                    .map(|r| (le32(&r.2, 16), le32(&r.2, 8)));
+                let (_, off, size, _) = procs[&current];
                 assert!(
-                    inside((off, size)) || stretches.into_iter().any(inside),
+                    start >= off && start + len <= off + size,
                     "{current}: a range outside its code"
                 );
                 let last = vars.get_mut(&current).unwrap().last_mut().unwrap();
@@ -816,8 +803,6 @@ fn routines_and_values_are_symbols() {
     ] {
         assert!(procs.contains_key(f), "{f}: {:?}", procs.keys());
     }
-    // main is in three stretches: two routines are compiled in it.
-    assert_eq!(sepcodes["main"].len(), 2, "{sepcodes:?}");
     // Parameters and locals, by where the code keeps them.
     let kinds = |f: &str| -> Vec<(u32, String)> { vars[f].clone() };
     assert!(kinds("twice__metres_i")
@@ -858,9 +843,9 @@ fn routines_and_values_are_symbols() {
     for n in ["main", "total__count_i", "start"] {
         assert!(publics.iter().any(|p| p == n), "{n}");
     }
-    // Each of main's later stretches has a public named main too (LN-1627
-    // (b)), so a reader that names an address by the public before it, as
-    // LLVM's do, names main there and not the routine compiled before.
+    // One public per routine, and every address of main's code has main
+    // as the public before it, as LLVM's readers name an address
+    // (LN-1627): no routine's code is in the middle of main's.
     let by_address: Vec<((u32, u32), String)> = (0..map_len / 4)
         .map(|k| {
             let at = le32(psi, 28 + hash_len + 4 * k) as usize;
@@ -870,16 +855,17 @@ fn routines_and_values_are_symbols() {
             )
         })
         .collect();
-    assert_eq!(publics.iter().filter(|p| *p == "main").count(), 3);
-    for &(start, len) in &sepcodes["main"] {
-        for inside in [start, start + len / 2, start + len - 1] {
-            let before = by_address
-                .iter()
-                .rev()
-                .find(|(place, _)| *place <= (1, inside))
-                .unwrap();
-            assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
-        }
+    for n in ["main", "twice__metres_i", "total__count_i"] {
+        assert_eq!(publics.iter().filter(|p| *p == n).count(), 1, "{n}");
+    }
+    let (_, start, len, _) = procs["main"];
+    for inside in [start, start + len / 2, start + len - 1] {
+        let before = by_address
+            .iter()
+            .rev()
+            .find(|(place, _)| *place <= (1, inside))
+            .unwrap();
+        assert_eq!(before.1, "main", "{inside:#x}: {by_address:?}");
     }
 }
 
