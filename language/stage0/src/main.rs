@@ -7376,6 +7376,16 @@ procedure main(void) {
                 .contains("copy it into a constant first"),
             "{d:?}"
         );
+        // The declaration is kept, its value the left operand, so its name
+        // is declared after (LN-1737): only L0825 is reported.
+        let d = check_source(&main_with(
+            "    variable x__count_i_n range 0 .. 9__count_i := null;\n    variable y__count_i range 0 .. 9__count_i := x__count_i_n ?? 0;\n    y__count_i := y__count_i + 1__count_i;\n    write_output(\"{y__count_i}\");\n",
+        ));
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0825"],
+            "{d:?}"
+        );
         // `otherwise` is no longer a keyword: it is an ordinary word.
         assert!(!crate::lexer::KEYWORDS.iter().any(|k| k.word == "otherwise"));
         // A guard proves presence for the rest of the block; `return ...

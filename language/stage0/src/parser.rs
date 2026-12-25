@@ -3089,7 +3089,7 @@ impl<'a> Parser<'a> {
         let (first, height) = self.measured(Self::operand)?;
         let first = self.missing_is(first);
         let mut heights = vec![height];
-        self.no_null_default(&first)?;
+        let first = self.no_null_default(first)?;
         let mut operands = vec![first];
         let mut ops: Vec<(BinOp, Span)> = Vec::new();
         if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
@@ -3137,8 +3137,9 @@ impl<'a> Parser<'a> {
                 .unwrap_or(0),
         };
         self.reach(self.depth + height)?;
-        if let Some(last) = operands.last() {
-            self.no_null_default(last)?;
+        if let Some(last) = operands.pop() {
+            let last = self.no_null_default(last)?;
+            operands.push(last);
         }
         let mixed = ops.len() > 1 && ops.iter().any(|(o, _)| *o != ops[0].0);
         if let (Some((op @ (BinOp::And | BinOp::Or), _)), Some(at), false) =
@@ -3281,13 +3282,13 @@ impl<'a> Parser<'a> {
     /// There is no null default (R91): `otherwise` is not a word of Lane any
     /// more, so in `x otherwise 0` it is a name where an operator or `;`
     /// belongs. Say how to handle the null case instead.
-    fn no_null_default(&mut self, value: &Expr) -> PResult<()> {
+    fn no_null_default(&mut self, value: Expr) -> PResult<Expr> {
         // C#'s and JavaScript's `??`, Kotlin's `?:` (LN-1521).
         let foreign = match (self.peek(), self.peek_at(1)) {
             (Tok::Question, Tok::Question) => Some("??"),
             (Tok::Question, Tok::Colon) => Some("?:"),
             (Tok::Ident(word), _) if word.eq_ignore_ascii_case("otherwise") => None,
-            _ => return Ok(()),
+            _ => return Ok(value),
         };
         let span = self.span();
         let shown = self.text_of(value.span);
@@ -3327,7 +3328,15 @@ impl<'a> Parser<'a> {
         };
         self.diags
             .push(Diagnostic::error("L0825", span, message).with_help(help));
-        Err(())
+        // The statement is kept, with the default as its value (LN-1737):
+        // a declaration still declares its name, and only this error is
+        // reported, as the default fits where the value goes, which the
+        // nullable value doesn't.
+        self.bump();
+        if foreign.is_some() {
+            self.bump();
+        }
+        self.expr()
     }
 
     /// A start line's condition, `on` value, or `for` array: `name {`
