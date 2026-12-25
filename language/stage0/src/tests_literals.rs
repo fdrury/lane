@@ -360,10 +360,14 @@ fn a_size_known_only_when_running_is_l0852() {
         let d = diags(&src);
         let e = d.iter().find(|d| d.code == "L0852").expect("L0852");
         assert!(e.message.contains(why), "{}", e.message);
+        // A file is read into a variable with a capacity (LN-1662).
+        let wanted = if decl.contains("read_file") {
+            "`variable input__text[20_000__count_i] := read_file(\"input.txt\");`"
+        } else {
+            "[64__count_i]"
+        };
         assert!(
-            e.help
-                .as_deref()
-                .is_some_and(|h| h.contains("R109") && h.contains("[64__count_i]")),
+            e.help.as_deref().is_some_and(|h| h.contains(wanted)),
             "{e:#?}"
         );
     }

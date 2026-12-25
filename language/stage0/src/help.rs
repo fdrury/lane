@@ -613,6 +613,12 @@ TWO RULES THAT SHAPE EVERY BLOCK
   variable on both sides, updates `x` in place: no copy is made, so
   stack and timing follow from the source (LN-312).
 
+  No operator precedence (R14). A chain may repeat one of `+ * and or
+  xor`, and `+` and `-` mix freely, read left to right: `a + b - c`,
+  and `a - b - c` is `(a - b) - c` (LN-1655). Every other mix takes
+  parentheses, `(a * b) / c`, `a + (b * c)`, `(x > 0) and p` (L0301);
+  `/` and comparisons never chain (L0302).
+
   A long text is written over several lines: adjacent literals are
   joined when compiling, one part per line (L0117), holes in any part:
       constant EXAMPLE__TEXT :=
@@ -715,10 +721,12 @@ POSITIONS: ANCHORED INDICES
       x[last]             the last position; `x[last - 1__count_i]` too
       x[first + loop_walk.restarts()]    the pass number of a loop
       x[at__index_i + 1__count_i]   after a position in an `index` value
-      line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]
+      line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + DATE_LENGTH__COUNT_I - 1__count_i]
                                          a view: that many elements
-  After the anchor comes `+` or `-` and a count, in parentheses if it
-  has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
+  After the anchor come counts, each after `+` or `-`, read left to
+  right: `x[first + w - 1__count_i]`, also written `x[(first + w) -
+  1__count_i]`. A count with another operator is in parentheses:
+  `x[first + (y * WIDTH__COUNT_I)]`. Each
   dimension has its own anchor: `grid[x: first + i, y: first + j]`. A
   bare number or name, `x[0]` or `x[i]`, is an error (L0827) that says
   what to write; so is `x[loop_walk.restarts()]`, since a pass

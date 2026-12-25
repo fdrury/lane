@@ -116,7 +116,7 @@ a real name carries its unit (L0406).
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
 | R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open (LN-001) |
 | R13 | Every statement ends with `;`. One statement per line. A proof line (`-- requires ...;`, LN-206) ends with `;` too and is not a statement: it starts with `-- ` first on its line, and each line it goes on to starts with `-- ` (L0112). | Decided; implemented (proof lines: 12.1) |
-| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`, `xor`) may go without parentheses. `not` has no binding order either: an operand that starts with `not` takes parentheses in a chain of `and` or `or`, `(not p__flag) and q__flag` or `not (p__flag and q__flag)` (LN-007, L0301). The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented |
+| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`, `xor`), or a chain of `+` and `-` in any mix, which reads left to right (`a + b - c`; `a - b - c` is `(a - b) - c`, LN-1655), may go without parentheses; every other mix takes them (L0301), and `/` and comparisons never chain (L0302). `not` has no binding order either: an operand that starts with `not` takes parentheses in a chain of `and` or `or`, `(not p__flag) and q__flag` or `not (p__flag and q__flag)` (LN-007, L0301). The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided; floats are compared only with `compare` (L0881) |
@@ -201,7 +201,7 @@ a real name carries its unit (L0406).
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `index` (a position, a reading of `count`, LN-1013), `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
-| R99 | Every index and view start is written relative to an anchor, `first` or `last`, or a position held in an `index` value (LN-1013), optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1__count_i]`, `x[first + loop_walk.restarts()]`, `line__text[first + 6__count_i .. first + 12__count_i]`, `line__text[at__index_i + 1__count_i .. last]`. The anchors are positions, `index` values: `first` may stand anywhere (`at__index_i - first` is how far a position is from the start, a count), and `last` only inside an index or a view, whose array it ends. In text, positions are only inside the used part, and `last` is the last character in use (LN-231); the old third anchor, `x.used()`, is retired (`x[x.used() - 1]` is L0246, whose help gives `x[last]`). A context's pass number is a count, not an anchor (LN-316): `x[loop_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare `count` variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) are `index` values, counted from `first`, and are their own anchor: `x[at__index_i]`, never `x[first + at__index_i]`, which adds two positions (L0716); `.find` on a view gives a position in the view. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826, L0246; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1__count_i]`) has no run-time check natively (R100); a position in text is always checked, since text's length changes with each store |
+| R99 | Every index and view start is written relative to an anchor, `first` or `last`, or a position held in an `index` value (LN-1013), optionally plus or minus counts, read left to right (R14): `x[first]`, `x[first + i]`, `x[last - 1__count_i]`, `x[first + w - 1__count_i]`, `x[first + loop_walk.restarts()]`, `line__text[first + 6__count_i .. first + 12__count_i]`, `line__text[at__index_i + 1__count_i .. last]`. The anchors are positions, `index` values: `first` may stand anywhere (`at__index_i - first` is how far a position is from the start, a count), and `last` only inside an index or a view, whose array it ends. In text, positions are only inside the used part, and `last` is the last character in use (LN-231); the old third anchor, `x.used()`, is retired (`x[x.used() - 1]` is L0246, whose help gives `x[last]`). A context's pass number is a count, not an anchor (LN-316): `x[loop_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare `count` variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) are `index` values, counted from `first`, and are their own anchor: `x[at__index_i]`, never `x[first + at__index_i]`, which adds two positions (L0716); `.find` on a view gives a position in the view. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826, L0246; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1__count_i]`) has no run-time check natively (R100); a position in text is always checked, since text's length changes with each store |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a failure certain from the program is a check error rather than a compiled stop: a type error (L0834), a store always outside its range (L0724), an index or a view always past an array of known length (L0726), a divisor always 0 (L0727), and an array operation or `==` on arrays of different known lengths (L0922) (LN-1487). `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5__count_i, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
@@ -1679,9 +1679,18 @@ it can't prove stays, and `--proven` refuses it (R115).
   is exact and only its rounded result must fit.
 - No reassociation: evaluation order is exactly as written.
 - **No precedence (R14):** only a chain of one associative operator may
-  omit parentheses: `a + b + c`, `p and q and r`. Mixed operators
-  (`(a * b) / c`, `(x > 0) and (y > 0)`) and non-associative chains
-  (`(a - b) - c`) need parentheses (L0301, L0302).
+  omit parentheses, `a + b + c`, `p and q and r`, and a chain of `+` and
+  `-` in any mix, which reads left to right (LN-1655): `a + b - c`, and
+  `a - b - c` is `(a - b) - c`. Every expression means its exact value,
+  so `a + b - c` has one value however it is grouped, and left to right
+  is how C, Rust, Ada, and Python read `-`; a chain of `+` and `-` is
+  where people write precedence-free code anyway (`first + w - 1`).
+  Other mixes (`(a * b) / c`, `a + (b * c)`, `(x > 0) and (y > 0)`) and
+  chains of `/`, `rem`, `mod`, `-%`, the shifts, and comparisons need
+  parentheses (L0301, L0302), each help writing both groupings from the
+  line. Each change between `+` and `-` in a chain counts one level of
+  nesting (L0120), as the passes read a run of one operator in a loop
+  and recurse at a change.
 - **Division says how it rounds (R104).** `/` on whole numbers is
   followed by one of R25's five methods unless the compiler proves it
   exact: `(total__count_i / parts__count_i).round_toward_zero()`. Exact
@@ -2852,7 +2861,7 @@ constant LABEL__TEXT := "volts";
   infers both. Lane follows Ada for constants, since a constant is its
   value.
 - **Anchored positions (R99).** Every index and every view's start is
-  written from an anchor, then optionally `+ term` or `- term`:
+  written from an anchor, then optionally counts, each after `+` or `-`:
   - `first`, the first position: `x[first]`, `x[first + i]`,
     `grid[y: first + i, x: first + j]`;
   - `last`, the last position, the length of what is indexed minus one:
@@ -2868,9 +2877,11 @@ constant LABEL__TEXT := "volts";
   passes count from 0. (It was an anchor before; 82 indices in the
   Advent of Code, coreutils, and test programs gained `first + `.)
 
-  The term is any count, in parentheses if it has an operator of its own
-  (R14): `x[first + (i - 1__count_i)]`; a chain of `+` needs none,
-  `x[first + y + 1__count_i]`. A bare number or name is not a position: `x[0]`,
+  The counts are a chain of `+` and `-`, read left to right (R14,
+  LN-1655): `x[first + y + 1__count_i]`, `x[first + w - 1__count_i]`; an
+  anchored term in parentheses is the same position, `x[(first + w) -
+  1__count_i]`, an index minus a count (LN-1648). A count with another
+  operator is in parentheses: `x[first + (y * WIDTH__COUNT_I)]`. A bare number or name is not a position: `x[0]`,
   `x[i]`, and `x[x.capacity() - 1]` are L0827, whose help gives the anchored
   form (`x[first]`, `x[first + i]`, `x[last]`). So there is no 0-or-1
   question, and the reader sees where counting starts. Each dimension
@@ -2879,14 +2890,16 @@ constant LABEL__TEXT := "volts";
   (`car.history__count_i[last]`), and a call's result
   (`digits__count_i()[last]`). In text `last` is the last character in
   use: positions are only inside the used part (LN-231). A view's start
-  is a position, `line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]`,
+  is a position, `line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + DATE_LENGTH__COUNT_I - 1__count_i]`,
   and its length a count.
   An array's size (`variable x[10]`) is a capacity, and a map's key
   (`m["ab"]`) a key: neither has an anchor. `first` and `last` are
   written only inside the brackets they belong to (L0826), and only as
   the anchor, so the count after it holds neither (`x[first + (first +
-  w)]` counts from `first` twice and is L0826; L0827's help for `x[first
-  + w - 1]` is `x[first + (w - 1)]`): not as a value
+  w)]` counts from `first` twice and is L0826, whose help is `x[first +
+  w]`; L0827's help for `x[w - 1]` is `x[first + w - 1]`, and for `x[i
+  + last - 1]` `x[last + i - 1]`, the anchor moved to the front, since
+  a chain of `+` and `-` has one value in any order): not as a value
   on their own, not as a view's length (`[first + i .. last]` runs to the
   end), and not on a collection (a map is indexed by key; the first and
   last items are `first()` and `last()`, which stay methods). The unit

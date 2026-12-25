@@ -116,6 +116,13 @@ thread_local! {
     static LABELS: RefCell<HashMap<Span, (usize, Vec<String>)>> = RefCell::new(HashMap::new());
 }
 
+/// The names of the dimensions of the array a rewritten named index
+/// belongs to, when `first` is its first position (LN-1647).
+pub fn names_of(first: &Expr) -> Option<Vec<String>> {
+    let (k, all) = LABELS.with(|l| l.borrow().get(&first.span).cloned())?;
+    (k == 0).then_some(all)
+}
+
 /// One part of a named index, as written: `x: first + 3__count_i`, `y: all`.
 pub fn show_part(p: &NamedPart) -> String {
     let show = crate::units::show;

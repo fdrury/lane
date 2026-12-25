@@ -214,17 +214,17 @@ fn positions_in_help_are_anchored_and_named() {
             .contains("`GRID__FLAG[x: W__COUNT_I, y: H__COUNT_I]`"),
         "{l0633:#?}"
     );
-    // LN-1457: an operation beside another takes parentheses.
+    // LN-1457, LN-1655: a chain of `+` and `-` goes on without parentheses;
+    // LN-1651: the help leads with the count from `first`, and names no
+    // made-up position.
     let d = diags(&main_with(&format!("{XS}    variable n__count_i range ? := 0;\n    n__count_i := i__count_i + at__index_i;\n    write_output(\"{{n__count_i}}\");\n")));
     let l0716 = d.iter().find(|d| d.code == "L0716").expect("L0716");
+    let help = l0716.help.as_deref().unwrap_or("");
     assert!(
-        l0716
-            .help
-            .as_deref()
-            .unwrap_or("")
-            .contains("`(i__count_i + at__index_i) - start__index_i`"),
+        help.contains("its count from the start is `i__count_i + at__index_i - first`"),
         "{l0716:#?}"
     );
+    assert!(!help.contains("start__index_i"), "{l0716:#?}");
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn habits_from_other_languages_get_lanes_word() {
     one(
         "    start loop_i for k__count_i in 0 .. 10__count_i {\n        restart loop_i;\n    } end loop_i;\n",
         "L0201",
-        "`start loop_i if loop_i.restarts() < 10__count_i {`",
+        "`start loop_i if loop_i.restarts() < 11__count_i {`",
     );
 }
 

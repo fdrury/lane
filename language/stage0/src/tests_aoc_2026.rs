@@ -630,3 +630,277 @@ procedure main(void) {
         .unwrap()
         .contains("[MAX_WIDTH__COUNT_I]"));
 }
+
+// The owner's days 3 and 4 (LN-1643 to LN-1662).
+
+#[test]
+fn a_chain_of_plus_and_minus_runs_on_both_engines() {
+    // LN-1655, LN-1648: `first + w - 1` and `(first + w) - 1` are one
+    // position, and a chain of `+` and `-` reads left to right.
+    let src = main_with(
+        "    constant W__COUNT_I := 3__count_i;
+    variable xs__count_i[5__count_i] range -99__count_i .. 99__count_i := { all := 0 };
+    xs__count_i[first + W__COUNT_I - 1__count_i] := 10__count_i - 3__count_i - 2__count_i + 1__count_i;
+    xs__count_i[(first + W__COUNT_I) - 2__count_i] := 7__count_i;
+    xs__count_i[last - W__COUNT_I + 1__count_i] := xs__count_i[first + 2__count_i] - 1__count_i;
+    xs__count_i[(last - 1__count_i) + 1__count_i] := 9__count_i;
+    write_output(\"{xs__count_i[first + 1__count_i]} {xs__count_i[first + 2__count_i]} {xs__count_i[last]}\\n\");
+",
+    );
+    assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(run(&src).unwrap(), "7 5 9\n");
+}
+
+#[test]
+fn a_while_on_a_start_line_gets_the_loop_from_the_line() {
+    // LN-1643.
+    let src = main_with(
+        "    variable x__count_i range 0 .. 99__count_i := 0;
+    start loop_x while x__count_i < 10__count_i {
+        x__count_i := x__count_i + 1__count_i;
+        restart loop_x;
+    } end loop_x;
+",
+    );
+    let d = diags(&src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0212"],
+        "{d:#?}"
+    );
+    assert!(
+        d[0].help.as_deref().unwrap().starts_with(
+            "write `start loop_x if x__count_i < 10__count_i {`, and end the body with `restart loop_x;`"
+        ),
+        "{d:#?}"
+    );
+}
+
+#[test]
+fn counting_in_a_for_each_gets_the_loop_from_the_line() {
+    // LN-1644: the program's own loop name, count and value.
+    let src = main_with(
+        "    start loop_k for i__count_i in 3__count_i .. 7__count_i {
+        restart loop_k;
+    } end loop_k;
+",
+    );
+    let d = diags(&src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0201"],
+        "{d:#?}"
+    );
+    let help = d[0].help.as_deref().unwrap();
+    assert!(
+        help.contains("`start loop_k if loop_k.restarts() < 5__count_i {`"),
+        "{help}"
+    );
+    assert!(
+        help.contains("`constant I__COUNT_I := 3__count_i + loop_k.restarts();`"),
+        "{help}"
+    );
+    // Python's `range`, which stops before its end.
+    let src = main_with(
+        "    start loop_r for i__count_i in range(2, 10) {
+        restart loop_r;
+    } end loop_r;
+",
+    );
+    let d = diags(&src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0201"],
+        "{d:#?}"
+    );
+    let help = d[0].help.as_deref().unwrap();
+    assert!(
+        help.contains("`start loop_r if loop_r.restarts() < 8__count_i {`"),
+        "{help}"
+    );
+    assert!(help.contains("`2__count_i + loop_r.restarts()`"), "{help}");
+}
+
+#[test]
+fn a_near_miss_of_a_jump_names_the_keyword() {
+    // LN-1645.
+    for (line, code, fix) in [
+        ("repeat loop_y;", "L0212", "write `restart loop_y;`"),
+        ("continue loop_y;", "L0212", "write `restart loop_y;`"),
+        ("break loop_y;", "L0212", "write `leave loop_y;`"),
+        (
+            "restrat loop_y if x__count_i < 5__count_i;",
+            "L0201",
+            "write `restart loop_y if x__count_i < 5__count_i;`",
+        ),
+        ("leve loop_y;", "L0201", "write `leave loop_y;`"),
+    ] {
+        let src = main_with(&format!(
+            "    variable x__count_i range 0 .. 99__count_i := 0;
+    start loop_y if x__count_i < 10__count_i {{
+        x__count_i := x__count_i + 1__count_i;
+        {line}
+        restart loop_y;
+    }} end loop_y;
+"
+        ));
+        let d = diags(&src);
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            [code],
+            "{line}: {d:#?}"
+        );
+        assert_eq!(d[0].help.as_deref(), Some(fix), "{line}");
+    }
+    let d = diags("function f__count_i(void) range 0 .. 1__count_i {\n    retrun 1__count_i;\n}\n");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0201"],
+        "{d:#?}"
+    );
+    assert!(d[0].message.contains("did you mean `return`?"));
+}
+
+#[test]
+fn a_measure_naming_a_value_of_its_loop_states_the_scope_rule() {
+    // LN-1646.
+    let src = "function f__count_i(n__count_i range 0 .. 99__count_i) range 0 .. 99__count_i {
+    variable i__count_i range 0 .. 99__count_i := 0;
+    start loop_x if i__count_i < n__count_i {
+        -- decreases LEFT__COUNT_I;
+        constant LEFT__COUNT_I := n__count_i - i__count_i;
+        i__count_i := i__count_i + 1__count_i;
+        restart loop_x;
+    } end loop_x;
+    return i__count_i;
+}
+";
+    let d = diags(src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0605"],
+        "{d:#?}"
+    );
+    assert!(d[0].message.starts_with(
+        "`LEFT__COUNT_I` is declared inside `loop_x`, after its measure: a loop's `-- decreases` names only what is in scope where the loop starts"
+    ));
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("`-- decreases n__count_i - i__count_i;`"));
+}
+
+#[test]
+fn a_two_dimensional_index_without_names_or_anchors_says_how() {
+    // LN-1647.
+    let src = |index: &str| {
+        main_with(&format!(
+            "    variable grid__count_i[y: 3__count_i, x: 3__count_i] range 0 .. 9__count_i := {{ all := 0 }};
+    constant I__COUNT_I := 1__count_i;
+    constant J__COUNT_I := 2__count_i;
+    write_output(\"{{grid__count_i[{index}]}}\\n\");
+"
+        ))
+    };
+    let d = diags(&src("first + I__COUNT_I, first + J__COUNT_I"));
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0633"],
+        "{d:#?}"
+    );
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("`grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
+    let d = diags(&src("y: I__COUNT_I, x: J__COUNT_I"));
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0827"],
+        "{d:#?}"
+    );
+    assert!(d[0]
+        .message
+        .starts_with("`grid__count_i[y: I__COUNT_I, x: J__COUNT_I]`"));
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .starts_with("write `grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
+    let fine = src("y: (last - I__COUNT_I) - 1__count_i, x: first + J__COUNT_I - 1__count_i");
+    assert!(codes(&fine).is_empty(), "{:#?}", diags(&fine));
+}
+
+#[test]
+fn a_self_call_with_an_error_is_not_a_missing_recursion() {
+    // LN-1649: the misspelt self-call is L0605 alone.
+    let src = "function fact__count_i(n__count_i range 0 .. 10__count_i) range 1__count_i .. 3_628_800__count_i
+-- recursion <= 10__count_i;
+-- decreases n__count_i;
+{
+    return 1__count_i if n__count_i == 0;
+    return n__count_i * fact(n__count_i - 1__count_i);
+}
+";
+    let d = diags(src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0605"],
+        "{d:#?}"
+    );
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("did you mean `fact__count_i`?"));
+}
+
+#[test]
+fn a_context_named_by_its_prefix_alone_needs_a_word() {
+    // LN-1650.
+    for name in ["loop_", "context_", "loop"] {
+        let src = main_with(&format!(
+            "    variable x__count_i range 0 .. 9__count_i := 0;
+    start {name} if x__count_i < 5__count_i {{
+        x__count_i := x__count_i + 1__count_i;
+        restart {name};
+    }} end {name};
+"
+        ));
+        let d = diags(&src);
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            ["L0401"],
+            "{name}: {d:#?}"
+        );
+        assert!(
+            d[0].message
+                .contains("the prefix needs a word after it, `loop_scan`"),
+            "{}",
+            d[0].message
+        );
+    }
+}
+
+#[test]
+fn a_constant_read_from_a_file_is_one_error() {
+    // LN-1662.
+    let src = main_with(
+        "    constant INPUT__TEXT := read_file(\"x.txt\");
+    write_output(INPUT__TEXT[first .. first + 2__count_i]);
+    write_output(\"{INPUT__TEXT.used()} {INPUT__TEXT.capacity()} {INPUT__TEXT[first]}\\n\");
+",
+    );
+    let d = diags(&src);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0852"],
+        "{d:#?}"
+    );
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("`variable input__text[20_000__count_i] := read_file(\"x.txt\");`"));
+}
