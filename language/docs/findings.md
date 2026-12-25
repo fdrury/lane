@@ -7172,6 +7172,145 @@ request for it, so it would be another request of Lane's own,
 `stepBackOut`, and another button in the extension, as Step Back Into
 is.
 
+#### LN-1710: A routine that gives a float, a record, text or an array has no result type
+- Status: open
+- Source: describing routines' results (LN-1623), 2026-12-25
+- Rules: related LN-1623
+
+A routine's result type is now described (DWARF's `DW_AT_type`, the
+return type of the PDB's procedure type) only where the code leaves the
+result where a debugger looks for one: a whole number, a bit pattern,
+a flag, a character or a choice, in rax. A float is in rax too, as its
+bits, but the x64 conventions (Windows' and System V's), and so gdb,
+LLDB and Visual Studio, take a float result from xmm0. A record, a
+nullable value, text, an array or a collection is written where the
+caller says (an address in an argument word), and both conventions also
+give that address back in rax, which Lane's code doesn't. Described
+anyway, `finish` would show a wrong value (a float read from xmm0, a
+record read from whatever address rax holds), so such a routine is
+described as giving nothing: gdb's `finish` shows no value, and `ptype`
+says `void`. Options: (a) as built; (b) each `return` also copies a
+float into xmm0 and an aggregate result's address into rax, an
+instruction per return, which changes the code of every build, plain
+ones too; (c) describe the result as a variable of the routine where it
+is being built, as Go describes its results (`~r0`), so it shows among
+the locals before the return but not as `finish`'s value. Compared: C, C++, Rust and Ada
+(GNAT) follow the platform's convention, so their results are where
+debuggers look; Go's own register convention isn't the platform's, and
+Delve reads results from Go's description of them, (c). Recommended:
+(a), unless floats or records are often stepped out of.
+
+#### LN-1711: The call frame information is worked out from the machine code, so a new code shape stops every `--debug-info` build
+- Status: open
+- Source: describing every routine's frame (LN-1617), 2026-12-25
+- Rules: R110; related LN-1617, LN-1632
+
+`.debug_frame` now comes from the analysis `unwind.rs` makes the
+Windows tables from: every path from each routine's entry is followed,
+and each instruction's stack state becomes a rule for the CFA and the
+saved registers, for every routine, the runtime's included. So what
+LN-1632 says of the PDB build now holds for every `--debug-info` build:
+on Linux, and with `--debug-info=embedded` on Windows, a move of rsp or
+rbp the analysis doesn't know (an `and rsp, -16`, a reserve of a size
+known only when running) stops the build with L0701, where before Lane
+routines' frames were recorded as their prologues were emitted and the
+rest of the runtime was left undescribed. The analysis needed one
+change for Linux: the runtime keeps `/proc/self/exe` among its code,
+after `read_file`, which the old decode, every byte from the first,
+read as instructions and stopped on; now only what control reaches
+from the routines' entries is decoded. The entry point isn't followed
+(on Linux it moves rsp to a stack of its own with `lea`); it is the
+outermost frame. A sweep built each of the 108 programs of the projects
+(Advent of Code 2015, 2016 and 2026, coreutils, the examples) that
+builds without the flag, for both targets, with `--debug-info` and with
+`--debug-info=embedded` (432 builds), and none stopped. Options: (a) as
+built; (b) a routine the analysis can't follow is left undescribed,
+with a warning, rather than stopping the build; (c) LN-1632's (b): the
+code generator says what each instruction does to the stack as it
+emits it, and the analysis checks one against the other. Compared: GCC
+and Clang write CFI directives (`.cfi_def_cfa_offset`, `.cfi_offset`)
+as they emit each prologue and epilogue instruction, and the assembler
+trusts them; Rust's come from LLVM the same way; Go's linker works out
+each instruction's CFA from the stack adjustments the compiler recorded
+for it, much as here but from the compiler's record, not the bytes.
+Recommended: (a), as for LN-1632, since a table worked out from the
+bytes checks the code generator rather than trusting it.
+
+#### LN-1712: gdb 10 and LLDB show a block or column parameter as if laid out row after row
+- Status: open
+- Source: describing views' steps (LN-1616), 2026-12-25
+- Rules: R84; related LN-1616
+
+A parameter that may be passed a block or a column now has each
+dimension's `DW_AT_byte_stride`, an expression that reads its step word
+(`DW_OP_breg6 40; DW_OP_deref`), as DWARF 4 allows on a subrange and as
+gfortran describes an array section. gdb 10.2 evaluates the steps (the
+resolved type of `block__count_i` is 96 bytes long, 2 rows of 48) but
+its C printing and indexing step by the element's size, so in
+`total__count_i` the block `{{12, 13, 14}, {22, 23, 24}}` of a 4 by 6
+grid prints as `{{12, 13, 14}, {15, 20, 21}}`, and
+`block__count_i[1][2]` as 21, not 24; the column `{2, 12, 22, 32}`
+prints as `{2, 3, 4, 5}`. LLDB 22.1 ignores the steps too, and reads
+the block as `long long[3][3]`, its counts wrong as well. The VM's
+debugger, `lane debug`, shows them right. gdb's Fortran mode is what
+uses steps; whether a newer gdb does in C wasn't checked (only gdb 10.2
+runs here). Options: (a) as built, DWARF that says the right thing,
+which these debuggers don't apply; (b) describe such a parameter as a
+structure of its first element's address, its lengths and its steps,
+which every debugger shows truthfully, though not as an array; (c) a
+pretty-printer for gdb and LLDB (Python) for Lane's views, shipped with
+the compiler, as Rust ships printers for its slices and vectors.
+Compared: gfortran and flang describe assumed-shape arrays this way and
+rely on gdb's Fortran support; C has no arrays with steps; Rust's
+`ndarray` views are shown through pretty-printers. Recommended: (a),
+and try a newer gdb before (b) or (c).
+
+#### LN-1713: In the PDB, a scope in several stretches has no `S_BLOCK32`
+- Status: open
+- Source: describing locals' scopes (LN-1615), 2026-12-25
+- Rules: related LN-1615, LN-1629
+
+CodeView's lexical block, `S_BLOCK32`, is one stretch of code. A Lane
+local's scope is often several: its block's code, and the failure path
+of each check made there, which is at the end of the routine; a
+routine compiled in the middle splits it again. Such a scope gets no
+`S_BLOCK32`: its locals are written in the scope around it, each with
+`S_DEFRANGE_...` records over its own scope's stretches only, as Clang
+does with a block it can't describe in one range. So a Windows debugger
+may list such a local outside its scope, with no value there (Visual
+Studio says a variable with no range there is optimized away), where
+gdb, reading DWARF's range lists, doesn't list it. A static local (the
+main procedure's) is an `S_LDATA32`, which has no ranges, so
+outside an `S_BLOCK32` it is listed everywhere in its routine, as
+before: in `values`, `main` has two routines compiled in its middle, so
+none of its scopes is one stretch, and all its locals are listed from
+its first line. Options: (a) as built; (b) an `S_BLOCK32` for a
+scope's first stretch, its locals described past it by their ranges
+alone; (c) failure paths kept beside their checks rather than at the
+routine's end, which changes the code. Compared: MSVC's C++ blocks are
+one stretch each, since it keeps a block's code together; Clang writes
+`S_BLOCK32` only for a block in one range, as here. Unchecked: no
+debugger that reads PDB runs here (LN-1629). Recommended: (a) until a
+Windows debugger is tried.
+
+#### LN-1714: CodeView has no array steps
+- Status: open
+- Source: describing views' steps (LN-1616), 2026-12-25
+- Rules: R84; related LN-1616, LN-1624
+
+CodeView's array type, `LF_ARRAY`, is an element type, an index type
+and a size in bytes: it has no stride per dimension, and no length read
+from memory either (LN-1624). So a parameter that may be passed a block
+or a column is, as any array parameter of a length known only when
+running, a pointer to its first element (`block__count_i` is
+`__int64*` in `llvm-pdbutil`), which is right for that element and
+says nothing of the rest. Compared: C has no arrays with steps, so MSVC
+never needs them; Rust shows its slices in Visual Studio through a
+`.natvis` file, which can compute each element's address from the
+first's and a step. To do, with LN-1624: a `.natvis` view of Lane's
+arrays that reads each dimension's length and step from its argument
+words, if a Windows debugger is checked (LN-1629).
+
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
