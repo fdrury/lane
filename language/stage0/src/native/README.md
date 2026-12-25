@@ -592,8 +592,9 @@ signature come from a SHA-256 of both files, never the clock.
   `LF_BUILDINFO` in IPI: the build's folder, the tool `lane`, the main
   source file, the PDB and an empty command line, each an
   `LF_STRING_ID`, as clang-cl writes them with
-  `-gno-codeview-command-line`; LLDB names the compile unit by the folder
-  and the file, LN-1735) and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
+  `-gno-codeview-command-line`, so the build stays repeatable, LN-1764;
+  LLDB names the compile unit by the folder and the file, LN-1735) and
+  C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
   per stretch of a routine's code); the global symbols (`S_PROCREF`,
   `S_GDATA32`, `S_UDT`) and public symbols (`S_PUB32`) with their hash
   tables, and a second `S_PUB32` named after a routine at each of its
@@ -740,7 +741,7 @@ signature come from a SHA-256 of both files, never the clock.
   the value names it by `DW_AT_count`, as Clang describes a C
   variable-length array with `__vla_expr0`, LN-1734: LLDB reads a count
   only so, and took an expression's own length for it; gdb lists the
-  variable among the locals, LLDB doesn't; LLDB shows only one such
+  variable among the locals, LLDB doesn't, LN-1763; LLDB shows only one such
   dimension, LN-1760), and, for a parameter that may be passed a block or
   a column (R84), each dimension's `DW_AT_byte_stride` read from its
   step word, as gfortran describes an array section (LN-1616: gdb 10
