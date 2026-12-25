@@ -503,6 +503,26 @@ fn help_documents_every_launch_field_of_debug() {
     }
 }
 
+/// `lane help` says what `lane debug` evaluates and where (LN-1591,
+/// LN-1720, LN-1722, LN-1726, LN-1727, LN-1742).
+#[test]
+fn help_says_what_debug_evaluates() {
+    let help = crate::help::HELP;
+    let section = &help[help.find("  debug --dap").expect("a debug section")..];
+    let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "Copy Value copies every item of an array, up to 100,000",
+        "take any Lane expression",
+        "in a module's routine with that module's names",
+        "against the files as the launch read them",
+        "hovering a part of a path shows the path up to it",
+        "each connection with its item's type",
+    ] {
+        assert!(flat.contains(said), "`lane help` doesn't say: {said}");
+    }
+}
+
 /// `lane help` says a test program that drives tasks is debugged, and how
 /// its threads, logical time and steps go (LN-1590).
 #[test]

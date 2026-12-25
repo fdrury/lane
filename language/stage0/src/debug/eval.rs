@@ -18,6 +18,13 @@
 //! program (L0622), so it can't write a file or output, or touch what the
 //! replay recorded (`replay.rs`).
 //!
+//! In a routine of a module the program imports, the copy goes in that
+//! module's check, so the expression sees the module's private names
+//! (LN-1720). The program is loaded from the files as the launch read
+//! them (`project::Kept`, LN-1722), and the modules the first expression
+//! checked serve each later one whose routine isn't in a module
+//! (LN-1721): only the program's own file is checked again.
+//!
 //! The lowered program is run on a VM of its own: the copy's locals and
 //! the module values are given the stopped frame's values (shared, and
 //! copied when written, so the program's are never changed), the VM starts

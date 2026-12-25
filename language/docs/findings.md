@@ -7984,7 +7984,7 @@ colour matters: the literal's form (`name {` after `:=`) and the `use`
 list, which a regex can see.
 
 #### LN-1750: An expression couldn't be evaluated in a routine whose body rests on its `-- requires`
-- Status: fixed (debugpolish branch): the copy keeps its `-- requires`
+- Status: fixed (13fc0f2): the copy keeps its `-- requires`
 - Source: measuring LN-1721 on 2016 day 21, 2026-12-25
 - Rules: R37; related LN-1591, LN-1720
 
@@ -8003,7 +8003,7 @@ routine again, so they have no such step to get wrong; Lane's evaluate
 does, because it reuses the checker (LN-1591).
 
 #### LN-1751: A step's connection parameter showed its number as its value
-- Status: fixed (debugpolish branch): shown as the connection
+- Status: fixed (2975a1b): shown as the connection
 - Source: building LN-1742, 2026-12-25
 - Rules: related LN-1590, LN-1742
 

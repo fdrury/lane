@@ -102,9 +102,14 @@ COMMANDS
       fixed-point value as its real value, a choice by its member, an
       outcome by its member opened into that member's payloads, a
       record and an array opened field by field and element by
-      element. A run-time check that fails stops the program where it
-      failed, with its code and message as `lane run` writes them; going
-      on ends it with exit code 70. It steps backwards too, from a
+      element; Copy Value copies every item of an array, up to 100,000
+      in all. The Debug Console and watches take any Lane expression,
+      checked where the frame is stopped, in a module's routine with
+      that module's names, against the files as the launch read them;
+      hovering a part of a path shows the path up to it. A run-time
+      check that fails stops the program where it failed, with its code
+      and message as `lane run` writes them; going on ends it with exit
+      code 70. It steps backwards too, from a
       failed check as well: Step Back (`stepBack`) goes back a
       statement, over a call as Step Over goes over one; Step Back Into
       (`stepBackInto`, a request of Lane's own, which the Lane
@@ -119,9 +124,10 @@ COMMANDS
       a thread, named as the bakery names it, the scenario the first;
       a stop holds logical time and says it (at 10000 microseconds, in
       idle_control's job), and a `Logical time` scope shows each
-      task's state and next release and each connection. Step Over at
-      a job's last statement goes to the next job or the scenario, Step
-      Out of a job back to the scenario; stepping back crosses jobs.
+      task's state and next release and each connection with its
+      item's type. Step Over at a job's last statement goes to the next
+      job or the scenario, Step Out of a job back to the scenario;
+      stepping back crosses jobs.
 
   test [<file.lane> | <folder>]...
       Runs the project's tests on the VM and says which pass: each start

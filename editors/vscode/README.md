@@ -178,13 +178,18 @@ What you get:
   element (`[first]`, `[first + 1]`, ...), a queue, set or map item by
   item. A variable declared with no value shows `not assigned yet`
   until it is assigned (LN-1592).
-- Hovering over a name shows its value. The Debug Console and the Watch
+- Hovering over a name shows its value; over a part of a path, the
+  whole path up to it (LN-1727): `level__metres_q` in
+  `sample__probe.level__metres_q` shows the probe's level, the `]` of
+  `counts__count_i[first + 2__count_i]` that element, and a name in a
+  hole of a text literal its value too. The Debug Console and the Watch
   view take any Lane expression (LN-1591): `distance__metres_i +
   1__metres_i`, `counts__count_i[last]`, `name__text.used()`,
   `to_float(distance__metres_i)`, `half__count_i(n__count_i)`. It is
   checked as if it were written in the routine just before the
   statement the frame is at, so it sees the names there with their
-  declared types, and Lane's rules hold: an expression Lane would
+  declared types, and Lane's rules hold (in a routine of a module the
+  program imports, the module's names, its private ones too, LN-1720): an expression Lane would
   refuse (units that don't agree, a number without its unit, two kinds
   of operator without parentheses) is refused with the checker's code
   and message. It may call the program's functions, which change
@@ -194,7 +199,15 @@ What you get:
   program, is refused (L0622), and an evaluation stops after 1,000,000
   statements. Hovering over a selected expression shows its value too,
   if it calls none of the program's routines. A record, an array or a
-  collection opens as it does under Variables.
+  collection opens as it does under Variables. The modules, recipes and
+  bakery are read as they were at the launch, so a file edited since
+  doesn't change what an expression means (LN-1722). The first
+  expression after the launch checks the whole program; later ones in
+  the program's own file check only that file again, and the modules
+  only when the frame is in one (LN-1721).
+- Copy Value (in Variables, Watch or the Debug Console) copies the whole
+  value: every item of an array or a collection, up to 100,000 in all,
+  where the views show the first 8 (LN-1726).
 - A run-time check that fails stops the program where it failed, with
   the check's code and message as `lane run` writes them, and every
   frame still there to look at. Continuing ends the program with exit
@@ -264,7 +277,11 @@ is refused, and the message names its test program.
   job is running, each task's next release (opening into its state),
   each shared value as a job released now reads it, with what is
   published and not seen yet (`22; 38 seen at 20000`), and each
-  channel's items.
+  channel's items, each with its item's type as a local of it shows
+  (`shared value of whole range 0 .. 9000`, `channel of record
+  fault_report, capacity 4, 0 dropped`, LN-1742). A step's connection
+  parameter under Locals shows the connection the same way, not the
+  number the system passes it by (LN-1751).
 - **Stepping.** Step Over and Step Into stay in the job. Step Over at a
   job's last statement goes where logical time goes next: the next
   job's first statement, at this instant or a later one, whichever task
