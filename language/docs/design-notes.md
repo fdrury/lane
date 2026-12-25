@@ -5341,8 +5341,13 @@ comes first, and the VS Code extension starts it as its debugger
     so the unit shows twice; fixed point is `DW_ATE_signed_fixed` with
     its scale, as GNAT's Ada does, which gdb 11 and later show as real
     values (gdb 10 doesn't, LN-1612); flags, characters, floats, text,
-    records, arrays, choices as enumerations, nullables and
-    collections. Checked with gdb 10.2 on Windows (embedded) and LLDB
+    records, arrays (a length known only when running is an artificial
+    variable reading its word, as Clang describes variable-length
+    arrays, LN-1734), choices as enumerations, outcomes as a structure
+    with the member and a variant part naming it, as Rust and GNAT
+    describe enums and variant records, so gdb shows the member and
+    only its payloads (LN-1703; LLDB reads variant parts only in Rust's
+    compile units, LN-1761), nullables and collections. Checked with gdb 10.2 on Windows (embedded) and LLDB
     22 (LN-1613); LLDB shows no fixed point (LN-1612) and takes an array
     length that is an expression for its size in bytes (LN-1734). No
     Linux debugger yet (LN-1614).
@@ -5350,7 +5355,10 @@ comes first, and the VS Code extension starts it as its debugger
     program; C13 line tables (a PDB keeps one line per address, so the
     rows of LN-1596 are left out, LN-1626); each routine an `S_GPROC32`
     with its frame and its result's type (LN-1623), its scopes as
-    `S_BLOCK32` where a scope is one stretch of code (LN-1713), and a
+    `S_BLOCK32`, one per stretch of a scope (LN-1713), the build named
+    by `S_BUILDINFO` as MSVC and clang-cl write it (LN-1735), an
+    outcome as a union of its member and a structure per member, as
+    Rust writes enums without its natvis (LN-1703, LN-1762), and a
     routine split by another's code an `S_SEPCODE`
     for each later stretch, as MSVC writes, and a public symbol named
     after the routine there too, for LLVM's tools, which read only the
@@ -5376,8 +5384,8 @@ comes first, and the VS Code extension starts it as its debugger
     count (LN-1730); a routine's later stretches
     chain to its first, as MSVC's do. Windows' own `RtlVirtualUnwind`
     walks the tests' programs from every instruction they run. Past
-    `main`, r12 to r15 aren't restored (LN-1630), and
-    `--debug-info=embedded` writes no tables (LN-1633).
+    `main`, r12 to r15 aren't restored (LN-1630). The embedded build
+    writes them too, after its DWARF (LN-1633).
   - `lldb_tests.rs` runs LLDB's checks on both builds when LLDB and
     Python 3.11 are here, and says it skipped them when not.
 

@@ -119,6 +119,15 @@ impl Dens {
         self.outcomes.contains_key(record)
     }
 
+    /// The outcome `record` (lowercased): by each member (lowercased), the
+    /// fields of the record it is lowered to that are that member's
+    /// payloads, numbered as declared (the member's own field is 0).
+    /// `None` if `record` isn't an outcome, for the debug information an
+    /// executable carries (LN-1703).
+    pub fn outcome_payloads(&self, record: &str) -> Option<&HashMap<String, Vec<usize>>> {
+        self.outcomes.get(record)
+    }
+
     fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             match &s.kind {

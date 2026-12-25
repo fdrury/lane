@@ -709,7 +709,7 @@ impl Types<'_, '_> {
                     .map(|(n, _)| n.clone())
                     .unwrap_or_default();
                 let decl = self.cg.record_decls.get(&norm).copied();
-                let mut members = Vec::new();
+                let mut members: Vec<Member> = Vec::new();
                 for f in &fields {
                     let name = decl
                         .and_then(|d| d.fields.iter().find(|(n, _)| n.norm == f.norm))
@@ -727,6 +727,9 @@ impl Types<'_, '_> {
                         ty,
                         offset: f.offset as u64,
                     });
+                }
+                if let Some(t) = self.outcome(&norm, &text, size, &fields, &members) {
+                    return t;
                 }
                 self.add(dwarf::Type::Struct {
                     name: text,
@@ -759,6 +762,65 @@ impl Types<'_, '_> {
             Some(AggKind::Wide) => self.base(unit.unwrap_or("whole"), dwarf::DW_ATE_SIGNED, 16),
             None => self.base("word", dwarf::DW_ATE_UNSIGNED, size),
         }
+    }
+
+    /// An outcome (LN-1703), lowered to the record `norm` (`outcomes.rs`)
+    /// whose fields are `fields`, described as `members`: its member, then
+    /// a variant per member of it holding that member's payloads only, as
+    /// `lane debug` shows it (LN-1600), and as Rust describes an enum.
+    /// `None` if the record isn't an outcome the checked program
+    /// declares (a program read from IR: then the record as it is).
+    fn outcome(
+        &mut self,
+        norm: &str,
+        text: &str,
+        size: u64,
+        fields: &[FieldInfo],
+        members: &[Member],
+    ) -> Option<TypeId> {
+        let payloads = self.opts.dens.outcome_payloads(norm)?.clone();
+        let decl = self.cg.record_decls.get(norm).copied()?;
+        let Sc::Choice(id) = fields.first()?.elem else {
+            return None;
+        };
+        let tag = members.first()?;
+        let choice = self.cg.choices.get(id as usize)?.clone();
+        let mut variants = Vec::new();
+        for (k, member) in choice.iter().enumerate() {
+            let shape: Vec<Member> = payloads
+                .get(&member.to_ascii_lowercase())
+                .into_iter()
+                .flatten()
+                .filter_map(|&at| {
+                    let field = &decl.fields.get(at)?.0.norm;
+                    let j = fields.iter().position(|f| f.norm == *field)?;
+                    members.get(j).cloned()
+                })
+                .collect();
+            let ty = self.add(dwarf::Type::Struct {
+                name: member.clone(),
+                size,
+                members: shape,
+            });
+            variants.push((
+                k as u64,
+                Member {
+                    name: member.clone(),
+                    ty,
+                    offset: 0,
+                },
+            ));
+        }
+        Some(self.add(dwarf::Type::Variant {
+            name: text.to_string(),
+            size,
+            discr: Member {
+                name: "member".into(),
+                ty: tag.ty,
+                offset: tag.offset,
+            },
+            variants,
+        }))
     }
 
     /// `element` in `dims` (none: `element` itself), laid out row after
@@ -862,23 +924,16 @@ impl Types<'_, '_> {
         }
     }
 
-    /// The value at `loc`, as an expression giving it (an array's length
-    /// slot, for its bound).
-    fn value_at(&self, loc: Loc, at: &Addresses) -> Option<Vec<u8>> {
-        let e = match loc {
-            Loc::Frame(o) => dwarf::op_breg(dwarf::REG_RBP, o as i64),
-            Loc::Sym(..) => self.place(loc, at)?.expr(),
-            Loc::Reg(r) => return Some(dwarf::op_breg(dwarf_reg(r), 0)),
-        };
-        Some(dwarf::op_deref(e))
-    }
-
     /// A dimension's count or step: known when compiling, or read from
-    /// its slot.
-    fn bound(&self, d: &DimV, at: &Addresses) -> Option<Bound> {
+    /// its slot, a whole number of 8 bytes (whose type the DWARF writer
+    /// gives the artificial variable it names a count by, LN-1734).
+    fn bound(&mut self, d: &DimV, at: &Addresses) -> Option<Bound> {
         Some(match d {
             DimV::K(n) => Bound::Count(*n),
-            DimV::At(loc) => Bound::Expr(self.value_at(*loc, at)?),
+            DimV::At(loc) => {
+                self.base("count_i", dwarf::DW_ATE_SIGNED, 8);
+                Bound::Word(self.place(*loc, at)?)
+            }
         })
     }
 

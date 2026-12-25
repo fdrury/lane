@@ -1215,6 +1215,20 @@ pub fn build_ir_debug(
         )),
         _ => None,
     };
+    // On Windows, either form has the unwind information Windows debuggers
+    // walk the stack by (LN-1628, LN-1633), read back from the code.
+    let unwind = match (target, &unit) {
+        (Target::WindowsX64, Some(_)) => Some(
+            super::unwind::describe(&code.code, &code.names).map_err(|e| {
+                Diagnostic::error(
+                    "L0701",
+                    Span::default(),
+                    format!("internal code generation error: the unwind information: {e}"),
+                )
+            })?,
+        ),
+        _ => None,
+    };
     let (exe, debug_file) = match (target, unit) {
         (_, None) => (
             match target {
@@ -1227,26 +1241,18 @@ pub fn build_ir_debug(
             DebugPlace::Embedded => {
                 let sections = super::dwarf::sections(&unit);
                 (
-                    cg.img.write_with_debug(&code, entry_offset, &sections),
+                    cg.img
+                        .write_with_debug(&code, entry_offset, &sections, unwind.as_ref()),
                     None,
                 )
             }
             // A PDB, which a debug directory entry names; its GUID, in
             // both files, is from a hash of both, so a build is the same
             // bytes each time.
-            // With the unwind information Windows debuggers walk the stack
-            // by (LN-1628), read back from the code.
             DebugPlace::Separate { name } => {
-                let unwind = super::unwind::describe(&code.code, &code.names).map_err(|e| {
-                    Diagnostic::error(
-                        "L0701",
-                        Span::default(),
-                        format!("internal code generation error: the unwind information: {e}"),
-                    )
-                })?;
                 match cg
                     .img
-                    .write_with_codeview(&code, entry_offset, name, Some(&unwind))
+                    .write_with_codeview(&code, entry_offset, name, unwind.as_ref())
                 {
                     Ok((mut exe, guid_at)) => {
                         let input = super::pdb::Input {
@@ -1255,6 +1261,7 @@ pub fn build_ir_debug(
                             sections: super::pe::section_table(&exe),
                             sources: cg.files.iter().map(|(_, t)| t.clone()).collect(),
                             module: unit.name.clone(),
+                            pdb_name: name.clone(),
                         };
                         let mut pdb = super::pdb::write(&input);
                         let mut h = crate::sha256::Sha256::new();

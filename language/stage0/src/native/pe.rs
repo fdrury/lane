@@ -343,7 +343,7 @@ impl Image {
     /// Link `code` with this image's data and imports into an .exe whose
     /// entry point is at offset `entry` of the code.
     pub fn write(&self, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeError> {
-        self.write_with_debug(code, entry, &[])
+        self.write_with_debug(code, entry, &[], None)
     }
 
     /// The address each part of the image is loaded at (before the loader
@@ -394,15 +394,18 @@ impl Image {
     /// becomes a section after the image's own, named through the COFF
     /// string table as MinGW names its DWARF sections (`/4`), read-only
     /// and discardable. The image's own sections keep their bytes, their
-    /// addresses and their place in the file: with no debug sections the
-    /// output is `write`'s.
+    /// addresses and their place in the file: with no debug sections and
+    /// no `unwind` the output is `write`'s. With `unwind` (LN-1633), the
+    /// code's unwind information follows them, `.pdata` and `.xdata`, as
+    /// for `write_with_codeview`.
     pub fn write_with_debug(
         &self,
         code: &Assembled,
         entry: usize,
         debug: &[(&str, Vec<u8>)],
+        unwind: Option<&Unwind>,
     ) -> Result<Vec<u8>, PeError> {
-        self.write_image(code, entry, debug, None, None)
+        self.write_image(code, entry, debug, None, unwind)
             .map(|(exe, _)| exe)
     }
 

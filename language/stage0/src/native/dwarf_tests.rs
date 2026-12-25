@@ -142,6 +142,44 @@ procedure main(void) {
 }
 ";
 
+const PROBE_RECIPE: &str = "unit metres;
+
+outcome probe_read {
+    LEVEL__PROBE_READ gives level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05,
+    PAIR__PROBE_READ gives (low__count_i range 0 .. 9__count_i, high__count_i range 0 .. 9__count_i),
+    MISSING__PROBE_READ,
+}
+";
+
+/// Outcomes (LN-1703): a parameter and locals of each member's shape.
+/// The checks on `result__count_i` have their failure paths at the
+/// routine's end, the first's made before its scope and the second's in
+/// it, so its scope and those inside it are each two stretches (LN-1713).
+/// The line numbers matter.
+const OUTCOMES: &str = "function low__count_i(read__probe_read, start__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable result__count_i range 0 .. 8__count_i := start__count_i;
+    variable span__probe_read := PAIR__PROBE_READ(3__count_i, 4__count_i);
+    variable lost__probe_read := MISSING__PROBE_READ;
+    start context_read on read__probe_read {
+        PAIR__PROBE_READ {
+            result__count_i := read__probe_read.low__count_i;
+            leave context_read;
+        }
+        LEVEL__PROBE_READ, MISSING__PROBE_READ {
+            leave context_read;
+        }
+    } end context_read;
+    return result__count_i;
+}
+
+procedure main(void) {
+    variable depth__probe_read := LEVEL__PROBE_READ(2.35__metres_q);
+    variable k__count_i range 0 .. 9__count_i := low__count_i(PAIR__PROBE_READ(5__count_i, 6__count_i), 1__count_i);
+    write_output(\"{k__count_i}\\n\");
+    return;
+}
+";
+
 /// A program to build: its name, source, recipe and main procedure.
 pub(super) struct Prog {
     pub(super) name: &'static str,
@@ -164,6 +202,11 @@ pub(super) const PROGRAMS: &[Prog] = &[
         name: "views",
         src: VIEWS,
         recipe: None,
+    },
+    Prog {
+        name: "outcomes",
+        src: OUTCOMES,
+        recipe: Some(PROBE_RECIPE),
     },
 ];
 
@@ -848,9 +891,11 @@ pub(super) fn all_builds_placed(
 /// section-header fields (outside every loaded page), and the debug bytes
 /// start on a page no segment maps. PE: the image's own sections keep
 /// their names, addresses, sizes, flags and bytes; the debug sections
-/// follow them, read-only and discardable; the headers differ only in
-/// the count of sections, the string table's place, the image's size and
-/// (when the section table outgrows them) the headers' size.
+/// follow them, read-only and discardable, then `.pdata` and `.xdata`
+/// (LN-1633); the headers differ only in the count of sections, the
+/// string table's place, the initialized data's size, the image's size,
+/// the exception table and (when the section table outgrows them) the
+/// headers' size.
 #[test]
 fn debug_information_changes_no_loaded_byte() {
     for &target in ALL {
@@ -897,11 +942,29 @@ fn debug_information_changes_no_loaded_byte() {
                     }
                     let last = ps.last().unwrap();
                     let image_end = last.address + last.size.div_ceil(0x1000) * 0x1000;
-                    for s in &ds[ps.len()..] {
+                    // The DWARF sections, then the unwind tables (LN-1633),
+                    // read-only and kept.
+                    let extra = &ds[ps.len()..];
+                    let n = extra.len() - 2;
+                    for s in &extra[..n] {
                         assert!(s.name.starts_with(".debug_"), "{name}: {}", s.name);
                         assert_eq!(s.flags, 0x4200_0040, "{name}: {}", s.name);
                         assert!(s.address >= image_end);
                     }
+                    let unwind: Vec<_> = extra[n..].iter().map(|s| s.name.as_str()).collect();
+                    assert_eq!(unwind, [".pdata", ".xdata"], "{name}");
+                    let mut end = extra[n - 1].address;
+                    for s in &extra[n..] {
+                        assert_eq!(s.flags, 0x4000_0040, "{name}: {}", s.name);
+                        assert!(s.address > end, "{name}: {}", s.name);
+                        end = s.address;
+                    }
+                    let opt = u32_at(d, 0x3C) as usize + 24;
+                    assert_eq!(
+                        (u32_at(d, opt + 112 + 24), u32_at(d, opt + 112 + 28)),
+                        (extra[n].address - u64_at(d, opt + 24), extra[n].size),
+                        "{name}: the exception table is .pdata"
+                    );
                     // The headers: the same, but for the fields that
                     // describe the debug sections.
                     let pe = u32_at(p, 0x3C) as usize;
@@ -911,7 +974,9 @@ fn debug_information_changes_no_loaded_byte() {
                     for v in [&mut x, &mut y] {
                         v[pe + 6..pe + 8].fill(0); // NumberOfSections
                         v[pe + 8 + 4..pe + 8 + 8].fill(0); // PointerToSymbolTable
+                        v[opt + 8..opt + 12].fill(0); // SizeOfInitializedData
                         v[opt + 56..opt + 64].fill(0); // SizeOfImage, SizeOfHeaders
+                        v[opt + 112 + 24..opt + 112 + 32].fill(0); // the exception table
                     }
                     assert!(x == y, "{name}: a header field changed");
                 }
@@ -1150,14 +1215,28 @@ fn routines_values_and_types_are_described() {
             .find(|d| d.offset > counts.offset && d.tag == 0x21)
             .unwrap();
         assert_eq!(sub.uint(0x37), Some(3));
-        // A parameter of any length: its count is read from its slot.
+        // A parameter of any length: its count is an artificial variable
+        // whose place is its length word, beside it in its routine, as
+        // Clang describes a variable-length array (LN-1734).
         let param = named(0x05, "counts__count_i");
         let arr = type_of(param);
+        assert_eq!(arr.depth, param.depth, "the array's type is beside it");
         let sub = dies
             .iter()
             .find(|d| d.offset > arr.offset && d.tag == 0x21)
             .unwrap();
-        assert!(matches!(sub.get(0x37), Some(Val::Block(_))), "{sub:?}");
+        let Some(Val::Ref(count)) = sub.get(0x37) else {
+            panic!("a count by reference: {sub:?}")
+        };
+        let count = by_offset[count];
+        assert_eq!(
+            (count.tag, count.name(), count.get(0x34)),
+            (0x34, Some("counts__count_i__length"), Some(&Val::Flag))
+        );
+        assert_eq!(count.depth, param.depth);
+        assert_eq!(type_of(count).name(), Some("count_i"));
+        // The length word follows the address, from the CFA.
+        assert_eq!(count.get(0x02), Some(&Val::Block(vec![0x91, 8])));
         // Its place: the address in its argument word.
         let Some(Val::Block(loc)) = param.get(0x02) else {
             panic!("a location")
@@ -1375,20 +1454,103 @@ fn a_parameter_that_may_be_a_view_has_its_steps() {
         let block = subranges("block__count_i", 0x05);
         assert_eq!(block.len(), 2);
         // The block's argument words: its address, its two lengths, then
-        // its two steps, from rbp + 16.
+        // its two steps, from rbp + 16: each count an artificial variable
+        // there (LN-1734), each step an expression reading it.
         for (k, d) in block.iter().enumerate() {
-            let breg = |at: u64| match d.get(at) {
-                Some(Val::Block(e)) => (e[0], e[1], e[2]),
-                other => panic!("{other:?}"),
-            };
             let o = 16 + 8 * (1 + k as u8);
-            assert_eq!(breg(0x37), (0x76, o, 0x06), "count: [rbp+{o}]");
-            assert_eq!(breg(0x51), (0x76, o + 16, 0x06), "stride");
+            let Some(Val::Ref(count)) = d.get(0x37) else {
+                panic!("{d:?}")
+            };
+            let count = by_offset[count];
+            let name = format!("block__count_i__length_{k}");
+            assert_eq!(count.name(), Some(name.as_str()));
+            // From the CFA, rbp + 16.
+            assert_eq!(count.get(0x02), Some(&Val::Block(vec![0x91, o - 16])));
+            let Some(Val::Block(e)) = d.get(0x51) else {
+                panic!("{d:?}")
+            };
+            assert_eq!((e[0], e[1], e[2]), (0x76, o + 16, 0x06), "stride");
         }
         assert!(subranges("line__count_i", 0x05)[0].get(0x51).is_some());
         // The grid itself is laid out row after row.
         let grid = subranges("grid__count_i", 0x34);
         assert!(grid.iter().all(|d| d.get(0x51).is_none()));
+    }
+}
+
+/// An outcome (LN-1703) is a structure of its member, then a variant part
+/// naming it, with a variant per member, by its value, holding a
+/// structure of that member's payloads only, where they are in the
+/// record it is lowered to; as Rust describes an enum, and gdb shows the
+/// variant in use alone (`{member = PAIR__PROBE_READ, PAIR__PROBE_READ =
+/// {low__count_i = 3, high__count_i = 4}}`).
+#[test]
+fn an_outcome_is_a_variant_part() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[3], target);
+        let (s, _) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let by_offset: HashMap<u64, &Die> = dies.iter().map(|d| (d.offset, d)).collect();
+        let type_of = |d: &Die| match d.get(0x49) {
+            Some(Val::Ref(r)) => by_offset[r],
+            other => panic!("{:?} has type {other:?}", d.name()),
+        };
+        let children = |p: &Die| -> Vec<&Die> {
+            dies.iter()
+                .skip_while(|d| d.offset != p.offset)
+                .skip(1)
+                .take_while(|d| d.depth > p.depth)
+                .filter(|d| d.depth == p.depth + 1)
+                .collect()
+        };
+        for v in ["span__probe_read", "lost__probe_read", "read__probe_read"] {
+            let d = dies.iter().find(|d| d.name() == Some(v)).unwrap();
+            let mut t = type_of(d);
+            if t.tag == 0x0f {
+                t = type_of(t); // passed by address
+            }
+            assert_eq!(
+                (t.tag, t.name(), t.uint(0x0b)),
+                (0x13, Some("probe_read"), Some(32))
+            );
+            let parts = children(t);
+            let tags: Vec<u64> = parts.iter().map(|d| d.tag).collect();
+            assert_eq!(tags, [0x0d, 0x33], "{v}: the member, then the variant part");
+            let member = parts[0];
+            assert_eq!(
+                (member.name(), member.uint(0x38)),
+                (Some("member"), Some(0))
+            );
+            assert_eq!(type_of(member).tag, 0x04);
+            assert_eq!(parts[1].get(0x15), Some(&Val::Ref(member.offset)));
+            let mut shapes = Vec::new();
+            for variant in children(parts[1]) {
+                assert_eq!(variant.tag, 0x19);
+                let inner = children(variant);
+                assert_eq!(inner.len(), 1);
+                let shape = type_of(inner[0]);
+                assert_eq!((inner[0].uint(0x38), shape.uint(0x0b)), (Some(0), Some(32)));
+                let fields: Vec<String> = children(shape)
+                    .iter()
+                    .map(|f| format!("{}@{}", f.name().unwrap(), f.uint(0x38).unwrap()))
+                    .collect();
+                shapes.push(format!(
+                    "{}={}:{}",
+                    variant.uint(0x16).unwrap(),
+                    inner[0].name().unwrap(),
+                    fields.join(",")
+                ));
+            }
+            assert_eq!(
+                shapes,
+                [
+                    "0=LEVEL__PROBE_READ:level__metres_q@8",
+                    "1=PAIR__PROBE_READ:low__count_i@16,high__count_i@24",
+                    "2=MISSING__PROBE_READ:"
+                ],
+                "{v}"
+            );
+        }
     }
 }
 

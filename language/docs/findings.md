@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1743 | 47 | 1 | 4 | 36 | 0 | 0 | 0 | 88 |
+| Tooling | 140-1764 | 47 | 1 | 4 | 41 | 0 | 0 | 0 | 93 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1773 | 18 | 9 | 11 | 45 | 1 | 0 | 0 | 84 |
-| **Total** | | **342** | **51** | **135** | **471** | **9** | **1** | **2** | **1011** |
+| **Total** | | **342** | **51** | **135** | **476** | **9** | **1** | **2** | **1016** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -7107,7 +7107,7 @@ three others), and the runtime's `open` has three entries (reading,
 writing, appending) that share one body (seven coreutils).
 
 #### LN-1633: `--debug-info=embedded` writes no `.pdata` or `.xdata`
-- Status: open
+- Status: fixed (2026-12-25, 9a378d6): the embedded build writes `.pdata` and `.xdata` after its DWARF sections
 - Source: building `.pdata` and `.xdata` (LN-1628), 2026-12-12
 - Rules: related LN-1611, LN-1628
 
@@ -7236,7 +7236,7 @@ the run to go on, and going back to the start is already Reverse
 Continue's.
 
 #### LN-1703: gdb and Windows debuggers show an outcome as the record it is lowered to
-- Status: open
+- Status: fixed (2026-12-25, 4aadb71): in DWARF a structure holding the member and a variant part naming it, which gdb shows as `lane debug` does; in the PDB a union of the member and a structure per member; LLDB reads DWARF variant parts only in Rust's compile units, so it shows the member without its payloads (LN-1761)
 - Source: building LN-1600 in `lane debug`, 2026-12-25
 - Rules: related LN-1586, LN-1587, LN-1600
 
@@ -7484,7 +7484,7 @@ rely on gdb's Fortran support; C has no arrays with steps; Rust's
 and try a newer gdb before (b) or (c).
 
 #### LN-1713: In the PDB, a scope in several stretches has no `S_BLOCK32`
-- Status: open
+- Status: fixed (2026-12-25, 9f04d49): each stretch of such a scope is an `S_BLOCK32` of its own holding the scope's locals there, as C's sibling blocks are
 - Source: describing locals' scopes (LN-1615), 2026-12-25
 - Rules: related LN-1615, LN-1629
 
@@ -7632,7 +7632,7 @@ have the same gap in LLDB's PDB reader; Rust has no such values (its
 statics are module items).
 
 #### LN-1734: LLDB takes an array's length given as an expression for the expression's size
-- Status: open
+- Status: fixed (2026-12-25, 32adb67): a count known only when running names an artificial variable that reads the length word, as Clang describes variable-length arrays; LLDB shows the right length, but only one such dimension (LN-1760)
 - Source: running LLDB 22.1.2 on `--debug-info=embedded` builds (LN-1613), 2026-12-25
 - Rules: related LN-1616, LN-1624
 
@@ -7656,7 +7656,7 @@ Clang's form for C99's arrays is (b); Rust's slices are a structure of
 a pointer and a length, which LLDB shows through Rust's own formatters.
 
 #### LN-1735: The PDB's compile unit has no source file for LLDB
-- Status: open
+- Status: fixed (2026-12-25, 9459bd6): `S_BUILDINFO` with an `LF_BUILDINFO` in IPI; LLDB names the compile unit's file and dumps its line table
 - Source: running LLDB 22.1.2 on `--debug-info` builds (LN-1629), 2026-12-25
 - Rules: related LN-1587
 
@@ -7773,6 +7773,107 @@ goroutine it started on and lets others run, which is (b); gdb with
 and by default lets them run; a deterministic simulator's log is in
 logical-time order, as (a) steps. (b) and (c) are each one request
 away under (a): Step Over on the idle task's thread, and Step Out.
+
+#### LN-1760: LLDB shows one dimension of an array whose counts are known only when running
+- Status: open
+- Source: building LN-1734, 2026-12-25
+- Rules: related LN-1616, LN-1712, LN-1734
+
+LN-1734 gives each count known only when running an artificial variable
+that `DW_AT_count` names, as Clang does for a C variable-length array.
+LLDB 22 reads such a count only for one dimension (its own comment:
+"Only 1-dimensional arrays are supported"): it takes the last
+dimension's count for the first and leaves the inner rows of unknown
+length, so `views`' block parameter, two rows of three, shows `(long
+long[][]) block__count_i = ([0] = long long[] @ 0x..., [1] = ..., [2] =
+...)`, rows as addresses. Before LN-1734 it took each count as the
+expression's length in bytes, three here, and showed nine numbers,
+`long long[3][3]`, which were wrong too. gdb 10.2 shows the block as
+before, `{{12, 13, 14}, {15, 20, 21}}`. A C array `int a[n][m]` shows
+the same way in LLDB. Options: (a) as built; (b) a parameter of two or
+more such dimensions described as a pointer to its first element, as
+the PDB does (LN-1624), which LLDB shows with `parray`; (c) a fix in
+LLDB. Recommended: (a): the description is right, and gdb reads it.
+
+#### LN-1761: LLDB drops an outcome's variant part in DWARF
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1703, 2026-12-25
+- Rules: related LN-1600, LN-1703
+
+An outcome in DWARF is now a structure of its member and a variant part
+with a variant per member holding that member's payloads (LN-1703).
+gdb 10.2 shows the variant in use alone: `span__probe_read = {member =
+PAIR__PROBE_READ, PAIR__PROBE_READ = {low__count_i = 3, high__count_i =
+4}}`. LLDB 22 reads a variant part only in a compile unit whose
+language is Rust and otherwise skips it, so it shows `(probe_read)
+span__probe_read = (member = PAIR__PROBE_READ)` and no payload, and `p
+span__probe_read.PAIR__PROBE_READ.low__count_i` fails. Before, it showed
+the record with every member's payloads. (With the member inside the
+variant part, as Rust writes it, LLDB showed `{}`; it is outside, as
+GNAT writes an Ada discriminant.) Options: (a) as built: gdb by member,
+LLDB the member only; (b) the record again: both show every payload,
+neither by member; (c) a union of one structure per member, as in the
+PDB: both show every member's structure; (d) a Python formatter for
+LLDB shipped with Lane, as Rust ships `rust-lldb`; (e) a change to
+LLDB to read variant parts in any language. Compared: Rust's enums show
+by variant in LLDB through the Rust language plugin and its
+formatters; a C compile unit has neither. Recommended: (a), with (d)
+if LLDB users need the payloads.
+
+#### LN-1762: Windows debuggers show every member's structure of an outcome
+- Status: open
+- Source: building LN-1703, 2026-12-25
+- Rules: related LN-1600, LN-1703
+
+CodeView has no variant, so in the PDB an outcome is a union of its
+member and a structure per member holding that member's payloads
+(LN-1703). LLDB shows `member = PAIR__PROBE_READ`, `LEVEL__PROBE_READ
+= {level__metres_q = (stored = 0)}`, `PAIR__PROBE_READ = (low__count_i
+= 3, high__count_i = 4)`, `MISSING__PROBE_READ = {}`; Visual Studio and
+WinDbg would show the same union (unchecked: neither runs here).
+`lane debug` shows `PAIR__PROBE_READ(3, 4)`. Options: (a) as built;
+(b) a natvis file per program, embedded in the PDB as lld-link's
+`/NATVIS` embeds one (the injected sources), whose entry for each
+outcome shows the member and, by `Condition` on it, that member's
+structure alone, as Rust's `enum2$` entries do. Compared: Rust writes
+enums for Windows as such a union and embeds natvis files in every
+PDB; C and C++ unions show every member. Recommended: (b) once Visual
+Studio or WinDbg can be tried, since a natvis entry can't be checked
+here.
+
+#### LN-1763: gdb lists the variables a length is read through
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1734, 2026-12-25
+- Rules: related LN-1734
+
+A count known only when running is now an artificial variable named
+after its value: `counts__count_i__length`, or `block__count_i__length_0`
+and `__length_1` for several (LN-1734, whose name was left to choose).
+LLDB doesn't list them in `frame variable`; gdb 10.2's `info locals`
+does (`counts__count_i__length = 5`, `greeting__text__length = 11`),
+as it lists Clang's `__vla_expr0`. LLDB finds the variable by its name
+in the frame, so the name must be one a C expression can name, and
+unique in its routine. Options: (a) as built; (b) a name a Lane value
+can't have, such as `__length_counts__count_i` (a Lane name doesn't
+start with `_`), so it can't be read as a program's own; (c) Clang's
+`__vla_expr0`, numbered per routine, which says nothing of its array.
+Recommended: (a) or (b); (a) reads as the array's length.
+
+#### LN-1764: The PDB's build information has no command line
+- Status: open (built as (a); for the owner to decide)
+- Source: building LN-1735, 2026-12-25
+- Rules: related LN-1622, LN-1735
+
+`S_BUILDINFO`'s `LF_BUILDINFO` names the build's folder, the tool, the
+source file, the PDB and the command line (LN-1735). The tool is
+written `lane`, not the path of the compiler that ran, and the command
+line is empty, as clang-cl writes it with `-gno-codeview-command-line`;
+LLDB reads only the folder and the file. Options: (a) as built; (b) the
+compiler's path and the `lane build` arguments, as MSVC and clang-cl
+write by default, which makes the PDB, and through its GUID the
+executable, differ with the install folder and with the arguments (`-o`
+paths), as LN-1622 found for the build folder. Recommended: (a), for
+repeatable builds.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
