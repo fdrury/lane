@@ -8019,6 +8019,22 @@ buffer and length, not as the pointer it is passed by; gdb shows a C
 handle as the number it is, which is why programs that pass handles
 add pretty-printers.
 
+#### LN-1752: `evaluate` checked an expression for the default target, not the launch's
+- Status: fixed (13fc0f2): checked with the launch's options
+- Source: building LN-1722, 2026-12-25
+- Rules: related LN-524, LN-1591, LN-1595
+
+A launch may name a `target` (LN-1595), whose memory limit the program
+is checked against, but `evaluate` loaded each expression's program with
+no target (`debug/eval.rs`), so with a bakery whose first target for
+this system differs from the one launched, an expression was checked
+against other limits than the running program, and could be refused
+where the program's own code was accepted, or the other way round. The
+launch's options are now kept with what it read (LN-1722) and used for
+every expression. Compared: gdb and LLDB evaluate against the debug
+information of the build they are attached to, so the target can't
+differ.
+
 ## Certification
 
 #### LN-143: Do `and` and `or` stop early? (D1)
