@@ -181,6 +181,9 @@ pub fn holes_text(
             }
             None => match (values.next(), dens.next().unwrap_or(0)) {
                 (Some(Value::Int(n)), den) if den > 0 => {
+                    out.extend_from_slice(crate::fixed::show(i128::from(n), den).as_bytes())
+                }
+                (Some(Value::Wide(n)), den) if den > 0 => {
                     out.extend_from_slice(crate::fixed::show(n, den).as_bytes())
                 }
                 (value, _) => holes_value(&mut out, value),

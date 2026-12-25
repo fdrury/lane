@@ -619,6 +619,9 @@ enum Pre {
     /// The 128-bit number whose address is in this slot (LN-1403), as its
     /// decimal text: rdx = the text, r8 = its length.
     Wide(Loc),
+    /// The 128-bit fixed-point value whose address is in this slot, at
+    /// delta 1/N (LN-1573), as its exact decimal: rdx, r8 as above.
+    WideFixed(Loc, u64),
 }
 
 struct Stub {
@@ -2033,6 +2036,7 @@ impl<'p> Cg<'p> {
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
                     Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
                     Pre::Wide(at) => self.wide_text_args(at),
+                    Pre::WideFixed(at, den) => self.wide_fixed_text_args(at, den),
                     Pre::Fixed(den) => {
                         let text = self.rt.float_text;
                         self.a.mov_rr(W64, Rcx, Rax);
@@ -3150,7 +3154,7 @@ impl<'p> Cg<'p> {
                 let o = self.obj(value)?;
                 // A 128-bit number (LN-1403), or a nullable one.
                 if self.is_wide(o.sc) {
-                    self.wide_range_check(&o, low, high, &dest, span);
+                    self.wide_range_check(&o, (low, high, den), &dest, span);
                     return Ok(o);
                 }
                 let w = self.wide_sc();
@@ -3165,8 +3169,7 @@ impl<'p> Cg<'p> {
                             base: o.base,
                             sc: w,
                         },
-                        low,
-                        high,
+                        (low, high, den),
                         &dest,
                         span,
                     );
@@ -4092,7 +4095,7 @@ impl<'p> Cg<'p> {
                 if self.wide_at(value) {
                     let dest = dest.clone();
                     let o = self.obj(value)?;
-                    self.wide_range_check(&o, low, high, &dest, span);
+                    self.wide_range_check(&o, (low, high, den), &dest, span);
                     return Ok(self.narrow_into_rax(&o));
                 }
                 let v = self.expr(value)?;
@@ -4726,12 +4729,11 @@ impl<'p> Cg<'p> {
             return;
         }
         let stub = if den > 0 {
-            // A fixed-point range is within 64 bits (LN-1573).
             let msg = format!(
                 "{} is outside the range {} to {} of {dest}",
                 ph('t', 0),
-                crate::fixed::show(low as i64, den),
-                crate::fixed::show(high as i64, den)
+                crate::fixed::show(low, den),
+                crate::fixed::show(high, den)
             );
             self.fail_stub("L1020", span, &msg, vec![Pre::Fixed(den)])
         } else {
@@ -5133,6 +5135,10 @@ impl<'p> Cg<'p> {
         // `to_float` of a 128-bit number (LN-1575).
         if matches!(name, "to_float" | "to_float (binary32)") && self.wide_at(args[0]) {
             return self.wide_to_float(args[0], name != "to_float");
+        }
+        // `to_float` of a 128-bit fixed-point value (LN-1573).
+        if matches!(name, "fixed_to_float" | "fixed_to_float (binary32)") && self.wide_at(args[0]) {
+            return self.wide_fixed_to_float(args[0], args[1], name != "fixed_to_float");
         }
         let vals = self.builtin_args(args)?;
         let expected = |what: &str, a: &Arg| {

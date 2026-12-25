@@ -746,7 +746,13 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         // delta's N; a float and the destination's N.
         crate::floats::FIXED_TO_FLOAT | crate::floats::FIXED_TO_FLOAT32 => {
             let second = args.get(1).copied().unwrap_or(Operand::Unknown);
-            whole(first).and_then(|_| whole(second)).map(|_| {
+            // A 128-bit one too (LN-1573).
+            let stored = if first == Operand::Wide {
+                Ok(())
+            } else {
+                whole(first)
+            };
+            stored.and_then(|_| whole(second)).map(|_| {
                 if name == crate::floats::FIXED_TO_FLOAT {
                     Operand::Float
                 } else {

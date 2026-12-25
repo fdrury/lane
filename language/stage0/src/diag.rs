@@ -1017,7 +1017,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A literal that isn't a multiple of its delta",
         "A number written where a fixed-point value is named (a constant's value, a range's \
       bounds) becomes a whole number of steps of the delta (LN-108), so it must be a \
-      multiple of the delta and fit 64 bits: at delta 0.01, `120.5` is 12_050 steps, \
+      multiple of the delta and fit 128 bits (LN-1573): at delta 0.01, `120.5` is 12_050 steps, \
       and `0.125` has no exact step. A fixed-point range's bound is a number or a \
       fixed-point constant of the same delta. A decimal number is always fixed point: \
       one stored where a whole number goes, or where nothing gives it a delta, is an \
@@ -1646,7 +1646,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `range 0 .. WAYPOINT__TEXT.capacity()`), folded when compiling. A constant worked \
       out while the program runs, from its input or a call, has no value yet, so it \
       can't be a bound: write the largest value it can reach. The lower bound comes \
-      first, and both fit 64 bits.",
+      first, and both fit 128 bits: a range beyond 64 bits is held in 128 (LN-1403, LN-1573).",
     ),
     (
         "L0723",

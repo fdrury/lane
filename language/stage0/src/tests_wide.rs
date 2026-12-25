@@ -622,9 +622,6 @@ fn where_64_bits_are_needed_a_128_bit_number_is_l0839() {
             codes(&src(body))
         );
     }
-    // A fixed-point range stays within 64 bits (L0305 at its delta).
-    assert!(codes("procedure main(void) {\n    variable v__count_q range 0 .. 100_000_000_000_000_000_000__count_q delta 0.5 := 0;\n    return;\n}\n")
-        .contains(&"L0305"));
 }
 
 #[test]
@@ -793,5 +790,64 @@ fn a_128_bit_unit_conversion_is_exact_inside() {
     assert_eq!(
         run_in(&recipe, &far, "main", ".".into()),
         Err(vec!["L1009"])
+    );
+}
+
+#[test]
+fn a_fixed_point_range_beyond_64_bits_of_steps_is_held_in_128() {
+    // LN-1573: stored whole numbers of 128 bits, summed, rescaled (a
+    // conversion, exact inside in 256 bits), negated, multiplied and
+    // divided, shown, made a float, and checked against their range, on
+    // both engines; the expected values are Python's `fractions`.
+    let src = "constant STEP__METRES_Q delta 0.01 := 123_456_789_012_345_678_901.25__metres_q;
+constant FIRST__COUNT_Q delta 0.01 := 12_345_678_901_234.56__count_q;
+constant SECOND__COUNT_Q delta 0.01 := -9_876_543_210.98__count_q;
+
+procedure main(void) {
+    variable total__metres_q range -1_000_000_000_000_000_000_000.0__metres_q .. 1_000_000_000_000_000_000_000.0__metres_q delta 0.01 := 0;
+    variable fine__metres_q range -1_000_000_000_000_000_000_000.0__metres_q .. 1_000_000_000_000_000_000_000.0__metres_q delta 0.001 := 0;
+    variable half__metres_q range -1_000_000_000_000_000_000_000.0__metres_q .. 1_000_000_000_000_000_000_000.0__metres_q delta 0.5 := 0;
+    variable f__metres_f := 0.0__metres_f;
+    variable a__count_q range -100_000_000_000_000.0__count_q .. 100_000_000_000_000.0__count_q delta 0.01 := FIRST__COUNT_Q;
+    variable b__count_q range -100_000_000_000.0__count_q .. 100_000_000_000.0__count_q delta 0.01 := SECOND__COUNT_Q;
+    variable p__count_q range -1_000_000_000_000_000_000_000_000_000.0__count_q .. 1_000_000_000_000_000_000_000_000_000.0__count_q delta 0.01 := 0;
+    variable i__count_i range 0 .. 10__count_i := 0;
+    start loop_sum if i__count_i < 5__count_i {
+        total__metres_q := total__metres_q + STEP__METRES_Q;
+        i__count_i := i__count_i + 1__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    fine__metres_q := total__metres_q;
+    half__metres_q := (-total__metres_q).round_nearest_even();
+    f__metres_f := to_float(total__metres_q);
+    p__count_q := (a__count_q * b__count_q).round_nearest_even();
+    write_output(\"{total__metres_q} {fine__metres_q} {half__metres_q} {p__count_q}\\n\");
+    write_output(\"{f__metres_f:exact}\\n\");
+    write_output(-total__metres_q);
+    write_output(\"\\n\");
+    total__metres_q := total__metres_q * 2__count_i;
+    return;
+}
+";
+    let units = crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\n".into(),
+    };
+    let (out, r) = crate::tests::run_shown_formats(
+        &[units],
+        &crate::tests::exact_format(),
+        src,
+        "main",
+        ".".into(),
+    );
+    assert_eq!(
+        out,
+        "617283945061728394506.25 617283945061728394506.250 -617283945061728394506.0 -121932631136927219508547.47\n617283945061728387072.0\n-617283945061728394506.25\n"
+    );
+    let d = r.unwrap_err();
+    assert_eq!(d[0].code, "L1020");
+    assert_eq!(
+        d[0].message,
+        "1234567890123456789012.50 is outside the range -1000000000000000000000.00 to 1000000000000000000000.00 of `total__metres_q`"
     );
 }

@@ -306,9 +306,12 @@ pub(crate) fn range_check(
     if let Some(n) = v.whole() {
         if n < low || n > high {
             // A fixed-point value and its bounds show as decimals (LN-108).
-            let show = |k: i128| match i64::try_from(k) {
-                Ok(k) if den > 0 => crate::fixed::show(k, den),
-                _ => k.to_string(),
+            let show = |k: i128| {
+                if den > 0 {
+                    crate::fixed::show(k, den)
+                } else {
+                    k.to_string()
+                }
             };
             return Err(rt(
                 "L1020",

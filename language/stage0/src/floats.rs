@@ -357,14 +357,34 @@ pub fn to_fixed_rounding(name: &str) -> Option<Rounding> {
 /// quotient to the nearest binary64, ties to even, as `ratio` rounds a
 /// conversion's factor. Natively a run-time routine does the same steps
 /// in whole-number instructions (`native/runtime.rs`, `fixed_to_float`).
-pub fn fixed_to_float(k: i64, den: i64) -> f64 {
-    ratio(k, den)
+/// A 128-bit stored number too (LN-1573): its quotient is below 2^127,
+/// so the result is a normal float at either width.
+pub fn fixed_to_float(k: i128, den: i64) -> f64 {
+    if k == 0 {
+        return 0.0;
+    }
+    let (negative, m, e) = nearest_quotient(k < 0, k.unsigned_abs(), den.unsigned_abs(), 53);
+    let x = m as f64 * f64::from_bits(((e + 1023) as u64) << 52);
+    if negative != (den < 0) {
+        -x
+    } else {
+        x
+    }
 }
 
 /// `fixed_to_float` in a binary32 place: rounded once, straight to the
 /// nearest binary32 (LN-620).
-pub fn fixed_to_float32(k: i64, den: i64) -> f32 {
-    ratio32(k, den)
+pub fn fixed_to_float32(k: i128, den: i64) -> f32 {
+    if k == 0 {
+        return 0.0;
+    }
+    let (negative, m, e) = nearest_quotient(k < 0, k.unsigned_abs(), den.unsigned_abs(), 24);
+    let x = m as f32 * f32::from_bits(((e + 127) as u32) << 23);
+    if negative != (den < 0) {
+        -x
+    } else {
+        x
+    }
 }
 
 /// `to_fixed(y).round_x()` of a float stored at a delta 1/N (LN-923): the
@@ -428,11 +448,18 @@ pub fn to_fixed(y: f64, den: i64, rounding: Rounding) -> Result<i64, Fault> {
 /// `|num / den|` rounded to `p` bits, ties to even, as `(negative, m,
 /// e)`: the value is `m * 2^e` with `m` below `2^p`. `num` is not 0.
 fn nearest_ratio(num: i64, den: i64, p: i32) -> (bool, u128, i32) {
-    let negative = (num < 0) != (den < 0);
-    let (n, d) = (
+    nearest_quotient(
+        (num < 0) != (den < 0),
         u128::from(num.unsigned_abs()),
-        u128::from(den.unsigned_abs()),
-    );
+        den.unsigned_abs(),
+        p,
+    )
+}
+
+/// `nearest_ratio` of the magnitudes `n` (below 2^128) and `d` (not 0),
+/// the sign given.
+fn nearest_quotient(negative: bool, n: u128, d: u64, p: i32) -> (bool, u128, i32) {
+    let d = u128::from(d);
     let bits = |m: u128| 128 - m.leading_zeros() as i32;
     // The quotient as `m * 2^e`, with at least p + 2 bits in `m` (a guard
     // bit and one more) and `rest` not 0 if anything is left over.
@@ -1206,17 +1233,20 @@ mod tests {
         assert_eq!(fixed_to_float(1234, 100), 12.34);
         assert_eq!(fixed_to_float(-1234, 100), -12.34);
         assert_eq!(fixed_to_float(0, 100).to_bits(), 0);
-        assert_eq!(fixed_to_float(i64::MIN, 2), -4_611_686_018_427_387_904.0);
+        assert_eq!(
+            fixed_to_float(i128::from(i64::MIN), 2),
+            -4_611_686_018_427_387_904.0
+        );
         // 2^63 - 1 steps of 10^-18: the float nearest 9.223372036854775807.
         let k = i64::MAX;
         let n = 1_000_000_000_000_000_000_i64;
-        assert_eq!(fixed_to_float(k, n), 9.223_372_036_854_775_807);
+        assert_eq!(fixed_to_float(i128::from(k), n), 9.223_372_036_854_775_807);
         assert_eq!(fixed_to_float32(1234, 100), 12.34_f32);
         assert_eq!(fixed_to_float32(1, 3), 1.0_f32 / 3.0);
         for k in [1_i64, 7, 1234, -99_999, 1 << 40, i64::MAX, i64::MIN + 1] {
             for n in [2_i64, 10, 100, 256, 1000, 1 << 59, n] {
-                assert_eq!(fixed_to_float(k, n), ratio(k, n));
-                assert_eq!(fixed_to_float32(k, n), ratio32(k, n));
+                assert_eq!(fixed_to_float(i128::from(k), n), ratio(k, n));
+                assert_eq!(fixed_to_float32(i128::from(k), n), ratio32(k, n));
             }
         }
     }

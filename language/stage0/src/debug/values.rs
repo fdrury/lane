@@ -193,7 +193,8 @@ const SUMMARY_ITEMS: usize = 8;
 /// (0 if not fixed point).
 pub fn show(v: &Value, den: u64, dens: &Dens) -> String {
     match v {
-        Value::Int(n) if den > 0 => crate::fixed::show(*n, den),
+        Value::Int(n) if den > 0 => crate::fixed::show(i128::from(*n), den),
+        Value::Wide(n) if den > 0 => crate::fixed::show(*n, den),
         Value::Array(a) if a.is_text() => quoted(a),
         Value::Char(c) => format!("'{}'", escaped(*c, '\'')),
         Value::Array(a) => {

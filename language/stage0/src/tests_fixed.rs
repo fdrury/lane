@@ -346,7 +346,7 @@ fn every_rule_has_its_error() {
 /// The stored whole number of a value at delta 1/`den`, as the program
 /// writes it: its exact decimal.
 fn literal(k: i64, den: u64) -> String {
-    crate::fixed::show(k, den)
+    crate::fixed::show(i128::from(k), den)
 }
 
 /// Random fixed-point values through every operation, each result worked
@@ -496,7 +496,7 @@ fn float_run(src: &str) -> Result<String, Vec<&'static str>> {
 /// A fixed-point literal of `k` steps at delta 1/`den`, as a program
 /// writes it (grouped, R105), named in `unit` (LN-1144).
 fn grouped_literal(k: i64, den: u64, unit: &str) -> String {
-    let shown = crate::fixed::show(k, den);
+    let shown = crate::fixed::show(i128::from(k), den);
     match shown.strip_prefix('-') {
         Some(rest) => format!("-{}__{unit}_q", crate::lexer::show_int(rest)),
         None => format!("{}__{unit}_q", crate::lexer::show_int(&shown)),
@@ -576,10 +576,10 @@ fn floats_and_fixed_point_convert_on_every_engine() {
         for (_, den) in DELTAS {
             for r in Rounding::METHODS {
                 let k = crate::floats::to_fixed(y, den as i64, r).unwrap();
-                let back = crate::floats::fixed_to_float(k, den as i64);
+                let back = crate::floats::fixed_to_float(i128::from(k), den as i64);
                 want.push_str(&format!(
                     "{} {}\n",
-                    crate::fixed::show(k, den),
+                    crate::fixed::show(i128::from(k), den),
                     crate::floats::show(back)
                 ));
             }
@@ -629,8 +629,11 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
             ));
             want.push_str(&format!(
                 "{} {}\n",
-                crate::floats::show(crate::floats::fixed_to_float(*s, *den as i64)),
-                crate::floats::show(f64::from(crate::floats::fixed_to_float32(*s, *den as i64)))
+                crate::floats::show(crate::floats::fixed_to_float(i128::from(*s), *den as i64)),
+                crate::floats::show(f64::from(crate::floats::fixed_to_float32(
+                    i128::from(*s),
+                    *den as i64
+                )))
             ));
         }
     }
@@ -675,7 +678,7 @@ fn a_float_too_large_for_fixed_point_stops() {
         float_run(&program("-36_028_797_018_963_968.0f", "1/256", &full(256))).unwrap(),
         "-36028797018963968.000000000000000000000000000000000000000000000000000000000\n".replace(
             "-36028797018963968.000000000000000000000000000000000000000000000000000000000",
-            &crate::fixed::show(i64::MIN, 256)
+            &crate::fixed::show(i64::MIN.into(), 256)
         )
     );
     assert_eq!(

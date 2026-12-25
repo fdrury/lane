@@ -291,10 +291,27 @@ impl<'p> Cg<'p> {
     /// exact (`cvtsi2sd`, `mulsd` by a power of two). Uses rax, rcx, rdx,
     /// r8 to r11, xmm0 and xmm1.
     pub(super) fn fixed_to_float(&mut self, single: bool) {
+        let (done, positive) = (self.a.new_label(), self.a.new_label());
+        // 0 is +0.0, all bits clear.
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, done);
+        self.a.mov_rr(W64, R11, Rax);
+        self.a.jcc(Cond::Ns, positive);
+        self.a.neg(W64, Rax);
+        self.a.bind(positive);
+        // rax := |k| / N, rdx := the remainder.
+        self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        self.a.div(W64, R8);
+        self.quotient_to_float(single);
+        self.a.bind(done);
+    }
+
+    /// The rest of `fixed_to_float`, from the quotient: rax = `|k| / N`
+    /// (unsigned, any 64 bits), rdx = the remainder, r8 = N, r11's top bit
+    /// the sign; not both rax and rdx 0. The float into rax.
+    pub(super) fn quotient_to_float(&mut self, single: bool) {
         let p: u8 = if single { 24 } else { 53 };
-        let (done, positive, grow, grown, kept, count, counted, up, rounded) = (
-            self.a.new_label(),
-            self.a.new_label(),
+        let (grow, grown, kept, count, counted, up, rounded) = (
             self.a.new_label(),
             self.a.new_label(),
             self.a.new_label(),
@@ -303,16 +320,7 @@ impl<'p> Cg<'p> {
             self.a.new_label(),
             self.a.new_label(),
         );
-        // 0 is +0.0, all bits clear.
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, done);
-        self.a.mov_rr(W64, R11, Rax);
-        self.a.jcc(Cond::Ns, positive);
-        self.a.neg(W64, Rax);
-        self.a.bind(positive);
-        // rax := |k| / N, rdx := the remainder; r10 := e, 0.
-        self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
-        self.a.div(W64, R8);
+        // r10 := e, 0.
         self.a.alu_rr(Alu::Xor, W32, R10, R10);
         self.imm(R9, 1_i64 << (p + 1));
         self.a.bind(grow);
@@ -378,7 +386,6 @@ impl<'p> Cg<'p> {
         self.a.jcc(Cond::Ns, kept);
         self.float_negate();
         self.a.bind(kept);
-        self.a.bind(done);
     }
 
     /// `to_fixed(y).round_x()` of a float (`floats::to_fixed`, LN-923): the

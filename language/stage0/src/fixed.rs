@@ -38,9 +38,10 @@ use crate::ast::{BinOp, Delta, Expr, ExprKind, UnOp};
 pub const MAX_DEN: u64 = 1_000_000_000_000_000_000;
 
 /// The most characters a fixed-point value of any delta shows (a sign,
-/// its whole part, a point, and up to 59 places, at delta 2^-59): checked
-/// by a test over every delta.
-pub const SHOWN_MAX: usize = 64;
+/// its whole part, a point, and up to 59 places, at delta 2^-59), its
+/// stored whole number of up to 128 bits (LN-1573): checked by a test
+/// over every delta.
+pub const SHOWN_MAX: usize = 82;
 
 /// Does a unit hold fixed-point numbers (`volts_q`, or `volts_q_n` if
 /// nullable, R70)?
@@ -150,13 +151,14 @@ pub fn places(den: u64) -> u32 {
 /// `-0.5` at 0.5, `0.00390625` at 1/256. The magnitude's whole part, then
 /// each place in turn: the remainder times 10, divided by `den`. Native
 /// code's `fmt_fixed` writes the same characters the same way.
-pub fn show(k: i64, den: u64) -> String {
+pub fn show(k: i128, den: u64) -> String {
     let p = places(den);
     let mag = k.unsigned_abs();
-    let mut out = format!("{}{}", if k < 0 { "-" } else { "" }, mag / den);
+    let den128 = u128::from(den);
+    let mut out = format!("{}{}", if k < 0 { "-" } else { "" }, mag / den128);
     if p > 0 {
         out.push('.');
-        let mut rest = u128::from(mag % den);
+        let mut rest = mag % den128;
         for _ in 0..p {
             rest *= 10;
             out.push(char::from(b'0' + (rest / u128::from(den)) as u8));
@@ -167,22 +169,22 @@ pub fn show(k: i64, den: u64) -> String {
 }
 
 /// The stored whole number of a literal at delta 1/`den`: the literal's
-/// value divided by the delta, which must be whole and fit 64 bits.
-/// `Err` says why not (L0305).
-pub fn stored(e: &Expr, den: u64) -> Result<i64, String> {
+/// value divided by the delta, which must be whole and fit 128 bits
+/// (LN-1573). `Err` says why not (L0305).
+pub fn stored(e: &Expr, den: u64) -> Result<i128, String> {
     let Some((num, d)) = exact(e) else {
         return Err("it isn't a number".into());
     };
     let scaled = num
         .checked_mul(i128::from(den))
-        .ok_or_else(|| "it is too large".to_string())?;
+        .ok_or_else(|| "it is too large for 128 bits at this delta".to_string())?;
     if scaled % d != 0 {
         let p = places(den);
         return Err(format!(
             "it isn't a multiple of the delta 1/{den}: write it with at most {p} places, a multiple of the step"
         ));
     }
-    i64::try_from(scaled / d).map_err(|_| "it is too large for 64 bits at this delta".to_string())
+    Ok(scaled / d)
 }
 
 /// The delta 1/`den` as a message writes it: `0.01`, `0.05`, or `1/256`
@@ -231,18 +233,24 @@ mod tests {
         assert_eq!(show(1, 256), "0.00390625");
         assert_eq!(show(22, 20), "1.10");
         assert_eq!(show(0, 1000), "0.000");
-        assert_eq!(show(i64::MIN, 100), "-92233720368547758.08");
-        assert_eq!(show(i64::MAX, MAX_DEN), "9.223372036854775807");
+        assert_eq!(show(i64::MIN.into(), 100), "-92233720368547758.08");
+        assert_eq!(show(i64::MAX.into(), MAX_DEN), "9.223372036854775807");
+        // A 128-bit stored number (LN-1573).
+        assert_eq!(
+            show(i128::MIN, 100),
+            "-1701411834604692317316873037158841057.28"
+        );
+        assert_eq!(show(-1, 1 << 59).len(), 62);
+        assert_eq!(show(i128::MIN, 1 << 59).len(), SHOWN_MAX);
         assert_eq!(places(256), 8);
         assert_eq!(places(20), 2);
-        assert_eq!(show(-1, 1 << 59).len(), 62);
         // Every delta's longest value fits `SHOWN_MAX`.
         let mut twos = 1u64;
         while twos <= MAX_DEN {
             let mut den = twos;
             while den <= MAX_DEN {
                 if den >= 2 {
-                    let longest = show(i64::MIN, den).len().max(show(i64::MAX, den).len());
+                    let longest = show(i128::MIN, den).len().max(show(i128::MAX, den).len());
                     assert!(longest <= SHOWN_MAX, "1/{den}: {longest}");
                 }
                 match den.checked_mul(5) {
@@ -257,6 +265,16 @@ mod tests {
     #[test]
     fn literals_store_as_steps() {
         assert_eq!(stored(&delta("120.5").value, 100), Ok(12_050));
+        // Beyond 64 bits of steps too (LN-1573), up to 128.
+        assert_eq!(
+            stored(&delta("100_000_000_000_000_000_000.25").value, 100),
+            Ok(10_000_000_000_000_000_000_025)
+        );
+        assert!(stored(
+            &delta("2_000_000_000_000_000_000_000_000_000_000_000_000.0").value,
+            100
+        )
+        .is_err());
         assert_eq!(stored(&delta("-0.25").value, 4), Ok(-1));
         assert!(stored(&delta("0.125").value, 100).is_err());
         assert_eq!(stored(&delta("3").value, 256), Ok(768));

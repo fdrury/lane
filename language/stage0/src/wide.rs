@@ -78,6 +78,8 @@ const TAKES_WIDE: &[&str] = &[
     "compare",
     "to_float",
     crate::floats::TO_FLOAT32,
+    crate::floats::FIXED_TO_FLOAT,
+    crate::floats::FIXED_TO_FLOAT32,
 ];
 
 /// Every place in the program where a 128-bit whole number stands where a

@@ -6370,46 +6370,6 @@ impl Validator<'_> {
         Some(Iv::new(l, h))
     }
 
-    /// A range beyond 64 bits is a whole number's alone (LN-1403,
-    /// LN-1573): a fixed-point value's stored whole number stays within 64
-    /// bits.
-    fn wide_fixed(
-        &mut self,
-        name: &Name,
-        iv: Option<Iv>,
-        span: Span,
-        file: &Option<String>,
-    ) -> Option<Iv> {
-        let iv = iv?;
-        // The numbers it holds: its own, a collection's items, a map's
-        // keys and values.
-        let fixed = names::unit(&name.norm).is_some_and(|unit| {
-            let parts = match names::collection(unit) {
-                Some((CollKind::Map, inner)) => names::map_parts(inner)
-                    .map(|(k, v)| vec![k, v])
-                    .unwrap_or_default(),
-                Some((_, inner)) => vec![inner],
-                None => vec![unit],
-            };
-            parts.iter().any(|u| names::letter(u) == Some('q'))
-        });
-        if fixed && !iv.fits64() {
-            self.err(
-                "L0722",
-                span,
-                format!(
-                    "the range {} of `{}` doesn't fit 64 bits, and a fixed-point value's stays within them",
-                    iv.show(),
-                    name.text
-                ),
-                "a whole number (`_i`) whose range goes beyond 64 bits is held in 128 bits; a fixed-point one (`_q`) is not yet (LN-1573): narrow the range, or choose a coarser delta".into(),
-                file,
-            );
-            return None;
-        }
-        Some(iv)
-    }
-
     fn err(
         &mut self,
         code: &'static str,
@@ -6464,10 +6424,8 @@ impl Validator<'_> {
                 );
                 None
             }
-            Some(spec) => {
-                let iv = self.bounds(spec, file);
-                self.wide_fixed(name, iv, spec.span(), file)
-            }
+            // A fixed-point range may go beyond 64 bits too (LN-1573).
+            Some(spec) => self.bounds(spec, file),
         }
     }
 
@@ -6528,10 +6486,7 @@ impl Validator<'_> {
                 );
                 None
             }
-            (Some(spec @ RangeSpec::Bounds { .. }), false) => {
-                let iv = self.bounds(spec, none);
-                self.wide_fixed(&d.name, iv, spec.span(), none)
-            }
+            (Some(spec @ RangeSpec::Bounds { .. }), false) => self.bounds(spec, none),
             _ => None,
         }
     }

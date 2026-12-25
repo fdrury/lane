@@ -65,6 +65,11 @@ pub struct WideRuntime {
     /// &result) -> rax = 0, or 1 when the result doesn't fit 128 bits`: a
     /// unit conversion `(x * num + add) / den`, exact inside (LN-1574).
     pub convert: Label,
+    /// `fmt_fixed(rcx = &a, rdx = destination, r8 = N of the delta 1/N,
+    /// r10 = its places) -> rax = one past the last character`: a 128-bit
+    /// fixed-point value's exact decimal, written forwards, as
+    /// `fixed::show` (LN-1573).
+    pub fmt_fixed: Label,
     /// The text buffer, made on first use, which also marks them used.
     text: Option<Symbol>,
 }
@@ -80,6 +85,7 @@ impl WideRuntime {
             parse: a.new_label(),
             float: a.new_label(),
             convert: a.new_label(),
+            fmt_fixed: a.new_label(),
             text: None,
         }
     }
@@ -103,6 +109,7 @@ impl WideRuntime {
             (self.parse, "wide_parse"),
             (self.float, "wide_float"),
             (self.convert, "wide_convert"),
+            (self.fmt_fixed, "wide_fmt_fixed"),
         ] {
             a.name_label(label, name);
         }
@@ -120,6 +127,89 @@ impl WideRuntime {
         self.emit_parse(a);
         self.emit_float(a);
         self.emit_convert(a);
+        self.emit_fmt_fixed(a);
+    }
+
+    /// As the 64-bit `fmt_fixed`: a sign, the magnitude's whole part (it
+    /// divided by N, a word at a time), its digits counted on a copy and
+    /// then written backwards, then a point and each place, the
+    /// remainder times 10 divided by N (below 10^19, one digit each).
+    fn emit_fmt_fixed(&self, a: &mut Asm) {
+        let l = |a: &mut Asm| a.new_label();
+        let (positive, count, whole, fraction, done) = (l(a), l(a), l(a), l(a), l(a));
+        a.bind(self.fmt_fixed);
+        a.mov_rr(W64, R11, Rdx);
+        a.load(W64, Rsi, Mem::Base(Rcx, 0));
+        a.load(W64, Rdi, Mem::Base(Rcx, 8));
+        a.test_rr(W64, Rdi, Rdi);
+        a.jcc(Cond::Ns, positive);
+        a.mov_ri(W32, Rcx, b'-' as i32);
+        a.store8(Mem::Base(R11, 0), Rcx);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        Self::negate(a, Rsi, Rdi);
+        a.bind(positive);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.mov_rr(W64, Rax, Rdi);
+        a.div(W64, R8);
+        a.mov_rr(W64, Rdi, Rax);
+        a.mov_rr(W64, Rax, Rsi);
+        a.div(W64, R8);
+        a.mov_rr(W64, Rsi, Rax);
+        a.push(Rdx);
+        a.push(R8);
+        a.push(R10);
+        a.mov_ri(W32, Rcx, 10);
+        // r10 = how many digits the whole part has, from a copy in r8:r9.
+        a.mov_rr(W64, R8, Rdi);
+        a.mov_rr(W64, R9, Rsi);
+        a.alu_rr(Alu::Xor, W32, R10, R10);
+        a.bind(count);
+        a.alu_ri(Alu::Add, W64, R10, 1);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.mov_rr(W64, Rax, R8);
+        a.div(W64, Rcx);
+        a.mov_rr(W64, R8, Rax);
+        a.mov_rr(W64, Rax, R9);
+        a.div(W64, Rcx);
+        a.mov_rr(W64, R9, Rax);
+        a.alu_rr(Alu::Or, W64, Rax, R8);
+        a.jcc(Cond::Ne, count);
+        a.alu_rr(Alu::Add, W64, R11, R10);
+        a.mov_rr(W64, R8, R11);
+        a.bind(whole);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.mov_rr(W64, Rax, Rdi);
+        a.div(W64, Rcx);
+        a.mov_rr(W64, Rdi, Rax);
+        a.mov_rr(W64, Rax, Rsi);
+        a.div(W64, Rcx);
+        a.mov_rr(W64, Rsi, Rax);
+        a.alu_ri(Alu::Add, W32, Rdx, b'0' as i32);
+        a.alu_ri(Alu::Sub, W64, R8, 1);
+        a.store8(Mem::Base(R8, 0), Rdx);
+        a.alu_rr(Alu::Or, W64, Rax, Rdi);
+        a.jcc(Cond::Ne, whole);
+        a.pop(R10);
+        a.pop(R8);
+        a.pop(R9);
+        a.test_rr(W64, R10, R10);
+        a.jcc(Cond::E, done);
+        a.mov_ri(W32, Rdx, b'.' as i32);
+        a.store8(Mem::Base(R11, 0), Rdx);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.bind(fraction);
+        a.mov_rr(W64, Rax, R9);
+        a.mul(W64, Rcx);
+        a.div(W64, R8);
+        a.mov_rr(W64, R9, Rdx);
+        a.alu_ri(Alu::Add, W32, Rax, b'0' as i32);
+        a.store8(Mem::Base(R11, 0), Rax);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.alu_ri(Alu::Sub, W64, R10, 1);
+        a.jcc(Cond::Ne, fraction);
+        a.bind(done);
+        a.mov_rr(W64, Rax, R11);
+        a.ret();
     }
 
     /// A conversion exact inside, as `semantics::wide::convert`: the

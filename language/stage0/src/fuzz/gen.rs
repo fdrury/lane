@@ -3473,7 +3473,7 @@ impl Gen {
         if k == 0 {
             return "0".to_string();
         }
-        let shown = crate::fixed::show(k, den);
+        let shown = crate::fixed::show(i128::from(k), den);
         match shown.strip_prefix('-') {
             Some(rest) => format!("-{}__count_q", crate::lexer::show_int(rest)),
             None => format!("{}__count_q", crate::lexer::show_int(&shown)),

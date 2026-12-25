@@ -351,20 +351,34 @@ impl<'p> Cg<'p> {
     pub(super) fn wide_range_check(
         &mut self,
         o: &ObjRef,
-        low: i128,
-        high: i128,
+        (low, high, den): (i128, i128, u64),
         dest: &str,
         span: Span,
     ) {
         let at = self.temp();
         self.addr_of(Rax, o.base);
         self.a.store(W64, at.mem(0), Rax);
+        // A fixed-point value and its bounds show as decimals (LN-1573).
+        let show = |k: i128| {
+            if den > 0 {
+                crate::fixed::show(k, den)
+            } else {
+                k.to_string()
+            }
+        };
         let msg = format!(
-            "{} is outside the range {low} to {high} of {dest}",
-            ph('t', 0)
+            "{} is outside the range {} to {} of {dest}",
+            ph('t', 0),
+            show(low),
+            show(high)
         );
         self.wide.text(&mut self.img);
-        let stub = self.fail_stub("L1020", span, &msg, vec![Pre::Wide(at)]);
+        let pre = if den > 0 {
+            Pre::WideFixed(at, den)
+        } else {
+            Pre::Wide(at)
+        };
+        let stub = self.fail_stub("L1020", span, &msg, vec![pre]);
         let old = self.tag_item(Ins::Check("L1020"));
         for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
             let b = self.wide_const(bound);
@@ -392,6 +406,38 @@ impl<'p> Cg<'p> {
         self.a.alu_rr(Alu::Sub, W64, R8, Rax);
     }
 
+    /// In a failure path: the exact decimal of the 128-bit fixed-point
+    /// value whose address is in `at`, at delta 1/`den`, as the `t`
+    /// argument (rdx = its first character, r8 = its length).
+    pub(super) fn wide_fixed_text_args(&mut self, at: Loc, den: u64) {
+        self.wide.text(&mut self.img);
+        let text = self.rt.float_text;
+        self.a.load(W64, Rcx, at.mem(0));
+        self.a.lea(Rdx, Mem::Symbol(text, 0));
+        self.fixed_args(den);
+        self.a.call(self.wide.fmt_fixed);
+        self.a.lea(Rdx, Mem::Symbol(text, 0));
+        self.a.mov_rr(W64, R8, Rax);
+        self.a.alu_rr(Alu::Sub, W64, R8, Rdx);
+    }
+
+    /// The text of the 128-bit value at `o`, its exact decimal at delta
+    /// 1/`den` when fixed point (`den` above 0, LN-1573): rax = its first
+    /// character, rdx = one past its last.
+    pub(super) fn wide_shown(&mut self, o: &ObjRef, den: u64) {
+        if den == 0 {
+            return self.wide_text(o);
+        }
+        self.wide.text(&mut self.img);
+        let text = self.rt.float_text;
+        self.addr_of(Rcx, o.base);
+        self.a.lea(Rdx, Mem::Symbol(text, 0));
+        self.fixed_args(den);
+        self.a.call(self.wide.fmt_fixed);
+        self.a.mov_rr(W64, Rdx, Rax);
+        self.a.lea(Rax, Mem::Symbol(text, 0));
+    }
+
     /// The text of the 128-bit number at `o`: rax = its first character,
     /// rdx = one past its last (in the routines' buffer).
     pub(super) fn wide_text(&mut self, o: &ObjRef) {
@@ -412,6 +458,76 @@ impl<'p> Cg<'p> {
         self.addr_of(Rcx, o.base);
         self.a.mov_ri(W32, Rdx, i32::from(single));
         self.a.call(self.wide.float);
+        Ok(Val::of(if single { Sc::Float32 } else { Sc::Float }))
+    }
+
+    /// `to_float(x)` of a 128-bit fixed-point value (LN-1573), its stored
+    /// whole number `k` over the N of its delta, rounded once as
+    /// `floats::fixed_to_float`: `|k| / N` a word at a time; a quotient
+    /// below 2^64 goes on as a 64-bit one does (`quotient_to_float`); a
+    /// larger one keeps at least 11 bits beyond the float's, so a
+    /// remainder only needs marking in its lowest bit (it then never
+    /// looks like a tie) before the 128-bit `to_float` rounds it.
+    pub(super) fn wide_fixed_to_float(&mut self, k: X, n: X, single: bool) -> CR<Val> {
+        let o = self.wide_obj(k)?;
+        let (w, span) = (self.wide_sc(), self.sp(k));
+        let q = self.temp_obj(w, span)?;
+        self.expr(n)?;
+        let (positive, big, exact, zero, done) = (
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+        );
+        self.a.mov_rr(W64, R8, Rax);
+        self.addr_of(Rcx, o.base);
+        self.a.load(W64, Rsi, Mem::Base(Rcx, 0));
+        self.a.load(W64, Rdi, Mem::Base(Rcx, 8));
+        self.a.mov_rr(W64, R11, Rdi);
+        self.a.test_rr(W64, Rdi, Rdi);
+        self.a.jcc(Cond::Ns, positive);
+        self.a.neg(W64, Rsi);
+        self.a.alu_ri(Alu::Adc, W64, Rdi, 0);
+        self.a.neg(W64, Rdi);
+        self.a.bind(positive);
+        self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        self.a.mov_rr(W64, Rax, Rdi);
+        self.a.div(W64, R8);
+        self.a.mov_rr(W64, Rdi, Rax);
+        self.a.mov_rr(W64, Rax, Rsi);
+        self.a.div(W64, R8);
+        self.a.test_rr(W64, Rdi, Rdi);
+        self.a.jcc(Cond::Ne, big);
+        // 0 is +0.0, all bits clear.
+        self.a.mov_rr(W64, Rcx, Rax);
+        self.a.alu_rr(Alu::Or, W64, Rcx, Rdx);
+        self.a.jcc(Cond::E, zero);
+        self.quotient_to_float(single);
+        self.a.jmp(done);
+        self.a.bind(zero);
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        self.a.jmp(done);
+        self.a.bind(big);
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::E, exact);
+        self.a.alu_ri(Alu::Or, W64, Rax, 1);
+        self.a.bind(exact);
+        // The quotient signed again (below 2^127), then rounded.
+        self.a.test_rr(W64, R11, R11);
+        let unsigned = self.a.new_label();
+        self.a.jcc(Cond::Ns, unsigned);
+        self.a.neg(W64, Rax);
+        self.a.alu_ri(Alu::Adc, W64, Rdi, 0);
+        self.a.neg(W64, Rdi);
+        self.a.bind(unsigned);
+        self.addr_of(Rcx, ABase::At(q));
+        self.a.store(W64, Mem::Base(Rcx, 0), Rax);
+        self.a.store(W64, Mem::Base(Rcx, 8), Rdi);
+        self.wide.text(&mut self.img);
+        self.a.mov_ri(W32, Rdx, i32::from(single));
+        self.a.call(self.wide.float);
+        self.a.bind(done);
         Ok(Val::of(if single { Sc::Float32 } else { Sc::Float }))
     }
 

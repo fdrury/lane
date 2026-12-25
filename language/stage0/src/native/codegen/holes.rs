@@ -175,9 +175,10 @@ impl<'p> Cg<'p> {
                         self.a.call(self.rt.out_text);
                     }
                 }
-                // A 128-bit whole number's decimal (LN-1403); a nullable
+                // A 128-bit whole number's decimal (LN-1403), or a
+                // fixed-point one's exact decimal (LN-1573); a nullable
                 // one's `null` when it is null (LN-1531).
-                HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
+                HolePart::Value(h, den) if self.ir.ty(h).present() == &Type::Wide => {
                     let (null, done) = (self.a.new_label(), self.a.new_label());
                     let nullable = *self.ir.ty(h) != Type::Wide;
                     let o = if nullable {
@@ -194,7 +195,7 @@ impl<'p> Cg<'p> {
                     } else {
                         self.wide_obj(h)?
                     };
-                    self.wide_text(&o);
+                    self.wide_shown(&o, den);
                     self.a.mov_rr(W64, Rcx, Rax);
                     self.a.alu_rr(Alu::Sub, W64, Rdx, Rax);
                     self.holes_out(error);
@@ -466,9 +467,10 @@ impl<'p> Cg<'p> {
                     self.a.load(W64, Rsi, p.mem(0));
                     self.a.load(W64, Rcx, n.mem(0));
                 }
-                // A 128-bit whole number's decimal (LN-1403); a nullable
+                // A 128-bit whole number's decimal (LN-1403), or a
+                // fixed-point one's exact decimal (LN-1573); a nullable
                 // one's `null` when it is null (LN-1531).
-                HolePart::Value(h, _) if self.ir.ty(h).present() == &Type::Wide => {
+                HolePart::Value(h, den) if self.ir.ty(h).present() == &Type::Wide => {
                     let (null, done) = (self.a.new_label(), self.a.new_label());
                     let nullable = *self.ir.ty(h) != Type::Wide;
                     let o = if nullable {
@@ -485,7 +487,7 @@ impl<'p> Cg<'p> {
                     } else {
                         self.wide_obj(h)?
                     };
-                    self.wide_text(&o);
+                    self.wide_shown(&o, den);
                     self.a.mov_rr(W64, Rsi, Rax);
                     self.a.mov_rr(W64, Rcx, Rdx);
                     self.a.alu_rr(Alu::Sub, W64, Rcx, Rax);

@@ -722,7 +722,11 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             v => Ok(Some(Value::Float32(crate::floats::from_whole32(int(v)?)))),
         },
         Id::FixedToFloat | Id::FixedToFloat32 => {
-            let k = int(next())?;
+            let k = match next() {
+                // A 128-bit one (LN-1573).
+                Value::Wide(k) => k,
+                v => i128::from(int(v)?),
+            };
             let den = int(next())?;
             Ok(Some(if id == Id::FixedToFloat {
                 Value::Float(crate::floats::fixed_to_float(k, den))

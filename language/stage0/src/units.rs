@@ -550,7 +550,7 @@ pub struct Report {
     /// destination's delta (`(a × P) / (b × Q)`), values shown with their
     /// delta (a hole, or a value written whole), and `to_fixed` calls,
     /// which give their argument.
-    literals: Vec<(usize, i64)>,
+    literals: Vec<(usize, i128)>,
     fused: Vec<(usize, i64, i64)>,
     shown: Vec<(usize, u64)>,
     written: Vec<(usize, u64)>,
@@ -661,7 +661,7 @@ struct UnitChecker {
     /// literals not yet stored or compared (L0305), by address.
     quotients: HashMap<usize, Quotient>,
     decimals: HashMap<usize, Span>,
-    literals: Vec<(usize, i64)>,
+    literals: Vec<(usize, i128)>,
     fused: Vec<(usize, i64, i64)>,
     shown: Vec<(usize, u64)>,
     written: Vec<(usize, u64)>,
@@ -1055,7 +1055,7 @@ pub fn apply(program: &mut Program, report: &Report) {
 /// What `apply` changes, by node address.
 struct Rewrites<'r> {
     convert: HashMap<usize, &'r Implicit>,
-    literals: HashMap<usize, i64>,
+    literals: HashMap<usize, i128>,
     fused: HashMap<usize, (i64, i64)>,
     shown: HashMap<usize, u64>,
     written: HashMap<usize, u64>,
@@ -1082,7 +1082,7 @@ fn fixed_bounds(range: &mut Option<RangeSpec>, delta: &Option<Delta>) {
 }
 
 /// The whole number `k` as a literal: digits, negated if below zero.
-fn whole_literal(k: i64, span: Span) -> Expr {
+fn whole_literal(k: i128, span: Span) -> Expr {
     let digits = Expr::new(ExprKind::Int(k.unsigned_abs().to_string().into()), span);
     if k < 0 {
         Expr::new(
@@ -1308,7 +1308,7 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
                 crate::floats::FIXED_TO_FLOAT
             }
             .into();
-            args.push(whole_literal(den as i64, span));
+            args.push(whole_literal(i128::from(den), span));
         }
     }
     if let Some(&(rounding, den)) = at.floats_fixed.get(&addr) {
@@ -1319,7 +1319,7 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
         };
         if let ExprKind::Call { callee, args } = &mut call.kind {
             callee.norm = crate::floats::to_fixed_name(rounding).into();
-            args.push(whole_literal(den as i64, span));
+            args.push(whole_literal(i128::from(den), span));
         }
         call.span = span;
         *e = call;
@@ -1343,7 +1343,7 @@ fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
                         ExprKind::Binary {
                             op: BinOp::Mul,
                             lhs: Box::new(inner),
-                            rhs: Box::new(whole_literal(k, span)),
+                            rhs: Box::new(whole_literal(i128::from(k), span)),
                         },
                         span,
                     );

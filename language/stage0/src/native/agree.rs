@@ -257,7 +257,7 @@ mod tests {
         let mut want = String::new();
         for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1_024", 1024)].iter().enumerate() {
             let full = |k: i64| {
-                let shown = crate::fixed::show(k, *den);
+                let shown = crate::fixed::show(i128::from(k), *den);
                 match shown.strip_prefix('-') {
                     Some(rest) => format!("-{}__volts_q", crate::lexer::show_int(rest)),
                     None => format!("{}__volts_q", crate::lexer::show_int(&shown)),
@@ -278,10 +278,10 @@ mod tests {
             }
             src.push_str("    write_output(\"\\n\");\n    return;\n}\n\n");
             for k in steps {
-                let f = crate::floats::fixed_to_float(k, *den as i64);
+                let f = crate::floats::fixed_to_float(i128::from(k), *den as i64);
                 for r in crate::ast::Rounding::METHODS {
                     let back = crate::floats::to_fixed(f, *den as i64, r).unwrap();
-                    want.push_str(&crate::fixed::show(back, *den));
+                    want.push_str(&crate::fixed::show(i128::from(back), *den));
                     want.push(' ');
                 }
                 want.push('\n');
@@ -291,7 +291,7 @@ mod tests {
         let mut calls = String::new();
         for (d, (delta, den)) in [("0.001", 1000_u64), ("1/1_024", 1024)].iter().enumerate() {
             for (k, s) in steps.iter().enumerate() {
-                let shown = crate::fixed::show(*s, *den);
+                let shown = crate::fixed::show(i128::from(*s), *den);
                 let lit = match shown.strip_prefix('-') {
                     Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
                     None => crate::lexer::show_int(&shown),
