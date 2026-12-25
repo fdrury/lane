@@ -682,9 +682,10 @@ OnLabel = name | "null" | "not" "null" .
 ### 4.5 Expressions
 
 Lane has no operator precedence (R14): a chain of operands may repeat one
-associative operator, and anything else takes parentheses. The grammar
-states this directly, so `a + b - c` is not a sentence of Lane (the
-parser reports it as L0301, and `a - b - c` as L0302).
+associative operator, or mix `+` and `-`, read left to right (`a - b - c`
+is `(a - b) - c`, LN-1655), and anything else takes parentheses. The
+grammar states this directly, so `a + b * c` is not a sentence of Lane
+(the parser reports it as L0301, and `a / b / c` as L0302).
 
 The operators take arrays and views as operands as well as single
 values (LN-590): `c__count_i := a__count_i + 1__count_i;` is the same syntax as
@@ -704,9 +705,9 @@ brackets, and arguments it may (section 6, LN-391).
    `not (p and q)` says which is meant (L0301). *)
 Expression = NotOperand [ OtherChain ] | PlainOperand [ Chain ] .
 
-(* A chain of one associative operator, or a single other operator and
-   its right operand (R14). No operand of `and` or `or` starts with
-   `not`. *)
+(* A chain of one associative operator, a chain of `+` and `-`, or a
+   single other operator and its right operand (R14). No operand of `and`
+   or `or` starts with `not`. *)
 Chain = "and" PlainOperand { "and" PlainOperand }
       | "or" PlainOperand { "or" PlainOperand }
       | OtherChain .
@@ -714,18 +715,22 @@ Chain = "and" PlainOperand { "and" PlainOperand }
 (* The chains other than `and` and `or`, which may follow an operand
    that starts with `not`: `(not p) xor q` needs no parentheses, since
    `not (p xor q)` is the same. *)
-OtherChain = "+" Operand { "+" Operand }
+OtherChain = AddOperator Operand { AddOperator Operand }
            | "*" Operand { "*" Operand }
            | "+%" Operand { "+%" Operand }
            | "*%" Operand { "*%" Operand }
            | "xor" Operand { "xor" Operand }
            | SingleOperator Operand .
 
-(* Operators that can't be chained: subtraction, division (which says how
-   it rounds, R104), remainder and modulo (R64), wrapping subtraction,
-   comparisons (R19), shifts and rotations (R63). Checked: the operand
-   types (R4, R17, R63); `and` and `or` stop early (R106). *)
-SingleOperator = "-" | "/" | "rem" | "mod" | "-%" | "==" | "!=" | "<" | "<="
+(* `+` and `-`, which mix in one chain, read left to right (LN-1655):
+   `a - b - c` is `(a - b) - c`. Checked: one unit on both sides (R96). *)
+AddOperator = "+" | "-" .
+
+(* Operators that can't be chained: division (which says how it rounds,
+   R104), remainder and modulo (R64), wrapping subtraction, comparisons
+   (R19), shifts and rotations (R63). Checked: the operand types (R4,
+   R17, R63); `and` and `or` stop early (R106). *)
+SingleOperator = "/" | "rem" | "mod" | "-%" | "==" | "!=" | "<" | "<="
                | ">" | ">=" | "<<" | ">>" | "<<%" | ">>%" .
 
 (* An operand: one that starts with `not`, or another. *)
@@ -766,7 +771,7 @@ HeaderChain = "and" HeaderPlainOperand { "and" HeaderPlainOperand }
             | HeaderOtherChain .
 
 (* The chains other than `and` and `or` in a header expression. *)
-HeaderOtherChain = "+" HeaderOperand { "+" HeaderOperand }
+HeaderOtherChain = AddOperator HeaderOperand { AddOperator HeaderOperand }
                  | "*" HeaderOperand { "*" HeaderOperand }
                  | "+%" HeaderOperand { "+%" HeaderOperand }
                  | "*%" HeaderOperand { "*%" HeaderOperand }

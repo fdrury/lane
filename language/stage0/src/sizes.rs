@@ -697,6 +697,13 @@ impl Pass {
                         // LN-1450: no size fits every argument, and bytes
                         // are never text.
                         "`argument(k)` is bytes, never text, and no size fits every argument: pass it straight where it is used, to a `name__byte[]` parameter or to `write_output(argument(k));`".to_string()
+                    } else if let Some(file) = read_file_of(init) {
+                        // LN-1662: a file is read into a variable with the
+                        // most it holds, as LN-1483's help writes it.
+                        format!(
+                            "a file is read into text with a capacity, the most it holds: `variable {}[20_000__count_i] := read_file({file});`, which reads the file once, where it is declared",
+                            d.name.text.to_ascii_lowercase()
+                        )
                     } else {
                         format!(
                             "a constant takes its size from a value whose size is known when compiling (R109); otherwise write the size it holds at most: `constant {}[64__count_i] := ...;`",
@@ -1047,6 +1054,20 @@ impl Pass {
 }
 
 /// Whether an initializer is a call to `argument`, or a view of one.
+/// The file a `read_file(...)` initializer reads, as written (LN-1662).
+pub fn read_file_of(init: &Init) -> Option<String> {
+    match init {
+        Init::Expr(Expr {
+            kind: ExprKind::Call { callee, args },
+            ..
+        }) if callee.norm == "read_file" => Some(
+            args.first()
+                .map_or_else(|| "\"input.txt\"".to_string(), crate::units::show),
+        ),
+        _ => None,
+    }
+}
+
 fn is_argument(init: &Init) -> bool {
     let Init::Expr(e) = init else {
         return false;

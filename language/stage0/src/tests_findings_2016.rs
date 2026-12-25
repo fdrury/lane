@@ -144,7 +144,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
         vec![
             (
                 "L0815",
-                "`starts__count_i_n[first .. first + (SPAN__COUNT_I - 1__count_i)]` may hold null, but `xs__count_i` holds no null"
+                "`starts__count_i_n[first .. first + SPAN__COUNT_I - 1__count_i]` may hold null, but `xs__count_i` holds no null"
             ),
             (
                 "L0815",
@@ -188,33 +188,29 @@ fn anchors_are_written_once() {
             "    constant WIDTH__COUNT_I := 2__count_i;\n    constant REACH__COUNT_I := 3__count_i;\n    variable x__count_i[5__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable w__count_i range 1__count_i .. 3__count_i := WIDTH__COUNT_I;\n    write_output(\"{{x__count_i[{index}]}}\");\n"
         ))
     };
-    // Finding 46: L0827's help keeps the one `first` and groups the count.
-    let d = diags(&src("first + w__count_i - 1__count_i"));
-    let l0827 = d.iter().find(|d| d.code == "L0827").expect("L0827");
-    assert!(
-        l0827
-            .help
-            .as_deref()
-            .unwrap()
-            .starts_with("write `x__count_i[first + (w__count_i - 1__count_i)]`"),
-        "{l0827:#?}"
-    );
-    let d = diags(&src("first - w__count_i + REACH__COUNT_I"));
-    let l0827 = d.iter().find(|d| d.code == "L0827").expect("L0827");
-    assert!(
-        l0827
-            .help
-            .as_deref()
-            .unwrap()
-            .starts_with("write `x__count_i[first - (w__count_i - REACH__COUNT_I)]`"),
-        "{l0827:#?}"
-    );
+    // Finding 46, LN-1655: a chain of `+` and `-` after the anchor reads
+    // left to right, so these are positions; so is an anchored term in
+    // parentheses, plus or minus a count (LN-1648).
+    for index in [
+        "first + w__count_i - 1__count_i",
+        "first - w__count_i + REACH__COUNT_I",
+        "(first + w__count_i) - 1__count_i",
+        "(last - w__count_i) + 1__count_i",
+        "last - w__count_i + 1__count_i",
+    ] {
+        let d = diags(&src(index));
+        assert!(d.is_empty(), "{index}: {d:#?}");
+    }
     // The help as it was written, and every other anchor inside the count,
     // are errors: the anchor would be counted twice.
     for (index, better) in [
         (
             "first + ((first + w__count_i) - 1__count_i)",
-            "x__count_i[first + (w__count_i - 1__count_i)]",
+            "x__count_i[first + w__count_i - 1__count_i]",
+        ),
+        (
+            "first + (first + w__count_i) - 1__count_i",
+            "x__count_i[first + w__count_i - 1__count_i]",
         ),
         (
             "first + (first + w__count_i)",

@@ -44,6 +44,10 @@ pub struct Parser<'a> {
     /// A unary `-` was just read, so a whole number straight after it may
     /// be 2^63, the least whole number's magnitude (LN-1343).
     negating: bool,
+    /// A `,` ended the last index of an unnamed bracket, `grid[first + i,
+    /// first + j]`: it is read as `][`, so the checker sees two indices and
+    /// says how a named array is indexed (L0633, LN-1647).
+    comma_index: bool,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -126,6 +130,7 @@ impl<'a> Parser<'a> {
             max_operators: MAX_CHAIN,
             too_deep: false,
             negating: false,
+            comma_index: false,
             diags: Vec::new(),
         }
     }
@@ -454,6 +459,236 @@ impl<'a> Parser<'a> {
             }
         }
         false
+    }
+
+    /// A loop's name for a help: a context that restarts is `loop_`.
+    fn loop_name_of(name: &Name) -> String {
+        match name.text.get(..8) {
+            Some(head) if head.eq_ignore_ascii_case("context_") => {
+                format!("loop_{}", &name.text[8..])
+            }
+            _ => name.text.clone(),
+        }
+    }
+
+    /// A number as a help writes it: a bare whole number named a count
+    /// (`3` is `3__count_i`, only `0` is bare, LN-1144), anything else as
+    /// written.
+    fn count_text(&self, e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Int(k) if k.unit.is_none() && k.parse::<i128>() != Ok(0) => {
+                Num::named(k.digits.clone(), "count_i").written(false)
+            }
+            _ => self.text_of(e.span),
+        }
+    }
+
+    /// The value of a whole number written as one, for a help's count.
+    fn whole_value(e: &Expr) -> Option<i128> {
+        match &e.kind {
+            ExprKind::Int(k) => k.parse::<i128>().ok(),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => Self::whole_value(operand).map(|v| -v),
+            _ => None,
+        }
+    }
+
+    /// The help for counting in a for-each (LN-1644): a loop whose guard
+    /// counts its passes, `from` plus the pass number as the value, and
+    /// `passes` passes, built from the program's own names.
+    fn counting_help(&self, name: &Name, item: &Name, from: &Expr, passes: String) -> String {
+        let looped = Self::loop_name_of(name);
+        let from_text = self.count_text(from);
+        let value = if Self::whole_value(from) == Some(0) {
+            format!("{looped}.restarts()")
+        } else {
+            format!("{from_text} + {looped}.restarts()")
+        };
+        let constant = item.text.to_ascii_uppercase();
+        format!(
+            "a `for` goes through an array or a collection, not a range of numbers; to count, write `start {looped} if {looped}.restarts() < {passes} {{` and end the body with `restart {looped};`. The passes count from 0, so the value is `{value}`: name it first in the body, `constant {constant} := {value};`, since the start line declares no `{}`",
+            item.text
+        )
+    }
+
+    /// The passes from `from` to `to`, both included: a number when both
+    /// are numbers, else `(to - from + 1__count_i)`.
+    fn passes_text(&self, from: &Expr, to: &Expr, inclusive: bool) -> String {
+        let one = i128::from(inclusive);
+        match (Self::whole_value(from), Self::whole_value(to)) {
+            (Some(a), Some(b)) => {
+                Num::named((b - a + one).max(0).to_string(), "count_i").written(false)
+            }
+            _ if Self::whole_value(from) == Some(0) && !inclusive => self.count_text(to),
+            _ => {
+                let plus = if inclusive { " + 1__count_i" } else { "" };
+                format!(
+                    "({} - {}{plus})",
+                    self.count_text(to),
+                    self.count_text(from)
+                )
+            }
+        }
+    }
+
+    /// `start loop_k for i in 3 .. 7 {`: L0201 at the `..`, whose help
+    /// writes the counting loop from the line (LN-1644).
+    fn counted_for(&mut self, name: &Name, item: &Name, from: &Expr) {
+        let dots = self.bump().span;
+        let to = self.header_expr().ok();
+        let passes = match &to {
+            Some(to) => self.passes_text(from, to, true),
+            None => "N__count_i".to_string(),
+        };
+        // `..` includes both its ends in Lane, as in a range.
+        let help = format!(
+            "{} (`..` includes both ends, as a range does)",
+            self.counting_help(name, item, from, passes)
+        );
+        self.diags
+            .push(Diagnostic::error("L0201", dots, "expected `{`, found `..`").with_help(help));
+    }
+
+    /// `start loop_k for i in range(10) {`, as in Python: L0201, whose help
+    /// writes the counting loop from the line (LN-1644). Python's
+    /// `range(a, b)` stops before `b`.
+    fn python_range(&mut self, name: &Name, item: &Name) {
+        let at = self.bump().span;
+        self.bump();
+        let mut args = Vec::new();
+        while !matches!(self.peek(), Tok::RParen | Tok::Eof | Tok::LBrace) {
+            match self.expr() {
+                Ok(e) => args.push(e),
+                Err(()) => break,
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        let zero = Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Int("0".into()),
+            span: at,
+        };
+        let (from, passes) = match args.as_slice() {
+            [n] => (zero.clone(), self.passes_text(&zero, n, false)),
+            [a, b, ..] => (a.clone(), self.passes_text(a, b, false)),
+            [] => (zero.clone(), "N__count_i".to_string()),
+        };
+        let help = self.counting_help(name, item, &from, passes);
+        self.diags.push(
+            Diagnostic::error(
+                "L0201",
+                at,
+                "expected an expression, found keyword `range`: Lane has no `range()`",
+            )
+            .with_help(help),
+        );
+    }
+
+    /// `start loop_x while c {`: L0212, as a bare `while` is, with the
+    /// loop written from the line (LN-1643). `until c` is `if not (c)`.
+    fn start_while(&mut self, name: &Name) {
+        let word = self.peek().describe();
+        let at = self.bump().span;
+        let until = matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w.eq_ignore_ascii_case("until"));
+        let cond = self
+            .header_expr()
+            .map(|c| self.text_of(c.span))
+            .unwrap_or_else(|()| "condition".to_string());
+        let cond = if until { format!("not ({cond})") } else { cond };
+        let looped = Self::loop_name_of(name);
+        let shown = word.trim_start_matches("name ");
+        self.diags.push(
+            Diagnostic::error(
+                "L0212",
+                at,
+                format!("Lane has no `while`: a loop is a context that restarts (found {shown})"),
+            )
+            .with_help(format!(
+                "write `start {looped} if {cond} {{`, and end the body with `restart {looped};`: the context runs again at each `restart` while its condition holds"
+            )),
+        );
+    }
+
+    /// A statement that starts with a word close to `restart`, `leave` or
+    /// `return` (`repeat loop_x;`, `restrat loop_x;`, `retrun x;`): one
+    /// error naming the keyword meant (LN-1645). A statement never starts
+    /// with two names, so the second word says it is one.
+    fn near_jump(&mut self) -> bool {
+        let Tok::Ident(word) = self.peek().clone() else {
+            return false;
+        };
+        let lower = word.to_ascii_lowercase();
+        let context = matches!(self.peek_at(1), Tok::Ident(n)
+            if crate::names::context_prefix(&n.to_ascii_lowercase()).is_some());
+        // Words of other languages for the two jumps.
+        let foreign = match lower.as_str() {
+            "repeat" | "continue" | "next" | "redo" | "again" | "iterate" | "cycle" => {
+                Some("restart")
+            }
+            "break" | "exit" | "last" | "quit" => Some("leave"),
+            _ => None,
+        };
+        let misspelt = || {
+            ["restart", "leave", "return"].into_iter().find(|k| {
+                let d = crate::names::edit_distance(&lower, k);
+                d > 0 && d <= if lower.len() <= 4 { 1 } else { 2 }
+            })
+        };
+        let meant = match (foreign, context) {
+            (Some(k), true) => k,
+            (None, true) => match misspelt() {
+                Some(k) => k,
+                None => return false,
+            },
+            // `retrun x;`: a value after it.
+            (_, false) => match (misspelt(), self.peek_at(1)) {
+                (Some("return"), Tok::Ident(_) | Tok::Int(_) | Tok::Semi) => "return",
+                _ => return false,
+            },
+        };
+        // The rest of the statement, to its `;` on this line.
+        let line = self.span().line;
+        let mut end = self.pos;
+        while end + 1 < self.toks.len()
+            && self.toks[end + 1].span.line == line
+            && !matches!(self.toks[end + 1].tok, Tok::Semi | Tok::LBrace | Tok::Eof)
+        {
+            end += 1;
+        }
+        let rest = if end > self.pos {
+            format!(
+                " {}",
+                self.text_of(self.peek_at_span(1).to(self.toks[end].span))
+            )
+        } else {
+            String::new()
+        };
+        let what = match meant {
+            "restart" => "runs the loop it names again",
+            "leave" => "leaves the context it names",
+            _ => "returns from the routine",
+        };
+        let span = self.span();
+        let d = if foreign.is_some() {
+            Diagnostic::error(
+                "L0212",
+                span,
+                format!("Lane has no `{word}`: `{meant}` {what} (found `{word}`)"),
+            )
+        } else {
+            Diagnostic::error(
+                "L0201",
+                span,
+                format!("`{word}` is not a word of Lane: did you mean `{meant}`?"),
+            )
+        };
+        self.diags
+            .push(d.with_help(format!("write `{meant}{rest};`")));
+        true
     }
 
     fn name(&mut self, what: &str) -> PResult<Name> {
@@ -2443,7 +2678,17 @@ impl<'a> Parser<'a> {
                 if self.eat_kw(Kw::For) {
                     let item = self.name("the name of each item")?;
                     self.expect_kw(Kw::In, "`in`")?;
+                    // `for i in range(10)`, as in Python (LN-1644).
+                    if self.at_kw(Kw::Range) && *self.peek_at(1) == Tok::LParen {
+                        self.python_range(&name, &item);
+                        return Err(());
+                    }
                     let array = self.header_expr()?;
+                    // `for i in 3 .. 7`, as in Rust or Ada (LN-1644).
+                    if *self.peek() == Tok::DotDot {
+                        self.counted_for(&name, &item, &array);
+                        return Err(());
+                    }
                     each = Some(ForEach { item, array });
                     default = Some(self.block()?);
                 } else if self.eat_kw(Kw::On) {
@@ -2470,6 +2715,12 @@ impl<'a> Parser<'a> {
                         },
                         span,
                     });
+                } else if matches!(self.peek(), Tok::Ident(w)
+                    if w.eq_ignore_ascii_case("while") || w.eq_ignore_ascii_case("until"))
+                {
+                    // `start loop_x while c {` (LN-1643).
+                    self.start_while(&name);
+                    return Err(());
                 } else if self.eat_kw(Kw::If) {
                     let cond = self.header_expr()?;
                     let body = self.block()?;
@@ -2579,7 +2830,7 @@ impl<'a> Parser<'a> {
                     span: start.to(end),
                 })
             }
-            Tok::Ident(_) if self.check_foreign() => Err(()),
+            Tok::Ident(_) if self.near_jump() || self.check_foreign() => Err(()),
             Tok::PlusPlus | Tok::MinusMinus => {
                 // `++x;`: there is no `++` at all (LN-316).
                 let sign = if *self.peek() == Tok::PlusPlus {
@@ -2872,8 +3123,12 @@ impl<'a> Parser<'a> {
             operands.push(operand);
         }
         let n = operands.len();
+        // A chain of `+` and `-` (LN-1655) is read in a loop for each run of
+        // one operator, so each change between them is one level more of
+        // nesting: the passes recurse there.
+        let turns = ops.windows(2).filter(|w| w[0].0 != w[1].0).count();
         let height = Height {
-            nest: heights.iter().map(|h| h.nest).max().unwrap_or(0),
+            nest: heights.iter().map(|h| h.nest).max().unwrap_or(0) + turns,
             tree: heights
                 .iter()
                 .enumerate()
@@ -2901,30 +3156,69 @@ impl<'a> Parser<'a> {
                 )),
             );
         }
-        if ops.len() > 1 {
+        // A chain of `+` and `-` alone, in any mix, reads left to right
+        // (LN-1655): `a - b - c` is `(a - b) - c`.
+        let additive = ops
+            .iter()
+            .all(|(o, _)| matches!(o, BinOp::Add | BinOp::Sub));
+        if ops.len() > 1 && !additive {
             let first_op = ops[0].0;
-            if let Some((op, span)) = ops.iter().find(|(o, _)| *o != first_op) {
+            let additive = |o: BinOp| matches!(o, BinOp::Add | BinOp::Sub);
+            let goes_with = |o: BinOp| o == first_op || (additive(o) && additive(first_op));
+            // The two groupings around the operator at `k`, for the help:
+            // `(a + b) * c` and `a + (b * c)`.
+            let text = |from: usize, to: usize| -> String {
+                self.text_of(operands[from].span.to(operands[to].span))
+            };
+            let groupings = |k: usize| -> (String, String) {
+                let (before, op, after) =
+                    (ops[k - 1].0.symbol(), ops[k].0.symbol(), text(k + 1, k + 1));
+                let tail = if n > k + 2 { " ..." } else { "" };
+                let left = format!("({}) {op} {after}{tail}", text(0, k));
+                let right = format!(
+                    "{} {before} ({} {op} {after}){tail}",
+                    text(0, k - 1),
+                    text(k, k)
+                );
+                (left, right)
+            };
+            if let Some(k) = ops.iter().position(|(o, _)| !goes_with(*o)) {
+                let (left, right) = groupings(k);
                 self.diags.push(
                     Diagnostic::error(
                         "L0301",
-                        *span,
+                        ops[k].1,
                         format!(
                             "`{}` and `{}` are mixed without parentheses",
-                            first_op.symbol(),
-                            op.symbol()
+                            ops[k - 1].0.symbol(),
+                            ops[k].0.symbol()
                         ),
                     )
-                    .with_help("Lane has no operator precedence; add parentheses to group"),
+                    .with_help(format!(
+                        "Lane has no operator precedence: write `{left}` or `{right}`, whichever is meant; only a chain of `+` and `-` alone needs none (R14)"
+                    )),
                 );
             } else if !first_op.is_associative() {
                 let span = ops[1].1;
+                let (left, right) = groupings(1);
+                let help = if first_op.is_comparison() {
+                    let (a, b, c) = (text(0, 0), text(1, 1), text(2, 2));
+                    let (o1, o2) = (ops[0].0.symbol(), ops[1].0.symbol());
+                    format!(
+                        "to test both, write `({a} {o1} {b}) and ({b} {o2} {c})`: a comparison gives a flag, which isn't compared again"
+                    )
+                } else {
+                    format!(
+                        "write `{left}` or `{right}`, whichever is meant: the grouping changes the value"
+                    )
+                };
                 self.diags.push(
                     Diagnostic::error(
                         "L0302",
                         span,
                         format!("`{}` cannot be chained", first_op.symbol()),
                     )
-                    .with_help("add parentheses, e.g. `(a - b) - c`"),
+                    .with_help(help),
                 );
             }
         }
@@ -3289,7 +3583,7 @@ impl<'a> Parser<'a> {
         // as an array field (`cities.names__character[3__count_i]`).
         let mut indices: Vec<Expr> = Vec::new();
         let mut view = None;
-        while *self.peek() == Tok::LBracket {
+        while *self.peek() == Tok::LBracket || self.comma_index {
             let of = if indices.is_empty() {
                 e.clone()
             } else {
@@ -3930,7 +4224,11 @@ impl<'a> Parser<'a> {
     /// (R99).
     #[allow(clippy::type_complexity)]
     fn bracket(&mut self, of: Expr) -> PResult<(Expr, Option<Option<Expr>>)> {
-        self.expect(Tok::LBracket, "`[`")?;
+        if self.comma_index {
+            self.comma_index = false;
+        } else {
+            self.expect(Tok::LBracket, "`[`")?;
+        }
         if self.at_kw(Kw::All) && *self.peek_at(1) == Tok::RBracket {
             let all = self.bump().span;
             self.bump();
@@ -3954,6 +4252,14 @@ impl<'a> Parser<'a> {
         self.last_of.pop();
         let index = index?;
         let tail = self.range_tail(&index, length, "[all]")?;
+        if tail.is_none() && *self.peek() == Tok::Comma {
+            // `grid[first + i, first + j]`: the dimensions of a named
+            // array are named (R56), which the checker says with the
+            // names (L0633, LN-1647); the `,` is read as `][`.
+            self.bump();
+            self.comma_index = true;
+            return Ok((index, tail));
+        }
         self.expect(Tok::RBracket, "`]` (a view is written `[start .. end]`)")?;
         Ok((index, tail))
     }
@@ -4023,12 +4329,12 @@ impl<'a> Parser<'a> {
                     crate::view_ends::EndError::Unanchored => (
                         "L0827",
                         format!("`{shown}` is a view's end, so it is written from an anchor (R99)"),
-                        "the anchors are `first` and `last`, plus or minus a count: `[first + i .. first + i + (n - 1__count_i)]`".to_string(),
+                        "the anchors are `first` and `last`, plus or minus counts: `[first + i .. first + i + n - 1__count_i]`".to_string(),
                     ),
                     crate::view_ends::EndError::Twice => (
                         "L0826",
                         format!("the view's end `{shown}` counts from an anchor twice, or subtracts one"),
-                        "write one anchor, then the counts after it: `[first + i .. first + (w - 1__count_i)]`".to_string(),
+                        "write one anchor, then the counts after it: `[first + i .. first + w - 1__count_i]`".to_string(),
                     ),
                     crate::view_ends::EndError::BeforeStart(by) => (
                         "L0232",
@@ -4081,7 +4387,7 @@ impl<'a> Parser<'a> {
     /// first is used.
     fn view_rest(&mut self, row: &dyn Fn(Vec<Expr>) -> Expr) -> PResult<Vec<ViewPart>> {
         let mut rest = Vec::new();
-        while *self.peek() == Tok::LBracket {
+        while *self.peek() == Tok::LBracket || self.comma_index {
             let span = self.prev_span();
             let ix: Vec<Expr> = (0..=rest.len())
                 .map(|_| Expr {
@@ -4565,7 +4871,7 @@ impl<'a> Parser<'a> {
         if *self.peek() == Tok::LBracket {
             let mut indices: Vec<Expr> = Vec::new();
             let mut view = None;
-            while *self.peek() == Tok::LBracket {
+            while *self.peek() == Tok::LBracket || self.comma_index {
                 let of = if indices.is_empty() {
                     Expr {
                         id: crate::ast::NodeId::NONE,

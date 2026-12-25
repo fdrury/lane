@@ -296,23 +296,14 @@ pub fn end_text(start: &Expr, count: Option<&Expr>) -> String {
     } else if sum.konst < 0 {
         neg.push(format!("{}__count_i", -sum.konst));
     }
-    match (pos.is_empty(), neg.is_empty()) {
-        (true, true) => anchor,
-        (false, true) => format!("{anchor} + {}", pos.join(" + ")),
-        (true, false) if neg.len() == 1 => format!("{anchor} - {}", neg[0]),
-        (true, false) => format!("{anchor} - ({})", neg.join(" + ")),
-        (false, false) => {
-            let last = pos.pop().unwrap_or_default();
-            let mut inner = last;
-            for (k, n) in neg.iter().enumerate() {
-                inner = if k == 0 {
-                    format!("{inner} - {n}")
-                } else {
-                    format!("({inner}) - {n}")
-                };
-            }
-            let head: String = pos.iter().map(|p| format!(" + {p}")).collect();
-            format!("{anchor}{head} + ({inner})")
-        }
+    // A chain of `+` and `-` reads left to right (LN-1655): the added
+    // terms, then the subtracted ones, `first + i + n - 1__count_i`.
+    let mut out = anchor;
+    for p in pos {
+        out.push_str(&format!(" + {p}"));
     }
+    for n in neg {
+        out.push_str(&format!(" - {n}"));
+    }
+    out
 }

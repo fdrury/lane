@@ -402,7 +402,9 @@ pub fn check_parsed_in(
     c.clock.clone_from(&program.clock);
     c.check_program(&program);
     if unparsed {
-        c.diags.retain(|d| d.code != "L0918");
+        // Nor does L0912: the self-call may be in the statement lost
+        // (LN-1649).
+        c.diags.retain(|d| d.code != "L0918" && d.code != "L0912");
     }
     // A position in brackets L0633 rewrites, each from an anchor, isn't
     // reported again (LN-1456).
@@ -2077,11 +2079,47 @@ procedure scan(void) {
     }
 
     #[test]
-    fn subtraction_cannot_chain() {
-        assert!(
-            codes("constant A__COUNT_I := 5__count_i - 2__count_i - 1__count_i;\n")
-                .contains(&"L0302")
+    fn a_chain_of_plus_and_minus_reads_left_to_right() {
+        // LN-1655: `+` and `-` mix in one chain, read left to right.
+        for chain in [
+            "5__count_i - 2__count_i - 1__count_i",
+            "5__count_i + 2__count_i - 1__count_i",
+            "5__count_i - 2__count_i + 1__count_i - 3__count_i",
+            "(5__count_i - 2__count_i) - 1__count_i",
+        ] {
+            assert!(
+                codes(&format!("constant A__COUNT_I := {chain};\n")).is_empty(),
+                "{chain}"
+            );
+        }
+        // Any other mix keeps its parentheses, the help writing both
+        // groupings from the line; `rem` and comparisons never chain.
+        let d = crate::check_source(
+            "constant A__COUNT_I := 1__count_i;\nconstant B__COUNT_I := 2__count_i;\nconstant C__COUNT_I := A__COUNT_I + B__COUNT_I * 3__count_i;\n",
         );
+        assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0301"]);
+        assert_eq!(d[0].message, "`+` and `*` are mixed without parentheses");
+        assert!(
+            d[0].help.as_deref().unwrap().contains(
+                "write `(A__COUNT_I + B__COUNT_I) * 3__count_i` or `A__COUNT_I + (B__COUNT_I * 3__count_i)`"
+            ),
+            "{:?}",
+            d[0].help
+        );
+        let d = crate::check_source(
+            "constant A__COUNT_I := 1__count_i;\nconstant B__COUNT_I := A__COUNT_I - 1__count_i + A__COUNT_I * 3__count_i;\n",
+        );
+        assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0301"]);
+        assert_eq!(d[0].message, "`+` and `*` are mixed without parentheses");
+        let d = crate::check_source(
+            "constant A__COUNT_I := 8__count_i;\nconstant B__COUNT_I := A__COUNT_I rem 3__count_i rem 2__count_i;\n",
+        );
+        assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0302"]);
+        assert!(d[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .starts_with("write `(A__COUNT_I rem 3__count_i) rem 2__count_i` or `A__COUNT_I rem (3__count_i rem 2__count_i)`"));
     }
 
     #[test]
@@ -7238,7 +7276,7 @@ procedure main(void) {
             ),
             (
                 "    write_output(xs__count_i[i__count_i - 1__count_i]);\n",
-                "xs__count_i[first + (i__count_i - 1__count_i)]",
+                "xs__count_i[first + i__count_i - 1__count_i]",
             ),
             (
                 "    write_output(xs__count_i[-1__count_i]);\n",
@@ -7268,7 +7306,7 @@ procedure main(void) {
             ),
             (
                 "    start loop_walk if loop_walk.restarts() < 1__count_i {\n        write_output(xs__count_i[loop_walk.restarts() - 1__count_i]);\n        restart loop_walk;\n    } end loop_walk;\n",
-                "xs__count_i[first + (loop_walk.restarts() - 1__count_i)]",
+                "xs__count_i[first + loop_walk.restarts() - 1__count_i]",
             ),
         ] {
             let d = check_source(&body(line));

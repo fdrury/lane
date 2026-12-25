@@ -3197,14 +3197,22 @@ impl UnitChecker {
                 ExprKind::Binary { .. } => format!("({})", show(value)),
                 _ => show(value),
             };
+            // A chain of `+` and `-` goes on without them (LN-1655).
+            let chained = match &value.kind {
+                ExprKind::Binary {
+                    op: BinOp::Add | BinOp::Sub,
+                    ..
+                } => show(value),
+                _ => grouped.clone(),
+            };
             let help = if from == "index" && to == "count" {
                 format!(
-                    "a position is an `index` (LN-1013): name the destination `__index_i`, or take how far it is from another position (`{grouped} - start__index_i` is a count); `to_count({})` is its count from `first`",
+                    "a position is where, a count how many (LN-1013): its count from the start is `{chained} - first` (also written `to_count({})`), how far it is from another position is `{chained} - other__index_i`, and a destination that holds a position is named `__index_i`",
                     show(value)
                 )
             } else if from == "count" && to == "index" {
                 format!(
-                    "a position is written from another position and a count (LN-1013): `start__index_i + {grouped}`; if the destination holds how many, name it `__count_i`"
+                    "a position is written from an anchor and a count (LN-1013): `first + {chained}`; if the destination holds how many, name it `__count_i`"
                 )
             } else if gz.is_some() {
                 format!(
@@ -5747,6 +5755,12 @@ pub fn show(e: &Expr) -> String {
             {
                 show(x)
             }
+            // The left side of `+` or `-` that is itself `+` or `-`: a
+            // chain of the two reads left to right (LN-1655).
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub,
+                ..
+            } if matches!(parent, Some(BinOp::Add | BinOp::Sub)) => show(x),
             // `(a / b).round_toward_zero()` is already grouped.
             ExprKind::Binary {
                 op: BinOp::Div(r), ..

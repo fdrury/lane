@@ -748,7 +748,7 @@ fn a_view_always_past_its_array_is_a_check_error() {
     assert_eq!(d[0].code, "L0726");
     assert_eq!(
         d[0].message,
-        "the view `xs__count_i[first .. first + (LONG__COUNT_I - 1__count_i)]` always goes past `xs__count_i`: it starts at 0 and its length is 2147483647, but that dimension of `xs__count_i` has 2 element(s)"
+        "the view `xs__count_i[first .. first + LONG__COUNT_I - 1__count_i]` always goes past `xs__count_i`: it starts at 0 and its length is 2147483647, but that dimension of `xs__count_i` has 2 element(s)"
     );
     let grid = |part: &str| {
         format!(

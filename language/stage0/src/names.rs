@@ -58,6 +58,34 @@ pub fn is_loop_name(norm: &str) -> bool {
     norm.starts_with(LOOP_PREFIX) && norm.len() > LOOP_PREFIX.len()
 }
 
+/// The edit distance between two words, a swap of two neighbouring
+/// letters counting one (`restrat` is one from `restart`), for "did you
+/// mean" (LN-1645).
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 /// The prefix of a name reserved for contexts, `context_` or `loop_`, if
 /// it starts with one. A value whose description is the word itself,
 /// `loop__count_i`, has `__` there, not the prefix.

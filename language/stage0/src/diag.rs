@@ -934,7 +934,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       contexts (`start context_x if ... { } end context_x;`), `break`/`continue` are \
       `leave`/`restart`, functions are `function`/`procedure`, and variables are \
       declared with `variable`, the type and unit in the name: `variable total__count_i \
-      range ? := 0;`.",
+      range ? := 0;`. A start line takes `if`, `for` or `on`: `start loop_x while c {` \
+      is `start loop_x if c {` with `restart loop_x;` ending the body (LN-1643), and a \
+      jump named another language's way (`repeat loop_x;`, `continue loop_x;`, `break \
+      loop_x;`) gets the help with Lane's word and the context's name (LN-1645).",
     ),
     (
         "L0213",
@@ -963,22 +966,27 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0301",
         "Mixed operators require parentheses",
-        "Lane has no operator precedence (R14). An expression may chain only the same \
-      associative operator (`a + b + c`, `a * b * c`, `p and q and r`). Anything else \
-      must be parenthesized. `not` has no binding order either (LN-007): an operand that \
-      starts with `not` takes parentheses in a chain of `and` or `or`, since `not p and q` \
-      could mean `(not p) and q` or `not (p and q)`. Beside `xor` it needs none: both \
-      readings are the same.\n\
-      Fix: write `(a * b) / c` instead of `a * b / c`, `(x > 0) and (y > 0)` instead \
-      of `x > 0 and y > 0`, and `(not p) and q` instead of `not p and q`.",
+        "Lane has no operator precedence (R14). An expression may chain one associative \
+      operator (`a + b + c`, `a * b * c`, `p and q and r`), or `+` and `-` in any mix, \
+      which reads left to right (LN-1655): `a + b - c`, and `a - b - c` is `(a - b) - c`, \
+      so `x[first + w - 1__count_i]` needs no parentheses. Every other mix is \
+      parenthesized, since `a + b * c` reads one way in C and another in Smalltalk. \
+      `not` has no binding order either (LN-007): an operand that starts with `not` takes \
+      parentheses in a chain of `and` or `or`, since `not p and q` could mean `(not p) \
+      and q` or `not (p and q)`. Beside `xor` it needs none: both readings are the same.\n\
+      Fix: write `(a * b) / c` instead of `a * b / c`, `a + (b * c)` instead of `a + b * \
+      c`, `(x > 0) and (y > 0)` instead of `x > 0 and y > 0`, and `(not p) and q` \
+      instead of `not p and q`. The help writes both groupings from the line.",
     ),
     (
         "L0302",
         "Operator cannot be chained",
-        "Non-associative operators (`-`, `/`, comparisons) cannot be chained, because the \
-      grouping changes the meaning.\n\
-      Fix: write `(a - b) - c`, or use `and` to combine comparisons: \
-      `(a < b) and (b < c)`.",
+        "Operators whose grouping changes the value (`/`, `rem`, `mod`, `-%`, the shifts, \
+      comparisons) cannot be chained: `a / b / c` could be `(a / b) / c` or `a / (b / \
+      c)`. `-` is not one of them: a chain of `+` and `-` reads left to right (LN-1655), \
+      `a - b - c` being `(a - b) - c`.\n\
+      Fix: write `(a / b) / c` or `a / (b / c)`, whichever is meant, or use `and` to \
+      combine comparisons: `(a < b) and (b < c)`.",
     ),
     (
         "L0303",
@@ -1112,7 +1120,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Every context name starts with a reserved prefix (R39): `loop_` for a context \
       that loops, one a `restart` names (`start loop_scan if ... { ... restart loop_scan; \
       } end loop_scan;`), and `context_` for any other (`start context_check {`). L0307 \
-      says which one a context needs.",
+      says which one a context needs. The prefix is followed by a word saying what the \
+      context does: `loop_`, `context_`, or `loop` alone is only the prefix (LN-1650).",
     ),
     (
         "L0402",
@@ -2136,6 +2145,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       for-each, a guard `loop_x.restarts() < N`, and a counter compared with a limit, \
       whose passes the compiler counts itself. A development build warns, since the \
       program may still end; `lane check --proven` and `lane build --proven` refuse it. \
+      The measure, like a loop's `-- invariant`, names only what is in scope where the \
+      loop starts: values declared before its `start` line, never one its block declares \
+      (that one is L0605, whose help writes its value in the measure when it can, \
+      LN-1646). \
       Fix: write the measure (`-- decreases last_index__count_i - at__count_i;`), or bound \
       the loop one of those ways.",
     ),
@@ -2797,16 +2810,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       there is no 0-or-1 question and the reader sees where counting starts:\n\
       - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i, y: \
       first + j]` (each dimension its own, R56);\n\
-      - `last`, the last position: `x[last]`, `x[last - 1__count_i]`;\n\
-      - `name.used()` of an array or text, the end of its used part: \
-      `line__text[line__text.used()]`.\n\
+      - `last`, the last position: `x[last]`, `x[last - 1__count_i]`; in text, the last \
+      character in use (`.used()` is no longer an anchor, L0246);\n\
+      - a position held in an `index` value: `x[at__index_i + 1__count_i]`.\n\
       A context's pass number is a count, not an anchor (LN-316): `x[first + \
       loop_walk.restarts()]`, `x[first + loop_walk.restarts() + 1__count_i]`, never \
       `x[loop_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
-      After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
-      an operator of its own (R14): `x[first + (i - 1__count_i)]`; a chain of `+` needs none: \
-      `x[first + y + 1__count_i]`. The anchor is written once: `x[first + w - 1__count_i]` is \
-      `x[first + (w - 1__count_i)]`, never `x[first + ((first + w) - 1__count_i)]` (L0826). A bare number \
+      After the anchor come optionally counts, each after `+` or `-`: a chain of `+` and `-` \
+      reads left to right (R14, LN-1655), so `x[first + y + 1__count_i]`, `x[first + w - \
+      1__count_i]` and `x[(first + w) - 1__count_i]` are one position, an index minus a \
+      count (LN-1648). A count with another operator is in parentheses: `x[first + (y * \
+      WIDTH__COUNT_I)]`. The anchor is written once and first: `x[first + w - 1__count_i]`, \
+      never `x[first + (first + w) - 1__count_i]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
       start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, but its length is a count. \

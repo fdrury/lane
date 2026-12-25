@@ -317,6 +317,13 @@ pub struct Checker {
     /// The block a loop's proof lines may stand first in: the one block
     /// of the restarting context being checked (L0910).
     loop_block: Option<*const Block>,
+    /// Every declaration in the current routine's body, in order: its
+    /// name, where it is, and its value if it is a single one, for a
+    /// loop's proof line that names one out of scope (LN-1646).
+    body_decls: Vec<(String, Span, Option<Expr>)>,
+    /// The routines with a call of a name not declared (L0605), which may
+    /// be the self-call L0912 looks for (LN-1649).
+    unresolved_calls: HashSet<String>,
     /// The call that is the whole value of the statement being checked (a
     /// declaration, an assignment, a `return`, or `null :=`): the one place
     /// a procedure's result may be read (R37).
@@ -398,6 +405,8 @@ impl Checker {
             in_function: false,
             in_proof: false,
             loop_block: None,
+            body_decls: Vec::new(),
+            unresolved_calls: HashSet::new(),
             whole_call: None,
             current: String::new(),
             generated: false,
@@ -1940,17 +1949,19 @@ impl Checker {
             }
         }
         // The anchor and the counts after it: the left end of a chain of
-        // `+`, or the left side of `-`.
+        // `+` and `-` (LN-1655), and each operand after it.
         let mut counts = Vec::new();
         let mut at = i;
-        while let ExprKind::Binary { op, lhs, rhs } = &at.kind {
+        while let ExprKind::Binary {
+            op: op @ (BinOp::Add | BinOp::Sub),
+            lhs,
+            rhs,
+        } = &at.kind
+        {
             counts.push((*op, &**rhs));
-            if *op != BinOp::Add {
-                at = lhs;
-                break;
-            }
             at = lhs;
         }
+        counts.reverse();
         let anchor = at;
         let Some((op, count, inner)) = counts
             .iter()
@@ -1964,21 +1975,42 @@ impl Checker {
             "last"
         };
         let show = crate::units::show;
-        let better = match (counts.len(), strip_first(count)) {
-            (1, Some((negative, rest))) => {
-                let sign = match (op, negative) {
-                    (BinOp::Add, false) | (BinOp::Sub, true) => "+",
-                    _ => "-",
+        // The same chain with the second anchor taken out of its count
+        // (`first + (first + w) - 1` is `first + w - 1`), each count
+        // after the anchor in the order written.
+        let better = match strip_first(count) {
+            Some((negative, rest)) => {
+                let grouped = |e: &Expr| match &e.kind {
+                    ExprKind::Binary { .. } => format!("({})", show(e)),
+                    _ => show(e),
                 };
-                let rest = match &rest.kind {
-                    ExprKind::Binary { .. } => format!("({})", show(&rest)),
-                    _ => show(&rest),
-                };
-                let fixed = format!("{} {sign} {rest}", show(anchor));
+                let mut fixed = show(anchor);
+                for (o, c) in &counts {
+                    if std::ptr::eq(*c, count) {
+                        let sign = match (op, negative) {
+                            (BinOp::Add, false) | (BinOp::Sub, true) => "+",
+                            _ => "-",
+                        };
+                        // Added, a chain of `+` and `-` goes on as it is.
+                        let shown = match (&rest.kind, sign) {
+                            (
+                                ExprKind::Binary {
+                                    op: BinOp::Add | BinOp::Sub,
+                                    ..
+                                },
+                                "+",
+                            ) => show(&rest),
+                            _ => grouped(&rest),
+                        };
+                        fixed.push_str(&format!(" {sign} {shown}"));
+                    } else {
+                        fixed.push_str(&format!(" {} {}", o.symbol(), grouped(c)));
+                    }
+                }
                 format!("write `{}[{fixed}{}]`", show(of), tail_text(&fixed, tail))
             }
-            _ => {
-                "write the count alone after the anchor: `x[first + (w - 1__count_i)]`".to_string()
+            None => {
+                "write the count alone after the anchor: `x[first + w - 1__count_i]`".to_string()
             }
         };
         self.err_help(
@@ -1995,31 +2027,26 @@ impl Checker {
         );
     }
 
-    /// An anchor, or an anchor plus or minus a count (a chain of `+` counts
-    /// too: `first + y + 1__count_i`).
+    /// An anchor, or an anchor plus or minus counts, read left to right:
+    /// `first + y + 1__count_i`, `first + w - 1__count_i`.
     fn is_anchored(&self, e: &Expr) -> bool {
         // A position held in a value is its own anchor (LN-1013).
         let is_anchor = |e: &Expr| {
             matches!(&e.kind, ExprKind::First | ExprKind::Last { .. }) || e.is_index_value()
         };
-        fn chain(e: &Expr, is_anchor: &dyn Fn(&Expr) -> bool) -> bool {
-            match &e.kind {
-                ExprKind::Binary {
-                    op: BinOp::Add,
-                    lhs,
-                    ..
-                } => chain(lhs, is_anchor),
-                _ => is_anchor(e),
-            }
+        // The left end of a chain of `+` and `-`, which reads left to right
+        // (LN-1655), so `(first + i) - 1__count_i` is `first + i -
+        // 1__count_i`, an index minus a count (LN-1648).
+        let mut left = e;
+        while let ExprKind::Binary {
+            op: BinOp::Add | BinOp::Sub,
+            lhs,
+            ..
+        } = &left.kind
+        {
+            left = lhs;
         }
-        match &e.kind {
-            ExprKind::Binary {
-                op: BinOp::Sub,
-                lhs,
-                ..
-            } => is_anchor(lhs),
-            _ => chain(e, &is_anchor),
-        }
+        is_anchor(left)
     }
 
     /// `x[x.capacity() - k]` written from `last`: `x[last - (k - 1__count_i)]`.
@@ -3092,7 +3119,11 @@ impl Checker {
         let by_name: HashMap<&str, &Function> =
             funcs.iter().map(|f| (f.name.norm.as_str(), *f)).collect();
         for f in &funcs {
-            if cycles.cycle_of(&f.name.norm).is_some() {
+            // A call of a name not declared may be the self-call, reported
+            // as L0605 (LN-1649).
+            if cycles.cycle_of(&f.name.norm).is_some()
+                || self.unresolved_calls.contains(&f.name.norm)
+            {
                 continue;
             }
             if let Some(e) = f.recursion.as_ref().or(f.decreases.first()) {
@@ -4551,8 +4582,76 @@ impl Checker {
                     "put it in a loop's block (`start loop_x if c { ... restart loop_x; } end loop_x;`, a plain block, or a for-each), or remove it",
                 );
             }
-            self.proof_value(&p.expr);
+            if !self.proof_out_of_scope(b, p) {
+                self.proof_value(&p.expr);
+            }
         }
+    }
+
+    /// A loop's proof line that names a value declared inside the loop, or
+    /// after it starts: one error stating the scope rule, with the measure
+    /// written from what is in scope where it can be (LN-1646).
+    fn proof_out_of_scope(&mut self, b: &Block, p: &Proof) -> bool {
+        let mut names = Vec::new();
+        names_in_expr(&p.expr, &mut names);
+        let Some(n) = names.iter().find(|n| {
+            self.lookup(&n.norm).is_none() && self.body_decls.iter().any(|d| d.0 == n.norm)
+        }) else {
+            return false;
+        };
+        let Some((_, at, value)) = self.body_decls.iter().find(|d| d.0 == n.norm).cloned() else {
+            return false;
+        };
+        let context = self
+            .contexts
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "the loop".into());
+        let (line, word) = match p.kind {
+            ProofKind::Decreases => ("-- decreases", "measure"),
+            ProofKind::Invariant => ("-- invariant", "invariant"),
+        };
+        let inside = at.line > b.open.line && at.line < b.close.line;
+        let place = if inside {
+            format!("inside `{context}`, after its {word}")
+        } else {
+            format!("on line {}, after `{context}` starts", at.line)
+        };
+        // Its value, when everything in it is in scope here, stands in for
+        // it: `LEFT__COUNT_I` declared `:= n__count_i - i__count_i`.
+        let written = value.filter(|v| {
+            let mut used = Vec::new();
+            names_in_expr(v, &mut used);
+            used.iter().all(|u| self.lookup(&u.norm).is_some())
+        });
+        let help = match written {
+            Some(v) => {
+                let shown = crate::units::show(&v);
+                let grouped = match v.kind {
+                    ExprKind::Binary { .. } if !matches!(p.expr.kind, ExprKind::Name(_)) => {
+                        format!("({shown})")
+                    }
+                    _ => shown,
+                };
+                let line_text = crate::units::show(&p.expr);
+                let fixed = replace_word(&line_text, &n.text, &grouped);
+                format!("write its value in the {word}, `{line} {fixed};`, from names declared before `start {context}`")
+            }
+            None => format!(
+                "write the {word} from names declared before `start {context}`, or declare `{}` before the loop as a variable and assign it in the body",
+                n.text
+            ),
+        };
+        self.err_help(
+            "L0605",
+            n.span,
+            format!(
+                "`{}` is declared {place}: a loop's `{line}` names only what is in scope where the loop starts (R77)",
+                n.text
+            ),
+            help,
+        );
+        true
     }
 
     /// A variable's predicates (LN-546), checked once it is declared:
@@ -4583,6 +4682,8 @@ impl Checker {
         self.scopes.push(HashMap::new());
         self.in_function = !f.is_procedure;
         self.current = f.name.norm.clone();
+        self.body_decls.clear();
+        decls_in(&f.body, &mut self.body_decls);
         self.routine_contexts.clear();
         self.generated = f.generated.is_some();
         self.proven.clear();
@@ -4835,7 +4936,22 @@ impl Checker {
             (names::CONTEXT_PREFIX, names::LOOP_PREFIX)
         };
         let named = names::is_context_name(&name.norm) || names::is_loop_name(&name.norm);
-        if !named {
+        // `loop_`, `context_`, or the word alone: only the prefix (LN-1650).
+        let bare = name.norm.trim_end_matches('_');
+        if !named && (bare == "loop" || bare == "context") {
+            let example = if loops { "loop_scan" } else { "context_found" };
+            self.err_help(
+                "L0401",
+                name.span,
+                format!(
+                    "context name `{}` is only a prefix: the prefix needs a word after it, `{example}`",
+                    name.text
+                ),
+                format!(
+                    "rename it `{want}` and a word saying what the context does, such as `{example}`, here and at its `end`"
+                ),
+            );
+        } else if !named {
             self.diags.push(
                 Diagnostic::error(
                     "L0401",
@@ -5109,6 +5225,19 @@ impl Checker {
                             d.name.text
                         ),
                     );
+                    dims = usize::MAX;
+                }
+                // A text constant read from a file has no size (L0852,
+                // reported when sizing): one error, not one at each use
+                // (LN-1662).
+                if d.is_const
+                    && d.dims.is_empty()
+                    && names::is_text_unit(&d.name.norm)
+                    && d.init
+                        .as_ref()
+                        .and_then(crate::sizes::read_file_of)
+                        .is_some()
+                {
                     dims = usize::MAX;
                 }
                 let sym = Sym::value(kind, dims, false, const_value)
@@ -6463,7 +6592,12 @@ impl Checker {
         let choices = self
             .lookup(&name.norm)
             .map_or(Vec::new(), |s| s.choice_dims.clone());
+        let unanchored = self.named_unanchored(name, indices, &choices);
         for (k, i) in indices.iter().enumerate() {
+            if unanchored.contains(&k) {
+                self.value(i);
+                continue;
+            }
             let of = Expr {
                 id: crate::ast::NodeId::NONE,
                 span: name.span,
@@ -6477,6 +6611,67 @@ impl Checker {
             };
             self.index_at(&of, i, choices.get(k).cloned().flatten());
         }
+    }
+
+    /// A named index with positions not written from an anchor,
+    /// `grid[y: i, x: j]`: one L0827 for the bracket as written, whose help
+    /// anchors each (LN-1647). Gives the indices it covers.
+    fn named_unanchored(
+        &mut self,
+        name: &Name,
+        indices: &[Expr],
+        choices: &[Option<String>],
+    ) -> Vec<usize> {
+        let Some(names) = indices.first().and_then(crate::dims::names_of) else {
+            return Vec::new();
+        };
+        if indices.len() < 2 || indices.len() > names.len() {
+            return Vec::new();
+        }
+        let positional = |k: usize| choices.get(k).cloned().flatten().is_none();
+        let bad: Vec<usize> = (0..indices.len())
+            .filter(|&k| {
+                positional(k)
+                    && !self.is_anchored(&indices[k])
+                    && !matches!(
+                        self.ty_of(&indices[k], true).kind,
+                        Kind::Choice(_) | Kind::Record(_)
+                    )
+            })
+            .collect();
+        if bad.is_empty() {
+            return bad;
+        }
+        let show = crate::units::show;
+        let part = |k: usize, fixed: bool| -> String {
+            match indices.get(k) {
+                Some(i) if fixed && bad.contains(&k) => anchored_text(i),
+                Some(i) => show(i),
+                None => "all".to_string(),
+            }
+        };
+        let bracket = |fixed: bool| -> String {
+            let parts: Vec<String> = names
+                .iter()
+                .enumerate()
+                .map(|(k, n)| format!("{n}: {}", part(k, fixed)))
+                .collect();
+            format!("{}[{}]", name.text, parts.join(", "))
+        };
+        let span = indices[0].span.to(indices[indices.len() - 1].span);
+        self.err_help(
+            "L0827",
+            span,
+            format!(
+                "`{}`: a position is written from an anchor (R99), so there is no 0-or-1 question",
+                bracket(false)
+            ),
+            format!(
+                "write `{}`; the anchors are `first` and `last`, plus or minus a count, one in each dimension",
+                bracket(true)
+            ),
+        );
+        bad
     }
 
     /// Each index of `base[i][j]...`, where `base` is not a plain name (an
@@ -6815,6 +7010,7 @@ impl Checker {
                 );
                 return;
             }
+            self.unresolved_calls.insert(self.current.clone());
             self.not_declared(callee);
             return;
         };
@@ -8183,6 +8379,60 @@ fn rounding_quotient(op: BinOp, l: i128, r: i128) -> i128 {
     }
 }
 
+/// Every declaration in a block and the blocks inside it, in order: its
+/// name, where it is, and its value if it is a single one (LN-1646).
+fn decls_in(b: &Block, out: &mut Vec<(String, Span, Option<Expr>)>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                let value = match (&d.init, d.dims.is_empty()) {
+                    (Some(Init::Expr(e)), true) => Some(e.clone()),
+                    _ => None,
+                };
+                out.push((d.name.norm.clone(), d.name.span, value));
+            }
+            StmtKind::Context { arms, default, .. } => {
+                for a in arms {
+                    decls_in(&a.body, out);
+                }
+                if let Some(d) = default {
+                    decls_in(d, out);
+                }
+            }
+            StmtKind::On { branches, .. } => {
+                for br in branches {
+                    decls_in(&br.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `text` with each whole name `word` in it (case ignored) replaced.
+fn replace_word(text: &str, word: &str, with: &str) -> String {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let lower = text.to_ascii_lowercase();
+    let w = word.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(k) = lower[at..].find(&w) {
+        let start = at + k;
+        let end = start + w.len();
+        let before = text[..start].chars().next_back().is_some_and(ident);
+        let after = text[end..].chars().next().is_some_and(ident);
+        out.push_str(&text[at..start]);
+        out.push_str(if before || after {
+            &text[start..end]
+        } else {
+            with
+        });
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// The variable or field path an expression names, if it is one:
 /// `x`, `route.best__cost_i_n`. Array elements and calls are not paths.
 /// Every name an expression mentions as a value or a callee (not field
@@ -8488,10 +8738,10 @@ fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
 }
 
 /// An unanchored index written from `first` (R99), for L0827's help: `0`
-/// is `first`, `-k` is `first - k`, a chain of `+` continues after
-/// `first +`, a chain that ends in an anchor starts with it, a chain that
-/// starts with `first` keeps it once (`first + w - 1__count_i` is `first + (w -
-/// 1__count_i)`), and anything else is grouped: `first + (i - 1)`.
+/// is `first`, `-k` is `first - k`, a chain of `+` and `-` continues after
+/// `first +` (`i - 1` is `first + i - 1__count_i`, LN-1655), a chain with
+/// an anchor added in it starts with it (`i + last - 1` is `last + i -
+/// 1__count_i`), and any other operator is grouped: `first + (i * 2)`.
 fn anchored_text(written: &Expr) -> String {
     // Every bare number in it is a count (LN-1144, LN-1456).
     let mut named = written.clone();
@@ -8503,8 +8753,17 @@ fn anchored_text(written: &Expr) -> String {
         _ => show(e),
     };
     if let Some((negative, rest)) = strip_first(i) {
-        let sign = if negative { "-" } else { "+" };
-        return format!("first {sign} {}", grouped(&rest));
+        return match (&rest.kind, negative) {
+            (
+                ExprKind::Binary {
+                    op: BinOp::Add | BinOp::Sub,
+                    ..
+                },
+                false,
+            ) => format!("first + {}", show(&rest)),
+            (_, false) => format!("first + {}", grouped(&rest)),
+            (_, true) => format!("first - {}", grouped(&rest)),
+        };
     }
     match &i.kind {
         ExprKind::Int(k) if k.parse::<i128>() == Ok(0) => "first".to_string(),
@@ -8529,15 +8788,46 @@ fn anchored_text(written: &Expr) -> String {
             _ => format!("last - ({} - 1__count_i)", grouped(operand)),
         },
         ExprKind::Binary {
-            op: BinOp::Add,
-            lhs,
-            rhs,
-        } if matches!(rhs.kind, ExprKind::First | ExprKind::Last { .. }) || is_index_name(rhs) => {
-            // A position already in it is the anchor (LN-1456): two
-            // positions never add (L0716).
-            format!("{} + {}", show(rhs), grouped(lhs))
+            op: BinOp::Add | BinOp::Sub,
+            ..
+        } => {
+            // The operands of the chain of `+` and `-`, with their signs.
+            let mut terms: Vec<(bool, &Expr)> = Vec::new();
+            let mut left = i;
+            while let ExprKind::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub),
+                lhs,
+                rhs,
+            } = &left.kind
+            {
+                terms.push((*op == BinOp::Sub, rhs));
+                left = lhs;
+            }
+            terms.push((false, left));
+            terms.reverse();
+            // A position already in it, added, is the anchor (LN-1456),
+            // written first: two positions never add (L0716), and a
+            // chain of `+` and `-` has one value in any order.
+            let anchor = terms.iter().position(|(negative, t)| {
+                !negative
+                    && (matches!(t.kind, ExprKind::First | ExprKind::Last { .. })
+                        || is_index_name(t))
+            });
+            match anchor {
+                Some(k) => {
+                    let mut out = show(terms[k].1);
+                    for (j, (negative, t)) in terms.iter().enumerate() {
+                        if j != k {
+                            let sign = if *negative { "-" } else { "+" };
+                            out.push_str(&format!(" {sign} {}", grouped(t)));
+                        }
+                    }
+                    out
+                }
+                // A chain of `+` and `-` reads on after `first +`.
+                None => format!("first + {}", show(i)),
+            }
         }
-        ExprKind::Binary { op: BinOp::Add, .. } => format!("first + {}", show(i)),
         ExprKind::Binary { .. } => format!("first + ({})", show(i)),
         _ => format!("first + {}", show(i)),
     }
