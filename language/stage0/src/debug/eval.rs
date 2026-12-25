@@ -89,6 +89,10 @@ pub(super) struct Evaluator {
     /// Each expression checked and lowered, by its text, the frame's
     /// routine and the statement it is at.
     cache: HashMap<(String, Option<u32>, Span), Rc<Compiled>>,
+    /// For a test program, the file of the program it tests, checked with
+    /// it as one program (LN-1265): a routine there takes an expression
+    /// as one of the program's own file does (LN-1590).
+    pub(super) merged: Option<u16>,
 }
 
 /// An expression checked and lowered, ready to run.
@@ -117,6 +121,7 @@ impl Evaluator {
             base,
             arguments,
             cache: HashMap::new(),
+            merged: None,
         }
     }
 }
@@ -285,7 +290,8 @@ fn compile(
         None => None,
         Some(f) => {
             let info = &running.funcs[f as usize];
-            if info.fname.span.file != 0 {
+            let file = info.fname.span.file;
+            if file != 0 && Some(file) != s.evaluator.merged {
                 return Err(format!("`{expression}` isn't a name or a path into one, and only those are shown in a routine of another file yet (LN-1720)"));
             }
             Some(info.fname.span)

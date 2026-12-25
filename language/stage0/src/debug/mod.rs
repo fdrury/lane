@@ -761,6 +761,10 @@ impl Session {
         let ranges = std::mem::take(&mut loaded.program.ranges);
         self.sources = loaded.sources;
         self.evaluator = eval::Evaluator::new(path.to_path_buf(), base.clone(), arguments.clone());
+        // A test program is checked with the program it tests as one
+        // program, that program's file second (`project::load_with`), so
+        // an expression goes in a job's routine as in the scenario's.
+        self.evaluator.merged = loaded.tests.as_ref().map(|_| 1);
         Ok(Prepared::Run(Box::new(Launch {
             ir,
             entry,

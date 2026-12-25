@@ -2253,6 +2253,16 @@ fn a_program_with_tasks_has_a_thread_for_each_task() {
     assert_eq!(find(&vars, "old__count_i").value, "0");
     assert_eq!(find(&vars, "NOW__RELEASE_MICROSECONDS_I").value, "0");
     assert_eq!(evaluated(&mut c, job[0].0, "old__count_i"), "0");
+    // An expression in the job's step, which is in the program's file
+    // and not the test program's.
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "old__count_i + 1__count_i"),
+        "1"
+    );
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "NOW__RELEASE_MICROSECONDS_I"),
+        "0"
+    );
     let locals = c.scope(scenario[0].0, "Locals");
     let vars = c.variables(locals);
     assert!(
