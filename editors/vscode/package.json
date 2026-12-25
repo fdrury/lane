@@ -76,7 +76,7 @@
               },
               "main": {
                 "type": "string",
-                "description": "The main procedure to start at, as `lane run --main` names it: a procedure, or a start the bakery names. Without it, the bakery's main."
+                "description": "The main procedure to start at, as `lane run --main` names it: a procedure, or a start the bakery names; for a test program, the scenario that drives its tasks. Without it, the bakery's main."
               },
               "args": {
                 "type": "array",

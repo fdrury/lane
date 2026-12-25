@@ -1988,3 +1988,694 @@ fn evaluate_at_a_failed_check_shows_how_it_came_about() {
     c.go("continue");
     assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
 }
+
+// ---------------------------------------------------------------------------
+// Programs with tasks (LN-1590)
+// ---------------------------------------------------------------------------
+
+/// The bakery of a program with two tasks, `sensor` every 1 ms and
+/// `control` every 2 ms, and its test program `test`, whose scenario is
+/// `scenario` (LN-1265).
+const TASKS_BAKERY: &str = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared raw__rpm_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared speed__rpm_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task sensor {
+    program: sys,
+    step: sensed,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task control {
+    program: sys,
+    step: controlled__count_i,
+    initial: 0,
+    every: 2__milliseconds_i,
+    deadline: 2__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const TASKS_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+";
+
+/// The program with tasks; the line numbers matter.
+const TASKS_SYS: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
+    constant RAW__RPM_I := latest(raw__rpm_i_shared);
+    publish(speed__rpm_i_shared, RAW__RPM_I);
+    return;
+}
+
+procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) range 0 .. 1_000__count_i {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {SPEED__RPM_I}\\n\");
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+}
+";
+
+/// Its test program's scenario; the line numbers matter.
+const TASKS_TEST: &str = "constant LOW__RPM_I := 700__rpm_i;
+constant HIGH__RPM_I := 900__rpm_i;
+constant CHANGE__RELEASE_MICROSECONDS_I := 2_500__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 7_000__release_microseconds_i;
+
+procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
+    watch(speed__rpm_i_shared);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, HIGH__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+}
+";
+
+/// What `lane run test.lane` writes.
+const TASKS_OUTPUT: &str = "0: job 0 sees 0
+1000 microseconds: speed__rpm_i_shared := 700
+2000 microseconds: speed__rpm_i_shared := 700
+2000: job 1 sees 700
+3000 microseconds: speed__rpm_i_shared := 700
+4000 microseconds: speed__rpm_i_shared := 900
+4000: job 2 sees 900
+5000 microseconds: speed__rpm_i_shared := 900
+6000 microseconds: speed__rpm_i_shared := 900
+6000: job 3 sees 900
+";
+
+/// What `evaluate` in frame `frame` shows of `expression`.
+fn evaluated(c: &mut Client, frame: i64, expression: &str) -> String {
+    let r = evaluate_at(c, frame, expression);
+    assert_eq!(r.get("success"), Some(&Json::Bool(true)), "{}", r.text());
+    r.get("body")
+        .and_then(|b| b.str_at("result"))
+        .unwrap()
+        .to_string()
+}
+
+fn tasks_folder(name: &str) -> Folder {
+    Folder::new(
+        name,
+        &[
+            ("lane.bakery", TASKS_BAKERY),
+            ("sys.recipe", TASKS_RECIPE),
+            ("sys.lane", TASKS_SYS),
+            ("test.lane", TASKS_TEST),
+        ],
+    )
+}
+
+/// What `lane run` writes for the test program at `path`, running
+/// scenario `entry`.
+fn lane_run(path: &str, entry: &str) -> String {
+    let source = std::fs::read_to_string(path).unwrap();
+    let l = crate::project::load(std::path::Path::new(path), &source).unwrap();
+    let mut out = Vec::new();
+    let process = crate::process::Process::new(
+        Vec::new(),
+        Box::new(std::io::empty()),
+        Box::new(std::io::sink()),
+    );
+    crate::tasks::run::run_scenario(
+        &l.program,
+        l.system.as_ref().expect("a system"),
+        entry,
+        std::env::temp_dir(),
+        &mut out,
+        process,
+    )
+    .unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+impl Client {
+    /// The threads: each one's id and name.
+    fn threads(&mut self) -> Vec<(i64, String)> {
+        let body = self.ok("threads", Json::obj([]));
+        body.get("threads")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t.int_at("id").unwrap(),
+                    t.str_at("name").unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// Thread `thread`'s stack: each frame's id, name and line.
+    fn stack_of(&mut self, thread: i64) -> Vec<(i64, String, i64)> {
+        let body = self.ok("stackTrace", Json::obj([("threadId", Json::from(thread))]));
+        body.get("stackFrames")
+            .and_then(Json::as_arr)
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f.int_at("id").unwrap(),
+                    f.str_at("name").unwrap().to_string(),
+                    f.int_at("line").unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// A step asked on thread `thread`.
+    fn go_on(&mut self, command: &str, thread: i64) {
+        self.ok(command, Json::obj([("threadId", Json::from(thread))]));
+    }
+
+    /// The next event but output: its name and body.
+    fn event_any(&mut self) -> (String, Json) {
+        loop {
+            while let Some(e) = self.pending.pop_front() {
+                match e.str_at("event") {
+                    Some("output") => {}
+                    Some(n) => {
+                        return (n.to_string(), e.get("body").cloned().unwrap_or(Json::Null))
+                    }
+                    None => {}
+                }
+            }
+            let m = self.receive();
+            assert_eq!(m.str_at("type"), Some("event"), "unexpected {}", m.text());
+            self.events.push(m.clone());
+            self.pending.push_back(m);
+        }
+    }
+
+    /// The next stop: its thread, and its description.
+    fn stopped(&mut self) -> (i64, String) {
+        let body = self.event("stopped");
+        (
+            body.int_at("threadId").unwrap(),
+            body.str_at("description").unwrap_or("").to_string(),
+        )
+    }
+}
+
+#[test]
+fn a_program_with_tasks_has_a_thread_for_each_task() {
+    let f = tasks_folder("threads");
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    let mut c = Client::launch(&test, &[("stopOnEntry", Json::from(true))]);
+    // A breakpoint in `control`'s job, which every second millisecond
+    // releases.
+    assert_eq!(c.breakpoints(&sys, &[13]), vec![(13, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    // The scenario is thread 1, each task one after it, by its name.
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 1);
+    assert_eq!(
+        description,
+        "Paused on entry, at 0 microseconds, in the scenario"
+    );
+    assert_eq!(
+        c.threads(),
+        vec![
+            (1, "scenario".to_string()),
+            (2, "sensor".to_string()),
+            (3, "control".to_string())
+        ]
+    );
+    c.go("continue");
+    // The job stops with its task's thread, at its release.
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 3);
+    assert_eq!(
+        description,
+        "Paused on breakpoint, at 0 microseconds, in `control`'s job"
+    );
+    // Its frames are on its thread; the scenario's on thread 1, at the
+    // `run_until` that runs the job; a task with no job running shows when
+    // it is next released.
+    let job = c.stack_of(3);
+    assert_eq!(job.len(), 1);
+    assert_eq!((job[0].1.as_str(), job[0].2), ("controlled__count_i", 13));
+    let scenario = c.stack_of(1);
+    assert_eq!(scenario.len(), 1);
+    assert_eq!((scenario[0].1.as_str(), scenario[0].2), ("scenario", 10));
+    let idle = c.stack_of(2);
+    assert_eq!(idle.len(), 1);
+    assert_eq!(idle[0].1, "no job running: next released at 1000");
+    // The job's locals, and the scenario's, each by its own frame.
+    let locals = c.scope(job[0].0, "Locals");
+    let vars = c.variables(locals);
+    assert_eq!(find(&vars, "old__count_i").value, "0");
+    assert_eq!(find(&vars, "NOW__RELEASE_MICROSECONDS_I").value, "0");
+    assert_eq!(evaluated(&mut c, job[0].0, "old__count_i"), "0");
+    // An expression in the job's step, which is in the program's file
+    // and not the test program's.
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "old__count_i + 1__count_i"),
+        "1"
+    );
+    assert_eq!(
+        evaluated(&mut c, job[0].0, "NOW__RELEASE_MICROSECONDS_I"),
+        "0"
+    );
+    let locals = c.scope(scenario[0].0, "Locals");
+    let vars = c.variables(locals);
+    assert!(
+        vars.iter().any(|v| v.name == "raw__rpm_i_shared"),
+        "{vars:?}"
+    );
+    assert_eq!(
+        evaluated(&mut c, scenario[0].0, "LOW__RPM_I + 1__rpm_i"),
+        "701"
+    );
+    // Logical time: the time, which job runs, each task's next release,
+    // and each connection as a job released now reads it, with what is
+    // published and not seen yet (LN-503).
+    let time = c.scope(job[0].0, "Logical time");
+    let vars = c.variables(time);
+    assert_eq!(find(&vars, "now__release_microseconds_i").value, "0");
+    assert_eq!(find(&vars, "running").value, "`control`'s job");
+    assert_eq!(find(&vars, "sensor").value, "next released at 1000");
+    assert_eq!(find(&vars, "control").value, "running, released at 0");
+    assert_eq!(find(&vars, "raw__rpm_i_shared").value, "700");
+    assert_eq!(
+        find(&vars, "speed__rpm_i_shared").value,
+        "0; 700 seen at 1000"
+    );
+    let control = find(&vars, "control").reference;
+    let task = c.variables(control);
+    assert_eq!(find(&task, "old__count_i").value, "0");
+    assert_eq!(find(&task, "last release").value, "0");
+    // The idle task's frame has its state and releases.
+    let state = c.scope(idle[0].0, "Task");
+    let task = c.variables(state);
+    assert_eq!(find(&task, "last release").value, "0");
+    assert_eq!(find(&task, "next").value, "next released at 1000");
+    c.go("continue");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 3);
+    assert!(
+        description.ends_with("at 2000 microseconds, in `control`'s job"),
+        "{description}"
+    );
+    let job = c.stack_of(3);
+    let locals = c.scope(job[0].0, "Locals");
+    assert_eq!(find(&c.variables(locals), "old__count_i").value, "1");
+    c.breakpoints(&sys, &[]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), TASKS_OUTPUT);
+}
+
+#[test]
+fn a_stop_holds_logical_time_and_the_output_is_lane_runs() {
+    let f = tasks_folder("held");
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    assert_eq!(lane_run(&test, "scenario"), TASKS_OUTPUT);
+    let mut c = Client::launch(&test, &[]);
+    // Every job of both tasks stops, and nothing runs while it is stopped.
+    c.breakpoints(&sys, &[5, 13]);
+    c.ok("configurationDone", Json::obj([]));
+    let mut stops = Vec::new();
+    loop {
+        let m = loop {
+            let m = c.event_any();
+            if matches!(m.0.as_str(), "stopped" | "exited") {
+                break m;
+            }
+        };
+        if m.0 == "exited" {
+            break;
+        }
+        let shown = c.output("stdout");
+        let description = m.1.str_at("description").unwrap_or("").to_string();
+        stops.push((m.1.int_at("threadId").unwrap(), description));
+        // While stopped, the output is what came before this job.
+        assert!(TASKS_OUTPUT.starts_with(&shown), "{shown}");
+        c.go("continue");
+    }
+    let at = |t: i64, task: &str, thread: i64| {
+        (
+            thread,
+            format!("Paused on breakpoint, at {t} microseconds, in `{task}`'s job"),
+        )
+    };
+    let mut expected = Vec::new();
+    for t in 0..7 {
+        expected.push(at(t * 1000, "sensor", 2));
+        if t % 2 == 0 {
+            expected.push(at(t * 1000, "control", 3));
+        }
+    }
+    assert_eq!(stops, expected);
+    assert_eq!(c.output("stdout"), TASKS_OUTPUT);
+}
+
+#[test]
+fn stepping_off_a_jobs_end_goes_where_logical_time_goes_next() {
+    let f = tasks_folder("off-end");
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    let mut c = Client::launch(&test, &[]);
+    c.breakpoints(&sys, &[15]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.stopped().0, 3);
+    c.breakpoints(&sys, &[]);
+    assert_eq!(c.stack_of(3)[0].2, 15);
+    // Step Over at the job's last statement: the next job, `sensor`'s at
+    // 1 ms, its first statement.
+    c.go_on("next", 3);
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 2);
+    assert!(
+        description.ends_with("at 1000 microseconds, in `sensor`'s job"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(2)[0].2, 5);
+    // Step Out of a job: back to the scenario, after its `run_until`, the
+    // jobs before 2.5 ms run.
+    c.go_on("stepOut", 2);
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 1);
+    assert!(
+        description.ends_with("at 2500 microseconds, in the scenario"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(1)[0].2, 11);
+    assert!(c.output("stdout").ends_with("2000: job 1 sees 700\n"));
+    // A step on an idle task's thread: to its next job.
+    c.go_on("next", 3);
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 3);
+    assert!(
+        description.ends_with("at 4000 microseconds, in `control`'s job"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(3)[0].2, 12);
+    // Step Over on the scenario's thread while a job runs: the scenario's
+    // next statement.
+    c.go_on("next", 1);
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 1);
+    assert!(
+        description.ends_with("at 7000 microseconds, in the scenario"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(1)[0].2, 13);
+    // Step Over the scenario's `run_until`... is behind; Step Out on an
+    // idle task's thread is refused.
+    let r = c.request("stepOut", Json::obj([("threadId", Json::from(2i64))]));
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), TASKS_OUTPUT);
+}
+
+#[test]
+fn stepping_over_run_until_runs_the_jobs_and_into_it_goes_to_the_first() {
+    let f = tasks_folder("over-run-until");
+    let test = f.path("test.lane");
+    let mut c = Client::launch(&test, &[]);
+    c.breakpoints(&test, &[10]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.stopped().0, 1);
+    c.breakpoints(&test, &[]);
+    // Into: the first job, `sensor`'s at 0.
+    c.go("stepIn");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 2);
+    assert!(
+        description.ends_with("at 0 microseconds, in `sensor`'s job"),
+        "{description}"
+    );
+    // Back over the job's start: the scenario's `run_until`, before it ran.
+    c.go("stepBack");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 1);
+    assert!(
+        description.ends_with("at 0 microseconds, in the scenario"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(1)[0].2, 10);
+    // Back out of a job: the `run_until` that ran it, as Step Back Out
+    // goes back to a routine's call.
+    c.go("stepIn");
+    assert_eq!(c.stopped().0, 2);
+    assert_eq!(c.stack_of(2)[0].2, 5);
+    c.go_on("next", 2);
+    assert_eq!(c.stopped().0, 2);
+    c.go_on("next", 2);
+    assert_eq!(c.stopped().0, 2);
+    assert_eq!(c.stack_of(2)[0].2, 7);
+    c.go_on("stepBackOut", 2);
+    assert_eq!(c.event("continued").int_at("threadId"), Some(2));
+    let body = c.event("stopped");
+    assert_eq!(body.int_at("threadId"), Some(1));
+    assert_eq!(c.stack_of(1)[0].2, 10);
+    // Over: every job before 2.5 ms runs.
+    c.go("next");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 1);
+    assert!(
+        description.ends_with("at 2500 microseconds, in the scenario"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(1)[0].2, 11);
+    assert_eq!(
+        c.output("stdout"),
+        "0: job 0 sees 0\n1000 microseconds: speed__rpm_i_shared := 700\n2000 microseconds: speed__rpm_i_shared := 700\n2000: job 1 sees 700\n"
+    );
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), TASKS_OUTPUT);
+}
+
+#[test]
+fn stepping_back_crosses_jobs_and_the_run_goes_on_as_lane_runs() {
+    let f = tasks_folder("back-jobs");
+    let test = f.path("test.lane");
+    let sys = f.path("sys.lane");
+    let mut c = Client::launch(&test, &[]);
+    c.breakpoints(&sys, &[13]);
+    c.ok("configurationDone", Json::obj([]));
+    c.stopped();
+    c.go("continue");
+    // `control`'s second job, at 2 ms.
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 3);
+    assert!(
+        description.ends_with("at 2000 microseconds, in `control`'s job"),
+        "{description}"
+    );
+    c.breakpoints(&sys, &[]);
+    // Back within the job.
+    c.go("stepBack");
+    let (thread, _) = c.stopped();
+    assert_eq!(thread, 3);
+    assert_eq!(c.stack_of(3)[0].2, 12);
+    // Back across its start: the last statement before it at its depth,
+    // `sensor`'s job's `return` at the same instant (it has the higher
+    // priority).
+    c.go("stepBack");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 2);
+    assert!(
+        description.ends_with("at 2000 microseconds, in `sensor`'s job"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(2)[0].2, 7);
+    // Back over two more statements and into the job before: `sensor`'s
+    // at 1 ms, its `return`.
+    let mut stop = (0, String::new());
+    for _ in 0..3 {
+        c.go("stepBack");
+        stop = c.stopped();
+    }
+    let (thread, description) = stop;
+    assert_eq!(thread, 2);
+    assert!(
+        description.ends_with("at 1000 microseconds, in `sensor`'s job"),
+        "{description}"
+    );
+    assert_eq!(c.stack_of(2)[0].2, 7);
+    // The state is as it was then: what the job reads.
+    let frame = c.stack_of(2)[0].0;
+    let time = c.scope(frame, "Logical time");
+    let vars = c.variables(time);
+    assert_eq!(find(&vars, "now__release_microseconds_i").value, "1000");
+    assert_eq!(
+        find(&vars, "speed__rpm_i_shared").value,
+        "700; 700 seen at 2000"
+    );
+    let control = find(&vars, "control").reference;
+    assert_eq!(find(&c.variables(control), "old__count_i").value, "1");
+    // Reverse Continue to the last breakpoint hit before here: `control`'s
+    // job at 0.
+    c.breakpoints(&sys, &[13]);
+    c.go("reverseContinue");
+    let (thread, description) = c.stopped();
+    assert_eq!(thread, 3);
+    assert!(
+        description.ends_with("at 0 microseconds, in `control`'s job"),
+        "{description}"
+    );
+    // Going on replays the run: each line written once, as `lane run`
+    // writes it.
+    c.breakpoints(&sys, &[]);
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(0));
+    assert_eq!(c.output("stdout"), TASKS_OUTPUT);
+}
+
+#[test]
+fn a_program_with_tasks_alone_is_refused_and_its_test_program_named() {
+    let f = tasks_folder("alone");
+    let mut c = Client::start();
+    c.ok("initialize", Json::obj([("adapterID", Json::from("lane"))]));
+    let r = c.request(
+        "launch",
+        Json::obj([("program", Json::from(f.path("sys.lane")))]),
+    );
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    let message = r.str_at("message").unwrap();
+    assert!(message.contains("`tests: sys,`"), "{message}");
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// The idle speed example's test program, `lane run`'s output for each
+/// scenario the same under the debugger, stopped at every job of the
+/// control law or not (LN-1590).
+#[test]
+fn the_idle_speed_examples_scenarios_debug_as_lane_runs_them() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/examples/idle-speed");
+    if !dir.is_dir() {
+        return;
+    }
+    let test = dir.join("idle_speed_test.lane").display().to_string();
+    let lane = dir.join("idle_speed.lane").display().to_string();
+    let source = std::fs::read_to_string(&lane).unwrap();
+    let line = source
+        .lines()
+        .position(|l| l.contains("constant ERROR__RPM_I :="))
+        .unwrap() as i64
+        + 1;
+    for (scenario, expected) in [
+        ("idled", "idle_speed.expected"),
+        ("faulted", "idle_speed_faults.expected"),
+    ] {
+        let expected = std::fs::read_to_string(dir.join(expected))
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(lane_run(&test, scenario), expected);
+        let mut c = Client::launch(&test, &[("main", Json::from(scenario))]);
+        assert_eq!(c.breakpoints(&lane, &[line]), vec![(line, true)]);
+        c.ok("configurationDone", Json::obj([]));
+        let names: Vec<String> = c.threads().into_iter().map(|t| t.1).collect();
+        assert_eq!(
+            names,
+            vec![
+                scenario,
+                "overspeed_switch",
+                "speed_input",
+                "idle_control",
+                "throttle_actuator",
+                "fault_logger",
+                "monitor"
+            ]
+        );
+        let mut stops = 0;
+        loop {
+            let (event, body) = loop {
+                let m = c.event_any();
+                if matches!(m.0.as_str(), "stopped" | "exited") {
+                    break m;
+                }
+            };
+            if event == "exited" {
+                assert_eq!(body.int_at("exitCode"), Some(0));
+                break;
+            }
+            stops += 1;
+            let thread = body.int_at("threadId").unwrap();
+            assert_eq!(names[thread as usize - 1], "idle_control");
+            c.go("continue");
+        }
+        assert!(stops >= 6, "{stops}");
+        assert_eq!(c.output("stdout"), expected, "{scenario}");
+    }
+}
+
+#[test]
+fn a_check_that_fails_in_a_job_stops_on_its_tasks_thread() {
+    // `control`'s count may not pass 2: its third job, at 4 ms, fails.
+    let sys = TASKS_SYS
+        .replace(
+            "    write_output(",
+            "    variable next__count_i range 0 .. 2__count_i := 0;\n    write_output(",
+        )
+        .replace(
+            "    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);",
+            "    next__count_i := old__count_i + 1__count_i;\n    return next__count_i;",
+        );
+    let f = Folder::new(
+        "job-fails",
+        &[
+            ("lane.bakery", TASKS_BAKERY),
+            ("sys.recipe", TASKS_RECIPE),
+            ("sys.lane", &sys),
+            ("test.lane", TASKS_TEST),
+        ],
+    );
+    let mut c = Client::launch(&f.path("test.lane"), &[]);
+    c.ok("configurationDone", Json::obj([]));
+    let body = c.event("stopped");
+    assert_eq!(body.str_at("reason"), Some("exception"));
+    assert_eq!(body.int_at("threadId"), Some(3));
+    let description = body.str_at("description").unwrap();
+    assert!(
+        description.ends_with(", at 4000 microseconds, in `control`'s job"),
+        "{description}"
+    );
+    let job = c.stack_of(3);
+    assert_eq!((job[0].1.as_str(), job[0].2), ("controlled__count_i", 16));
+    assert_eq!(c.stack_of(1)[0].2, 12);
+    // Back to the start of the statement that failed, as the job saw it.
+    c.go("stepBack");
+    assert_eq!(c.stopped().0, 3);
+    assert_eq!(c.stack_of(3)[0].2, 16);
+    let frame = c.stack_of(3)[0].0;
+    let locals = c.scope(frame, "Locals");
+    assert_eq!(find(&c.variables(locals), "old__count_i").value, "2");
+    c.go("continue");
+    let body = c.event("stopped");
+    assert_eq!(body.str_at("reason"), Some("exception"));
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+    assert!(c.output("stdout").ends_with("3000 microseconds: speed__rpm_i_shared := 700\n4000 microseconds: speed__rpm_i_shared := 900\n4000: job 2 sees 900\n"), "{}", c.output("stdout"));
+}

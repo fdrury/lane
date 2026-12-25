@@ -59,7 +59,7 @@ sits in the section where it was registered, whatever its ID):
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1736 | 44 | 1 | 4 | 35 | 0 | 0 | 0 | 84 |
+| Tooling | 140-1743 | 47 | 1 | 4 | 36 | 0 | 0 | 0 | 88 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
 | coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 5 | 47 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1737 | 16 | 9 | 11 | 43 | 1 | 0 | 0 | 80 |
-| **Total** | | **337** | **51** | **138** | **465** | **9** | **1** | **2** | **1003** |
+| **Total** | | **340** | **51** | **138** | **466** | **9** | **1** | **2** | **1007** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -6508,7 +6508,7 @@ Visual Studio, WinDbg and VS Code's C/C++ debugger read PDB (CodeView),
 not DWARF. To do after LN-1586: a PDB beside each Windows executable.
 
 #### LN-1590: A program with tasks can't be debugged
-- Status: open
+- Status: fixed (2026-12-25, 8e09e8f): a test program that drives tasks is debugged through its scenario: a thread per task, each job's frames on its task's thread, logical time held at a stop and shown in a scope of its own, and stepping back across jobs (by replay from the start, LN-1741)
 - Source: building `lane debug --dap` (LN-1584), 2026-12-06
 - Rules: related LN-1265, LN-1584
 
@@ -7690,6 +7690,89 @@ write no rows of no length; a C statement's later line has rows only
 for code of its own (an argument computed there), so a breakpoint on it
 stops in the middle of the statement in both debuggers, or at the next
 line with code.
+
+#### LN-1740: A test program's tested file is named by its canonical path
+- Status: open
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1265, LN-1590
+
+`project::load_spliced` reads the program a test program tests from
+the bakery's folder joined to that program's file, and the folder it
+uses is the canonical one (`Loader::root`'s second half). On Windows a
+canonical path is a verbatim one, `\\?\C:\tmp\x\sys.lane`, and that is
+the name `Sources` keeps for the file: `lane run`'s messages about it
+show `--> \\?\C:\tmp\x\sys.lane:15:14`, and `lane debug` sent it as a
+frame's source, which matched no editor's path, so a breakpoint in a
+step was refused as "not part of the program". `lane debug` now names
+such a path as an editor does (`debug::absolute`); the loader should
+name the file from the folder as shown (the pair's first half), as it
+names the test program's own file. Compared: rustc, Clang and GCC write
+a path as it was given, and canonicalize only to compare two.
+
+#### LN-1741: Going back to an earlier job starts the run again
+- Status: open
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1585, LN-1590, LN-1603
+
+A job runs inside the scenario's `run_until`: `tasks::run::instant`
+calls `Vm::call_step` for each job, so the job's loop is a Rust call
+nested in the scenario's, and where the scheduler is (which instant,
+which tasks have run at it) is on the Rust stack, in neither the VM's
+state nor the system's (`Live`). A snapshot can only be put back in the
+stretch it was taken in (`debug/replay.rs`): within the job, or the part
+of the scenario, the program is in, stepping back restores in place;
+further back, the run starts again and runs silently to the snapshot's
+stretch, as long as running to there took. The idle speed example's
+100 ms is nothing, but a minute of a 1 kHz task is 60,000 jobs to run
+through again on each such step. Options: (a) as built; (b) the
+scheduler as part of the VM's loop: `run_until` keeps its place in
+`Live` and calls a job's step as an ordinary VM call that returns to
+it, so a job's frames are frames like any other and a snapshot of the
+VM and `Live` is put back anywhere, at the cost of a scheduler step in
+the loop that runs programs with tasks (not those without, LN-1582).
+Compared: rr and WinDbg's Time Travel Debugging go back to any
+checkpoint in about the same time wherever it is (rr's are forked
+processes); gdb's `record full` undoes recorded changes one by one;
+deterministic simulators (FoundationDB's simulation, TigerBeetle's
+VOPR) replay from the seed to the point, as (a) does.
+
+#### LN-1742: The Logical time scope shows a connection's values without their type
+- Status: open
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1272, LN-1590
+
+`lane debug`'s `Logical time` scope shows each shared value and each
+channel's items as `values::show` would, with no delta and no type: a
+fixed-point shared value shows its stored whole number of steps, as a
+watched one does in a run's output (LN-1272), and the type column says
+only `shared value` or `channel, capacity 4, 0 dropped`. The system
+keeps a connection's range (`ConnPlan::range`) but not its type, which
+only a step's or the scenario's parameter names. To do: each
+connection's type from a parameter that takes it, shown as a local of
+that type is. Compared: Delve shows a channel's buffered items with
+their element type, and gdb shows a C variable's type with its value.
+
+#### LN-1743: Step Over at a job's end goes to whatever runs next
+- Status: open (built as (a); for the owner to decide)
+- Source: building task debugging (LN-1590), 2026-12-25
+- Rules: related LN-1590, LN-1602
+
+In `lane debug`, Step Over at a job's last statement goes where logical
+time goes next: the next job's first statement, of whichever task, at
+this instant or a later one, or the scenario's statement after its
+`run_until` if no job runs before that. The stop is then on another
+thread. Step Out of a job goes back to the scenario after its
+`run_until`, and a step asked on an idle task's thread goes to that
+task's next job. Options: (a) as built: a job takes no logical time
+and what runs next is fixed, so the next job is the run's next
+statement, as the next line is after a call returns; (b) the same
+task's next job, the others run without stopping; (c) back to the
+scenario, as Step Out does. Compared: Delve's `next` stays on the
+goroutine it started on and lets others run, which is (b); gdb with
+`set scheduler-locking step` keeps other threads still while stepping,
+and by default lets them run; a deterministic simulator's log is in
+logical-time order, as (a) steps. (b) and (c) are each one request
+away under (a): Step Over on the idle task's thread, and Step Out.
 
 #### LN-660: Holes that name a bakery format are not built
 - Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's

@@ -5215,8 +5215,25 @@ comes first, and the VS Code extension starts it as its debugger
   as `lane run` writes them; continuing ends it as `lane run` does. The
   program's output goes to the editor's debug console. `lane run` is
   not slowed: the debugging VM is a separate instance of the same loop
-  (`run_loop::<true>`). Not yet: programs with tasks (LN-1590) and
-  `--ir` programs (LN-1594).
+  (`run_loop::<true>`). Not yet: `--ir` programs (LN-1594).
+  A program with tasks is debugged through a test program that drives
+  it (LN-1590; `main` names the scenario): each task is a thread of
+  its own, by its Lane name, after the scenario's; a job's frames are
+  on its task's thread and the scenario's at the `run_until` that runs
+  it. A stop holds logical time, so the run's output is `lane run`'s;
+  each stop says when and in whose job, and a `Logical time` scope
+  shows the time, each task's next release and state, each shared
+  value with what is published and not yet seen, and each channel's
+  items. Step Over at a job's last statement goes where logical time
+  goes next, the next job of any task or the scenario's next statement
+  (LN-1743); Step Out of a job goes back to the scenario. Stepping
+  backwards works across jobs, but going back to an earlier job starts
+  the run again and replays silently, since a job runs nested in
+  `run_until` outside the VM's loop (LN-1741). Compared: Delve shows a
+  goroutine per thread and its `next` stays on one goroutine; gdb lets
+  other threads run unless `scheduler-locking` is on; a deterministic
+  simulator (FoundationDB's, TigerBeetle's) reads in logical-time
+  order, which Lane's stepping follows.
   A breakpoint goes on the statements that start on its line. On a
   later line of a statement written over several (a record's field, a
   list's item), it goes where that statement starts, a line or more

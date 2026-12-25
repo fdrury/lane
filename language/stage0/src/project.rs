@@ -426,8 +426,9 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     load_spliced(path, source, options, &mut |_| {})
 }
 
-/// `load_with`, with `splice` given the file's own program as parsed,
-/// before anything checks it: `lane debug` adds the routine it makes up to
+/// `load_with`, with `splice` given the file's own program as parsed (a
+/// test program's with the tested program's file joined to it), before
+/// anything checks it: `lane debug` adds the routine it makes up to
 /// evaluate an expression in (LN-1591).
 pub fn load_spliced(
     path: &Path,
@@ -508,7 +509,6 @@ pub fn load_spliced(
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
-    splice(&mut parsed.program);
     // LN-1265: a test program is compiled with the program it tests, as
     // one program: its own file is file 0, whose routines alone drive the
     // system.
@@ -544,6 +544,9 @@ pub fn load_spliced(
         parsed.comment_lines.append(&mut other.comment_lines);
         parsed.program.test_file = Some(0);
     }
+    // After a test program's tested file joins it, so a routine of that
+    // file can be spliced too (`lane debug`'s evaluate, LN-1590).
+    splice(&mut parsed.program);
     // A module's body checked on its own (`lane check common/parsing.lane`)
     // is checked with its spec, as its importers see it.
     let spec_path = path.with_extension("liner");
