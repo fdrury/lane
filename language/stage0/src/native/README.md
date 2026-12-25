@@ -711,12 +711,20 @@ signature come from a SHA-256 of both files, never the clock.
   but GCC and Clang don't write it, and it wasn't tried with gdb. In the PDB, a local or
   parameter is an `S_LOCAL` (which says which are parameters) with
   `S_DEFRANGE_FRAMEPOINTER_REL` or `S_DEFRANGE_REGISTER` over each
-  stretch of its scope's code, as Clang writes them; a scope whose code
-  is one stretch inside its routine's first is an `S_BLOCK32` around its
-  locals, as MSVC writes a C++ block, and one in several (a failure path
-  at the routine's end, another routine compiled in the middle) has its
-  locals written in the scope around it, as Clang does (LN-1713). A
-  static one is `S_LDATA32`, a module-level value `S_GDATA32`.
+  stretch of its scope's code, as Clang writes them; a scope is an
+  `S_BLOCK32` around its locals, as MSVC writes a C++ block, but
+  CodeView's block is one stretch of code, so a scope in several (its
+  block's code and the failure paths of the checks made there, at the
+  routine's end) is a block per stretch, each with the scope's locals
+  over that stretch, as C's sibling blocks each declare their own
+  (LN-1713): LLDB lists a local only where it is in scope (before, it
+  listed one before its declaration as `<variable not available>`),
+  and from `fail` the locals the check saw. A stretch after another
+  routine compiled in the middle can have no block: there the locals are
+  written in the routine's scope over those stretches only, as Clang
+  writes the locals of a block it can't describe in one range. A static
+  one is `S_LDATA32` (which has no ranges, so a block is all that limits
+  where it is listed), a module-level value `S_GDATA32`.
 - **Types:** a whole number is a signed base type named by its unit
   (`metres_i`; `whole` for a name with none), sized as stored; fixed
   point is `DW_ATE_signed_fixed` with `DW_AT_binary_scale` (delta

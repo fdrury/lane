@@ -883,6 +883,69 @@ fn routines_and_values_are_symbols() {
     }
 }
 
+/// A scope whose code is several stretches (its block's code and the
+/// failure paths of the checks made there, at the routine's end) is an
+/// `S_BLOCK32` per stretch, each with the scope's locals over that
+/// stretch only, as C's sibling blocks each declare their own (LN-1713):
+/// each block lies inside the block around it, and each local's ranges
+/// inside its block. In `views`, `total__count_i`'s loop over rows has a
+/// check whose failure path is at the end, so its item, `row__count_i`,
+/// and the scope inside it are in two blocks.
+#[test]
+fn a_scope_in_several_stretches_is_a_block_per_stretch() {
+    for p in PROGRAMS {
+        let (_, split) = build_placed(p, Target::WindowsX64, separate(p.name));
+        let msf = read_msf(split.debug_file.as_ref().unwrap());
+        let dbi = read_dbi(&msf.streams[3]);
+        let m = &msf.streams[dbi.module_stream];
+        // The open scopes: (record, code start, code end, is a block).
+        let mut open: Vec<(usize, u32, u32, bool)> = Vec::new();
+        let mut routine = String::new();
+        let mut in_blocks: HashMap<(String, String), usize> = HashMap::new();
+        for (at, kind, f) in read_records(&m[..dbi.sym_bytes], 4) {
+            match kind {
+                0x1110 => {
+                    routine = name_at(&f, 35);
+                    open.push((at, le32(&f, 28), le32(&f, 28) + le32(&f, 12), false));
+                }
+                0x1132 => open.push((at, 0, 0, false)),
+                0x1103 => {
+                    let (len, off) = (le32(&f, 8), le32(&f, 12));
+                    let &(parent, lo, hi, _) = open.last().unwrap();
+                    assert_eq!(le32(&f, 0) as usize, parent);
+                    assert!(lo <= off && off + len <= hi, "{}: {routine}", p.name);
+                    open.push((at, off, off + len, true));
+                }
+                0x0006 => {
+                    open.pop();
+                }
+                0x113e | 0x110c => {
+                    let name = name_at(&f, if kind == 0x113e { 6 } else { 10 });
+                    if open.last().unwrap().3 {
+                        *in_blocks.entry((routine.clone(), name)).or_default() += 1;
+                    }
+                }
+                0x1141 | 0x1142 => {
+                    let &(_, lo, hi, block) = open.last().unwrap();
+                    let (start, len) = (le32(&f, 4), le16(&f, 10));
+                    if block {
+                        assert!(lo <= start && start + len <= hi, "{}: {routine}", p.name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if p.name == "views" {
+            for v in ["row__count_i", "cell__count_i"] {
+                let n = in_blocks[&("total__count_i".to_string(), v.to_string())];
+                assert_eq!(n, 2, "{v}: {in_blocks:?}");
+            }
+            let n = in_blocks[&("total__count_i".to_string(), "sum__count_i".to_string())];
+            assert_eq!(n, 1);
+        }
+    }
+}
+
 // ----- types ------------------------------------------------------------------------------
 
 /// TPI: each record's kind and fields, by index from 0x1000; the hash

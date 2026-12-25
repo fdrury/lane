@@ -584,7 +584,8 @@ impl Globals {
 
 /// A routine's symbols in the module stream: `S_GPROC32` with its first
 /// stretch of code, its frame (`S_FRAMEPROC`), its parameters and locals
-/// where the code keeps them (`variable`), its scopes (`scope`), an
+/// where the code keeps them (`variable`), its scopes (`scope`,
+/// `outside`), an
 /// `S_SEPCODE` for each further stretch
 /// (after a routine compiled in the middle of it), and `S_END`; a
 /// reference to it among the globals (`S_PROCREF`), and a public symbol
@@ -653,6 +654,9 @@ fn routine(
     for sc in &r.scopes {
         scope(w, sc, syms, types, proc_at, (lo, hi), framed);
     }
+    for sc in &r.scopes {
+        outside(w, sc, syms, types, (lo, hi), framed);
+    }
     let mut sepcodes = Vec::new();
     let mut later = Vec::new();
     for &(lo2, hi2) in &r.ranges[1..] {
@@ -692,31 +696,32 @@ fn routine(
     }
 }
 
-/// A lexical scope (LN-1615): when its code is one stretch inside the
-/// routine's first, an `S_BLOCK32` holding its locals and the scopes
-/// inside it, closed by `S_END`, as MSVC writes a C++ block; otherwise
-/// (its code in several stretches: a failure path at the routine's end,
-/// another routine compiled in the middle) its locals and inner scopes
-/// are written in the scope around it, each local's ranges its scope's
-/// code, as Clang does with a block it can't describe in one range.
-/// `parent` is the record of the scope around it.
+/// A lexical scope (LN-1615): each stretch of its code inside `within`
+/// (the routine's first stretch, or the stretch of the block around it)
+/// is an `S_BLOCK32` holding its locals over that stretch and the blocks
+/// of the scopes inside it there, closed by `S_END`. CodeView's block is
+/// one stretch of code, and a Lane scope is often several (its block's
+/// code, and the failure path of each check made there, at the routine's
+/// end), so such a scope is a block per stretch, each with the same
+/// locals, as C's sibling blocks each declare their own (LN-1713): a
+/// debugger then lists a local only where it is in scope, a static one
+/// (`S_LDATA32`, which has no ranges) too. `parent` is the record of the
+/// scope around it.
 fn scope(
     w: &Writer,
     sc: &dwarf::Scope,
     syms: &mut Vec<u8>,
     types: &mut Types,
     parent: usize,
-    (lo, hi): (u64, u64),
+    within: (u64, u64),
     framed: Option<u64>,
 ) {
-    let block = match sc.ranges.as_slice() {
-        &[(a, b)] if lo <= a && b <= hi && a < b => Some((a, b)),
-        _ => None,
-    };
-    let mut me = parent;
-    if let Some((a, b)) = block {
+    for &(a, b) in &sc.ranges {
+        if !(within.0 <= a && b <= within.1 && a < b) {
+            continue;
+        }
         let (sect, off) = w.sect_off(w.input.unit.code_base + a);
-        me = syms.len();
+        let me = syms.len();
         let mut body = Vec::new();
         u32le(&mut body, parent as u32);
         u32le(&mut body, 0); // end, once known
@@ -725,17 +730,44 @@ fn scope(
         u16le(&mut body, sect);
         body.push(0); // no name
         syms.extend(symbol(S_BLOCK32, &body));
-    }
-    for v in &sc.vars {
-        syms.extend(variable(w, v, types, Some(&sc.ranges), framed));
-    }
-    for inner in &sc.scopes {
-        scope(w, inner, syms, types, me, (lo, hi), framed);
-    }
-    if block.is_some() {
+        for v in &sc.vars {
+            syms.extend(variable(w, v, types, Some(&[(a, b)]), framed));
+        }
+        for inner in &sc.scopes {
+            scope(w, inner, syms, types, me, (a, b), framed);
+        }
         let end = syms.len();
         syms.extend(symbol(S_END, &[]));
         syms[me + 8..me + 12].copy_from_slice(&(end as u32).to_le_bytes());
+    }
+}
+
+/// The locals of `sc` and the scopes inside it over the stretches of
+/// their code outside the routine's first stretch `(lo, hi)` (after a
+/// routine compiled in the middle of it), where no block can be: in the
+/// routine's scope, each over those stretches only, as Clang writes the
+/// locals of a block it can't describe in one range.
+fn outside(
+    w: &Writer,
+    sc: &dwarf::Scope,
+    syms: &mut Vec<u8>,
+    types: &mut Types,
+    (lo, hi): (u64, u64),
+    framed: Option<u64>,
+) {
+    let out: Vec<(u64, u64)> = sc
+        .ranges
+        .iter()
+        .copied()
+        .filter(|&(a, b)| a < b && !(lo <= a && b <= hi))
+        .collect();
+    if !out.is_empty() {
+        for v in &sc.vars {
+            syms.extend(variable(w, v, types, Some(&out), framed));
+        }
+    }
+    for inner in &sc.scopes {
+        outside(w, inner, syms, types, (lo, hi), framed);
     }
 }
 
