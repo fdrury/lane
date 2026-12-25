@@ -11860,7 +11860,7 @@ The owner's notes from days 3 and 4 (2026-12-25), with the owner's
 programs in their own folder, outside this repository.
 
 #### LN-1643: `start loop_x while ...` says only "expected `{`"
-- Status: open
+- Status: fixed (c486cad): `start loop_x while c {` (and `until c`, as `if not (c)`) is L0212, "Lane has no `while`: a loop is a context that restarts", whose help is `start loop_x if c {` with the program's condition and loop name, ending the body with `restart loop_x;`; the context is skipped, so nothing follows from it
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: R7, L0201, L0212; related LN-1480
 
@@ -11872,7 +11872,7 @@ help. Expected: L0212 here too, with the help built from the line:
 `restart loop_x;`.
 
 #### LN-1644: The help for counting with `..` in a for-each is fixed text
-- Status: open
+- Status: fixed (c486cad): `for i in 3 .. 7` (at the `..`) and `for i in range(a, b)` / `range(n)` are L0201 with the help built from the line: `start loop_k if loop_k.restarts() < 5__count_i {` (the count worked out when both ends are numbers, else `(b - a + 1__count_i)`; Python's `range` excludes its end), the value `3__count_i + loop_k.restarts()`, `constant I__COUNT_I := ...;` first in the body, and that the start line declares no `i__count_i`
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: R7, L0201; related LN-1480
 
@@ -11886,7 +11886,7 @@ line, with the loop's own name, its count (`7 - 3 + 1`) and the value
 written from `.restarts()`.
 
 #### LN-1645: `repeat loop_x;` gets no hint that the word is `restart`
-- Status: open
+- Status: fixed (c486cad): a statement that starts with a word then a context's name, the word another language's jump (`repeat`, `continue`, `next`, `redo`, `again`, `iterate`, `cycle` for `restart`; `break`, `exit`, `last`, `quit` for `leave`), is one L0212, and one within an edit distance of 1 (4 letters or fewer) or 2 of `restart`, `leave` or `return` (a swap of two letters counting one: `restrat`, `retrun`, `leve`) is one L0201 "did you mean"; the help writes the statement with the keyword, its `if` kept (`restart loop_z if c;`)
 - Source: owner, AoC 2026 day 3, 2026-12-25
 - Rules: L0201, L0212; related LN-1538
 
@@ -11899,8 +11899,14 @@ followed by a context's name, says which keyword it means. Compared:
 rustc says "did you mean" for a near-miss keyword; GCC suggests a
 declared name but not a keyword.
 
+Compared: rustc's typo suggestions use an edit distance of about a third
+of the word; Clang's typo correction also counts a swap as one edit.
+Lane uses the swap-aware distance with a tighter bound for short words,
+and only where a statement can't start (a word then a name), so no valid
+program is ever told it is wrong.
+
 #### LN-1646: A `-- decreases` naming a name declared inside its loop is a bare "not declared"
-- Status: open
+- Status: fixed (c486cad): a loop's `-- decreases` or `-- invariant` that names a value declared inside the loop, or after it starts, is one L0605, "`LEFT__COUNT_I` is declared inside `loop_x`, after its measure: a loop's `-- decreases` names only what is in scope where the loop starts (R77)", whose help writes the value it was declared with into the line when every name in it is in scope (`-- decreases n__count_i - i__count_i;`), and otherwise says to write it from names declared before `start loop_x`; `lane explain L0955` states the rule
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("decreases often looks at a not yet declared scoped variable")
 - Rules: R77, L0605, L0955; related LN-1102
 
@@ -11914,7 +11920,7 @@ loop starts", with the help writing the measure from names declared
 before it.
 
 #### LN-1647: A 2-D index with a comma and no names is said to be a view
-- Status: open
+- Status: fixed (c486cad): a `,` after an index in an unnamed bracket is read as `][`, so `grid[first + i, first + j]` is L0633 alone with the names, `grid__character[y: first + i__count_i, x: first + j__count_i]` (a one-dimensional array gets L0609's count of indices); `grid[y: i, x: j]` is one L0827 quoting the bracket as written, whose help anchors each dimension, `grid__character[y: first + i__count_i, x: first + j__count_i]`
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("non-descriptive hints for 2-D array relative indexing, e.g. first/last")
 - Rules: R84, R99, L0201, L0633, L0827; related LN-1456, LN-1464
 
@@ -11931,8 +11937,13 @@ On `grid__character[y: 3, x: 3]`:
   `grid__character[y: first + i__count_i, x: first + j__count_i]`.
 - `grid[i][j]` (L0633) and the wrong order (L0636) are good.
 
+Compared: rustc recovers from `a[i, j]` with one error and a suggestion
+of `a[i][j]`; Lane reads the comma as the next bracket so the checker,
+which knows the names, writes the one fix. One bracket per dimension
+(LN-1656) isn't built here.
+
 #### LN-1648: `x[(first + i) - 1]` is refused, `x[(first + i) + 1]` accepted, and two helps give two anchors
-- Status: open
+- Status: fixed (c486cad): an index or a view's start is anchored when the left end of its chain of `+` and `-` is an anchor, so `x[(first + i) - 1__count_i]`, `x[(last - i) + 1__count_i]` and, with LN-1655, `x[first + i - 1__count_i]` are positions; L0826 looks at every count after the anchor, and its help and L0827's write the chain with one anchor, moved to the front (`x[i + last - 1]` gives `x[last + i - 1__count_i]`), never a second one
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("`first` doesn't work for anchoring if in brackets")
 - Rules: R99, R101, L0301, L0826, L0827; related LN-1390
 
@@ -11949,8 +11960,12 @@ parentheses: `x[first + (i - 1)]`", and fix the two helps. Recommended:
 (a), since the value is a position either way; with LN-1655 (b) most
 of these parentheses would go.
 
+Compared: Ada and C read `(F + I) - 1` as `F + I - 1`, the value being
+the same; option (b) would have refused a form that already meant the
+position, so (a) was built, with the grouped form left valid.
+
 #### LN-1649: L0912 "never calls itself" when the self-call has an error
-- Status: open
+- Status: fixed (c486cad): a routine with a call of a name that isn't declared (L0605) gets no L0912, and no file with a parse error does (the self-call may be in the statement lost), as L0918 already waited; L0605's help names the routine: "did you mean `fact__count_i`?"
 - Source: owner, AoC 2026 day 4, 2026-12-25 ("recursion warning on not calling self appears even when calling self")
 - Rules: R5, L0912, L0605
 
@@ -11963,8 +11978,12 @@ elsewhere in the routine don't. Expected: no L0912 in a routine with an
 unresolved call, or L0912 naming the call that may be meant ("`fact` on
 line 6 is not declared; did you mean `fact__count_i`?").
 
+Compared: rustc's error type silences what follows from an unresolved
+name; GCC and Clang report an undeclared function once and don't warn
+about its caller.
+
 #### LN-1650: `loop_` alone is told to start with `loop_`
-- Status: open
+- Status: fixed (c486cad): a context named `loop_`, `context_`, or `loop` or `context` alone is L0401, "context name `loop_` is only a prefix: the prefix needs a word after it, `loop_scan`" (`context_found` for one that doesn't restart), whose help says to add a word saying what the context does, here and at its `end`
 - Source: reproducing the owner's notes (AoC 2026 day 3), 2026-12-25
 - Rules: R39, L0401
 
@@ -11975,7 +11994,7 @@ alone gets `loop_loop`. Expected: "the prefix needs a word after it:
 L0307 on a loop not yet finished, LN-1665.)
 
 #### LN-1651: Should a position convert to a count by itself?
-- Status: decision needed
+- Status: decision needed (the help is fixed, c486cad: L0716's help for a position stored into a count leads with `AT__INDEX_I_N - first`, its count from the start, then `to_count(...)`, then how far it is from another position, `... - other__index_i`; a count stored into a position gives `first + ...`; no made-up `start__index_i`)
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("should an index be automatically castable to a count?")
 - Rules: R99, R101, L0716; LN-1013, LN-1390, LN-1391
 
@@ -12046,7 +12065,7 @@ both ends; Python, Go and Rust (`s..e`) exclude the end, and Rust writes
 the length is what the program has in hand and no `- 1` is written.
 
 #### LN-1655: A chain of `+` and `-` read left to right
-- Status: decided (owner, 2026-12-25): (b) a chain of `+` and `-` alone reads left to right; not built
+- Status: fixed (c486cad): the parser accepts a chain of `+` and `-` alone in any mix, built leaning left (`a - b - c` is `(a - b) - c`); every other mix is still L0301 and `/`, `rem`, `mod`, `-%`, the shifts and comparisons still L0302, each help now writing both groupings from the line (`(a + b) * c` or `a + (b * c)`); R14, 5.3, 10.1, R99, the card, `lane help`, grammar 4.5 (`AddOperator`) and L0301/L0302/L0827's explanations rewritten; messages show a left-nested chain without parentheses
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("some orders are not bracket-dependent, e.g. add then subtract"; "maybe subtraction should be chainable left to right?")
 - Rules: R14, L0301, L0302; LN-040
 
@@ -12060,6 +12079,19 @@ Compared: C, Rust, Ada and Python give `+` and `-` one precedence, left
 to right; Smalltalk reads every binary operator left to right. LN-040
 (wontfix) kept R14 for precedence between different levels, which (b)
 leaves alone. Recommended: (b).
+
+Built: each change between `+` and `-` in a chain counts one level of
+nesting (L0120), since the passes read a run of one operator in a loop
+(LN-758) and recurse at a change; 256 changes is far past any
+hand-written line. Checked: `a - b - c` is built as the tree `(a - b) -
+c` always gave, so the native back end, the VM, the ranges and the
+prover needed no change (`a + b - c` with ranges 0 to 9 gives -9 to 18
+in `lane ranges`, and both engines agree). Compared: GCC and Clang accept `a + b * c` and
+only warn on mixes like `a << b + c` (`-Wparentheses`), rustc parses by
+precedence and suggests parentheses only for chained comparisons; Lane
+keeps refusing every mix but the one whose reading every language agrees
+on, and its help shows both groupings, as GCC's note does, rather than
+guessing one.
 
 #### LN-1656: One bracket per dimension
 - Status: decided (owner, 2026-12-25): (b) one bracket per dimension, names kept, `grid[y: first + i][x: first + j]`, declared `[y: 3][x: 3]`; not built
@@ -12134,7 +12166,7 @@ silences their follow-ons; TypeScript checks a file with syntax errors;
 Go stops after ten errors.
 
 #### LN-1661: A grid read from a text is indexed by hand
-- Status: open
+- Status: fixed (8bb13b0): (a), STARTER.md leads a grid day with `common::grid`, `grid_shape_of__grid_shape_n` and `cell_or__character`, and warns that `find("\n")` on a CRLF file counts the `\r`; checked on a CRLF grid, where `find` gives 4 for a width of 3 and the helper 3; (b), a built-in 2-D view of a text, is not built
 - Source: owner, AoC 2026 day 3, 2026-12-25 (the corners printed garbled)
 - Rules: R84; LN-129
 
@@ -12150,7 +12182,7 @@ any grid day; (b) a built-in 2-D view of a text whose lines are equal,
 `\r`); (c) both.
 
 #### LN-1662: A constant read from a file gives six errors
-- Status: open
+- Status: fixed (c486cad): `constant INPUT__TEXT := read_file("x.txt");` is L0852 alone, whose help is `variable input__text[20_000__count_i] := read_file("x.txt");`; the constant's uses are not reported again
 - Source: reproducing the owner's notes (AoC 2026 day 3), 2026-12-25
 - Rules: L0852, L0823, L0824, L0609; LN-1483
 
@@ -12311,3 +12343,37 @@ error in `lane check`; (c) as now. Compared: gofmt and rustfmt remove
 them; GNAT's `-gnatyb` style check and Python's pycodestyle (W293)
 flag them. Recommended: (a); a string can't run past a line's end, so
 trimming changes no value.
+
+#### LN-1690: L0827's explanation taught `.used()` as an anchor
+- Status: fixed (c486cad): the bullet is replaced by `last` in text (the last character in use, L0246) and a position held in an `index` value
+- Source: building LN-1655, 2026-12-25
+- Rules: R99, L0246, L0827; LN-231
+
+`lane explain L0827` listed `name.used()` as a third anchor
+(`line__text[line__text.used()]`), which LN-231 retired: that index is
+L0246.
+
+#### LN-1691: Examples still group the count after an anchor
+- Status: open
+- Source: building LN-1655, 2026-12-25
+- Rules: R14, R99; LN-1655
+
+Since LN-1655, `x[first + s + n - 1__count_i]` needs no parentheses, but
+most examples in the helps, the explanations, STARTER.md and the
+programs still write `x[first + s + (n - 1__count_i)]` (both are valid;
+only the rule's own text was rewritten, as programs are not migrated).
+Options: (a) leave them, as both forms are Lane; (b) rewrite the helps'
+and explanations' examples to the shorter form, leaving programs alone;
+(c) also migrate the programs by script. Recommended: (b), so the
+messages teach what the owner writes.
+
+#### LN-1692: L0716's help for readings names a made-up `start__kelvin_i`
+- Status: open
+- Source: building LN-1651, 2026-12-25
+- Rules: R101, L0716; LN-1651
+
+LN-1651 fixed the help for positions and counts; the help for a reading
+stored into a difference (and back) still writes `x - start__kelvin_i`
+or `start__kelvin_i + x`, a name the program doesn't have. Expected: a
+help from the program's names, or one that says "another reading" in
+words.
