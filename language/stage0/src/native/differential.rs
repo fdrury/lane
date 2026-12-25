@@ -2441,7 +2441,8 @@ procedure main(void) {
     write_output("\n");
     gates__gate_to_entry_map := gates__gate_to_entry_map.add(NOT__GATE, entry__entry("n", 1__count_i, 1__count_i));
     gates__gate_to_entry_map := gates__gate_to_entry_map.add(AND__GATE, entry__entry("a", AND_NUMBER__COUNT_I, AND_NUMBER__COUNT_I));
-    gates__gate_to_entry_map := gates__gate_to_entry_map.add(NOT__GATE, entry__entry("not", NOT_NUMBER__COUNT_I, NOT_NUMBER__COUNT_I));
+    gates__gate_to_entry_map[NOT__GATE] := entry__entry("not", NOT_NUMBER__COUNT_I, NOT_NUMBER__COUNT_I);
+
     write_output("{{");
     start loop_shown_242 for shown_242__gate in gates__gate_to_entry_map {
         constant SHOWN_VALUE_242__ENTRY_N := gates__gate_to_entry_map[shown_242__gate];
@@ -2995,7 +2996,6 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     show_index(tags__tag_set.index_of("ab"), -1__count_i);
-    counts__tag_to_count_i_map := counts__tag_to_count_i_map.add("a", 1__count_i);
     counts__tag_to_count_i_map := counts__tag_to_count_i_map.add(line__text[first + WORD_AT__COUNT_I .. first + WORD_AT__COUNT_I], A_COUNT__COUNT_I);
     show_count(counts__tag_to_count_i_map["a"], 0);
     write_output("{{");

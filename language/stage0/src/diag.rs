@@ -330,6 +330,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       bit pattern (`ALL_ONES__BITS64`). A whole number written in decimal is at most 128 \
       bits (LN-1343, LN-1403): one beyond 64 bits is a 128-bit one, as a range beyond 64 \
       bits makes a value one (L0866), up to \
+
       `170_141_183_460_469_231_731_687_303_715_884_105_727`, and \
       `170_141_183_460_469_231_731_687_303_715_884_105_728` only straight after a `-`, \
       the least whole number; `constant BIG__COUNT_I := \
@@ -1815,6 +1816,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       program that checks.",
     ),
     (
+        "L1027",
+        "A map's add of a key already there (run time)",
+        "`m := m.add(k, v);` adds a key that is missing (LN-1550), as Ada's `Insert` does; \
+      `m[k] := v;` updates one that is present. Where the checker knows the key is present, \
+      the add is refused when checking (L0867); elsewhere, a run that adds a key already in \
+      the map stops here, on every engine, before the map changes, rather than replace its \
+      value silently. Fix: update a present key with a store, after asking whether it is \
+      there: `start context_new if not m.contains(k) { ... } end context_new;` adds it, and \
+      `m[k] := ...` updates it.",
+    ),
+
+    (
         "L1019",
         "Not a character code (run time)",
         "`character_from_code(n)` gives the ASCII character with code `n`, the inverse of \
@@ -2518,8 +2531,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0839",
         "A map's update of a key that may be missing",
         "A map's key is added with `add`, and updated by a store (LN-1524): `m := m.add(k, \
-      v);` adds `k` with the value `v`, or gives a present `k` that value, and `m[k] := \
-      v;` only updates a key that is in the map. So the store needs the key known present, \
+      v);` adds a missing `k` with the value `v` (adding a present one is L0867, LN-1550), \
+      and `m[k] := v;` only updates a key that is in the map. So the store needs the key known present, \
       as a lookup is (L0815): after `m.contains(k)` is true, after `m[k] is not null`, after \
       `m := m.add(k, v);`, or inside a `for k in m` that never assigns `m` whole. Counting \
       words: `start context_new if not seen__word_to_count_i_map.contains(w__word) { \
@@ -3913,6 +3926,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: store the value first in a variable whose declared range fits 64 bits, which \
       checks that it fits: `variable code__count_i range 0 .. 127__count_i := 100__count_i;`, \
       then use that name.",
+    ),
+    (
+        "L0867",
+        "A map's `add` of a key known present",
+        "`m := m.add(k, v);` adds a key that is missing, and `m[k] := v;` updates one that is \
+      present (LN-1524, LN-1550), as Ada's `Insert` and `Replace` split them (Python's \
+      `d[k] = v` and Rust's `insert` do either, silently). Where the checker knows the key \
+      is present (after `m.contains(k)` was true, after `m[k] is not null`, after the key \
+      was added, or inside a `for k in m` that never assigns `m` whole), adding it again is \
+      this error, since an add that silently replaces a value hides a key counted twice or \
+      a duplicate in the input.\n\
+      Fix: update the key with a store, `m[k] := ...`. A program that means \"add or \
+      update\" asks first: `start context_new if not m.contains(k) { ... } end \
+      context_new;` adds the key there, and updates it after. Where the checker can't \
+      tell, a run that adds a key already there stops (L1027).",
     ),
     (
         "L0870",

@@ -542,8 +542,8 @@ procedure main(void) {
 
 #[test]
 fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
-    // LN-1524: `m := m.add(k, v);` adds (or gives a present key `v`),
-    // and `m[k] := v;` updates a key known present, on both engines.
+    // LN-1524: `m := m.add(k, v);` adds a missing key (LN-1550), and
+    // `m[k] := v;` updates a key known present, on both engines.
     let src = main_with(
         "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
     variable k__count_i range 0 .. 9__count_i := 2__count_i;
@@ -551,7 +551,7 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(k__count_i, 5__count_i);
     m__count_i_to_count_i_map[k__count_i] := m__count_i_to_count_i_map[k__count_i] + 1__count_i;
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 7__count_i);
-    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 8__count_i);
+    m__count_i_to_count_i_map[3__count_i] := 8__count_i;
     start loop_keys for key__count_i in m__count_i_to_count_i_map {
         m__count_i_to_count_i_map[key__count_i] := m__count_i_to_count_i_map[key__count_i] * 2__count_i;
         total__count_i := total__count_i + m__count_i_to_count_i_map[key__count_i];
@@ -562,6 +562,39 @@ fn a_map_adds_a_key_with_add_and_updates_one_that_is_present() {
     );
     assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
     assert_eq!(run(&src).unwrap(), "28\n");
+    // LN-1550: adding a key known present is L0867, with a store as its
+    // help; one that may be present stops when it is (L1027), on both
+    // engines, before the map changes.
+    let d = diags(&main_with(
+        "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 7__count_i);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 8__count_i);
+",
+    ));
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0867"], "{d:#?}");
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .starts_with("update a key that is present with a store, `m__count_i_to_count_i_map[3__count_i] := 8__count_i;`"));
+    let src = main_with(
+        "    variable m__count_i_to_count_i_map[8__count_i] range 0 .. 99__count_i := {};
+    variable k__count_i range 0 .. 9__count_i := 3__count_i;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(k__count_i, 7__count_i);
+    write_output(\"added\\n\");
+    k__count_i := 3__count_i;
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(k__count_i, 8__count_i);
+    write_output(\"{m__count_i_to_count_i_map[k__count_i]}\\n\");
+",
+    );
+    assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(run(&src).unwrap_err(), vec!["L1027"]);
+    // Added where it is missing, the same program runs.
+    assert_eq!(
+        run(&src.replace("k__count_i := 3__count_i;", "k__count_i := 4__count_i;")).unwrap(),
+        "added\n8\n"
+    );
+
     // An update of a key that may be missing, and `add` anywhere but its
     // own statement.
     let d = diags(&main_with(

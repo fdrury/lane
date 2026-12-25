@@ -5269,6 +5269,32 @@ impl Checker {
                     Some((m, Method::Add, _)) if is_map_name(&m.norm) => Some(value.span),
                     _ => None,
                 };
+                // `add` only adds (LN-1550): a key known present is
+                // updated with a store instead.
+                if let Some((m, Method::Add, [k, v])) =
+                    crate::builtins::in_place_method(target, value)
+                {
+                    let present = is_map_name(&m.norm)
+                        && map_key(k).is_some_and(|key| {
+                            self.proven.contains(&format!("{}[{key}]", m.norm))
+                        });
+                    if present {
+                        let (key, v) = (crate::units::show(k), crate::units::show(v));
+                        self.err_help(
+                            "L0867",
+                            value.span,
+                            format!(
+                                "`{0}.add({key}, ...)` adds a key, and `{key}` is already in `{0}`",
+                                m.text
+                            ),
+                            format!(
+                                "update a key that is present with a store, `{0}[{key}] := {v};` (LN-1550): `add` only adds a key that is missing",
+                                m.text
+                            ),
+                        );
+                    }
+                }
+
                 // `m[key] := value;` updates a key that is present: one
                 // the checker can't show present is added with `add`.
                 if let ExprKind::Index { base, indices } = &target.kind {
@@ -9089,9 +9115,18 @@ fn map_update(target: &Expr, value: &Expr) -> bool {
         && !target.span.contains(&value.span)
 }
 
+/// Is this store `m[k] := v;` an add, `m := m.add(k, v);` lowered by
+/// `lower_map_adds` (whose place holds its value)?
+fn map_add_store(target: &Expr, value: &Expr) -> bool {
+    matches!(&target.kind, ExprKind::Index { base, .. } if is_map_name(&base.norm))
+        && target.span.contains(&value.span)
+}
+
 /// LN-1524, for the engines: each update `m[k] := v;` is kept by a check
 /// that the key is present, which stops the program (L1026) if it isn't,
-/// on every engine, before the store.
+/// on every engine, before the store; and each add `m := m.add(k, v);`
+/// by a check that it is missing, which stops it (L1027) if it is there
+/// (LN-1550), as Ada's `Insert` raises `Constraint_Error`.
 pub fn guard_map_updates(program: &mut Program) {
     fn block(b: &mut Block, n: &mut usize) {
         let stmts = std::mem::take(&mut b.stmts);
@@ -9110,7 +9145,10 @@ pub fn guard_map_updates(program: &mut Program) {
                         block(&mut br.body, n);
                     }
                 }
-                StmtKind::Assign { target, value } if map_update(target, value) => {
+                StmtKind::Assign { target, value }
+                    if map_update(target, value) || map_add_store(target, value) =>
+                {
+                    let add = map_add_store(target, value);
                     *n += 1;
                     let name = Name {
                         text: format!("context_key_kept_{n}"),
@@ -9118,25 +9156,50 @@ pub fn guard_map_updates(program: &mut Program) {
                         span: s.span,
                         id: crate::ast::NodeId::NONE,
                     };
+                    // The key: the place's, the whole `m.add(k, v)` for an
+                    // add, so the lookup is `m[k]` either way.
+                    let ExprKind::Index { base, indices } = &target.kind else {
+                        unreachable!("a map's store")
+                    };
+                    let lookup = Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::Index {
+                            base: base.clone(),
+                            indices: indices.clone(),
+                        },
+                        span: if add { indices[0].span } else { target.span },
+                    };
+                    let shown = crate::units::show(&lookup);
                     let missing = Expr {
                         id: crate::ast::NodeId::NONE,
                         kind: ExprKind::IsNull {
-                            value: Box::new(target.clone()),
-                            negated: false,
+                            value: Box::new(lookup),
+                            negated: add,
                         },
                         span: target.span,
+                    };
+                    let (code, message) = if add {
+                        (
+                            "L1027",
+                            format!(
+                                "`{}.add(...)` adds a key that is already in the map: update it with `{shown} := ...;` (LN-1550)",
+                                base.text
+                            ),
+                        )
+                    } else {
+                        (
+                            "L1026",
+                            format!(
+                                "`{shown}` updates a key that isn't in the map: add it with `add` (LN-1524)"
+                            ),
+                        )
                     };
                     let stop = Expr {
                         id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Stop {
-                            code: "L1026",
-                            message: format!(
-                                "`{}` updates a key that isn't in the map: add it with `add` (LN-1524)",
-                                crate::units::show(target)
-                            ),
-                        },
+                        kind: ExprKind::Stop { code, message },
                         span: target.span,
                     };
+
                     let body = Block {
                         open: s.span,
                         close: s.span,

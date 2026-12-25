@@ -4741,7 +4741,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000__count_i .. 
     write_output(\"\\n\");
     signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"x\", 1__count_i);
     signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"ab\", AB_SIGNAL__COUNT_I);
-    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.add(\"x\", X_SIGNAL__COUNT_I);
+    signals__wire_name_to_count_i_map[\"x\"] := X_SIGNAL__COUNT_I;
     write_output(\"{{\");
     start loop_shown_69 for shown_69__wire_name in signals__wire_name_to_count_i_map {
         constant SHOWN_VALUE_69__COUNT_I_N := signals__wire_name_to_count_i_map[shown_69__wire_name];
@@ -4989,7 +4989,7 @@ function f__count_i(a__count_i range -1_000_000_000__count_i .. 1_000_000_000__c
         [
             ("    variable q__count_i_queue[1__count_i] range ? := {};\n    q__count_i_queue := q__count_i_queue.add(1__count_i);\n    q__count_i_queue := q__count_i_queue.add(0);\n", 4),
             ("    variable s__count_i_set[1__count_i] range ? := {};\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(1__count_i);\n    s__count_i_set := s__count_i_set.add(0);\n", 5),
-            ("    variable m__count_i_to_count_i_map[1__count_i] range ? := {};\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 1__count_i);\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 0);\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(0, 1__count_i);\n", 5),
+            ("    variable m__count_i_to_count_i_map[1__count_i] range ? := {};\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(1__count_i, 1__count_i);\n    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(0, 1__count_i);\n", 4),
             ("    variable big__count_i_queue[3__count_i] range ? := {\n        1__count_i,\n        0,\n        1__count_i,\n    };\n    variable small__count_i_queue[2__count_i] range ? := big__count_i_queue;\n", 7),
         ]
         .into_iter()
@@ -6119,7 +6119,11 @@ procedure main(void) {
     write_output("}}");
     write_output("\n");
     show_count(m__count_i_to_count_i_map[SOON_JOB__COUNT_I], -1__count_i);
-    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(SOON_JOB__COUNT_I, REVISED_COST__COUNT_I);
+    start context_revise if m__count_i_to_count_i_map.contains(SOON_JOB__COUNT_I) {
+        m__count_i_to_count_i_map[SOON_JOB__COUNT_I] := REVISED_COST__COUNT_I;
+        leave context_revise;
+    } end context_revise;
+
     got__count_i_n := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     show_count(got__count_i_n, -1__count_i);

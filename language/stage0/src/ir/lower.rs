@@ -590,10 +590,14 @@ impl Compiler<'_> {
                 });
                 Type::Text(dim)
             }
+            // A stop gives no value: the program ends there (a map's
+            // guard, LN-1524, LN-1550, or `arrays::lower`'s).
+            Op::Fail(_) => Type::Void,
             _ => Type::Unknown,
         }
     }
 }
+
 
 /// What a for-each walks: an array as it is, a collection's items (a map's
 /// keys) in order (R92).
