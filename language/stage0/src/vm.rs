@@ -452,6 +452,7 @@ impl<'a> Vm<'a> {
         globals: Vec<Value>,
     ) -> R<Option<Value>> {
         self.globals = globals;
+        self.globals.resize(self.ir.globals as usize, Value::Int(0));
         let argc = locals.len();
         self.stack.extend(locals);
         self.run_with(pc, Some(func), argc)?;

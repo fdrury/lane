@@ -1492,3 +1492,26 @@ fn evaluate_sees_the_names_in_scope_where_each_frame_is() {
     assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
     c.ok("disconnect", Json::obj([]));
 }
+
+#[test]
+fn evaluate_at_a_failed_check_shows_how_it_came_about() {
+    let f = Folder::new("eval-fails", &[("main.lane", FAILS)]);
+    let file = f.path("main.lane");
+    let args = ("args", Json::Arr(vec![Json::from("a"), Json::from("b")]));
+    let mut c = Client::launch(&file, &[main_arg(), args]);
+    c.ok("configurationDone", Json::obj([]));
+    assert_eq!(c.event("stopped").str_at("reason"), Some("exception"));
+    // The failed declaration's value, worked out again where it failed.
+    assert_eq!(console(&mut c, "start__count_i + step__count_i").0, "11");
+    let r = evaluate_at(&mut c, 1, "argument_count() * 3__count_i");
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    let r = evaluate_at(&mut c, 1, "small__count_i * 2__count_i");
+    assert_eq!(
+        r.get("body").unwrap().str_at("result"),
+        Some("10"),
+        "{}",
+        r.text()
+    );
+    c.go("continue");
+    assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
+}
