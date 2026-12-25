@@ -26,6 +26,8 @@ pub mod linux;
 pub mod listing;
 #[cfg(test)]
 mod listing_tests;
+#[cfg(all(test, windows))]
+mod lldb_tests;
 // Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]
 pub mod pdb;
