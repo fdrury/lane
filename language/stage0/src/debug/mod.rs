@@ -1390,7 +1390,7 @@ impl Session {
             }
             Node::Time => {
                 if let Some(live) = vm.process.tasks.as_deref() {
-                    shown = self.logical_time(vm, live);
+                    shown = self.logical_time(live);
                 }
             }
             Node::Task(k) => {
@@ -1455,7 +1455,7 @@ impl Session {
     /// The `Logical time` scope (LN-1590): the time, which job runs, each
     /// task's next release (opening into its state), and each connection
     /// as a job released now would read it.
-    fn logical_time(&mut self, vm: &Vm<'_>, live: &Live) -> Vec<Json> {
+    fn logical_time(&mut self, live: &Live) -> Vec<Json> {
         let system = live.system();
         let mut shown = vec![
             label(
@@ -1530,7 +1530,6 @@ impl Session {
                 }
             }
         }
-        let _ = vm;
         shown
     }
 
