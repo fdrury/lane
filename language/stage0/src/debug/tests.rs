@@ -19,7 +19,9 @@ impl Folder {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (file, text) in files {
-            std::fs::write(dir.join(file), text).unwrap();
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         Folder(dir)
     }
@@ -2678,4 +2680,150 @@ fn a_check_that_fails_in_a_job_stops_on_its_tasks_thread() {
     c.go("continue");
     assert_eq!(c.event("exited").int_at("exitCode"), Some(70));
     assert!(c.output("stdout").ends_with("3000 microseconds: speed__rpm_i_shared := 700\n4000 microseconds: speed__rpm_i_shared := 900\n4000: job 2 sees 900\n"), "{}", c.output("stdout"));
+}
+
+/// A project with a module: the module's spec and body, whose routines
+/// have private names of their own; the line numbers matter.
+const SHAPES_LINER: &str = "function area__count_i(width__count_i range 0 .. 100__count_i,
+        height__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i;
+";
+
+const SHAPES: &str = "constant SCALE__COUNT_I := 2__count_i;
+
+function scaled__count_i(n__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
+    return n__count_i * SCALE__COUNT_I;
+}
+
+function area__count_i(width__count_i range 0 .. 100__count_i,
+        height__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable result__count_i range 0 .. 10_000__count_i := width__count_i * height__count_i;
+    return result__count_i;
+}
+";
+
+/// The program that imports it; a routine whose body rests on its
+/// `-- requires`.
+const SHAPES_MAIN: &str = "use local common::shapes { area__count_i };
+
+function initial__character(word__text[])
+-- requires word__text.used() > 0;
+{
+    return word__text[first];
+}
+
+procedure greet(word__text[])
+-- requires word__text.used() > 0;
+{
+    constant LETTER__CHARACTER := initial__character(word__text);
+    write_output(\"{LETTER__CHARACTER}\\n\");
+    return;
+}
+
+procedure main(void) {
+    variable total__count_i range 0 .. 10_000__count_i := area__count_i(3__count_i, 4__count_i);
+    greet(\"Lane\");
+    write_output(\"{total__count_i}\\n\");
+    return;
+}
+";
+
+/// The project, stopped at the breakpoint on `line` of `file`.
+fn shapes(name: &str, file: &str, line: i64) -> (Folder, Client) {
+    let f = Folder::new(
+        name,
+        &[
+            ("lane.bakery", ""),
+            ("main.lane", SHAPES_MAIN),
+            ("common/shapes.liner", SHAPES_LINER),
+            ("common/shapes.lane", SHAPES),
+        ],
+    );
+    let mut c = Client::launch(&f.path("main.lane"), &[main_arg()]);
+    assert_eq!(c.breakpoints(&f.path(file), &[line]), vec![(line, true)]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    (f, c)
+}
+
+/// The message of a failed evaluate in frame `frame`.
+fn refused_at(c: &mut Client, frame: i64, expression: &str) -> String {
+    let r = evaluate_at(c, frame, expression);
+    assert_eq!(r.get("success"), Some(&Json::Bool(false)), "{}", r.text());
+    r.str_at("message").unwrap().to_string()
+}
+
+/// LN-1750: the copy of the routine an expression is checked in keeps
+/// what the routine may assume, so a call in its body that needs it
+/// still checks.
+#[test]
+fn evaluate_in_a_routine_assumes_what_it_requires() {
+    let (_f, mut c) = shapes("eval-requires", "main.lane", 13);
+    assert_eq!(c.stack()[0], ("greet".to_string(), 13));
+    assert_eq!(
+        console(&mut c, "word__text.used() + 1__count_i"),
+        ("5".to_string(), "whole, count".to_string())
+    );
+    assert_eq!(console(&mut c, "initial__character(word__text)").0, "'L'");
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// LN-1720: in a routine of a module, an expression is checked in the
+/// module, with its private names, and the program's frames with theirs.
+#[test]
+fn evaluate_in_a_modules_routine_sees_the_modules_names() {
+    let (_f, mut c) = shapes("eval-module", "common/shapes.lane", 10);
+    assert_eq!(
+        c.stack(),
+        vec![("area__count_i".to_string(), 10), ("main".to_string(), 18)]
+    );
+    assert_eq!(
+        evaluated(&mut c, 0, "(width__count_i * height__count_i) + 1__count_i"),
+        "13"
+    );
+    // The module's private function and constant.
+    assert_eq!(
+        evaluated(&mut c, 0, "scaled__count_i(height__count_i)"),
+        "8"
+    );
+    assert_eq!(evaluated(&mut c, 0, "SCALE__COUNT_I + 1__count_i"), "3");
+    assert_eq!(evaluated(&mut c, 0, "result__count_i + 0__count_i"), "12");
+    // The program's names aren't the module's.
+    let m = refused_at(&mut c, 0, "total__count_i + 1__count_i");
+    assert!(m.starts_with("[L0"), "{m}");
+    // The program's frame: its imported function, and not the module's
+    // private one.
+    assert_eq!(
+        evaluated(&mut c, 1, "area__count_i(2__count_i, 2__count_i)"),
+        "4"
+    );
+    let m = refused_at(&mut c, 1, "scaled__count_i(1__count_i)");
+    assert!(m.starts_with("[L0"), "{m}");
+    c.ok("disconnect", Json::obj([]));
+}
+
+/// LN-1722: an expression is checked against the files as the launch read
+/// them, not as they are now: the module, the bakery and a new recipe
+/// written since change nothing.
+#[test]
+fn evaluate_reads_the_files_as_the_launch_read_them() {
+    let (f, mut c) = shapes("eval-launch-files", "common/shapes.lane", 10);
+    assert_eq!(
+        evaluated(&mut c, 0, "scaled__count_i(height__count_i)"),
+        "8"
+    );
+    std::fs::write(
+        f.0.join("common").join("shapes.lane"),
+        SHAPES.replace("2__count_i;", "5__count_i;"),
+    )
+    .unwrap();
+    std::fs::write(f.0.join("common").join("shapes.liner"), "this is not Lane").unwrap();
+    std::fs::write(f.0.join("lane.bakery"), "program {").unwrap();
+    std::fs::write(f.0.join("clash.recipe"), "unit count;\n").unwrap();
+    assert_eq!(evaluated(&mut c, 0, "scaled__count_i(width__count_i)"), "6");
+    assert_eq!(evaluated(&mut c, 0, "SCALE__COUNT_I * 1__count_i"), "2");
+    assert_eq!(
+        evaluated(&mut c, 1, "area__count_i(1__count_i, 5__count_i)"),
+        "5"
+    );
+    c.ok("disconnect", Json::obj([]));
 }

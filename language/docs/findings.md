@@ -7957,6 +7957,25 @@ in a value's name. Notepad++ never coloured types. Expected, if the
 colour matters: the literal's form (`name {` after `:=`) and the `use`
 list, which a regex can see.
 
+#### LN-1750: An expression couldn't be evaluated in a routine whose body rests on its `-- requires`
+- Status: fixed (debugpolish branch): the copy keeps its `-- requires`
+- Source: measuring LN-1721 on 2016 day 21, 2026-12-25
+- Rules: R37; related LN-1591, LN-1720
+
+`evaluate` checks an expression in a copy of the stopped routine
+(`debug/eval.rs`), and the copy dropped all its contracts, `-- requires`
+among them. A `-- requires` is what the body may assume, so a check in
+the body that rests on it failed in the copy: in 2016 day 21's
+`run_scramble`, whose `-- requires` says both passwords hold letters,
+every expression was refused with the L0909 of a call further down
+(`after_steps__password` needs `password__password.used() > 0`), however
+simple the expression. The copy now keeps its `-- requires` and drops
+only what is checked at its callers or its end (`-- ensures`, its
+recursion's measure), since it is never called. Compared: gdb, LLDB and
+Delve evaluate against debug information and never check the frame's
+routine again, so they have no such step to get wrong; Lane's evaluate
+does, because it reuses the checker (LN-1591).
+
 ## Certification
 
 #### LN-143: Do `and` and `or` stop early? (D1)
