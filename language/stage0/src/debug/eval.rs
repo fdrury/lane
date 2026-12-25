@@ -248,7 +248,7 @@ fn evaluate_here(
             ))
         }
     };
-    let ty = values::type_name(Some(&compiled.ty), &value, compiled.den, None);
+    let ty = values::type_name(Some(&compiled.ty), &value, compiled.den, None, &s.dens);
     let ty = match compiled.unit.as_str() {
         "" => ty,
         unit => format!("{ty}, {unit}"),
