@@ -2827,3 +2827,61 @@ fn evaluate_reads_the_files_as_the_launch_read_them() {
     );
     c.ok("disconnect", Json::obj([]));
 }
+
+/// Arrays longer than the summary shows; the line numbers matter.
+const ITEMS: &str =
+    "function filled__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable out__count_i[10__count_i] range 0 .. 9__count_i := { all := n__count_i };
+    return out__count_i;
+}
+
+procedure main(void) {
+    variable sevens__count_i[12__count_i] range 0 .. 9__count_i := { all := 7__count_i };
+    write_output(\"{sevens__count_i[first]}\\n\");
+    return;
+}
+";
+
+/// LN-1726: the debugger says it answers Copy Value (`clipboard`), and
+/// gives it every item where the views show the first 8.
+#[test]
+fn copy_value_copies_every_item() {
+    let f = Folder::new("clipboard", &[("main.lane", ITEMS)]);
+    let file = f.path("main.lane");
+    let mut c = Client::start();
+    let caps = c.ok("initialize", Json::obj([("adapterID", Json::from("lane"))]));
+    assert_eq!(
+        caps.get("supportsClipboardContext"),
+        Some(&Json::Bool(true))
+    );
+    drop(c);
+    let mut c = Client::launch(&file, &[main_arg()]);
+    c.breakpoints(&file, &[8]);
+    c.ok("configurationDone", Json::obj([]));
+    c.event("stopped");
+    let result = |c: &mut Client, expression: &str, context: &str| -> String {
+        let r = evaluate_in(c, expression, context);
+        r.get("body")
+            .and_then(|b| b.str_at("result"))
+            .unwrap_or_else(|| panic!("{}", r.text()))
+            .to_string()
+    };
+    assert_eq!(
+        result(&mut c, "sevens__count_i", "watch"),
+        "{7, 7, 7, 7, 7, 7, 7, 7, ... (12 items)}"
+    );
+    assert_eq!(
+        result(&mut c, "sevens__count_i", "clipboard"),
+        "{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7}"
+    );
+    // An expression's value, checked and run, the same.
+    assert_eq!(
+        result(&mut c, "filled__count_i(3__count_i)", "repl"),
+        "{3, 3, 3, 3, 3, 3, 3, 3, ... (10 items)}"
+    );
+    assert_eq!(
+        result(&mut c, "filled__count_i(3__count_i)", "clipboard"),
+        "{3, 3, 3, 3, 3, 3, 3, 3, 3, 3}"
+    );
+    c.ok("disconnect", Json::obj([]));
+}

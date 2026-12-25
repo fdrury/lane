@@ -271,7 +271,7 @@ fn evaluate_here(
     let mut body = Json::obj([
         (
             "result",
-            Json::from(values::show(&value, compiled.den, &s.dens)),
+            Json::from(s.result(&value, compiled.den, context)),
         ),
         ("type", Json::from(ty)),
         ("variablesReference", Json::from(0i64)),

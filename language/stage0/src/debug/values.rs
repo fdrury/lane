@@ -189,20 +189,70 @@ fn outcome<'r>(r: &'r crate::value::RecordValue, dens: &Dens) -> Option<(&'r str
 /// The most elements an array's or a collection's one-line summary shows.
 const SUMMARY_ITEMS: usize = 8;
 
+/// The most elements Copy Value copies (`evaluate`'s `clipboard` context,
+/// LN-1726), counted across every array and collection in the value: a
+/// grid of a puzzle's input (a few hundred rows of a few hundred) is
+/// whole, and a value of millions stays a copy an editor can paste. Past
+/// it, each array says how many items it has, as the summary does.
+pub const CLIPBOARD_ITEMS: usize = 100_000;
+
+/// How many items each array shows, and how many are left to show in all.
+struct Budget {
+    each: usize,
+    left: usize,
+}
+
 /// The value on one line: `den` is the N of its whole numbers' delta 1/N
-/// (0 if not fixed point).
+/// (0 if not fixed point). An array or a collection shows its first 8
+/// items.
 pub fn show(v: &Value, den: u64, dens: &Dens) -> String {
+    let mut budget = Budget {
+        each: SUMMARY_ITEMS,
+        left: usize::MAX,
+    };
+    shown(v, den, dens, &mut budget)
+}
+
+/// The value on one line with every item, up to [`CLIPBOARD_ITEMS`] in
+/// all: what Copy Value copies (LN-1726).
+pub fn show_all(v: &Value, den: u64, dens: &Dens) -> String {
+    let mut budget = Budget {
+        each: usize::MAX,
+        left: CLIPBOARD_ITEMS,
+    };
+    shown(v, den, dens, &mut budget)
+}
+
+/// Each of `items` shown by `show_one`, as many as the budget lets, and
+/// how many there are if not all.
+fn listed<'a, T: 'a>(
+    items: impl IntoIterator<Item = &'a T>,
+    len: usize,
+    budget: &mut Budget,
+    mut show_one: impl FnMut(&'a T, &mut Budget) -> String,
+) -> (Vec<String>, bool) {
+    let mut parts = Vec::new();
+    for item in items {
+        if parts.len() == budget.each || budget.left == 0 {
+            break;
+        }
+        budget.left -= 1;
+        parts.push(show_one(item, budget));
+    }
+    let cut = parts.len() < len;
+    (parts, cut)
+}
+
+fn shown(v: &Value, den: u64, dens: &Dens, budget: &mut Budget) -> String {
     match v {
         Value::Int(n) if den > 0 => crate::fixed::show(*n, den),
         Value::Array(a) if a.is_text() => quoted(a),
         Value::Char(c) => format!("'{}'", escaped(*c, '\'')),
         Value::Array(a) => {
-            let mut parts: Vec<String> = a
-                .iter()
-                .take(SUMMARY_ITEMS)
-                .map(|item| show(item, den, dens))
-                .collect();
-            if a.len() > SUMMARY_ITEMS {
+            let (mut parts, cut) = listed(a.iter(), a.len(), budget, |item, budget| {
+                shown(item, den, dens, budget)
+            });
+            if cut {
                 parts.push(format!("... ({} items)", a.len()));
             }
             format!("{{{}}}", parts.join(", "))
@@ -217,7 +267,14 @@ pub fn show(v: &Value, den: u64, dens: &Dens) -> String {
             let record = r.info.name.to_ascii_lowercase();
             let parts: Vec<String> = payloads
                 .iter()
-                .map(|&k| show(&r.fields[k], dens.field(&record, &r.info.fields[k]), dens))
+                .map(|&k| {
+                    shown(
+                        &r.fields[k],
+                        dens.field(&record, &r.info.fields[k]),
+                        dens,
+                        budget,
+                    )
+                })
                 .collect();
             format!("{member}({})", parts.join(", "))
         }
@@ -230,24 +287,30 @@ pub fn show(v: &Value, den: u64, dens: &Dens) -> String {
                 .zip(&r.info.fields)
                 .zip(&r.fields)
                 .map(|((text, norm), field)| {
-                    format!("{text} := {}", show(field, dens.field(&record, norm), dens))
+                    format!(
+                        "{text} := {}",
+                        shown(field, dens.field(&record, norm), dens, budget)
+                    )
                 })
                 .collect();
             format!("{} {{ {} }}", r.info.name, parts.join(", "))
         }
         Value::Collection(c) => {
             let items = c.items();
-            let mut parts: Vec<String> = items
-                .iter()
-                .take(SUMMARY_ITEMS)
-                .map(|item| match c.get(item.clone(), Span::default()) {
-                    Ok(value) if c.spec.kind == crate::names::CollKind::Map => {
-                        format!("{} := {}", show(item, 0, dens), show(&value, 0, dens))
+            let (mut parts, cut) =
+                listed(items.iter(), items.len(), budget, |item, budget| {
+                    match c.get(item.clone(), Span::default()) {
+                        Ok(value) if c.spec.kind == crate::names::CollKind::Map => {
+                            format!(
+                                "{} := {}",
+                                shown(item, 0, dens, budget),
+                                shown(&value, 0, dens, budget)
+                            )
+                        }
+                        _ => shown(item, 0, dens, budget),
                     }
-                    _ => show(item, 0, dens),
-                })
-                .collect();
-            if items.len() > SUMMARY_ITEMS {
+                });
+            if cut {
                 parts.push("...".to_string());
             }
             format!(
@@ -663,6 +726,20 @@ mod tests {
         assert_eq!(
             show(&Value::array((0..10).map(Value::Int).collect()), 0, &dens),
             "{0, 1, 2, 3, 4, 5, 6, 7, ... (10 items)}"
+        );
+        // Copy Value takes every item (LN-1726), up to its cap in all.
+        assert_eq!(
+            show_all(&Value::array((0..10).map(Value::Int).collect()), 0, &dens),
+            "{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}"
+        );
+        let row = || Value::array((0..1_000).map(Value::Int).collect());
+        let grid = Value::array((0..200).map(|_| row()).collect());
+        let copied = show_all(&grid, 0, &dens);
+        assert!(copied.starts_with("{{0, 1, 2,"));
+        assert!(
+            copied.ends_with(", 899, ... (1000 items)}, ... (200 items)}"),
+            "{}",
+            &copied[copied.len() - 80..]
         );
         assert_eq!(
             type_name(Some(&Type::Whole), &Value::Int(5), 0, Some((0, 9)), &dens),

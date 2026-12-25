@@ -1671,7 +1671,7 @@ impl Session {
             Err(None) => return eval::evaluate(self, vm, frame, &expression, &context),
         };
         let mut body = Json::obj([
-            ("result", Json::from(values::show(&value, den, &self.dens))),
+            ("result", Json::from(self.result(&value, den, &context))),
             (
                 "type",
                 Json::from(values::type_name(
@@ -1686,6 +1686,17 @@ impl Session {
         ]);
         self.open(&mut body, value, ty, den, expression.trim().to_string());
         Ok(body)
+    }
+
+    /// An evaluated value as `context` shows it: Copy Value (`clipboard`)
+    /// takes every item of an array or a collection, up to
+    /// `values::CLIPBOARD_ITEMS` in all, where the views show the first 8
+    /// (LN-1726).
+    fn result(&self, value: &Value, den: u64, context: &str) -> String {
+        match context {
+            "clipboard" => values::show_all(value, den, &self.dens),
+            _ => values::show(value, den, &self.dens),
+        }
     }
 
     /// The program ended: answer until the client disconnects.
@@ -2281,6 +2292,7 @@ fn capabilities() -> Json {
     Json::obj([
         ("supportsConfigurationDoneRequest", Json::from(true)),
         ("supportsEvaluateForHovers", Json::from(true)),
+        ("supportsClipboardContext", Json::from(true)),
         ("supportsExceptionInfoRequest", Json::from(true)),
         ("supportsTerminateRequest", Json::from(true)),
         ("supportsSteppingGranularity", Json::from(false)),
