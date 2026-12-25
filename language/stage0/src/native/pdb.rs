@@ -890,6 +890,7 @@ const LF_INDEX: u16 = 0x1404;
 const LF_ENUMERATE: u16 = 0x1502;
 const LF_ARRAY: u16 = 0x1503;
 const LF_STRUCTURE: u16 = 0x1505;
+const LF_UNION: u16 = 0x1506;
 const LF_ENUM: u16 = 0x1507;
 const LF_MEMBER: u16 = 0x150d;
 const S_UDT: u16 = 0x1108;
@@ -997,6 +998,7 @@ impl Types {
         // references, no unique names); every other record by its bytes.
         let hash = match kind {
             LF_STRUCTURE => hash_v1(name_of(&r, 4 + 16)),
+            LF_UNION => hash_v1(name_of(&r, 4 + 8)),
             LF_ENUM => hash_v1(name_of(&r, 4 + 12)),
             _ => hash_v8(&r),
         } % TPI_HASH_BUCKETS;
@@ -1020,7 +1022,8 @@ impl Types {
             dwarf::Type::Base { size, .. }
             | dwarf::Type::Fixed { size, .. }
             | dwarf::Type::Struct { size, .. }
-            | dwarf::Type::Enum { size, .. } => *size,
+            | dwarf::Type::Enum { size, .. }
+            | dwarf::Type::Variant { size, .. } => *size,
             dwarf::Type::Array { element, dims, .. } => {
                 let n: u64 = dims
                     .iter()
@@ -1077,6 +1080,36 @@ impl Types {
 
     /// A structure of `members` (name, type, offset).
     fn structure(&mut self, name: &str, size: u64, members: &[(String, u32, u64)]) -> u32 {
+        let list = self.members(members);
+        let mut b = Vec::new();
+        u16le(&mut b, members.len().min(0xffff) as u16);
+        u16le(&mut b, 0); // properties: none
+        u32le(&mut b, list);
+        u32le(&mut b, 0); // derived from
+        u32le(&mut b, 0); // vtable shape
+        numeric(&mut b, size);
+        cstr(&mut b, name);
+        let k = self.add(LF_STRUCTURE, &b);
+        self.udt(name, k);
+        k
+    }
+
+    /// A union of `members` (name, type, offset).
+    fn union(&mut self, name: &str, size: u64, members: &[(String, u32, u64)]) -> u32 {
+        let list = self.members(members);
+        let mut b = Vec::new();
+        u16le(&mut b, members.len().min(0xffff) as u16);
+        u16le(&mut b, 0); // properties: none
+        u32le(&mut b, list);
+        numeric(&mut b, size);
+        cstr(&mut b, name);
+        let k = self.add(LF_UNION, &b);
+        self.udt(name, k);
+        k
+    }
+
+    /// The field list of `members` (name, type, offset).
+    fn members(&mut self, members: &[(String, u32, u64)]) -> u32 {
         let fields = members
             .iter()
             .map(|(n, ty, offset)| {
@@ -1090,18 +1123,7 @@ impl Types {
                 m
             })
             .collect();
-        let list = self.field_list(fields);
-        let mut b = Vec::new();
-        u16le(&mut b, members.len().min(0xffff) as u16);
-        u16le(&mut b, 0); // properties: none
-        u32le(&mut b, list);
-        u32le(&mut b, 0); // derived from
-        u32le(&mut b, 0); // vtable shape
-        numeric(&mut b, size);
-        cstr(&mut b, name);
-        let k = self.add(LF_STRUCTURE, &b);
-        self.udt(name, k);
-        k
+        self.field_list(fields)
     }
 
     /// The CodeView type of the model's type `ty`.
@@ -1199,6 +1221,22 @@ impl Types {
                 self.udt(name, k);
                 k
             }
+            // CodeView has no variant (LN-1703): a union of the member
+            // that says which, and a structure per variant holding its
+            // shape, each at offset 0, as Rust writes an enum for Windows
+            // (whose natvis files then show the variant in use alone).
+            dwarf::Type::Variant {
+                name,
+                size,
+                discr,
+                variants,
+            } => {
+                let mut fields = vec![(discr.name.clone(), self.of(unit, discr.ty), discr.offset)];
+                for (_, m) in variants {
+                    fields.push((m.name.clone(), self.of(unit, m.ty), m.offset));
+                }
+                self.union(name, *size, &fields)
+            }
         };
         self.memo.insert(ty, k);
         k
@@ -1277,7 +1315,7 @@ fn name_of(r: &[u8], at: usize) -> &[u8] {
     // Skip the numeric leaf (the size) of a structure; an enumeration's
     // name follows its fixed fields.
     let mut k = at;
-    if u16::from_le_bytes([r[2], r[3]]) == LF_STRUCTURE {
+    if matches!(u16::from_le_bytes([r[2], r[3]]), LF_STRUCTURE | LF_UNION) {
         let v = u16::from_le_bytes([r[k], r[k + 1]]);
         k += 2 + match v {
             0x8002 => 2,

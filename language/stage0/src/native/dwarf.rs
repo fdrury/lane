@@ -140,6 +140,18 @@ pub enum Type {
         size: u64,
         members: Vec<String>,
     },
+    /// A value of one of several shapes, as an outcome (LN-1703): the
+    /// member `discr` says which, and each variant, by the value of
+    /// `discr` that selects it, is a member holding that shape (a
+    /// structure of the size of the whole, its fields where they are in
+    /// it) at offset 0. DWARF's variant part, as Rust describes its enums
+    /// and GNAT Ada's variant records.
+    Variant {
+        name: String,
+        size: u64,
+        discr: Member,
+        variants: Vec<(u64, Member)>,
+    },
 }
 
 /// A fixed-point type's delta: 2^k, 10^k, or numerator / denominator.
@@ -285,6 +297,8 @@ const DW_TAG_ENUMERATION_TYPE: u64 = 0x04;
 const DW_TAG_FORMAL_PARAMETER: u64 = 0x05;
 const DW_TAG_LEXICAL_BLOCK: u64 = 0x0b;
 const DW_TAG_MEMBER: u64 = 0x0d;
+const DW_TAG_VARIANT: u64 = 0x19;
+const DW_TAG_VARIANT_PART: u64 = 0x33;
 const DW_TAG_COMPILE_UNIT: u64 = 0x11;
 const DW_TAG_STRUCTURE_TYPE: u64 = 0x13;
 const DW_TAG_SUBRANGE_TYPE: u64 = 0x21;
@@ -298,6 +312,8 @@ const DW_AT_LOCATION: u64 = 0x02;
 const DW_AT_NAME: u64 = 0x03;
 const DW_AT_BYTE_SIZE: u64 = 0x0b;
 const DW_AT_STMT_LIST: u64 = 0x10;
+const DW_AT_DISCR: u64 = 0x15;
+const DW_AT_DISCR_VALUE: u64 = 0x16;
 const DW_AT_LOW_PC: u64 = 0x11;
 const DW_AT_HIGH_PC: u64 = 0x12;
 const DW_AT_LANGUAGE: u64 = 0x13;
@@ -789,6 +805,18 @@ const ABBREVS: &[Abbrev] = &[
         ],
     ),
     (
+        A_VARIANT_PART,
+        DW_TAG_VARIANT_PART,
+        true,
+        &[(DW_AT_DISCR, DW_FORM_REF4)],
+    ),
+    (
+        A_VARIANT,
+        DW_TAG_VARIANT,
+        true,
+        &[(DW_AT_DISCR_VALUE, DW_FORM_UDATA)],
+    ),
+    (
         A_VARIABLE_ARTIFICIAL,
         DW_TAG_VARIABLE,
         false,
@@ -835,6 +863,8 @@ const A_SUBRANGE_REF: u64 = 31;
 const A_SUBRANGE_REF_STRIDE: u64 = 32;
 const A_SUBRANGE_REF_STRIDE_EXPR: u64 = 33;
 const A_VARIABLE_ARTIFICIAL: u64 = 34;
+const A_VARIANT_PART: u64 = 35;
+const A_VARIANT: u64 = 36;
 
 fn abbrev_section() -> Vec<u8> {
     let mut b = Vec::new();
@@ -1099,6 +1129,44 @@ impl Info<'_> {
                     uleb(b, k as u64);
                 }
                 b.push(0);
+            }
+            // The structure holds the discriminant, then the variant part
+            // naming it, with a variant per value, each holding its shape.
+            // The discriminant is the structure's member, as GNAT writes
+            // an Ada record's: Rust's enums have it inside the variant
+            // part, which LLDB reads only in a Rust compile unit and
+            // otherwise drops, discriminant and all (LN-1761).
+            Type::Variant {
+                name,
+                size,
+                discr,
+                variants,
+            } => {
+                let discr_ty = self.ty(discr.ty);
+                let refs: Vec<u32> = variants.iter().map(|(_, m)| self.ty(m.ty)).collect();
+                let b = &mut self.b;
+                self.type_at.push(b.len() as u32);
+                uleb(b, A_STRUCT);
+                u32le(b, s.add(name));
+                uleb(b, *size);
+                let discr_at = b.len() as u32;
+                uleb(b, A_MEMBER);
+                u32le(b, s.add(&discr.name));
+                u32le(b, discr_ty);
+                uleb(b, discr.offset);
+                uleb(b, A_VARIANT_PART);
+                u32le(b, discr_at);
+                for ((value, m), ty) in variants.iter().zip(refs) {
+                    uleb(b, A_VARIANT);
+                    uleb(b, *value);
+                    uleb(b, A_MEMBER);
+                    u32le(b, s.add(&m.name));
+                    u32le(b, ty);
+                    uleb(b, m.offset);
+                    b.push(0); // the variant's children end
+                }
+                b.push(0); // the variant part's
+                b.push(0); // the structure's
             }
         }
     }

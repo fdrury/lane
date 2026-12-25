@@ -980,6 +980,7 @@ fn read_tpi(s: &[u8], streams: &[Vec<u8>]) -> Vec<(u32, Vec<u8>)> {
     for (k, (kind, fields, whole)) in records.iter().enumerate() {
         let expected = match kind {
             0x1505 => string_hash(&zstr(fields, 16 + leaf_len(fields, 16))),
+            0x1506 => string_hash(&zstr(fields, 8 + leaf_len(fields, 8))),
             0x1507 => string_hash(&zstr(fields, 12)),
             _ => crc_from_zero(whole),
         } % buckets;
@@ -1109,6 +1110,13 @@ fn describe(types: &[(u32, Vec<u8>)], ti: u32) -> String {
             let members = fields(le32(f, 4));
             assert_eq!(le16(f, 0) as usize, members.len());
             format!("struct {name}[{size}]{{{}}}", members.join(","))
+        }
+        0x1506 => {
+            let size = leaf(f, 8);
+            let name = zstr(f, 8 + leaf_len(f, 8));
+            let members = fields(le32(f, 4));
+            assert_eq!(le16(f, 0) as usize, members.len());
+            format!("union {name}[{size}]{{{}}}", members.join(","))
         }
         0x1507 => {
             let name = zstr(f, 12);
@@ -1259,4 +1267,41 @@ fn the_module_names_its_build() {
             String::new()
         ]
     );
+}
+
+/// An outcome (LN-1703): CodeView has no variant, so a union of its
+/// member and a structure per member holding that member's payloads
+/// only, each at offset 0 with its payloads where they are in the record
+/// it is lowered to, as Rust writes an enum for Windows; it is named
+/// among the globals.
+#[test]
+fn an_outcome_is_a_union_of_its_members() {
+    let (_, split) = build_placed(&PROGRAMS[3], Target::WindowsX64, separate("outcomes"));
+    let msf = read_msf(split.debug_file.as_ref().unwrap());
+    let types = read_tpi(&msf.streams[2], &msf.streams);
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let mut of: HashMap<String, String> = HashMap::new();
+    for (_, kind, f) in read_records(&m[..dbi.sym_bytes], 4) {
+        match kind {
+            0x113e => {
+                of.insert(name_at(&f, 6), describe(&types, le32(&f, 0)));
+            }
+            0x110c => {
+                of.insert(name_at(&f, 10), describe(&types, le32(&f, 0)));
+            }
+            _ => {}
+        }
+    }
+    let probe = "union probe_read[32]{\
+member:enum probe_read member:int{LEVEL__PROBE_READ=0,PAIR__PROBE_READ=1,MISSING__PROBE_READ=2}@0,\
+LEVEL__PROBE_READ:struct LEVEL__PROBE_READ[32]{level__metres_q:struct fixed_delta_0_05[8]{stored:int64@0}@8}@0,\
+PAIR__PROBE_READ:struct PAIR__PROBE_READ[32]{low__count_i:int64@16,high__count_i:int64@24}@0,\
+MISSING__PROBE_READ:struct MISSING__PROBE_READ[32]{}@0}";
+    assert_eq!(of["span__probe_read"], probe);
+    assert_eq!(of["depth__probe_read"], probe);
+    assert_eq!(of["read__probe_read"], format!("{probe}*"));
+    let syms = &msf.streams[dbi.symbols];
+    let globals = hashed_names(&msf.streams[dbi.gsi], syms);
+    assert!(globals.iter().any(|g| g == "probe_read"), "{globals:?}");
 }

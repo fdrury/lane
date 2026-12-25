@@ -747,22 +747,45 @@ signature come from a SHA-256 of both files, never the clock.
   and LLDB here read the steps but show the elements as if laid out
   row after row, LN-1712; CodeView has no steps at all, LN-1714); choices as enumerations of their members; nullable
   values as their value and a `present` flag; collections as their
-  count, head and capacity, then their items (and a map's values). In
+  count, head and capacity, then their items (and a map's values);
+  outcomes (LN-1703) as `lane debug` shows them (LN-1600), not as the
+  record they are lowered to: a structure of their member (`member`, an
+  enumeration) and a variant part naming it, with a variant per member
+  holding a structure named by the member of that member's payloads
+  only, where they are in the record, as Rust describes an enum (the
+  member a member of the structure, as GNAT writes an Ada record's
+  discriminant: Rust's inside the variant part is lost with it in
+  LLDB), so gdb shows the variant in use alone (`{member =
+  PAIR__PROBE_READ, PAIR__PROBE_READ = {low__count_i = 3, high__count_i
+  = 4}}`; `MISSING__PROBE_READ = {<No data fields>}`); LLDB reads a
+  variant part only in a Rust compile unit, so it shows the member
+  alone (`(member = PAIR__PROBE_READ)`, LN-1761). In
   the PDB, a whole number is CodeView's integer of its size, and its
   unit a typedef of it (`S_UDT`), since every value's name ends in its
   unit already; fixed point, which CodeView lacks, is its stored whole
   number in a structure named by its delta (`fixed_delta_0_05 {
   stored }`, LN-1625); stored text is its whole form, length then
   characters to its capacity; an array whose length is known only when
-  running is a pointer to its first element (LN-1624).
+  running is a pointer to its first element (LN-1624); an outcome, as
+  CodeView has no variant, is a union (`LF_UNION`) of its member and a
+  structure per member holding that member's payloads, each at offset
+  0, as Rust writes an enum for Windows: a debugger shows the member and
+  every member's structure, the one the member names holding the
+  payloads (LLDB: `member = PAIR__PROBE_READ`, `PAIR__PROBE_READ =
+  (low__count_i = 3, high__count_i = 4)`, the others' empty or zero);
+  Rust adds natvis files that show the member in use alone in Visual
+  Studio and WinDbg, which Lane doesn't write (LN-1762).
 
 What the debuggers show, checked with gdb 10.2 on Windows (DWARF,
 `--debug-info=embedded`): breakpoints by `file.lane:line` and by routine,
 `next`, `step`, `finish`, `bt` with Lane names and lines, and every value
 above but fixed point, which gdb shows from 11 on (LN-1612); `info
 locals` lists a local from its declaration to its block's end, `finish`
-shows a whole-number result, and `bt` works from inside a runtime
-routine, but a block or column parameter prints row after row, its
+shows a whole-number result, `bt` works from inside a runtime
+routine, an outcome shows its member and that member's payloads alone,
+and `info locals` also lists the artificial variables a length known
+only when running is read through (`counts__count_i__length = 5`,
+LN-1734), but a block or column parameter prints row after row, its
 steps not applied (LN-1712; LLDB doesn't apply them either). No debugger
 was run on Linux (LN-1614): WSL has `readelf` and `objdump`, which read
 the `.debug` file's sections, lines and DWARF without a warning, and the
@@ -788,7 +811,7 @@ export PATH="$(cygpath -u "$PY"):$PATH" PYTHONHOME="$PY"
   -o "b values.lane:5" -o run -o bt -o "frame variable" -o "thread step-out" -o kill values.exe
 ```
 
-`lldb_tests.rs` runs these checks on `values` and `fails`, both builds,
+`lldb_tests.rs` runs these checks on `values`, `fails` and `outcomes`, both builds,
 when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
 `LANE_LLDB_PYTHONHOME` the Python folder; otherwise the newest 3.11 that
 `uv` installed), and says it skipped them when not. What LLDB shows, on
@@ -819,14 +842,17 @@ when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
   because LLDB skips `S_SEPCODE` (LN-1732); `b main` on a split `main`
   sets a location per stretch (LN-1631). The compile unit is named by
   its source file (`image dump line-table values.lane` lists its lines,
-  LN-1735).
+  LN-1735). An outcome shows its member and every member's structure
+  (LN-1703); a local isn't listed before its declaration where its scope
+  is several stretches (LN-1713).
 - **DWARF build:** fixed point not at all (`(void) level__metres_q =
   <type does not have a size>`, and a record's fixed-point field is
   left out, LN-1612); an array whose length is known only when running
   with its length (`(long long[]) counts__count_i = ([0] = 7, ..., [4] =
   4)`, `(unsigned char[]) words__text = "hello there"`, LN-1734), but one
   with two such lengths (a block parameter) as rows of unknown length
-  (LN-1760); the main procedure's values in static
+  (LN-1760); an outcome by its member alone, its payloads not at all
+  (LN-1761); the main procedure's values in static
   memory only with `frame variable -g` (LN-1733).
 
 ## Stack

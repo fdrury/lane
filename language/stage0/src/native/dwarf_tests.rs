@@ -142,6 +142,44 @@ procedure main(void) {
 }
 ";
 
+const PROBE_RECIPE: &str = "unit metres;
+
+outcome probe_read {
+    LEVEL__PROBE_READ gives level__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.05,
+    PAIR__PROBE_READ gives (low__count_i range 0 .. 9__count_i, high__count_i range 0 .. 9__count_i),
+    MISSING__PROBE_READ,
+}
+";
+
+/// Outcomes (LN-1703): a parameter and locals of each member's shape.
+/// The checks on `result__count_i` have their failure paths at the
+/// routine's end, the first's made before its scope and the second's in
+/// it, so its scope and those inside it are each two stretches (LN-1713).
+/// The line numbers matter.
+const OUTCOMES: &str = "function low__count_i(read__probe_read, start__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
+    variable result__count_i range 0 .. 8__count_i := start__count_i;
+    variable span__probe_read := PAIR__PROBE_READ(3__count_i, 4__count_i);
+    variable lost__probe_read := MISSING__PROBE_READ;
+    start context_read on read__probe_read {
+        PAIR__PROBE_READ {
+            result__count_i := read__probe_read.low__count_i;
+            leave context_read;
+        }
+        LEVEL__PROBE_READ, MISSING__PROBE_READ {
+            leave context_read;
+        }
+    } end context_read;
+    return result__count_i;
+}
+
+procedure main(void) {
+    variable depth__probe_read := LEVEL__PROBE_READ(2.35__metres_q);
+    variable k__count_i range 0 .. 9__count_i := low__count_i(PAIR__PROBE_READ(5__count_i, 6__count_i), 1__count_i);
+    write_output(\"{k__count_i}\\n\");
+    return;
+}
+";
+
 /// A program to build: its name, source, recipe and main procedure.
 pub(super) struct Prog {
     pub(super) name: &'static str,
@@ -164,6 +202,11 @@ pub(super) const PROGRAMS: &[Prog] = &[
         name: "views",
         src: VIEWS,
         recipe: None,
+    },
+    Prog {
+        name: "outcomes",
+        src: OUTCOMES,
+        recipe: Some(PROBE_RECIPE),
     },
 ];
 
@@ -1432,6 +1475,82 @@ fn a_parameter_that_may_be_a_view_has_its_steps() {
         // The grid itself is laid out row after row.
         let grid = subranges("grid__count_i", 0x34);
         assert!(grid.iter().all(|d| d.get(0x51).is_none()));
+    }
+}
+
+/// An outcome (LN-1703) is a structure of its member, then a variant part
+/// naming it, with a variant per member, by its value, holding a
+/// structure of that member's payloads only, where they are in the
+/// record it is lowered to; as Rust describes an enum, and gdb shows the
+/// variant in use alone (`{member = PAIR__PROBE_READ, PAIR__PROBE_READ =
+/// {low__count_i = 3, high__count_i = 4}}`).
+#[test]
+fn an_outcome_is_a_variant_part() {
+    for &target in ALL {
+        let (_, debug) = build_both(&PROGRAMS[3], target);
+        let (s, _) = dwarf_of(&debug.exe, target);
+        let dies = decode_info(&s[".debug_info"], &s[".debug_abbrev"], &s[".debug_str"]);
+        let by_offset: HashMap<u64, &Die> = dies.iter().map(|d| (d.offset, d)).collect();
+        let type_of = |d: &Die| match d.get(0x49) {
+            Some(Val::Ref(r)) => by_offset[r],
+            other => panic!("{:?} has type {other:?}", d.name()),
+        };
+        let children = |p: &Die| -> Vec<&Die> {
+            dies.iter()
+                .skip_while(|d| d.offset != p.offset)
+                .skip(1)
+                .take_while(|d| d.depth > p.depth)
+                .filter(|d| d.depth == p.depth + 1)
+                .collect()
+        };
+        for v in ["span__probe_read", "lost__probe_read", "read__probe_read"] {
+            let d = dies.iter().find(|d| d.name() == Some(v)).unwrap();
+            let mut t = type_of(d);
+            if t.tag == 0x0f {
+                t = type_of(t); // passed by address
+            }
+            assert_eq!(
+                (t.tag, t.name(), t.uint(0x0b)),
+                (0x13, Some("probe_read"), Some(32))
+            );
+            let parts = children(t);
+            let tags: Vec<u64> = parts.iter().map(|d| d.tag).collect();
+            assert_eq!(tags, [0x0d, 0x33], "{v}: the member, then the variant part");
+            let member = parts[0];
+            assert_eq!(
+                (member.name(), member.uint(0x38)),
+                (Some("member"), Some(0))
+            );
+            assert_eq!(type_of(member).tag, 0x04);
+            assert_eq!(parts[1].get(0x15), Some(&Val::Ref(member.offset)));
+            let mut shapes = Vec::new();
+            for variant in children(parts[1]) {
+                assert_eq!(variant.tag, 0x19);
+                let inner = children(variant);
+                assert_eq!(inner.len(), 1);
+                let shape = type_of(inner[0]);
+                assert_eq!((inner[0].uint(0x38), shape.uint(0x0b)), (Some(0), Some(32)));
+                let fields: Vec<String> = children(shape)
+                    .iter()
+                    .map(|f| format!("{}@{}", f.name().unwrap(), f.uint(0x38).unwrap()))
+                    .collect();
+                shapes.push(format!(
+                    "{}={}:{}",
+                    variant.uint(0x16).unwrap(),
+                    inner[0].name().unwrap(),
+                    fields.join(",")
+                ));
+            }
+            assert_eq!(
+                shapes,
+                [
+                    "0=LEVEL__PROBE_READ:level__metres_q@8",
+                    "1=PAIR__PROBE_READ:low__count_i@16,high__count_i@24",
+                    "2=MISSING__PROBE_READ:"
+                ],
+                "{v}"
+            );
+        }
     }
 }
 
