@@ -62,6 +62,8 @@ pub struct Input<'a> {
     pub sources: Vec<String>,
     /// The module's name: the main source file.
     pub module: String,
+    /// The PDB's file name, which the module's build information names.
+    pub pdb_name: String,
 }
 
 /// The PDB, with its GUID and signature zero, and where they are in it,
@@ -422,6 +424,7 @@ impl TypeStream {
 
 const S_OBJNAME: u16 = 0x1101;
 const S_COMPILE3: u16 = 0x113c;
+const S_BUILDINFO: u16 = 0x114c;
 
 /// A symbol record: its length, its kind and its fields, padded to 4
 /// bytes with zeros.
@@ -1329,6 +1332,9 @@ pub fn write(input: &Input) -> Written {
     cstr(&mut body, &input.module);
     syms.extend(symbol(S_OBJNAME, &body));
     syms.extend(symbol(S_COMPILE3, &compile3(&unit.producer)));
+    let mut ids = Types::default();
+    let info = build_info(input, &mut ids);
+    syms.extend(symbol(S_BUILDINFO, &info.to_le_bytes()));
     let mut types = Types::default();
     let mut globals = Globals::default();
     for r in &unit.routines {
@@ -1376,7 +1382,7 @@ pub fn write(input: &Input) -> Written {
 
     // Types and ids.
     let tpi = types.stream;
-    let ipi = TypeStream::default();
+    let ipi = ids.stream;
     let (tpi_bytes, tpi_hash) = tpi.serialize(STREAM_TPI_HASH);
     let (ipi_bytes, ipi_hash) = ipi.serialize(STREAM_IPI_HASH);
 
@@ -1410,6 +1416,38 @@ pub fn write(input: &Input) -> Written {
         guid_at: info_block * BLOCK + guid_at,
         signature_at: info_block * BLOCK + signature_at,
     }
+}
+
+const LF_BUILDINFO: u16 = 0x1603;
+const LF_STRING_ID: u16 = 0x1605;
+
+/// The module's build information (LN-1735), as MSVC and clang-cl write
+/// it: an `LF_BUILDINFO` in IPI naming, each by an `LF_STRING_ID`, the
+/// folder the build ran in, the tool, the source file, the PDB and the
+/// command line (none here, as clang-cl writes with
+/// `-gno-codeview-command-line`). LLDB takes a module's source file from
+/// it. Returns the `LF_BUILDINFO`'s id, which `S_BUILDINFO` names.
+fn build_info(input: &Input, ids: &mut Types) -> u32 {
+    let unit = input.unit;
+    let mut string_id = |text: &str| {
+        let mut b = Vec::new();
+        u32le(&mut b, 0); // no substring list
+        cstr(&mut b, text);
+        ids.add(LF_STRING_ID, &b)
+    };
+    let args = [
+        string_id(&unit.comp_dir),
+        string_id("lane"),
+        string_id(&unit.name),
+        string_id(&input.pdb_name),
+        string_id(""),
+    ];
+    let mut b = Vec::new();
+    u16le(&mut b, args.len() as u16);
+    for a in args {
+        u32le(&mut b, a);
+    }
+    ids.add(LF_BUILDINFO, &b)
 }
 
 /// `S_COMPILE3`: C (whose names and types a debugger shows plainly, as

@@ -582,13 +582,18 @@ signature come from a SHA-256 of both files, never the clock.
   is the whole program, in C99's terms (Lane names are C identifiers).
 - **PDB streams:** the PDB info stream (version, signature, age, GUID,
   the named streams with `/names`, the IPI feature); TPI (the types) and
-  IPI (no ids yet), each with its hash stream; DBI, with one module for
+  IPI (the module's build information), each with its hash stream; DBI, with one module for
   the program (as DWARF has one compile unit: a routine of one file may
   be compiled in the middle of another's code, and debuggers find a
   `file:line` through every module's file list), its section
   contributions, the section map, the source files, and the optional
   debug header naming the section headers stream; the module's symbols
-  and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
+  (after `S_OBJNAME` and `S_COMPILE3`, an `S_BUILDINFO` naming an
+  `LF_BUILDINFO` in IPI: the build's folder, the tool `lane`, the main
+  source file, the PDB and an empty command line, each an
+  `LF_STRING_ID`, as clang-cl writes them with
+  `-gno-codeview-command-line`; LLDB names the compile unit by the folder
+  and the file, LN-1735) and C13 lines (each file with its SHA-256, a `DEBUG_S_LINES` block
   per stretch of a routine's code); the global symbols (`S_PROCREF`,
   `S_GDATA32`, `S_UDT`) and public symbols (`S_PUB32`) with their hash
   tables, and a second `S_PUB32` named after a routine at each of its
@@ -797,8 +802,9 @@ when LLDB and Python 3.11 are here (`LANE_LLDB` names `lldb.exe`,
   and `step` that doesn't go into the call (every call in these three
   programs is in one: each routine was compiled at its first call),
   because LLDB skips `S_SEPCODE` (LN-1732); `b main` on a split `main`
-  sets a location per stretch (LN-1631). The compile unit has no file
-  name (LN-1735).
+  sets a location per stretch (LN-1631). The compile unit is named by
+  its source file (`image dump line-table values.lane` lists its lines,
+  LN-1735).
 - **DWARF build:** fixed point not at all (`(void) level__metres_q =
   <type does not have a size>`, and a record's fixed-point field is
   left out, LN-1612); an array whose length is known only when running

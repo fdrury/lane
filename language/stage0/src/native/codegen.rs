@@ -1261,6 +1261,7 @@ pub fn build_ir_debug(
                             sections: super::pe::section_table(&exe),
                             sources: cg.files.iter().map(|(_, t)| t.clone()).collect(),
                             module: unit.name.clone(),
+                            pdb_name: name.clone(),
                         };
                         let mut pdb = super::pdb::write(&input);
                         let mut h = crate::sha256::Sha256::new();

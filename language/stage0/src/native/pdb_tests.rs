@@ -791,7 +791,7 @@ fn routines_and_values_are_symbols() {
                 .entry(current.clone())
                 .or_default()
                 .push((0x110c, name_at(f, 10))),
-            0x1101 | 0x113c => {}
+            0x1101 | 0x113c | 0x114c => {}
             other => panic!("symbol {other:#x}"),
         }
     }
@@ -1083,8 +1083,6 @@ fn values_have_their_types() {
     let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
     let msf = read_msf(split.debug_file.as_ref().unwrap());
     let types = read_tpi(&msf.streams[2], &msf.streams);
-    let ipi = read_tpi(&msf.streams[4], &msf.streams);
-    assert!(ipi.is_empty());
     let dbi = read_dbi(&msf.streams[3]);
     let m = &msf.streams[dbi.module_stream];
     let mut of: HashMap<(String, String), String> = HashMap::new();
@@ -1158,4 +1156,44 @@ fn values_have_their_types() {
     for n in ["metres_i", "probe", "colour", "fixed_delta_0_05", "flag"] {
         assert!(globals.iter().any(|g| g == n), "{n}: {globals:?}");
     }
+}
+
+/// The module's build information (LN-1735): an `S_BUILDINFO` after
+/// `S_COMPILE3` names an `LF_BUILDINFO` in IPI, whose five arguments are
+/// `LF_STRING_ID`s: the build's folder, the tool, the main source file,
+/// the PDB and the command line (none), as clang-cl writes them; LLDB
+/// names the compile unit by the folder and the file.
+#[test]
+fn the_module_names_its_build() {
+    let (_, split) = build_placed(&PROGRAMS[0], Target::WindowsX64, separate("values"));
+    let msf = read_msf(split.debug_file.as_ref().unwrap());
+    let ipi = read_tpi(&msf.streams[4], &msf.streams);
+    let dbi = read_dbi(&msf.streams[3]);
+    let m = &msf.streams[dbi.module_stream];
+    let records = read_records(&m[..dbi.sym_bytes], 4);
+    let kinds: Vec<u32> = records.iter().take(3).map(|r| r.1).collect();
+    assert_eq!(kinds, [0x1101, 0x113c, 0x114c]);
+    let id = le32(&records[2].2, 0);
+    let (kind, info) = &ipi[(id - 0x1000) as usize];
+    assert_eq!(*kind, 0x1603);
+    assert_eq!(le16(info, 0), 5);
+    let args: Vec<String> = (0..5)
+        .map(|k| {
+            let (kind, s) = &ipi[(le32(info, 2 + 4 * k) - 0x1000) as usize];
+            assert_eq!((*kind, le32(s, 0)), (0x1605, 0), "an LF_STRING_ID");
+            zstr(s, 4)
+        })
+        .collect();
+    let folder = "/lane/build".to_string(); // the tests' build folder
+    let file = std::path::Path::new(&folder).join("values.lane");
+    assert_eq!(
+        args,
+        [
+            folder.clone(),
+            "lane".to_string(),
+            file.display().to_string(),
+            "values.pdb".to_string(),
+            String::new()
+        ]
+    );
 }
