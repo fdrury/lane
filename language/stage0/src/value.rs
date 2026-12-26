@@ -449,24 +449,25 @@ pub(crate) fn navigate_mut<'v>(
     span: Span,
 ) -> R<&'v mut Value> {
     // Which dimension each index is of: the indices in a row, between
-    // fields, index one array, of `rank` dimensions.
-    let (mut k, mut rank) = (0, 0);
+    // fields, index one array; `k` of them so far.
+    let mut k = 0;
     for step in steps {
         v = match step {
             Step::Index(i) => {
                 let i = *i;
-                if k == 0 {
-                    rank = rank_of(v);
+                if let Value::Array(items) = &*v {
+                    if i < 0 || i as usize >= items.len() {
+                        // The array's dimensions, counted only for the
+                        // message (LN-1582): those above this one, and
+                        // this one's own unless it is text.
+                        let below = if items.is_text() { 0 } else { rank_of(v) };
+                        let dim = dimension(k, k + below);
+                        return Err(rt("L1001", span, outside(i, items.len(), dim)));
+                    }
                 }
-                let dim = dimension(k, rank);
                 k += 1;
                 match v {
-                    Value::Array(items) => {
-                        if i < 0 || i as usize >= items.len() {
-                            return Err(rt("L1001", span, outside(i, items.len(), dim)));
-                        }
-                        &mut items.make_mut()[i as usize]
-                    }
+                    Value::Array(items) => &mut items.make_mut()[i as usize],
                     _ => return Err(rt("L1010", span, "indexing something that is not an array")),
                 }
             }
