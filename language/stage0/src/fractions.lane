@@ -1,0 +1,151 @@
+// Bounded fractions (`_r`, LN-066): the arithmetic a fraction's
+// operators and roundings become (`fractions.rs`). A fraction is a
+// `bounded_fraction`, its numerator and denominator kept in lowest
+// terms with the denominator at least 1. Every engine runs this code,
+// so they agree by construction.
+function bounded_fraction_gcd__count_i(a__count_i range 0 .. 9_223_372_036_854_775_807__count_i, b__count_i range 0 .. 9_223_372_036_854_775_807__count_i)
+        range 0 .. 9_223_372_036_854_775_807__count_i {
+    variable x__count_i range 0 .. 9_223_372_036_854_775_807__count_i := a__count_i;
+    variable y__count_i range 0 .. 9_223_372_036_854_775_807__count_i := b__count_i;
+    variable t__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    start loop_gcd if y__count_i != 0 {
+        -- decreases y__count_i;
+        t__count_i := x__count_i rem y__count_i;
+        x__count_i := y__count_i;
+        y__count_i := t__count_i;
+        restart loop_gcd;
+    } end loop_gcd;
+    return x__count_i;
+}
+
+function bounded_fraction_made__bounded_fraction(n__count_i range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i,
+        d__count_i range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i) {
+    constant NOT_DIVIDED_BY_ZERO__COUNT_I := 1__count_i rem d__count_i;
+    variable top__count_i range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i := n__count_i;
+    variable bottom__count_i range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i := d__count_i;
+    variable g__count_i range 1__count_i .. 9_223_372_036_854_775_807__count_i := 1__count_i;
+    start context_sign if bottom__count_i < 0 {
+        top__count_i := -top__count_i;
+        bottom__count_i := -bottom__count_i;
+        leave context_sign;
+    } end context_sign;
+    g__count_i := bounded_fraction_gcd__count_i(absolute_value(top__count_i), bottom__count_i);
+    return bounded_fraction {
+        numerator__count_i := (top__count_i / g__count_i).round_toward_zero(),
+        denominator__count_i := (bottom__count_i / g__count_i).round_toward_zero(),
+    };
+}
+
+function bounded_fraction_whole__bounded_fraction(n__count_i range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i) {
+    return bounded_fraction {
+        numerator__count_i := n__count_i,
+        denominator__count_i := 1__count_i,
+    };
+}
+
+function bounded_fraction_sum__bounded_fraction(a__bounded_fraction, b__bounded_fraction) {
+    return bounded_fraction_made__bounded_fraction((a__bounded_fraction.numerator__count_i * b__bounded_fraction.denominator__count_i) + (b__bounded_fraction.numerator__count_i * a__bounded_fraction.denominator__count_i),
+        a__bounded_fraction.denominator__count_i * b__bounded_fraction.denominator__count_i);
+}
+
+function bounded_fraction_difference__bounded_fraction(a__bounded_fraction, b__bounded_fraction) {
+    return bounded_fraction_made__bounded_fraction((a__bounded_fraction.numerator__count_i * b__bounded_fraction.denominator__count_i) - (b__bounded_fraction.numerator__count_i * a__bounded_fraction.denominator__count_i),
+        a__bounded_fraction.denominator__count_i * b__bounded_fraction.denominator__count_i);
+}
+
+function bounded_fraction_product__bounded_fraction(a__bounded_fraction, b__bounded_fraction) {
+    return bounded_fraction_made__bounded_fraction(a__bounded_fraction.numerator__count_i * b__bounded_fraction.numerator__count_i,
+        a__bounded_fraction.denominator__count_i * b__bounded_fraction.denominator__count_i);
+}
+
+function bounded_fraction_quotient__bounded_fraction(a__bounded_fraction, b__bounded_fraction) {
+    return bounded_fraction_made__bounded_fraction(a__bounded_fraction.numerator__count_i * b__bounded_fraction.denominator__count_i,
+        a__bounded_fraction.denominator__count_i * b__bounded_fraction.numerator__count_i);
+}
+
+function bounded_fraction_negated__bounded_fraction(a__bounded_fraction) {
+    return bounded_fraction {
+        numerator__count_i := -a__bounded_fraction.numerator__count_i,
+        denominator__count_i := a__bounded_fraction.denominator__count_i,
+    };
+}
+
+function bounded_fraction_compared__count_i(a__bounded_fraction, b__bounded_fraction) range -1__count_i .. 1__count_i {
+    constant LEFT__COUNT_I := a__bounded_fraction.numerator__count_i * b__bounded_fraction.denominator__count_i;
+    constant RIGHT__COUNT_I := b__bounded_fraction.numerator__count_i * a__bounded_fraction.denominator__count_i;
+    return -1__count_i if LEFT__COUNT_I < RIGHT__COUNT_I;
+    return 1__count_i if LEFT__COUNT_I > RIGHT__COUNT_I;
+    return 0;
+}
+
+function bounded_fraction_whole_rounded__count_i(x__bounded_fraction, method__count_i range 0 .. 4__count_i)
+        range -9_223_372_036_854_775_807__count_i .. 9_223_372_036_854_775_807__count_i {
+    return (x__bounded_fraction.numerator__count_i / x__bounded_fraction.denominator__count_i).round_toward_negative() if method__count_i == 0;
+    return (x__bounded_fraction.numerator__count_i / x__bounded_fraction.denominator__count_i).round_toward_positive() if method__count_i == 1__count_i;
+    return (x__bounded_fraction.numerator__count_i / x__bounded_fraction.denominator__count_i).round_toward_zero() if method__count_i == 2__count_i;
+    return (x__bounded_fraction.numerator__count_i / x__bounded_fraction.denominator__count_i).round_away_from_zero() if method__count_i == 3__count_i;
+    return (x__bounded_fraction.numerator__count_i / x__bounded_fraction.denominator__count_i).round_nearest_even();
+}
+
+function bounded_fraction_rounded__bounded_fraction(x__bounded_fraction, bound__count_i range 1__count_i .. 9_223_372_036_854_775_807__count_i, method__count_i range 0 .. 4__count_i) {
+    constant WHOLE__COUNT_I := bounded_fraction_whole_rounded__count_i(x__bounded_fraction, 0);
+    variable p0__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    variable q0__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 1__count_i;
+    variable p1__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 1__count_i;
+    variable q1__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    variable top__count_i range 0 .. 9_223_372_036_854_775_807__count_i := x__bounded_fraction.numerator__count_i - (WHOLE__COUNT_I * x__bounded_fraction.denominator__count_i);
+    variable bottom__count_i range 0 .. 9_223_372_036_854_775_807__count_i := x__bounded_fraction.denominator__count_i;
+    variable a__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    variable t__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    variable k__count_i range 0 .. 9_223_372_036_854_775_807__count_i := 0;
+    variable low__bounded_fraction := x__bounded_fraction;
+    variable high__bounded_fraction := x__bounded_fraction;
+    variable twice__bounded_fraction := x__bounded_fraction;
+    variable side__count_i range -1__count_i .. 1__count_i := 0;
+    return x__bounded_fraction if x__bounded_fraction.denominator__count_i <= bound__count_i;
+    start loop_convergents if bottom__count_i != 0 {
+        -- decreases bottom__count_i;
+        a__count_i := (top__count_i / bottom__count_i).round_toward_negative();
+        leave loop_convergents if (q1__count_i != 0) and (a__count_i > ((bound__count_i - q0__count_i) / q1__count_i).round_toward_negative());
+        t__count_i := p0__count_i + (a__count_i * p1__count_i);
+        p0__count_i := p1__count_i;
+        p1__count_i := t__count_i;
+        t__count_i := q0__count_i + (a__count_i * q1__count_i);
+        q0__count_i := q1__count_i;
+        q1__count_i := t__count_i;
+        t__count_i := top__count_i - (a__count_i * bottom__count_i);
+        top__count_i := bottom__count_i;
+        bottom__count_i := t__count_i;
+        restart loop_convergents;
+    } end loop_convergents;
+    k__count_i := ((bound__count_i - q0__count_i) / q1__count_i).round_toward_negative();
+    low__bounded_fraction := bounded_fraction_made__bounded_fraction((WHOLE__COUNT_I * (q0__count_i + (k__count_i * q1__count_i))) + (p0__count_i + (k__count_i * p1__count_i)),
+        q0__count_i + (k__count_i * q1__count_i));
+    high__bounded_fraction := bounded_fraction_made__bounded_fraction((WHOLE__COUNT_I * q1__count_i) + p1__count_i, q1__count_i);
+    start context_order if bounded_fraction_compared__count_i(low__bounded_fraction, high__bounded_fraction) > 0 {
+        twice__bounded_fraction := low__bounded_fraction;
+        low__bounded_fraction := high__bounded_fraction;
+        high__bounded_fraction := twice__bounded_fraction;
+        leave context_order;
+    } end context_order;
+    return low__bounded_fraction if method__count_i == 0;
+    return high__bounded_fraction if method__count_i == 1__count_i;
+    return low__bounded_fraction if (method__count_i == 2__count_i) and (x__bounded_fraction.numerator__count_i > 0);
+    return high__bounded_fraction if method__count_i == 2__count_i;
+    return high__bounded_fraction if (method__count_i == 3__count_i) and (x__bounded_fraction.numerator__count_i > 0);
+    return low__bounded_fraction if method__count_i == 3__count_i;
+    twice__bounded_fraction := bounded_fraction_sum__bounded_fraction(x__bounded_fraction, x__bounded_fraction);
+    side__count_i := bounded_fraction_compared__count_i(twice__bounded_fraction, bounded_fraction_sum__bounded_fraction(low__bounded_fraction, high__bounded_fraction));
+    return low__bounded_fraction if side__count_i < 0;
+    return high__bounded_fraction if side__count_i > 0;
+    return low__bounded_fraction if (low__bounded_fraction.numerator__count_i rem 2__count_i) == 0;
+    return high__bounded_fraction if (high__bounded_fraction.numerator__count_i rem 2__count_i) == 0;
+    return low__bounded_fraction if (low__bounded_fraction.denominator__count_i rem 2__count_i) == 0;
+    return high__bounded_fraction;
+}
+
+function bounded_fraction_kept__bounded_fraction(value__bounded_fraction, low__bounded_fraction, high__bounded_fraction) {
+    variable fraction_not_below_its_low__count_i range 0 .. 1__count_i := bounded_fraction_compared__count_i(value__bounded_fraction, low__bounded_fraction);
+    variable fraction_not_above_its_high__count_i range 0 .. 1__count_i := bounded_fraction_compared__count_i(high__bounded_fraction, value__bounded_fraction);
+    return value__bounded_fraction;
+}

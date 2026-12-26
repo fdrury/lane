@@ -212,13 +212,9 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         record[0].message.contains("no format shows one"),
         "{record:#?}"
     );
-    let fraction = diags("procedure show(speed__count_r) {\n    write_output(\"{speed__count_r}\");\n    return;\n}\n");
-    assert!(
-        fraction
-            .iter()
-            .any(|d| d.code == "L0860" && d.message.contains("`_r` number")),
-        "{fraction:#?}"
-    );
+    // A bounded fraction shows as `numerator/denominator` (LN-066).
+    let fraction = diags("procedure show(speed__count_r range 0 .. 9__count_r denominator 10) {\n    write_output(\"{speed__count_r}\");\n    return;\n}\n");
+    assert!(fraction.is_empty(), "{fraction:#?}");
     // A fixed-point value shows its exact decimal (LN-108).
     let fixed = diags("procedure show(speed__count_q range 0.0 .. 9.0__count_q delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
     assert!(fixed.is_empty(), "{fixed:#?}");

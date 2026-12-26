@@ -96,6 +96,9 @@ pub enum Kw {
     // A wrapping range (LN-028), after its bounds: `range 0 ..
     // 359__degrees_i wrapping`.
     Wrapping,
+    // A bounded fraction's largest denominator (LN-066), after its
+    // range: `range 0 .. 10__ratio_r denominator 1_000`.
+    Denominator,
     // A choice whose members are in order (LN-300): `ordered choice Gear
     // { ... }`. A keyword only where types are declared (K11).
     Ordered,
@@ -354,6 +357,10 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;`, whose
     // arithmetic is written `+%`, `-%` and `*%`.
     current("wrapping", KeywordKind::Declaration, Kw::Wrapping),
+    // A bounded fraction's largest denominator (LN-066), after its range:
+    // `variable gear__ratio_r range 0 .. 10__ratio_r denominator 1_000 :=
+    // 0;`.
+    current("denominator", KeywordKind::Declaration, Kw::Denominator),
     // A set's sort order (R103), after its name and capacity:
     // `variable common__letter_count_set[26] order (count__count_i
     // descending, letter__character ascending) := {};`, or `order
@@ -528,8 +535,7 @@ pub fn number_name(name: &str) -> Result<(&str, char), String> {
         && !unit.contains("__")
         && !unit.ends_with('_');
     match letter {
-        "i" | "q" | "f" if ok_unit => Ok((unit, letter.as_bytes()[0] as char)),
-        "r" if ok_unit => Err("a bounded fraction (`_r`) is not built yet (LN-066)".to_string()),
+        "i" | "q" | "r" | "f" if ok_unit => Ok((unit, letter.as_bytes()[0] as char)),
         "n" => Err(
             "a number is never null, so its name has no `_n`: `5__metres_i`".to_string(),
         ),
@@ -1253,6 +1259,9 @@ fn lex_in(
                             'q' if exponent.is_some() => Some(format!(
                                 "`{number}__{name}` is fixed point (`_q`), which writes every digit: no exponent"
                             )),
+                            'r' if exponent.is_some() => Some(format!(
+                                "`{number}__{name}` is a fraction (`_r`), which writes every digit: no exponent"
+                            )),
                             'f' if !is_decimal => Some(format!(
                                 "`{number}__{name}` is a float (`_f`), which shows its fractional part: `{}.0{}__{name}` (R60)",
                                 &source[start..mantissa_end],
@@ -1816,7 +1825,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 64] = [
+    const ALL_KW: [Kw; 65] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1881,6 +1890,7 @@ mod tests {
         Kw::Ordered,
         Kw::As,
         Kw::Wrapping,
+        Kw::Denominator,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1949,6 +1959,7 @@ mod tests {
             Kw::Ordered => 61,
             Kw::As => 62,
             Kw::Wrapping => 63,
+            Kw::Denominator => 64,
         }
     }
 

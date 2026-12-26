@@ -160,7 +160,7 @@ keyword = source_keyword | proof_keyword | declarations_keyword .
 
 (* The keywords of source text, reserved everywhere. *)
 source_keyword = "all" | "and" | "as" | "ascending" | "choice" | "compare" | "constant"
-        | "delta" | "descending" | "else" | "encoding"
+        | "delta" | "denominator" | "descending" | "else" | "encoding"
         | "end" | "equals" | "false" | "first" | "for"
         | "function" | "gives" | "if" | "in"
         | "is" | "last" | "leave" | "lib" | "local" | "mod" | "narrow"
@@ -466,8 +466,13 @@ Sizes = "[" Expression [ ":" Expression { "," name ":" Expression }
    the bounds makes the range a circle (LN-028): `range 0 .. 359__degrees_i
    wrapping`, whose arithmetic is `+% -% *%`. Checked: on a whole number
    or fixed-point value that can't be null (L1280), of 2 to 2^61 values
-   (L1281), before a delta (L1289). *)
-Range = "range" ( "?" | HeaderExpression ".." HeaderExpression [ "wrapping" ] ) .
+   (L1281), before a delta (L1289). A bounded fraction (`_r`, LN-066)
+   writes its largest denominator after its bounds: `range 0 ..
+   10__ratio_r denominator 1_000`. Checked: every fraction has both
+   (L1296), the bound is 1 to 2_147_483_647 (L1296), and only a
+   fraction has one (L1297). *)
+Range = "range" ( "?" | HeaderExpression ".." HeaderExpression [ "wrapping" ]
+                  [ "denominator" HeaderExpression ] ) .
 
 (* A fixed-point value's delta, the step between its values (LN-108):
    `delta 0.01`, `delta 1/256`. A header expression, as a range's bounds

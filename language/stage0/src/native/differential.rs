@@ -1148,32 +1148,28 @@ procedure main(void) {
     assert_eq!(error_at(&o), ("L1011".to_string(), 11), "{}", o.stderr);
 }
 
-/// Fractions (`_r`) are held as whole numbers on every engine until
-/// bounded fractions are built (LN-066, LN-382).
+/// Bounded fractions (`_r`, LN-066) agree natively: exact arithmetic,
+/// a rounding to the bound, and a fraction parameter and result.
 #[test]
 fn fractions_match_the_vm() {
-    let src = "constant TWO__COUNT_I := 2__count_i;
-constant THREE__COUNT_R := 3__count_i;
-
-function half__count_r(x__count_r) {
-    return (x__count_r / TWO__COUNT_I).round_toward_zero();
+    let src = "function half__count_r(x__count_r range 0 .. 10__count_r denominator 10)
+        range 0 .. 5__count_r denominator 20 {
+    return x__count_r / 2__count_i;
 }
 
 procedure main(void) {
-    variable speed__count_r := THREE__COUNT_R;
-    variable xs__count_r[2__count_i] := { all := THREE__COUNT_R };
-    speed__count_r := (speed__count_r / TWO__COUNT_I).round_toward_zero();
-    write_output(speed__count_r);
-    write_output(\" \");
-    speed__count_r := (speed__count_r * THREE__COUNT_R) + xs__count_r[last];
-    write_output(speed__count_r);
-    write_output(\" \");
-    write_output(half__count_r(THREE__COUNT_R));
-    write_output(\"\\n\");
+    variable speed__count_r range 0 .. 10__count_r denominator 10 := 3__count_r;
+    variable h__count_r range 0 .. 5__count_r denominator 20 := 0;
+    speed__count_r := (speed__count_r / 4__count_i).round_nearest_even();
+    write_output(\"{speed__count_r} \");
+    speed__count_r := (speed__count_r * 3__count_i) + 1__count_r;
+    write_output(\"{speed__count_r} \");
+    h__count_r := half__count_r(speed__count_r);
+    write_output(\"{h__count_r}\\n\");
     return;
 }
 ";
-    ok("fractions", src, "main", &[], "1 6 1\n");
+    ok("fractions", src, "main", &[], "3/4 13/4 13/8\n");
 }
 
 #[test]

@@ -820,6 +820,8 @@ pub enum RangeSpec {
         span: Span,
         /// The word `wrapping`, if written (LN-028).
         wrapping: Option<Span>,
+        /// A bounded fraction's `denominator D` (LN-066), if written.
+        denominator: Option<Box<Expr>>,
     },
     Calculated {
         span: Span,

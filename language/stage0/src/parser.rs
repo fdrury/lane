@@ -1902,6 +1902,7 @@ impl<'a> Parser<'a> {
                 low,
                 high,
                 wrapping: None,
+                denominator: None,
             }));
         }
         self.expect(
@@ -1911,11 +1912,25 @@ impl<'a> Parser<'a> {
         let high = self.header_expr()?;
         // A wrapping range (LN-028): `range 0 .. 359__degrees_i wrapping`.
         let wrapping = self.at_kw(Kw::Wrapping).then(|| self.bump().span);
+        // A bounded fraction's denominator (LN-066): `range 0 ..
+        // 10__ratio_r denominator 1_000`.
+        let denominator = if self.at_kw(Kw::Denominator) {
+            self.bump();
+            Some(Box::new(self.header_expr()?))
+        } else {
+            None
+        };
+        let end = denominator
+            .as_ref()
+            .map(|d| d.span)
+            .or(wrapping)
+            .unwrap_or(high.span);
         Ok(Some(RangeSpec::Bounds {
-            span: start.to(wrapping.unwrap_or(high.span)),
+            span: start.to(end),
             low,
             high,
             wrapping,
+            denominator,
         }))
     }
 

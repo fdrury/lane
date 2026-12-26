@@ -157,8 +157,8 @@ function parsed__parsed_leg(line__log_line);
   `at__index_i - first` is how far a position is from the start, and that count is what is
   printed: `{at__index_i}` is L0867. Run-time messages say `first + 4 is past last (first + 2)`.
   Declare every other unit in a recipe (L0710).
-- A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), or `_f` (float,
-  binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
+- A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), `_r`
+  (bounded fraction, below), or `_f` (float, binary64, or binary32 by its unit's recipe). Nullable adds `_n`, always last: `best__count_i_n`,
   `found__flag_n`; on an array it marks the elements (`signals__count_i_n[729__count_i]`). A choice, record, outcome, or text type value has its
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
@@ -340,6 +340,11 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.0
   wrapping`, before any `delta`. On it only `+% -% *%` (onto the circle) and `== !=`;
   plain `+`, `<`, `minimum` are L1282. `shortest_difference(a, b)` is the signed shortest
   way round (-180 to 179 for 360 values); `to_plain(x)` leaves the circle (else L1283).
+- A bounded fraction (`_r`, LN-066) is exact: `variable g__ratio_r range 0 .. 10__ratio_r
+  denominator 1_000 := 1__ratio_r / 3__count_i;`. `+ - * /` and comparisons are exact; a store
+  whose denominator may not fit names its rounding (`(a__ratio_r + b__ratio_r).round_nearest_even()`,
+  else L1291), the nearest fraction inside the bound. A whole number becomes one exactly; one
+  becomes a whole number by a rounding (L1292). A hole shows `7/3`. Locals, parameters and results only.
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==`, so never
   `minimum` or `maximum` (L0881) or `absolute_value` (L0834): a clamp or a band is an
   `on compare` (`clamped__metres_f`). `square_root(x)` gives the root's unit (`square_metres`

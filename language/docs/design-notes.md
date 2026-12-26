@@ -172,7 +172,7 @@ a real name carries its unit (L0406).
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned (LN-142) |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
-| R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). The compiler also takes none for `byte`. | Decided; `_i`, `_q` and `_f` implemented. `_r` is decided, not yet built (LN-066): `_r` names and arithmetic check and run with no rational meaning, and only a hole refuses one (L0860) |
+| R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). The compiler also takes none for `byte`. | Decided; `_i`, `_q` and `_f` implemented. `_r` is implemented in stage 0 on every engine and natively as a local, a parameter or a result (5.1, LN-066; not yet built elsewhere, LN-1898) |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
 | R72 | Input/output and utilities such as `write_output` and `read_file` come from standard-library packages that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library packages don't yet (LN-125) |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
@@ -238,7 +238,6 @@ points at its entry in the register.
 | No package-level variables, and no `global` | LN-545 |
 
 | Tasks are steps, with shared values, channels, and a health step (built on the VM, 11.1), timed by `lane timing` (12.3); still to build: budgets enforced by the kernel, coupling coverage, the kernel and native code, time tables, and multicore | LN-500 to LN-512 |
-| Bounded fractions (`_r`) are built | LN-066 |
 
 
 ---
@@ -723,8 +722,12 @@ unit (stage 0 allows `variable x := 1__count_i;`) takes its starting value's.
   dimension, and a different scale or offset converts (R25, R101);
   `*` and `/` combine units. Its **range** (R22, R98) is part of its
   declaration: what may be stored, checked by the range checker (5.2),
-  not how it is held or which operators apply. `_r` is not supported by
-  any engine yet.
+  not how it is held or which operators apply.
+- **Bounded fractions** (`_r`, LN-066, 5.1): a numerator and a
+  denominator in lowest terms, the denominator at most the bound its
+  declaration says, held as a record of two whole numbers on every
+  engine. `+ - * /` and comparisons are exact, and a store that may not
+  fit names its rounding.
 - **Fixed point** (`_q`, LN-108, 5.1): a whole number of steps of its
   declared delta, held and computed as a whole number on every engine.
   The delta is part of its unit's scale for the unit checker, so `+`,
@@ -960,9 +963,74 @@ Every number's name ends with a letter that says which one it uses
      offset is an encoding's, LN-207, or a reading's, R101). Fixed point
      on a circle (a heading of 0.00 to 359.99 degrees) is a wrapping
      range (5.7).
-3. **Bounded fractions** (`_r`): a fraction whose denominator has a
-   declared maximum. Decided to build (LN-066); the exact design is not
-   yet written.
+3. **Bounded fractions** (`_r`, LN-066; implemented in stage 0 on every
+   engine and natively): a fraction whose denominator has a declared
+   maximum. A gear ratio of 7/3, a third of a turn, or a scale of
+   1000/1024 is held exactly, where fixed point would round it.
+   - **Declaration.** A fraction says its range and the largest
+     denominator it holds: `variable gear__ratio_r range 0 .. 10__ratio_r
+     denominator 1_000 := 1__ratio_r;` (L1296 without them). The bound is
+     a whole number from 1 to 2_147_483_647, so a sum or product of two
+     fractions stays inside 64 bits. A constant takes its denominator
+     from its value: `constant THIRD__RATIO_R := 1__ratio_r / 3__count_i;`.
+     `denominator` on a name that isn't a fraction is L1297 (LN-1895).
+   - **Literals.** A named number ending `_r` is a fraction, exactly:
+     `3__ratio_r`, `0.125__ratio_r` (1/8). A third is written as one:
+     `1__ratio_r / 3__count_i`.
+   - **Exact arithmetic.** `+`, `-`, `*`, `/` and negation are exact. A
+     result is stored as it is when its denominator surely fits where it
+     goes; the compiler bounds it from the names: a fraction's declared
+     bound, 1 for a whole number, a literal's own, both bounds multiplied
+     for `+`, `-` and `*`, and the dividend's times the divisor's largest
+     numerator for `/`. Halving a fraction of denominator 100 into one of
+     200 needs no word; adding two of 1_000 into one of 1_000 does
+     (L1291, LN-1896).
+   - **Rounding names its direction.** Where a value may not fit, the
+     store names one of the five roundings every rounding in Lane names:
+     `c__ratio_r := (a__ratio_r + b__ratio_r).round_nearest_even();`. It
+     gives the nearest fraction whose denominator is inside `c`'s bound
+     (the neighbours in the Farey sequence of that order, found by the
+     continued fraction); a tie goes to the even numerator, or else the
+     even denominator, which for denominator 1 is the whole numbers'
+     ties-to-even (LN-1900). `round_toward_negative` and
+     `round_toward_positive` give the neighbour below or above,
+     `round_toward_zero` and `round_away_from_zero` the one on that side
+     of zero. π, 3.141_59, rounded to a denominator of 7 is 22/7 to
+     nearest, 22/7 up, and 3/1 down. A rounding is written only where its
+     value is stored (L1294), as a whole division's is.
+   - **Whole numbers.** A whole number becomes a fraction where it meets
+     one, exactly (LN-1899): `c__ratio_r := a__ratio_r + n__ratio_i;`. A
+     fraction becomes a whole number only by a rounding (L1292):
+     `w__ratio_i := c__ratio_r.round_toward_zero();`.
+   - **Comparing.** `<`, `<=`, `>`, `>=`, `==` and `!=` compare exactly.
+   - **Holes.** A hole shows a fraction in lowest terms as
+     `numerator/denominator`: `7/3`, `-1/2`, `4/1` (LN-1897). A hole with
+     a format doesn't take one yet (L1295).
+   - **Units.** A fraction keeps its unit: `+`, `-`, comparing and
+     storing need one unit; `*` and `/` a count on one side, and a
+     fraction over one of its own unit is a count (L1293).
+   - **Ranges.** A store into a fraction's range is checked when the
+     program runs, and stops with L1020 outside it, unless the value's
+     bounds already fit.
+   - **How it runs.** `fractions.rs` rewrites each fraction, before the
+     checker, into a `bounded_fraction` record (numerator and denominator
+     in lowest terms) and its operators into calls of Lane functions
+     written once (`fractions.lane`), which every later pass and engine
+     already knows: so the VM and native code agree by construction.
+   - Compared: Scheme and Haskell have exact rationals with no bound, so
+     their storage grows as they compute; Python's `Fraction` adds
+     `limit_denominator`, the same nearest-fraction search, as a call;
+     Ada and SPARK have none, and use fixed point with a `delta`; MATLAB's
+     `rat` finds a fraction only as a function. Lane bounds the
+     denominator in the declaration, so storage is known, and names each
+     rounding where it happens.
+   - **Not yet:** a fraction as a record's field, an outcome's payload,
+     an array's element, at file level, from another module, or
+     nullable; fixed point and floats meeting a fraction; products of two
+     other units and readings; the built-ins and hole formats; a proven
+     build, which refuses the unproved checks inside the fraction
+     functions; and 128-bit intermediates, so an exact step past 64 bits
+     stops (L1020) though its rounded result would fit (LN-1898).
 4. **Floating point** (`_f`), allowed but discouraged (R59): a lint
    warns wherever fixed point or fractions would meet the declared range
    and accuracy (not built). The rules (R116, LN-025, LN-202),
@@ -3298,7 +3366,8 @@ constant LABEL__TEXT := "volts";
     JavaScript show the shortest text that reads back as the same float
     (`0.1`, but `0.30000000000000004` for `0.1 + 0.2`), and C's `%f` six
     places, rounded; each is a hidden rounding rule a reader must know.
-    Lane makes the rule visible at the hole. A byte, an `_r` number, a
+    Lane makes the rule visible at the hole. An `_r` number shows as
+    `numerator/denominator`, exact (5.1). A byte, a
     bit pattern, a flag, a choice, and a record have none either, and
     are L0860. Flags and choices could have had a default
     (`true`, the member's name), but a flag's `true` rarely says what it
@@ -5201,8 +5270,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   length; a view of more holds a window of each row it takes, and a
   column the element of each row (10.4, LN-272).
 
-- **Not yet:** bounded fractions (`_r`) and the prover (LN-066,
-  LN-080). Quantity kinds and declared operations are not part of
+- **Not yet:** the prover (LN-080), and bounded fractions (`_r`)
+  outside locals, parameters and results (LN-1898). Quantity kinds and declared operations are not part of
   Lane (LN-070, R4).
 - **Speed:** a release build is about 5× faster than debug.
 

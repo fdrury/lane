@@ -31,6 +31,7 @@ mod fixed;
 mod floats;
 mod flow;
 mod formats;
+mod fractions;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -85,6 +86,8 @@ mod tests_fixed;
 mod tests_floats;
 #[cfg(test)]
 mod tests_formats;
+#[cfg(test)]
+mod tests_fractions;
 #[cfg(test)]
 mod tests_help;
 #[cfg(test)]
@@ -394,6 +397,9 @@ pub fn check_parsed_in(
     // R56: named dimensions are checked, and every named index becomes
     // the positional form the rest of the compiler reads.
     diags.extend(dims::resolve(&mut program));
+    // LN-066: bounded fractions are checked, and become records and calls
+    // of the Lane functions their operators stand for.
+    diags.extend(fractions::lower(&mut program));
     // LN-484: each hole's format, from the project's own bakery (LN-526).
     diags.extend(formats::resolve(&mut program, formats));
     // R109: a constant without a written size takes its value's.
