@@ -4225,7 +4225,9 @@ loop bounds to such tools instead).
   6. RISC-V
 
   WebAssembly is a target too: its structured control flow matches
-  contexts, and it would enable a browser playground.
+  contexts, and it would enable a browser playground. FPGA logic is a
+  target by direct synthesis: `lane fpga` writes Verilog for a pure
+  function, straight from the IR (13.12, LN-890).
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
   Stage 2 must reproduce Stage 1's output byte for byte. Diverse
   double-compiling addresses "trusting trust". The plan, its subset,
@@ -5762,6 +5764,123 @@ Example (`lane ir day01.lane --main solve`, 2015 day 1):
 failures
   failure#0 L0504 "`solve` ended without `return`"
 ```
+
+### 13.12 FPGA synthesis (LN-890, implemented in stage 0)
+
+`lane fpga <file> --top <function> [-o out.v] [--proven]` writes
+synthesizable Verilog-2005 for one pure function, by direct synthesis:
+from the Lane IR straight to hardware, with no C and no HLS tool in
+between (the owner's decision, LN-890). The mapping in full, what is
+not built, and the comparison with Vitis HLS, Intel HLS, Clash, Chisel,
+Bluespec and VHDL are in
+[proposals/fpga-synthesis.md](proposals/fpga-synthesis.md).
+
+```
+function scaled__count_i(a__count_i range 0 .. 99__count_i, b__count_i range 1__count_i .. 99__count_i)
+        range 0 .. 9_801__count_i {
+    return a__count_i * b__count_i;
+}
+```
+
+becomes a module with `input wire [6:0] a__count_i`, `input wire [6:0]
+b__count_i` and `output wire [13:0] scaled__count_i`: every width is the
+range's.
+
+- **From the IR** (`src/fpga/`), not the typed tree: the IR is the one
+  form every engine reads (13.11), and it holds every decision the
+  hardware needs: which checks are kept, each conversion's factor and
+  rounding, each slot's range, and the loops. The IR is run with graph
+  nodes for values; where paths meet, each slot becomes a multiplexer
+  chosen by the paths' conditions; a call is inlined.
+- **Widths.** Every node has an exact interval from its operands' (for
+  `+`, `-` and `*` exactly), and its width is the fewest
+  two's-complement bits that hold it. Nothing wraps, as nothing does in
+  Lane (5.3). A port is unsigned when its range starts at 0 or above
+  (`range 0 .. 120` is 7 bits), signed otherwise. A comparison the
+  intervals decide is a constant, and a test such as `i < 8` narrows
+  `i` on its path, as the ranges do (5.2a). A value beyond 128 bits is
+  refused (L1204).
+- **Numbers.** Whole numbers, fixed point (its stored whole number:
+  a delta of 1/2^k rescales with a shift and a rounding step, a decimal
+  delta with a constant multiply and divide), flags, characters, bytes,
+  bit patterns (wrapping arithmetic, and shifts and rotations by a
+  constant), and choices (a member's position). A division by a
+  constant needs no divider: a shift for a power of two, otherwise a
+  multiply by a constant and a shift, then the rounding's fix-up, as C
+  compilers divide. A float is refused
+  (L1200), as decided; so are text, collections, records, outcomes and
+  nullable values for now.
+- **A function with no loop is combinational**: the result follows the
+  inputs.
+- **A loop is a state machine.** Each loop start (the target of a jump
+  back) is a state, and one clock cycle runs one pass: from a state to
+  the next loop start, or to the `return`. A called function's loop
+  joins the caller's machine, the caller's pending values held in
+  registers. Each slot live at a loop start is a register, as wide as
+  the union of what is written to it: the segments run again until
+  nothing changes, each register starting at 0 and growing to hold what
+  the last run wrote; a bound still growing after three runs jumps to
+  the slot's declared range (or 64 bits), and later runs narrow it while
+  every write still fits (abstract interpretation with widening). The
+  module has `clock`, `reset__flag` (synchronous), `start__flag`,
+  `busy__flag` and `done__flag`: the inputs are read in the cycle
+  `start__flag` is set, `done__flag` is set for one cycle when the
+  result is ready, and the result holds until the next `done__flag`.
+  `summed__count_i` of the tests takes n + 2 cycles for n passes.
+- **Arrays** local to the function, and module-level constant arrays,
+  are register files: one register per element, an index a
+  multiplexer, a store an enable per element. A for-each and
+  `restarts() < N` loops work over them.
+- **Run-time checks.** Where the IR keeps a check (division by zero, a
+  range, an index, overflow beyond 64 bits, a proof line in a
+  development build) and the circuit's intervals can't rule it out, the
+  module has a `fault__flag` output: set when a check fails, the result
+  then 0. A state machine stops at once with `done__flag`, and
+  `fault__flag` stays set until reset (a Lane program stops at a failed
+  check, so the hardware does too). A divisor that could be 0 is
+  replaced by 1, so no value is ever undefined. A module with no check
+  left has no `fault__flag`; `--proven` builds the program as a proven
+  build lowers it and refuses while any check remains (L1205).
+- **Refused** with a diagnostic naming what isn't supported: a float,
+  text, a collection, a record or nullable value (L1200); a procedure
+  or a call of one, input and output, views, whole-array operations, an
+  array as the top function's parameter or result, a module-level
+  variable, a shift by an amount not known when compiling (L1201); a
+  `--top` that isn't a function (L1202); recursion (L1203).
+- **Verified** by differential tests (`src/fpga/tests.rs`): each test
+  function runs on the VM and as the circuit Yosys synthesizes from the
+  Verilog, simulated gate by gate from its BLIF netlist
+  (`src/fpga/blif.rs`); every result and every fault must match. The
+  tests cover combinational arithmetic with every rounding, signed
+  ranges, decimal and binary fixed point, choices and calls, counted,
+  for-each and `-- decreases` loops, a call of a looping function
+  inside an expression, register files, bit patterns, and faults in
+  combinational and sequential designs. Yosys is YoWASP's build (Yosys
+  0.72 as WebAssembly, `pip install --user yowasp-yosys`, no
+  administrator rights), found as `$LANE_YOSYS`, on the path, or in
+  Python's user scripts folder; without it the tests say so and pass.
+- **Synthesis numbers** (Yosys 0.72: `synth` with generic gates,
+  `synth_ice40`, `synth_ecp5`; examples from the tests, 2026-12-25):
+
+  | Function | Kind | Generic cells (FFs) | iCE40 LUT4 / carry / FF | ECP5 LUT4 / CCU2C / FF / DSP |
+  |---|---|---|---|---|
+  | `scaled`: 7-bit times 7-bit | comb | 245 (0) | 103 / 8 / 0 | 0 / 0 / 0 / 1 |
+  | `mixed`: guard, `if`, a divider, `rem` | comb | 712 (0) | 199 / 90 / 0 | 68 / 62 / 0 / 1 |
+  | `stepped`: decimal fixed point, rounded | comb | 1,729 (0) | 718 / 120 / 0 | 21 / 71 / 0 / 6 |
+  | `summed`: counted loop, n up to 20 | FSM | 149 (33) | 46 / 22 / 33 | 24 / 13 / 33 / 0 |
+  | `gcd`: Euclid, 8-bit, a divider | FSM | 494 (29) | 137 / 102 / 29 | 115 / 80 / 29 / 0 |
+  | `histogram`: 4-entry register file | FSM | 137 (35) | 68 / 5 / 35 | 74 / 5 / 37 / 1 |
+
+  The decimal conversion's division by 1,000 is a 24-by-26-bit
+  multiply, small on ECP5's multipliers and large in iCE40 LUTs (no
+  `-dsp`).
+- **Waiting on the owner**, built as the first option meanwhile:
+  whether a module with no check left keeps a `fault__flag` (LN-1800),
+  what a failed check does (LN-1801), the handshake (LN-1802), a
+  choice's encoding (LN-1803), and VHDL beside Verilog (LN-1804).
+- **Not built yet** (LN-1805): unrolling constant-count loops, block RAM
+  for large arrays, array ports, records, VHDL output, and tasks as
+  parallel processes with channels as FIFOs (11.1).
 
 ---
 
