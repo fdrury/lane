@@ -693,7 +693,7 @@ that decreases, settled together with `requires` and `ensures`. Settled
 as `-- recursion <= N;` (LN-550).
 
 #### LN-066: Bounded fractions (`_r`)
-- Status: decided (owner, 2026-11-26): build bounded fractions (`_r`)
+- Status: fixed (7a19847): bounded fractions as locals, parameters and results: `range LOW .. HIGH denominator D` (L1296, L1297), exact `+ - * /` and comparisons, a store that may not fit names one of the five roundings to the nearest fraction inside the bound (L1291, L1294), whole numbers in exactly and out by a rounding (L1292), holes show `7/3`, units kept (L1293); lowered to a record and Lane functions, so the VM and native code agree; decisions LN-1895 to LN-1897, LN-1899 and LN-1900, not built (with `_q` conversions) LN-1898
 - Source: notes OQ 1
 - Rules: R70
 
@@ -9561,7 +9561,7 @@ Found while writing `reference-card.md` (LN-480) and checking every
 code block on it with `lane check`, as a small model would meet them.
 
 #### LN-730: `lane check` passes `_q` and `_r` values that no engine runs
-- Status: fixed in part: `_q` runs on every engine (LN-108), and a decimal literal where a whole number goes is L0305 when checking; `_r` still checks and doesn't run
+- Status: fixed (7a19847): `_q` runs on every engine (LN-108), and so does `_r` (LN-066); an `_r` declaration without its range and denominator is L1296
 - Source: reference card (LN-480)
 - Rules: R70, R86; related LN-066
 
@@ -13624,3 +13624,106 @@ operation becomes inside 64 bits, so the ranges prove it and native
 code has no check. Expected: 128-bit arithmetic for a larger circle
 (R86 already holds 128 bits), and a product on fixed point that keeps
 the delta (a count times a heading).
+
+#### LN-1895: How a bounded fraction is declared
+- Status: decision needed (built as (a), 7a19847)
+- Source: building LN-066, 2026-12-26
+- Rules: R22, R70; LN-066
+
+LN-066 decided bounded fractions and left their form open. Built: the
+word `denominator` and the largest denominator after a fraction's
+range: `variable gear__ratio_r range 0 .. 10__ratio_r denominator 1_000
+:= 1__ratio_r;`, the bound from 1 to 2_147_483_647 (L1296). A constant
+takes its denominator from its value. Options: (a) as built, beside
+the range, as a fixed-point value's `delta` is; (b) the bound in the
+unit's recipe, `unit ratio fraction 1_000;`, as a float's width is the
+unit's (LN-620): written once, but every fraction of a unit then has
+one bound; (c) a resolution, `step 1/1000`, which reads like fixed
+point's delta though a fraction of bound 1_000 also holds 1/3.
+Compared: Python's `Fraction.limit_denominator(1000)` names the bound
+at each call; Scheme and Haskell have none. Recommended: (a).
+
+#### LN-1896: When a fraction's arithmetic names a rounding
+- Status: decision needed (built as (a), 7a19847)
+- Source: building LN-066, 2026-12-26
+- Rules: R25, R104; LN-066
+
+Built: `+ - * /` are exact, and a store names a rounding only when the
+value's denominator may not fit its place: the compiler bounds it from
+the names (a fraction's declared bound, 1 for a whole number, both
+bounds multiplied for `+ - *`, the dividend's times the divisor's
+largest numerator for `/`), and L1291 asks for one past it. Halving a
+fraction of denominator 100 into one of 200 is exact with no word;
+adding two of 1_000 into one of 1_000 needs `.round_nearest_even()`.
+Options: (a) as built; (b) every store of arithmetic names a rounding,
+simpler to state but noisy where nothing can round; (c) every store
+rounds to nearest silently, LN-066's first wording ("results rounded
+to the nearest such fraction"), against R25's rule that each rounding
+names its direction. Recommended: (a).
+
+#### LN-1897: How a hole shows a fraction
+- Status: decision needed (built as (a), 7a19847)
+- Source: building LN-066, 2026-12-26
+- Rules: R60, LN-253; LN-066
+
+Built: a hole shows a fraction in lowest terms as
+`numerator/denominator`, the sign on the numerator: `7/3`, `-1/2`, and
+a whole value as `4/1`. Options: (a) as built, one form for every
+value, so a reader or a program parsing the output never meets a
+second; (b) a whole value as `4`, as Scheme and Python print it; (c) a
+mixed number, `2 1/3`; (d) a decimal by a format, `{x__ratio_r:places_3}`,
+which a format can add later beside (a). Recommended: (a).
+
+#### LN-1898: What bounded fractions don't do yet
+- Status: open
+- Source: building LN-066, 2026-12-26
+- Rules: R70, R96; LN-066
+
+A fraction is built as a local, a parameter or a result. Not yet
+(L1290): a record's field, an outcome's payload, an array's element, a
+file-level constant, a fraction from another module, a nullable one,
+and fixed point or a float meeting a fraction (a conversion to and from
+`_q` by a rounding). Not yet (L1293, L1295): products of two units
+other than a count, fractions of a reading scale, the built-ins
+(`absolute_value`, `minimum`, `maximum`), and a format in a hole. The
+fraction functions in `fractions.lane` work in 64 bits, so an exact
+intermediate whose numerator or denominator passes 2^63 stops with
+L1020 inside them, though its rounded result would fit; and a value
+outside a fraction's range stops with L1020 at a line of
+`fractions.lane` (`fraction_not_below_its_low__count_i`), not at the
+store. A proven build (`--proven`) refuses a program with a fraction:
+the checks inside `fractions.lane` (its loops' measures, its divisions,
+its stores) aren't proved, and each is reported (L0853, L0917).
+Expected: each of these, a coded run-time error (L1100) that names the
+fraction and points at its store, 128-bit intermediates, the fraction
+functions proved once, and the fuzzer generating fractions.
+
+#### LN-1899: Whole numbers into fractions
+- Status: decision needed (built as (a), 7a19847)
+- Source: building LN-066, 2026-12-26
+- Rules: R25; LN-066
+
+Built: a whole number becomes a fraction wherever it meets one, with no
+word, since it is one exactly (denominator 1): `c__ratio_r := a__ratio_r
++ n__ratio_i;`. A division of whole numbers stored as a fraction is
+the fraction's, exact: `third__ratio_r := x__ratio_i / 3__count_i;`
+needs no rounding. The other way, a fraction becomes a whole number
+only by a rounding (L1292). Options: (a) as built; (b) a word for the
+widening too, `to_fraction(n__ratio_i)`, as Ada converts between
+numeric types by name: explicit, but nothing can be lost. Recommended:
+(a).
+
+#### LN-1900: Which fraction a tie rounds to
+- Status: decision needed (built as (a), 7a19847)
+- Source: building LN-066, 2026-12-26
+- Rules: R104; LN-066
+
+`.round_nearest_even()` gives the nearer of the two fractions either
+side of a value with a denominator inside the bound (its neighbours in
+the Farey sequence of that order). Built: at a tie, the one with the
+even numerator, or else the one with the even denominator. Two
+neighbours never both have even numerators, nor both odd numerators and
+odd denominators, so the rule always picks one, and for a bound of 1 it
+is the whole numbers' ties-to-even. Options: (a) as built; (b) the one
+with the smaller denominator, the simpler fraction; (c) the one
+toward zero. Recommended: (a).
