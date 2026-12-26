@@ -2867,7 +2867,7 @@ A real nesting level (parentheses, blocks) beyond the limit means split the expr
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out; to be built
+- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; still to build: patterns known only when running (LN-1836); the shape questions are LN-1830 to LN-1835
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
@@ -8564,7 +8564,7 @@ Messages, collation and number formats; blocks `sort`, `comm`, `join`,
 `numfmt`, and messages outside the C locale.
 
 #### LN-180: Regular expressions
-- Status: open
+- Status: open; the matcher is built (LN-476, abf3bbd), but `csplit`, `expr :`, `nl -b p` and `tac -r` take their pattern when running, which waits for LN-1836; what `grep` and `sed` need besides is LN-1838
 - Source: coreutils blocker
 
 Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
@@ -14163,3 +14163,186 @@ for proof lines) and refuses while the hardware keeps any check
 (LN-552: each `requires` at each call, each `ensures` and loop line);
 the FPGA command doesn't run that yet, so a `decreases` it couldn't
 prove isn't reported there.
+
+## Regular expressions build
+
+Building LN-476 (design notes 10.6a): each naming or shape question the
+owner's decision left open was settled the way the existing rules
+point, built that way as option (a), and is listed here for the owner.
+
+#### LN-1830: How a pattern search is named, and how its syntax is chosen
+- Status: decision needed (built as: `find_basic`, `find_extended` and the two backtracking names, abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: R85, R21; LN-476
+
+LN-476 decided POSIX basic and extended syntax, but not how a program
+says which, or how it writes a pattern. Options: (a) as built: the
+syntax is in the method's name, a text helper like `find`, and the
+pattern is a literal or a constant: `line__text.find_basic("^\\([a-z]*\\)=")`,
+`line__text.find_extended("[0-9]+")`; (b) one method, with the syntax
+a choice argument: `line__text.find_pattern("[0-9]+",
+EXTENDED__PATTERN_SYNTAX)`, as GNU's `regcomp` takes `REG_EXTENDED`;
+(c) a pattern declared once, in a recipe or at module level, with its
+syntax: `pattern number is extended "[0-9]+";`, then
+`line__text.find(number)`. Compared: Go has `regexp.Compile` and
+`regexp.CompilePOSIX` (the syntax in the name, as (a)); RE2 and Rust's
+`regex` have one syntax; Ada's `GNAT.Regpat` one. Recommended: (a): the
+name says what the pattern is read as at every call, it adds no new
+declaration, and (c) can come later for a pattern used in many places.
+
+#### LN-1831: What a match gives
+- Status: decision needed (built as: a nullable `pattern_match` with nine groups, abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: R38, R82, R99; LN-476
+
+Options: (a) as built: a `pattern_match` of the language's recipe, or
+null when there is no match (absence, as `find`'s): `at__index_i` and
+`length__count_i` of the whole match, and `groups__pattern_span_n[9]`,
+one `pattern_span` (`at__index_i`, `length__count_i`) per group, null
+for a group that took no part; a pattern holds at most 9 groups, the
+ones `\1` to `\9` can name (L1220); (b) a flag only
+(`line__text.matches_extended("[0-9]+")`), with the position and groups
+from other methods; (c) the groups in an array the caller declares and
+passes, of the size it needs, as POSIX's `regexec` takes `nmatch`.
+Compared: Rust's `regex` gives `Option<Captures>` on the heap, Go a
+slice of `2 × (groups + 1)` positions, RE2 fills an array the caller
+sizes, as (c). Recommended: (a): one fixed record, static, read with
+`on` like any nullable value; 9 groups cover every group a
+back-reference can name, and a flag is `is not null`.
+
+#### LN-1832: Which groups a leftmost-longest match reports
+- Status: decision needed (built as: RE2's groups (priority order), abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: LN-476
+
+The whole match is POSIX's leftmost-longest. Among the ways to match it,
+the groups come from: (a) as built: the first path in priority order (an
+alternative before the ones after it, one more repetition before one
+fewer), as RE2's `longest_match` and Go's `Longest()` give them, and a
+repetition never takes an iteration that matches nothing; (b) POSIX's
+own rule, each group in turn the leftmost-longest it can be (Okui and
+Suzuki's or Laurikari's tagged automaton: still linear, with more state
+per thread). They differ on rare patterns:
+`"abc".find_extended("(a|ab)(bc|c)")` gives groups `a` and `bc` under
+(a), and `ab` and `c` under (b). Recommended: (a) now; (b) if a `grep`
+or `sed` comparison against GNU (which itself departs from POSIX here)
+shows a case that matters.
+
+#### LN-1833: Forms POSIX leaves undefined, and GNU's extensions
+- Status: decision needed (built as: every undefined form and GNU extension refused, L1220, abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: R110; LN-476
+
+Options: (a) as built: refused, each with a message (L1220): `a**`, a
+repetition with nothing before it in extended syntax (`*a`), an empty
+alternative (`a|`), `{` not starting an interval, `\` before a character
+POSIX gives no meaning (`\w`, `\<`), and in basic syntax GNU's `\+`,
+`\?` and `\|`; (b) GNU's meanings, so a `grep` pattern written for GNU
+works unchanged; (c) (a), with GNU's forms through methods of their own
+(`find_gnu_basic`). Compared: GNU's `regcomp` gives most of them a
+meaning; RE2 and Rust's `regex` refuse undefined forms of their own
+syntax. Recommended: (a) for programs, which can always write the POSIX
+form; (c) if `grep` and `sed` must take GNU users' patterns unchanged.
+
+#### LN-1834: The backtracking search: its name, budget, and outcome
+- Status: decision needed (built as: `find_backtracking_basic`, `find_backtracking_extended`, a budget of 1 to 1_048_576 steps, the `backtracked_match` outcome, abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: R5, R38; LN-476
+
+The owner decided an explicit backtracking function with a step budget
+that returns an outcome. Options for its shape: (a) as built:
+`line__text.find_backtracking_basic(PATTERN, 10_000__count_i)` and
+`find_backtracking_extended`, the budget a whole number known when
+compiling, 1 to 1_048_576 (L1224), counting every instruction run, which
+also bounds the stack (one 16-byte entry per step, static); the result a
+`backtracked_match`: `FOUND__BACKTRACKED_MATCH gives
+found__pattern_match`, `NOT_FOUND__BACKTRACKED_MATCH`, or
+`BUDGET_SPENT__BACKTRACKED_MATCH`; (b) the budget known only when
+running, under a maximum the program declares; (c) a budget of time,
+which would match an input on one machine and not on a slower one.
+Recommended: (a). Note: a variable can't be named
+`found__backtracked_match`, the member's name (L0607); members named
+`MATCH__`, `NO_MATCH__` and `OUT_OF_BUDGET__` would leave the likelier
+names free.
+
+#### LN-1835: Braces in a pattern literal are doubled
+- Status: decision needed (built as: braces doubled, as in every text literal, abf3bbd)
+- Source: building LN-476, 2026-12-25
+- Rules: LN-253; LN-476
+
+A text literal takes holes (LN-253), so an extended interval `[0-9]{3}`
+is written `"[0-9]{{3}}"`, a basic one `"[0-9]\\{{3\\}}"`, and every `\`
+is `\\`. Options: (a) as built: the one rule for every literal, which
+L1220's help repeats; (b) a raw literal for patterns, with no escapes
+or holes (Rust's and Python's `r"..."`); (c) no holes in a pattern
+argument, so `{` is itself there. Recommended: (a): a pattern is text
+like any other and may be a constant; (b) would add a second way to
+write every text.
+
+#### LN-1836: Patterns known only when the program runs
+- Status: decision needed
+- Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
+- Rules: R5, R38; LN-476
+
+`grep`, `sed`, `expr :`, `csplit` and `nl -b p` take their pattern from
+the command line, so it is compiled while running, can be malformed,
+and needs a declared capacity so memory stays static. Not built: such a
+pattern is L1223 today. Options: (a) `compile_basic(pattern__text)` and
+`compile_extended(...)` give a `pattern_result` outcome:
+`COMPILED__PATTERN_RESULT gives compiled__compiled_pattern`, a record of
+the language's recipe holding the program in a capacity the language
+fixes (4096 instructions, as `read_chunk` fixes 65_536 bytes), or
+`MALFORMED__PATTERN_RESULT gives (error__pattern_error,
+error_at__index_i)`, with `pattern_error` a choice named after POSIX's
+`REG_` codes (so `expr` can print GNU's message); then
+`line__text.find_compiled(p)` and `find_backtracking_compiled(p,
+BUDGET)`; (b) the capacity declared at the variable, as a collection's:
+`variable p__compiled_pattern[256] := ...`; (c) the capacity worked out
+from the pattern text's capacity, which an interval can outgrow. The VM
+can run (a) at once; native code needs the pattern compiler as a
+runtime routine, or, later, written in Lane. Recommended: (a).
+
+#### LN-1837: A flag without the match
+- Status: open
+- Source: building LN-476, 2026-12-25
+- Rules: LN-476
+
+`grep` only asks whether a line matches. `is not null` on
+`find_basic`'s result answers it, but the search still works out the
+whole leftmost-longest match and its groups, which a search that stops
+at the first match found would not. Expected: if `grep` shows the cost
+matters, `matches_basic` and `matches_extended` giving a flag, checked
+the same way.
+
+#### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
+- Status: open
+- Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
+- Rules: LN-476
+
+Beyond patterns known only when running (LN-1836): (1) searching on
+from a position with `^` not matching there (POSIX's `REG_NOTBOL`), for
+`sed s/x/y/g` and `grep -o`, and the rule after an empty match; a view
+makes its start the text's start today; (2) patterns over bytes, since
+`grep` passes any byte through (LN-246) and Lane text is 7-bit ASCII;
+(3) `REG_NEWLINE` (`.` and `[^a]` not matching a newline, `^` and `$`
+at each line), less needed while each line is searched alone; (4)
+case-insensitive matching (`grep -i`); (5) `sed`'s replacement text,
+`&` and `\1` to `\9`, from the groups; (6) GNU's extensions (LN-1833).
+
+#### LN-1839: The fuzz run of 2000 seeds writes programs the checker refuses
+- Status: open
+- Source: building LN-476, 2026-12-26
+- Rules: LN-980
+
+`LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` fails on the commit
+this branch starts from (9855138) as well as on it: the generator
+writes programs the checker refuses. Seeds 675, 1131, 1398, 1653 and
+1781 stop at L0625 (constant arithmetic leaves 64 bits, as
+`-K33__COUNT_I` with `K33__COUNT_I` the smallest whole number), seeds
+660, 892, 1589 and 1745 at L0724 (an argument always outside its
+parameter's range, as `(7 / -2).round_nearest_even()` for a parameter
+of 0 to 100), and seed 1793 at L0728 (`v__count_i == v__count_i`).
+Seed 1781 was rerun on 9855138 alone and is refused there too. None of
+the programs uses a pattern. Expected: the generator keeps its
+constants and arguments inside what the checker accepts, or the run
+counts these as certain refusals.

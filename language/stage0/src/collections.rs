@@ -1064,6 +1064,16 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
             in_place(m, &mut copy, args.to_vec(), span)?;
             Ok(copy)
         }
+        // A pattern's match is a record of the language's recipe, which
+        // the VM builds before it gets here (`regex::engine`).
+        Method::FindBasic
+        | Method::FindExtended
+        | Method::FindBacktrackingBasic
+        | Method::FindBacktrackingExtended => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` needs the language's recipe", m.name()),
+        )),
         // A channel's count lives with the running tasks (`tasks.rs`),
         // which the VM asks before it gets here.
         Method::Dropped => Err(rt(

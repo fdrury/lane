@@ -1155,6 +1155,9 @@ impl<'a> Vm<'a> {
                     let args: Vec<Value> = self.stack.drain(start..).collect();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
                         wide_parse(self.slot_ref(*slot), span)?
+                    } else if m.pattern().is_some() {
+                        let r = self.slot_ref(*slot).clone();
+                        self.pattern(*m, &r, &args, span)?
                     } else {
                         collections::read(*m, self.slot_ref(*slot), &args, span)?
                     };
@@ -1171,6 +1174,8 @@ impl<'a> Vm<'a> {
                     let receiver = self.pop();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
                         wide_parse(&receiver, span)?
+                    } else if m.pattern().is_some() {
+                        self.pattern(*m, &receiver, &args, span)?
                     } else {
                         collections::read(*m, &receiver, &args, span)?
                     };
@@ -1429,6 +1434,19 @@ impl<'a> Vm<'a> {
             }
             _ => d,
         }
+    }
+
+    /// A pattern method (LN-476), whose result is a type of the language's
+    /// recipe.
+    fn pattern(&self, m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value> {
+        let ir = self.ir;
+        let records = |name: &str| {
+            ir.records
+                .iter()
+                .find(|r| r.name.eq_ignore_ascii_case(name))
+                .cloned()
+        };
+        crate::regex::engine::run(m, receiver, args, &records, span)
     }
 
     /// Run a built-in whose `argc` arguments are on top of the stack.

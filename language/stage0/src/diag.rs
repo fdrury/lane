@@ -4373,6 +4373,71 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (LN-198), and that code didn't parse. This is the compiler's mistake, never the \
       program's: please report it, with the command declaration.",
     ),
+    // ----- regular expressions (LN-476, design notes 10.6a) -----
+    (
+        "L1220",
+        "A pattern that isn't valid POSIX syntax",
+        "A pattern known when compiling is read by POSIX's rules for its syntax: basic for \
+      `find_basic` and `find_backtracking_basic`, extended for `find_extended` and \
+      `find_backtracking_extended` (LN-476). The caret points where it stops being valid: \
+      a `[`, `\\(` or `(` never closed, an interval whose least count is above its most \
+      or over 255, a class POSIX doesn't name (`[[:word:]]`), a range that runs backwards \
+      (`[z-a]`), an escape POSIX gives no meaning (`\\w`, and in basic syntax GNU's `\\+`, \
+      `\\?` and `\\|`), a repetition with nothing before it, or a form POSIX leaves \
+      undefined (`a**`, an empty alternative `a|`), which Lane refuses rather than give it \
+      one library's meaning. A pattern holds at most 9 groups. In a Lane literal `\\` is \
+      written `\\\\` and a brace `{{`, so the extended pattern `[0-9]{3}` is written \
+      `\"[0-9]{{3}}\"`.\n\
+      Compared: GNU's `regcomp` accepts its extensions and gives most undefined forms a \
+      meaning of its own; Rust's `regex`, RE2 and Go's `regexp` read a Perl-like syntax \
+      instead; GNAT's `GNAT.Regpat` reads Perl's too.",
+    ),
+    (
+        "L1221",
+        "A back-reference in a pattern that never backtracks",
+        "`\\1` to `\\9` match again what a group matched, which no automaton can do: \
+      matching them needs a backtracking search, whose time can grow exponentially with \
+      the text. `find_basic` and `find_extended` never backtrack (their time is the \
+      text's length times the pattern's size), so a back-reference in their pattern is \
+      refused. A backtracking search is asked for by name, with a budget of steps known \
+      when compiling: `line__text.find_backtracking_basic(PATTERN, 10_000__count_i)` gives \
+      a `backtracked_match`, `FOUND__BACKTRACKED_MATCH` with the match, \
+      `NOT_FOUND__BACKTRACKED_MATCH`, or `BUDGET_SPENT__BACKTRACKED_MATCH` when the budget \
+      ran out first, which the program handles with `on` like any outcome (R38).\n\
+      Compared: RE2, Rust's `regex` and Go's `regexp` refuse back-references outright; \
+      GNU's regex and PCRE backtrack with no limit, or with a limit set apart from the \
+      call (PCRE's match limit).",
+    ),
+    (
+        "L1222",
+        "A pattern too large",
+        "A pattern is compiled to an automaton whose size is known when compiling, and a \
+      pattern that needs more than 4096 instructions is refused, so the memory its search \
+      takes stays small and static (R5). An interval writes out its part once per count \
+      (`(ab){3}` is `ababab`), so a large count, or an interval inside an interval \
+      (`((a{255}){255}){255}` needs over 16 million), is what usually makes one too \
+      large. Write `*` or `+` where any count will do.",
+    ),
+    (
+        "L1223",
+        "A pattern not known when compiling",
+        "The pattern of `find_basic`, `find_extended` and the backtracking searches is \
+      written as a text literal, or as the name of a constant whose value is one, in its \
+      function or at the module's level: `constant WORD__TEXT := \"[a-z]*\";`. So it is \
+      checked when compiling (L1220, L1221) and its automaton is built then, its size \
+      known. A pattern that comes from the program's input, as `grep`'s does, isn't \
+      supported yet (LN-1836).",
+    ),
+    (
+        "L1224",
+        "A backtracking search's budget out of range",
+        "A backtracking search is given its budget of steps as a whole number known when \
+      compiling, from 1 to 1_048_576: each instruction the search runs is a step, and its \
+      stack holds at most one entry per step, so the budget sizes the stack in static \
+      memory (16 bytes a step natively, R5). A budget worked out while the program runs, \
+      or one out of that range, is refused: write a constant, \
+      `find_backtracking_basic(PATTERN, 10_000__count_i)`.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

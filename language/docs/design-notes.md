@@ -3600,7 +3600,8 @@ variable signals__wire_name_to_count_i_map[1024] := {};
 Language-provided methods on text, a named text type, a view of one, or
 a function's result whose name says it is text (`__text`,
 `__character`, or a named text type, as in
-`decrypted__room_name(R).starts_with("north")`):
+`decrypted__room_name(R).starts_with("north")`), besides the pattern
+searches of 10.6a:
 - `t.starts_with(other)` gives a flag;
 - `t.find(other)` gives the first position of `other` in `t` (`_i_n`), or
   null;
@@ -3633,6 +3634,120 @@ inverse of `character_code`; codes outside 0..127 stop with L1019.
 There is no `split_words`: its result would need a language-defined
 record and a capacity chosen for the caller, and `find` with views
 covers the AoC uses in a few lines.
+
+### 10.6a Patterns (regular expressions, LN-476, implemented in stage 0 and natively)
+
+Four more text helpers search text for a POSIX regular expression:
+```
+constant NUMBER__TEXT := "[0-9]+";
+constant FOUND__PATTERN_MATCH_N := line__text.find_extended(NUMBER__TEXT);
+constant KEY__PATTERN_MATCH_N := line__text.find_basic("^\\([a-z]*\\)=");
+constant TWICE__BACKTRACKED_MATCH :=
+        line__text.find_backtracking_basic("\\(..*\\)\\1", 10_000__count_i);
+```
+- **The syntax is in the name** (LN-1830): `find_basic` reads POSIX
+  basic syntax (BRE: `grep`, `sed`, `expr`), `find_extended` extended
+  syntax (ERE: `grep -E`, `awk`). Both work in the C locale over 7-bit
+  ASCII: `.`, bracket expressions with ranges, the twelve classes
+  (`[[:digit:]]`), `[=c=]` and `[.c.]` of one character, `*`, intervals
+  (`\{m,n\}` basic, `{m,n}` extended, at most 255), groups (`\(...\)`
+  basic, `(...)` extended), `+`, `?` and `|` in extended syntax, and the
+  anchors `^` and `$`. A basic `*` first, after `\(` or after a leading
+  `^` is a character, and so is a basic `^` or `$` anywhere but at the
+  start or end (of the pattern or of a group); an extended `^` and `$`
+  are always anchors, and an unmatched `)` is a character, as POSIX
+  says. A newline is a character like any other: `^` and `$` are the
+  text's ends, and `.` matches it.
+- **What POSIX leaves undefined is refused** (L1220, LN-1833): `a**`,
+  a repetition with nothing before it (`*a` in extended syntax), an
+  empty alternative (`a|`), `\` before a character it gives no meaning
+  (`\w`), and GNU's `\+`, `\?` and `\|` in basic syntax, each with a
+  message, rather than given one library's meaning. A pattern holds at
+  most 9 groups.
+- **The pattern is known when compiling** (L1223): a text literal, or
+  the name of a constant whose value is one, in the function or at the
+  module's level (followed through other constants). It is checked then:
+  its syntax (L1220, with the caret on the character where it stops
+  being valid, in the literal as written, or in the constant's value), a
+  back-reference where the search never backtracks (L1221), and its size
+  (L1222). In a literal `\` is written `\\` and a brace `{{`, so the
+  extended `[0-9]{3}` is written `"[0-9]{{3}}"` (LN-1835).
+- **A match** (LN-1831) is a `pattern_match` of the language's recipe,
+  or null when there is none (absence, as for `find`): `at__index_i`,
+  its first position, counted from `first` of the text searched (on a
+  view, of the view, as for `find`), `length__count_i`, and
+  `groups__pattern_span_n[9]`, each group's `pattern_span` (`at__index_i`
+  and `length__count_i`) in the order its opening parenthesis comes, null
+  for a group that took no part or that the pattern doesn't have. Group
+  `k` is `groups__pattern_span_n[first + (k - 1)]`.
+- **Leftmost-longest** (POSIX): the match that starts first, and of
+  those the longest, so `"xab".find_extended("a|ab")` is `ab`, where
+  Perl, Rust's `regex`, RE2 and Go's `regexp` by default give `a`. The
+  groups (LN-1832) are those of the first path, in priority order, that
+  gives that match: an alternative before the ones after it, one more
+  repetition before one fewer, and the last iteration's text for a
+  repeated group. That is RE2's and Go's longest-match mode; POSIX's own
+  rule for groups (each in turn the leftmost-longest) differs on rare
+  patterns such as `(a|ab)(bc|c)`. A repetition never takes an
+  iteration that matches nothing: `(a*)*` on `b` leaves group 1 null.
+- **It never backtracks** (owner, LN-476): `find_basic` and
+  `find_extended` compile the pattern, when compiling, to a Thompson
+  automaton of at most 4096 instructions (an interval is written out,
+  `(ab){2,3}` as `abab(ab)?`), and run it thread by thread (a Pike
+  machine). The time is the text's length times the program's size, so
+  `(a*)*b` on 200,000 `a`s takes milliseconds, and the memory is two
+  lists of threads as long as the program, each with its 20 captures.
+- **A back-reference needs a backtracking search, asked for by name**
+  (LN-1834): `t.find_backtracking_basic(PATTERN, BUDGET__COUNT_I)` and
+  `t.find_backtracking_extended(...)` (`\1` to `\9`, POSIX's in basic
+  syntax and GNU's in extended) try every path from each start in turn,
+  keep the longest match from the first start that has one, and stop
+  when the budget of steps runs out. The budget is a whole number known
+  when compiling, 1 to 1_048_576 (L1224); every instruction run is a
+  step, and each stack entry is pushed by a step, so the budget bounds
+  the stack too. The result is an outcome of the language's recipe:
+  ```
+  outcome backtracked_match {
+      FOUND__BACKTRACKED_MATCH gives found__pattern_match,
+      NOT_FOUND__BACKTRACKED_MATCH,
+      BUDGET_SPENT__BACKTRACKED_MATCH,
+  }
+  ```
+  handled with `on` like any outcome (R38): running out of budget is
+  the program's to handle, never a stop. A back-reference to a group
+  that took no part matches nothing.
+- **How it is built.** `regex/` parses the pattern with a frame per
+  open group (no recursion), works out the program's size before
+  building it (`((a{255}){255}){255}` is refused, L1222, before any
+  memory is taken), and compiles it. The VM runs
+  `regex::Program::search` and `search_backtracking`. Natively, the
+  program is compiled when compiling and kept in read-only data at each
+  call, 32 bytes an instruction, and two runtime routines
+  (`native/regex_runtime.rs`, emitted only when a program uses a
+  pattern) follow the same steps as the VM's, so the two agree on every
+  match, every group, and the step at which a budget runs out. Their
+  memory is static (R5): the Pike machine's threads, marks and stack are
+  sized by the largest program the code uses, and the backtracking stack
+  by the largest budget allowed, 16 bytes a step. `lane timing` (12.3)
+  counts a search as its program's size twice for each place in the
+  text and its end (each thread is added once and run once), with the
+  text as long as its declared size, and a backtracking search as its
+  budget of steps.
+- **Compared.** RE2, Rust's `regex` and Go's `regexp` never backtrack
+  and refuse back-references; they read a Perl-like syntax and find the
+  leftmost-first match unless asked for the longest (RE2's
+  `longest_match`, Go's `Longest()`, whose groups Lane's follow). GNU's
+  regex reads POSIX syntax with its own extensions, finds the
+  leftmost-longest match, and backtracks without limit for a
+  back-reference. PCRE limits backtracking with a match limit set apart
+  from the call. GNAT's `GNAT.Regpat` reads Perl's syntax and
+  backtracks, into a program size the caller declares; SPARK code keeps
+  to hand-written scanners. Lane takes POSIX's syntax and semantics and
+  RE2's automaton, and asks for backtracking by name, with its budget at
+  the call.
+- **Not built yet:** a pattern known only when the program runs, as
+  `grep` needs, compiled into a capacity the program declares (LN-1836);
+  and what `grep`, `sed`, `csplit` and `nl -b p` need besides (LN-1838).
 
 ---
 

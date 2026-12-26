@@ -5267,3 +5267,11 @@ fn named_dimensions_match_the_vm() {
         o.stderr
     );
 }
+
+/// Patterns (LN-476): matches and groups, on the VM, natively on Windows,
+/// and on Linux, as the matcher gives them.
+#[test]
+fn patterns_match_the_vm() {
+    let (src, expected) = crate::tests_patterns::cases_program();
+    ok("patterns", &src, "main", &[], &expected);
+}

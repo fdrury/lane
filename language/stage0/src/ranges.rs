@@ -4359,6 +4359,11 @@ impl<'p, 'g> Fa<'p, 'g> {
             Method::ParseInteger if wide => Some(Iv::i128_full()),
             Method::ParseInteger => Some(Iv::i64_full()),
             Method::Contains | Method::StartsWith => None,
+            // A record, whose fields have their declared ranges (LN-476).
+            Method::FindBasic
+            | Method::FindExtended
+            | Method::FindBacktrackingBasic
+            | Method::FindBacktrackingExtended => None,
             // LN-504: a count that only grows, held in 64 bits.
             Method::Dropped => Some(Iv::new(0, i128::from(semantics::MAX))),
         }

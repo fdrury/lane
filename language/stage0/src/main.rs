@@ -52,6 +52,7 @@ mod project;
 mod proofcheck;
 mod ranges;
 mod recursion;
+mod regex;
 mod same_as;
 mod scalars;
 mod semantics;
@@ -102,6 +103,8 @@ mod tests_literals;
 mod tests_numbers;
 #[cfg(test)]
 mod tests_outcomes;
+#[cfg(test)]
+mod tests_patterns;
 #[cfg(test)]
 mod tests_procedures;
 #[cfg(test)]
@@ -410,6 +413,8 @@ pub fn check_parsed_in(
     diags.extend(formats::resolve(&mut program, formats));
     // R109: a constant without a written size takes its value's.
     diags.extend(sizes::infer(&mut program));
+    // LN-476: a pattern named by a constant is its literal from here on.
+    regex::resolve(&mut program);
     // LN-502: where connections stand, and how the concurrency built-ins
     // use them.
     diags.extend(tasks::check_source(&program, program.clock.as_deref()));

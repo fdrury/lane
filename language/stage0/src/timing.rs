@@ -628,6 +628,46 @@ impl<'a> Wcet<'a> {
         None
     }
 
+    /// How many times a pattern search's cost counts (LN-476): for the
+    /// search that never backtracks, each position of the text (and the
+    /// end) runs each instruction of the program at most twice, once to add
+    /// its thread and once to run it; a backtracking search runs at most
+    /// its budget of instructions.
+    fn pattern_scale(
+        &self,
+        ctx: &Ctx,
+        m: crate::builtins::Method,
+        receiver: Option<&Type>,
+        args: &[u32],
+    ) -> Option<u64> {
+        let (flavour, backtracking) = m.pattern()?;
+        if backtracking {
+            return self.upper(ctx, *args.get(1)?, 0);
+        }
+        let ir::Op::Const(k) = self.ir.code[*args.first()? as usize] else {
+            return None;
+        };
+        let pattern: Vec<u8> = match &self.ir.consts[k as usize] {
+            crate::value::Value::Char(c) => vec![*c],
+            crate::value::Value::Array(items) => items
+                .iter()
+                .map(|v| match v {
+                    crate::value::Value::Char(c) => Some(*c),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?,
+            _ => return None,
+        };
+        let program =
+            crate::regex::compile(&pattern, flavour, false, crate::regex::INSTRUCTIONS_MAX).ok()?;
+        let n = match receiver?.present() {
+            Type::Text(Dim::Fixed(k)) => *k,
+            t => elements(t)?,
+        };
+        n.checked_add(1)?
+            .checked_mul(2 * program.insts.len() as u64)
+    }
+
     /// The largest whole number instruction `at` can push, when the code
     /// shows one: a constant, a constant's value, a declared range, an
     /// array's length.
@@ -747,6 +787,18 @@ impl<'a> Wcet<'a> {
                 .slot_ty(ctx.f, *s)
                 .and_then(items_of)
                 .ok_or_else(|| unknown("it searches a map"))?,
+            // LN-476: a pattern's search, bounded by its program's size or
+            // its budget.
+            Op::MethodAt(s, m, _) if m.pattern().is_some() => {
+                let receiver = self.slot_ty(ctx.f, *s).cloned();
+                self.pattern_scale(ctx, *m, receiver.as_ref(), operands)
+                    .ok_or_else(|| unknown("its pattern search walks a text"))?
+            }
+            Op::MethodTop(m, _) if m.pattern().is_some() => {
+                let receiver = operands.first().map(|&o| self.ir.ty(o).clone());
+                self.pattern_scale(ctx, *m, receiver.as_ref(), &operands[1..])
+                    .ok_or_else(|| unknown("its pattern search walks a text"))?
+            }
             Op::MethodAt(s, m, _) | Op::MethodInPlace(s, m, _) => {
                 let receiver = self.slot_ty(ctx.f, *s).cloned();
                 let args: Vec<Type> = operands.iter().map(|&o| self.ir.ty(o).clone()).collect();
@@ -1027,5 +1079,47 @@ function digits__count_i(x__count_i range 0 .. 1_000_000__count_i) range 0 .. 1_
         let deep = deep["factorial__count_i"].clone().unwrap();
         // One call per level: the stated depth bounds the bodies run.
         assert!(deep > shallow * 4, "{deep} {shallow}");
+    }
+
+    #[test]
+    fn a_pattern_search_costs_its_text_times_its_program() {
+        // LN-476: a search that never backtracks is bounded by the text's
+        // length and the program's size; a backtracking one by its budget.
+        let w = wcets(
+            "function short__count_i(void) range 0 .. 100__count_i {
+    variable t__text[10__count_i] := \"aaab\";
+    return 1__count_i if t__text.find_extended(\"a*b\") is not null;
+    return 0__count_i;
+}
+
+function long__count_i(void) range 0 .. 100__count_i {
+    variable t__text[1_000__count_i] := \"aaab\";
+    return 1__count_i if t__text.find_extended(\"a*b\") is not null;
+    return 0__count_i;
+}
+
+function budget__count_i(void) range 0 .. 100__count_i {
+    variable t__text[10__count_i] := \"abab\";
+    variable searched__backtracked_match := t__text.find_backtracking_extended(\"(ab)\\\\1\", 100_000__count_i);
+    start context_searched on searched__backtracked_match {
+        FOUND__BACKTRACKED_MATCH {
+            return 1__count_i;
+        }
+        NOT_FOUND__BACKTRACKED_MATCH {
+            return 0__count_i;
+        }
+        BUDGET_SPENT__BACKTRACKED_MATCH {
+            return 2__count_i;
+        }
+    } end context_searched;
+}
+",
+        );
+        let short = w["short__count_i"].clone().unwrap();
+        let long = w["long__count_i"].clone().unwrap();
+        let budget = w["budget__count_i"].clone().unwrap();
+        assert!(long > short * 50, "{long} {short}");
+        // Each of the budget's 100_000 steps costs at least a cycle.
+        assert!(budget > 100_000 && budget > short * 100, "{budget} {short}");
     }
 }
