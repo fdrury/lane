@@ -1,10 +1,13 @@
 //! Runtime routines for 128-bit whole numbers (LN-1403), written with
 //! the encoder: multiplication and division with their overflow, every
-//! rounding of a quotient, `rem` and `mod`, comparison, decimal text, and
-//! parsing. Each works on numbers in memory, a value's low word then its
-//! high word (two's complement, as `i128` is held on x86-64), so the
-//! generated code passes addresses; a sum, a difference and a negation are
-//! short enough to be written in place (`codegen/wide.rs`).
+//! rounding of a quotient, `rem` and `mod`, a unit conversion exact in 256
+//! bits (LN-1574), the nearest float (LN-1575), decimal text (a
+//! fixed-point value's too, LN-1573), and parsing. Each works on numbers
+//! in memory, a value's low word then its high word (two's complement, as
+//! `i128` is held on x86-64), so the generated code passes addresses; a
+//! sum, a difference, a negation, a comparison, and a product or quotient
+//! of numbers within 64 bits are short enough to be written inline
+//! (`codegen/wide.rs`, LN-1577).
 //!
 //! The semantics are `semantics::wide`, which the VM runs: every result
 //! must fit 128 bits, or the operation stops (L1009); a divisor of zero
@@ -47,8 +50,6 @@ pub struct WideRuntime {
     /// 0, 1 when the quotient doesn't fit (only `MIN / -1`), or 2 for a
     /// divisor of 0`.
     pub div: Label,
-    /// `cmp(rcx = &a, rdx = &b) -> rax = -1, 0 or 1`.
-    pub cmp: Label,
     /// `fmt(rcx = &a, rdx = end of buffer) -> rax = first character`: its
     /// decimal text, written backwards.
     pub fmt: Label,
@@ -80,7 +81,6 @@ impl WideRuntime {
         WideRuntime {
             mul: a.new_label(),
             div: a.new_label(),
-            cmp: a.new_label(),
             fmt: a.new_label(),
             parse: a.new_label(),
             float: a.new_label(),
@@ -104,7 +104,6 @@ impl WideRuntime {
         for (label, name) in [
             (self.mul, "wide_mul"),
             (self.div, "wide_div"),
-            (self.cmp, "wide_cmp"),
             (self.fmt, "wide_fmt"),
             (self.parse, "wide_parse"),
             (self.float, "wide_float"),
@@ -122,7 +121,6 @@ impl WideRuntime {
         }
         self.emit_mul(a);
         self.emit_div(a);
-        self.emit_cmp(a);
         self.emit_fmt(a);
         self.emit_parse(a);
         self.emit_float(a);
@@ -709,29 +707,6 @@ impl WideRuntime {
         a.bind(overflow);
         a.mov_ri(W32, Rax, 1);
         pops(a);
-        a.ret();
-    }
-
-    fn emit_cmp(&self, a: &mut Asm) {
-        let (less, greater) = (a.new_label(), a.new_label());
-        a.bind(self.cmp);
-        a.load(W64, Rax, Mem::Base(Rcx, 8));
-        a.load(W64, R8, Mem::Base(Rdx, 8));
-        a.cmp_rr(W64, Rax, R8);
-        a.jcc(Cond::L, less);
-        a.jcc(Cond::G, greater);
-        a.load(W64, Rax, Mem::Base(Rcx, 0));
-        a.load(W64, R8, Mem::Base(Rdx, 0));
-        a.cmp_rr(W64, Rax, R8);
-        a.jcc(Cond::B, less);
-        a.jcc(Cond::A, greater);
-        a.alu_rr(Alu::Xor, W32, Rax, Rax);
-        a.ret();
-        a.bind(less);
-        a.mov_ri(W64, Rax, -1);
-        a.ret();
-        a.bind(greater);
-        a.mov_ri(W32, Rax, 1);
         a.ret();
     }
 
