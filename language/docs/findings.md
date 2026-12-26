@@ -13801,3 +13801,19 @@ read-modify-write, and many registers change on a read.
 `region` blocks (start, size, writable, cached, dma) are read and
 checked, and nothing uses them. Expected: the program's memory, and DMA
 buffers (R62, 11.3a), placed in the regions that allow them.
+
+#### LN-1888: The 2000-seed fuzz run fails: the generator writes programs the checker rejects
+- Status: open
+- Source: device registers build, 2026-12-25; `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`
+- Rules: L0724, L0625
+
+`random_programs_agree_on_every_engine` fails at 9855138, before the
+device work, and fails the same way after it: of 2000 seeds, 9 are
+rejected (660, 675, 892, 1131, 1398, 1589, 1653, 1745, 1781). Each is a
+constant the generator writes out of range: an argument the checker
+proves is always outside its parameter's range (L0724, `(K31__COUNT_I /
+K51__COUNT_I).round_nearest_even()` is -4 for a range of 0 to 100), or
+constant arithmetic past 64 bits (L0625, `9223372036854775806 + 11`).
+The engines agree on every program that runs. Expected: the generator
+keeps its constants and arguments inside the ranges it declares, or
+counts these as expected rejections.
