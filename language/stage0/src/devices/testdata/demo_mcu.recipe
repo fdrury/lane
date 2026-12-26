@@ -1,0 +1,169 @@
+// demo_mcu.recipe: written by `lane import svd` from `demo_mcu.svd`, with
+// `demo_mcu.target`. Each register's records and encodings (LN-560,
+// LN-562): a read gives its first record, a write takes its second, the
+// same record when every field reads and writes alike. Import again
+// rather than edit it.
+
+choice timer1_control_mode {
+    ONE_SHOT__TIMER1_CONTROL_MODE,
+    PERIODIC__TIMER1_CONTROL_MODE,
+    CAPTURE__TIMER1_CONTROL_MODE,
+}
+
+// The register `timer1_control`: Control register: enable, mode, prescaler,
+// and the pending interrupt, as read.
+record timer1_control {
+    // The timer runs
+    enable__flag;
+    // How the timer counts
+    mode__timer1_control_mode_n;
+    // Divides the clock by PRESCALE + 1
+    prescale__count_i range 0 .. 255__count_i;
+    // An interrupt is pending; write 1 to clear it
+    pending__flag;
+}
+
+// The register `timer1_control`: Control register: enable, mode, prescaler,
+// and the pending interrupt, as written.
+record timer1_control_setting {
+    // The timer runs
+    enable__flag;
+    // How the timer counts
+    mode__timer1_control_mode_n;
+    // Divides the clock by PRESCALE + 1
+    prescale__count_i range 0 .. 255__count_i;
+    // An interrupt is pending; write 1 to clear it
+    clear_pending__flag;
+}
+
+encoding timer1_control timer1_control {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    enable__flag := bits[first],
+    mode__timer1_control_mode_n := bits[first + 1 .. first + 2],
+    unused := bits[first + 3 .. first + 7],
+    prescale__count_i := bits[first + 8 .. first + 15],
+    unused := bits[first + 16 .. first + 30],
+    pending__flag := bits[last],
+}
+
+encoding timer1_control_setting timer1_control {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    enable__flag := bits[first],
+    mode__timer1_control_mode_n := bits[first + 1 .. first + 2],
+    unused := bits[first + 3 .. first + 7],
+    prescale__count_i := bits[first + 8 .. first + 15],
+    unused := bits[first + 16 .. first + 30],
+    clear_pending__flag := bits[last],
+}
+
+encoding timer1_control_mode timer1_control {
+    ONE_SHOT__TIMER1_CONTROL_MODE := 0b00,
+    PERIODIC__TIMER1_CONTROL_MODE := 0b01,
+    CAPTURE__TIMER1_CONTROL_MODE := 0b10,
+    null := 0b11,
+}
+
+// The register `timer1_count`: The counter's value, as read.
+record timer1_count {
+    value__count_i range 0 .. 65_535__count_i;
+}
+
+encoding timer1_count timer1_count {
+    byte[2],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    value__count_i := bits[first .. last],
+}
+
+// The register `timer1_reload`: The value the counter starts from, as read
+// and written.
+record timer1_reload {
+    value__count_i range 0 .. 65_535__count_i;
+}
+
+encoding timer1_reload timer1_reload {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    value__count_i := bits[first .. first + 15],
+    unused := bits[first + 16 .. last],
+}
+
+// The register `gpioa_input`: The level of each pin, as read.
+record gpioa_input {
+    pin0__flag;
+    pin1__flag;
+}
+
+encoding gpioa_input gpioa_input {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    pin0__flag := bits[first],
+    pin1__flag := bits[first + 1],
+    unused := bits[first + 2 .. last],
+}
+
+// The register `gpioa_set_clear`: Writing 1 sets or clears a pin; writing 0
+// changes nothing, as written.
+record gpioa_set_clear {
+    set__count_i range 0 .. 65_535__count_i;
+    clear__count_i range 0 .. 65_535__count_i;
+}
+
+encoding gpioa_set_clear gpioa_set_clear {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    set__count_i := bits[first .. first + 15],
+    clear__count_i := bits[first + 16 .. last],
+}
+
+// The register `uart1_data`: Reading takes the oldest received byte;
+// writing sends one, as read and written.
+record uart1_data {
+    byte__count_i range 0 .. 255__count_i;
+}
+
+encoding uart1_data uart1_data {
+    byte[1],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    byte__count_i := bits[first .. last],
+}
+
+// The register `uart1_status`, as read.
+record uart1_status {
+    received__flag;
+    sent__flag;
+    // A parity error since the last read
+    parity__flag;
+}
+
+encoding uart1_status uart1_status {
+    byte[1],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    received__flag := bits[first],
+    sent__flag := bits[first + 1],
+    unused := bits[first + 2 .. first + 3],
+    parity__flag := bits[first + 4],
+    unused := bits[first + 5 .. last],
+}
+
+// The register `adc_result`: A conversion's result, as read.
+record adc_result {
+    value__count_i range 0 .. 4_095__count_i;
+}
+
+encoding adc_result adc_result {
+    byte[2],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    value__count_i := bits[first .. first + 11],
+    unused := bits[first + 12 .. last],
+}

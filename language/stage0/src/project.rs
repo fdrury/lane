@@ -579,6 +579,9 @@ struct Loader<'s> {
     clock: Option<String>,
     /// The members of its `task_part` (LN-1301).
     parts: Vec<String>,
+    /// Its devices, wired (LN-561): every module of the build reads and
+    /// writes them alike.
+    devices: Vec<crate::devices::wire::Wired>,
     diags: Vec<Diagnostic>,
     /// The file system, or what an earlier load read from it (LN-1722).
     disk: Disk,
@@ -689,6 +692,7 @@ pub fn load_spliced(
         liners: HashMap::new(),
         clock: None,
         parts: Vec::new(),
+        devices: Vec::new(),
         diags: Vec::new(),
         disk,
         splice,
@@ -723,6 +727,17 @@ pub fn load_spliced(
                 if has_tasks {
                     ld.parts = crate::tasks::parts(&b, &q.shown());
                     tasks_of = Some(q.shown());
+                    // LN-560, LN-561: the program's registers, from its
+                    // target's chip file.
+                    let (root_shown, root) = (root_shown.clone(), root.clone());
+                    let disk = &mut ld.disk;
+                    let (devices, found) =
+                        crate::devices::wire::wire(&b, &file, &q.shown(), &mut |rel| {
+                            let shown = root_shown.join(rel).display().to_string();
+                            disk.text(&root.join(rel)).map(|t| (shown, t))
+                        });
+                    ld.devices = devices;
+                    ld.diags.extend(found);
                 }
                 if p.tests.is_some() {
                     // Read from the canonical root, named from the root as
@@ -827,6 +842,7 @@ pub fn load_spliced(
     let formats = ld.formats(None);
     parsed.program.clock = ld.clock();
     parsed.program.task_parts = ld.parts.clone();
+    parsed.program.devices = ld.devices.clone();
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
     // Each item the program imports, by its module and its name there,
@@ -1937,6 +1953,7 @@ impl Loader<'_> {
         let formats = self.formats(package);
         parsed.program.clock = self.clock();
         parsed.program.task_parts = self.parts.clone();
+        parsed.program.devices = self.devices.clone();
         let (program, diags) = check_parsed_in(parsed, &recipes, imported, &self.limits, &formats);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));

@@ -245,6 +245,9 @@ pub enum ConnKind {
     Shared,
     /// A queue of items, oldest first, one receiver, delivered at once.
     Channel,
+    /// A memory-mapped register (LN-561, LN-573), named for the record a
+    /// read gives, used only by `read_device` and `write_device`.
+    Device,
 }
 
 impl ConnKind {
@@ -252,6 +255,7 @@ impl ConnKind {
         match self {
             ConnKind::Shared => "shared",
             ConnKind::Channel => "channel",
+            ConnKind::Device => "device",
         }
     }
 
@@ -260,6 +264,7 @@ impl ConnKind {
         match self {
             ConnKind::Shared => "shared value",
             ConnKind::Channel => "channel",
+            ConnKind::Device => "device",
         }
     }
 }
@@ -272,6 +277,7 @@ pub fn connection(unit: &str) -> Option<(ConnKind, &str)> {
     for (suffix, kind) in [
         ("_shared", ConnKind::Shared),
         ("_channel", ConnKind::Channel),
+        ("_device", ConnKind::Device),
     ] {
         if let Some(inner) = unit.strip_suffix(suffix) {
             if !inner.is_empty() {

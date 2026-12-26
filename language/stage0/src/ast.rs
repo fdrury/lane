@@ -1533,6 +1533,10 @@ pub struct Program {
     /// For a test program (LN-1265), its own file: only that file's
     /// routines call the scenario built-ins.
     pub test_file: Option<u16>,
+    /// The devices of the program with tasks being built, as its bakery
+    /// wires them (LN-561): what `read_device` and `write_device` become
+    /// (`devices/expand.rs`).
+    pub devices: Vec<crate::devices::wire::Wired>,
     /// The expression `lane debug` evaluates (LN-1591), where it stands:
     /// the value of the one `null := e;` it puts in the routine it makes
     /// up. That value is shown, not discarded, so it may be any

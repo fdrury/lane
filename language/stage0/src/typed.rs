@@ -2010,7 +2010,11 @@ impl<'p> Typer<'p> {
                 Some(Type::Connection(_, item)) => Type::Nullable(item.clone()),
                 _ => Type::Unknown,
             },
-            "publish" | "send" | "run_until" | "raise" | "overrun" | "watch" => Type::Void,
+            "publish" | "send" | "run_until" | "raise" | "overrun" | "watch" | "write_device" => {
+                Type::Void
+            }
+            // A register's bytes, least significant first (LN-561).
+            "read_device" => Type::Byte.array(vec![Dim::Dynamic]),
             "release_time" | "clock_time" => Type::Whole,
             "to_byte" => Type::Byte,
             // Two members of one ordered choice (LN-300): one of them.

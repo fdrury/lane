@@ -128,7 +128,7 @@ pub fn parts(b: &crate::bakery::Bakery, shown: &str) -> Vec<String> {
 }
 
 /// The help every L0854 ends with.
-const NOT_A_VALUE: &str = "a connection is a step's parameter, used by `latest`, `publish`, `send`, and `received`, by a channel's `.dropped()`, and passed on to a procedure whose parameter is the same connection; it is never stored, returned, compared, or written (section 3.4 of the concurrency proposal)";
+const NOT_A_VALUE: &str = "a connection is a step's parameter, used by `latest`, `publish`, `send`, and `received`, by a channel's `.dropped()`, a device by `read_device` and `write_device`, and passed on to a procedure whose parameter is the same connection; it is never stored, returned, compared, or written (section 3.4 of the concurrency proposal)";
 
 /// Check where connections stand in a program's source (L0854) and how
 /// the concurrency built-ins use them (L0855). `clock` is the bakery's
@@ -531,6 +531,32 @@ impl Source {
                 "watch the channel instead, `watch(faults__fault_event_channel);`, which writes each item sent on it (LN-1265)",
             );
         }
+        // LN-561: a register, through its two built-ins. A step may read
+        // and write one register: that is a read-modify-write, which one
+        // task per register makes safe (LN-563).
+        if builtins::DEVICE_BUILTINS.contains(&norm) {
+            match args.first().map(|a| (a, self.connection_at(a))) {
+                Some((_, Some((ConnKind::Device, _, _)))) => {}
+                Some((_, Some((kind, _, n)))) => self.misuse(
+                    n.span,
+                    format!("`{norm}` takes a device, and `{}` is a {}", n.text, kind.noun()),
+                    "a shared value is read with `latest` and written with `publish`; a channel's items go with `send` and come with `received`",
+                ),
+                Some((a, None)) => {
+                    self.misuse(
+                        a.span,
+                        format!("`{norm}` takes a device first: a step's parameter that names one"),
+                        format!("name the device as the bakery does, with `_device` last: `{norm}(control__timer1_control_device, ...)` (LN-561)"),
+                    );
+                    self.expr(a);
+                }
+                None => {}
+            }
+            for a in args.iter().skip(1) {
+                self.expr(a);
+            }
+            return;
+        }
         if builtins::CONNECTION_BUILTINS.contains(&norm) {
             let (want, write) = match norm {
                 "latest" => (ConnKind::Shared, false),
@@ -544,6 +570,7 @@ impl Source {
                 }
                 Some((_, Some((kind, _, n)))) => {
                     let fix = match norm {
+                        _ if kind == ConnKind::Device => "a device is read with `read_device` and written with `write_device` (LN-561)",
                         "latest" => "a channel's items are taken with `received`, oldest first",
                         "publish" => "an item goes on a channel with `send`",
                         "send" => "a shared value is written with `publish`",

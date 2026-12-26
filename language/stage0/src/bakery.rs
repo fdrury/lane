@@ -187,6 +187,9 @@ pub struct Connection {
     /// Written from outside the program (`outside: true`): a register, or
     /// on the VM a test program's scenario (LN-1265), never a step.
     pub outside: bool,
+    /// A device's register in the program's target file (LN-561): `device
+    /// control__timer1_control_device { register: timer1_control, }`.
+    pub register: Option<Written<String>>,
 }
 
 /// `project flight_log { version: "1.4.0", lane: "0.0.1", }`.
@@ -331,6 +334,9 @@ pub struct TargetBlock {
     /// `cost_<opcode>`: an opcode's cycles, changed from the abstract
     /// core's (`timing::COSTS`).
     pub costs: Vec<(Written<String>, u64)>,
+    /// The chip's target file, from the project root (LN-560): where its
+    /// registers are (`devices/target.rs`).
+    pub chip: Option<Written<String>>,
 }
 
 /// `program tools::compare_routes { main: compare__compare_status, }`:
@@ -350,6 +356,9 @@ pub struct Program {
     /// its file is compiled with that program's, and its `main` is a
     /// scenario that drives it.
     pub tests: Option<Written<String>>,
+    /// A program with devices names the target it runs on (LN-560), whose
+    /// `chip` says where each register is.
+    pub target: Option<Written<String>>,
     /// The program's other starts, each with a short name (LN-1107):
     /// `main_example: example,` and `test_check: check__verdict,`, in
     /// bakery order. `--main check` runs the one named `check`, and `lane
@@ -457,16 +466,20 @@ pub(crate) enum Value {
     Quantity(u64, String),
     Flag(bool),
     Name(String),
+    /// A bit pattern written in hex or binary, `0x4000_0000`: an address
+    /// or a register's reset value in a target file (LN-560).
+    Bits(u64),
 }
 
 impl Value {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Value::Text(_) => "text",
             Value::Number(_) => "a whole number",
             Value::Quantity(..) => "a named whole number",
             Value::Flag(_) => "a flag",
             Value::Name(_) => "a name",
+            Value::Bits(_) => "a bit pattern",
         }
     }
 }
@@ -725,6 +738,9 @@ impl Reader<'_> {
             // A periodic task's first release, `offset: 5__milliseconds_i,`
             // (LN-1260), a recipe's word for a reading's zero elsewhere.
             Tok::Keyword(Kw::Offset) => "offset".to_string(),
+            // A target file's register names the boundary of its encodings
+            // (LN-560), `encoding: timer1_control,`.
+            Tok::Keyword(Kw::Encoding) => "encoding".to_string(),
             Tok::Error => {
                 self.skip_pair();
                 return None;
@@ -785,6 +801,7 @@ impl Reader<'_> {
             },
             Tok::Keyword(Kw::True) => Value::Flag(true),
             Tok::Keyword(Kw::False) => Value::Flag(false),
+            Tok::Bits(b) => Value::Bits(*b),
             Tok::Ident(s) => {
                 // A program's path, `program: ecus::brake,` (LN-1261).
                 let mut name = s.to_ascii_lowercase();
@@ -989,6 +1006,7 @@ const KINDS: &[Kind] = &[
             ),
             key("cycles_per", Want::Duration(1)),
             key("cost", Want::Cost(COST_MAX)),
+            key("chip", Want::Text),
         ],
     },
     Kind {
@@ -1001,6 +1019,7 @@ const KINDS: &[Kind] = &[
             key("main", Want::Name),
             key("clock", Want::Name),
             key("tests", Want::Name),
+            key("target", Want::Name),
             key(START, Want::Start),
             key(TEST, Want::Start),
         ],
@@ -1100,6 +1119,17 @@ const KINDS: &[Kind] = &[
             required("program", Want::Name),
             required("capacity", Want::Number(1, CHANNEL_MAX)),
             key("outside", Want::Flag),
+        ],
+    },
+    // A memory-mapped register, wired to the step parameter of the same
+    // name (LN-561, LN-573): `devices/wire.rs`.
+    Kind {
+        name: "device",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("program", Want::Name),
+            required("register", Want::Name),
         ],
     },
 ];
@@ -1225,6 +1255,22 @@ fn is_inside_path(text: &str) -> bool {
             .all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
+/// Read a file in the bakery's form into its blocks, unchecked: a target
+/// file (LN-560, `devices/target.rs`) is read this way and checked by its
+/// own rules. Diagnostics carry no file.
+pub(crate) fn read_blocks(source: &str) -> (Vec<Block>, Vec<Diagnostic>) {
+    let mut diags = Vec::new();
+    let toks = lexer::lex(source, &mut diags, &mut Vec::new());
+    let mut r = Reader {
+        toks: &toks,
+        pos: 0,
+        diags,
+        path_numbers: Vec::new(),
+    };
+    let blocks = r.blocks();
+    (blocks, r.diags)
+}
+
 /// Read and check a bakery. Diagnostics carry no file: the caller names
 /// the bakery's.
 pub fn parse(source: &str) -> (Bakery, Vec<Diagnostic>) {
@@ -1325,7 +1371,7 @@ impl Values {
                 Value::Quantity(n, u) => Initial::Number(*n, Some(u.clone())),
                 Value::Flag(f) => Initial::Flag(*f),
                 Value::Name(n) => Initial::Name(n.clone()),
-                Value::Text(_) => return None,
+                Value::Text(_) | Value::Bits(_) => return None,
             };
             Some(Written {
                 value,
@@ -1354,7 +1400,7 @@ impl Checker {
                     Some(why) => why.to_string(),
                     None => match nearest(&b.kind.value, KINDS.iter().map(|k| k.name)) {
                         Some(n) => format!("did you mean `{n}`?"),
-                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, health, shared, and channel".to_string(),
+                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, health, shared, channel, and device".to_string(),
                     },
                 };
                 self.form(
@@ -1422,7 +1468,7 @@ impl Checker {
             // programs may each have a `sensor` (checked in `finish`).
             let per_program = matches!(
                 kind.name,
-                "task" | "interrupt" | "health" | "shared" | "channel"
+                "task" | "interrupt" | "health" | "shared" | "channel" | "device"
             );
             if let Some((_, _, first)) = seen
                 .iter()
@@ -1750,7 +1796,7 @@ impl Checker {
                         ))
                     })
                     .collect();
-                if v.get("system").is_none() && speed.is_none() {
+                if v.get("system").is_none() && speed.is_none() && v.get("chip").is_none() {
                     self.form(
                         b.kind.span,
                         "this `target` block needs `system`".to_string(),
@@ -1787,6 +1833,7 @@ impl Checker {
                     stack_kibibytes: v
                         .number("stack__kibibytes")
                         .unwrap_or(limits::DEFAULT_STACK_KIBIBYTES),
+                    chip: v.text("chip"),
                 });
             }
             "program" => {
@@ -1824,12 +1871,13 @@ impl Checker {
                     main,
                     clock,
                     tests,
+                    target: v.text("target"),
                     starts,
                 });
             }
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
             "health" => self.health(b, &v),
-            "shared" | "channel" => self.connection(kind.name == "channel", b, &v),
+            "shared" | "channel" | "device" => self.connection(kind.name, b, &v),
             "limits" => {
                 let d = Limits::default();
                 self.bakery.limits = Limits {
@@ -2060,16 +2108,16 @@ impl Checker {
 
     /// A shared value or a channel: named as a step's parameter names it,
     /// with `_shared` or `_channel` last (LN-512, R89).
-    fn connection(&mut self, channel: bool, b: Block, v: &Values) {
+    fn connection(&mut self, block: &str, b: Block, v: &Values) {
         let Some(n) = b.name else { return };
         let name = Written {
             value: n.value.join("::"),
             span: n.span,
         };
-        let (kind, word) = if channel {
-            (crate::names::ConnKind::Channel, "channel")
-        } else {
-            (crate::names::ConnKind::Shared, "shared")
+        let (kind, word) = match block {
+            "channel" => (crate::names::ConnKind::Channel, "channel"),
+            "device" => (crate::names::ConnKind::Device, "device"),
+            _ => (crate::names::ConnKind::Shared, "shared"),
         };
         let fits = crate::names::connection_of(&name.value).is_some_and(|(k, _)| k == kind);
         if !fits {
@@ -2090,6 +2138,7 @@ impl Checker {
             initial: v.initial("initial"),
             capacity: v.number("capacity").unwrap_or(1),
             outside: v.flag("outside"),
+            register: v.text("register"),
         });
     }
 
@@ -2107,10 +2156,7 @@ impl Checker {
             )
         });
         let conns = self.bakery.connections.iter().map(|c| {
-            let what = match c.kind {
-                crate::names::ConnKind::Channel => "channel",
-                crate::names::ConnKind::Shared => "shared value",
-            };
+            let what = c.kind.noun();
             (
                 &c.program,
                 c.name.span,

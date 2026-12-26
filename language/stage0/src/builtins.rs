@@ -52,6 +52,9 @@ pub const READ_FUNCTIONS: &[&str] = &[
     "latest",
     "release_time",
     "clock_time",
+    // A register's bytes (LN-561): one access of its width, which the
+    // compiler wraps in `decoded` (`devices/expand.rs`).
+    "read_device",
 ];
 
 /// The built-ins that use a connection between tasks (LN-502, LN-504):
@@ -72,7 +75,17 @@ pub const TASK_BUILTINS: &[&str] = &[
     "raise",
     "overrun",
     "watch",
+    // Device registers (LN-561, LN-573), on the VM a simulated device.
+    "read_device",
+    "write_device",
 ];
+
+/// The built-ins that use a device register (LN-561), each taking the
+/// device first: `read_device(d)` gives its bytes, `write_device(d,
+/// bytes)` stores them, each one access of the register's width. The
+/// source writes records; `devices/expand.rs` adds the `decoded` and
+/// `encoded`.
+pub const DEVICE_BUILTINS: &[&str] = &["read_device", "write_device"];
 
 /// The built-ins a test program's scenario drives the system with
 /// (LN-1265), which only its own file's routines call: run until a time,
@@ -348,6 +361,21 @@ pub const ALL: &[Builtin] = &[
         name: "watch",
         is_procedure: true,
         arity: 1,
+    },
+    // Device registers (LN-561, LN-573). A read, like `latest`, is a read
+    // function: only procedures call it (L0622), and `devices/expand.rs`
+    // makes it the whole value of a declaration, an assignment or a
+    // `return` (L1264), so a read that clears a field is one effect in
+    // plain order (R37) though `decoded` wraps it. A write is a procedure.
+    Builtin {
+        name: "read_device",
+        is_procedure: false,
+        arity: 1,
+    },
+    Builtin {
+        name: "write_device",
+        is_procedure: true,
+        arity: 2,
     },
 ];
 

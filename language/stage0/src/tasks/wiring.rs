@@ -81,6 +81,9 @@ pub struct ConnPlan {
     /// A channel's member of `task_part` (LN-1301): a position in
     /// `parts`.
     pub part: Option<usize>,
+    /// A device's register, as the bakery wires it (LN-561): what the VM
+    /// simulates.
+    pub device: Option<crate::devices::wire::Wired>,
 }
 
 impl System {
@@ -346,8 +349,13 @@ pub fn check_wiring(
             range: None,
             part: match c.kind {
                 ConnKind::Channel => part(&c.name.value),
-                ConnKind::Shared => None,
+                ConnKind::Shared | ConnKind::Device => None,
             },
+            device: program
+                .devices
+                .iter()
+                .find(|d| d.name == c.name.value)
+                .cloned(),
         })
         .collect();
     // The health step's fault channel, after the bakery's (LN-508).
@@ -363,6 +371,7 @@ pub fn check_wiring(
                 outside: false,
                 range: None,
                 part: None,
+                device: None,
             });
         }
     }
@@ -626,6 +635,46 @@ pub fn check_wiring(
         };
         let ws = distinct(&writers[i]);
         let rs = distinct(&readers[i]);
+        // LN-563: one task uses each register, but a set-and-clear one,
+        // which several may write; nothing else is asked of a device (the
+        // hardware writes and reads it too).
+        if c.kind == ConnKind::Device {
+            let mut users = ws.clone();
+            for &(k, s) in &rs {
+                if !users.iter().any(|(j, _)| *j == k) {
+                    users.push((k, s));
+                }
+            }
+            users.sort_by_key(|(k, _)| *k);
+            let shared_ok = conns[i].device.as_ref().is_some_and(|d| d.set_and_clear);
+            if users.len() > 1 && !shared_ok {
+                let register = conns[i]
+                    .device
+                    .as_ref()
+                    .map_or(name.clone(), |d| d.register.clone());
+                w.diags.push(
+                    Diagnostic::error(
+                        "L1265",
+                        users[1].1,
+                        format!(
+                            "the register `{register}` is used by `{}` and by `{}`",
+                            task(users[0].0),
+                            task(users[1].0)
+                        ),
+                    )
+                    .with_help("one task uses each register (LN-563), so no read-modify-write is ever interleaved: the other tasks send its owner what they want done on a channel; only a write-only register the target file marks `set_and_clear: true` may be written by several"),
+                );
+            }
+            if ws.is_empty() && rs.is_empty() {
+                w.in_bakery(
+                    "L0857",
+                    c.name.span,
+                    format!("no step uses `{name}`"),
+                    "every device is used by a step: wire its user, or remove it (R100: no dead code)",
+                );
+            }
+            continue;
+        }
         match c.kind {
             ConnKind::Shared if ws.len() > 1 => w.diags.push(
                 Diagnostic::error("L0856", ws[1].1, format!("`{name}` is published by `{}` and by `{}`", task(ws[0].0), task(ws[1].0)))
@@ -815,9 +864,14 @@ impl<'a> Wiring<'a> {
                         writers[i].push((task, span));
                     }
                 }
-                "latest" | "received" => {
+                "latest" | "received" | "read_device" => {
                     if let Some((i, span)) = first {
                         readers[i].push((task, span));
+                    }
+                }
+                "write_device" => {
+                    if let Some((i, span)) = first {
+                        writers[i].push((task, span));
                     }
                 }
                 other => {

@@ -1,0 +1,172 @@
+// demo_mcu.target: written by `lane import svd` from `demo_mcu.svd`, then
+// checked in and reviewed (R34, LN-560). Import again rather than edit
+// it. The records and encodings it names are in `demo_mcu.recipe`.
+
+chip demo_mcu {
+    core: "cortex-m4",
+    widest_access__bits: 32,
+}
+
+// SVD has no memory map: add each `region` from the datasheet.
+
+peripheral timer1 {
+    base: 0x4000_0000,
+    description: "General-purpose timer",
+}
+
+// Control register: enable, mode, prescaler, and the pending interrupt
+register timer1_control {
+    peripheral: timer1,
+    address: 0x4000_0000,
+    width__bits: 32,
+    access: read_write,
+    reset: 0x0000_0000,
+    encoding: timer1_control,
+    reads: timer1_control,
+    writes: timer1_control_setting,
+}
+
+// The counter's value
+register timer1_count {
+    peripheral: timer1,
+    address: 0x4000_0004,
+    width__bits: 16,
+    access: read_only,
+    reset: 0x0000,
+    encoding: timer1_count,
+    reads: timer1_count,
+}
+
+// The value the counter starts from
+register timer1_reload {
+    peripheral: timer1,
+    address: 0x4000_0008,
+    width__bits: 32,
+    access: read_write,
+    reset: 0x0000_FFFF,
+    encoding: timer1_reload,
+    reads: timer1_reload,
+    writes: timer1_reload,
+}
+
+peripheral timer2 {
+    base: 0x4000_0400,
+}
+
+// Control register: enable, mode, prescaler, and the pending interrupt
+register timer2_control {
+    peripheral: timer2,
+    address: 0x4000_0400,
+    width__bits: 32,
+    access: read_write,
+    reset: 0x0000_0000,
+    encoding: timer1_control,
+    reads: timer1_control,
+    writes: timer1_control_setting,
+}
+
+// The counter's value
+register timer2_count {
+    peripheral: timer2,
+    address: 0x4000_0404,
+    width__bits: 16,
+    access: read_only,
+    reset: 0x0000,
+    encoding: timer1_count,
+    reads: timer1_count,
+}
+
+// The value the counter starts from
+register timer2_reload {
+    peripheral: timer2,
+    address: 0x4000_0408,
+    width__bits: 32,
+    access: read_write,
+    reset: 0x0000_FFFF,
+    encoding: timer1_reload,
+    reads: timer1_reload,
+    writes: timer1_reload,
+}
+
+peripheral gpioa {
+    base: 0x4002_0000,
+    description: "General-purpose input and output, port A",
+}
+
+// The level of each pin
+register gpioa_input {
+    peripheral: gpioa,
+    address: 0x4002_0010,
+    width__bits: 32,
+    access: read_only,
+    reset: 0x0000_0000,
+    encoding: gpioa_input,
+    reads: gpioa_input,
+}
+
+// Writing 1 sets or clears a pin; writing 0 changes nothing
+register gpioa_set_clear {
+    peripheral: gpioa,
+    address: 0x4002_0018,
+    width__bits: 32,
+    access: write_only,
+    reset: 0x0000_0000,
+    encoding: gpioa_set_clear,
+    writes: gpioa_set_clear,
+}
+
+peripheral uart1 {
+    base: 0x4001_1000,
+    description: "Serial port",
+}
+
+// Reading takes the oldest received byte; writing sends one
+register uart1_data {
+    peripheral: uart1,
+    address: 0x4001_1000,
+    width__bits: 8,
+    access: read_write,
+    reset: 0x00,
+    encoding: uart1_data,
+    reads: uart1_data,
+    writes: uart1_data,
+    read_clears: true,
+}
+
+register uart1_status {
+    peripheral: uart1,
+    address: 0x4001_1001,
+    width__bits: 8,
+    access: read_only,
+    reset: 0x00,
+    encoding: uart1_status,
+    reads: uart1_status,
+    read_clears: true,
+}
+
+peripheral adc {
+    base: 0x4001_2000,
+    description: "Analogue to digital converter",
+}
+
+// A conversion's result
+register adc_result0 {
+    peripheral: adc,
+    address: 0x4001_2010,
+    width__bits: 16,
+    access: read_only,
+    reset: 0x0000,
+    encoding: adc_result,
+    reads: adc_result,
+}
+
+// A conversion's result
+register adc_result1 {
+    peripheral: adc,
+    address: 0x4001_2014,
+    width__bits: 16,
+    access: read_only,
+    reset: 0x0000,
+    encoding: adc_result,
+    reads: adc_result,
+}

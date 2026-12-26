@@ -544,11 +544,11 @@ impl<'a> Cur<'a> {
                     capacity,
                 }))
             }
-            "shared" | "channel" => {
-                let kind = if word == "shared" {
-                    ConnKind::Shared
-                } else {
-                    ConnKind::Channel
+            "shared" | "channel" | "device" => {
+                let kind = match word {
+                    "shared" => ConnKind::Shared,
+                    "device" => ConnKind::Device,
+                    _ => ConnKind::Channel,
                 };
                 if !self.eat_here(" of ") {
                     return Err(format!("expected ` of ` after `{word}`"));

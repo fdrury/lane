@@ -185,6 +185,49 @@ struct ConnState {
     watched: bool,
     /// A channel's member of `task_part` (LN-1301).
     part: Option<usize>,
+    /// A device register's simulated word, from its reset value, and its
+    /// width in bytes (LN-561); 0 bytes for any other connection.
+    word: u64,
+    bytes: u32,
+}
+
+/// The word a register write stores: `bytes` bytes, least significant
+/// first (LN-561).
+fn device_word(v: &Value, bytes: u32, span: Span) -> R<u64> {
+    let items = match v {
+        Value::Array(a) => a.iter().cloned().collect::<Vec<Value>>(),
+        v => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("expected a register's bytes, found a {}", v.kind()),
+            ))
+        }
+    };
+    if items.len() != bytes as usize {
+        return Err(rt(
+            "L1010",
+            span,
+            format!(
+                "a register of {bytes} byte(s) is written {} byte(s)",
+                items.len()
+            ),
+        ));
+    }
+    let mut word = 0u64;
+    for (k, b) in items.iter().enumerate() {
+        match b {
+            Value::Bits { value, .. } if *value <= 0xFF => word |= value << (8 * k),
+            v => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("expected a byte, found a {}", v.kind()),
+                ))
+            }
+        }
+    }
+    Ok(word)
 }
 
 /// The built-ins only a test program's scenario calls (LN-1265).
@@ -268,6 +311,38 @@ impl Live {
                 let i = self.index(&first(), span)?;
                 let v = first().kept();
                 self.deliver(i, v);
+                Ok(None)
+            }
+            // LN-561: one access of the register's whole width, its bytes
+            // least significant first, as a load of the word gives them on
+            // a little-endian core. A job's write is the program's; the
+            // scenario's is the device's, which the program reads next.
+            "read_device" => {
+                let i = self.index(&first(), span)?;
+                let c = &self.conns[i];
+                let items = (0..c.bytes)
+                    .map(|k| Value::Bits {
+                        value: (c.word >> (8 * k)) & 0xFF,
+                        width: 8,
+                    })
+                    .collect();
+                Ok(Some(Value::array(items)))
+            }
+            "write_device" => {
+                let i = self.index(&first(), span)?;
+                let bytes = self.conns[i].bytes;
+                let word = device_word(&first(), bytes, span)?;
+                if self.conns[i].watched {
+                    let by = if self.in_job { "" } else { " (the device)" };
+                    self.trace.push(format!(
+                        "{} {}: {} := {}{by}",
+                        self.now,
+                        self.system.base,
+                        self.conns[i].name,
+                        crate::devices::target::hex(word, (bytes * 2) as usize)
+                    ));
+                }
+                self.conns[i].word = word;
                 Ok(None)
             }
             "raise" if !self.in_job => {
@@ -439,6 +514,11 @@ impl Live {
         &self.conns[i].value
     }
 
+    /// Device `i`'s simulated word and its width in bytes (LN-561).
+    pub fn device(&self, i: usize) -> (u64, u32) {
+        (self.conns[i].word, self.conns[i].bytes)
+    }
+
     /// Channel `i`'s items, oldest first, and how many it has dropped.
     pub fn channel(&self, i: usize) -> (&VecDeque<Value>, i64) {
         (&self.conns[i].queue, self.conns[i].dropped)
@@ -588,6 +668,8 @@ pub fn start(vm: &mut Vm, system: &System) -> R<()> {
             dropped: 0,
             watched: false,
             part: c.part,
+            word: c.device.as_ref().map_or(0, |d| d.reset),
+            bytes: c.device.as_ref().map_or(0, |d| d.bytes),
         })
         .collect();
     let states: Vec<Option<Value>> = system

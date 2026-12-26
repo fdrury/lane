@@ -1157,12 +1157,16 @@ impl Checker {
             }
             // An argument's bytes, exactly as long as it is: an array of
             // `byte` whose length is known only when the program runs.
-            ExprKind::Call { callee, .. } if callee.norm == "argument" => Ty {
-                kind: Kind::Scalar(Type::Byte),
-                nullable: false,
-                dims: Some(1),
-                unit: Some("byte".to_string()),
-            },
+            ExprKind::Call { callee, .. }
+                if callee.norm == "argument" || callee.norm == "read_device" =>
+            {
+                Ty {
+                    kind: Kind::Scalar(Type::Byte),
+                    nullable: false,
+                    dims: Some(1),
+                    unit: Some("byte".to_string()),
+                }
+            }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.lookup(&callee.norm) {
                     Some(sym)

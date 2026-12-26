@@ -24,6 +24,7 @@ mod collections;
 mod debug;
 mod decide;
 mod definite;
+mod devices;
 mod diag;
 mod dims;
 mod fetch;
@@ -73,6 +74,8 @@ mod tests_bitpack;
 mod tests_days_6_10;
 #[cfg(test)]
 mod tests_decide;
+#[cfg(test)]
+mod tests_devices;
 #[cfg(test)]
 mod tests_dims;
 #[cfg(test)]
@@ -384,6 +387,9 @@ pub fn check_parsed_in(
     // LN-207: bit encodings of records are checked, and each `encoded` and
     // `decoded` becomes a call of a Lane function written for it, which
     // everything below checks as it checks the program's own.
+    // LN-561: each register read and write becomes an access and a
+    // `decoded` or `encoded`, expanded with the rest just below.
+    diags.extend(devices::expand::expand(&mut program));
     let expanded = bitpack::expand(&mut program);
     // LN-058: a local the shape of an array parameter, `[same as xs]`,
     // takes its sizes and dimensions' names, before they are read.
@@ -1438,6 +1444,7 @@ fn command() -> ExitCode {
         "timing" => timing_command(&args[1..]),
         "test" => testrun::command(&args[1..]),
         "fetch" => fetch::command(&args[1..]),
+        "import" => devices::import_command(&args[1..]),
         "ir" => ir_command(&args[1..]),
         "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),

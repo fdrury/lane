@@ -457,6 +457,8 @@ pub fn builtin_range(name: &str) -> Option<BuiltinRange> {
         | "write_file"
         | "current_folder"
         | "publish"
+        | "read_device"
+        | "write_device"
         | "send"
         // A test program's scenario (LN-1265): procedures giving nothing.
         | "run_until"

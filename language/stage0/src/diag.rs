@@ -3077,14 +3077,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `dependency` (`version`, `sha256`, and `copy_of`, `directory`, `url`), `format` \
       (`base`, `places`, `rounding`, `grouped`, `separator`, `width`, `align`, `sign`, \
       `digits`, `unit`; \
-      L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
-      (named by its file's path with `::`, `program tools::compare_routes`, and its `main`), \
+      L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`, \
+      and `chip`, its chip's target file, L1263), `program` \
+      (named by its file's path with `::`, `program tools::compare_routes`, its `main`, and \
+      the `target` it runs on), \
       `limits` (`nesting`, `operators`, `dimensions`), `lints` (`cyclomatic`, \
       `statements`, `parameters`, `context_depth`), and for a program with tasks (whose \
       `program` block names its `clock` instead of a `main`) `task` (`step`, `initial`, \
       `every` and `offset`, or `on` and `separation`, then `deadline` and `budget`), \
       `interrupt` (`step`, `initial`, `vector`, `separation`, `deadline`, `budget`), \
-      `shared` (`initial`, `outside`), and `channel` (`capacity`, `outside`); a time is a \
+      `shared` (`initial`, `outside`), `channel` (`capacity`, `outside`), and `device` \
+      (`register`, L1263); a time is a \
       named number, `every: 10__milliseconds_i,` (LN-1260) \
       (LN-500 to LN-512). The scheduling words name no block (LN-512), and there is no \
       priority to write (LN-506). `limits` and `lints` have no name. A \
@@ -3110,6 +3113,103 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       base 10 (LN-961). A `task`, `interrupt`, `health`, `shared`, or `channel` block's \
       `program` names a `program` block with a `clock`, the program with tasks it belongs \
       to (LN-1261), so one project holds several, each with names of its own.",
+    ),
+    // Device registers (LN-560 to LN-563, LN-573): the target file, the
+    // wiring, and `read_device` and `write_device` (`devices/`).
+    (
+        "L1260",
+        "A target file's form",
+        "A target file describes one chip (LN-560): where its registers are, how wide, and \
+      the records a read gives and a write takes. It is written in the bakery's form, \
+      blocks of `key: value` pairs, one per line, each with a comma, and named by a bakery \
+      `target` block's `chip` key. It holds one `chip` block (`core`, `widest_access__bits`), \
+      and `region` (`start`, `size__kibibytes`, `writable`, `cached`, `dma`), `peripheral` \
+      (`base`, `description`), and `register` blocks. A register gives its `address`, \
+      `width__bits`, `access` (`read_write`, `read_only`, `write_only`), `reset` value, and \
+      the `encoding` boundary its records are encoded at, then `reads` and `writes`, the \
+      records, and may say `read_clears: true`, `set_and_clear: true`, or `owner: runtime`. \
+      Every key a register needs is written: nothing has a default, since a reviewer \
+      compares each line with the datasheet. Addresses, bases, and reset values are bit \
+      patterns in hex, `0x4000_0000`; widths and sizes are whole numbers. `lane import \
+      svd` writes a target file from the vendor's SVD file. A key that is not a key of its \
+      block, a key written twice, a required key left out, or a value of the wrong kind is \
+      this error; the bakery's grammar errors (a missing `:` or `,`) are L0883.",
+    ),
+    (
+        "L1261",
+        "A target file's value out of its range",
+        "Each value in a target file is checked against what a register can be: a width of \
+      8, 16, 32, or 64 bits, and no wider than the chip's `widest_access__bits` (a wider \
+      register would be read in two accesses and could tear: describe it as two registers, \
+      read high, low, and high again, section 5.2 of the hardware proposal); an address \
+      that is a multiple of the width in bytes, so one aligned access reaches it; a reset \
+      value that fits the width; `reads` for a register that can be read and `writes` for \
+      one that can be written, and no other (LN-562); `set_and_clear` only on a write-only \
+      register; `owner: runtime` and no other owner; and a `peripheral` the file declares, \
+      below the register's address.",
+    ),
+    (
+        "L1262",
+        "Registers that overlap",
+        "No two registers share a byte, so each access reaches exactly one register, and no \
+      two regions, peripherals, or registers share a name. A register at `0x4000_0002`, 16 \
+      bits wide, overlaps a 32-bit register at `0x4000_0000`. Check the addresses against \
+      the datasheet, or the SVD file the target file came from.",
+    ),
+    (
+        "L1263",
+        "A device's wiring",
+        "A step reaches a register through a connection parameter whose name ends `_device` \
+      (LN-561, LN-573), wired by name in the bakery as shared values and channels are: a \
+      `device` block names the program and the register, `device control__timer1_control_device {` \
+      with `program: brake,` and `register: timer1_control,`. The program's block names \
+      its target, `target: brake_ecu,`, and that `target` block names the target file, \
+      `chip: \"devices/demo_mcu.target\",`. This error is a link of that chain missing or \
+      wrong: a program with `device` blocks and no `target`, a target with no `chip`, a \
+      target file that can't be read, a register the target file doesn't have, a register \
+      the runtime owns (`owner: runtime`, LN-563), a device whose name says another record \
+      than its register reads (or writes, for a write-only register), or a register whose \
+      records have no encoding at its boundary, or one of another width.",
+    ),
+    (
+        "L1264",
+        "`read_device` and `write_device`",
+        "A register is used only through two built-in procedures (LN-561): \
+      `read_device(x_device)` gives the register's read record, and `write_device(x_device, \
+      value)` writes a whole write record, every field named (LN-562): nothing is masked \
+      or kept from a read behind the program's back. Each is one access of exactly the \
+      register's width, in source order, never merged, split, or removed (section 4.3 of \
+      the hardware proposal). A read gives a record, so it is the whole value of a \
+      declaration, an assignment, or a `return`, whose name says the read record, or it is \
+      discarded with `null :=`. This error is a read of a write-only register, a write of \
+      a read-only one, a value of another record than the register takes, or a read \
+      standing inside a larger expression. In a test program's scenario the two are the \
+      device's side: `write_device` sets what the program will read, as a read record, and \
+      `read_device` gives what the program last wrote, as a write record.",
+    ),
+    (
+        "L1265",
+        "Two tasks use one register",
+        "One task uses each register (LN-563): a read-modify-write is safe only when nothing \
+      else writes the register between the read and the write, and with one task per \
+      register nothing can, with no lock and no blocking, as with one writer per shared \
+      value. Other tasks that need a change send the owner a message on a channel. The \
+      one exception is a write-only register the target file marks `set_and_clear: true` \
+      (a GPIO set and reset register, where writing 1 changes one bit and 0 changes \
+      nothing): no write depends on a read, so several tasks may write it, one pin each.",
+    ),
+    (
+        "L1266",
+        "An SVD file `lane import svd` can't read",
+        "`lane import svd chip.svd` reads a CMSIS-SVD file and writes the chip's target file \
+      and a recipe of its registers' records and encodings (LN-560). It reads the device, \
+      its peripherals (and one `derivedFrom` another), their registers (and `dim` arrays \
+      of registers), sizes, access, reset values, and fields (`bitOffset` and `bitWidth`, \
+      `lsb` and `msb`, or `bitRange`), with their `modifiedWriteValues`, `readAction`, and \
+      enumerated values. It refuses what it can't turn into a target file without guessing, \
+      naming the line: XML it can't read, a `cluster` of registers, an array of fields, \
+      enumerated values with bits that don't matter (`#1x0`), a field outside its register \
+      or overlapping another, a chip not addressed by bytes, and a number it can't read.",
     ),
     (
         "L0885",

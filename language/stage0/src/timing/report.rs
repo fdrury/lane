@@ -553,6 +553,7 @@ fn coupling(
             crate::names::ConnKind::Channel => {
                 ("channel", format!("at once, {} items", conn.capacity))
             }
+            crate::names::ConnKind::Device => ("device", "at each access".to_string()),
         };
         t.row(vec![
             name,

@@ -1587,6 +1587,18 @@ impl Session {
                 self.open(&mut v, items, array, den, shown.to_string());
                 v
             }
+            // A register (LN-561): the simulated device's word.
+            crate::names::ConnKind::Device => {
+                let (word, bytes) = live.device(i);
+                let shown_word = crate::devices::target::hex(word, (bytes * 2) as usize);
+                let mut v = label(
+                    shown,
+                    &shown_word,
+                    &format!("device register, {} bits", bytes * 8),
+                );
+                v.set("evaluateName", Json::from(shown));
+                v
+            }
         }
     }
 
