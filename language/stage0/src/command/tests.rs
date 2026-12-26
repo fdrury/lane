@@ -1,0 +1,654 @@
+//! Tests of declared commands (LN-198): the checker's diagnostics for
+//! declarations, GNU's conventions as the written parser reads them,
+//! `--help` and `--version`, and the VM, native code, and (on Windows,
+//! with WSL) a Linux executable agreeing on every case.
+
+use std::path::{Path, PathBuf};
+
+use crate::native::target::Target;
+use crate::Recipe;
+
+/// The program every case runs: it writes each field it is given.
+const SHOW: &str = "// Writes each field of the command line it is given.
+procedure write_word(label__text[], word__word) {
+    write_output(label__text);
+    write_output(\" [\");
+    write_output(word__word.bytes__byte[first .. first + (word__word.size__count_i - 1__count_i)]);
+    write_output(\"]\\n\");
+    return;
+}
+
+procedure main__main_status(arguments__main_command) {
+    constant WIDTH__COLUMNS_I_N := arguments__main_command.width__columns_i_n;
+    constant OUTPUT__WORD_N := arguments__main_command.output__word_n;
+    constant LAST__WORD_N := arguments__main_command.last__word_n;
+    write_output(\"lines {arguments__main_command.lines__count_i}\\n\");
+    start context_width on WIDTH__COLUMNS_I_N {
+        null {
+            write_output(\"width none\\n\");
+            leave context_width;
+        }
+        not null {
+            write_output(\"width {WIDTH__COLUMNS_I_N}\\n\");
+            leave context_width;
+        }
+    } end context_width;
+    start context_quiet if arguments__main_command.quiet__flag {
+        write_output(\"quiet\\n\");
+        leave context_quiet;
+    } end context_quiet;
+    start context_all if arguments__main_command.all__flag {
+        write_output(\"all\\n\");
+        leave context_all;
+    } end context_all;
+    start context_colour on arguments__main_command.colour__colour_mode {
+        NEVER__COLOUR_MODE {
+            write_output(\"colour never\\n\");
+            leave context_colour;
+        }
+        ALWAYS__COLOUR_MODE {
+            write_output(\"colour always\\n\");
+            leave context_colour;
+        }
+        AUTO__COLOUR_MODE {
+            write_output(\"colour auto\\n\");
+            leave context_colour;
+        }
+    } end context_colour;
+    start context_output on OUTPUT__WORD_N {
+        null {
+            leave context_output;
+        }
+        not null {
+            write_word(\"output\", OUTPUT__WORD_N);
+            leave context_output;
+        }
+    } end context_output;
+    start loop_patterns for pattern__word in arguments__main_command.patterns__words.items__word[first .. first + (arguments__main_command.patterns__words.count__count_i - 1__count_i)] {
+        write_word(\"pattern\", pattern__word);
+        restart loop_patterns;
+    } end loop_patterns;
+    write_word(\"first\", arguments__main_command.first__word);
+    start loop_rest for rest__word in arguments__main_command.rest__words.items__word[first .. first + (arguments__main_command.rest__words.count__count_i - 1__count_i)] {
+        write_word(\"rest\", rest__word);
+        restart loop_rest;
+    } end loop_rest;
+    start context_last on LAST__WORD_N {
+        null {
+            leave context_last;
+        }
+        not null {
+            write_word(\"last\", LAST__WORD_N);
+            leave context_last;
+        }
+    } end context_last;
+    return SUCCESS__MAIN_STATUS;
+}
+";
+
+const TYPES: &str = "unit columns;
+
+record word {
+    bytes__byte[16__count_i];
+    size__count_i range 0 .. 16__count_i;
+}
+
+record words {
+    items__word[3__count_i];
+    count__count_i range 0 .. 3__count_i;
+}
+
+choice colour_mode {
+    NEVER__COLOUR_MODE,
+    ALWAYS__COLOUR_MODE,
+    AUTO__COLOUR_MODE,
+}
+
+choice main_status {
+    SUCCESS__MAIN_STATUS,
+    USAGE__MAIN_STATUS,
+}
+
+encoding main_status exit_code {
+    SUCCESS__MAIN_STATUS := 0,
+    USAGE__MAIN_STATUS := 2,
+}
+";
+
+const COMMAND: &str = "command main_command {
+    summary \"Write what the command line says.\";
+    usage_status USAGE__MAIN_STATUS;
+    option lines__count_i range 0 .. 1_000__count_i {
+        short \"-n\";
+        long \"--lines\";
+        obsolete \"-NUM\";
+        placeholder \"NUM\";
+        default 10__count_i;
+        invalid \"invalid number of lines\";
+        help \"write NUM lines\";
+    }
+    option width__columns_i_n range 1__columns_i .. 80__columns_i {
+        short \"-w\";
+        long \"--width\";
+        placeholder \"COLS\";
+        help \"use COLS columns\";
+    }
+    option quiet__flag {
+        short \"-q\";
+        long \"--quiet\";
+        long \"--silent\";
+        help \"write less\";
+    }
+    option all__flag {
+        short \"-a\";
+        long \"--all\";
+        help \"write all\";
+    }
+    option colour__colour_mode {
+        default NEVER__COLOUR_MODE;
+        ALWAYS__COLOUR_MODE {
+            long \"--colour\";
+            help \"colour always\";
+        }
+        AUTO__COLOUR_MODE {
+            long \"--colour-auto\";
+            help \"colour when it is a terminal\";
+        }
+    }
+    option output__word_n {
+        short \"-o\";
+        long \"--output\";
+        placeholder \"FILE\";
+        help \"write to FILE\";
+    }
+    option patterns__words {
+        short \"-e\";
+        long \"--expression\";
+        placeholder \"PATTERN\";
+        help \"match PATTERN\";
+    }
+    positional first__word {
+        placeholder \"FIRST\";
+        help \"FIRST is required.\";
+    }
+    positional rest__words {
+        placeholder \"REST\";
+    }
+    positional last__word_n {
+        placeholder \"LAST\";
+    }
+    notes {
+        \"A note after the options.\";
+    }
+}
+";
+
+fn recipes(command: &str) -> Vec<Recipe> {
+    vec![Recipe {
+        file: "main.recipe".into(),
+        source: format!("{TYPES}\n{command}"),
+    }]
+}
+
+/// The diagnostics' codes for a program with this command.
+fn codes(command: &str, src: &str) -> Vec<&'static str> {
+    let (_, diags) = crate::front_end_with(src, &recipes(command));
+    diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| d.code)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ran {
+    stdout: String,
+    stderr: String,
+    exit: i32,
+}
+
+/// A temporary folder, removed when dropped.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wsl() -> bool {
+    cfg!(windows)
+        && std::process::Command::new("wsl.exe")
+            .args(["-e", "true"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+}
+
+fn run_exe(cmd: &mut std::process::Command) -> Ran {
+    let o = cmd
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the executable runs");
+    Ran {
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        exit: o.status.code().unwrap_or(-1),
+    }
+}
+
+/// Runs `src` with each list of arguments: on the VM, natively for this
+/// machine, and, on Windows with WSL, as a Linux executable. Every run
+/// must agree with the VM's; gives the VM's.
+fn agreeing(name: &str, command: &str, src: &str, cases: &[&[&str]]) -> Vec<Ran> {
+    let recipes = recipes(command);
+    let (program, diags) = crate::front_end_with(src, &recipes);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let entry = "main__main_status";
+    let dir = std::env::temp_dir().join(format!("lane-command-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let folder = Folder(dir.clone());
+    let files = vec![("main.lane".to_string(), src.to_string())];
+    let host = Target::host();
+    let exe = crate::native::codegen::build_files_for(&program, entry, files.clone(), host)
+        .expect("builds natively")
+        .exe;
+    let exe_path = match host.extension() {
+        Some(ext) => folder.0.join(format!("{name}.{ext}")),
+        None => folder.0.join(name),
+    };
+    std::fs::write(&exe_path, exe).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let linux = wsl().then(|| {
+        let exe = crate::native::codegen::build_files_for(&program, entry, files, Target::LinuxX64)
+            .expect("builds for Linux")
+            .exe;
+        let path = folder.0.join(format!("{name}_linux"));
+        std::fs::write(&path, exe).unwrap();
+        format!("./{name}_linux")
+    });
+    let mut out = Vec::new();
+    for args in cases {
+        let vm = vm_run(&program, &diags, entry, args, &dir);
+        if !cfg!(target_os = "macos") {
+            let native = run_exe(std::process::Command::new(&exe_path).args(*args));
+            assert_eq!(native, vm, "native and VM disagree on {args:?}");
+        }
+        if let Some(linux) = &linux {
+            let ran = run_exe(
+                std::process::Command::new("wsl.exe")
+                    .arg("--cd")
+                    .arg(&dir)
+                    .args(["-e", linux])
+                    .args(*args),
+            );
+            assert_eq!(ran, vm, "Linux and VM disagree on {args:?}");
+        }
+        out.push(vm);
+    }
+    out
+}
+
+fn vm_run(
+    program: &crate::ast::Program,
+    diags: &[crate::diag::Diagnostic],
+    entry: &str,
+    args: &[&str],
+    dir: &Path,
+) -> Ran {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let process = crate::process::Process::new(
+        args.iter().map(|a| a.as_bytes().to_vec()).collect(),
+        Box::new(std::io::empty()),
+        Box::new(&mut stderr),
+    );
+    let r = crate::run_process(
+        program.clone(),
+        diags.to_vec(),
+        entry,
+        dir.to_path_buf(),
+        &mut stdout,
+        process,
+    );
+    let exit = match &r {
+        Ok((_, status)) => i32::from(*status),
+        Err(d) => panic!("the VM stopped: {d:#?}"),
+    };
+    Ran {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit,
+    }
+}
+
+/// Every GNU convention the parser follows, on every engine.
+#[test]
+fn gnu_conventions_on_every_engine() {
+    let cases: &[&[&str]] = &[
+        // Clusters, values attached and apart, long values both ways.
+        &["-qan5", "one"],
+        &["-n", "5", "-w7", "one"],
+        &["--lines=7", "--width", "9", "one"],
+        // An unambiguous prefix, aliases of one option, and a whole name
+        // that is also a prefix of another (`--colour`).
+        &["--lin=3", "--sil", "--colour", "one"],
+        &["--colour-a", "one"],
+        // Options after positional words, `--`, and `-` as a word.
+        &["one", "two", "-q", "--", "-n", "-"],
+        // The older `-5`, and the last choice winning.
+        &["-12", "--colour", "--colour-auto", "one"],
+        // Repeated options, and an optional word filled after the list.
+        &[
+            "-e",
+            "x",
+            "--expression=y",
+            "-o",
+            "out",
+            "one",
+            "two",
+            "three",
+            "four",
+        ],
+        &["-ex", "-e", "", "one", "2"],
+        // Usage errors, each ending with status 2.
+        &[],
+        &["-x", "one"],
+        &["-n"],
+        &["--lines"],
+        &["--frobnicate"],
+        &["--co", "one"],
+        &["--quiet=yes", "one"],
+        &["-n", "x", "one"],
+        &["-n", "1001", "one"],
+        &["-w", "0", "one"],
+        &["one", "seventeen_bytes_x"],
+        &["-e", "a", "-e", "b", "-e", "c", "-e", "d", "one"],
+        &["one", "2", "3", "4", "5", "6"],
+        // Help and version end at once, whatever follows.
+        &["--help", "-x"],
+        &["--vers"],
+    ];
+    let ran = agreeing("conventions", COMMAND, SHOW, cases);
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}exit {}\n", r.stdout, r.stderr, r.exit))
+        .collect();
+    let want = [
+        "lines 5\nwidth none\nquiet\nall\ncolour never\nfirst [one]\nexit 0\n",
+        "lines 5\nwidth 7\ncolour never\nfirst [one]\nexit 0\n",
+        "lines 7\nwidth 9\ncolour never\nfirst [one]\nexit 0\n",
+        "lines 3\nwidth none\nquiet\ncolour always\nfirst [one]\nexit 0\n",
+        "lines 10\nwidth none\ncolour auto\nfirst [one]\nexit 0\n",
+        "lines 10\nwidth none\nquiet\ncolour never\nfirst [one]\nrest [two]\nrest [-n]\nlast [-]\nexit 0\n",
+        "lines 12\nwidth none\ncolour auto\nfirst [one]\nexit 0\n",
+        "lines 10\nwidth none\ncolour never\noutput [out]\npattern [x]\npattern [y]\nfirst [one]\nrest [two]\nrest [three]\nlast [four]\nexit 0\n",
+        "lines 10\nwidth none\ncolour never\npattern [x]\npattern []\nfirst [one]\nlast [2]\nexit 0\n",
+        "main: missing operand\nTry 'main --help' for more information.\nexit 2\n",
+        "main: invalid option -- 'x'\nTry 'main --help' for more information.\nexit 2\n",
+        "main: option requires an argument -- 'n'\nTry 'main --help' for more information.\nexit 2\n",
+        "main: option '--lines' requires an argument\nTry 'main --help' for more information.\nexit 2\n",
+        "main: unrecognized option '--frobnicate'\nTry 'main --help' for more information.\nexit 2\n",
+        "main: option '--co' is ambiguous; possibilities: '--colour' '--colour-auto'\nTry 'main --help' for more information.\nexit 2\n",
+        "main: option '--quiet' doesn't allow an argument\nTry 'main --help' for more information.\nexit 2\n",
+        "main: invalid number of lines: 'x'\nexit 2\n",
+        "main: invalid number of lines: '1001'\nexit 2\n",
+        "main: invalid argument: '0'\nexit 2\n",
+        "main: argument longer than 16 bytes for LAST\nTry 'main --help' for more information.\nexit 2\n",
+        "main: --expression given more than 3 times\nTry 'main --help' for more information.\nexit 2\n",
+        "main: more than 3 REST arguments\nTry 'main --help' for more information.\nexit 2\n",
+    ];
+    for (k, w) in want.iter().enumerate() {
+        assert_eq!(&shown[k], w, "case {:?}", cases[k]);
+    }
+    let help = &ran[want.len()];
+    assert_eq!(help.exit, 0);
+    assert_eq!(
+        help.stdout,
+        "Usage: main [OPTION]... FIRST [REST]... [LAST]
+Write what the command line says.
+
+FIRST is required.
+
+Mandatory arguments to long options are mandatory for short options too.
+  -n, --lines=NUM          write NUM lines
+  -w, --width=COLS         use COLS columns
+  -q, --quiet, --silent    write less
+  -a, --all                write all
+      --colour             colour always
+      --colour-auto        colour when it is a terminal
+  -o, --output=FILE        write to FILE
+  -e, --expression=PATTERN  match PATTERN
+      --help               display this help and exit
+      --version            output version information and exit
+
+A note after the options.
+"
+    );
+    let version = &ran[want.len() + 1];
+    assert_eq!((version.stdout.as_str(), version.exit), ("main\n", 0));
+}
+
+/// A command with no option that looks like a number reads `-5` as a
+/// positional word (Python argparse's rule); a command that declares no
+/// options reads every word as a positional one, `--` and `--help` too.
+#[test]
+fn negative_numbers_and_commands_without_options() {
+    let command = "record numbers {
+    items__word[3__count_i];
+    count__count_i range 0 .. 3__count_i;
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option verbose__flag {
+        short \"-v\";
+        help \"say more\";
+    }
+    positional low__count_i range -50__count_i .. 50__count_i {
+        placeholder \"LOW\";
+        default 1__count_i;
+        invalid \"invalid number\";
+    }
+    positional high__count_i range -50__count_i .. 50__count_i {
+        placeholder \"HIGH\";
+        invalid \"invalid number\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    write_output(\"{arguments__main_command.low__count_i} {arguments__main_command.high__count_i}\\n\");
+    start context_verbose if arguments__main_command.verbose__flag {
+        write_output(\"verbose\\n\");
+        leave context_verbose;
+    } end context_verbose;
+    return SUCCESS__MAIN_STATUS;
+}
+";
+    let ran = agreeing(
+        "numbers",
+        command,
+        src,
+        &[
+            &["-5"],
+            &["-5", "-v", "7"],
+            &["x"],
+            &["1", "2", "3"],
+            &["-v5"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(shown[0], "1 -5\n0");
+    assert_eq!(shown[1], "-5 7\nverbose\n0");
+    assert_eq!(shown[2], "main: invalid number: 'x'\n2");
+    assert_eq!(
+        shown[3],
+        "main: extra operand '3'\nTry 'main --help' for more information.\n2"
+    );
+    assert_eq!(
+        shown[4],
+        "main: invalid option -- '5'\nTry 'main --help' for more information.\n2"
+    );
+    let raw = "command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    positional all__words {
+        placeholder \"WORD\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start loop_words for word__word in arguments__main_command.all__words.items__word[first .. first + (arguments__main_command.all__words.count__count_i - 1__count_i)] {
+        write_output(word__word.bytes__byte[first .. first + (word__word.size__count_i - 1__count_i)]);
+        write_output(\"|\");
+        restart loop_words;
+    } end loop_words;
+    return SUCCESS__MAIN_STATUS;
+}
+";
+    let ran = agreeing("raw", raw, src, &[&["-n", "--", "--help"], &[]]);
+    assert_eq!(ran[0].stdout, "-n|--|--help|");
+    assert_eq!((ran[1].stdout.as_str(), ran[1].exit), ("", 0));
+}
+
+/// Each problem in a declaration has its code.
+#[test]
+fn bad_declarations_are_refused() {
+    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n}\n";
+    let with = |body: &str| {
+        format!("command main_command {{\n    usage_status USAGE__MAIN_STATUS;\n{body}}}\n")
+    };
+    // Clauses that don't read.
+    assert_eq!(codes(&with("    frobnicate \"x\";\n"), main), vec!["L1240"]);
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        colour \"x\";\n    }\n"),
+            main
+        ),
+        vec!["L1240"]
+    );
+    // A field the command line can't fill.
+    assert_eq!(
+        codes(
+            &with("    option ratio__count_f {\n        short \"-r\";\n    }\n"),
+            main
+        ),
+        vec!["L1241"]
+    );
+    // A whole number with no range: the record's own rule says so, once.
+    assert_eq!(codes(&with("    option n__count_i {\n        short \"-n\";\n        default 1__count_i;\n    }\n"), main), vec!["L0720"]);
+    assert_eq!(
+        codes(
+            &with("    positional quiet__flag {\n        placeholder \"Q\";\n    }\n"),
+            main
+        ),
+        vec!["L1241"]
+    );
+    // Names.
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        short \"q\";\n    }\n"),
+            main
+        ),
+        vec!["L1242"]
+    );
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        long \"--Quiet\";\n    }\n"),
+            main
+        ),
+        vec!["L1242"]
+    );
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        long \"--help\";\n    }\n"),
+            main
+        ),
+        vec!["L1242"]
+    );
+    assert_eq!(codes(&with("    option quiet__flag {\n        short \"-q\";\n    }\n    option all__flag {\n        short \"-q\";\n    }\n"), main), vec!["L1242"]);
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        help \"no name\";\n    }\n"),
+            main
+        ),
+        vec!["L1242"]
+    );
+    // Defaults.
+    assert_eq!(
+        codes(
+            &with("    option n__count_i range 0 .. 9__count_i {\n        short \"-n\";\n    }\n"),
+            main
+        ),
+        vec!["L1243"]
+    );
+    assert_eq!(codes(&with("    option n__count_i range 0 .. 9__count_i {\n        short \"-n\";\n        default 10__count_i;\n    }\n"), main), vec!["L1243"]);
+    assert_eq!(codes(&with("    option quiet__flag {\n        short \"-q\";\n        obsolete \"-NUM\";\n    }\n"), main), vec!["L1243"]);
+    // Two lists of positional words.
+    assert_eq!(codes(&with("    positional a__words {\n        placeholder \"A\";\n    }\n    positional b__words {\n        placeholder \"B\";\n    }\n"), main), vec!["L1244"]);
+    // The usage status.
+    let quiet = "    option quiet__flag {\n        short \"-q\";\n    }\n";
+    assert_eq!(
+        codes(&format!("command main_command {{\n{quiet}}}\n"), main),
+        vec!["L1245"]
+    );
+    assert_eq!(
+        codes(
+            &format!("command main_command {{\n    usage_status NOT_A__MAIN_STATUS;\n{quiet}}}\n"),
+            main
+        ),
+        vec!["L1245"]
+    );
+    // No fields.
+    assert_eq!(codes(&with(""), main), vec!["L1240"]);
+    // The main procedure.
+    let nothing = "procedure main(arguments__main_command) {\n    return;\n}\n";
+    assert_eq!(codes(&with(quiet), nothing), vec!["L1246"]);
+    // A clean one has none.
+    assert!(codes(&with(quiet), main).is_empty());
+}
+
+/// A command's diagnostic names its recipe, and each new code has an
+/// explanation.
+#[test]
+fn command_diagnostics_name_the_recipe_and_are_explained() {
+    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n}\n";
+    let (_, diags) = crate::front_end_with(
+        main,
+        &recipes("command main_command {\n    frobnicate \"x\";\n}\n"),
+    );
+    let d = diags.iter().find(|d| d.code == "L1240").expect("L1240");
+    assert_eq!(d.file.as_deref(), Some("main.recipe"));
+    let lines = TYPES.lines().count() as u32;
+    assert_eq!(d.span.line, lines + 3);
+    for code in [
+        "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1259",
+    ] {
+        assert!(crate::diag::explain(code).is_some(), "{code}");
+    }
+}
+
+/// The help text's layout, and the blanking that keeps a recipe's lines.
+#[test]
+fn blanked_recipes_keep_their_lines() {
+    let text = "record a {\n    x__flag;\n}\ncommand c {\n    summary \"s\";\n}\nchoice b {\n    X__B,\n}\n";
+    let blanked = super::blank(text);
+    assert_eq!(blanked.lines().count(), text.lines().count());
+    assert!(!blanked.contains("command"));
+    assert!(blanked.contains("choice b {"));
+    // A record named `command` is a record, and a field may be named so.
+    let record = "record command {\n    command__flag;\n}\n";
+    assert_eq!(super::blank(record), record);
+    assert_eq!(super::generate::grouped(1_000), "1_000");
+    assert_eq!(super::generate::grouped(-999), "-999");
+    assert_eq!(super::generate::literal("a{b}\"\\"), "\"a{{b}}\\\"\\\\\"");
+}

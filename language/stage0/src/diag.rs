@@ -4101,6 +4101,104 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "One statement per line",
         "Each statement goes on its own line (R13).",
     ),
+    (
+        "L1240",
+        "A command declaration that doesn't read",
+        "A recipe declares the command line a program takes as a `command` (LN-198): \
+      `command head_command {`, then its clauses, then `}`. Its clauses are `summary` \
+      and a text (a line of `--help`, as often as needed), `usage_status` and the member \
+      of the main procedure's status that a usage error ends with, `notes` and a block of \
+      texts (lines written after the options in `--help`), and its fields: `option` or \
+      `positional`, then a field's line as a record writes it (`lines__count_i range 0 \
+      .. 999__count_i`), then a block of the field's clauses. A field's clauses are \
+      `short` and `long` (its names, `short \"-n\"`, `long \"--lines\"`), `placeholder` \
+      (the value's name in `--help`), `default`, `invalid` (GNU's words for a value that \
+      doesn't read or fit), `obsolete` (GNU's older `-5`), and `help`; a choice option \
+      lists the members its options choose, each with its own names and help. Each \
+      clause ends with a semicolon. The command declares a record of its own name, \
+      which no other type may have, and two commands don't share a name. Elsewhere: \
+      Rust's `clap` declares a struct with attributes, Python's `argparse` adds each \
+      argument in code, GNU's `getopt_long` takes a table; Lane keeps the whole \
+      description in the recipe, beside the types it uses.",
+    ),
+    (
+        "L1241",
+        "A command field the command line can't fill",
+        "Each field of a command holds a kind of value the runtime reads from a word \
+      (LN-198, LN-1852): a flag (`quiet__flag`, an option with no value: given is true); \
+      a choice, whose members the options choose (the last one given wins); a whole \
+      number with a range written in numbers, read in decimal and checked against the \
+      range (at most 18 digits); a word, a record of exactly a byte array and a count \
+      from 0 to the array's size (`record file_name` with `bytes__byte` and \
+      `size__count_i`), as a read's data is; or repeated words, a record of exactly an \
+      array of words and a count from 0 to its size. A flag or a choice is only an option, \
+      never a positional field. A number or a word may be nullable (`width__count_i_n`): \
+      null when not given. Fixed point, floats, text, outcomes, and collections are not \
+      read from the command line yet.",
+    ),
+    (
+        "L1242",
+        "An option's names",
+        "An option has a short name, a long name, or both: `short \"-n\"` is a dash and one \
+      letter or digit, and `long \"--lines\"` is two dashes and lower-case letters, digits, \
+      and dashes. Several `long` lines are aliases (`--quiet` and `--silent`). No two \
+      options of a command share a name, and none is `--help` or `--version`, which every \
+      command with options has, written from its declaration (LN-243). A positional field \
+      has no names. A choice option has no names of its own: each member an option \
+      chooses names it, and is a member of the choice. Long names may be shortened to any \
+      prefix only one option starts with, as GNU's are (LN-241).",
+    ),
+    (
+        "L1243",
+        "A command field's default",
+        "A field the command line may leave out has a value then: a flag is false; a \
+      choice option has `default` and one of its members; a whole number has `default` \
+      and a number in its range, or is nullable (null when not given); a word has \
+      `default` and a text no longer than its array, or is nullable; repeated words \
+      start with none, or with the `default` word when none is given (`default \"-\"`, \
+      as `head` reads standard input). A positional number or word with no default and \
+      not nullable must be given. `obsolete` belongs to one whole-number option of a \
+      command: `obsolete \"-NUM\"` reads a word `-5` as that option with 5, as GNU's \
+      `head -5` does.",
+    ),
+    (
+        "L1244",
+        "Positional fields",
+        "Positional fields are filled by position (LN-242): those with no default, then \
+      those with one from the left, with the words left over, and one field of repeated \
+      words takes all that remain, wherever it stands, so `cp SOURCE... DEST` is a list \
+      then a word. Only one positional field is repeated words: two could not say where \
+      one ends.",
+    ),
+    (
+        "L1245",
+        "A command's usage status",
+        "A usage error (an unknown option, a value that doesn't read, a missing or extra \
+      word) ends the program before its main procedure runs, with the status the command \
+      names: `usage_status FAILED__HEAD_STATUS`, a member of the main procedure's status \
+      choice, which its `exit_code` encoding gives a number (R122). Writing it makes the \
+      choice visible: GNU's coreutils mostly exit with 1, Python's `argparse`, Rust's \
+      `clap` and Go's `flag` with 2. `--help` and `--version` end with the status's member \
+      whose exit code is 0, so the status needs one.",
+    ),
+    (
+        "L1246",
+        "A main procedure that takes a command",
+        "A program's main procedure may take one parameter, a command declared in a \
+      recipe: `procedure head__head_status(arguments__head_command)` (LN-240). It is a \
+      procedure, and gives the program's status (R122), since a usage error ends the \
+      program with the command's `usage_status`. The parameter is the record alone, with \
+      no sizes or range. A procedure with a command parameter that nothing calls is a \
+      main procedure: the compiler writes the reading of the command line in its place, \
+      and calls it, renamed with `_with_arguments`, with the record filled.",
+    ),
+    (
+        "L1259",
+        "Internal error in a command line's code",
+        "The compiler writes, in Lane, the code that reads a declared command line \
+      (LN-198), and that code didn't parse. This is the compiler's mistake, never the \
+      program's: please report it, with the command declaration.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

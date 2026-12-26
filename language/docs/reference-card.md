@@ -14,8 +14,8 @@ shape only: they are placeholders, and a real name carries its unit (L0406).
 ## 1. A project's files
 
 `lane.bakery` marks the project root, where `use local` paths start. A `.recipe` declares
-units, records, choices, outcomes, encodings, and text types for its folder and all below
-it. A `.liner` is a package's public part: constants, signatures, and the types and units
+units, records, choices, outcomes, encodings, text types, and commands for its folder and
+all below it. A `.liner` is a package's public part: constants, signatures, and the types and units
 they use, which importers list (LN-664), with the encodings of its choices, which come with
 the choice; no other file encodes it (LN-1161, L0280). A `.lane` file holds
 `use` lines, then constants, variables, functions, and procedures.
@@ -140,6 +140,12 @@ function parsed__parsed_leg(line__log_line);
   a second program that shares code is its own file, importing what it shares. Nothing
   calls the main procedure (L0640), so its locals are static memory: a large table is its
   local, passed down (LN-1125).
+- A main procedure may take one parameter instead: a command a recipe declares, `command
+  flights_command { usage_status FAILED__FLIGHTS_STATUS; option verbose__flag { short "-v";
+  long "--verbose"; help "say more"; } }`, one clause per line. `procedure
+  flights__flights_status(arguments__flights_command)` reads `arguments__flights_command.verbose__flag`;
+  the words are read as GNU's tools read them, with usage errors, `--help`, and `--version`
+  written for it (LN-198, L1240 to L1246).
 - A program's other starts have short names in its bakery block (LN-1107, L0895):
   `program 2026::day07 {` with `main: solve,`, `main_example: example,` and
   `test_check: check__verdict,`. `lane run day07.lane` runs `solve`, `--main check` runs

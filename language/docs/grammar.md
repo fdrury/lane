@@ -893,7 +893,8 @@ Recipe = { RecipeItem } .
 
 (* One declaration in a recipe. *)
 RecipeItem = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
-           | EncodingDeclaration | TextTypeDeclaration | UnitDeclaration .
+           | EncodingDeclaration | TextTypeDeclaration | UnitDeclaration
+           | CommandDeclaration .
 
 (* A record, `record wheel_state { ... }` (R79), one field per line. *)
 RecordDeclaration = "record" name "{" { FieldDeclaration } "}" .
@@ -1003,6 +1004,32 @@ UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression
    `unit feet equals 2 - metres;` is refused where `-` stands, never read
    as a factor `2 - metres` (LN-390). *)
 Factor = Operand [ "/" Operand ] .
+
+(* A command (LN-198, LN-240, design notes 13.10): the options and
+   positional words a program takes, which its main procedure gets as one
+   record, `command head_command { ... }`. Its words (`command`,
+   `summary`, `option`, `short`, and the rest) are names, not keywords
+   (LN-1860), read only here. Checked: L1240 to L1246. *)
+CommandDeclaration = name name "{" { CommandClause } "}" .
+
+(* A clause of a command: `summary "...";`, a line of `--help`;
+   `usage_status FAILED__HEAD_STATUS;`, the status of a usage error;
+   `notes { "..."; }`, free text after the options in `--help`; or a
+   field, `option` or `positional`, its name, its range, and its clauses:
+   `option lines__count_i range 0 .. 9__count_i { short "-n"; }`. *)
+CommandClause = name ( text_literal ";"
+                     | name ( ";" | [ Range ] "{" { FieldClause } "}" )
+                     | "{" { text_literal ";" } "}" ) .
+
+(* A clause of a field: `short "-n";`, `long "--lines";`, `help "...";`,
+   `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, or its
+   default, `default 10__count_i;`, `default BY_COUNT__HEADER_MODE;`, or
+   `default "-";`; or a member of a choice option with its own names,
+   `NEVER__HEADER_MODE { short "-q"; long "--quiet"; }`. *)
+FieldClause = name ( text_literal ";"
+                   | [ "-" ] whole_number ";"
+                   | name ";"
+                   | "{" { name text_literal ";" } "}" ) .
 
 (* A package's spec (R43): its public constants, with their values, the
    signatures of its public functions and procedures, and the records,

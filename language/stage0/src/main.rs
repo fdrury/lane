@@ -21,6 +21,7 @@ mod bitpack;
 mod builtins;
 mod check;
 mod collections;
+mod command;
 mod debug;
 mod decide;
 mod definite;
@@ -330,7 +331,10 @@ pub fn check_parsed_in(
             None => process::RECIPE.to_string(),
         },
     };
-    for r in std::iter::once(&language).chain(recipes) {
+    // LN-198: each `command` comes out of its recipe, to be expanded below.
+    let (recipes, commands, command_diags) = command::extract(recipes);
+    diags.extend(command_diags);
+    for r in std::iter::once(&language).chain(&recipes) {
         let mut rdiags = Vec::new();
         let tokens = lexer::lex_declarations(&r.source, &mut rdiags, &mut Vec::new());
         let mut p = parser::Parser::new(&tokens).with_limits(limits);
@@ -362,6 +366,10 @@ pub fn check_parsed_in(
     items.append(&mut program.items);
     program.items = items;
     program.imported = imported;
+    // LN-198: each command declares its record, and a main procedure that
+    // takes one gets a main procedure written for it, which everything
+    // below checks as it checks the program's own.
+    diags.extend(command::expand(&mut program, &commands));
     // LN-1144: every number but `0` carries its name, checked as written,
     // before anything adds numbers of its own (sizes, encodings).
     let bare_at = diags.len();
