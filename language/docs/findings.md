@@ -1340,7 +1340,7 @@ return values today (R37), so this is a single, named exception for the
 start procedure.
 
 #### LN-198: Command-line arguments as declared, typed parameters
-- Status: decided (owner, 2026-11-21): arguments are declared in a recipe and the runtime parses them; to be built
+- Status: fixed in part (a38546c): a `command` in a recipe, read as GNU's `getopt_long` reads the words, by a main procedure the compiler writes in Lane, on every engine (design notes 13.10, L1240 to L1246); `head` and `tee` use it (dc58ea2). Changes from the proposal: LN-1853. Not built: LN-1854. Left: removing `argument_count()` and `argument(k)`, LN-1850. Decisions: LN-1852, LN-1856 to LN-1858, LN-1860, LN-1861
 - Source: owner, 2026-11-20; replaces provisional `argument_count()` / `argument(k)` (LN-163-170)
 - Rules: R37, R100
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 4; decisions LN-240 to LN-243
@@ -1569,7 +1569,7 @@ L0836), and a start with no result exits 0. A run-time stop in a development bui
 101, as a Rust panic. Recommended: (a).
 
 #### LN-240: Where command-line arguments are declared
-- Status: decided (owner, 2026-11-25): a `command` in a recipe, one record parameter; positional arguments are called `positional` (not "operand")
+- Status: fixed (a38546c): a `command` in a recipe, one record parameter; positional arguments are called `positional` (not "operand"), as decided (owner, 2026-11-25)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.2, 4.3; related LN-198, LN-163
 - Rules: R37, R41, R79, R100
 
@@ -1580,7 +1580,7 @@ Recommended: (a): one place per option, one parameter, and every use of
 outside input visible as a field of the command.
 
 #### LN-241: GNU argument conventions in the runtime
-- Status: decided (owner, 2026-11-25): unambiguous long-option prefixes accepted, as GNU does
+- Status: fixed (a38546c): unambiguous long-option prefixes accepted, as GNU does, as decided (owner, 2026-11-25); clusters, `-n5`, `--lines=5`, `--`, options after positionals, `-` a word, and the negative-number rule (LN-1861)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.6
 - Rules: R72
 
@@ -1591,7 +1591,7 @@ and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
 Recommended: (a), which the coreutils need.
 
 #### LN-242: Arguments of different shapes
-- Status: decided (owner, 2026-11-25): one declaration with defaults, nullable fields, queues and choice options
+- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); outcome options, `bare`, and lists of numbers are not built (LN-1854)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
 - Rules: R57, R80, R82, R38
 
@@ -1603,7 +1603,7 @@ from the left (`seq`); (b) declared alternative shapes. Recommended:
 (a).
 
 #### LN-243: Help, version, and usage errors
-- Status: decided (owner, 2026-11-26): help, version and usage errors generated from the `command` declaration, with a free-text notes block
+- Status: fixed in part (a38546c): help, version and usage errors generated from the `command` declaration, with a free-text notes block, as decided (owner, 2026-11-26); `write_usage_error` is not built (LN-1854); `--version`'s form is LN-1858
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.5, 4.8; related LN-185
 - Rules: R100
 
@@ -8127,7 +8127,7 @@ of a package can't both give the same name to one file (L0846); the
 second copy must be edited to export another name.
 
 #### LN-669: `--version` from the bakery's version
-- Status: open
+- Status: fixed (a38546c): a command's `--version` writes the program's name, the project's name, and its `version` (`head (coreutils) 0.0.1`); the form is LN-1858
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R100; related LN-243, LN-527
 
@@ -8435,7 +8435,7 @@ owner to redesign, ideally as standard-library modules (R72), so each is
 `decision needed`.
 
 #### LN-163: Program arguments (provisional)
-- Status: decided (owner, 2026-11-26): `argument_count()` and `argument(k)` are removed once `command` exists; raw-word tools use a positional queue of remaining words
+- Status: decided (owner, 2026-11-26): `argument_count()` and `argument(k)` are removed once `command` exists; raw-word tools use a positional queue of remaining words. `command` is built (a38546c) and a command with no options reads its words raw (LN-1862); the removal is the step left, LN-1850
 - Source: notes 13.10; coreutils status, blockers note
 - Rules: R45, R72
 
@@ -8605,7 +8605,7 @@ A held line, field or set is limited to what a tool declares (lines over
 `paste`), and R5 forbids a heap.
 
 #### LN-185: No `--help` or `--version`
-- Status: open
+- Status: fixed in part (dc58ea2): `head` and `tee` declare their commands and have both; the other tools wait for theirs (LN-1850)
 - Source: coreutils status, "What the GNU test suite would take"
 
 GNU's tests check that both exist and exit 0.
@@ -13817,3 +13817,208 @@ constant arithmetic past 64 bits (L0625, `9223372036854775806 + 11`).
 The engines agree on every program that runs. Expected: the generator
 keeps its constants and arguments inside the ranges it declares, or
 counts these as expected rejections.
+
+## Declared commands build
+
+#### LN-1850: `argument_count()` and `argument(k)` are still there
+- Status: open
+- Source: building LN-198, 2026-12-25
+- Rules: R45, R72; LN-163, LN-198
+
+LN-163 removes the two built-ins once `command` exists. `command` now
+exists, but they stay for now, for two reasons. Most coreutils tools
+(all but `head` and `tee`) still read their words with them. And the
+main procedure a command writes reads the words through them too. What
+is left: convert the other tools (a raw tool such as `echo` declares one
+positional list and no options, LN-1862), give the written code a
+built-in of its own that a program can't call, then make
+`argument_count()` and `argument(k)` an error that names `command`.
+
+#### LN-1851: A command's own procedure has no static locals
+- Status: open
+- Source: building LN-198, 2026-12-25
+- Rules: R5; LN-1125, LN-1330
+
+The program's procedure `head__head_status(arguments__head_command)` is
+renamed `head_with_arguments__head_status` and called by the main
+procedure written for it. So it is called, and its locals live on the
+stack, not in static memory as a main procedure's do (LN-1125). The
+record itself is a local of the written main procedure, so it is
+static. A tool with a large table in its own procedure needs a bigger
+stack natively than before. Options: (a) as built, an ordinary
+procedure; (b) mark the renamed procedure as called once, from the main
+procedure alone, so its locals are static too. Recommended: (b), soon,
+since every converted tool's tables live there.
+
+#### LN-1852: Words and lists of words are records, by their shape
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R5, R84; LN-242, L0820
+
+The proposal's words are a `bytes` type (section 5, not built) and its
+repeated words are a queue, but a record can't hold a collection
+(L0820). As built, (a): a word is any record with exactly a byte array
+and a count no bigger than the array,
+
+    record file_name {
+        bytes__byte[4_096__count_i];
+        size__count_i range 0 .. 4_096__count_i;
+    }
+
+and a list of words is any record with exactly an array of such records
+and a count. The program reads a word as
+`name__file_name.bytes__byte[first .. first + (name__file_name.size__count_i - 1__count_i)]`.
+Options: (a) records found by shape, as built; (b) a built-in `bytes`
+type with `.size()`, and a queue a record may hold, as the proposal has
+it; (c) one built-in word record of a fixed size. Compared: `clap` and
+`argparse` give heap strings and vectors; Go's `flag` gives strings;
+GNAT's `Command_Line` gives `String` values that carry their length, as
+(b) would. Recommended: (b) once `bytes` exists (section 5), so the view
+after each name goes away. Until then, (a).
+
+#### LN-1853: The command, as built, against the proposal
+- Status: fixed (a38546c)
+- Source: building LN-198, 2026-12-25
+- Rules: R108, R122; LN-240, LN-255, LN-1144
+
+The changes from the proposal's section 4.2, to fit today's Lane:
+- `operand` is `positional` (LN-240).
+- Numbers carry their names, `default 10__count_i;` and
+  `range 0 .. 999_999_999_999_999_999__count_i`, as every other number
+  does (LN-1144). The proposal had bare numbers.
+- `usage_status` names a member of the main procedure's status choice,
+  `usage_status FAILED__HEAD_STATUS;`, not a number, since the main
+  procedure gives a status choice (LN-255) and the number is its
+  encoding's (LN-1857). `--help` and `--version` give the choice's first
+  member whose exit code is 0.
+- The repeated words are a list record (LN-1852), not
+  `files__file_name_queue[1024]`.
+- The command's words (`summary`, `option`, `short` and the rest) are
+  not keywords (LN-1860).
+- A `notes { "..." "..." }` block is the free text after the options in
+  `--help` (LN-243).
+
+#### LN-1854: What isn't built of LN-242 and LN-243
+- Status: open
+- Source: building LN-198, 2026-12-25
+- Rules: R57, R82; LN-242, LN-243
+
+Built: flags; whole numbers with a range, `invalid`, and `obsolete`
+(`-5` for `-n 5`); choices, the last option given winning; one word,
+with a default or nullable; a list of words, as an option given many
+times or as the positional words left over; single positional words
+before and after the list, filled from the left (`seq`, `cp SOURCE...
+DEST`), and a usage error for a missing one. Not built yet:
+- outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`);
+- `bare`, a long option's value left off (`--color`);
+- fixed point (`_q`), characters, and named text types as values;
+- an option repeated into a list of numbers;
+- an option that must be given (today one without a default must be
+  nullable, L1243);
+- `write_usage_error`, for a usage error the program finds itself.
+Each is refused when written, with L1240, L1241 or L1243, never ignored.
+
+#### LN-1855: A constant can't hold a view of a record's array
+- Status: open
+- Source: building LN-198 (`head`), 2026-12-25
+- Rules: R84; LN-1103
+
+`constant NAME__BYTE := name__file_name.bytes__byte[first .. first +
+(name__file_name.size__count_i - 1__count_i)];` is L0852 and L0823: the
+view's base is a record's field, and a constant may hold a view only of
+an array named on its own. Passing the same view to a parameter works.
+`head` copies the name's bytes into a local array first. Expected: a
+view of a field's array held as a view of a named array is.
+
+#### LN-1856: A main procedure is found by its parameter
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R45; LN-1330
+
+As built, (a): every procedure whose one parameter is a command and
+that nothing calls gets a main procedure written for it. One that is
+called is an ordinary procedure, so a helper may take the record.
+Options: (a) as built; (b) only the procedure the bakery's `main:` or
+`--main` names. Compared: `clap` and `argparse` are called from `main`
+by hand; Swift's `ArgumentParser` marks the type with `@main`.
+Recommended: (a): a test file with no bakery still runs, and each
+start the bakery names is still checked as one (LN-1330).
+
+#### LN-1857: `usage_status` names a status member
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R80, R122; LN-243, LN-255
+
+As built, (a): `usage_status FAILED__HEAD_STATUS;`, a member of the main
+procedure's status choice (L1245 if it isn't one). Options: (a) as built;
+(b) a number, `usage_status 1;`, as the proposal wrote, matched to a
+member whose exit code is 1; (c) a fixed member name, such as
+`USAGE__HEAD_STATUS`, that every status choice with a command must have.
+Compared: GNU's tools pass `EXIT_FAILURE` (1) to `usage`; `argparse`,
+`clap` and Go's `flag` exit 2 and don't let it change. Recommended: (a):
+the status names what happened, as everywhere else in Lane (R122).
+
+#### LN-1858: What `--version` writes
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R100; LN-669, LN-243
+
+As built, (a): `head (coreutils) 0.0.1`: the program's name, the
+bakery's project name in brackets, and the project's `version`, as GNU's
+`head (GNU coreutils) 9.4`. With no `version`, only the program's name:
+the coreutils' bakery has none, so `head --version` writes `head`.
+Options: (a) as built; (b) refuse a command with options in a project
+with no `version`, so `--version` always says one; (c) a `version`
+clause in the command. GNU adds copyright and licence lines; `clap`
+writes `head 0.0.1`. Recommended: (a), and the owner gives the
+coreutils a `version`.
+
+#### LN-1859: An argument longer than its word, and a full list
+- Status: fixed (a38546c)
+- Source: building LN-198, 2026-12-25
+- Rules: R5, R100
+
+A word longer than its record holds is a usage error: `head: argument
+longer than 4096 bytes for FILE`, then `Try 'head --help' for more
+information.`, with the usage status. A full list is one too: `head:
+more than 1024 FILE arguments`, or `grep: --regexp given more than 8
+times` for an option. Never a cut word, and never a run-time error. GNU
+has no such limits, so its tools never say this.
+
+#### LN-1860: The command's words aren't keywords
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R1; keyword review
+
+As built, (a): `command`, `option`, `positional`, `summary`,
+`usage_status`, `notes`, `short`, `long`, `help`, `placeholder`,
+`invalid`, `obsolete`, and `default` mean something only inside a
+recipe's `command` block, which is taken out before the recipe is
+parsed. A field may still be called `option__flag`. Options: (a) as
+built; (b) make them all keywords, as `record` and `choice` are.
+Recommended: (a): thirteen new keywords for one declaration would take
+common words from every program.
+
+#### LN-1861: When `-5` is a number, not an option
+- Status: decision needed
+- Source: building LN-198, 2026-12-25
+- Rules: R100; LN-241
+
+As built, (a): a word like `-5` is a positional word when the command
+has no `obsolete` option and no option named by a digit, so `seq -5 5`
+reads two numbers; otherwise it is an option, so `head -5` is
+`head -n 5`. That is `argparse`'s rule. Options: (a) as built; (b)
+always an option, as GNU's `getopt` and GNAT's `Command_Line` read it,
+so `seq -5 5` needs `seq -- -5 5`; (c) a clause that says which. `clap`
+asks for `allow_negative_numbers`; Go's `flag` stops at the first word
+that isn't a flag. Recommended: (a).
+
+#### LN-1862: A command with no options reads every word as it is
+- Status: fixed (a38546c)
+- Source: building LN-198, 2026-12-25
+- Rules: LN-163
+
+A command with positional fields and no options does no option
+processing: `--`, `--help`, and `-n` are words like any other, so
+`echo` can be declared (LN-163's raw words). It has no generated
+`--help` or `--version`; a command with any option has both.

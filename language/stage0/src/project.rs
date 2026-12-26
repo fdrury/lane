@@ -843,6 +843,15 @@ pub fn load_spliced(
     parsed.program.clock = ld.clock();
     parsed.program.task_parts = ld.parts.clone();
     parsed.program.devices = ld.devices.clone();
+    // LN-198: the program's name and version, for its command's messages.
+    let project = ld.bakery.as_ref().and_then(|(b, _)| b.project.as_ref());
+    parsed.program.command_program = Some(crate::command::About {
+        name: name.clone(),
+        package: project.map(|p| p.name.value.clone()),
+        version: project
+            .and_then(|p| p.version.as_ref())
+            .map(|v| v.value.clone()),
+    });
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
     // Each item the program imports, by its module and its name there,
@@ -2478,7 +2487,8 @@ fn recipe_declarations(recipes: &[Recipe], limits: &Limits) -> HashMap<String, S
     let mut out = HashMap::new();
     for r in recipes {
         let mut diags = Vec::new();
-        let tokens = crate::lexer::lex_declarations(&r.source, &mut diags, &mut Vec::new());
+        let source = crate::command::blank(&r.source);
+        let tokens = crate::lexer::lex_declarations(&source, &mut diags, &mut Vec::new());
         let mut p = parser::Parser::new(&tokens).with_limits(limits);
         for item in p.parse_recipe() {
             if let Some((name, _)) = declaration_of(&item) {

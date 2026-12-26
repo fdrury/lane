@@ -1546,6 +1546,9 @@ pub struct Program {
     /// Its unit and its delta's N (0 if not fixed point), as the unit
     /// checker found them (`units::apply`).
     pub evaluated: Option<(String, u64)>,
+    /// The program's name and its project's version, from the bakery, for
+    /// a declared command's messages, `--help`, and `--version` (LN-198).
+    pub command_program: Option<crate::command::About>,
 }
 
 /// An item imported from a module, with the module's path for messages.
