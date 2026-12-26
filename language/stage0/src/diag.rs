@@ -3805,6 +3805,80 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `Argument_Error`, a stop as here; SPARK must prove the operand at least zero.",
     ),
     (
+        "L1200",
+        "A type the FPGA target doesn't hold yet",
+        "`lane fpga` (LN-890, design notes 13.12) builds hardware from whole numbers \
+      (`_i`), fixed point (`_q`), flags, characters, bytes, bit patterns, choices, and \
+      arrays of them with sizes known when compiling. Each is held at the exact width \
+      its range gives: `range 0 .. 120` is 7 bits. A float (`_f`) is refused: \
+      floating-point logic is large and slow in an FPGA, and fixed point does the same \
+      work exactly with a shift or a constant multiplier (LN-108), so the FPGA target \
+      starts without floats, as the owner decided. Text, collections, records and \
+      outcomes, and nullable values are not built on the FPGA target yet.\n\
+      Fix: hold the value in fixed point (`x__volts_q range 0.0 .. 10.0__volts_q delta \
+      1/256`), or keep the work that needs the float on a processor and pass the FPGA \
+      only numbers it holds. Compared: Vitis HLS and Intel HLS synthesize C floats \
+      into large floating-point cores; Clash and Chisel have no built-in float type \
+      in hardware and use fixed-point libraries, as Lane does.",
+    ),
+    (
+        "L1201",
+        "An operation the FPGA target doesn't build yet",
+        "`lane fpga` synthesizes one pure function: arithmetic, comparisons, `if` and \
+      `else if`, `on` over a choice, calls of other functions (inlined), loops (a state \
+      machine, one clock cycle a pass), and local arrays (registers). It refuses what \
+      has no hardware form yet: a procedure, or a call of one (a procedure may read and \
+      write files), input and output, views of arrays and whole-array operations, an \
+      array as the top function's parameter or result, a module-level variable, and a \
+      shift by an amount not known when compiling. The message names what was found.\n\
+      Fix: move the work out of the function to synthesize, or write it with what the \
+      FPGA target builds: a top function's array parameter can be single values, \
+      one per element.",
+    ),
+    (
+        "L1202",
+        "The function to synthesize isn't one",
+        "`lane fpga <file> --top <name>` names the function that becomes the FPGA \
+      module: a function, since a function is pure (it reads only its parameters and \
+      constants, and changes nothing), which is what a circuit computes. A procedure \
+      may read and write files and the console, which a circuit has no part for. This \
+      error is a name that is no function of the file, or a procedure.\n\
+      Fix: name a function, `--top area__square_metres_i`.",
+    ),
+    (
+        "L1203",
+        "Recursion on the FPGA target",
+        "A circuit has no stack: each call of a function is its own copy of the logic \
+      (it is inlined), so a function that calls itself, directly or through others, \
+      would need a copy for every depth. The FPGA target refuses recursion, even with \
+      `-- recursion <= N`, which a processor allows (R5).\n\
+      Fix: write the recursion as a loop with `-- decreases`, which becomes a state \
+      machine, one clock cycle a pass. Compared: Vitis HLS and Intel HLS refuse \
+      recursion too; Clash unrolls it only to a depth known when compiling.",
+    ),
+    (
+        "L1204",
+        "A value wider than 128 bits on the FPGA target",
+        "The FPGA target computes every value exactly, at the width its interval needs: \
+      a product of two 64-bit values is 128 bits, and nothing wraps. An intermediate \
+      whose interval goes beyond 128 bits (a product of 128-bit values, say) is \
+      refused, since the processor engines stop on it too (L1009) and the widths would \
+      only grow.\n\
+      Fix: give the operands narrower ranges, or split the computation.",
+    ),
+    (
+        "L1205",
+        "A proven FPGA build with a check left",
+        "`lane fpga --proven` builds hardware with no run-time check: every check the \
+      ranges can't prove, and every proof line, would be a `fault__flag` output, and a \
+      proven build (R115) has none. This error lists the checks the hardware would \
+      still carry: a division whose divisor can be 0, a store outside a range, an \
+      index outside its array.\n\
+      Fix: prove each check, as for a proven processor build (guard the division, \
+      narrow the range, add a `requires`), or build without `--proven`, which keeps \
+      them as `fault__flag`: a sticky output set when one fails, the result then 0.",
+    ),
+    (
         "L0861",
         "A literal with holes has no capacity here",
         "Used as a value (stored, passed, or compared), a literal with holes is text whose \
