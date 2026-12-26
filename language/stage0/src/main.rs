@@ -33,6 +33,7 @@ mod fixed;
 mod floats;
 mod flow;
 mod formats;
+mod fpga;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -1454,6 +1455,7 @@ fn command() -> ExitCode {
         "fetch" => fetch::command(&args[1..]),
         "import" => devices::import_command(&args[1..]),
         "ir" => ir_command(&args[1..]),
+        "fpga" => fpga::command(&args[1..]),
         "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
         "keywords" => lexer::keywords_command(&args[1..]),

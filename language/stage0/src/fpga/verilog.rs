@@ -1,0 +1,411 @@
+//! Writes a design as synthesizable Verilog-2005 (design notes 13.12).
+//!
+//! Every node is one `wire`, named `n` and its number, signed at its
+//! exact width, and declared after its operands; an expression's width
+//! is its result's, so Verilog's rules (operands extended to the wider
+//! of them and the result, signed when all are) compute the exact value.
+//! Ports are at their exact widths: unsigned where the range starts at 0
+//! or above (`range 0 .. 120` is `[6:0]`), signed otherwise.
+
+use std::fmt::Write;
+
+use super::exec::{Machine, Seg};
+use super::graph::{Graph, Kind, Op, N};
+use super::{Design, Port};
+
+/// A port's declaration: `[6:0] name` or `signed [7:0] name`.
+fn port_range(p: &Port) -> String {
+    match p.kind {
+        Kind::Flag => String::new(),
+        Kind::Num(lo, hi) => {
+            if lo >= 0 {
+                let w = super::graph::unsigned_width(hi);
+                format!("[{}:0] ", w - 1)
+            } else {
+                format!("signed [{}:0] ", p.kind.width() - 1)
+            }
+        }
+    }
+}
+
+fn port_width(p: &Port) -> u32 {
+    match p.kind {
+        Kind::Flag => 1,
+        Kind::Num(lo, hi) if lo >= 0 => super::graph::unsigned_width(hi),
+        k => k.width(),
+    }
+}
+
+fn decl(kind: Kind) -> String {
+    match kind {
+        Kind::Flag => "wire".to_string(),
+        k => format!("wire signed [{}:0]", k.width() - 1),
+    }
+}
+
+fn literal(kind: Kind, v: i128) -> String {
+    match kind {
+        Kind::Flag => format!("1'b{}", v & 1),
+        k => {
+            let w = k.width();
+            let bits = if w >= 128 {
+                v as u128
+            } else {
+                (v as u128) & ((1u128 << w) - 1)
+            };
+            format!("$signed({w}'h{bits:x})")
+        }
+    }
+}
+
+fn mask(k: u32) -> String {
+    format!("$signed({{1'b0, {{{k}{{1'b1}}}}}})")
+}
+
+/// The nodes the outputs need, in order (operands first).
+fn needed(g: &Graph, roots: &[N]) -> Vec<bool> {
+    let mut need = vec![false; g.nodes.len()];
+    let mut stack: Vec<N> = roots.to_vec();
+    while let Some(n) = stack.pop() {
+        if need[n as usize] {
+            continue;
+        }
+        need[n as usize] = true;
+        let ops: Vec<N> = match g.op(n) {
+            Op::Const(_) | Op::Input(_) | Op::Reg(_) => vec![],
+            Op::Add(a, b)
+            | Op::Sub(a, b)
+            | Op::Mul(a, b)
+            | Op::Quot(a, b)
+            | Op::Rem(a, b)
+            | Op::Cmp(_, a, b)
+            | Op::And(a, b)
+            | Op::Or(a, b)
+            | Op::Xor(a, b)
+            | Op::BitAnd(a, b)
+            | Op::BitOr(a, b)
+            | Op::BitXor(a, b) => vec![a, b],
+            Op::Shr(a, _)
+            | Op::Low(a, _)
+            | Op::Not(a)
+            | Op::Narrow(a)
+            | Op::BitNot(a, _)
+            | Op::Shl(a, _, _)
+            | Op::Wrap(a, _) => vec![a],
+            Op::Mux(c, a, b) => vec![c, a, b],
+        };
+        stack.extend(ops);
+    }
+    need
+}
+
+fn expr(d: &Design, m: &Machine, n: N) -> String {
+    let g = &m.graph;
+    let node = &g.nodes[n as usize];
+    let w = node.kind.width();
+    match node.op {
+        Op::Const(v) => literal(node.kind, v),
+        Op::Input(k) => {
+            let p = &d.inputs[k as usize];
+            match p.kind {
+                Kind::Num(lo, _) if lo >= 0 => format!("$signed({{1'b0, {}}})", p.name),
+                _ => p.name.clone(),
+            }
+        }
+        Op::Reg(r) => m.regs[r as usize].name.clone(),
+        Op::Add(a, b) => format!("n{a} + n{b}"),
+        Op::Sub(a, b) => format!("n{a} - n{b}"),
+        Op::Mul(a, b) => format!("n{a} * n{b}"),
+        Op::Quot(a, b) => format!("n{a} / n{b}"),
+        Op::Rem(a, b) => format!("n{a} % n{b}"),
+        Op::Shr(a, k) => format!("n{a} >>> {k}"),
+        Op::Low(a, k) => format!("n{a} & {}", mask(k)),
+        Op::Cmp(c, a, b) => format!("n{a} {} n{b}", c.symbol()),
+        Op::And(a, b) => format!("n{a} & n{b}"),
+        Op::Or(a, b) => format!("n{a} | n{b}"),
+        Op::Xor(a, b) => format!("n{a} ^ n{b}"),
+        Op::Not(a) => format!("~n{a}"),
+        Op::Mux(c, a, b) => format!("n{c} ? n{a} : n{b}"),
+        Op::Narrow(a) => {
+            if g.kind(a).width() > w {
+                format!("n{a}[{}:0]", w - 1)
+            } else {
+                format!("n{a}")
+            }
+        }
+        Op::BitAnd(a, b) => format!("n{a} & n{b}"),
+        Op::BitOr(a, b) => format!("n{a} | n{b}"),
+        Op::BitXor(a, b) => format!("n{a} ^ n{b}"),
+        Op::BitNot(a, k) => format!("~n{a} & {}", mask(k)),
+        Op::Shl(a, s, k) => format!("(n{a} <<< {s}) & {}", mask(k)),
+        Op::Wrap(a, k) => format!("n{a} & {}", mask(k)),
+    }
+}
+
+/// The port value from a node: its low bits.
+fn out_bits(m: &Machine, p: &Port, n: N) -> String {
+    let w = port_width(p);
+    match m.graph.op(n) {
+        Op::Const(v) => {
+            let bits = (v as u128)
+                & (if w >= 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << w) - 1
+                });
+            format!("{w}'h{bits:x}")
+        }
+        _ => {
+            if m.graph.kind(n).width() > w {
+                format!("n{n}[{}:0]", w - 1)
+            } else if p.kind == Kind::Flag {
+                format!("n{n}")
+            } else {
+                format!("n{n}")
+            }
+        }
+    }
+}
+
+fn seg_roots(s: &Seg, out: &mut Vec<N>) {
+    out.extend(s.next.iter().map(|(c, _)| *c));
+    out.extend(s.updates.iter().map(|(_, n)| *n));
+    out.extend([s.done, s.result, s.fault]);
+}
+
+pub fn write(d: &Design) -> String {
+    let m = &d.machine;
+    let g = &m.graph;
+    let seq = d.sequential();
+    let has_fault = !m.checks.is_empty();
+    let mut v = String::new();
+    let _ = writeln!(
+        v,
+        "// Generated by `lane fpga` from `{}`, function `{}` (design notes 13.12).",
+        d.file, d.top
+    );
+    let _ = writeln!(v, "// Verilog-2005, synthesizable. Do not edit.");
+    if seq {
+        let _ = writeln!(
+            v,
+            "// Sequential: set `start__flag` for one cycle with the inputs; `done__flag` is set for one"
+        );
+        let _ = writeln!(
+            v,
+            "// cycle when the result is ready, and the result holds until the next `done__flag`."
+        );
+        let _ = writeln!(
+            v,
+            "// {} state(s) besides idle: one clock cycle for each pass of a loop.",
+            m.states.len()
+        );
+    } else {
+        let _ = writeln!(v, "// Combinational: the result follows the inputs.");
+    }
+    if has_fault {
+        let _ = writeln!(
+            v,
+            "// `fault__flag` is set when a kept run-time check fails{}; the result is then 0.",
+            if seq {
+                " (and stays set until reset; the computation stops)"
+            } else {
+                ""
+            }
+        );
+        for c in &m.checks {
+            let _ = writeln!(v, "//   checked: {c}");
+        }
+    } else {
+        let _ = writeln!(
+            v,
+            "// No run-time check remains, so the module has no fault output."
+        );
+    }
+    let _ = writeln!(v, "module {} (", d.top);
+    let mut ports = Vec::new();
+    if seq {
+        ports.push("    input wire clock".to_string());
+        ports.push("    input wire reset__flag".to_string());
+        ports.push("    input wire start__flag".to_string());
+    }
+    for p in &d.inputs {
+        ports.push(format!("    input wire {}{}", port_range(p), p.name));
+    }
+    let o = &d.output;
+    if seq {
+        ports.push(format!("    output reg {}{}", port_range(o), o.name));
+        ports.push("    output wire busy__flag".to_string());
+        ports.push("    output reg done__flag".to_string());
+        if has_fault {
+            ports.push("    output reg fault__flag".to_string());
+        }
+    } else {
+        ports.push(format!("    output wire {}{}", port_range(o), o.name));
+        if has_fault {
+            ports.push("    output wire fault__flag".to_string());
+        }
+    }
+    let _ = writeln!(v, "{}\n);", ports.join(",\n"));
+    // States and registers.
+    let state_bits = super::graph::unsigned_width(m.states.len() as i128);
+    if seq {
+        let _ = writeln!(
+            v,
+            "    localparam [{}:0] STATE_IDLE = {state_bits}'d0;",
+            state_bits - 1
+        );
+        for (k, (name, _)) in m.states.iter().enumerate() {
+            let _ = writeln!(
+                v,
+                "    localparam [{}:0] {name} = {state_bits}'d{};",
+                state_bits - 1,
+                k + 1
+            );
+        }
+        let _ = writeln!(v, "    reg [{}:0] state;", state_bits - 1);
+        let _ = writeln!(v, "    assign busy__flag = state != STATE_IDLE;");
+    }
+    let mut roots = Vec::new();
+    if seq {
+        seg_roots(&m.entry, &mut roots);
+    } else {
+        roots.push(m.entry.result);
+        if has_fault {
+            roots.push(m.entry.fault);
+        }
+    }
+    for (_, s) in &m.states {
+        seg_roots(s, &mut roots);
+    }
+    let need = needed(g, &roots);
+    let mut used_regs = vec![false; m.regs.len()];
+    for (k, node) in g.nodes.iter().enumerate() {
+        if let (true, Op::Reg(r)) = (need[k], node.op) {
+            used_regs[r as usize] = true;
+        }
+    }
+    for s in std::iter::once(&m.entry).chain(m.states.iter().map(|(_, s)| s)) {
+        for (r, _) in &s.updates {
+            used_regs[*r as usize] = true;
+        }
+    }
+    for (k, r) in m.regs.iter().enumerate() {
+        if !used_regs[k] {
+            continue;
+        }
+        match r.kind {
+            Kind::Flag => {
+                let _ = writeln!(v, "    reg {};", r.name);
+            }
+            kind => {
+                let _ = writeln!(v, "    reg signed [{}:0] {};", kind.width() - 1, r.name);
+            }
+        }
+    }
+    for (k, node) in g.nodes.iter().enumerate() {
+        if !need[k] {
+            continue;
+        }
+        let _ = writeln!(v, "    {} n{k} = {};", decl(node.kind), expr(d, m, k as N));
+    }
+    if !seq {
+        let s = &m.entry;
+        let value = out_bits(m, o, s.result);
+        if has_fault {
+            let _ = writeln!(v, "    assign fault__flag = n{};", s.fault);
+            // A signed zero, so a narrower signed value is sign-extended.
+            let _ = writeln!(
+                v,
+                "    assign {} = n{} ? $signed({}'d0) : {value};",
+                o.name,
+                s.fault,
+                port_width(o)
+            );
+        } else {
+            let _ = writeln!(v, "    assign {} = {value};", o.name);
+        }
+        let _ = writeln!(v, "endmodule");
+        return v;
+    }
+    let zero = format!("{}'d0", port_width(o));
+    let _ = writeln!(v, "    always @(posedge clock) begin");
+    let _ = writeln!(v, "        if (reset__flag) begin");
+    let _ = writeln!(v, "            state <= STATE_IDLE;");
+    let _ = writeln!(v, "            done__flag <= 1'b0;");
+    if has_fault {
+        let _ = writeln!(v, "            fault__flag <= 1'b0;");
+    }
+    let _ = writeln!(v, "            {} <= {zero};", o.name);
+    let _ = writeln!(v, "        end else begin");
+    let _ = writeln!(v, "            done__flag <= 1'b0;");
+    let _ = writeln!(v, "            case (state)");
+    let seg_text = |s: &Seg, indent: &str| -> String {
+        let mut t = String::new();
+        let mut opened = false;
+        if has_fault && g.konst(s.fault) != Some(0) {
+            let _ = writeln!(t, "{indent}if (n{}) begin", s.fault);
+            let _ = writeln!(t, "{indent}    state <= STATE_IDLE;");
+            let _ = writeln!(t, "{indent}    done__flag <= 1'b1;");
+            let _ = writeln!(t, "{indent}    fault__flag <= 1'b1;");
+            let _ = writeln!(t, "{indent}    {} <= {zero};", o.name);
+            let _ = write!(t, "{indent}end else ");
+            opened = true;
+        }
+        let has_next = !s.next.is_empty();
+        if g.konst(s.done) != Some(0) {
+            if !opened {
+                let _ = write!(t, "{indent}");
+            }
+            let cond = if has_next || g.konst(s.done) != Some(1) {
+                format!("if (n{}) ", s.done)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(t, "{cond}begin");
+            let _ = writeln!(t, "{indent}    state <= STATE_IDLE;");
+            let _ = writeln!(t, "{indent}    done__flag <= 1'b1;");
+            let _ = writeln!(t, "{indent}    {} <= {};", o.name, out_bits(m, o, s.result));
+            let _ = write!(t, "{indent}end");
+            if has_next {
+                let _ = write!(t, " else ");
+            } else {
+                let _ = writeln!(t);
+            }
+            opened = true;
+        }
+        if has_next {
+            if !opened {
+                let _ = write!(t, "{indent}");
+            }
+            let _ = writeln!(t, "begin");
+            let mut next = m.states[s.next.last().unwrap().1].0.clone();
+            for (c, k) in s.next.iter().rev().skip(1) {
+                next = format!("n{c} ? {} : {next}", m.states[*k].0);
+            }
+            let _ = writeln!(t, "{indent}    state <= {next};");
+            for (r, n) in &s.updates {
+                let _ = writeln!(t, "{indent}    {} <= n{n};", m.regs[*r as usize].name);
+            }
+            let _ = writeln!(t, "{indent}end");
+        } else if !opened {
+            let _ = writeln!(t, "{indent}state <= STATE_IDLE;");
+        } else if !t.ends_with('\n') {
+            let _ = writeln!(t, "begin end");
+        }
+        t
+    };
+    let _ = writeln!(v, "            STATE_IDLE: if (start__flag) begin");
+    let _ = write!(v, "{}", seg_text(&m.entry, "                "));
+    let _ = writeln!(v, "            end");
+    for (name, s) in &m.states {
+        let _ = writeln!(v, "            {name}: begin");
+        let _ = write!(v, "{}", seg_text(s, "                "));
+        let _ = writeln!(v, "            end");
+    }
+    let _ = writeln!(v, "            default: state <= STATE_IDLE;");
+    let _ = writeln!(v, "            endcase");
+    let _ = writeln!(v, "        end");
+    let _ = writeln!(v, "    end");
+    let _ = writeln!(v, "endmodule");
+    v
+}

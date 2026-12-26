@@ -3784,7 +3784,7 @@ build trees from a chain and still recurse. What the stack must hold now
 is nesting, not chains: LN-835.
 
 #### LN-890: Compiling Lane to FPGA logic (high-level synthesis)
-- Status: decided (owner, 2026-11-28): target FPGA by direct synthesis (not HLS-ready C); floats banned on the FPGA target at first; fixed point first; attempt when weekly tokens are left over
+- Status: built (2514524): `lane fpga <file> --top <function>` writes Verilog-2005 from the IR for a pure function: exact widths from ranges, whole numbers, fixed point, flags, bit patterns and choices; combinational logic for a function with no loop, a state machine with a start/done handshake for loops, register files for arrays, and a `fault__flag` output for each check the IR keeps; floats and other unsupported constructs refused (L1200 to L1205); verified against the VM on the Yosys netlist (design notes 13.12); still open: unrolling, block RAM, tasks and channels (LN-1805) and the owner's choices LN-1800 to LN-1804; earlier: decided (owner, 2026-11-28): target FPGA by direct synthesis (not HLS-ready C); floats banned on the FPGA target at first; fixed point first; attempt when weekly tokens are left over
 - Source: owner, 2026-11-27
 - Rules: R5, R98; related LN-108, LN-072, LN-583
 
@@ -14022,3 +14022,144 @@ A command with positional fields and no options does no option
 processing: `--`, `--help`, and `-n` are words like any other, so
 `echo` can be declared (LN-163's raw words). It has no generated
 `--help` or `--version`; a command with any option has both.
+
+## FPGA synthesis build
+
+Found while building direct FPGA synthesis (LN-890, design notes 13.12,
+[proposal](proposals/fpga-synthesis.md)), 2026-12-25.
+
+#### LN-1800: Whether a module with no check left has a `fault__flag`
+- Status: decision needed
+- Source: building LN-890, 2026-12-25
+- Rules: R100, R115; LN-890
+
+A module has a `fault__flag` output only when a run-time check remains
+in its hardware, so the same function's module changes its ports
+between a development build (`fault__flag` there) and a proven build
+(none). Options: (a) as built: no check, no port, as a proven build has
+no code for a check; (b) always a `fault__flag`, tied to 0 when no check
+remains, so the ports never change between builds and the board around
+the FPGA is wired once; (c) a bakery setting per program. Example:
+`shared__count_i`, dividing by a parameter whose range includes 0, has
+`output wire fault__flag` in a development build; with the divisor's
+range starting at 1 it has none. Recommended: (b): a hardware interface
+that changes with a proof is a board change, and a constant output
+costs nothing.
+
+#### LN-1801: What the hardware does when a kept check fails
+- Status: decision needed
+- Source: building LN-890, 2026-12-25
+- Rules: R100; LN-890
+
+As built: `fault__flag` is set and the result is 0; a state machine
+stops at once (back to idle, with `done__flag`), and `fault__flag` stays
+set until `reset__flag`. A combinational module's `fault__flag` follows
+its inputs. A divisor that could be 0 is replaced by 1 inside, so no
+wire is ever undefined. Options: (a) as built; (b) keep running with
+`fault__flag` set and the result whatever the logic gives (cheaper, but
+a loop whose measure check failed might never end); (c) stop, and hold
+the last good result instead of 0. Example: `(100__count_i /
+d__count_i).round_toward_zero()` in a loop, with `d__count_i` 0, ends
+the computation in the cycle it is reached, with `done__flag` and
+`fault__flag` both set. Recommended: (a): a Lane program stops at a
+failed check, and a stopped machine keeps its latency bounded.
+
+#### LN-1802: The handshake of a sequential module
+- Status: decision needed
+- Source: building LN-890, 2026-12-25
+- Rules: LN-890
+
+As built: `clock`, `reset__flag` (synchronous, active high),
+`start__flag`, `busy__flag`, `done__flag`; the inputs are read only in
+the cycle `start__flag` is set, `done__flag` is set for one cycle, and
+the result holds until the next `done__flag`. Options: (a) as built, the
+shape of Vitis HLS's `ap_ctrl_hs`; (b) AXI4-Stream (`valid` and `ready`
+on both sides), which plugs into vendor IP but needs a buffer for the
+inputs; (c) (a) with `done__flag` held until the next `start__flag`.
+Example: `summed__count_i(5)` sets `done__flag` 7 cycles after
+`start__flag`. Recommended: (a) now, and a generated AXI4-Stream wrapper
+around it later, as Vitis HLS offers both.
+
+#### LN-1803: How a choice is held in hardware
+- Status: decision needed
+- Source: building LN-890, 2026-12-25
+- Rules: R80; LN-890
+
+As built: a choice is its member's position from 0, in the fewest bits
+(`gear` with three members is 2 bits, `PARK__GEAR` 0). Options: (a) as
+built; (b) one bit per member (one-hot), which some state machines and
+comparisons prefer; (c) the choice's `encoding` block where it has one,
+so a port carries the same code as a CAN signal or a register field.
+Recommended: (a) inside, and (c) at ports where an encoding exists.
+
+#### LN-1804: Verilog first, VHDL later
+- Status: decision needed
+- Source: building LN-890, 2026-12-25
+- Rules: LN-890
+
+As built: Verilog-2005 only. The free tools read it best (Yosys's VHDL
+front end needs a plug-in), and every vendor tool reads it. Options:
+(a) as built; (b) VHDL-2008 too, a second printer of the same graph,
+for projects whose hardware process is VHDL (VHDL took Ada's ranged
+integers, which match Lane's ranges); (c) VHDL only. Recommended: (b),
+when a project asks for it.
+
+#### LN-1805: What the FPGA target doesn't build yet
+- Status: open
+- Source: building LN-890, 2026-12-25
+- Rules: LN-890; related LN-500
+
+Not built: unrolling a loop with a constant count into logic (no
+states), block RAM for large arrays (one read and one write port a
+cycle, with passes scheduled around it), an array as the top function's
+parameter or result, records and outcomes (a wire per field), text, and
+tasks as parallel processes with channels as FIFOs and shared values as
+registers (design notes 11.1). Each is refused today with L1200 or
+L1201.
+
+#### LN-1806: A development build's hardware keeps proof-line comparators
+- Status: open
+- Source: building LN-890, 2026-12-25
+- Rules: R110; LN-890
+
+A loop's `-- decreases n__count_i - i__count_i;` checks that the measure
+shrinks at each `restart`, which the IR keeps in a development build.
+The circuit's intervals don't relate two values (`n - (i + 1) < n - i`
+needs that), so the comparator stays, with a `fault__flag`. A proven
+build drops it. Expected: the prover's facts passed on to the FPGA
+target, or the larger hardware of a development build said plainly.
+
+#### LN-1807: A division by a variable is one cycle of combinational logic
+- Status: open
+- Source: building LN-890, 2026-12-25
+- Rules: LN-890
+
+A division by a constant is a multiply and a shift (exact over the
+dividend's interval), but a division by a variable is a whole
+combinational divider, finished in one clock cycle: large, and slow
+enough to set the clock. Options: a divider of one bit per cycle in
+states of its own, or a pipelined one. Euclid's algorithm in the tests
+has one.
+
+#### LN-1808: No clock target and no pipelining
+- Status: open
+- Source: building LN-890, 2026-12-25
+- Rules: LN-890
+
+One loop pass's logic is one combinational path, however long: the
+FPGA target has no clock period to meet and splits no path into stages,
+where Vitis HLS takes a target clock and schedules operations across
+cycles. Expected: a clock period in the bakery's target block, and
+passes split into cycles to meet it.
+
+#### LN-1809: A proven FPGA build doesn't prove the proof lines themselves
+- Status: open
+- Source: building LN-890, 2026-12-25
+- Rules: R115; LN-552, LN-890
+
+`lane fpga --proven` lowers the program as a proven build does (no code
+for proof lines) and refuses while the hardware keeps any check
+(L1205). A proven processor build also proves every proof line written
+(LN-552: each `requires` at each call, each `ensures` and loop line);
+the FPGA command doesn't run that yet, so a `decreases` it couldn't
+prove isn't reported there.

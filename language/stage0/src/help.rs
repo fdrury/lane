@@ -386,6 +386,18 @@ COMMANDS
                      prove: the IR a compiler with no range prover
                      writes
 
+  fpga <file.lane> --top <function> [-o <file.v>] [--proven] [--keep-checks]
+      Writes synthesizable Verilog-2005 for one pure function, straight
+      from the Lane IR (direct FPGA synthesis, LN-890). Every value is
+      held at the width its range gives (`range 0 .. 120` is 7 bits).
+      A function with no loop is combinational; one with a loop is a
+      state machine, one clock cycle a pass, with `start__flag`,
+      `busy__flag` and `done__flag`. A run-time check the ranges can't
+      prove sets `fault__flag`. Floats, text, collections, records and
+      procedures are refused (L1200 to L1203).
+      -o <file.v>    write it to a file
+      --proven       refuse while the hardware keeps a check (L1205)
+
   units <file.lane>
       Lists the units the program's recipes declare (readings with their
       offset), every place a value is converted to another unit (with
