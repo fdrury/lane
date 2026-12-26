@@ -332,6 +332,8 @@ A recipe declares:
   13.10); a record's is a bit layout (`encoding wheel_speed chassis_can {
   byte[8], ... }`, 5.9). One line each, written `:=` as a
   keyed list is, and one encoding of a type at each boundary.
+- **Commands** (LN-198, 13.10): the options and positional words a
+  program takes, which its main procedure gets as one record.
 
 Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
 `unit ... is reading of ...;` lines are implemented; renderings,
@@ -2513,7 +2515,9 @@ locals, passed down read-only to the routines that fill and read them
 (R53, LN-545, LN-400), and the stack holds only the routines it calls:
 2015 day 6's two 1000 by 1000 grids, in `solve`, need 320 KiB of stack
 natively, not 9 MiB. A main procedure may give the program's status
-(R122, 13.10). A project that builds many programs names each main
+(R122, 13.10), and may take one parameter, a command declared in a
+recipe, which it gets already read and checked (`procedure
+head__head_status(arguments__head_command)`, 13.10, LN-198). A project that builds many programs names each main
 procedure after its program, with the program's status as its result
 (`procedure head__head_status(void)` in `head.lane`, LN-260); one that
 can't fail gives its one status too (`true__true_status`), rather than a
@@ -5427,8 +5431,9 @@ the proposal in `proposals/text-formatting-and-programs.md`, section 5,
 covers them).
 
 - **The start and its status (decided, LN-197, LN-238, LN-255, R37,
-  R122):** a program starts with a procedure with no parameters
-  (the bakery's `program` block, or `--main`, R45). If it gives a result,
+  R122):** a program starts with a procedure with no parameters, or
+  with one command record (the arguments, below), named by the bakery's
+  `program` block or by `--main` (R45). If it gives a result,
   that is the program's status when it ends normally: a member of a
   choice the program declares, saying what each status means, and a
   separate encoding gives each member its exit code (R80), both in a
@@ -5518,19 +5523,78 @@ covers them).
   filled through an `out` parameter. Lane's parameters are read-only and
   procedures give one value, so the value carries the buffer and the
   count together, as an outcome member with two payloads.
-- **Arguments (provisional, LN-163; LN-198 decided typed commands, to be built):**
-  `argument_count()` gives how many arguments follow the program's name;
-  `argument(position)` gives one as a view of its bytes, exactly as long
-  as it is (`byte`; positions count from 0, R99's from `first`; a
-  position with no argument stops with L1001, one longer than 65_536
-  bytes with L1011). Like a view (R84), it is read where it is written:
-  passed to a `name__byte[]` parameter, written, looped over, indexed,
-  viewed (`argument(k)[first + 1__count_i .. last]`), or
-  `.capacity()`. Built-ins, not a parameter of the main procedure, so a procedure
-  anywhere can read them; they never change while the program runs.
-  Only procedures read them (L0622, LN-015, LN-201): a function takes
-  the bytes as a parameter. `lane run file.lane --main main -- args...`
-  passes them to the VM.
+- **Arguments (decided, LN-198, LN-240 to LN-243; built in part):** a
+  recipe declares a **command**: the options and positional words a
+  program takes. Its main procedure takes it as its one parameter,
+  already read and checked, and gives a status:
+  ```
+  command head_command {
+      summary "Print the first 10 lines of each FILE to standard output.";
+      usage_status FAILED__HEAD_STATUS;
+      option lines__count_i range 0 .. 999_999_999_999_999_999__count_i {
+          short "-n";
+          long "--lines";
+          obsolete "-NUM";
+          placeholder "NUM";
+          default 10__count_i;
+          invalid "invalid number of lines";
+          help "print the first NUM lines instead of the first 10";
+      }
+      option headers__header_mode {
+          default BY_COUNT__HEADER_MODE;
+          NEVER__HEADER_MODE {
+              short "-q";
+              long "--quiet";
+              help "never print headers giving file names";
+          }
+      }
+      positional files__file_names {
+          placeholder "FILE";
+          default "-";
+      }
+  }
+  ```
+  and `procedure head__head_status(arguments__head_command)` reads
+  `arguments__head_command.lines__count_i`. A field's name gives its
+  kind: a flag (`__flag`, no value); a whole number with a range, read
+  in decimal and checked against it (`invalid` gives GNU's words for one
+  that doesn't fit); a choice, whose members list the options that
+  choose them, the last one given winning; a **word**, a record of a
+  byte array and how many bytes are used; and a **list** of words, a
+  record of an array of words and how many are used (LN-1852). A list
+  option takes each time it is given; a list positional takes the words
+  left over, and single positionals before and after it are filled from
+  the left. A field is given its `default` when absent, or is nullable
+  (`_n`, null when absent). The words are read as GNU's `getopt_long`
+  reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`, `--lines 5`, and
+  an unambiguous prefix (`--li`); options anywhere before `--`; `-` a
+  word; `obsolete "-NUM"` for `-5`; and `-5` a number when no option
+  could be it (LN-1861). A wrong command line is a usage error in GNU's
+  words (`head: invalid option -- 'x'`, then `Try 'head --help' for
+  more information.`), ending the program with the `usage_status`
+  member. A command with options also has `--help`, in GNU's layout
+  (the summary lines, the options, then a `notes { ... }` block), and
+  `--version` (the bakery's project name and version, LN-1858); both
+  end with the first status member whose exit code is 0. A command with
+  no options reads every word as it is (LN-1862). Nothing has a heap
+  (R5), so the sizes are declared: a word longer than its record, or
+  one too many for a list, is a usage error (LN-1859). The compiler
+  writes the main procedure, in Lane, and renames the program's own
+  (`stage0/src/command/`), so every engine runs the same code. Problems in a
+  command are L1240 to L1246. Not built yet: outcome options, `bare`,
+  fixed-point values, and `write_usage_error` (LN-1854).
+
+  Until every tool has a command, two provisional built-ins stay
+  (LN-163, LN-1850): `argument_count()` gives how many arguments follow
+  the program's name; `argument(position)` gives one as a view of its
+  bytes, exactly as long as it is (`byte`; positions count from 0,
+  R99's from `first`; a position with no argument stops with L1001, one
+  longer than 65_536 bytes with L1011). Like a view (R84), it is read
+  where it is written: passed to a `name__byte[]` parameter, written,
+  looped over, indexed, viewed (`argument(k)[first + 1__count_i ..
+  last]`), or `.capacity()`. Only procedures read them (L0622, LN-015,
+  LN-201). `lane run file.lane --main main -- args...` passes the
+  arguments to the VM.
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
   or value), text (its characters in use; a character array, all of
