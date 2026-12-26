@@ -2867,7 +2867,7 @@ A real nesting level (parentheses, blocks) beyond the limit means split the expr
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out; to be built
+- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; still to build: patterns known only when running (LN-1836); the shape questions are LN-1830 to LN-1835
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
@@ -8564,7 +8564,7 @@ Messages, collation and number formats; blocks `sort`, `comm`, `join`,
 `numfmt`, and messages outside the C locale.
 
 #### LN-180: Regular expressions
-- Status: open
+- Status: open; the matcher is built (LN-476, abf3bbd), but `csplit`, `expr :`, `nl -b p` and `tac -r` take their pattern when running, which waits for LN-1836; what `grep` and `sed` need besides is LN-1838
 - Source: coreutils blocker
 
 Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
@@ -13545,7 +13545,7 @@ owner's decision left open was settled the way the existing rules
 point, built that way as option (a), and is listed here for the owner.
 
 #### LN-1830: How a pattern search is named, and how its syntax is chosen
-- Status: decision needed
+- Status: decision needed (built as: `find_basic`, `find_extended` and the two backtracking names, abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: R85, R21; LN-476
 
@@ -13565,7 +13565,7 @@ name says what the pattern is read as at every call, it adds no new
 declaration, and (c) can come later for a pattern used in many places.
 
 #### LN-1831: What a match gives
-- Status: decision needed
+- Status: decision needed (built as: a nullable `pattern_match` with nine groups, abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: R38, R82, R99; LN-476
 
@@ -13585,7 +13585,7 @@ sizes, as (c). Recommended: (a): one fixed record, static, read with
 back-reference can name, and a flag is `is not null`.
 
 #### LN-1832: Which groups a leftmost-longest match reports
-- Status: decision needed
+- Status: decision needed (built as: RE2's groups (priority order), abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: LN-476
 
@@ -13603,7 +13603,7 @@ or `sed` comparison against GNU (which itself departs from POSIX here)
 shows a case that matters.
 
 #### LN-1833: Forms POSIX leaves undefined, and GNU's extensions
-- Status: decision needed
+- Status: decision needed (built as: every undefined form and GNU extension refused, L1220, abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: R110; LN-476
 
@@ -13619,7 +13619,7 @@ syntax. Recommended: (a) for programs, which can always write the POSIX
 form; (c) if `grep` and `sed` must take GNU users' patterns unchanged.
 
 #### LN-1834: The backtracking search: its name, budget, and outcome
-- Status: decision needed
+- Status: decision needed (built as: `find_backtracking_basic`, `find_backtracking_extended`, a budget of 1 to 1_048_576 steps, the `backtracked_match` outcome, abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: R5, R38; LN-476
 
@@ -13640,7 +13640,7 @@ Recommended: (a). Note: a variable can't be named
 names free.
 
 #### LN-1835: Braces in a pattern literal are doubled
-- Status: decision needed
+- Status: decision needed (built as: braces doubled, as in every text literal, abf3bbd)
 - Source: building LN-476, 2026-12-25
 - Rules: LN-253; LN-476
 
