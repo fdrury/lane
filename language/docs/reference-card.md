@@ -183,7 +183,8 @@ function parsed__parsed_leg(line__log_line);
   literal is hex, never decimal: `constant DASH__BYTE := 0x2D;`, or a constant array's items.
   A bit pattern is never decimal (L0315, whose help writes it in hex) and has no name; one
   other than 0 and 1 is a constant's value (L0851). A raw code is a whole number in binary or hex, named:
-  `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;` (LN-994).
+  `constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111__kilopascals_i;` (LN-994),
+  up to 2^127 - 1 (LN-1576).
 - A pure number is in `count`: `0.5__count_f`, `2__count_i`. `count` scales any
   unit (`HALF__COUNT_F * width__metres_f` is metres), and a quotient of one unit is `count`
   (no `ratio`, L0710).
@@ -228,7 +229,7 @@ procedure declarations(void) {
   170_141_183_460_469_231_731_687_303_715_884_105_727__count_i` (as does a literal or constant
   beyond 64 bits, and `?` holding one); a 64-bit number widens to meet one, and one narrows
   only where it is stored into a 64-bit range, which is checked (an index, a size, or a
-  built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count` is L0866). Whole-number parameters, results, fields, payloads, and file-level variables
+  built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count`, `to_float` is L0866); 64-bit arithmetic stored straight into a 128-bit name is done in 128 bits. Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
 - An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[gear_state]`.
@@ -239,8 +240,9 @@ procedure declarations(void) {
   Build it with holes: `t := "{t}{word__text} ";`. `row__character[5__count_i]` is a plain array, filled
   by a literal of exactly 5. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
-  `q := q.add(x);`, `q := q.without_first();`, `m := m.add(key, v);` (adds a key, or gives
-  a present one `v`), `m[key] := v;` (updates a key known present, L0839). `first()`, `last()`,
+  `q := q.add(x);`, `q := q.without_first();`, `m := m.add(key, v);` (adds a missing key; one
+  known present is L0878, one found present when it runs stops, L1027), `m[key] := v;`
+  (updates a key known present, L0839). `first()`, `last()`,
   `m[key]`, `s.index_of(x)` (a position, `index`) are nullable; `s.contains(x)` is a flag. Sets and maps sort.
 
 ```lane
@@ -356,7 +358,8 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.0
   method stored into `_i` makes a whole number (L0308), always named, even when exact
   (L0715). Floats, in one unit (L0262): `model__volts_f := to_float(v__volts_q);` rounds
   once to nearest; `v__volts_q := to_fixed(model__volts_f).round_nearest_even();` names
-  its rounding (L0715) and is the whole value stored in a `_q` name (L0261). Holes show it exactly (`12.50`); no format, collection, or encoding takes one
+  its rounding (L0715) and is the whole value stored in a `_q` name (L0261). A range
+  beyond 64 bits of steps holds 128 bits. Holes show it exactly (`12.50`); no format, collection, or encoding takes one
   yet (L0310).
 
 ## 5. Arrays, views, and array operations

@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1582 | 103 | 20 | 84 | 194 | 7 | 1 | 2 | 411 |
+| Language design | 001-1753 | 105 | 22 | 78 | 201 | 7 | 1 | 2 | 416 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -77,8 +77,8 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1773 | 18 | 9 | 11 | 45 | 1 | 0 | 0 | 84 |
-| **Total** | | **335** | **51** | **135** | **488** | **9** | **1** | **2** | **1021** |
+| Advent of Code 2026 feedback | 1514-1773 | 17 | 11 | 10 | 47 | 1 | 0 | 0 | 86 |
+| **Total** | | **336** | **55** | **128** | **497** | **9** | **1** | **2** | **1028** |
 
 Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4611,7 +4611,7 @@ would become 128 bits); (c) a second built-in for 128 bits.
 Recommended: (a).
 
 #### LN-1572: A 64-bit number widens silently where it meets a 128-bit one
-- Status: decided (owner, 2026-12-25): (c) a 64-bit value widens to 128 bits silently and exactly, and a 64-bit operation whose result goes straight into a 128-bit name is done in 128 bits; not built
+- Status: fixed (23e0deb): arithmetic on 64-bit numbers whose result goes straight into a 128-bit name (a declaration's value, an assignment, a `return` from a 128-bit function, an argument for a 128-bit parameter) is done in 128 bits, on both engines and in the ranges (decided by the owner, 2026-12-25: (c))
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R14; LN-1403
 
@@ -4625,10 +4625,46 @@ usual conversions and Zig's peer types, exact here); (b) an explicit
 widening everywhere, as Rust's `i128::from(x)` and Ada's type
 conversion; (c) (a), plus widening a 64-bit operation whose result is
 stored straight into 128 bits. Recommended: (a); (c) hides where the
-width changes.
+width changes. Built (c): `variable p__count_i range 0 .. MAX__COUNT_I
+:= a__count_i * b__count_i;` of two 64-bit maxima gives their exact
+128-bit product. The whole arithmetic tree of the stored value widens
+(LN-1745), and `parse_integer` in it parses 128 bits (LN-1571).
+
+#### LN-1745: How far a 128-bit destination widens the arithmetic stored into it
+- Status: decision needed (built as (a))
+- Source: building LN-1572, 2026-12-25
+- Rules: R86; LN-1572
+
+LN-1572 (c) does a 64-bit operation in 128 bits when its result goes
+straight into a 128-bit name. Built: every operation of the stored
+value widens, nested ones too: in `p__count_i := (a__count_i *
+a__count_i) * a__count_i;` the inner product is 128 bits as well, so no
+step overflows at 64 bits; so does a unit conversion in it; an argument
+of a call inside it does not (the callee's parameter decides). Options:
+(a) the whole tree, as built, so a nested step never overflows where
+the outer one wouldn't; (b) only the outermost operation, so
+`(a * a) * a` still stops at 64 bits in its inner product (closer to C,
+where only the operands' types decide, but a surprise beside (c)'s
+rule). Recommended: (a).
+
+#### LN-1753: A `range ?` local holding a 64-bit product beyond 64 bits is L0723
+- Status: open
+- Source: building LN-1573, 2026-12-25
+- Rules: R86, R98; LN-1570, LN-1572
+
+A `range ?` local takes 128 bits when a 128-bit value is stored in it
+(LN-1570), and LN-1572 widens 64-bit arithmetic stored into a 128-bit
+name. Neither covers `variable p__count_i range ? := a__count_i *
+b__count_i;` with `a` and `b` 64 bits wide whose product may pass 2^63:
+the product is 64-bit arithmetic, so its range is unbounded for 64 bits
+and the local is L0723 ("wider than 64 bits"), while a declared 128-bit
+range would take it exactly. Options: (a) as now: declare the range;
+(b) a `range ?` local whose calculated range passes 64 bits becomes 128
+bits, and the arithmetic stored into it widens as LN-1572 does.
+Recommended: (b), which completes LN-1570 and LN-1572 together.
 
 #### LN-1573: A fixed-point value stays within 64 bits
-- Status: decided (owner, 2026-12-25): (b) 128-bit fixed point, rescaled in 256 bits; not built
+- Status: fixed (a3da725): a fixed-point range beyond 64 bits of steps is held in 128 bits on both engines: stored, summed, compared, rescaled (a conversion, exact in 256 bits, LN-1574), shown, made a float and range-checked (decided by the owner, 2026-12-25: (b))
 - Source: building LN-1403, 2026-12-02
 - Rules: R86; LN-108, LN-1403
 
@@ -4637,10 +4673,30 @@ fixed-point range whose stored numbers go beyond 64 bits stays an error
 (L0305 at its delta, or L0722), so 128 bits are for whole numbers
 (`_i`) only. Options: (a) as built; (b) 128-bit fixed point, which
 needs its products and quotients rescaled in 256 bits. Recommended: (a)
-until a program needs it.
+until a program needs it. Built (b): `variable total__metres_q range
+0.0 .. 1_000_000_000_000_000_000_000.0__metres_q delta 0.01 := 0;` holds
+10^23 steps in 128 bits; `{total__metres_q}` shows
+`617283945061728394506.25` on both engines; a product or quotient
+rescales exactly (LN-1746).
+
+#### LN-1746: A 128-bit fixed-point product must fit 128 bits before it is rescaled
+- Status: decision needed (built as (a))
+- Source: building LN-1573, 2026-12-25
+- Rules: R86, R70; LN-108, LN-1573, LN-1574
+
+`(a__count_q * b__count_q).round_nearest_even()` is the product of the
+stored numbers, then a conversion to the destination's delta. Built: as
+at 64 bits, every intermediate fits its width (R86), so the product of
+two 128-bit stored numbers must fit 128 bits (else L1009), and the
+rescaling is exact inside in 256 bits (LN-1574). Options: (a) as built,
+the same rule as 64-bit fixed point; (b) the product and its rescaling
+fused, exact in 384 bits, so only the rounded result must fit, as Ada's
+fixed-point multiply gives a `universal_fixed` converted once (and GCC's
+`_Fract` arithmetic widens internally). Recommended: (a); (b) changes
+the 64-bit rule too, for consistency.
 
 #### LN-1574: A 128-bit unit conversion's product must fit 128 bits
-- Status: decided (owner, 2026-12-25): (b) the same as a 64-bit conversion: exact inside, in 256 bits; not built
+- Status: fixed (f7e2c89): a 128-bit conversion `(x * num + add) / den` is exact inside, its product in 256 bits, rounded once; only the result must fit 128 bits, on the VM (`semantics::wide::convert`) and natively (`wide_runtime.rs`, `convert`) (decided by the owner, 2026-12-25: (b))
 - Source: building LN-1403, 2026-12-02
 - Rules: R25, R101; LN-1403
 
@@ -4653,7 +4709,7 @@ needs a 256-bit routine natively. Recommended: (a); a unit's factor is
 small next to 2^127.
 
 #### LN-1575: A 128-bit number where 64 bits are needed is an error, not a checked narrowing
-- Status: decided (owner, 2026-12-25): (c) an error (L0866), but `to_float` of a 128-bit number is allowed; not built
+- Status: fixed (92f1a11): `to_float` of a 128-bit number (and of a 128-bit fixed-point value, a3da725) rounds once to the nearest float, ties to even, on both engines; anywhere else a 64-bit number is needed it stays L0866 (decided by the owner, 2026-12-25: (c))
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, R100; LN-1403, L0866
 
@@ -4671,7 +4727,7 @@ number allowed (rounded to nearest). Rust and Ada need an explicit
 conversion. Recommended: (a), and (c) when a program needs it.
 
 #### LN-1576: A named binary or hex whole number stays within 64 bits
-- Status: decided (owner, 2026-12-25): (b) a named hex or binary number up to 2^127 - 1; not built
+- Status: fixed (1e96adb): a named hex or binary whole number may be up to 2^127 - 1 (`0xFFFF_FFFF_FFFF_FFFF__count_i` is 2^64 - 1, held in 128 bits), in stage 0 and the stage 1 lexer, which computes it in a 128-bit whole number (decided by the owner, 2026-12-25: (b))
 - Source: building LN-1403, 2026-12-02
 - Rules: R61, R105; LN-994, LN-1395, LN-1403
 
@@ -4685,7 +4741,7 @@ A raw code wider than 64 bits is rare, and a 128-bit pattern has no type
 (`bits128` isn't built). Recommended: (a) until `bits128` is decided.
 
 #### LN-1577: Native code keeps a 128-bit number in memory, not in a register pair
-- Status: decided (owner, 2026-12-25): (b) register pairs with inline `mul`/`div`, as GCC and Clang do for `__int128`; not built
+- Status: fixed (d0cceb8): each 128-bit operation is worked out in a register pair: a comparison, `minimum`, `maximum` and a range check with `cmp`/`sbb` (or `xor`/`or`), a product of numbers within 64 bits with one `imul`, a quotient toward zero or `rem` of such numbers by a positive divisor with one `idiv`, beside the `add`/`adc` already inline; the rest still call routines, and values stay in frame temporaries between operations (LN-1748) (decided by the owner, 2026-12-25: (b))
 - Source: building LN-1403, 2026-12-02
 - Rules: R86, 13.1a; LN-1403
 
@@ -4699,7 +4755,26 @@ subtracts, 128 steps). Options: (a) as built, simple and shared with
 records; (b) rdx:rax register pairs and inline `mul`/`div` where they
 suffice, as GCC and Clang do for `__int128`, faster but touching every
 template that moves a value. Recommended: (a) until a program's speed
-asks for (b).
+asks for (b). Built: the inline forms above, each checked exactly as the
+routines it bypasses (a product of two numbers within 64 bits always
+fits 128; an `idiv` by a positive divisor never overflows), and the
+comparison routine, now unused, is gone; the agreement test
+`products_quotients_and_comparisons_agree_inline_and_in_routines` runs
+each edge both ways on both engines.
+
+#### LN-1748: Native 128-bit values go to frame temporaries between operations
+- Status: open
+- Source: building LN-1577, 2026-12-25
+- Rules: R86, 13.1a; LN-1577
+
+LN-1577 works each 128-bit operation out in a register pair, but every
+value it gives is still stored to a new frame temporary and read back by
+the next operation (`wide_value`, `wide_obj`), where GCC and Clang keep
+an `__int128` in rdx:rax (or another pair) across a whole expression.
+So `a * b + c` stores the product and loads it again. To do, when a
+program's native speed asks for it: give the templates a register-pair
+result (as `expr` gives rax for 64 bits), spilling only where a call or
+a record copy needs memory.
 
 #### LN-1578: The certificate checker verifies no claim about a 128-bit number
 - Status: open
@@ -4754,7 +4829,7 @@ constant arithmetic that leaves 64 bits or divides by zero (L0625: seeds
 the compiler, as in LN-1505. To do: repair them as LN-1505 says.
 
 #### LN-1582: The VM runs 64-bit code about 4% slower since a value may hold 128 bits
-- Status: open
+- Status: fixed (93474f8, 9fdc6ea, 1013393): the VM chooses 128-bit forms of `Binary`, `Negate` and `CallBuiltin` when it loads the code, so a 64-bit operation asks no question of width; `minimum`, `maximum`, `absolute_value`, division, `rem`, `mod`, shifts and rotations of 64-bit values run on the fast path; an array's dimensions are counted only for a failing index's message
 - Source: comparing Advent of Code 2015 day 4 on the VM with main's compiler while building LN-1403, 2026-12-03
 - Rules: LN-1403
 
@@ -4768,6 +4843,32 @@ other runs).
 Native code is unchanged: a 64-bit range compiles as before. To do,
 when a program's VM speed matters: separate 128-bit opcodes chosen when
 lowering, so a 64-bit operation carries no width at all.
+
+Built: the separate opcodes (`Op::WideBinary`, `Op::WideNegate`,
+`Op::WideBuiltin`) are chosen when the VM loads a program (`vm::quickened`)
+rather than when lowering, so native code, the IR printer and reader,
+and the proof checker never see them. Measured the same way, CPU seconds,
+the least of 15 runs taken in turn, on a machine shared with other work:
+mining 2015 day 4 (MD5, from 560,000) takes 3.17 s with the compiler
+before 128-bit numbers, 3.19 s at 4ac9744 (the 4% no longer shows),
+3.34 s with main at 3ce5633 (its count of an array's dimensions on every
+index, LN-1482, cost about 4%) and 3.27 s on this branch; a loop of
+64-bit `mod`, division, negation, `maximum` and `absolute_value` (3
+million passes) takes 1.28 s, 1.34 s, 1.41 s and 0.83 s. A built-in call
+off the fast path still allocates for its arguments (LN-1749).
+
+#### LN-1749: A VM built-in call allocates a vector for its arguments
+- Status: open
+- Source: measuring LN-1582, 2026-12-25
+- Rules: LN-1582
+
+`Vm::builtin` takes its arguments with `stack.split_off`, a new vector
+on the heap for every call of a built-in the fast path doesn't take
+(`character_code`, `to_count`, `to_bits32`, text and collection
+built-ins), where the VM's operators work on the stack in place. To do,
+when a program's VM speed matters: pass `builtins::run` a slice of the
+stack and truncate it after, as `fast_builtin` does for `minimum`,
+`maximum` and `absolute_value`.
 
 ## Consistency audit, 2026-11-29
 
@@ -12540,7 +12641,7 @@ a whole number, so it declares a range"), and with `range 0 ..
 bounds the keys, or nothing, isn't said.
 
 #### LN-1550: What `m.add(key, value)` does to a key already there
-- Status: decided (owner, 2026-12-25): (b) `m.add` of a key already present is an error, as Ada's `Insert` is: at run time a check failure, and when checking wherever the key is known present; updating stays `m[k] := v`; not built
+- Status: fixed (efcb941): `m := m.add(k, v);` of a key the checker knows is present is L0878 (help: update it with `m[k] := v;`), and a run that adds a key already there stops with L1027 on both engines; programs that meant add-or-update ask first (decided by the owner, 2026-12-25: (b))
 - Source: LN-1524's build, 2026-12-02
 - Rules: R92, L0839
 
@@ -12554,6 +12655,28 @@ replace; Rust's `insert` replaces and gives back the old value; C++'s
 replaces. Options: (a) replace, as built; (b) an error when the checker
 can't show the key missing, and a stop at run time (as Ada's `Insert`),
 so `add` only adds; (c) keep the old value (as C++'s `insert`).
+Built (b): the checker refuses an add where the key is known present
+(after `m.contains(k)`, `m[k] is not null`, or an earlier add); where it
+can't tell, the add is guarded by a check that stops (L1027,
+`check::guard_map_updates`). Programs migrated: 2015 day 7 adds each
+wire once and rewires `b` with an update; `native/differential.rs` and
+two tests in `main.rs` update instead of re-adding; the priority-queue
+test updates only a key it finds present.
+
+#### LN-1747: 2015 day 7 stops on an input that names a wire twice
+- Status: decision needed (built as (a))
+- Source: migrating programs for LN-1550, 2026-12-25
+- Rules: R92; LN-1550
+
+`projects/advent-of-code/2015/day07.lane` adds each instruction line's
+wire to its circuit map with `add`. Built: an input that drives one wire
+twice now stops with L1027 (before LN-1550 the later line replaced the
+earlier silently). Options: (a) as built, a malformed input stops at the
+add, which names the program's line; (b) the program asks first and
+reports the duplicated wire itself (`wire b is driven twice`), a clearer
+message for a puzzle input but more code; (c) keep the later line, as
+before, by asking first and updating. Recommended: (a); a puzzle input
+never drives a wire twice.
 
 #### LN-1560: A name's unit part is one colour, its separators too
 - Status: decided (owner, 2026-12-02): (a) as built
@@ -13332,14 +13455,31 @@ keeps constant arithmetic within 64 bits and an argument within its
 parameter's range, as it does for values known only when running.
 
 #### LN-1737: A declaration with `??` in its value is lost, so its name is "not declared"
-- Status: open
+- Status: fixed (0b320aa): the statement is kept, with the default after `??` as its value, so only L0825 is reported
 - Source: checking LN-1542's message, 2026-12-25
 - Rules: L0825, L0605
 
 `variable y__count_i range 0 .. 9__count_i := x__count_i_n ?? 0;` gives
 L0825, then L0605 "`y__count_i` is not declared" at its next use: the
 declaration is dropped with the error. The declaration should be kept
-(its value read as the left operand) so only L0825 is reported.
+(its value read as the left operand) so only L0825 is reported. Built:
+the declaration (or assignment) is kept, with the default as its value
+(LN-1744).
+
+#### LN-1744: What a statement with `??` keeps as its value
+- Status: decision needed (built as (a))
+- Source: building LN-1737, 2026-12-25
+- Rules: L0825, L0815; LN-1737
+
+After L0825 (Lane has no `??`), the parser keeps the statement so its
+name stays declared. Built: `variable y__count_i range 0 .. 9__count_i
+:= x__count_i_n ?? 0;` keeps `0`, the default, as `y`'s value. Options:
+(a) the default, as built: it has the destination's type, so nothing
+else is reported; (b) the left operand, as LN-1737 suggested: a nullable
+`x__count_i_n` stored into a name that isn't nullable adds L0815 beside
+L0825, two errors for one mistake; (c) no value at all, as a
+declaration with none (R112), which adds L0628 at the next read unless
+every path assigns it. Recommended: (a).
 
 #### LN-1770: Identical arms, `x * 0` and `x + 0` aren't reported
 - Status: open

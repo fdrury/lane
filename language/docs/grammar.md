@@ -252,8 +252,9 @@ fraction = short_digits
 (* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
    64 bits (L0106). More than four digits are grouped by fours from the
    right (R105, L0107): `0xFFFF_FFFF`. A bit pattern has no unit, so no
-   name; with a name it is a whole number, a raw code, at most 2^63 - 1
-   (`0b1111_1111_1111__kilopascals_i`, LN-994, LN-1144, L0106). *)
+   name; with a name it is a whole number, a raw code, at most 2^127 - 1,
+   held in 128 bits beyond 64 (`0b1111_1111_1111__kilopascals_i`, LN-994,
+   LN-1144, LN-1576, L0106). *)
 bit_pattern = "0x" hex_digits | "0b" binary_digits .
 
 (* Hex digits, grouped by fours. *)
