@@ -2064,8 +2064,9 @@ Not built yet: a frame that is one bit pattern (`bits32` for a register,
 LN-645), array fields (LN-646), fixed-point numbers and readings, which
 wait for their raw form (LN-647), and `lane layout`,
 which would draw a frame with both numberings and DBC's start bits
-(LN-641). Register access (volatile, width, read-modify-write, fields
-that clear) stays with LN-035 (11.3).
+(LN-641). A register's records are encoded as `byte[N]`, least
+significant first, and read and written by `read_device` and
+`write_device` (11.3).
 
 **`encoded` and `decoded` (L0894, LN-279).** The boundary is named at
 each use. `encoded(value, boundary)` gives a `byte` array of the frame's
@@ -3898,16 +3899,252 @@ proposal: a `calibration` storage class that is never constant-folded,
 whose proofs hold over its whole declared range, with A2L generated from
 recipes.
 
-### 11.3 Hardware registers
+### 11.3 Hardware registers (built in stage 0 on the VM, LN-560 to LN-563)
 
-Typed register interfaces (agreed direction). A register's layout is a
-bit encoding of an ordinary record (5.9; a frame that is one `bits32`
-is LN-645), and explicit layouts are generated from vendor descriptions
-(CMSIS-SVD, as `svd2rust` does).
-Read-only and write-only fields are enforced, and unused bits are
-untouchable. Still to design: read-to-clear and write-1-to-clear fields,
-access width, barriers, and unlock sequences. Startup code, vector
-tables, and interrupt controllers are provided in Lane.
+A program reaches a memory-mapped register through a step's parameter,
+as it reaches a shared value. The source never holds an address. The
+pieces:
+- **The chip's target file (LN-560).** Where each register is belongs
+  to the chip, not the program. A target file per chip, in the
+  bakery's `key: value` form, says it. `lane import svd chip.svd`
+  writes it from the vendor's CMSIS-SVD file, with a recipe of the
+  registers' records and encodings, and both are checked in and
+  reviewed (R34).
+- **The wiring (LN-561).** A program names the target it runs on; the
+  target names its chip's file; a `device` block wires one register to
+  a step's parameter of the same name, ending `_device` (LN-573).
+- **The access (LN-561, LN-562).** `read_device(d)` gives the
+  register's read record. `write_device(d, r)` takes its whole write
+  record, every field named.
+
+**The target file.** Four kinds of block, read by the bakery's reader
+(`devices/target.rs`):
+
+```
+chip demo_mcu {
+    core: "cortex-m4",
+    widest_access__bits: 32,
+}
+
+region sram {
+    start: 0x2000_0000,
+    size__kibibytes: 128,
+    writable: true,
+    dma: true,
+}
+
+peripheral timer1 {
+    base: 0x4000_0000,
+    description: "General-purpose timer",
+}
+
+register timer1_control {
+    peripheral: timer1,
+    address: 0x4000_0000,
+    width__bits: 32,
+    access: read_write,
+    reset: 0x0000_0000,
+    encoding: timer1_control,
+    reads: timer1_control,
+    writes: timer1_control_setting,
+}
+```
+
+- `chip` comes once. `widest_access__bits` is the widest load or store
+  the core makes at once (32 on a Cortex-M); `core` is optional text.
+- `region` is a range of memory: `start`, `size__kibibytes`, and
+  `writable`, `cached` and `dma` flags. SVD has no memory map, so
+  regions are written by hand from the datasheet. Nothing reads them
+  yet (LN-1887).
+- `peripheral` has a `base` address and an optional `description`.
+- `register` has its `peripheral`, its `address`, its `width__bits`
+  (8, 16, 32 or 64), its `access` (`read_write`, `read_only`,
+  `write_only`), its `reset` value, its `encoding` (the boundary its
+  records are encoded at, 5.9), and `reads` and `writes`, the records a
+  read gives and a write takes. Optional: `read_clears: true` (a read
+  changes the register, as a FIFO's pop: tools must not read it,
+  LN-1880), `set_and_clear: true` (below), and `owner: runtime`.
+
+Addresses and reset values are bit patterns, grouped by fours (R105).
+The checks are L1260 (the form: an unknown kind or key, one written
+twice, one missing, a value of the wrong kind, no `chip`), L1261 (the
+values: a width, an address not aligned to its width or not in its
+peripheral, a reset value too wide, `reads` and `writes` that don't
+match the access, a register wider than the core's widest access,
+`set_and_clear` on a register that can be read) and L1262 (two
+registers that overlap, or a name used twice).
+
+**`lane import svd` (L1266).** It reads CMSIS-SVD with a small XML
+reader of its own (`devices/xml.rs`; the compiler has no
+dependencies), and writes `<chip>.target` and `<chip>.recipe` beside
+the SVD file, or into `--out <folder>`. What it does with each part:
+- Names become Lane words: `TIMER1` and `CONTROL` give the register
+  `timer1_control`; a field `PRESCALE` gives `prescale`.
+- Sizes, access and reset values are inherited from the device and the
+  peripheral, as SVD says. A peripheral `derivedFrom` another shares
+  its records: `timer2_control` reads a `timer1_control`. A register
+  array (`dim`) gives one register each, `adc_result0`, `adc_result1`.
+- A field of one bit is a flag. A field with enumerated values is a
+  choice, nullable (with `null :=` lines) when some codes have no name.
+  Any other field is a count with its range, `prescale__count_i range 0
+  .. 255__count_i`.
+- A field whose write means something else than its read (SVD's
+  `modifiedWriteValues`) is a different field in each record: read,
+  `pending__flag`; written, `clear_pending__flag`. The write record is
+  then named `<register>_setting`. A field read with an effect
+  (`readAction`) marks the register `read_clears`.
+- Refused, with the SVD file's line: clusters, field arrays, fields
+  that overlap or run past the register, and `x` (don't care) bits in a
+  value (LN-1878). `set_and_clear` and `owner: runtime` are not in SVD,
+  so they are written by hand (LN-1883).
+
+The recipe gives each register's records and encodings: `byte[4]` for
+a 32-bit register, least significant byte first, bit 0 the least
+significant, so position p is bit p of the word, as the datasheet
+numbers it (LN-1874). The recipe for the timer above:
+
+```
+record timer1_control_setting {
+    enable__flag;
+    mode__timer1_control_mode_n;
+    prescale__count_i range 0 .. 255__count_i;
+    clear_pending__flag;
+}
+
+encoding timer1_control_setting timer1_control {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    enable__flag := bits[first],
+    mode__timer1_control_mode_n := bits[first + 1 .. first + 2],
+    unused := bits[first + 3 .. first + 7],
+    prescale__count_i := bits[first + 8 .. first + 15],
+    unused := bits[first + 16 .. first + 30],
+    clear_pending__flag := bits[last],
+}
+```
+
+**The wiring.** In the bakery (13.2):
+
+```
+program brake {
+    clock: release_microseconds,
+    target: brake_ecu,
+}
+
+target brake_ecu {
+    chip: "chips/demo_mcu.target",
+}
+
+device control__timer1_control_device {
+    program: brake,
+    register: timer1_control,
+}
+```
+
+`chip` is the target file's path from the project root (LN-1871). A
+device's name says the record its register reads, or for a write-only
+register the record it takes, as a shared value's name says what it
+carries. Checked when the bakery is read (L1263): the program names a
+target, the target a chip, the file reads and checks, the register is
+in it, it isn't the runtime's (`owner: runtime`, LN-563), and the name
+says the right record. Where the program is checked (L1263 too): the
+register's records have encodings at its boundary, of its width, least
+significant first.
+
+**Reading and writing.** In a step:
+
+```
+procedure ticked__count_i(old__count_i range 0 .. 65_535__count_i,
+        control__timer1_control_device) range 0 .. 65_535__count_i {
+    constant NOW__TIMER1_CONTROL := read_device(control__timer1_control_device);
+    return old__count_i if not NOW__TIMER1_CONTROL.pending__flag;
+    write_device(control__timer1_control_device, timer1_control_setting {
+        enable__flag := NOW__TIMER1_CONTROL.enable__flag,
+        mode__timer1_control_mode_n := NOW__TIMER1_CONTROL.mode__timer1_control_mode_n,
+        prescale__count_i := NOW__TIMER1_CONTROL.prescale__count_i,
+        clear_pending__flag := true,
+    });
+    return (old__count_i + 1__count_i) mod 65_536__count_i;
+}
+```
+
+- A read is the whole value of a declaration, an assignment, or a
+  `return`, whose name says the read record, or is discarded on
+  purpose, `null := read_device(d);` (the access alone, as a FIFO's
+  pop). Anywhere else it is L1264. Two reads of one register are two
+  accesses and never assumed equal.
+- A write is a statement of its own, and its value is the write record,
+  every field named (R87, L0806). Writing the read record back is
+  L1264: in the timer it would clear a pending interrupt by accident,
+  the classic driver bug (LN-562). Writing a read-only register, or
+  reading a write-only one, is L1264.
+- A `_device` parameter is used only by these two, or passed to a
+  procedure that takes it (L0854, L0855). A procedure may take it by
+  another name with the same record, `timer__timer1_control_device`;
+  the register is then the step's (LN-1876). A function can't take one.
+
+Before anything else checks the program (`devices/expand.rs`), the read
+becomes `decoded(read_device(d)[first .. first + 3__count_i],
+timer1_control)` and the write `write_device(d, encoded(value,
+timer1_control))`, so the fields are decoded and encoded by the same
+generated Lane that `decoded` and `encoded` give (5.9), on every engine.
+The inner `read_device` is the access: one load of exactly the
+register's width, giving its bytes least significant first; `write_device`
+is one store of exactly that width.
+
+**The rules every access follows (proposal 4.3).** One access of the
+register's width: never split, merged, widened or removed. Every access
+happens once, in source order relative to the others and to `publish`
+and `send` (Lane has no optimizer to move them, R110). These are SPARK's
+`Volatile`, `Atomic` and `Full_Access_Only` together, on every register,
+with no aspect to forget.
+
+**Who uses a register (LN-563, L1265).** One task per register, as one
+step writes each shared value: no lock and no blocking. A register the
+target marks `set_and_clear: true` (a GPIO set and reset register,
+where a write changes only the bits written as 1) may be used by
+several tasks. Another task that needs a change sends the owner a
+message on a channel. A device no step uses is L0857.
+
+**On the VM.** Each device is a word of simulated memory that starts at
+the register's `reset` value. A read gives the word; a write stores it.
+A test program's scenario (LN-1265) plays the device: there the roles
+turn round, so the scenario's `write_device` takes the read record (what
+the program will read next) and its `read_device` gives the write record
+(what the program last wrote), LN-1873. `watch(d)` traces each write:
+
+```
+0 microseconds: control__timer1_control_device := 0x8000_6303 (the device)
+0 microseconds: control__timer1_control_device := 0x8000_6303
+```
+
+The first line is the scenario's write, the second the step's. The VM
+doesn't model a device's behaviour: a write-1-to-clear bit is stored as
+written, and a register that clears on a read doesn't clear (LN-1875).
+`lane debug` shows a device as its word in hex.
+
+**Natively.** The instruction selection is built and tested for
+x86-64 (`devices/native.rs`): the address into a scratch register, then
+one `mov` or `movzx` of the register's width. No program reaches it
+yet: the native back end has no bare-metal target, and refuses tasks
+(L0701), LN-1879.
+
+**Not built yet:** barriers (LN-564); byte swapping for a peripheral of
+the other byte order (refused, L1263, LN-1881); `lane build --listing`
+showing each access (LN-1882); register models for host tests (proposal
+4.7, LN-1875); regions used for placement and DMA (LN-1887); and A2L
+(LN-573). Startup code, vector tables, and interrupt controllers are
+provided in Lane, by the runtime.
+
+Compared: Ada places a record at an address in source; Lane keeps the
+address in the chip's file. svd2rust generates a reader and a writer
+type per register and a `modify` that hides the read; Lane has the two
+types, and the read-modify-write is written out. C with CMSIS headers
+leaves the access width to the compiler; Lane fixes it. Zig turns an
+integer into a pointer; Lane has no pointer. AUTOSAR's MCAL hides the
+registers behind generated driver tables; Lane's steps see typed records
+and the drivers are Lane.
 
 ### 11.3a DMA buffers (proposed)
 
@@ -4492,6 +4729,10 @@ for the owner (LN-833).
   a recursive cycle counted at its stated depth (6.1b). The main
   procedure's locals are not on the stack: nothing calls it (L0640), so
   they are static memory (LN-1125, 7.5).
+  A target for a chip names its target file instead, `chip:
+  "chips/demo_mcu.target",` (a path from the root), and needs no
+  `system`; a program names the target it runs on, `target: brake_ecu,`
+  in its block, when it has devices (11.3, LN-560, LN-1870).
 - **Profiles (LN-524):** two only, development (the default) and proven
   (`--proven`, R115). A profile never changes what a program means, so
   there is no `profile` block. Cargo and Alire allow named profiles that
@@ -4562,8 +4803,8 @@ for the owner (LN-833).
 - **Tasks (LN-500 to LN-512, 11.1).** A program with tasks names its
   `clock` in its block instead of a `main` (its entry points are its
   steps). A project may hold several, two ECUs' programs for one
-  vehicle (LN-1261): each `task`, `interrupt`, `health`, `shared`, and
-  `channel` block names the program it belongs to, `program:
+  vehicle (LN-1261): each `task`, `interrupt`, `health`, `shared`,
+  `channel`, and `device` block names the program it belongs to, `program:
   idle_speed,` (a path, `program: ecus::brake,`, for a program in a
   folder), and names are each program's own, so two programs may each
   have a task `sensor`. `lane run`, `lane timing`, and `lane check` take

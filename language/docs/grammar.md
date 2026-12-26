@@ -1035,11 +1035,11 @@ Bakery = { BakeryBlock } .
 
 (* A block: its kind (`project`, `dependency`, `format`, `target`,
    `program`, `limits`, `lints`, and for a program with tasks `task`,
-   `interrupt`, `health`, `shared`, and `channel`, LN-501, LN-1300), its
-   name, and its pairs. Checked:
+   `interrupt`, `health`, `shared`, `channel`, and `device`, LN-501,
+   LN-1300, LN-561), its name, and its pairs. Checked:
    `limits` and `lints` have no name and every other kind has one (L0883);
    one pair per line, and the closing `}` on its own line (L0603). A
-   `task`, `interrupt`, `health`, `shared`, or `channel` block names the
+   `task`, `interrupt`, `health`, `shared`, `channel`, or `device` block names the
    program with tasks it belongs to, `program: brake_unit,`, a `program`
    block with a `clock` (L0884), so a project may hold several (LN-1261);
    its name is used once in that program (L0883). *)
@@ -1057,9 +1057,9 @@ BakeryName = BakeryWord { ":" ":" BakeryWord } .
    path, a folder or file named by digits alone, `2026` in
    `program 2026::day07` (LN-666), written as plain digits (`2_015` and
    `0x7DF` name no folder). Checked: not one of the bakery's scheduling
-   words (L0883, LN-512). A shared value's or channel's name is its
-   connection's, as a step's parameter names it, ending in `_shared` or
-   `_channel` (L0884). *)
+   words (L0883, LN-512). A shared value's, channel's or device's name
+   is its connection's, as a step's parameter names it, ending in
+   `_shared`, `_channel` or `_device` (L0884). *)
 BakeryWord = name | "true" | "false" | whole_number .
 
 (* One setting, with its comma, the last one too (L0602). *)
@@ -1072,8 +1072,9 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    L0895), `clock` (a program with tasks' unit of time, LN-509), or
    `tests` (the program with tasks a test program drives, whose `main`
    is its scenario, LN-1265), the
-   keyword `unit` (a format's unit), or the keyword `on` (the channel
-   that releases an event task). A `format` block's keys are a closed
+   keyword `unit` (a format's unit), the keyword `on` (the channel
+   that releases an event task), or, in a chip's target file, the
+   keyword `encoding` (a register's boundary, LN-560). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
    `unit`. A time is a named whole number, `every: 10__milliseconds_i,`:
@@ -1081,15 +1082,21 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    (LN-1260, L0314). A `target`'s timing model (LN-1306) is
    `cycles_per__<unit>`, its core's cycles in one unit of time (a speed,
    not a time, so its key names the unit), and `cost_<opcode>`, an IR
-   opcode's cycles, any opcode `lane ir` names (L0883 for another). *)
-BakeryKey = name | "unit" | "on" | "offset" .
+   opcode's cycles, any opcode `lane ir` names (L0883 for another).
+   A program's `target` names the target it runs on, and that target's
+   `chip` the chip's target file; a `device` block's `register` names a
+   register of it (LN-560, LN-561). *)
+BakeryKey = name | "unit" | "on" | "offset" | "encoding" .
 
-(* A value: text, a whole number, a flag, or a name; a program's path
-   where a value names a program (`program: ecus::brake,`, LN-1261). A
-   time, and a starting value other than 0, is a named whole number
-   (`10__milliseconds_i`, LN-1144). Nothing is computed: no expressions
-   and no constants, so the bakery can't become a build script (R34). *)
-BakeryValue = text_literal | whole_number | "true" | "false"
+(* A value: text, a whole number, a bit pattern, a flag, or a name; a
+   program's path where a value names a program (`program: ecus::brake,`,
+   LN-1261). A time, and a starting value other than 0, is a named whole
+   number (`10__milliseconds_i`, LN-1144). A bit pattern is an address
+   or a reset value in a chip's target file (`address: 0x4000_0000,`,
+   LN-560); the bakery's own keys take none (L0884). Nothing is
+   computed: no expressions and no constants, so the bakery can't become
+   a build script (R34). *)
+BakeryValue = text_literal | whole_number | bit_pattern | "true" | "false"
             | name { ":" ":" name } .
 ```
 
@@ -1141,6 +1148,16 @@ lints {
 
 program brake_unit {
     clock: release_microseconds,
+    target: brake_ecu,
+}
+
+target brake_ecu {
+    chip: "chips/demo_mcu.target",
+}
+
+device control__timer1_control_device {
+    program: brake_unit,
+    register: timer1_control,
 }
 
 shared pedal__pedal_reading_shared {
@@ -1206,6 +1223,10 @@ literals are Lane's. Cargo and Alire use TOML and npm JSON, each a second
 language beside the code; Zig's `build.zig.zon` is a subset of Zig read by
 Zig's own parser; Go's `go.mod` has a tiny grammar of its own. Lane takes
 Zig's one lexer and Go's small grammar.
+
+A chip's target file (LN-560), which `lane import svd` writes, is a
+`Bakery` too, with its own kinds: `chip`, `region`, `peripheral`, and
+`register` (design notes 11.3).
 
 ---
 

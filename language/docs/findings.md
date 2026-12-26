@@ -444,7 +444,7 @@ The proofs and WCET of a function with a `name[]` parameter depend on
 its call sites. Proposed: require a maximum length in `requires`.
 
 #### LN-035: No hardware access model
-- Status: open
+- Status: fixed in part (65077b1): registers are built on the VM (LN-560 to LN-563, design notes 11.3): one access of the register's width, in source order, never merged, split or removed; a read record and a write record, so a write-1-to-clear field is its own field; read-to-clear marked `read_clears`. Still open: barriers (LN-564), unlock sequences, interrupt priorities beyond deadlines, and native code on a bare-metal target (LN-1879)
 - Source: review 11-18 other; notes 11.3
 - Rules: R53, R62
 - Proposal: [hardware-and-calibration.md](proposals/hardware-and-calibration.md) 4; decisions LN-560 to LN-564 (unlock sequences and watchdogs left for later)
@@ -814,7 +814,7 @@ end, and no Lane code holds an address; the runtime's drivers get them
 from tables the build generates.
 
 #### LN-560: Where devices and registers are declared
-- Status: decided (owner, 2026-11-30): (a) one target file per chip, generated from the vendor's SVD file, named by the bakery's `target` block; not built
+- Status: fixed (65077b1): built as decided (owner, 2026-11-30, (a)): a target file per chip in the bakery's form (`chip`, `region`, `peripheral`, `register`; L1260 to L1262), written with a recipe of its records by `lane import svd` (L1266), named by a target block's `chip` (LN-1871), which a program names with `target:` (LN-1870); DMA streams are not in it yet (LN-567)
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.1; related LN-035, LN-520
 - Rules: R34, R48, R53
 
@@ -827,7 +827,7 @@ source, as Ada. Recommended: (a): registers belong to the chip, one file
 serves every project on it, and no address appears in source.
 
 #### LN-561: How code reaches a register
-- Status: decided (owner, 2026-11-30): (a) a connection parameter ending `_register`, wired by name in the bakery, used only by `read_register` and `write_register`; not built
+- Status: fixed (65077b1): built as decided (owner, 2026-11-30, (a), with LN-573's names): a parameter ending `_device`, wired by a bakery `device` block (LN-1872), used only by `read_device` and `write_device` (L0854, L0855, L1264), each one access of the register's width in source order; on the VM, and natively as instruction selection only (LN-1879)
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.2, 4.3; related LN-035, LN-512
 - Rules: R37, R53, R89
 
@@ -840,7 +840,7 @@ one parameter; (c) registers by name from any procedure. Recommended:
 are in its signature.
 
 #### LN-562: Register fields with effects, and read-modify-write
-- Status: decided (owner, 2026-12-02): (a) a read record and a write record per register, and every write names every field; not built
+- Status: fixed (65077b1): built as decided (owner, 2026-12-02, (a)): the target file names each register's `reads` and `writes` records; a write takes the whole write record, every field named (L0806), and the read record written back is L1264; `read_clears` is recorded (LN-1880)
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.4; related LN-278
 - Rules: R87, R100
 
@@ -856,7 +856,7 @@ from reading registers that change on a read. Recommended: (a): nothing
 hidden, no new word.
 
 #### LN-563: Who may use a register
-- Status: decided (owner, 2026-12-02): one task per pin, as the bakery hands each pin to one task, writes going to the set and clear registers with no lock, and each pin's mode fixed in the bakery at start-up; registers the runtime owns are refused to steps; not built
+- Status: fixed in part (65077b1): one task per register (L1265, LN-1886), several for a register marked `set_and_clear`, and registers marked `owner: runtime` refused to steps (L1263). Decided (owner, 2026-12-02): one task per pin, as the bakery hands each pin to one task, writes going to the set and clear registers with no lock, and each pin's mode fixed in the bakery at start-up; still to build: pins as their own unit in the bakery, and each pin's mode set at start-up
 - Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
 - Rules: R53
 
@@ -983,7 +983,7 @@ with the default data set and report; (c) no start-up check.
 Recommended: (a).
 
 #### LN-573: A2L generation and the new words
-- Status: decided in part (owner, 2026-11-26): the name ending is `_device` (not `_register`, which C gives another meaning); built-ins `read_device`/`write_device`; A2L generation still to decide
+- Status: decided in part (owner, 2026-11-26): the name ending is `_device` (not `_register`, which C gives another meaning); built-ins `read_device`/`write_device`, both built (65077b1); A2L generation still to decide
 - Source: [proposal](proposals/hardware-and-calibration.md) 7.5, 10; related LN-512, LN-278
 - Rules: R27, R93
 
@@ -13537,3 +13537,267 @@ the copy is; (b) also `same as` a local; (c) a result's size by
 `-- ensures result.capacity() == xs.capacity()`. Recommended: (a) and
 (c), which day 16's growing text and day 8's screen need; (b) adds
 little, as a local's size is a constant already.
+
+## Device registers build
+
+Found while building memory-mapped device registers in stage 0
+(LN-560 to LN-563, with LN-573's names; design notes 11.3), 2026-12-25.
+Each choice the decisions left open is recorded here, built as option
+(a), so the owner can revisit it.
+
+#### LN-1870: A program names the target it runs on in its block
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-560, LN-524
+- Rules: R34; LN-560, LN-671
+
+A step's device must reach one register at one address, so the compiler
+has to know the chip when it checks the program, not only when it
+builds. Today `--target` picks a target when building (LN-671). Options:
+(a) as built: the program block names its target, `program brake {`
+with `target: brake_ecu,`, needed once it has a `device`; (b) each
+`device` block names the target file itself, `chip:
+"chips/demo_mcu.target",`; (c) `--target` on every `lane check`, `lane
+run` and `lane test`. Recommended: (a): a program for an ECU runs on one
+chip, the bakery says so once, and every command agrees without a flag.
+(b) repeats the chip for each register; (c) lets two runs of one
+program check against different chips.
+
+#### LN-1871: A target block names its chip's file by path
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-560
+- Rules: R34, R48
+
+Options: (a) as built: `target brake_ecu {` with `chip:
+"chips/demo_mcu.target",`, a path from the project root, and such a
+target needs no `system`; (b) `chip: demo_mcu,` a name, found in a fixed
+folder (`chips/demo_mcu.target`); (c) a chip package, a dependency
+pinned by hash, holding the target files of a family. Recommended: (a)
+now, as `dependency` already names folders by path; (c) once projects
+share chips, so one reviewed file serves them all.
+
+#### LN-1872: A `device` block wires one register
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-561, LN-573
+- Rules: R34, R89; LN-1262
+
+Options: (a) as built: a block of its own kind, `device
+control__timer1_control_device {` with `program: brake,` and `register:
+timer1_control,`, named as the step's parameter is, as `shared` and
+`channel` blocks are; (b) a `register:` key on a `shared` block marked
+`outside: true` (LN-1262's suggestion), so a register is a shared value
+the hardware writes; (c) every register of the target file is a device
+by its own name, with no block. Recommended: (a): one shape per kind of
+connection, and the bakery lists the registers a program touches, which
+(c) hides. (b) would give a register a shared value's timing (seen at
+the job's release), which a register doesn't have.
+
+#### LN-1873: A scenario plays the device, so its roles turn round
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-1265, proposal 4.7
+- Rules: R43; LN-1265
+
+On the VM a test program's scenario stands for the world outside: for a
+device, the hardware. Options: (a) as built: in the scenario's file
+`write_device(d, r)` takes the read record, what the program reads
+next, and `read_device(d)` gives the write record, what the program last
+wrote. A scenario makes an interrupt pending with:
+
+```
+write_device(control__timer1_control_device, timer1_control {
+    enable__flag := true,
+    mode__timer1_control_mode_n := PERIODIC__TIMER1_CONTROL_MODE,
+    prescale__count_i := 99__count_i,
+    pending__flag := true,
+});
+```
+
+(b) the same records as the program, so a scenario writes a
+`timer1_control_setting` and the program reads the same word back as a
+`timer1_control`; (c) raw words only, `write_device(d, 0x8000_6303)`.
+Recommended: (a): a scenario says what the device shows the program,
+field by field, and checks what the program told it. With (b) a
+scenario sets "clear pending" to make an interrupt pending; (c) loses
+the field names.
+
+#### LN-1874: A register's encoding is `byte[N]`, least significant first
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-645, LN-279
+- Rules: R23, R63; LN-645
+
+A register is one word, numbered from its least significant bit, as SVD
+and datasheets number it. Options: (a) as built: its encoding is
+`byte[4]` for 32 bits, with `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER` and
+`ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING`, so position p is bit p of
+the word; the access gives the word's bytes least significant first
+whatever the core's byte order; any other order is L1263; (b) build
+LN-645's `bits32` shape and use it for registers; (c) allow every
+order, swapping bytes in the access (LN-1881). Recommended: (a) until
+LN-645 is built, then (b), which says "one word" on the encoding's
+first line; the generated recipes change by one line.
+
+#### LN-1875: The VM's device is one word, with no model of the hardware
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; proposal 4.7
+- Rules: R43, R100
+
+Options: (a) as built: each device is a word that starts at its reset
+value; a write stores it, a read gives it, and the scenario sets it; a
+write-1-to-clear bit is stored as written, and a read that clears
+doesn't; (b) the VM applies the target file's marks (a `clear_` field
+written 1 clears its bit, `read_clears` zeroes the word after a read);
+(c) proposal 4.7's register models: a package matching a device double
+(R43), whose procedures say what a read gives and what a write does.
+Recommended: (a) now, (c) next: a model is Lane, reviewed like the
+program, and as exact as a test needs; (b) guesses at behaviour SVD
+describes only loosely.
+
+#### LN-1876: A procedure may take a device by another name with its record
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-561
+- Rules: R89; LN-502
+
+A step may pass its device to a procedure, as it passes a shared value,
+and the procedure may name it otherwise, `timer__timer1_control_device`.
+Each access is expanded from its register before the program is
+checked, so the compiler must know which register a parameter is.
+Options: (a) as built: by its name when the bakery has a device of that
+name, else by its record, when every device of the program with that
+record is the same kind of register (width, encoding, records), else
+L1264; (b) the procedure names the parameter as the bakery does; (c) an
+expansion per call chain. Recommended: (a): one driver procedure for "a
+timer's control register" serves `timer1` and `timer2`, which share
+their records (`derivedFrom`).
+
+#### LN-1877: How `lane import svd` names what it writes
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-560
+- Rules: R27, R96, R122
+
+Options: (a) as built: a register is `<peripheral>_<register>`
+(`timer1_control`), its records have the same name, and the write
+record, when it differs, is `<register>_setting`; a field written with
+another meaning (`modifiedWriteValues`) is named `clear_`, `set_` or
+`toggle_` and its name in the write record; one bit is a flag;
+enumerated values are a choice (nullable when codes are missing, up to
+16 of them, else a count); any other field is a count with its range;
+(b) as (a), with units for fields of a known physical meaning added by
+hand after the import; (c) every field a count, decoded by hand.
+Recommended: (a): every name says what SVD said. A reviewer's renames
+are lost on the next import, so they belong in a patch file (LN-1878).
+
+#### LN-1878: What `lane import svd` doesn't read
+- Status: open
+- Source: device registers build, 2026-12-25; LN-560
+- Rules: R34
+
+Refused with the line (L1266): `cluster` (a group of registers repeated
+inside a peripheral), field arrays (`dim` on a `field`), and values with
+`x` (don't care) bits. Not read: `writeConstraint`, `<interrupt>`
+(vectors), `alternateRegister` and `alternateGroup`, and patch files
+(as Rust's `svdtools` applies). SVD has no memory map, so regions are
+written by hand. Expected: clusters and field arrays, which the larger
+STM32 and NXP files use; a patch file beside the SVD, so local fixes
+survive a new import.
+
+#### LN-1879: No bare-metal native target
+- Status: open
+- Source: device registers build, 2026-12-25; LN-561, LN-511
+- Rules: R53
+
+`native/target.rs` knows Windows and Linux on x86-64, both hosted,
+where a program can't reach device memory, and native code refuses
+tasks (L0701) until the kernel is built (LN-511). So a register access
+runs only on the VM. Built (65077b1): the instruction selection for
+x86-64 (`devices/native.rs`: the address in `r11`, then one `mov` or
+`movzx` of the register's width), tested on its bytes. Expected: an Arm
+Cortex-M target (Thumb-2 `ldr`, `ldrh`, `ldrb`, `str`, `strh`, `strb`),
+with the kernel, start-up code and vector table.
+
+#### LN-1880: `read_clears` is recorded and used by no tool
+- Status: open
+- Source: device registers build, 2026-12-25; LN-562
+- Rules: R100
+
+The target file marks a register whose read changes it, and the
+importer sets the mark from SVD's `readAction`. Nothing reads the mark
+yet: `lane debug` reads no hardware, and there is no A2L (LN-573).
+Expected: the debugger and the A2L generator never read such a
+register.
+
+#### LN-1881: A peripheral of the other byte order isn't built
+- Status: open
+- Source: device registers build, 2026-12-25; proposal 4.3, LN-1874
+- Rules: R23
+
+Proposal 4.3 swaps bytes after the load and before the store for a
+peripheral that numbers its word in the other order. Not built: an
+encoding that isn't least significant first is L1263. Expected: when a
+target with such a peripheral is needed, the swap in the access, shown
+in the listing (LN-1882).
+
+#### LN-1882: The listing doesn't show register accesses
+- Status: open
+- Source: device registers build, 2026-12-25; proposal 4.3
+- Rules: R110
+
+Proposal 4.3 has `lane build --listing` show each access with its width
+and register. Native code doesn't reach an access yet (LN-1879), so
+there is nothing to list. Expected: with the bare-metal target.
+
+#### LN-1883: `set_and_clear` and `owner: runtime` are written by hand
+- Status: open
+- Source: device registers build, 2026-12-25; LN-563
+- Rules: R34
+
+SVD can't say that a write-only register changes only the bits written
+as 1 (a GPIO set and reset register), nor which registers the runtime
+uses. The importer leaves both out; a reviewer adds them to the target
+file, and a new import loses them. Expected: with LN-1878's patch file.
+
+#### LN-1884: A refused access is left to the checker as written
+- Status: open
+- Source: device registers build, 2026-12-25
+- Rules: R100
+
+When a read or write is refused (L1263, L1264), it stays as written, so
+the checker may report a second error at the same call (a byte array
+where a record is named). Expected: a refused access replaced by a value
+of its record's type, so each mistake is reported once.
+
+#### LN-1885: A register read is a read function
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-561, LN-015
+- Rules: R37
+
+A read may change the register (clear on read), so it is an effect, and
+R37 reads an effect's result only as the whole value of a declaration,
+an assignment, or a `return`. The expansion wraps the read in
+`decoded`, which R37's check would refuse. Options: (a) as built:
+`read_device` is a read function, as `latest` is (only procedures call
+it, L0622), and the expansion's own check (L1264) keeps it the whole
+value, so it is still one effect in plain order; (b) an effect
+procedure, with the expansion writing a hidden local; (c) a new kind of
+built-in. Recommended: (a): the rule the programmer sees is R37's, and
+the compiler keeps it.
+
+#### LN-1886: One task per register, counted by task
+- Status: decision needed (built, 65077b1)
+- Source: device registers build, 2026-12-25; LN-563
+- Rules: R53; LN-502
+
+Options: (a) as built: a task's step and the procedures it calls may
+all use a register (the task's jobs never overlap), and a second task
+is L1265; (b) only the step that names it; (c) one writer and any
+readers, as for a shared value. Recommended: (a): a task's jobs run one
+at a time, so no two read-modify-writes interleave; (c) would let a
+reader see a register mid-way through another task's
+read-modify-write, and many registers change on a read.
+
+#### LN-1887: A target file's regions are read and used by nothing
+- Status: open
+- Source: device registers build, 2026-12-25; LN-560, R62
+- Rules: R62
+
+`region` blocks (start, size, writable, cached, dma) are read and
+checked, and nothing uses them. Expected: the program's memory, and DMA
+buffers (R62, 11.3a), placed in the regions that allow them.

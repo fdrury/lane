@@ -798,6 +798,14 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
   `watch(c);` writes each value `c` takes; only the test program's file calls these
   (L0865). `lane run sensor_test.lane` runs it; `lane build` refuses a program with tasks
   until the kernel is built (LN-511).
+- Registers (design notes 11.3): `lane import svd chip.svd` writes the chip's target file and
+  its records' recipe; the program block says `target: ecu,`, that target `chip:
+  "chip.target",`, and a `device control__timer1_control_device {` block wires one
+  register to the step parameter of that name. `read_device(d)` is one access giving the
+  read record, the whole value of a declaration (L1264); `write_device(d, r);` takes the
+  whole write record, every field named (L0806, L1264). One task per register, unless the
+  target marks it `set_and_clear` (L1265). On the VM a device is a word starting at its
+  reset value, and a scenario plays the device.
 - A `health monitor {` block (`step`, `initial`, `capacity`, `separation__`, `deadline__`,
   `budget__`) declares the health step, released by each fault: a job stopped at its
   budget, a channel's first drop, an interrupt raised again too soon. Its step takes a
