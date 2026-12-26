@@ -379,7 +379,7 @@ its rounding after the value, never converts into a set item or map
 key, and is listed by `lane units`.
 
 #### LN-028: Angles and wrapping arithmetic
-- Status: decided (owner, 2026-11-26): a wrapping range type for angles and timers
+- Status: fixed (e7e2083): a wrapping range, `range 0 .. 359__degrees_i wrapping` (before any delta), on whole numbers and fixed point; arithmetic only by `+% -% *%` onto the circle, `==` and `!=`, plain arithmetic and orders L1282, `shortest_difference(a, b)`, `to_plain(x)` to leave it (L1283), readings (L1288); lowered to plain arithmetic the ranges prove, so native code has no check; on the VM and natively, with a random sweep and fuzzing; decisions LN-1890 to LN-1893, not built LN-1894
 - Source: review 11-18 #14; safety scorecard 14; notes OQ 12
 - Rules: R18, R63
 
@@ -13440,7 +13440,7 @@ help from the program's names, or one that says "another reading" in
 words.
 
 #### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
-- Status: open
+- Status: fixed in part (e7e2083): a number written by `write_output` that the checker can work out (a constant, or one made with a capacity) is now a leaf, so it is never constant arithmetic past 64 bits or a division by zero (seed 568 of 600 after LN-028's generator); constant arguments outside a parameter's range remain
 - Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
 - Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
 
@@ -13537,3 +13537,90 @@ the copy is; (b) also `same as` a local; (c) a result's size by
 `-- ensures result.capacity() == xs.capacity()`. Recommended: (a) and
 (c), which day 16's growing text and day 8's screen need; (b) adds
 little, as a local's size is a constant already.
+
+
+## Wrapping ranges and bounded fractions build
+
+#### LN-1890: How a wrapping range is written
+- Status: decision needed (built as (a), e7e2083)
+- Source: building LN-028, 2026-12-25
+- Rules: R22, R63; LN-028
+
+LN-028 decided a wrapping range type and left its form open. Built: the
+word `wrapping` after a range's bounds, before any delta: `variable
+heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;`. Options:
+(a) as built: the range keeps its one form, and the circle is
+everything from its low bound to its high bound, both included, as
+every Lane range is; (b) a word in place of `range`, `wraps 0 ..
+359__degrees_i`, shorter but a second way to write a range; (c) Ada's
+modulus, `modulo 360__degrees_i`, values 0 to 359, which can't write a
+heading of -180 to 179 or a fixed-point circle without a second form.
+Compared: Ada's `type Heading is mod 360;` (from 0 only), Rust's
+`Wrapping<u16>` and C's `uint16_t` (a power of two only). Recommended:
+(a).
+
+#### LN-1891: Plain arithmetic and orders on a wrapping range
+- Status: decision needed (built as (a), e7e2083)
+- Source: building LN-028, 2026-12-25
+- Rules: R63, R17; LN-028
+
+Built: on a wrapping value only `+%`, `-%` and `*%` (R63's "wraps
+around" operators) and `==`, `!=`; plain `+ - * / rem mod`, negation,
+`<`, `<=`, `>`, `>=`, `minimum`, `maximum` and the other built-ins are
+L1282, whose help names the `%` operator, `shortest_difference`, or
+`to_plain`. Options: (a) as built; (b) plain `+` and `-` wrap on a
+wrapping range, as Ada's modular types and Rust's `Wrapping<T>` do: less
+to write, but the wrap is no longer visible where it happens, against
+R63; (c) `<` allowed, reading the circle from its low bound, as C
+compares unsigned timer counts: wrong across the wrap (a timer at 5 is
+"before" one at 4_294_967_290 that it follows). Recommended: (a).
+
+#### LN-1892: Onto and off a circle
+- Status: decision needed (built as (a), e7e2083)
+- Source: building LN-028, 2026-12-25
+- Rules: R22, R100; LN-028
+
+Built: a wrapping value leaves its circle only by `to_plain(x)` (or
+`x.to_plain()`), and storing it where a plain number goes is L1283. A
+plain number stored on a circle is a store into a range, proved or
+checked (L1020): `heading__degrees_i := raw__degrees_i;` stops if `raw`
+is 400. To wrap a plain number onto the circle a program writes
+arithmetic with a value on it: `heading__degrees_i := north__degrees_i
++% raw__degrees_i;`. Options: (a) as built; (b) also a method that wraps
+a plain number onto the circle of where it is stored, as a rounding
+method rounds there: `heading__degrees_i := raw__degrees_i.wrapped();`,
+Ada's `Heading'Mod (Raw)`; (c) a plain number stored on a circle wraps
+silently, as C's conversion to `unsigned` does. Recommended: (a), with
+(b) when a program needs it.
+
+#### LN-1893: The shortest way round, and its half turn
+- Status: decision needed (built as (a), e7e2083)
+- Source: building LN-028, 2026-12-25
+- Rules: LN-028
+
+Built: `shortest_difference(a, b)` is the signed way round from `b` to
+`a`, from `-(M / 2)` to `M - 1 - M / 2` for a circle of M values: -180
+to 179 for 360 degrees, so a half turn exactly is -180; for a 32-bit
+timer it is C's `(int32_t)(now - then)`. "Within 5 degrees" is
+`absolute_value(shortest_difference(a, b)) <= 5__degrees_i`. Options:
+(a) as built, a half turn is the negative end, as a signed range of
+-180 to 179 and two's complement hold it; (b) a half turn is +180, the
+range -179 to 180, as many navigation libraries give (-180, 180]; (c)
+also a built-in `within(a, b, limit)`, which (a) already writes in one
+line. Recommended: (a).
+
+#### LN-1894: What wrapping ranges don't do yet
+- Status: open
+- Source: building LN-028, 2026-12-25
+- Rules: R86; LN-028, LN-1892
+
+A circle holds at most 2^61 values, its bounds inside 64 bits (L1281),
+so a 64-bit free-running timer (`range 0 .. 18_446_744_073_709_551_615__ticks_i
+wrapping`) can't be declared; `*%` works on circles of at most
+3_037_000_499 whole numbers, and not on fixed point (L1285); and the
+`%` operators, `to_plain` and `shortest_difference` don't take a whole
+array (L1287). Each bound keeps the plain arithmetic a wrapping
+operation becomes inside 64 bits, so the ranges prove it and native
+code has no check. Expected: 128-bit arithmetic for a larger circle
+(R86 already holds 128 bits), and a product on fixed point that keeps
+the delta (a count times a heading).
