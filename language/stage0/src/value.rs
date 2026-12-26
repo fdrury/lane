@@ -794,12 +794,13 @@ pub(crate) fn transposed(v: &Value, order: &[u8]) -> Value {
 }
 
 pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i64], span: Span) -> R<&'v Value> {
-    let rank = rank_of(v);
+    let root = v;
     for (k, &i) in indices.iter().enumerate() {
         match v {
             Value::Array(items) => {
                 if i < 0 || i as usize >= items.len() {
-                    let dim = dimension(k, rank);
+                    // Counted only for the message (LN-1582).
+                    let dim = dimension(k, rank_of(root));
                     return Err(rt("L1001", span, outside(i, items.len(), dim)));
                 }
                 v = &items[i as usize];

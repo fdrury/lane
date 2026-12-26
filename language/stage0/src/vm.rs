@@ -760,21 +760,18 @@ impl<'a> Vm<'a> {
                 Op::StoreIndex(slot, n) => {
                     let v = self.pop();
                     let (idx, k) = self.pop_indices(*n, span)?;
+                    // An index outside: which one, and its array's length.
+                    let mut outside = None;
                     let mut target = self.slot_mut(*slot);
-                    let rank = crate::value::rank_of(target);
                     for (d, &i) in idx[..k].iter().enumerate() {
-                        match target {
-                            Value::Array(items) => {
-                                if i < 0 || i as usize >= items.len() {
-                                    let dim = crate::value::dimension(d, rank);
-                                    return Err(rt(
-                                        "L1001",
-                                        span,
-                                        crate::value::outside(i, items.len(), dim),
-                                    ));
-                                }
-                                target = &mut items.make_mut()[i as usize];
+                        if let Value::Array(items) = &*target {
+                            if i < 0 || i as usize >= items.len() {
+                                outside = Some((d, i, items.len()));
+                                break;
                             }
+                        }
+                        match target {
+                            Value::Array(items) => target = &mut items.make_mut()[i as usize],
                             _ => {
                                 return Err(rt(
                                     "L1010",
@@ -783,6 +780,13 @@ impl<'a> Vm<'a> {
                                 ))
                             }
                         }
+                    }
+                    if let Some((d, i, len)) = outside {
+                        // The array's dimensions, counted only for the
+                        // message (LN-1582).
+                        let rank = crate::value::rank_of(self.slot_ref(*slot));
+                        let dim = crate::value::dimension(d, rank);
+                        return Err(rt("L1001", span, crate::value::outside(i, len, dim)));
                     }
                     value::store_into(target, v, span)?;
                 }
@@ -1559,7 +1563,10 @@ fn quickened(code: &[Op], widths: &[u8]) -> Rc<[Op]> {
 /// (LN-1403).
 #[inline(never)]
 fn binary_narrow(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
-    operators::binary(op, l.narrowed(), r.narrowed(), span)
+    if matches!(l, Value::Wide(_)) || matches!(r, Value::Wide(_)) {
+        return operators::binary(op, l.narrowed(), r.narrowed(), span);
+    }
+    operators::binary(op, l, r, span)
 }
 
 /// A 128-bit binary operation off the fast path, done in 128 bits.
@@ -1626,6 +1633,20 @@ fn fast_binary(op: BinOp, l: &Value, r: &Value) -> Option<Value> {
                     _ => return None,
                 },
                 width: w,
+            })
+        }
+        // A shift or rotation by a whole number of bits (R63).
+        (Value::Bits { value, width }, Value::Int(n))
+            if *width != 0
+                && *n >= 0
+                && matches!(
+                    op,
+                    BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+                ) =>
+        {
+            Some(Value::Bits {
+                value: operators::shifted(op, *value, *width, *n),
+                width: *width,
             })
         }
         (Value::Char(a), Value::Char(b)) => Some(Value::Bool(match op {

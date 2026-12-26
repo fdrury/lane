@@ -164,6 +164,26 @@ pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {
 
 /// Operations on bit patterns (R63): per-bit logic, shifts and rotations
 /// (`<<%`/`>>%`), and wrapping arithmetic (`+%`, `-%`, `*%`).
+/// `a` of `wa` bits (not 0) shifted or rotated by `n` (not below 0),
+/// defined for every amount (R63): shifting by the width or more gives 0
+/// (every bit falls off); rotating by n is rotating by n mod width.
+#[inline]
+pub(crate) fn shifted(op: BinOp, a: u64, wa: u8, n: i64) -> u64 {
+    let m = mask(wa);
+    if n >= i64::from(wa) && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
+        return 0;
+    }
+    let n = (n % i64::from(wa)) as u32;
+    match op {
+        BinOp::ShiftLeft => (a << n) & m,
+        BinOp::ShiftRight => a >> n,
+        BinOp::RotateLeft if n == 0 => a,
+        BinOp::RotateRight if n == 0 => a,
+        BinOp::RotateLeft => ((a << n) | (a >> (u32::from(wa) - n))) & m,
+        _ => ((a >> n) | (a << (u32::from(wa) - n))) & m,
+    }
+}
+
 pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
     let Value::Bits {
         value: a,
@@ -197,26 +217,10 @@ pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
         if n < 0 {
             return Err(rt("L1015", span, format!("shift amount {n} is negative")));
         }
-        // Defined for every amount (R63): shifting by the width or more
-        // gives 0 (every bit falls off); rotating by n is rotating by
-        // n mod width.
-        let m = mask(wa);
-        if n >= wa as i64 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
-            return Ok(Value::Bits {
-                value: 0,
-                width: wa,
-            });
-        }
-        let n = (n % wa as i64) as u32;
-        let value = match op {
-            BinOp::ShiftLeft => (a << n) & m,
-            BinOp::ShiftRight => a >> n,
-            BinOp::RotateLeft if n == 0 => a,
-            BinOp::RotateRight if n == 0 => a,
-            BinOp::RotateLeft => ((a << n) | (a >> (wa as u32 - n))) & m,
-            _ => ((a >> n) | (a << (wa as u32 - n))) & m,
-        };
-        return Ok(Value::Bits { value, width: wa });
+        return Ok(Value::Bits {
+            value: shifted(op, a, wa, n),
+            width: wa,
+        });
     }
     let Value::Bits {
         value: b,
