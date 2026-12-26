@@ -54,14 +54,14 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1753 | 105 | 22 | 78 | 201 | 7 | 1 | 2 | 416 |
+| Language design | 001-1753 | 104 | 22 | 65 | 215 | 7 | 1 | 2 | 416 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
 | Standard library | 125-139 | 8 | 0 | 1 | 6 | 0 | 0 | 0 | 15 |
-| Tooling | 140-1781 | 40 | 1 | 4 | 53 | 0 | 0 | 0 | 98 |
+| Tooling | 140-1781 | 39 | 1 | 4 | 54 | 0 | 0 | 0 | 98 |
 | Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
-| coreutils | 163-1170 | 28 | 0 | 7 | 11 | 0 | 0 | 0 | 46 |
+| coreutils | 163-1170 | 27 | 0 | 7 | 12 | 0 | 0 | 0 | 46 |
 | Random programs | 430-1355 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 7 |
 | Showcase pack 1 | 700-709 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Showcase comparison | 750-752 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
@@ -77,10 +77,15 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1773 | 17 | 11 | 10 | 47 | 1 | 0 | 0 | 86 |
-| **Total** | | **336** | **55** | **128** | **497** | **9** | **1** | **2** | **1028** |
+| Advent of Code 2026 feedback | 1514-1773 | 16 | 11 | 10 | 48 | 1 | 0 | 0 | 86 |
+| Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
+| Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
+| FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
+| Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
+| Wrapping ranges and bounded fractions build | 1890-1900 | 2 | 9 | 0 | 0 | 0 | 0 | 0 | 11 |
+| **Total** | | **353** | **92** | **115** | **517** | **9** | **1** | **4** | **1091** |
 
-Duplicates: LN-626 is a duplicate of LN-960, and LN-1319 of LN-470. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -3784,7 +3789,7 @@ build trees from a chain and still recurse. What the stack must hold now
 is nesting, not chains: LN-835.
 
 #### LN-890: Compiling Lane to FPGA logic (high-level synthesis)
-- Status: built (2514524): `lane fpga <file> --top <function>` writes Verilog-2005 from the IR for a pure function: exact widths from ranges, whole numbers, fixed point, flags, bit patterns and choices; combinational logic for a function with no loop, a state machine with a start/done handshake for loops, register files for arrays, and a `fault__flag` output for each check the IR keeps; floats and other unsupported constructs refused (L1200 to L1205); verified against the VM on the Yosys netlist (design notes 13.12); still open: unrolling, block RAM, tasks and channels (LN-1805) and the owner's choices LN-1800 to LN-1804; earlier: decided (owner, 2026-11-28): target FPGA by direct synthesis (not HLS-ready C); floats banned on the FPGA target at first; fixed point first; attempt when weekly tokens are left over
+- Status: fixed (2514524): `lane fpga <file> --top <function>` writes Verilog-2005 from the IR for a pure function: exact widths from ranges, whole numbers, fixed point, flags, bit patterns and choices; combinational logic for a function with no loop, a state machine with a start/done handshake for loops, register files for arrays, and a `fault__flag` output for each check the IR keeps; floats and other unsupported constructs refused (L1200 to L1205); verified against the VM on the Yosys netlist (design notes 13.12); still open: unrolling, block RAM, tasks and channels (LN-1805) and the owner's choices LN-1800 to LN-1804; earlier: decided (owner, 2026-11-28): target FPGA by direct synthesis (not HLS-ready C); floats banned on the FPGA target at first; fixed point first; attempt when weekly tokens are left over
 - Source: owner, 2026-11-27
 - Rules: R5, R98; related LN-108, LN-072, LN-583
 
@@ -13440,7 +13445,7 @@ help from the program's names, or one that says "another reading" in
 words.
 
 #### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
-- Status: fixed in part (e7e2083): a number written by `write_output` that the checker can work out (a constant, or one made with a capacity) is now a leaf, so it is never constant arithmetic past 64 bits or a division by zero (seed 568 of 600 after LN-028's generator); constant arguments outside a parameter's range remain
+- Status: fixed in part (e7e2083): a number written by `write_output` that the checker can work out (a constant, or one made with a capacity) is now a leaf, so it is never constant arithmetic past 64 bits or a division by zero (seed 568 of 600 after LN-028's generator); constant arguments outside a parameter's range remain: after the 2026-12-26 merges (eeb4466) five of 2,000 seeds are still refused, 675 and 1398 (L0625) and 892, 1589 and 1745 (L0724), and every program that runs agrees on every engine. LN-1839 and LN-1888 are duplicates of this entry
 - Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
 - Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
 
@@ -13803,7 +13808,7 @@ checked, and nothing uses them. Expected: the program's memory, and DMA
 buffers (R62, 11.3a), placed in the regions that allow them.
 
 #### LN-1888: The 2000-seed fuzz run fails: the generator writes programs the checker rejects
-- Status: open
+- Status: duplicate of LN-1693 (the same nine seeds, found again while building device registers)
 - Source: device registers build, 2026-12-25; `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`
 - Rules: L0724, L0625
 
@@ -14330,7 +14335,7 @@ case-insensitive matching (`grep -i`); (5) `sed`'s replacement text,
 `&` and `\1` to `\9`, from the groups; (6) GNU's extensions (LN-1833).
 
 #### LN-1839: The fuzz run of 2000 seeds writes programs the checker refuses
-- Status: open
+- Status: duplicate of LN-1693 (the same generator rejections, found again while building LN-476; seed 1793's L0728 no longer occurs after e7e2083)
 - Source: building LN-476, 2026-12-26
 - Rules: LN-980
 
