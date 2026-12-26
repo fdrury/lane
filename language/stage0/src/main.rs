@@ -34,6 +34,7 @@ mod floats;
 mod flow;
 mod formats;
 mod fpga;
+mod fractions;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -92,6 +93,8 @@ mod tests_floats;
 #[cfg(test)]
 mod tests_formats;
 #[cfg(test)]
+mod tests_fractions;
+#[cfg(test)]
 mod tests_help;
 #[cfg(test)]
 mod tests_holes;
@@ -121,6 +124,8 @@ mod tests_tasks;
 mod tests_views;
 #[cfg(test)]
 mod tests_wide;
+#[cfg(test)]
+mod tests_wrapping;
 mod timing;
 mod typed;
 mod types;
@@ -130,6 +135,7 @@ mod view_ends;
 mod vm;
 mod walk;
 mod wide;
+mod wrapping;
 
 use std::process::ExitCode;
 
@@ -409,6 +415,9 @@ pub fn check_parsed_in(
     // R56: named dimensions are checked, and every named index becomes
     // the positional form the rest of the compiler reads.
     diags.extend(dims::resolve(&mut program));
+    // LN-066: bounded fractions are checked, and become records and calls
+    // of the Lane functions their operators stand for.
+    diags.extend(fractions::lower(&mut program));
     // LN-484: each hole's format, from the project's own bakery (LN-526).
     diags.extend(formats::resolve(&mut program, formats));
     // R109: a constant without a written size takes its value's.
@@ -421,6 +430,9 @@ pub fn check_parsed_in(
     // LN-547: each checked narrowing becomes the compares and the store it
     // stands for, which everything below checks and runs.
     diags.extend(narrow::lower(&mut program));
+    // LN-028: wrapping ranges are checked, and their arithmetic becomes
+    // the plain arithmetic it stands for.
+    diags.extend(wrapping::lower(&mut program));
     let mut c = check::Checker::new(comment_lines);
     c.limits = *limits;
     c.clock.clone_from(&program.clock);

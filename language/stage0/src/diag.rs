@@ -96,6 +96,13 @@ pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
     if d.is_quiet() {
         return String::new();
     }
+    // A stop inside the functions a bounded fraction's operators become
+    // (LN-066) shows their own source.
+    let (file, source) = if d.span.file == crate::fractions::FILE && d.file.is_none() {
+        (crate::fractions::PATH, crate::fractions::SOURCE)
+    } else {
+        (file, source)
+    };
     // A diagnostic about the whole file (an unknown start, LN-1466) has
     // no line of its own: it names the file alone.
     let mut out = if d.span.line == 0 {
@@ -806,8 +813,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Representation letter",
         "A number's name ends with a single letter after its unit saying how it is stored \
       (R70): `_i` whole number, `_q` fixed point (the Q format embedded engineers know), \
-      `_f` floating point (`_r`, a bounded fraction, is not built). Example: \
-      `steps__count_i`, `altitude__feet_q`, `drag__newtons_f`. A value of a record, \
+      `_r` bounded fraction (LN-066), `_f` floating point. Example: \
+      `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. A value of a record, \
       choice, outcome, or text type has the type as its unit and no letter \
       (`here__point`), and the type is declared in a recipe or imported from a `.liner` \
       (`use local common::parsing { text_span };`); a name whose unit is neither is this \
@@ -1891,6 +1898,174 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       signal, as GNU's do. You never see this code: it is listed so the status 1 has a \
       name. Python prints `BrokenPipeError` and exits 1 (or 120 at exit); Rust's `println!` \
       panics; Go's runtime dies by `SIGPIPE` on standard output.",
+    ),
+    (
+        "L1280",
+        "A wrapping range where none can go",
+        "`wrapping` after a range's bounds makes it a circle (LN-028): `variable \
+      heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;`. It goes on a whole number \
+      (`_i`) or a fixed-point value (`_q`): a variable, a parameter, a function's result, or a \
+      record field, and arrays of them. Not on a value that may be null, a collection, a \
+      float, a bit pattern (which already wraps at its width with `+%`), or an outcome's \
+      payload. Ada's modular types are a kind of their own too, but always start at 0; a Lane \
+      circle starts where its range does.",
+    ),
+    (
+        "L1281",
+        "A wrapping range with bounds no circle has",
+        "A wrapping range holds `high - low + 1` values (its modulus), at least two and at most \
+      2^61, its bounds inside 64 bits. The bound keeps every step of its arithmetic inside 64 \
+      bits, so the ranges prove `+%` and `-%` never overflow and native code has no check \
+      (design notes 5.2a). A 32-bit timer, `range 0 .. 4_294_967_295__ticks_i wrapping`, \
+      fits; a 64-bit one doesn't yet.",
+    ),
+    (
+        "L1282",
+        "Plain arithmetic or an order on a wrapping value",
+        "On a circle every wrap is written where it happens (R63): `heading__degrees_i +% \
+      turn__degrees_i`, `-%` and `*%` wrap, and plain `+`, `-`, `*`, `/`, `rem`, `mod`, \
+      negation, and the built-ins (`minimum`, `absolute_value`, ...) are this error on a \
+      wrapping value. So are `<`, `<=`, `>` and `>=`: on a circle 350 degrees is both 10 below \
+      0 and 350 above it. `==` and `!=` are allowed. To ask whether two headings are near, \
+      write `absolute_value(shortest_difference(a__degrees_i, b__degrees_i)) <= 5__degrees_i`, \
+      the shortest way round; to work with the plain number, leave the circle first with \
+      `to_plain(heading__degrees_i)`. Rust's `Wrapping<u32>` and C's unsigned numbers wrap \
+      their plain `+` silently, and C compares them as plain numbers.",
+    ),
+    (
+        "L1283",
+        "A wrapping value stored where a plain number goes",
+        "A value of a wrapping range leaves its circle only where `to_plain(x)` is written \
+      (LN-028): `bearing__degrees_i := to_plain(...);`, a heading made plain. Storing it straight \
+      into a plain range, passing it to a plain parameter, returning it from a function with \
+      a plain result, or storing it on another circle is this error. The other way is a store \
+      into a range like any other: a plain number stored on a circle is proved in range or \
+      checked when the program runs (L1020), and never wraps.",
+    ),
+    (
+        "L1284",
+        "Two circles in one operation",
+        "Both sides of `+%`, `-%`, `*%`, `==`, `!=` or `shortest_difference` are on one circle \
+      (the same bounds and delta), or one side is a plain number: a heading of 0 to 359 \
+      degrees and an angle of 0 to 99 have no common wrap. Write `to_plain(x)` for one of \
+      them.",
+    ),
+    (
+        "L1285",
+        "`*%` on a circle too large, or fixed point",
+        "`*%` on a circle multiplies each side's place on it, so the product of two numbers \
+      below the modulus must fit 64 bits: at most 3_037_000_499 values. On a fixed-point \
+      circle a product would change the delta, so `*%` there isn't built. Add with `+%` \
+      instead, or use a smaller circle.",
+    ),
+    (
+        "L1286",
+        "`to_plain` or `shortest_difference` written wrongly",
+        "`to_plain(x)` takes one value of a wrapping range and gives its plain number; on a \
+      plain value it has nothing to do. `shortest_difference(a, b)` takes two points, one of \
+      them at least on a circle (the other on the same one, or plain), and gives the signed \
+      way round from `b` to `a`: from `-(M / 2)` to `M - 1 - M / 2` for a circle of M values, \
+      so -180 to 179 for 360 degrees, and for a 32-bit timer what C writes `(int32_t)(now - \
+      then)`.",
+    ),
+    (
+        "L1287",
+        "Wrapping arithmetic on a whole array",
+        "`+%`, `-%`, `*%`, `to_plain` and `shortest_difference` take single values; on a whole \
+      array of a wrapping range they aren't built (array operations, 10.7, are plain). Write \
+      them for each item, in a for-each.",
+    ),
+    (
+        "L1288",
+        "A wrapping reading used as R101 forbids",
+        "A reading scale's 0 is a choice (R101), and so is a wrapping reading's: a free-running \
+      timer read as `now__stamp_ticks_i`. `now -% then` of two readings is a difference on \
+      the circle; a reading `+%` or `-%` a difference is a reading. Adding two readings, \
+      scaling one with `*%`, or subtracting a reading from a plain number is this error.",
+    ),
+    (
+        "L1289",
+        "`wrapping` written after the delta",
+        "`wrapping` belongs to the range, right after its bounds, and a fixed-point delta \
+      comes after it: `variable heading__degrees_q range 0.0 .. 359.99__degrees_q wrapping \
+      delta 0.01 := 0;`.",
+    ),
+    (
+        "L1290",
+        "A bounded fraction where it isn't built yet",
+        "A bounded fraction (`_r`, LN-066) is built as a local, a parameter or a result, one value \
+      each. A fraction as a record's field, an outcome's payload or an array's element, one at \
+      file level, one from another module, a nullable one, and fixed point or a float meeting a \
+      fraction are this error for now (LN-1898). Until they are built, hold such a value as a \
+      whole number of a smaller unit, or as fixed point.",
+    ),
+    (
+        "L1291",
+        "A fraction's denominator may not fit where it is stored",
+        "Each fraction declares the largest denominator it holds, so a value is stored as it is \
+      only when its denominator surely fits. The compiler bounds it from the names: a declared \
+      fraction's bound, 1 for a whole number, a literal's own (`0.25__ratio_r` has 4), both \
+      bounds multiplied for `+`, `-` and `*`, and for `/` the dividend's times the divisor's \
+      largest numerator. `variable c__ratio_r range 0 .. 1__ratio_r denominator 10 := \
+      1__ratio_r / 30__count_i;` is this error: a thirtieth needs 30. A value that may not fit \
+      names its rounding where it is stored, `(...).round_nearest_even()`, the nearest fraction \
+      inside the bound (a tie goes to the even numerator, or else the even denominator); \
+      `round_toward_negative`, `round_toward_positive`, `round_toward_zero` and \
+      `round_away_from_zero` give the nearest on that side. Scheme and Haskell keep every \
+      rational exact with no bound, so their storage grows as they compute; Lane's is known.",
+    ),
+    (
+        "L1292",
+        "A fraction stored into a whole number without a rounding",
+        "A fraction becomes a whole number only where its rounding is written, as a whole \
+      division's is: `whole__ratio_i := gear__ratio_r.round_toward_zero();`. `variable \
+      w__ratio_i range 0 .. 9__ratio_i := 0.5__ratio_r;` is this error. The other way needs no \
+      word: a whole number is a fraction exactly, with denominator 1.",
+    ),
+    (
+        "L1293",
+        "A fraction's units don't fit",
+        "A fraction keeps its unit (R96). `+`, `-`, comparing and storing need one unit; `*` \
+      and `/` need a count on one side, and a fraction over one of its own unit is a count. \
+      `variable d__metres_r range 0 .. 10__metres_r denominator 10 := 0.5__ratio_r;` is this \
+      error. A product of two other units, and a fraction of a reading scale (R101), aren't \
+      built yet (LN-1898).",
+    ),
+    (
+        "L1294",
+        "A fraction's rounding away from where it is stored",
+        "A fraction rounds only where it is stored, to the denominator its place holds, so the \
+      rounding is written there: `c__ratio_r := (a__ratio_r * b__count_r).round_nearest_even();`. \
+      Inside arithmetic or a comparison it has no place to round to: `variable c__ratio_r range \
+      0 .. 10__ratio_r denominator 10 := 0.5__ratio_r.round_toward_zero() + 1__ratio_r;` is \
+      this error. Store the rounded value in a name first.",
+    ),
+    (
+        "L1295",
+        "A fraction used where it can't go",
+        "A fraction is stored, passed to a fraction's parameter, returned as a fraction, used \
+      with `+`, `-`, `*` and `/`, compared, or shown in a hole as `numerator/denominator`. The \
+      built-ins (`absolute_value`, `minimum`, ...), an index, and a hole with a format don't \
+      take one yet: `variable n__count_i range 0 .. 9__count_i := absolute_value(0.5__count_r);` \
+      is this error. Round it to a whole number first.",
+    ),
+    (
+        "L1296",
+        "A fraction's declaration without its range and denominator",
+        "A bounded fraction declares the values it holds and the largest denominator they \
+      have: `variable gear__ratio_r range 0 .. 10__ratio_r denominator 1_000 := 0;`. The \
+      bounds are numbers of its unit, the smaller first, and the denominator's bound a whole \
+      number from 1 to 2_147_483_647, so a sum or product of two fractions stays inside 64 \
+      bits. `variable gear__ratio_r range 0 .. 10__ratio_r := 0;` is this error, and so is a \
+      fraction's range with `wrapping`. A constant takes its denominator from its value: \
+      `constant THIRD__RATIO_R := 1__ratio_r / 3__count_i;`.",
+    ),
+    (
+        "L1297",
+        "A denominator on a name that isn't a fraction",
+        "Only a bounded fraction, a name ending `_r`, declares `denominator D`. `variable \
+      n__count_i range 0 .. 10__count_i denominator 10 := 0;` is this error. A whole number \
+      holds whole numbers, and fixed point its steps of `delta`.",
     ),
     (
         "L1090",
@@ -3581,7 +3756,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`5__metres_i`); `_q` fixed point, with or without a fraction and no exponent \
       (`2.5__volts_q`, `5__volts_q`); `_f` a float, its fraction always shown and an \
       exponent allowed (`0.5__count_f`, `6.022e+23__count_f`; the name replaces the `f`). \
-      A number is never null (no `_n`), `_r` is not built (LN-066), and a binary or hex \
+      `_r` a fraction, exactly, with or without a fraction and no exponent \
+      (`0.125__ratio_r`). A number is never null (no `_n`), and a binary or hex \
       number is a whole number (`0xFFF__kilopascals_i`). A fixed-point `delta` is part \
       of a value's type and is written bare (`delta 0.01`).\n\
       Fix: write the digits in the letter's form, or the letter of the form written.",
@@ -3680,7 +3856,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - a byte is raw data, neither a number nor a character: `write_output(b)` writes \
       the byte itself, and its value, 0 to 255, is `to_count(b)`, a whole number that a \
       hole shows, in hex with a format of `base: 16` (LN-917);\n\
-      - an `_r` number needs its places and rounding;\n\
       - a bit pattern needs its base (hex, binary, or octal);\n\
       - a flag, a choice, and a record have no default form;\n\
       - an array or a collection is written item by item, and an outcome is read only \

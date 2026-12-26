@@ -808,12 +808,24 @@ impl Init {
 /// and any array sizes: `range LOW .. HIGH` with constant bounds, or
 /// `range ?`, which asks the compiler to calculate it (local variables
 /// only). For an array it is each element's range; for a collection, the
-/// range of every whole number it holds.
+/// range of every whole number it holds. `wrapping` after the bounds
+/// (LN-028) makes it a wrapping range, a circle of `high - low + 1`
+/// values whose arithmetic is written `+%`, `-%`, `*%` (`wrapping.rs`).
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // one per declaration; boxing buys nothing
 pub enum RangeSpec {
-    Bounds { low: Expr, high: Expr, span: Span },
-    Calculated { span: Span },
+    Bounds {
+        low: Expr,
+        high: Expr,
+        span: Span,
+        /// The word `wrapping`, if written (LN-028).
+        wrapping: Option<Span>,
+        /// A bounded fraction's `denominator D` (LN-066), if written.
+        denominator: Option<Box<Expr>>,
+    },
+    Calculated {
+        span: Span,
+    },
 }
 
 impl RangeSpec {
