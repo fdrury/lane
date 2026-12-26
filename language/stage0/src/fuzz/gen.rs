@@ -2042,6 +2042,18 @@ impl Gen {
         }
     }
 
+    /// Whether the checker may work `e` out when checking: a constant,
+    /// or one made with a capacity, which is constant for a declared size.
+    fn maybe_constant(&self, e: &E) -> bool {
+        match e {
+            E::Len(..) => true,
+            E::Un(_, _) | E::Bin(..) | E::Chain(..) | E::Div(..) => {
+                e.children().into_iter().all(|c| self.maybe_constant(c))
+            }
+            _ => self.is_constant(e),
+        }
+    }
+
     // ----- statements -----
 
     fn write_stmt(&mut self) -> S {
@@ -2052,7 +2064,13 @@ impl Gen {
             return self.written_number(id, e);
         }
         if self.rng.chance(45) {
-            let (e, _) = self.int_expr(2);
+            let (mut e, _) = self.int_expr(2);
+            // A constant expression is worked out when checking, where a
+            // step past 64 bits or a division by zero is an error
+            // (L0625, LN-1693), not a stop: write a leaf instead.
+            if self.maybe_constant(&e) && !matches!(e, E::Raw(_)) {
+                e = self.int_leaf().0;
+            }
             return self.written_number(id, e);
         }
         // A text with holes: whole numbers, fields, and texts.
@@ -2637,6 +2655,7 @@ impl Gen {
             80..=83 if !deep && self.kind == Kind::Procedure => Some(self.float_ctx()),
             84..=86 if !deep && self.kind == Kind::Procedure => Some(self.fixed_ctx()),
             87..=89 if !deep && self.kind == Kind::Procedure => Some(self.wide_ctx()),
+            90..=92 if !deep && self.kind == Kind::Procedure => Some(self.wrap_ctx()),
             _ => self.assign_stmt(),
         }
     }
@@ -2830,6 +2849,184 @@ impl Gen {
                 }
             }
         }
+        b.stmts.push(S::Exit {
+            id: self.id(),
+            kw: "leave",
+            target: Some(name.clone()),
+            value: None,
+            guard: None,
+        });
+        self.ctxs.last_mut().unwrap().left = true;
+        let left = self.exit_ctx();
+        self.last_falls = left;
+        S::Ctx {
+            id,
+            name,
+            body: Ctx::Block(b),
+        }
+    }
+
+    /// A context of a wrapping range (LN-028): two values on a random
+    /// circle, moved by `+%`, `-%` and `*%` with each other and with the
+    /// whole numbers in scope (whose own arithmetic may stop with L1009),
+    /// written, left by `to_plain`, compared with `==` and `!=`, and
+    /// measured by `shortest_difference`. Its arithmetic never overflows,
+    /// so the audit must find every check it leaves out sound.
+    fn wrap_ctx(&mut self) -> S {
+        let id = self.id();
+        let name = format!("context_c{}", self.fresh());
+        self.enter_ctx(&name, false, None);
+        let n = self.fresh();
+        let mut b = Block::default();
+        let low = match self.rng.below(4) {
+            0 => 0,
+            1 => self.rng.between(-1_000, 1_000),
+            2 => -self.rng.between(0, 1 << 40),
+            _ => self.rng.between(MIN / 4, MAX / 4),
+        };
+        let m: i128 = match self.rng.below(8) {
+            0 => 2,
+            1 => 7,
+            2 => 360,
+            3 => 1 << 16,
+            4 => 1 << 32,
+            5 => self.rng.between(2, 1_000_000),
+            6 => crate::wrapping::MOST_PRODUCT,
+            _ => self.rng.between(2, crate::wrapping::MOST),
+        };
+        let high = low + m - 1;
+        let circle = format!(" range {} .. {} wrapping", lit(low), lit(high));
+        let (x, y) = (format!("x{n}__count_i"), format!("y{n}__count_i"));
+        for v in [&x, &y] {
+            let start = self.rng.between(low, high);
+            b.decls.push(S::Decl {
+                id: self.id(),
+                kw: "variable",
+                name: v.clone(),
+                shape: String::new(),
+                range: circle.clone(),
+                init: Some(Init::E(E::raw(lit(start)))),
+            });
+        }
+        let p = format!("p{n}__count_i");
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: p.clone(),
+            shape: String::new(),
+            range: format!(" range {} .. {}", lit(low), lit(high)),
+            init: Some(Init::E(E::raw(lit(low)))),
+        });
+        let d = format!("d{n}__count_i");
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: d.clone(),
+            shape: String::new(),
+            range: format!(" range {} .. {}", lit(-(m / 2)), lit(m - 1 - m / 2)),
+            init: Some(Init::E(E::raw("0"))),
+        });
+        let products = m <= crate::wrapping::MOST_PRODUCT;
+        for _ in 0..3 + self.rng.below(6) {
+            let id = self.id();
+            let (place, value) = match self.rng.below(9) {
+                0 | 1 => {
+                    let op = *self.rng.pick(&["+%", "-%"]);
+                    let e = self.int_expr(1).0;
+                    (
+                        x.clone(),
+                        E::Bin(op, Box::new(E::raw(x.clone())), Box::new(e)),
+                    )
+                }
+                2 => {
+                    let e = self.int_expr(1).0;
+                    (
+                        y.clone(),
+                        E::Bin("-%", Box::new(e), Box::new(E::raw(y.clone()))),
+                    )
+                }
+                3 => {
+                    let op = if products {
+                        *self.rng.pick(&["+%", "-%", "*%"])
+                    } else {
+                        *self.rng.pick(&["+%", "-%"])
+                    };
+                    (
+                        y.clone(),
+                        E::Bin(op, Box::new(E::raw(x.clone())), Box::new(E::raw(y.clone()))),
+                    )
+                }
+                4 if products => {
+                    let e = self.int_expr(1).0;
+                    (
+                        x.clone(),
+                        E::Bin("*%", Box::new(E::raw(x.clone())), Box::new(e)),
+                    )
+                }
+                5 => (
+                    p.clone(),
+                    E::Call("to_plain".into(), vec![E::raw(x.clone())]),
+                ),
+                6 => (
+                    d.clone(),
+                    E::Call(
+                        "shortest_difference".into(),
+                        vec![E::raw(x.clone()), E::raw(y.clone())],
+                    ),
+                ),
+                7 => {
+                    let op = *self.rng.pick(&["==", "!="]);
+                    let cname = format!("context_c{}", self.fresh());
+                    self.enter_ctx(&cname, false, None);
+                    let mut arm = Block::default();
+                    arm.stmts.push(S::Write {
+                        id: self.id(),
+                        value: E::raw(format!("\"{op}\\n\"")),
+                    });
+                    arm.stmts.push(S::Exit {
+                        id: self.id(),
+                        kw: "leave",
+                        target: Some(cname.clone()),
+                        value: None,
+                        guard: None,
+                    });
+                    self.exit_ctx();
+                    b.stmts.push(S::Ctx {
+                        id,
+                        name: cname,
+                        body: Ctx::If(
+                            vec![(
+                                E::Bin(
+                                    op,
+                                    Box::new(E::raw(x.clone())),
+                                    Box::new(E::raw(y.clone())),
+                                ),
+                                arm,
+                            )],
+                            None,
+                        ),
+                    });
+                    continue;
+                }
+                _ => {
+                    let word = self.rng.pick(WORDS);
+                    b.stmts.push(S::Write {
+                        id,
+                        value: E::raw(format!("\"{word}={{{x}}} {{{y}}} {{{p}}} {{{d}}}\\n\"")),
+                    });
+                    continue;
+                }
+            };
+            b.stmts.push(S::Assign {
+                id,
+                place: E::raw(place),
+                value: Init::E(value),
+            });
+        }
+        b.stmts.push(S::Write {
+            id: self.id(),
+            value: E::raw(format!("\"{{{x}}} {{{y}}} {{{p}}} {{{d}}}\\n\"")),
+        });
         b.stmts.push(S::Exit {
             id: self.id(),
             kw: "leave",

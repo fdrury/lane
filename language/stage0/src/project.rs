@@ -2636,12 +2636,18 @@ pub(crate) fn same_range(a: &Option<RangeSpec>, b: &Option<RangeSpec>) -> bool {
         (Some(RangeSpec::Calculated { .. }), Some(RangeSpec::Calculated { .. })) => true,
         (
             Some(RangeSpec::Bounds {
-                low: l1, high: h1, ..
+                low: l1,
+                high: h1,
+                wrapping: w1,
+                ..
             }),
             Some(RangeSpec::Bounds {
-                low: l2, high: h2, ..
+                low: l2,
+                high: h2,
+                wrapping: w2,
+                ..
             }),
-        ) => shape(l1) == shape(l2) && shape(h1) == shape(h2),
+        ) => shape(l1) == shape(l2) && shape(h1) == shape(h2) && w1.is_some() == w2.is_some(),
         _ => false,
     }
 }

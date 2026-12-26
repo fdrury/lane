@@ -1901,6 +1901,7 @@ impl<'a> Parser<'a> {
                 span: start.to(high.span),
                 low,
                 high,
+                wrapping: None,
             }));
         }
         self.expect(
@@ -1908,10 +1909,13 @@ impl<'a> Parser<'a> {
             "`..` (a range is written `range LOW .. HIGH`, or `range ?` for a calculated one)",
         )?;
         let high = self.header_expr()?;
+        // A wrapping range (LN-028): `range 0 .. 359__degrees_i wrapping`.
+        let wrapping = self.at_kw(Kw::Wrapping).then(|| self.bump().span);
         Ok(Some(RangeSpec::Bounds {
-            span: start.to(high.span),
+            span: start.to(wrapping.unwrap_or(high.span)),
             low,
             high,
+            wrapping,
         }))
     }
 
@@ -1924,6 +1928,17 @@ impl<'a> Parser<'a> {
         }
         let start = self.bump().span;
         let value = self.header_expr()?;
+        if self.at_kw(Kw::Wrapping) {
+            // `wrapping` belongs to the range (LN-028).
+            let at = self.bump().span;
+            self.diags.push(
+                Diagnostic::error("L1289", at, "`wrapping` goes right after the range's bounds")
+                    .with_help(format!(
+                        "write `range LOW .. HIGH wrapping delta {}`: it says the range is a circle, and the delta its step",
+                        crate::units::show(&value)
+                    )),
+            );
+        }
         Ok(Some(Delta {
             span: start.to(value.span),
             value,

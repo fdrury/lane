@@ -113,6 +113,8 @@ mod tests_tasks;
 mod tests_views;
 #[cfg(test)]
 mod tests_wide;
+#[cfg(test)]
+mod tests_wrapping;
 mod timing;
 mod typed;
 mod types;
@@ -122,6 +124,7 @@ mod view_ends;
 mod vm;
 mod walk;
 mod wide;
+mod wrapping;
 
 use std::process::ExitCode;
 
@@ -401,6 +404,9 @@ pub fn check_parsed_in(
     // LN-547: each checked narrowing becomes the compares and the store it
     // stands for, which everything below checks and runs.
     diags.extend(narrow::lower(&mut program));
+    // LN-028: wrapping ranges are checked, and their arithmetic becomes
+    // the plain arithmetic it stands for.
+    diags.extend(wrapping::lower(&mut program));
     let mut c = check::Checker::new(comment_lines);
     c.limits = *limits;
     c.clock.clone_from(&program.clock);

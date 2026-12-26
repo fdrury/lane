@@ -165,7 +165,7 @@ a real name carries its unit (L0406).
 | R60 | Float literals always show a fractional part: `1.0__count_f`, never `1__count_f` (L0312), and a bare zero `0.0f`, never `0f` or `0.f`. | Decided; implemented (L0106, L0312), with an exponent whose sign is always written, `6.022e+23__count_f` (LN-621); the name replaces the `f` suffix (LN-1144) |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`), never in decimal (LN-985, LN-1344): a whole-number literal where a bit pattern is held, passed or compared is L0315, whose help writes it in hex (`constant LOW_BYTE__BITS32 := 0xFF;`, `flags__bits8 == 0x0`). A whole number (`_i`) is written in decimal, or in binary or hex where it stands for a raw code, named as every number is: `0b1111_1111_1111__kilopascals_i` is the whole number 4095 in kilopascals wherever it stands (LN-994, LN-1395). | Decided; implemented in stage 0 (a bare binary or hex number is always a bit pattern, L0311 where a whole number is wanted; a named one, like a decimal one, at most 2^127 - 1, L0106, LN-1403, LN-1576) |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
-| R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
+| R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. The same `+% -% *%` are the arithmetic of a wrapping range (LN-028, 5.7), where plain arithmetic is an error too. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers rounds as written after it (R104); `rem` gives the remainder of `(a / b).round_toward_zero()` (R64). Division by zero must be proven impossible. Proposed lint: warn on `(a / b).round_toward_zero() * c`, which loses precision ("divide last"). | Decided; implemented (LN-064, LN-186) |
 | R66 | A function's name carries its result's unit and stands for its result in `-- ensures`: `function ground_speed__knots_q(...)`. A procedure that gives a result carries its unit the same way (`procedure read_word__text(...)`, R37); one that gives nothing carries none. | Decided; implemented |
@@ -957,8 +957,9 @@ Every number's name ends with a letter that says which one it uses
    - **Not yet:** fixed point in collections and bit encodings, and a
      bakery format in a fixed-point hole (L0310, LN-931), conversion to
      and from floats, an offset form (a CAN signal's
-     offset is an encoding's, LN-207, or a reading's, R101), and
-     wrapping fixed point for angles (LN-028).
+     offset is an encoding's, LN-207, or a reading's, R101). Fixed point
+     on a circle (a heading of 0.00 to 359.99 degrees) is a wrapping
+     range (5.7).
 3. **Bounded fractions** (`_r`): a fraction whose denominator has a
    declared maximum. Decided to build (LN-066); the exact design is not
    yet written.
@@ -1851,14 +1852,83 @@ arithmetic needs no π. Common fractions of a turn are exact, especially
 as `_r` fractions, where 1/360 turn is exact (with 2^n binary fixed
 point it isn't). Radians come from a declared conversion whose 2π factor
 carries a declared error, so kinematics written in radians still works.
-Modular (wrapping) arithmetic for turns is decided, as a wrapping range
-type (LN-028), and not yet built.
+
+**Wrapping ranges (LN-028; implemented in stage 0, on the VM and
+natively, `wrapping.rs`).** A heading, or a free-running hardware timer,
+is a point on a circle. `wrapping` after a range's bounds makes the
+range a circle of `high - low + 1` values (its modulus; in steps of the
+delta for fixed point):
+```
+variable heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;
+variable bearing__degrees_q range 0.0 .. 359.99__degrees_q wrapping delta 0.01 := 0;
+variable now__stamp_ticks_i range 0 .. 4_294_967_295__stamp_ticks_i wrapping := 0;
+
+heading__degrees_i := heading__degrees_i +% turn__degrees_i;   // 350 +% 20 is 10
+error__degrees_i := shortest_difference(target__degrees_i, heading__degrees_i);
+waited__ticks_i := now__stamp_ticks_i -% then__stamp_ticks_i;
+bearing__degrees_i := to_plain(heading__degrees_i);
+```
+- **Where.** On a whole number or a fixed-point value that can't be
+  null: a variable, a parameter, a result, a record field, and arrays of
+  them (L1280). A circle has 2 to 2^61 values, its bounds inside 64 bits
+  (L1281). `wrapping` belongs to the range and comes before a delta
+  (L1289). A heading of -180 to 179 is a circle as well as 0 to 359.
+- **Arithmetic is R63's `%` operators.** `+%`, `-%`, `*%` take a value
+  on the circle and a plain number of the same unit (a count for `*%`),
+  or two values on the same circle (L1284), and give the exact result
+  brought back onto the circle: `350 +% 20` is 10, `0 -% 90` is 270. So
+  every wrap is visible where it happens. Plain `+ - * / rem mod`,
+  negation, and the built-ins (`minimum`, `absolute_value`, ...) are
+  errors on a wrapping value (L1282), with help that names the `%`
+  operator or `to_plain`. Ada's modular types wrap their plain `+`, and
+  so do C's unsigned numbers, silently; Rust's `Wrapping<u32>` wraps
+  `+` once the type says so; MATLAB's fixed point wraps by an overflow
+  setting on the object. Lane writes the wrap in each operator, as for
+  bit patterns, and lets the range say the circle, which, unlike Ada's
+  `mod 360`, may start anywhere and may be fixed point.
+- **No order.** On a circle 350 degrees is both 10 below 0 and 350
+  above it, so `<`, `<=`, `>`, `>=`, `compare`, `minimum` and `maximum`
+  are L1282. `==` and `!=` are allowed. `shortest_difference(a, b)` is
+  the signed shortest way round from `b` to `a`, a plain number from
+  `-(M / 2)` to `M - 1 - M / 2` for M values: -180 to 179 for 360
+  degrees, and for a 32-bit timer what C writes `(int32_t)(now -
+  then)`. "Within 5 degrees" is `absolute_value(shortest_difference(a,
+  b)) <= 5__degrees_i`. A half turn exactly is -180, as a signed range of
+  -180 to 179 holds it (LN-1893).
+- **Into and out of a circle.** A wrapping value leaves its circle only
+  where `to_plain(x)` (or `x.to_plain()`) is written: storing it in a
+  plain range, passing it to a plain parameter, returning it as a plain
+  result, or storing it on another circle is L1283. A plain number
+  stored on a circle is a store into a range like any other (5.2):
+  proved, or checked when the program runs (L1020); it never wraps, so
+  no wrap is hidden either way (LN-1892).
+- **Readings (R101).** A timer's count is a reading. On a circle of a
+  reading unit, a reading `+%` or `-%` a difference is a reading, and
+  `now -% then` of two readings is a difference on the same circle.
+  Adding two readings, scaling one with `*%`, or subtracting a reading
+  from a plain number is L1288.
+- **No checks.** Before the checker, each wrapping operation becomes the
+  plain arithmetic it stands for: `a +% b` on `low .. high` is `((a -
+  low) + (b mod M)) mod M + low`. Every part's interval fits 64 bits
+  (that is why a circle holds at most 2^61 values), so the ranges prove
+  it never overflows, the store of the result is proved in range, and
+  native code keeps no check (5.2a); `lane ranges` lists them all as
+  omitted. The VM and native code run the same plain arithmetic, so they
+  agree by construction, and a random sweep in the tests checks both
+  against exact arithmetic.
+- **Not built.** `*%` on a circle of more than 3_037_000_499 values
+  (whose product could pass 64 bits) or on fixed point, whose product
+  changes the delta (L1285); the `%` operators and `to_plain` on a whole
+  array (L1287); a circle beyond 64 bits, such as a 64-bit timer; and a
+  way to bring a plain number onto a circle other than arithmetic with a
+  value on it (LN-1892, LN-1894).
 
 ### 5.8 Bit patterns and wrapping arithmetic (R61, R63)
 
-Needed for hashes and checksums (MD5, CRC), wrapping hardware timers,
-and registers. Implemented in stage 0; AoC 2015 day 4 computes MD5 with
-it.
+Needed for hashes and checksums (MD5, CRC) and registers. Implemented
+in stage 0; AoC 2015 day 4 computes MD5 with it. A wrapping hardware
+timer or a heading is a wrapping range (5.7), whose arithmetic is
+written with the same `%` operators.
 
 ```
 variable b__bits32 := 0xefcd_ab89;

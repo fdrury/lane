@@ -503,7 +503,7 @@ fn record_unit(norm: &str) -> Option<String> {
 
 /// Fold a constant expression (R22: range bounds are folded when
 /// compiling). `consts` gives a constant's value by its name.
-fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
+pub(crate) fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok(),
         // `-170_141_183_460_469_231_731_687_303_715_884_105_728`: the
@@ -6358,7 +6358,10 @@ impl Validator<'_> {
 
     /// The declared range, or `None` (with a diagnostic) if it is bad.
     fn bounds(&mut self, spec: &RangeSpec, file: &Option<String>) -> Option<Iv> {
-        let RangeSpec::Bounds { low, high, span } = spec else {
+        let RangeSpec::Bounds {
+            low, high, span, ..
+        } = spec
+        else {
             return None;
         };
         let bad = |me: &mut Self, at: Span, msg: String, help: &str| {

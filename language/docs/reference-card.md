@@ -336,6 +336,10 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.0
 - Bit patterns (`bits8` to `bits64`): `and or xor not`, `<< >>`
   (bits fall off), `<<% >>%` (rotate), `+% -% *%` (wrap). `to_bits32(n)` makes one from a
   count; `to_count(b)` gives the value of a bit pattern or a `byte` (not `to_bits8(byte)`).
+- A wrapping range is a circle (LN-028), for headings and timers: `range 0 .. 359__degrees_i
+  wrapping`, before any `delta`. On it only `+% -% *%` (onto the circle) and `== !=`;
+  plain `+`, `<`, `minimum` are L1282. `shortest_difference(a, b)` is the signed shortest
+  way round (-180 to 179 for 360 values); `to_plain(x)` leaves the circle (else L1283).
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==`, so never
   `minimum` or `maximum` (L0881) or `absolute_value` (L0834): a clamp or a band is an
   `on compare` (`clamped__metres_f`). `square_root(x)` gives the root's unit (`square_metres`

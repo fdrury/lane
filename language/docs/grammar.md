@@ -168,7 +168,7 @@ source_keyword = "all" | "and" | "as" | "ascending" | "choice" | "compare" | "co
         | "procedure" | "range" | "reading" | "record"
         | "rem" | "restart" | "return" | "start" | "to"
         | "true" | "type" | "unit" | "unused" | "use" | "variable" | "void"
-        | "xor" | reserved_word .
+        | "wrapping" | "xor" | reserved_word .
 
 (* The keywords of proof lines (LN-206), reserved only inside one, from
    its `-- ` to its `;` (K11): outside, `from` or `invariant` is a
@@ -462,8 +462,12 @@ Sizes = "[" Expression [ ":" Expression { "," name ":" Expression }
    are header expressions (section 6), so a function's result range may
    be followed by its body's `{`. Checked: the bounds are constant and in
    order (L0722); `?` only on locals (L0721), and calculable (L0723);
-   `range 0 to 120`, the form before LN-010, is L0230. *)
-Range = "range" ( "?" | HeaderExpression ".." HeaderExpression ) .
+   `range 0 to 120`, the form before LN-010, is L0230. `wrapping` after
+   the bounds makes the range a circle (LN-028): `range 0 .. 359__degrees_i
+   wrapping`, whose arithmetic is `+% -% *%`. Checked: on a whole number
+   or fixed-point value that can't be null (L1280), of 2 to 2^61 values
+   (L1281), before a delta (L1289). *)
+Range = "range" ( "?" | HeaderExpression ".." HeaderExpression [ "wrapping" ] ) .
 
 (* A fixed-point value's delta, the step between its values (LN-108):
    `delta 0.01`, `delta 1/256`. A header expression, as a range's bounds

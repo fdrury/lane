@@ -1893,6 +1893,97 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       panics; Go's runtime dies by `SIGPIPE` on standard output.",
     ),
     (
+        "L1280",
+        "A wrapping range where none can go",
+        "`wrapping` after a range's bounds makes it a circle (LN-028): `variable \
+      heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;`. It goes on a whole number \
+      (`_i`) or a fixed-point value (`_q`): a variable, a parameter, a function's result, or a \
+      record field, and arrays of them. Not on a value that may be null, a collection, a \
+      float, a bit pattern (which already wraps at its width with `+%`), or an outcome's \
+      payload. Ada's modular types are a kind of their own too, but always start at 0; a Lane \
+      circle starts where its range does.",
+    ),
+    (
+        "L1281",
+        "A wrapping range with bounds no circle has",
+        "A wrapping range holds `high - low + 1` values (its modulus), at least two and at most \
+      2^61, its bounds inside 64 bits. The bound keeps every step of its arithmetic inside 64 \
+      bits, so the ranges prove `+%` and `-%` never overflow and native code has no check \
+      (design notes 5.2a). A 32-bit timer, `range 0 .. 4_294_967_295__ticks_i wrapping`, \
+      fits; a 64-bit one doesn't yet.",
+    ),
+    (
+        "L1282",
+        "Plain arithmetic or an order on a wrapping value",
+        "On a circle every wrap is written where it happens (R63): `heading__degrees_i +% \
+      turn__degrees_i`, `-%` and `*%` wrap, and plain `+`, `-`, `*`, `/`, `rem`, `mod`, \
+      negation, and the built-ins (`minimum`, `absolute_value`, ...) are this error on a \
+      wrapping value. So are `<`, `<=`, `>` and `>=`: on a circle 350 degrees is both 10 below \
+      0 and 350 above it. `==` and `!=` are allowed. To ask whether two headings are near, \
+      write `absolute_value(shortest_difference(a__degrees_i, b__degrees_i)) <= 5__degrees_i`, \
+      the shortest way round; to work with the plain number, leave the circle first with \
+      `to_plain(heading__degrees_i)`. Rust's `Wrapping<u32>` and C's unsigned numbers wrap \
+      their plain `+` silently, and C compares them as plain numbers.",
+    ),
+    (
+        "L1283",
+        "A wrapping value stored where a plain number goes",
+        "A value of a wrapping range leaves its circle only where `to_plain(x)` is written \
+      (LN-028): `bearing__degrees_i := to_plain(...);`, a heading made plain. Storing it straight \
+      into a plain range, passing it to a plain parameter, returning it from a function with \
+      a plain result, or storing it on another circle is this error. The other way is a store \
+      into a range like any other: a plain number stored on a circle is proved in range or \
+      checked when the program runs (L1020), and never wraps.",
+    ),
+    (
+        "L1284",
+        "Two circles in one operation",
+        "Both sides of `+%`, `-%`, `*%`, `==`, `!=` or `shortest_difference` are on one circle \
+      (the same bounds and delta), or one side is a plain number: a heading of 0 to 359 \
+      degrees and an angle of 0 to 99 have no common wrap. Write `to_plain(x)` for one of \
+      them.",
+    ),
+    (
+        "L1285",
+        "`*%` on a circle too large, or fixed point",
+        "`*%` on a circle multiplies each side's place on it, so the product of two numbers \
+      below the modulus must fit 64 bits: at most 3_037_000_499 values. On a fixed-point \
+      circle a product would change the delta, so `*%` there isn't built. Add with `+%` \
+      instead, or use a smaller circle.",
+    ),
+    (
+        "L1286",
+        "`to_plain` or `shortest_difference` written wrongly",
+        "`to_plain(x)` takes one value of a wrapping range and gives its plain number; on a \
+      plain value it has nothing to do. `shortest_difference(a, b)` takes two points, one of \
+      them at least on a circle (the other on the same one, or plain), and gives the signed \
+      way round from `b` to `a`: from `-(M / 2)` to `M - 1 - M / 2` for a circle of M values, \
+      so -180 to 179 for 360 degrees, and for a 32-bit timer what C writes `(int32_t)(now - \
+      then)`.",
+    ),
+    (
+        "L1287",
+        "Wrapping arithmetic on a whole array",
+        "`+%`, `-%`, `*%`, `to_plain` and `shortest_difference` take single values; on a whole \
+      array of a wrapping range they aren't built (array operations, 10.7, are plain). Write \
+      them for each item, in a for-each.",
+    ),
+    (
+        "L1288",
+        "A wrapping reading used as R101 forbids",
+        "A reading scale's 0 is a choice (R101), and so is a wrapping reading's: a free-running \
+      timer read as `now__stamp_ticks_i`. `now -% then` of two readings is a difference on \
+      the circle; a reading `+%` or `-%` a difference is a reading. Adding two readings, \
+      scaling one with `*%`, or subtracting a reading from a plain number is this error.",
+    ),
+    (
+        "L1289",
+        "`wrapping` written after the delta",
+        "`wrapping` belongs to the range, right after its bounds, and a fixed-point delta \
+      comes after it: `variable heading__degrees_q range 0.0 .. 359.99__degrees_q wrapping \
+      delta 0.01 := 0;`.",
+    ),
+    (
         "L1090",
         "Soundness failure: a check proved never to fail fails (audit)",
         "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \

@@ -93,6 +93,9 @@ pub enum Kw {
     // 120.0 delta 0.01`, or after a constant's name: `constant
     // GAIN__RATIO_Q delta 1/256 := 0.5;`.
     Delta,
+    // A wrapping range (LN-028), after its bounds: `range 0 ..
+    // 359__degrees_i wrapping`.
+    Wrapping,
     // A choice whose members are in order (LN-300): `ordered choice Gear
     // { ... }`. A keyword only where types are declared (K11).
     Ordered,
@@ -347,6 +350,10 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("to", KeywordKind::Declaration, Kw::To),
     // A fixed-point value's step (LN-108): `range 0.0 .. 120.0__count_q delta 0.01`.
     current("delta", KeywordKind::Declaration, Kw::Delta),
+    // A wrapping range (LN-028), after its bounds: `variable
+    // heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;`, whose
+    // arithmetic is written `+%`, `-%` and `*%`.
+    current("wrapping", KeywordKind::Declaration, Kw::Wrapping),
     // A set's sort order (R103), after its name and capacity:
     // `variable common__letter_count_set[26] order (count__count_i
     // descending, letter__character ascending) := {};`, or `order
@@ -1809,7 +1816,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 63] = [
+    const ALL_KW: [Kw; 64] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1873,6 +1880,7 @@ mod tests {
         Kw::Delta,
         Kw::Ordered,
         Kw::As,
+        Kw::Wrapping,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1940,6 +1948,7 @@ mod tests {
             Kw::Delta => 60,
             Kw::Ordered => 61,
             Kw::As => 62,
+            Kw::Wrapping => 63,
         }
     }
 
