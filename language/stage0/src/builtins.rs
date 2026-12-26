@@ -398,6 +398,17 @@ pub enum Method {
     /// `c.dropped()`: how many items a full channel has dropped so far
     /// (LN-504), read by its senders and its receiver.
     Dropped,
+    /// `t.find_basic(PATTERN)`: the leftmost-longest match of a POSIX
+    /// basic pattern known when compiling, or null (LN-476, 10.6a).
+    FindBasic,
+    /// `t.find_extended(PATTERN)`: the same, in POSIX extended syntax.
+    FindExtended,
+    /// `t.find_backtracking_basic(PATTERN, BUDGET__COUNT_I)`: a basic
+    /// pattern that may hold back-references, searched within a budget of
+    /// steps; a `backtracked_match` outcome.
+    FindBacktrackingBasic,
+    /// `t.find_backtracking_extended(PATTERN, BUDGET__COUNT_I)`.
+    FindBacktrackingExtended,
 }
 
 pub const METHODS: &[(&str, Method, usize)] = &[
@@ -413,6 +424,14 @@ pub const METHODS: &[(&str, Method, usize)] = &[
     ("find_last", Method::FindLast, 1),
     ("parse_integer", Method::ParseInteger, 0),
     ("dropped", Method::Dropped, 0),
+    ("find_basic", Method::FindBasic, 1),
+    ("find_extended", Method::FindExtended, 1),
+    ("find_backtracking_basic", Method::FindBacktrackingBasic, 2),
+    (
+        "find_backtracking_extended",
+        Method::FindBacktrackingExtended,
+        2,
+    ),
 ];
 
 /// The collection methods replaced when methods stopped changing their
@@ -458,8 +477,27 @@ impl Method {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Method::StartsWith | Method::Find | Method::FindLast | Method::ParseInteger
+            Method::StartsWith
+                | Method::Find
+                | Method::FindLast
+                | Method::ParseInteger
+                | Method::FindBasic
+                | Method::FindExtended
+                | Method::FindBacktrackingBasic
+                | Method::FindBacktrackingExtended
         )
+    }
+
+    /// A pattern method (LN-476): its syntax, and whether it backtracks.
+    pub fn pattern(self) -> Option<(crate::regex::Flavour, bool)> {
+        use crate::regex::Flavour;
+        match self {
+            Method::FindBasic => Some((Flavour::Basic, false)),
+            Method::FindExtended => Some((Flavour::Extended, false)),
+            Method::FindBacktrackingBasic => Some((Flavour::Basic, true)),
+            Method::FindBacktrackingExtended => Some((Flavour::Extended, true)),
+            _ => None,
+        }
     }
 }
 

@@ -77,6 +77,30 @@ choice compare_outcome {
     OVERLAP__COMPARE_OUTCOME,
     BELOW__COMPARE_OUTCOME,
 }
+
+// Where a pattern matched (LN-476, 10.6a): the first position, counted
+// from `first` of the text searched, and how many characters.
+record pattern_span {
+    at__index_i range 0 .. 9_223_372_036_854_775_806__index_i;
+    length__count_i range 0 .. 9_223_372_036_854_775_807__count_i;
+}
+
+// A match: where the whole match is, and where each group is, in the
+// order their opening parentheses come; null for a group that took no
+// part, or that the pattern doesn't have.
+record pattern_match {
+    at__index_i range 0 .. 9_223_372_036_854_775_806__index_i;
+    length__count_i range 0 .. 9_223_372_036_854_775_807__count_i;
+    groups__pattern_span_n[9__count_i];
+}
+
+// A backtracking search: the match, none, or the budget of steps spent
+// before the search could tell.
+outcome backtracked_match {
+    FOUND__BACKTRACKED_MATCH gives found__pattern_match,
+    NOT_FOUND__BACKTRACKED_MATCH,
+    BUDGET_SPENT__BACKTRACKED_MATCH,
+}
 ";
 
 /// The members of `compare_outcome`, in order (`floats::compare`).

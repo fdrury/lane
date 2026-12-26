@@ -5481,6 +5481,17 @@ impl UnitChecker {
             }
             // A number read from text takes its unit from where it goes.
             Method::ParseInteger => U::Flex,
+            // LN-476: a match, or a backtracking search's outcome; the
+            // budget is a count of steps.
+            Method::FindBasic
+            | Method::FindExtended
+            | Method::FindBacktrackingBasic
+            | Method::FindBacktrackingExtended => {
+                args.iter().for_each(|a| {
+                    self.expr(a);
+                });
+                U::Skip
+            }
             // LN-504: how many items a channel dropped.
             Method::Dropped => count_u(),
         }

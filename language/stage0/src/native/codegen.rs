@@ -47,6 +47,7 @@ mod coll;
 mod floats;
 mod holes;
 mod io;
+mod patterns;
 mod views;
 mod wide;
 
@@ -56,6 +57,7 @@ use super::format_runtime::FormatRuntime;
 use super::io_runtime::IoRuntime;
 use super::listing::{self, Item as Ins, Omitted, Tracer, What};
 use super::pe::Image;
+use super::regex_runtime::RegexRuntime;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::target::Target;
 use super::wide_runtime::WideRuntime;
@@ -815,6 +817,8 @@ struct Cg<'p> {
     /// The routines of 128-bit whole numbers (LN-1403), emitted only if
     /// used.
     wide: WideRuntime,
+    /// The routines of patterns (LN-476), emitted only if used.
+    regex: RegexRuntime,
     /// The machine type of a 128-bit whole number, once used.
     wide_type: Option<Sc>,
     /// (path, text) of each source file, numbered as spans number them,
@@ -1044,6 +1048,7 @@ pub fn build_ir_debug(
     let io = IoRuntime::new(&mut a);
     let fmt = FormatRuntime::new(&mut a);
     let wide = WideRuntime::new(&mut a);
+    let regex = RegexRuntime::new(&mut a);
     let listed_files = files.clone();
     let mut cg = Cg {
         entry: None,
@@ -1056,6 +1061,7 @@ pub fn build_ir_debug(
         io,
         fmt,
         wide,
+        regex,
         wide_type: None,
         files,
         funcs: Vec::new(),
@@ -1203,6 +1209,12 @@ pub fn build_ir_debug(
         cg.tag(What::Inserted(Ins::Runtime), Span::default());
         cg.wide.name_labels(&mut cg.a);
         cg.wide.emit(&mut cg.a);
+    }
+    if cg.regex.used() {
+        cg.section = cg.tracer.section("runtime routines (patterns)".into());
+        cg.tag(What::Inserted(Ins::Runtime), Span::default());
+        cg.regex.name_labels(&mut cg.a);
+        cg.regex.emit(&mut cg.a, &mut cg.img);
     }
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;

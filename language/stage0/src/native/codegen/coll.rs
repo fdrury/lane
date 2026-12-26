@@ -453,6 +453,10 @@ impl<'p> Cg<'p> {
                 })),
                 _ => Shape::Scalar,
             },
+            Method::FindBasic
+            | Method::FindExtended
+            | Method::FindBacktrackingBasic
+            | Method::FindBacktrackingExtended => Shape::Obj(self.pattern_shape(m)?),
         })
     }
 
@@ -498,6 +502,12 @@ impl<'p> Cg<'p> {
             Method::First | Method::Last => {
                 let c = self.recv_coll(receiver, span)?;
                 self.coll_end(&c, m == Method::Last, dest);
+            }
+            Method::FindBasic
+            | Method::FindExtended
+            | Method::FindBacktrackingBasic
+            | Method::FindBacktrackingExtended => {
+                self.pattern_find(m, receiver, &args, dest, span)?;
             }
             Method::StartsWith
             | Method::Contains

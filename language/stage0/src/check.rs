@@ -1239,6 +1239,24 @@ impl Checker {
             Method::ParseInteger => plain(None, true),
             // LN-504: a count of items dropped.
             Method::Dropped => plain(Some("count_i"), false),
+            // LN-476: a match of the language's recipe, or null; a
+            // backtracking search's outcome.
+            Method::FindBasic
+            | Method::FindExtended
+            | Method::FindBacktrackingBasic
+            | Method::FindBacktrackingExtended => {
+                let t = if matches!(m, Method::FindBasic | Method::FindExtended) {
+                    "pattern_match"
+                } else {
+                    "backtracked_match"
+                };
+                Ty {
+                    kind: self.type_kind(t).unwrap_or(Kind::Unknown),
+                    nullable: t == "pattern_match",
+                    dims: Some(0),
+                    unit: Some(t.to_string()),
+                }
+            }
         }
     }
 
@@ -6975,6 +6993,12 @@ impl Checker {
                 }
                 _ => {}
             }
+        }
+        // LN-476: a pattern is checked when compiling.
+        if let (true, Some(a)) = (ok, args.first()) {
+            let budget = args.get(1).map(|b| (b.span, self.fold(b)));
+            self.diags
+                .extend(crate::regex::check::check_call(m, a, budget));
         }
     }
 

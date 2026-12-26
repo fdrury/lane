@@ -1827,6 +1827,18 @@ impl<'p> Typer<'p> {
                     }
                 }
                 if let Some(m) = Method::find(&method.norm) {
+                    // LN-476: a type of the language's recipe.
+                    if let Some(t) = pattern_result(m) {
+                        let ty = match self.table.type_names.get(t) {
+                            Some(&r) => self.table.symbols[r as usize].ty.clone(),
+                            None => Type::Unknown,
+                        };
+                        return if t == "pattern_match" {
+                            Type::Nullable(Box::new(ty))
+                        } else {
+                            ty
+                        };
+                    }
                     return method_type(m, &r);
                 }
                 if Rounding::from_method(&method.norm).is_some() {
@@ -2088,6 +2100,22 @@ fn method_type(m: Method, receiver: &Type) -> Type {
         }
         Method::StartsWith | Method::Contains => Type::Flag,
         Method::Dropped => Type::Whole,
+        // Typed by their caller, from the language's recipe.
+        Method::FindBasic
+        | Method::FindExtended
+        | Method::FindBacktrackingBasic
+        | Method::FindBacktrackingExtended => Type::Unknown,
+    }
+}
+
+/// The type of the language's recipe a pattern method gives (LN-476).
+pub fn pattern_result(m: Method) -> Option<&'static str> {
+    match m {
+        Method::FindBasic | Method::FindExtended => Some("pattern_match"),
+        Method::FindBacktrackingBasic | Method::FindBacktrackingExtended => {
+            Some("backtracked_match")
+        }
+        _ => None,
     }
 }
 

@@ -34,6 +34,7 @@ pub mod pdb;
 #[cfg(test)]
 mod pdb_tests;
 pub mod pe;
+pub mod regex_runtime;
 pub mod runtime;
 pub mod target;
 pub mod unwind;
