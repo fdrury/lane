@@ -393,11 +393,11 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "context_walk",
-        "context_=entity.name.tag.context.prefix walk=entity.name.tag.context",
+        "context_=support.class.component.context.prefix walk=support.class.component.context",
     ),
     (
         "loop_walk",
-        "loop_=entity.name.tag.context.prefix walk=entity.name.tag.context",
+        "loop_=support.class.component.context.prefix walk=support.class.component.context",
     ),
     // A value whose description is `loop` is no context (LN-1518).
     (

@@ -13210,7 +13210,7 @@ Scopes now, in Dark 2026 / Light 2026 / Dark+ / Light+: declarations
 `#569cd6` / `#0000ff` / `#569cd6` / `#0000ff`; control and contract
 words and proof marks `#c586c0` / `#af00db` / `#c586c0` / `#af00db`;
 anchors and `true`, `false`, `null` the declarations' blue; context
-names `#7ee787` / `#116329` / `#569cd6` / `#800000`; unit parts and
+names `#7ee787` / `#116329` / `#4ec9b0` / `#267f99` (LN-1680); unit parts and
 declared types `#4ec9b0` / `#267f99` / `#4ec9b0` / `#267f99`; routines
 `#d2a8ff` / `#8250df` / `#dcdcaa` / `#795e26`; constants `#79c0ff` /
 `#0550ae` / `#4fc1ff` / `#0070c1`; values `#c9d1d9` / `#1f2328` /
@@ -13376,7 +13376,7 @@ tabs, `[yaml]` two spaces, `[shellscript]` its line ends; `[lane]` gets
 trimmed line ends and a final newline, with four spaces (R117).
 
 #### LN-1680: Light+ shows context names in its dark red
-- Status: decision needed
+- Status: fixed (5fbc994): a context's name and its prefix are `support.class.component.context.lane` and `support.class.component.context.prefix.lane`, the scope TypeScript React's grammar gives a JSX component's name (`<Walk>`...`</Walk>`, which opens and closes as a context does); Dark 2026 `#7ee787`, Light 2026 `#116329` (green, as before), Dark+ `#4ec9b0`, Light+ `#267f99` (the type colour; Dark+ was `#569cd6`, the declarations' blue, Light+ `#800000`); `editors/vscode/test/colours.js` now has no known exception and fails if a context name is red or in the plain text colour: 0 red characters of code in all four themes on the repository's 231 Lane files, with the themes of VS Code 1.142.0 and 1.151.1 (the same token colours); extension 0.5.1
 - Source: building LN-1664, 2026-12-25
 - Rules: LN-1012, LN-1518, LN-1664
 
@@ -13393,6 +13393,61 @@ Compared: Rust's loop labels (`'outer`) and C's `goto` labels are
 labels in their grammars and plain in Dark+. Recommended: (a); the
 owner uses Dark 2026, and a context name's colour helps more than
 Light+'s red hurts.
+
+Built otherwise, as the owner asked whether the red could be avoided.
+Every scope the four themes colour was tried (VS Code's own engine on
+each scope alone, the themes' `include`s followed). No scope gives
+context names a colour of their own in Dark+: Lane already uses every
+colour Dark+ has for code but a near-copy of its blue (`#6796e6`, which
+only `punctuation.definition.list.begin.markdown` takes) and a dim
+grey-violet (`#646695`, `constant.regexp`, `#811f3f`, a crimson, in
+Light+). So a context name shares a colour in Dark+ and Light+ whatever
+the scope; the choices, Dark 2026 / Light 2026 / Dark+ / Light+:
+
+| Scope | Colours | Shares, in Dark+ and Light+ |
+|-------|---------|-----------------------------|
+| `entity.name.tag` (before) | `#7ee787` / `#116329` / `#569cd6` / `#800000` | declarations; red in Light+ |
+| `support.class.component` (built) | `#7ee787` / `#116329` / `#4ec9b0` / `#267f99` | types and unit parts |
+| `entity.name.type`, `entity.name.class`, `entity.name.namespace`, `support.class` | `#4ec9b0` / `#267f99` / `#4ec9b0` / `#267f99` | types and unit parts, in all four |
+| `support.function`, `entity.name.operator.custom-literal` | `#dcdcaa` / `#795e26` / `#dcdcaa` / `#795e26` | routines |
+| `entity.name.function` | `#d2a8ff` / `#8250df` / `#dcdcaa` / `#795e26` | routines, in all four |
+| `variable.other.constant` | `#79c0ff` / `#0550ae` / `#4fc1ff` / `#0070c1` | constants, in all four |
+| `markup.inserted` | `#7ee787` / `#116329` / `#b5cea8` / `#098658` | numbers |
+| `support.type.property-name.json` | `#7ee787` / `#116329` / `#9cdcfe` / `#0451a5` | values, in Dark+ |
+| `punctuation.definition.list.begin.markdown` | `#ffa657` / `#953800` / `#6796e6` / `#0451a5` | nothing, but a Markdown bullet's scope |
+| `entity.name.label`, `entity.name.section` | `#c8c8c8` / `#000000` / `#c8c8c8` / `#000000`; `#ffa657` / `#953800` / plain / plain | plain text |
+| `entity.other.attribute-name`, `markup.heading`, `entity.name.selector` | red in Light+ (`#e50000`, `#800000`) | |
+
+`support.class.component` keeps the green the owner sees in Dark 2026
+and Light 2026, is red in none of the four, and is apart from the
+keywords and declarations in all four (Dark+ had context names in the
+declarations' blue); in Dark+ and Light+ it shares the type colour, and
+a unit part, the type colour's most frequent use, is dimmed by default
+(`lane.units.dim`), so `loop_walk` and `__count_i` still differ. A
+scope pair (a token in two scopes, the inner one coloured where a theme
+has a rule for it, the outer one elsewhere) gives nothing more: Dark
+2026 and Light 2026 include every Dark+ and Light+ rule, so a scope
+coloured in a 2026 theme alone is one of theirs (`entity.name`, orange),
+and no green is among them. Semantic tokens give nothing either: the
+four themes colour only `newOperator`, `stringLiteral`, `customLiteral`
+and `numberLiteral` (`customLiteral` is `support.function`'s colours),
+and Dark+ has semantic colouring off. An
+`editor.tokenColorCustomizations` default for `[Light+]` alone was not
+needed: for one Lane scope in one theme it would be acceptable in effect,
+but VS Code takes the whole setting from a user who sets any of it, so
+the rule would vanish without a sign for anyone with customisations of
+their own, and every user would see it in their default settings.
+Compared: TypeScript's grammar gives a statement label
+`entity.name.label.ts` and C++'s a `goto` label `entity.name.label.cpp`,
+plain in all four themes; Rust's grammar reads a loop label (`'outer`)
+as a lifetime, `entity.name.type.lifetime.rust`, the type colour in all
+four, as Lane's context names now are in Dark+ and Light+; C's grammar
+gives `goto` labels no scope. Of the other themes VS Code ships,
+Monokai (`#66d9ef`, was `#f92672`) and Tomorrow Night Blue (`#ffeead`,
+was `#ff9da4`) lose their red too; Dimmed Monokai gains one (`#c7444a`,
+was `#6089b4`), and Kimbie Dark goes from `#dc3958` to `#f06431`, an
+orange-red. Vim keeps `Label`, the group C's and Rust's Vim syntaxes use
+for labels: no Vim group is free (LN-1970).
 
 #### LN-1681: The extension's typing features are tried on a stand-in for VS Code
 - Status: open
@@ -14541,3 +14596,25 @@ odd denominators, so the rule always picks one, and for a bound of 1 it
 is the whole numbers' ties-to-even. Options: (a) as built; (b) the one
 with the smaller denominator, the simpler fraction; (c) the one
 toward zero. Recommended: (a).
+
+#### LN-1970: gVim's default light scheme shows control words and context names in Brown
+- Status: open
+- Source: building LN-1680, 2026-12-29
+- Rules: LN-1518, LN-1664, LN-1680
+
+Vim 9.1's built-in colours (no `colorscheme`) give `Statement` `Brown`,
+`#a52a2a`, bold, with a light background in the GUI; `Label` and
+`Keyword` link to it, so Lane's control words (`laneControl`), the
+anchors (`laneOther`) and context names (`laneContextName`) show in a
+dark red by `editors/vscode/test/colours.js`'s measure (hue 0,
+saturation 0.59). LN-1664 found Vim's groups not red; that holds for
+the dark background (`#ffff60`) and for terminals (colour 3, dark
+yellow), not for gVim light. Every language's keywords are `Statement`
+there (C's `if`, Rust's `loop`), as Dark+'s and Light+'s `keyword` blue
+is every language's in VS Code. No Vim default group is free to move to:
+Lane uses `Statement`, `Type` (declarations, through `StorageClass`, and
+units), `Identifier` (routines, through `Function`), `Constant`,
+`Special` (proof lines and escapes) and `PreProc` (contract words).
+Options: (a) as now, as for every language; (b) `hi def` colours of
+Lane's own for gVim light (intrusive, against how Vim syntax files
+work). Recommended: (a).

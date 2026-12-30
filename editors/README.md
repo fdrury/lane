@@ -35,7 +35,7 @@ unit metres;               metres                        a unit where it is decl
 | A value's description | `max_seen` in `max_seen__count_i` | `variable.other.lane` | `laneDescription` (normal colour) |
 | A constant's or choice member's description | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` (Constant) |
 | A routine's name or description | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` (Function) |
-| A context's name, prefix and all (LN-1012) | `loop_walk`, `context_kind` | `entity.name.tag.context.lane`, its prefix `entity.name.tag.context.prefix.lane` | `laneContextName`, `laneContextPrefix` (Label) |
+| A context's name, prefix and all (LN-1012) | `loop_walk`, `context_kind` | `support.class.component.context.lane`, its prefix `support.class.component.context.prefix.lane` (LN-1680) | `laneContextName`, `laneContextPrefix` (Label) |
 | The unit or type in a unit part | `count`, `metres_per_second`, `flag`, `wheel_state` | `entity.name.type.unit.lane` | `laneUnit` (Type) |
 | The `__`, and the `_` before the letter or the `n` | `__`, `_` | `entity.name.type.unit.separator.lane` | `laneUnitSep`, `laneRepSep`, `laneNullSep` (as `laneUnit`) |
 | The representation letter | `i`, `q`, `r`, `f` | `entity.name.type.unit.representation.lane` | `laneRep` (as `laneUnit`) |
@@ -127,7 +127,7 @@ its settings (`lane.units.dim`, `lane.units.opacity`,
 To update, close VS Code, delete the old `lane-language` folder, copy the
 new one in its place, and start VS Code again (or run **Developer: Reload
 Window** from the Command Palette, `Ctrl+Shift+P`). The Extensions view
-then shows version 0.5.0.
+then shows version 0.5.1.
 
 For `lane check` on save, VS Code must find the `lane` program: put it on
 your PATH, or set **lane.path** in the settings (`Ctrl+,`, search for

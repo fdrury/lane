@@ -2,7 +2,7 @@
   "name": "lane-language",
   "displayName": "Lane",
   "description": "Syntax colouring, dimmed unit parts, TODO marks, context bodies and ends, continuation indents, names in holes, lane check on save, and a debugger for the Lane programming language",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "lane-lang",
   "license": "Apache-2.0",
   "private": true,

@@ -11,7 +11,8 @@
 // With no files it checks every `.lane`, `.recipe` and `.liner` file in the
 // repository but the deliberately wrong ones. `--table` prints each scope's
 // colour in each theme. Exits 1 if any code (not a string, not a mark of
-// `invalid`, LN-1565) is red, 0 otherwise, and 0 with a note when no VS
+// `invalid`, LN-1565) is red, or a context's name is in the plain text
+// colour (LN-1680), 0 otherwise, and 0 with a note when no VS
 // Code is found. The themes are read from the same install as the engine,
 // or from `--app` (another version's resources/app folder).
 'use strict';
@@ -143,7 +144,11 @@ function isRed(hex) {
 // which Light+ makes red for every language: not code.
 const STRING_LEAF = /^(string\.|punctuation\.definition\.string\.|constant\.character\.escape\.)/;
 // Reds that are known and waiting for a decision: reported, not counted.
-const KNOWN = [{ theme: 'Light+', scope: /^entity\.name\.tag\.context\./, finding: 'LN-1680' }];
+// None now; Light+'s context names (LN-1680) were the last.
+const KNOWN = [];
+// Scopes that must have a colour of their own, not the theme's plain text
+// colour, in every theme: a context's name (LN-1012, LN-1680).
+const COLOURED = [/^support\.class\.component\.context\./];
 
 async function main() {
   const wasm = fs.readFileSync(path.join(onigPath, 'release', 'onig.wasm'));
@@ -155,6 +160,7 @@ async function main() {
   const files = listFiles();
   const texts = files.map((f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n'));
   let red = 0;
+  let uncoloured = 0;
   const scopeColours = new Map(); // leaf scope -> theme -> colour -> chars
   for (const [themeName, themeFile] of THEMES) {
     const themePath = path.join(themeDir, themeFile);
@@ -173,7 +179,9 @@ async function main() {
     });
     const grammar = await registry.loadGrammar('source.lane');
     const colorMap = registry.getColorMap();
+    const plain = (theme.colors['editor.foreground'] || '#000000').toLowerCase();
     const redHere = new Map(); // leaf scope -> { chars, sample }
+    const plainHere = new Map(); // leaf scope -> { chars, sample }, of COLOURED scopes
     files.forEach((file, fi) => {
       let state = tm.INITIAL;
       texts[fi].forEach((line, li) => {
@@ -198,6 +206,13 @@ async function main() {
           const byTheme = scopeColours.get(leaf);
           if (!byTheme.has(themeName)) byTheme.set(themeName, new Map());
           byTheme.get(themeName).set(colour, (byTheme.get(themeName).get(colour) || 0) + n);
+          if (COLOURED.some((re) => re.test(leaf)) && (colour === plain || colour === '')) {
+            if (!plainHere.has(leaf)) {
+              plainHere.set(leaf, { chars: 0, sample: `${path.relative(repo, file)}:${li + 1}: ${line.slice(t.startIndex, t.endIndex)}` });
+            }
+            plainHere.get(leaf).chars += n;
+            uncoloured += n;
+          }
           if (!isRed(colour)) continue;
           if (t.scopes.some((s) => s.startsWith('invalid.'))) continue;
           if (STRING_LEAF.test(leaf)) continue;
@@ -221,6 +236,9 @@ async function main() {
     for (const [leaf, v] of redHere) {
       console.log(`  ${leaf} ${v.colour}: ${v.chars}${v.known ? `, known (${v.known})` : ''} (${v.sample})`);
     }
+    for (const [leaf, v] of plainHere) {
+      console.log(`  ${leaf} in the plain text colour ${plain}: ${v.chars} (${v.sample})`);
+    }
   }
   if (table) {
     const names = THEMES.map(([n]) => n);
@@ -234,7 +252,7 @@ async function main() {
       console.log(`${leaf} | ${cells.join(' | ')}`);
     }
   }
-  process.exitCode = red ? 1 : 0;
+  process.exitCode = red || uncoloured ? 1 : 0;
 }
 
 main().catch((e) => {

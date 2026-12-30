@@ -148,11 +148,11 @@
       ]
     },
     "context-name": {
-      "comment": "A context's or loop's name (LN-1012) is one name in one colour: `context_` or `loop_` has a sub-scope of the name's scope. No `__` follows the prefix: `loop__count_i` is a value's name.",
+      "comment": "A context's or loop's name (LN-1012) is one name in one colour: `context_` or `loop_` has a sub-scope of the name's scope. No `__` follows the prefix: `loop__count_i` is a value's name. support.class.component, a JSX component's name, which opens and closes as a context does: green in Dark 2026 and Light 2026, the type colour in Dark+ and Light+, red in none (entity.name.tag is Light+'s dark red, LN-1680).",
       "match": "\\b(context_|loop_)([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)\\b",
       "captures": {
-        "1": { "name": "entity.name.tag.context.prefix.lane" },
-        "2": { "name": "entity.name.tag.context.lane" }
+        "1": { "name": "support.class.component.context.prefix.lane" },
+        "2": { "name": "support.class.component.context.lane" }
       }
     },
     "constant-with-unit": {
