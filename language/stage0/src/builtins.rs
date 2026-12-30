@@ -451,6 +451,12 @@ pub enum Method {
     FindBacktrackingCompiled,
     /// `t.matches_compiled(p)`: whether a compiled pattern matches, a flag.
     MatchesCompiled,
+    /// `t.find_compiled_from(p, AT__INDEX_I)`: `find_compiled` starting at
+    /// position `AT`, where `^` doesn't match (LN-1838).
+    FindCompiledFrom,
+    /// `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`:
+    /// `find_backtracking_compiled` starting at position `AT`.
+    FindBacktrackingCompiledFrom,
 }
 
 pub const METHODS: &[(&str, Method, usize)] = &[
@@ -483,6 +489,12 @@ pub const METHODS: &[(&str, Method, usize)] = &[
         2,
     ),
     ("matches_compiled", Method::MatchesCompiled, 1),
+    ("find_compiled_from", Method::FindCompiledFrom, 2),
+    (
+        "find_backtracking_compiled_from",
+        Method::FindBacktrackingCompiledFrom,
+        3,
+    ),
 ];
 
 /// The collection methods replaced when methods stopped changing their
@@ -541,6 +553,8 @@ impl Method {
                 | Method::FindCompiled
                 | Method::FindBacktrackingCompiled
                 | Method::MatchesCompiled
+                | Method::FindCompiledFrom
+                | Method::FindBacktrackingCompiledFrom
         )
     }
 
@@ -561,10 +575,21 @@ impl Method {
     /// backtracks.
     pub fn compiled(self) -> Option<bool> {
         match self {
-            Method::FindCompiled | Method::MatchesCompiled => Some(false),
-            Method::FindBacktrackingCompiled => Some(true),
+            Method::FindCompiled | Method::MatchesCompiled | Method::FindCompiledFrom => {
+                Some(false)
+            }
+            Method::FindBacktrackingCompiled | Method::FindBacktrackingCompiledFrom => Some(true),
             _ => None,
         }
+    }
+
+    /// A compiled search that starts at a given position (LN-1838): the
+    /// position is its last argument.
+    pub fn starts_at(self) -> bool {
+        matches!(
+            self,
+            Method::FindCompiledFrom | Method::FindBacktrackingCompiledFrom
+        )
     }
 
     /// Any pattern search, its pattern known when compiling or compiled.

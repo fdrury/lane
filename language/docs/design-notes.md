@@ -3990,6 +3990,24 @@ constant TWICE__BACKTRACKED_MATCH :=
   `find_backtracking_compiled`. The time is that of a pattern known when
   compiling of the largest size, 4096 instructions, which `lane timing`
   counts.
+- **Searching on from a position** (LN-1838, LN-2085):
+  `t.find_compiled_from(p, AT__INDEX_I)` and
+  `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`
+  give the first match that starts at `AT` or after. Positions stay
+  `t`'s own, so `^` matches only at `first` and `$` only past `last`,
+  as POSIX's `REG_NOTBOL` does from a later start, and the match's
+  `at__index_i` is a position in `t`. `AT` runs from `first` to one
+  past `last`, where only an empty match can be found; any other start
+  stops the program (L1062). This is Rust's `Regex::find_at` and RE2's
+  start position, where look-around sees the whole text; GNU's
+  `re_search` takes a start in the same way. A view
+  (`t[first + k .. last]`) is not the same: its first byte is its own
+  start, so `^` matches there. The rule after a match is the caller's
+  (LN-2086): search on from its end, and from one past it after an
+  empty match, as GNU's `grep -o` does; `sed`'s `s///g` also skips an
+  empty match right after the match before it. The searches start at
+  the given position on the VM and in native code (the routines take
+  it in a register).
 - **How the run-time compiler is built.** It is Lane code
   (`regex/compiler.lane`), compiled by stage 0 into a program that calls
   one of the compilers, so it runs the same on the VM and natively and

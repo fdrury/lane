@@ -692,3 +692,135 @@ fn a_program_decodes_to_itself_and_changed_bytes_are_refused() {
         assert!(Program::decode(&bytes).is_err(), "{why}");
     }
 }
+
+/// `search_from(text, result, at)`: `find_compiled_from` and
+/// `find_backtracking_compiled_from` from position `at` (LN-1838).
+const SEARCH_FROM: &str = r#"
+procedure search_from(text__text[], result__pattern_result, at__index_i range 0 .. 1_000__index_i) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show(text__text.find_compiled_from(result__pattern_result.compiled__compiled_pattern, at__index_i));
+            show_backtracked(text__text.find_backtracking_compiled_from(result__pattern_result.compiled__compiled_pattern, 100_000__count_i, at__index_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search_from;
+"#;
+
+/// Each pattern of `tests_patterns`' cases searched from the start, the
+/// second position and the end: the matcher's matches, on the VM and
+/// natively (LN-1838).
+#[test]
+fn a_search_from_a_position_agrees_with_the_matcher_on_every_engine() {
+    let mut src = shows() + SEARCH_FROM;
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (flavour, pattern, texts) in crate::tests_patterns::CASES {
+        let p = compile(pattern.as_bytes(), *flavour, false, super::INSTRUCTIONS_MAX)
+            .unwrap_or_else(|e| panic!("{pattern}: {}", e.message()));
+        for text in *texts {
+            let mut froms = vec![0, 1, text.len()];
+            froms.retain(|&f| f <= text.len());
+            froms.dedup();
+            for from in froms {
+                src.push_str(&format!(
+                    "    search_from({}, {}({}), first + {from}__count_i);\n",
+                    literal(text.as_bytes()),
+                    compiler(*flavour, false),
+                    literal(pattern.as_bytes())
+                ));
+                want.push_str(&shown(p.search_from(text.as_bytes(), from)));
+                want.push_str(
+                    &match p.search_backtracking_from(text.as_bytes(), from, 100_000) {
+                        Ok(c) => shown(c),
+                        Err(_) => "spent\n".to_string(),
+                    },
+                );
+            }
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
+
+/// From a later position `^` doesn't match, `$` still matches only at the
+/// end, an empty match is found at the end itself, and a start past the
+/// end stops the program (L1062), on the VM and natively (LN-1838).
+#[test]
+fn a_search_from_a_position_keeps_the_whole_texts_anchors() {
+    let src = shows()
+        + SEARCH_FROM
+        + r#"
+procedure main(void) {
+    search_from("aa", compile_extended("^a"), first + 1__count_i);
+    search_from("aa", compile_extended("^a"), first);
+    search_from("aba", compile_extended("a$"), first + 1__count_i);
+    search_from("abc", compile_extended("x*"), first + 3__count_i);
+    search_from("abc", compile_extended("c"), first + 4__count_i);
+    return;
+} end main;
+"#;
+    let (out, r) = crate::tests::run_shown(&[], &src, "main", ".".into());
+    let none = "none\n";
+    assert_eq!(
+        out,
+        [
+            none,
+            none,
+            "0+1 - - - - - - - - -\n",
+            "0+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "3+0 - - - - - - - - -\n",
+            "3+0 - - - - - - - - -\n",
+        ]
+        .concat()
+    );
+    let errors = r.unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L1062"]
+    );
+}
+
+/// A short pattern compiled alone, so the range checks see only its
+/// length: the compiler's code that can't run for it is never "always out
+/// of range" (LN-2083).
+#[test]
+fn a_short_pattern_compiled_alone_passes_the_checks() {
+    let short: Vec<&str> = PATTERNS
+        .iter()
+        .map(|p| p.0)
+        .filter(|p| p.len() <= 4)
+        .chain(["^a", "[[:", "[[.a.]", "a]"])
+        .collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = short
+            .iter()
+            .map(|p| {
+                let b = std::thread::Builder::new().stack_size(256 << 20);
+                b.spawn_scoped(s, move || {
+                    let src = format!(
+                        "procedure main(void) {{\n    constant B__PATTERN_RESULT := compile_basic({0});\n    constant E__PATTERN_RESULT := compile_backtracking_extended({0});\n    return;\n}} end main;\n",
+                        literal(p.as_bytes())
+                    );
+                    let errors: Vec<_> = crate::check_source(&src)
+                        .into_iter()
+                        .filter(|d| d.severity == crate::diag::Severity::Error)
+                        .map(|d| (d.code, d.message))
+                        .collect();
+                    assert!(errors.is_empty(), "{p:?}: {errors:?}");
+                })
+                .unwrap()
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+}

@@ -15095,3 +15095,77 @@ groups kept apart; (c) a capacity declared at the variable (LN-1836's
 (b)), so small patterns take less. Recommended: (b) when `grep -f` is
 built: a file of a hundred short patterns fits one program of 4096
 instructions, never a hundred slots.
+
+#### LN-2083: A short pattern compiled alone fails the range checks
+- Status: open
+- Source: building LN-1838's search from a position, 2026-12-30
+- Rules: LN-1836, LN-980
+
+`constant R__PATTERN_RESULT := compile_extended("^a");`, alone in a
+program, was refused with L0724 inside the run-time compiler: for a
+text of 2 or 3 bytes the range checks see that the code reading a
+class name (`[[:alpha:]]`) can't be reached, and its length comes out
+always below 0, "always outside" the range of the parameter it is
+passed to. A program that compiles several patterns, or one read when
+running, never showed it, since the checks then join the lengths.
+Fixed: the length is `maximum(..., 0)`, which it always is when the
+code runs; a test compiles every short pattern alone with each
+compiler. Expected: no other "always outside" in code that can't be
+reached.
+
+#### LN-2084: `grep -w` lets `$` match where the line was cut
+- Status: open
+- Source: building `grep -w`, 2026-12-30
+- Rules: LN-1838
+
+GNU's `grep -w` tries a match that isn't a whole word again, shorter at
+the same start, by matching in the line cut just before the match's
+end, with `$` told not to match at the cut (`not_eol`). Lane's
+`grep` cuts the line with a view, where `$` does match at the cut. So
+`grep -wE 'ab$|ab-'` selects the line `ab-x`: `ab-` is followed by a
+letter, and in the cut line `ab` matches `ab$`, followed by `-`. GNU
+selects nothing. Only a pattern with `$` inside an alternative or
+group meets this. Expected: a search with an end, as Rust's
+`Input::range` and RE2's `Match` take one, where `$` still matches
+only at the text's end: `t.find_compiled_within(p, AT, END)`.
+
+#### LN-2085: How a search starts from a position
+- Status: decision needed (built as (a))
+- Source: building LN-1838 (1), 2026-12-30
+- Rules: LN-1836, LN-1838
+
+`grep -o` and `sed`'s `s///g` search a line again after each match,
+with `^` not matching at the new start. Built: (a) two methods,
+`t.find_compiled_from(p, AT__INDEX_I)` and
+`t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`,
+the start last as in Rust's `find_at(haystack, start)`; positions stay
+the text's own, so `^` matches only at `first`, `$` only past `last`,
+and the match's `at__index_i` needs no adding. A start past one beyond
+`last` stops the program (L1062). Options: (a) as built; (b) the start
+as an optional argument of `find_compiled` (no new name, but Lane has
+no optional arguments); (c) a search over a span with an end too, as
+Rust's `Input::range` (LN-2084 needs one); (d) GNU's flags: a view
+plus `not_bol`, where `^` is a flag of the call and positions are the
+view's. Example: `line__byte.find_compiled_from(p, first + 4__count_i)`
+on `abcab` with `^ab` finds nothing, where the view `line__byte[first +
+4__count_i .. last]` would find `ab`. Recommended: (a) now, and (c)'s
+end as a further method when `sed` or `grep -w` needs it.
+
+#### LN-2086: Who keeps the rule after an empty match
+- Status: decision needed (built as (a))
+- Source: building LN-1838 (1), 2026-12-30
+- Rules: LN-1838
+
+A search on from a match's end finds the same empty match forever
+unless the caller moves one further. GNU's `grep -o` searches on from
+one past an empty match; GNU's `sed` `s/x*/-/g` also skips an empty
+match right at the end of the one before (`abc` gives `-a-b-c-`).
+Rust's `find_iter` and Go's `FindAll` build the second rule in. Built:
+(a) the caller's loop keeps it, as `grep -o` does, and the design notes
+say how. Options: (a) as built; (b) a method giving each match in turn,
+with the rule built in (an iterator, `for m in t.matches_of(p)`),
+which Lane's loops don't take yet. Example: `grep -o 'x*'` on `axb`
+finds the empty match at 0 and searches on from 1, writes the `x` at 1
+and searches on from 2, finds the empty match at 2 and searches on
+from 3, where the empty match at the end stops it. Recommended: (a)
+until Lane has iterators.

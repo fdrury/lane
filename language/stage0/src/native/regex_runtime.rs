@@ -28,13 +28,15 @@ const THREAD: i32 = 8 + 8 * SLOTS as i32;
 /// Labels of the routines, the captures they give, and how large their
 /// buffers must be.
 pub struct RegexRuntime {
-    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether) -> rax =
-    /// 1 (a match, its captures in [`RegexRuntime::caps`]) or 0`. With
-    /// `whether` 1 it stops at the first match found (LN-1837).
+    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether, r11 =
+    /// from) -> rax = 1 (a match, its captures in [`RegexRuntime::caps`])
+    /// or 0`. With `whether` 1 it stops at the first match found
+    /// (LN-1837); it starts at position `from`, at most the length
+    /// (LN-1838).
     pub pike: Label,
-    /// `backtrack(rcx = program, rdx = text, r8 = length, r10 = budget) ->
-    /// rax = 1 (a match, its captures in [`RegexRuntime::caps`]), 0 (none),
-    /// or 2 (the budget ran out)`.
+    /// `backtrack(rcx = program, rdx = text, r8 = length, r10 = budget, r11
+    /// = from) -> rax = 1 (a match, its captures in
+    /// [`RegexRuntime::caps`]), 0 (none), or 2 (the budget ran out)`.
     pub backtrack: Label,
     add: Label,
     /// The captures of the last match, made on first use.
@@ -173,7 +175,7 @@ impl RegexRuntime {
         a.jmp(yes);
     }
 
-    /// The Pike machine, as `regex::run::search`. r12 = the first
+    /// The Pike machine, as `regex::run::search_with`. r12 = the first
     /// instruction, r13 = the text, r14 = its length, r15 = the position,
     /// rbx = the list of threads at it; `vars` holds the other list (0),
     /// whether a match was found (8), and the thread being run (16).
@@ -218,7 +220,8 @@ impl RegexRuntime {
         a.lea(Rax, Mem::Symbol(lists[1], 0));
         a.store_imm(W64, Mem::Base(Rax, 0), 0);
         a.store(W64, next_list, Rax);
-        a.alu_rr(Alu::Xor, W32, R15, R15);
+        // The first position is `from` (LN-1838).
+        a.mov_rr(W64, R15, R11);
 
         a.bind(top);
         // While nothing has matched, a thread starts here, last.
@@ -498,7 +501,8 @@ impl RegexRuntime {
         a.lea(Rdi, Mem::Symbol(loops, 0));
         a.mov_ri(W64, Rax, -1);
         a.rep_stos(8);
-        a.alu_rr(Alu::Xor, W32, R15, R15);
+        // The first start is `from` (LN-1838).
+        a.mov_rr(W64, R15, R11);
 
         a.bind(start);
         a.cmp_rr(W64, R15, R14);

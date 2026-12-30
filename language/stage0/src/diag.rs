@@ -4712,6 +4712,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `p.back_references__flag` tells: search such a pattern with \
       `find_backtracking_compiled(p, BUDGET__COUNT_I)`, whose budget bounds its time.",
     ),
+    (
+        "L1062",
+        "A pattern search started past the end",
+        "`t.find_compiled_from(p, AT__INDEX_I)` and \
+      `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)` search `t` from \
+      position `AT`, which runs from `first` to one past `last`: at one past `last` only an \
+      empty match can be found. A start further on, or before `first`, stops the program. A \
+      loop that searches on after each match takes its next start from the match's end, \
+      and one past it after an empty match, so it ends once the start is past `last`.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

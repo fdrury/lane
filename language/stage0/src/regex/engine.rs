@@ -18,6 +18,16 @@ pub fn back_reference_message(m: Method) -> String {
         m.name()
     )
 }
+
+/// L1062's message: a search's start past the end of what it searches
+/// (LN-1838).
+pub fn start_message(m: Method) -> String {
+    format!(
+        "`{}` starts past the end of what it searches: its start is a position from `first` to one past `last`, where it can still find an empty match",
+        m.name()
+    )
+}
+
 use crate::builtins::Method;
 use crate::span::Span;
 use crate::value::{rt, RecordInfo, RecordValue, Value, R};
@@ -200,8 +210,20 @@ pub fn run(
     if m.only_whether() {
         return Ok(Value::Bool(p.matches(&text)));
     }
+    // LN-1838: a start, from `first` to one past `last`.
+    let from = if m.starts_at() {
+        match args.last() {
+            Some(Value::Int(n)) if (0..=text.len() as i128).contains(&i128::from(*n)) => {
+                *n as usize
+            }
+            Some(Value::Int(_)) => return Err(rt("L1062", span, start_message(m))),
+            _ => return Err(rt("L1010", span, "a start is a whole number")),
+        }
+    } else {
+        0
+    };
     if !backtracking {
-        return match p.search(&text) {
+        return match p.search_from(&text, from) {
             Some(caps) => matched(&caps, records, span),
             None => Ok(Value::Null),
         };
@@ -223,7 +245,7 @@ pub fn run(
             ],
         )
     };
-    Ok(match p.search_backtracking(&text, budget) {
+    Ok(match p.search_backtracking_from(&text, from, budget) {
         Ok(Some(caps)) => member(
             0,
             "FOUND__BACKTRACKED_MATCH",

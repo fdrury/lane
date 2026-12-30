@@ -1074,7 +1074,9 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
         | Method::MatchesExtended
         | Method::FindCompiled
         | Method::FindBacktrackingCompiled
-        | Method::MatchesCompiled => Err(rt(
+        | Method::MatchesCompiled
+        | Method::FindCompiledFrom
+        | Method::FindBacktrackingCompiledFrom => Err(rt(
             "L1010",
             span,
             format!("`{}` needs the language's recipe", m.name()),

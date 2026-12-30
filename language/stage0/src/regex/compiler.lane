@@ -327,7 +327,10 @@ function pattern_@NAME@_element__pattern_element_scan(pattern__@KIND@[],
     return pattern_element_refused__pattern_element_scan(PATTERN_UNCLOSED_BRACKET__COUNT_I, at__count_i)
             if (end__count_i + 1__count_i) >= LENGTH__COUNT_I;
     start context_name {
-        constant NAME_LENGTH__COUNT_I := end__count_i - (at__count_i + 2__count_i);
+        // Never below 0 when running; `maximum` says so to the range checks,
+        // which for a pattern too short to hold a name see only this code
+        // can't be reached (LN-2083).
+        constant NAME_LENGTH__COUNT_I := maximum(end__count_i - (at__count_i + 2__count_i), 0);
         constant CLASS__COUNT_I := pattern_@NAME@_class__count_i(pattern__@KIND@, at__count_i + 2__count_i, NAME_LENGTH__COUNT_I);
         constant NAMED__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 2__count_i);
         return pattern_element_refused__pattern_element_scan(PATTERN_BAD_CLASS__COUNT_I, at__count_i)

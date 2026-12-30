@@ -1254,10 +1254,15 @@ impl Checker {
             | Method::FindBacktrackingBasic
             | Method::FindBacktrackingExtended
             | Method::FindCompiled
-            | Method::FindBacktrackingCompiled => {
+            | Method::FindBacktrackingCompiled
+            | Method::FindCompiledFrom
+            | Method::FindBacktrackingCompiledFrom => {
                 let t = if matches!(
                     m,
-                    Method::FindBasic | Method::FindExtended | Method::FindCompiled
+                    Method::FindBasic
+                        | Method::FindExtended
+                        | Method::FindCompiled
+                        | Method::FindCompiledFrom
                 ) {
                     "pattern_match"
                 } else {

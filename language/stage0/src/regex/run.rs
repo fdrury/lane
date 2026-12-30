@@ -119,21 +119,25 @@ fn add(
 /// thread that started later always comes after one that started earlier,
 /// so once a match is found no new thread starts, and the ones that
 /// started after it are dropped.
-pub(super) fn search(p: &Program, text: &[u8]) -> Option<Captures> {
-    search_with(p, text, false)
-}
-
-/// [`search`], or with `whether` only whether any match exists: the search
-/// stops at the first thread that reaches `Match` (LN-1837), with its
-/// captures, which need not be the leftmost-longest match's.
-pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Captures> {
+///
+/// With `whether`, only whether any match exists: the search stops at the first thread that reaches `Match` (LN-1837), with its
+/// captures, which need not be the leftmost-longest match's. The search
+/// starts at position `from` (LN-1838), and positions stay the whole
+/// text's: `^` matches only at 0 and `$` only at the text's end, as with
+/// POSIX's `REG_NOTBOL` from any later start.
+pub(super) fn search_with(
+    p: &Program,
+    text: &[u8],
+    from: usize,
+    whether: bool,
+) -> Option<Captures> {
     let n = p.insts.len();
     let mut now = Threads::new(n);
     let mut next = Threads::new(n);
     let mut mark = vec![0usize; n];
     let mut stack = Vec::with_capacity(2 * n + 2);
     let mut best: Option<Captures> = None;
-    let mut pos = 0usize;
+    let mut pos = from;
     loop {
         if best.is_none() {
             add(
@@ -204,12 +208,18 @@ enum Step {
 /// that has one is the answer; the first path found to reach it gives the
 /// groups. Each instruction run is a step, and the search ends with
 /// [`Spent`] when `budget` steps have run. A stack entry is pushed only by
-/// a step, so the stack never holds more than `budget` entries.
-pub(super) fn backtrack(p: &Program, text: &[u8], budget: u64) -> Result<Option<Captures>, Spent> {
+/// a step, so the stack never holds more than `budget` entries. The first
+/// start is `from` (LN-1838), as in [`search_with`].
+pub(super) fn backtrack(
+    p: &Program,
+    text: &[u8],
+    from: usize,
+    budget: u64,
+) -> Result<Option<Captures>, Spent> {
     let mut steps: u64 = 0;
     let mut stack: Vec<Step> = Vec::new();
     let mut loops = vec![usize::MAX; p.loops];
-    for start in 0..=text.len() {
+    for start in from..=text.len() {
         let mut caps: Captures = [None; SLOTS];
         let mut best: Option<Captures> = None;
         stack.push(Step::Try(0, start));

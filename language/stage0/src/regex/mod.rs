@@ -310,14 +310,23 @@ pub fn compile(
 
 impl Program {
     /// The leftmost-longest match in `text`, never backtracking.
+    #[cfg(test)]
     pub fn search(&self, text: &[u8]) -> Option<Captures> {
-        run::search(self, text)
+        self.search_from(text, 0)
+    }
+
+    /// The leftmost-longest match starting at or after `from`, never
+    /// backtracking (LN-1838). Positions stay the whole text's, so `^`
+    /// matches only at 0 and `$` only at the end. `from` is at most the
+    /// text's length.
+    pub fn search_from(&self, text: &[u8], from: usize) -> Option<Captures> {
+        run::search_with(self, text, from, false)
     }
 
     /// Whether the pattern matches anywhere in `text`, never backtracking,
     /// stopping at the first match found (LN-1837).
     pub fn matches(&self, text: &[u8]) -> bool {
-        run::search_with(self, text, true).is_some()
+        run::search_with(self, text, 0, true).is_some()
     }
 
     /// The program [`Program::encode`] encoded, as a pattern compiled while
@@ -387,8 +396,20 @@ impl Program {
 
     /// The leftmost-longest match in `text`, by backtracking within
     /// `budget` steps.
+    #[cfg(test)]
     pub fn search_backtracking(&self, text: &[u8], budget: u64) -> Result<Option<Captures>, Spent> {
-        run::backtrack(self, text, budget)
+        self.search_backtracking_from(text, 0, budget)
+    }
+
+    /// [`Program::search_backtracking`] starting at or after `from`
+    /// (LN-1838), as [`Program::search_from`] does.
+    pub fn search_backtracking_from(
+        &self,
+        text: &[u8],
+        from: usize,
+        budget: u64,
+    ) -> Result<Option<Captures>, Spent> {
+        run::backtrack(self, text, from, budget)
     }
 
     /// The program as bytes, as the native routines read it: a header of

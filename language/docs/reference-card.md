@@ -611,7 +611,9 @@ procedure io__flights_status(void) {
   `pattern_result` (`COMPILED__PATTERN_RESULT` with `.compiled__compiled_pattern`, or
   `MALFORMED__PATTERN_RESULT` with `.error__pattern_error` and `.error_at__index_i`); then
   `t.find_compiled(p)`, `t.matches_compiled(p)`, `t.find_backtracking_compiled(p, BUDGET)`,
-  on text or bytes.
+  on text or bytes; `t.find_compiled_from(p, AT__INDEX_I)` and
+  `t.find_backtracking_compiled_from(p, BUDGET, AT__INDEX_I)` start at `AT` (up to one past
+  `last`, else L1062), where `^` doesn't match.
 
 ## 9. Bit encodings
 
