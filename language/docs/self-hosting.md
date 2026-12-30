@@ -1,8 +1,9 @@
 # Self-hosting Lane: the plan
 
-Status: milestone 1 (the lexer) is built, in `language/stage1/`. This
-file is the plan for the rest. It is kept as the current state: when a
-part changes, it is rewritten here, and git history keeps the old text.
+Status: milestones 1 (the lexer) and 2 (the parser) are built, in
+`language/stage1/`. This file is the plan for the rest. It is kept as
+the current state: when a part changes, it is rewritten here, and git
+history keeps the old text.
 
 ## 1. The idea in one page
 
@@ -34,8 +35,9 @@ build it; and the fixed point plus "diverse double-compiling" (section
 How it is tested at every step: **stage 1 must agree with stage 0.** For
 each milestone, both compilers produce the same intermediate result
 (tokens, then syntax, then diagnostics, then IR), and a script compares
-them on every `.lane` file in the repository. Milestone 1 does this
-already: all 167 files give identical token listings.
+them on every `.lane` file in the repository. Milestones 1 and 2 do this
+already: every file gives identical token listings and identical syntax
+trees.
 
 ## 2. What stage 1 must do
 
@@ -146,7 +148,7 @@ A token holds no text. It is a kind and two places in the source:
 ```
 record token {
     kind__token_kind;
-    keyword__count_i range 0 .. 61;    // which keyword, for a keyword
+    keyword__count_i range 0 .. 63;    // which keyword, for a keyword
     value__bits64;                     // a bit pattern's value
     start__cursor;                     // offset, line, column
     end__cursor;
@@ -154,10 +156,12 @@ record token {
 ```
 
 Its text is the source between its two places, read again when needed:
-the printer does it, and the parser will. The tokens of a file go in a
-fixed array, `tokens__token[262_144__count_i]`.
+the printer and the parser do it. The tokens of a file go in a fixed
+array, `tokens__token[262_144__count_i]` for the lexer's listing and
+twice that for the parser, which puts each value hole's tokens after
+the file's (LN-2095).
 
-### The syntax tree as node arrays linked by index
+### The syntax tree as node arrays linked by index (built)
 
 Every node is a fixed-size record in one big array, and "pointers" are
 positions in that array. A node points to its first child and its next
@@ -166,9 +170,14 @@ sibling, so any number of children fit in a fixed record:
 ```
 record node {
     kind__node_kind;
-    token__count_i range 0 .. 262_144;     // where it starts
-    child__count_i range 0 .. 524_288;     // first child, 0 for none
-    sibling__count_i range 0 .. 524_288;   // next sibling, 0 for none
+    line__count_i ...;                     // where it starts, or 0
+    column__count_i ...;
+    word_at__count_i ...;                  // its word: a name, a number's text
+    word_length__count_i ...;
+    token__count_i range 0 .. 524_288;     // the token it was read from
+    extra__count_i ...;                    // an operator, a last token, a direction
+    child__count_i range 0 .. 262_144;     // first child, 0 for none
+    sibling__count_i range 0 .. 262_144;   // next sibling, 0 for none
 }
 ```
 
@@ -210,25 +219,26 @@ a side array, so later passes never touch bytes. Text literal values go
 in a second pool as bytes and a length: a padded `text` would lose a
 value's trailing spaces (LN-195).
 
-### Work stacks instead of deep recursion
+### Work stacks instead of deep recursion (built for the parser)
 
 A recursive walk's depth is the program's nesting, which a hostile or
-generated file makes deep. Stage 1 walks with an explicit stack instead,
-an array with a fixed depth:
+generated file makes deep. Stage 1 walks with explicit stacks instead,
+arrays with a fixed depth. The parser has two:
 
 ```
-open__count_i[256]               nodes still being built or walked
-depth__count_i range 0 .. 256
+frames__frame[4_096]             the routines being run: which, its step, its marks
+values__count_i[262_144]         finished nodes waiting for their parent
 ```
 
-Lane's grammar helps: there is no operator precedence, a chain repeats
-one operator (`a + b + c`), and anything else is parenthesized, so the
-parser needs no precedence climbing, only a stack of open parentheses,
-calls, and blocks. Stage 0 already refuses nesting deeper than 256
-(L0120), so 256 is enough by rule, and the checker's walks reuse it:
-push a node with "children next", pop it later with "children done".
-Lane allows recursion with `-- recursion <= N;`, but an explicit stack
-keeps the limit in one place and the frame small.
+Each of stage 0's parsing functions is a routine with numbered steps. A
+step looks at the next tokens, moves past some, and asks for at most
+one node, one call, or its own end; the loop does it. A node takes its
+children from the top of the value stack. Lane's grammar helps: there is
+no operator precedence, a chain repeats one operator (`a + b + c`), and
+anything else is parenthesized, so the parser needs no precedence
+climbing. The printer walks the finished tree with a third stack. Lane
+allows recursion with `-- recursion <= N;`, but an explicit stack keeps
+the limit in one place and the frame small; the price is LN-2096.
 
 ### How a phase is written: a step function and a loop
 
@@ -247,10 +257,11 @@ start context_lex {
 } end context_lex;
 ```
 
-The parser will be the same shape: its step gives "add this node" or
-"close the open node", and the loop applies it. All tables are then
-locals of one procedure, which makes a very large frame (LN-1125 asks
-to make that frame static memory by rule).
+The parser is the same shape, with the step written inline: each pass
+of its loop runs one routine's step, which sets what it wants (a node,
+a call, an error), and the end of the pass applies it. All tables are
+locals of one procedure, which makes a very large frame (60 MiB of
+stack natively; LN-1125 asks to make that frame static memory by rule).
 
 ### Limits, reported cleanly
 
@@ -280,7 +291,9 @@ itself (about 30,000 lines, 1.2 MB of source):
 Each limit should become a diagnostic with its own code and the position
 where it was passed (LN-1122).
 
-## 5. Milestone 1: the lexer (built)
+## 5. Milestones 1 and 2: the lexer and the parser (built)
+
+### Milestone 1: the lexer
 
 In `language/stage1/`:
 
@@ -289,6 +302,8 @@ In `language/stage1/`:
   Each part names the part of stage 0's `lex` it mirrors.
 - `tokens.lane`: reads a file, lexes it into fixed arrays, and prints
   one token per line.
+- `listing.liner`, `listing.lane`: how a number, a bit pattern, and a
+  byte of text are written, shared by both listings.
 - `stage0-tokens/`: a tiny Rust program that compiles stage 0's own
   `lexer.rs` unchanged (by path, with a stand-in for its diagnostics) and
   prints the same listing, since stage 0 has no `lane tokens` (LN-1120).
@@ -339,6 +354,81 @@ LANE=path/to/lane.exe ./difftest.sh          # both engines; --vm or --native fo
 ```
 
 It took about 1.5 agent hours and 3M tokens, with this plan.
+
+### Milestone 2: the parser
+
+In `language/stage1/`, beside the lexer:
+
+- `parser.liner`, `parser.lane`: the parser, about 4,000 lines. It reads
+  the tokens as stage 0's `parser.rs` does, one routine for each of its
+  parsing functions, with no recursion (section 4): the routines being
+  run are a stack of frames, and finished nodes wait on a value stack.
+  It stops at the first syntax error. Each routine names the stage 0
+  function it mirrors.
+- `syntax.lane`: reads a file, lexes it and each value hole, parses it,
+  and prints the tree.
+- `syntaxtest.sh`: runs `lane syntax` and stage 1 (built natively, or
+  on the VM with `--vm`) on every `.lane` file and compares the
+  listings byte for byte.
+
+Stage 0 prints the same listing itself: `lane syntax FILE.lane`
+(`stage0/src/syntax.rs`, LN-2091). For
+
+```
+constant LIMIT__COUNT_I := 20_000__count_i;
+procedure main(void) {
+    write_output("total {total__count_i}\n");
+} end main;
+```
+
+it is one node a line, indented by depth, with its kind, its word, and
+where it starts:
+
+```
+program
+  constant LIMIT__COUNT_I 1:1
+    value
+      int 20000 count_i 1:28
+  procedure main 2:1
+    block 2:22
+      call write_output 3:5
+        holes 3:18
+          text "total "
+          name total__count_i 3:26
+          text "\x0a"
+```
+
+A file with a syntax error lists only the first, `error L0201 2:10`,
+code, line, and column, and both exit 65. An error token from the lexer
+is skipped as stage 0 skips it (LN-358); the lexer's own diagnostics are
+milestone 1b's.
+
+The listing shows what stage 0's tree keeps, so stage 1 copies its
+shapes: a declaration's children in stage 0's order (sizes, dimensions,
+range, delta, order, value), joined text literals as one (LN-343), a
+chain that takes in a same-operator chain in parentheses on its left
+(LN-2093), a rounding method folded into its division (LN-2094), and a
+view's end only as `end last` or `end bounded`, since stage 0 keeps its
+length instead (LN-2092).
+
+Results: all 264 files match natively, with no known differences: the
+repository's 181, programs and lexer tests, and 83 small files in
+`tests/syntax/` with one syntax error each. The largest file,
+`numfmt.lane`, is parsed and listed in 0.16 s natively, about what
+`lane syntax` takes. The native build takes about 80 s, and the whole
+test a few minutes.
+
+Run it:
+
+```
+cd language/stage1
+lane run syntax.lane -- ../../projects/coreutils/cat.lane
+lane syntax ../../projects/coreutils/cat.lane
+LANE=path/to/lane.exe ./syntaxtest.sh        # native; --vm for the VM
+```
+
+It took about 7 agent hours and 25M tokens, a little over the estimate
+in section 8.
 
 ## 6. What stage 1 emits first
 
@@ -426,10 +516,10 @@ calibrated on milestone 1; their spread is about 40 percent either way.
 
 | # | Milestone | Its test | Hours | Tokens |
 |--:|-----------|----------|------:|-------:|
-| 0 | Stage 0 hooks, in Rust: `lane tokens`, `lane syntax` (LN-1120); IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 4 | 10M |
-| 1 | **Lexer** (built) | 166 of 167 files identical, VM and native | 1.5 | 3M |
+| 0 | Stage 0 hooks, in Rust: `lane tokens` (LN-1120); `lane syntax` (LN-2091), IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 3 | 8M |
+| 1 | **Lexer** (built) | 264 of 264 files identical, VM and native | 1.5 | 3M |
 | 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
-| 2 | Parser into node arrays | `lane syntax` equal on every file | 6 | 15M |
+| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 264 of 264, native | 7 | 25M |
 | 3 | Files and project: bakery keys of the subset, recipes, liners, `use local` | the items each program loads equal | 4 | 10M |
 | 4 | Names, scopes, contexts, flow, purity, definite assignment | `lane check --format json` equal on the subset corpus | 10 | 25M |
 | 5 | Types and units of the subset | the same, with type and unit errors | 6 | 15M |
@@ -469,9 +559,12 @@ change how stage 1 holds source and literal values.
 Plan: milestone 0 and milestone 1b can go ahead now. Each change, once
 built in stage 0, is applied to stage 1 by a migration subagent, as the
 other Lane code is (about 0.3 hours and 1M tokens each; one return point
-about 1 hour and 3M). **Milestone 2 should start after the surface
-freeze** (decision sheet, part 3), above all after one return point is
-settled: rewriting 1,300 lines is cheap, rewriting 30,000 is not.
+about 1 hour and 3M). Milestone 2 was built before the surface freeze,
+at the owner's call, and stage 1 is now about 6,300 lines. The parser
+has about 100 `return`s, most in small helpers; its steps end in
+`leave`, so one return point would cost it little. **Milestone 3 and
+later should wait for the surface freeze** (decision sheet, part 3):
+rewriting 6,300 lines is cheap, rewriting 30,000 is not.
 
 ## 10. Risks
 
@@ -508,10 +601,11 @@ settled: rewriting 1,300 lines is cheap, rewriting 30,000 is not.
 
 ## 11. What Lane made hard, so far
 
-Each is in the [findings register](findings.md), source "stage 1 lexer":
+Each is in the [findings register](findings.md). From the lexer, source
+"stage 1 lexer":
 
-- Stage 0 has no token or syntax dump (LN-1120); it now reads its IR
-  text back (LN-1129).
+- Stage 0 has no token dump (LN-1120); it now prints its syntax tree
+  (LN-2091) and reads its IR text back (LN-1129).
 - A choice-indexed array has no `others` (LN-1121); a brace character is
   `"{{"` (LN-1123); small offsets need names (LN-1131).
 - Limits are checked by hand (LN-1122); reading a named file is a long
@@ -525,3 +619,22 @@ Each is in the [findings register](findings.md), source "stage 1 lexer":
   (LN-054), padded text loses trailing spaces (LN-195), a bit pattern
   has no hex form (LN-293), a recipe can't name a constant (LN-370), a
   procedure can't fill its caller's array (LN-400).
+
+From the parser, source "building the stage 1 parser":
+
+- With no recursion, and no procedure that can add to its caller's
+  arrays, stage 0's 40 parsing functions became one 3,000-line state
+  machine whose steps are numbered by hand (LN-2096).
+- Each syntax error takes three statements and a `leave`, about 160
+  times, since no helper can set the caller's variables or leave its
+  context (LN-2097).
+- A value hole can't be lexed when the parser meets it, so its tokens
+  are made first and must be met in order (LN-2095).
+- Names that differ only in case, or that spell a choice member, clash
+  (LN-2098); thirty silent `else` arms each need a comment (LN-2099).
+- Keeping up: stage 0 took two keywords the stage 1 lexer didn't know
+  (LN-2090) and a fraction's `_r` numbers (LN-1944), each found only
+  when a file used them outside a comment.
+- What the syntax listing can't compare: a view's end (LN-2092),
+  parentheses on a chain's left (LN-2093), and a rounding method folded
+  into its division (LN-2094).

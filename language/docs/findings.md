@@ -4752,7 +4752,7 @@ value in 64 bits and stopped with L1009, so the engines disagreed. No
 test converted a 64-bit value straight into 128 bits; one does now.
 
 #### LN-1944: The stage 1 lexer drops the name of a fraction number such as `1__count_r`
-- Status: open
+- Status: fixed (3c3fe60): the stage 1 lexer takes `_r` after a number with no exponent, a decimal token with a point and a whole one without, as stage 0 does; difftest.sh matches every file, and `tests/late-keywords.lane` uses both forms
 - Source: the lexer difftest while building LN-1753, 2026-12-29 (main c4eb080 gives the same result)
 - Rules: LN-066, LN-1128
 
@@ -10786,6 +10786,8 @@ section 5 of the plan) and `lane syntax file.lane` (the tree as an
 S-expression), each also as JSON; or a `lib.rs` so tools can link stage
 0's front end. Go has `go/scanner` and `go/parser` as libraries; rustc
 has `-Z unpretty=ast-tree`; GNAT has `-gnatdt` for its tree.
+`lane syntax` is built (LN-2091, 3c3fe60); `lane tokens` is not, so the
+lexer's test still uses `stage0-tokens`.
 
 #### LN-1121: A choice-indexed constant array names every member, with no `others`
 - Status: open
@@ -14741,3 +14743,178 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## Stage 1 parser build
+
+#### LN-2090: The stage 1 lexer didn't know `wrapping` or `denominator`
+- Status: fixed (3c3fe60)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R28; LN-028, LN-066, LN-1144
+
+Stage 0 made `wrapping` (LN-028) and `denominator` (LN-066) keywords;
+the stage 1 lexer's `KEYWORDS__KEYWORD_WORD` still had 62 words, and
+`keyword_word` held 10 letters, one short of `denominator`. So stage 1
+lexed `range 0 .. 359__degrees_i wrapping` with `wrapping` as a name.
+The token difftest didn't see it: the repository used both words only
+in comments. Fixed: both words in stage 0's order, after `delta`
+(64 words), `keyword_word` of 11 letters, a token's keyword range 0 to
+63, and `tests/late-keywords.lane`, which uses both and `_r` numbers.
+
+#### LN-2091: How `lane syntax` lists a syntax tree
+- Status: decision needed (built as (a), 3c3fe60)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1120
+
+Milestone 2 compares stage 0's and stage 1's trees, so stage 0 now
+prints one (`lane syntax FILE.lane`, `stage0/src/syntax.rs`). Built:
+one node a line, two spaces of indent for each level, then its kind,
+its word if it has one, and where it starts:
+
+```
+  constant LIMIT__COUNT_I 1:1
+    value
+      int 20000 count_i 1:28
+```
+
+A file with a syntax error lists only the first one, `error L0201
+2:10`, and exits 65. Options: (a) as built, which a shell `diff` shows
+line by line; (b) S-expressions, as LN-1120 proposed, `(constant
+LIMIT__COUNT_I (value (int 20000)))`, shorter but one change moves a
+whole line; (c) JSON, for tools, as `lane check --format json` does.
+rustc's `-Z unpretty=ast-tree` and GNAT's `-gnatdt` are indented lines
+too. Recommended: (a), with (c) added if a tool needs it.
+
+#### LN-2092: The syntax listing shows only whether a view ends at `last`
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R84; LN-010
+
+Stage 0's parser turns a view's end into its length as it reads it
+(`view_ends.rs`): `xs[first + i .. first + (n - 1__count_i)]` keeps the
+length `n`, worked out from both ends, and not the end as written. So
+`lane syntax` lists a view's end as `end last` or `end bounded`, and the
+stage 1 parser drops the end's expression after checking it (L0823). A
+wrong end that still parses is not caught by milestone 2. Proposed:
+milestone 4 or 5 compares the lengths, when stage 1 has the same
+algebra; or stage 0 keeps the end as written beside the length.
+
+#### LN-2093: Stage 0's tree joins `(a - b) - c` into one chain
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R14; LN-1655
+
+A chain's operands (`ast.rs`, `operands`) take in a first operand that
+is the same operator's, written in parentheses: `(a - b) - c` and
+`a - b - c` are one `binary -` with three operands, and the parentheses
+are gone. Both mean the same, left to right, so nothing is wrong today;
+but a formatter built on the tree would drop them, and a tree can't show
+what the author wrote. Stage 1 copies it (the listing must agree).
+Options: (a) keep; (b) a `parenthesized` mark on the node, as Go's
+`ast.ParenExpr`. Recommended: (b) when a formatter needs it.
+
+#### LN-2094: The rounding method folded into a division is listed twice
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R104, R25; LN-202
+
+Stage 0 folds `(a / b).round_toward_zero()` into the division (one
+node, `Div(TowardZero)`), and `lane syntax` lists it as `method
+round_toward_zero` over `binary /`, both at the division's place. The
+stage 1 parser keeps the method and its division as two nodes and gives
+the division the method's place when parentheses wrap both. Two cases
+still differ, and no file in the repository has them: a float division,
+which stage 0 doesn't fold (LN-202), wrapped in parentheses; and an old
+name (`round_down`, L0718), which stage 0 lists by its new name.
+
+#### LN-2095: Value holes are lexed before parsing, so their tokens must be met in order
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1240; LN-400
+
+Stage 0 lexes and parses a value hole (`{f(x)}`, `{a[first]}`) when the
+parser meets it. The stage 1 parser can't lex into its token array from
+inside the parse (a procedure can't fill its caller's array, LN-400),
+so `syntax.lane` lexes every value hole first and puts its tokens after
+the file's end of file, each hole ended by its own. The parser takes the
+next hole's tokens each time. That holds while it meets every hole in
+order: a statement dropped after an error token (LN-358) would skip its
+holes and shift the rest. No file in the repository does that today.
+Proposed: the parser skips a dropped statement's holes too, when stage 1
+lists errors after the first.
+
+#### LN-2096: With no recursion, a recursive descent parser becomes a 3,000-line state machine
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-065, LN-400, LN-1125
+
+Stage 0's parser is about 40 functions that call each other. Stage 1
+can't do that: recursion needs `-- recursion <= N;` and a bound proof,
+and a called procedure can't add nodes to its caller's arrays (LN-400).
+So each function became a routine whose steps are numbered by hand,
+with a stack of frames and a stack of finished nodes, all in one
+procedure (`parsed__syntax_status`, about 3,000 lines). A step asks for
+a node, a call, or its end by setting variables the loop then acts on.
+Each call costs a step number and a resume. C, Rust, and Ada write this
+as plain recursion; Ada would nest the routines inside the procedure
+that owns the tables. Proposed: a procedure that changes its caller's
+record or array passed `in out` (LN-400), which would let each routine
+be a procedure again over an explicit stack.
+
+#### LN-2097: Every syntax error takes three statements and a `leave`
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R9; LN-400
+
+The parser reports about 160 errors, each as
+
+```lane
+error__count_i := L0201__COUNT_I;
+error_at__count_i := pos__count_i + 1__count_i;
+leave context_routine;
+```
+
+A helper can't do it: a function can't leave its caller's context, and
+a procedure can't set its caller's variables (LN-400). C would write a
+macro or `return error(L0201, at)`; Rust `return Err(...)` with `?`.
+Proposed: allow a function's result to be the routine's result, so a
+step can be `return failed__step(L0201__COUNT_I, at__count_i);`, one
+line.
+
+#### LN-2098: A name can't share its letters with a choice member or another name's case
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R28
+
+Names ignore case, so a loop's snapshot `FRAME__FRAME` and its working
+copy `frame__frame` are one name (L0604), and a procedure
+`listed__syntax_status` clashes with the member `LISTED__SYNTAX_STATUS`
+of the choice it returns. Both were renamed (`work__frame`,
+`parsed__syntax_status`). The rule is decided (R28) and catches real
+confusions; this is only its cost in a state machine, where a constant
+and a variable often hold the same thing before and after a step.
+
+#### LN-2099: Thirty silent `else` arms each need a comment
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R9
+
+An `if`/`else if` chain ends in `else`, and an `else` that only leaves
+needs a comment (L0210, after MISRA C 15.7). In the parser's steps that
+is 30 comments, all saying the cases above are the only ones. MISRA
+asks for it only on an `else if` chain's final `else`, as Lane does;
+the cost is that a state machine has many such chains. Recommended:
+keep the rule.
+
+#### LN-2100: The stage 1 parser doesn't yet give every error stage 0's parser gives
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1645, LN-1120
+
+On 83 small files with one error each (`language/stage1/tests/syntax/`)
+and every file in the repository, stage 1 lists the same first error as
+stage 0, code, line, and column. Some of stage 0's errors are not built
+yet, and no test file reaches them: the nesting limits (L0120, L0121),
+a statement that calls a built-in method (L0612, L0822; stage 1 gives
+L0809), and a misspelt jump word (`restrat loop_x;`, L0201 at the word,
+LN-1645; stage 1 gives L0201 at the next name). Each is a few steps;
+they come with milestone 1b's error tests.
