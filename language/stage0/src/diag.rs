@@ -4269,6 +4269,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Lane would have to make explicit.",
     ),
     (
+        "L1210",
+        "VHDL for a task system isn't built yet",
+        "`lane fpga <file> --vhdl --top <function>` writes one function as \
+      VHDL-2008 for an FPGA, the same circuit as the Verilog: a state machine for a loop, \
+      block RAM, arrays and records at the ports. A program's task system \
+      (`lane fpga <file>` with no `--top`) is written as Verilog only, for now: \
+      `lane fpga sensors.lane --vhdl` is refused.\n\
+      Fix: build the task system as Verilog, which most VHDL tools take as \
+      one part of a mixed-language design. \
+      Compared: Clash and SpinalHDL write either language from one design; \
+      Vitis HLS writes both at once.",
+    ),
+    (
         "L0861",
         "A literal with holes has no capacity here",
         "Used as a value (stored, passed, or compared), a literal with holes is text whose \

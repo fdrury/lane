@@ -31,6 +31,7 @@ mod exec;
 pub mod graph;
 mod system;
 mod verilog;
+mod vhdl;
 
 #[cfg(test)]
 mod blif;
@@ -59,6 +60,7 @@ impl Refusal {
             "L1207" => "start the array from a fill, `{ all := 0 }`, and copy into it an element at a time; or keep it in registers with a higher `--ram-from`",
             "L1208" => "unroll only a loop whose count is known when compiling, or leave it a state machine",
             "L1209" => "see `lane explain L1209` for the tasks the FPGA target builds today",
+            "L1210" => "build the task system as Verilog (leave out `--vhdl`), or build one function as VHDL with `--top`",
             _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
@@ -170,6 +172,11 @@ impl Design {
 
     pub fn verilog(&self) -> String {
         verilog::write(self)
+    }
+
+    /// The same design as VHDL-2008 (LN-1804).
+    pub fn vhdl(&self) -> String {
+        vhdl::write(self)
     }
 }
 
@@ -575,8 +582,18 @@ fn check_types(prog: &Program, top: u32, tasks: bool) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// L1210: `--vhdl` on a program's task system, which is written as
+/// Verilog only for now.
+fn system_as_vhdl() -> Refusal {
+    Refusal {
+        code: "L1210",
+        span: Span::default(),
+        message: "`--vhdl` builds one function (`--top`): a task system is built as Verilog only, for now".to_string(),
+    }
+}
+
 fn usage() -> ExitCode {
-    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
+    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--vhdl] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
     ExitCode::from(diag::exit::USAGE)
 }
 
@@ -588,6 +605,7 @@ pub fn command(args: &[String]) -> ExitCode {
     let mut output = None;
     let mut target = None;
     let mut proven = false;
+    let mut vhdl = false;
     let mut options = Options::default();
     let mut k = 0;
     while k < args.len() {
@@ -604,6 +622,11 @@ pub fn command(args: &[String]) -> ExitCode {
             ("--target", Some(t)) => target = Some(t.clone()),
             ("--proven", _) => {
                 proven = true;
+                k += 1;
+                continue;
+            }
+            ("--vhdl", _) => {
+                vhdl = true;
                 k += 1;
                 continue;
             }
@@ -658,6 +681,10 @@ pub fn command(args: &[String]) -> ExitCode {
             eprintln!("lane fpga needs `--top <function>`: the function to synthesize (or a program whose bakery block has tasks)");
             return usage();
         };
+        if vhdl {
+            eprint!("{}", loaded.sources.render(&system_as_vhdl().diagnostic()));
+            return ExitCode::from(diag::exit::COMPILE);
+        }
         let design = match system::synthesize_system(&program, &lowered, system, &file, &options) {
             Ok(d) => d,
             Err(r) => {
@@ -680,7 +707,14 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(diag::exit::COMPILE);
         }
     }
-    write_out(output, design.verilog())
+    write_out(
+        output,
+        if vhdl {
+            design.vhdl()
+        } else {
+            design.verilog()
+        },
+    )
 }
 
 /// Writes the Verilog to `output`, or to standard output.

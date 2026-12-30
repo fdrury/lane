@@ -152,6 +152,296 @@ fn port_width(kind: Kind) -> (u32, bool) {
     }
 }
 
+/// GHDL, if it can be found and runs: `$LANE_GHDL`, or `ghdl` on the
+/// path. Without it the VHDL is written but not simulated.
+fn ghdl() -> Option<PathBuf> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(p) = std::env::var("LANE_GHDL") {
+                candidates.push(PathBuf::from(p));
+            }
+            candidates.push(PathBuf::from("ghdl"));
+            let found = candidates.into_iter().find(|c| {
+                std::process::Command::new(c)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            });
+            if found.is_none() {
+                eprintln!(
+                    "note: GHDL is not available (set LANE_GHDL), so the VHDL designs are generated but not simulated"
+                );
+            }
+            found
+        })
+        .clone()
+}
+
+/// A port's type in the VHDL test bench.
+fn vhdl_type(kind: Kind) -> String {
+    match port_width(kind) {
+        (_, _) if kind == Kind::Flag => "std_logic".to_string(),
+        (w, true) => format!("signed({} downto 0)", w - 1),
+        (w, false) => format!("unsigned({} downto 0)", w - 1),
+    }
+}
+
+/// A value for a port of the test bench.
+fn vhdl_value(kind: Kind, v: i128) -> String {
+    if kind == Kind::Flag {
+        return format!("'{}'", v & 1);
+    }
+    let (w, _) = port_width(kind);
+    let mut s = String::from("\"");
+    for k in (0..w).rev() {
+        s.push(if (v >> k.min(127)) & 1 == 1 { '1' } else { '0' });
+    }
+    s.push('"');
+    s
+}
+
+/// The VHDL test bench that runs each set of arguments through the module
+/// as `on_hardware_general` does on the gates, and writes a line for each:
+/// `R`, each result value's bits, the fault flag and the cycles.
+fn vhdl_bench(d: &Design, vectors: &[Vec<Arg>]) -> String {
+    use super::vhdl::id;
+    let seq = d.sequential();
+    let has_fault = !d.checks().is_empty();
+    let mut signals: Vec<(String, String)> = Vec::new();
+    if d.clocked() {
+        signals.push(("clock".to_string(), "std_logic".to_string()));
+    }
+    if seq {
+        for f in ["reset__flag", "start__flag"] {
+            signals.push((id(f), "std_logic".to_string()));
+        }
+    }
+    for p in &d.inputs {
+        signals.push((id(&p.name), vhdl_type(p.kind)));
+    }
+    let addr = |a: &ArrayPort| format!("unsigned({} downto 0)", a.address_width() - 1);
+    for a in &d.arrays {
+        signals.push((id(&format!("{}__address", a.name)), addr(a)));
+        signals.push((id(&format!("{}__data", a.name)), vhdl_type(a.kind)));
+        signals.push((
+            id(&format!("{}__write__flag", a.name)),
+            "std_logic".to_string(),
+        ));
+    }
+    if let Some(a) = &d.result_array {
+        signals.push((id(&format!("{}__address", a.name)), addr(a)));
+        signals.push((id(&format!("{}__data", a.name)), vhdl_type(a.kind)));
+    }
+    for o in &d.outputs {
+        signals.push((id(&o.name), vhdl_type(o.kind)));
+    }
+    if seq {
+        for f in ["busy__flag", "done__flag"] {
+            signals.push((id(f), "std_logic".to_string()));
+        }
+    }
+    if has_fault {
+        signals.push((id("fault__flag"), "std_logic".to_string()));
+    }
+    let mut v = String::new();
+    v.push_str("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\nuse std.textio.all;\n");
+    v.push_str("entity bench is\nend entity;\narchitecture sim of bench is\n");
+    for (name, ty) in &signals {
+        let init = if ty == "std_logic" {
+            "'0'"
+        } else {
+            "(others => '0')"
+        };
+        v.push_str(&format!("    signal {name} : {ty} := {init};\n"));
+    }
+    if !d.clocked() {
+        // The bench's clock, which a combinational module has no port for.
+        v.push_str("    signal clock : std_logic := '0';\n");
+    }
+    v.push_str("begin\n");
+    let map: Vec<String> = signals
+        .iter()
+        .map(|(n, _)| format!("        {n} => {n}"))
+        .collect();
+    v.push_str(&format!(
+        "    dut: entity work.{} port map (\n{}\n    );\n",
+        id(&d.top),
+        map.join(",\n")
+    ));
+    v.push_str("    process\n        variable l : line;\n        variable cycles : natural;\n");
+    v.push_str("        procedure tick is\n        begin\n            wait for 1 ns;\n            clock <= '1';\n            wait for 1 ns;\n            clock <= '0';\n            wait for 1 ns;\n        end procedure;\n    begin\n");
+    let set = |v: &mut String, name: &str, kind: Kind, value: i128| {
+        v.push_str(&format!(
+            "        {} <= {};\n",
+            id(name),
+            vhdl_value(kind, value)
+        ));
+    };
+    let addr_kind = |a: &ArrayPort| Kind::Num(0, (1i128 << a.address_width()) - 1);
+    for args in vectors {
+        let mut scalars = Vec::new();
+        let mut arrays = Vec::new();
+        for a in args {
+            match a {
+                Arg::N(x) => scalars.push(*x),
+                Arg::R(fs) => scalars.extend(fs),
+                Arg::A(e) => arrays.push(e.clone()),
+            }
+        }
+        if seq {
+            v.push_str(&format!("        {} <= '1';\n", id("reset__flag")));
+            v.push_str(&format!("        {} <= '0';\n", id("start__flag")));
+            v.push_str("        tick;\n");
+            v.push_str(&format!("        {} <= '0';\n", id("reset__flag")));
+        }
+        for (a, values) in d.arrays.iter().zip(&arrays) {
+            for (k, x) in values.iter().enumerate() {
+                set(
+                    &mut v,
+                    &format!("{}__address", a.name),
+                    addr_kind(a),
+                    k as i128,
+                );
+                set(&mut v, &format!("{}__data", a.name), a.kind, *x);
+                set(&mut v, &format!("{}__write__flag", a.name), Kind::Flag, 1);
+                v.push_str("        tick;\n");
+            }
+            set(&mut v, &format!("{}__write__flag", a.name), Kind::Flag, 0);
+            set(&mut v, &format!("{}__data", a.name), a.kind, 0);
+        }
+        for (p, x) in d.inputs.iter().zip(&scalars) {
+            set(&mut v, &p.name, p.kind, *x);
+        }
+        v.push_str("        cycles := 0;\n");
+        if seq {
+            v.push_str(&format!("        {} <= '1';\n", id("start__flag")));
+            v.push_str("        tick;\n");
+            v.push_str(&format!("        {} <= '0';\n", id("start__flag")));
+            for p in &d.inputs {
+                set(&mut v, &p.name, p.kind, 0);
+            }
+            v.push_str("        cycles := 1;\n");
+            v.push_str(&format!(
+                "        while {} /= '1' loop\n            assert cycles < 200000 report \"never finished\" severity failure;\n            tick;\n            cycles := cycles + 1;\n        end loop;\n",
+                id("done__flag")
+            ));
+        } else {
+            v.push_str("        wait for 1 ns;\n");
+        }
+        v.push_str("        write(l, string'(\"R\"));\n");
+        match &d.result_array {
+            Some(a) => {
+                for k in 0..a.len() {
+                    set(
+                        &mut v,
+                        &format!("{}__address", a.name),
+                        addr_kind(a),
+                        k as i128,
+                    );
+                    v.push_str(if a.ram {
+                        "        tick;\n"
+                    } else {
+                        "        wait for 1 ns;\n"
+                    });
+                    v.push_str(&format!(
+                        "        write(l, string'(\" \") & to_string({}));\n",
+                        id(&format!("{}__data", a.name))
+                    ));
+                }
+            }
+            None => {
+                for o in &d.outputs {
+                    v.push_str(&format!(
+                        "        write(l, string'(\" \") & to_string({}));\n",
+                        id(&o.name)
+                    ));
+                }
+            }
+        }
+        if has_fault {
+            v.push_str(&format!(
+                "        write(l, string'(\" F\") & to_string({}));\n",
+                id("fault__flag")
+            ));
+        }
+        v.push_str("        write(l, string'(\" C\") & integer'image(cycles));\n");
+        v.push_str("        writeline(output, l);\n");
+    }
+    v.push_str("        wait;\n    end process;\nend architecture;\n");
+    v
+}
+
+/// The VHDL module simulated by GHDL on each set of arguments: every
+/// result value, the fault and the cycles, as `on_hardware_general`
+/// gives them. `None` without GHDL.
+fn vhdl_on_hardware(
+    name: &str,
+    d: &Design,
+    vectors: &[Vec<Arg>],
+) -> Option<Vec<(Vec<i128>, bool, u32)>> {
+    let g = ghdl()?;
+    let dir = Dir::new(&format!("vhdl-{name}"));
+    let design = d.vhdl();
+    std::fs::write(dir.0.join("design.vhd"), &design).unwrap();
+    std::fs::write(dir.0.join("bench.vhd"), vhdl_bench(d, vectors)).unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&g)
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("ghdl runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "ghdl {args:?} failed on:\n{design}\n{text}"
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["-a", "--std=08", "design.vhd", "bench.vhd"]);
+    let text = run(&["--elab-run", "--std=08", "bench", "--ieee-asserts=disable"]);
+    let kinds: Vec<Kind> = match &d.result_array {
+        Some(a) => vec![a.kind; a.len()],
+        None => d.outputs.iter().map(|o| o.kind).collect(),
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with('R')).collect();
+    assert_eq!(lines.len(), vectors.len(), "{text}\n{design}");
+    let parse = |bits: &str, kind: Kind| -> i128 {
+        let bits = bits.trim_matches(|c| c == '\'' || c == '"');
+        let (_, signed) = port_width(kind);
+        let mut v: i128 = 0;
+        for c in bits.chars() {
+            assert!(c == '0' || c == '1', "`{bits}` is not a value\n{text}");
+            v = (v << 1) | i128::from(c == '1');
+        }
+        let w = bits.len() as u32;
+        if signed && w < 128 && (v >> (w - 1)) & 1 == 1 {
+            v -= 1i128 << w;
+        }
+        v
+    };
+    let mut out = Vec::new();
+    for l in lines {
+        let words: Vec<&str> = l.split_whitespace().skip(1).collect();
+        let mut values = Vec::new();
+        let mut fault = false;
+        let mut cycles = 0;
+        for (k, w) in words.iter().enumerate() {
+            if let Some(f) = w.strip_prefix('F') {
+                fault = f.trim_matches('\'') == "1";
+            } else if let Some(c) = w.strip_prefix('C') {
+                cycles = c.parse().unwrap();
+            } else {
+                values.push(parse(w, kinds[k]));
+            }
+        }
+        out.push((values, fault, cycles));
+    }
+    Some(out)
+}
+
 /// The circuit's answer for one set of inputs: (result, fault, cycles).
 fn on_hardware(sim: &mut Sim, d: &Design, args: &[i128]) -> (i128, bool, u32) {
     let (w, signed) = port_width(d.outputs[0].kind);
@@ -391,10 +681,30 @@ fn compare_general(
     let lowered = crate::ir::lower(&program);
     let d = synthesize(&program, &lowered, top, "test.lane", options)
         .unwrap_or_else(|r| panic!("{r:?}"));
-    let mut sim = netlist(name, &d)?;
+    // The VHDL, simulated by GHDL, must give what the gates give.
+    let vhdl = vhdl_on_hardware(name, &d, vectors);
+    let mut sim = netlist(name, &d);
+    if sim.is_none() && vhdl.is_none() {
+        return None;
+    }
     let mut cycles = Vec::new();
-    for args in vectors {
-        let (hw, fault, c) = on_hardware_general(&mut sim, &d, args);
+    for (i, args) in vectors.iter().enumerate() {
+        let (hw, fault, c) = match (&mut sim, &vhdl) {
+            (Some(sim), v) => {
+                let gates = on_hardware_general(sim, &d, args);
+                if let Some(v) = v {
+                    assert_eq!(
+                        v[i],
+                        gates,
+                        "`{top}`{args:?}: the VHDL and the gates differ\n{}",
+                        d.vhdl()
+                    );
+                }
+                gates
+            }
+            (None, Some(v)) => v[i].clone(),
+            (None, None) => unreachable!(),
+        };
         cycles.push(c);
         let src2 = general_caller(src, &program, &lowered, top, std::slice::from_ref(args));
         let (p2, diags) = crate::front_end_with(&src2, &rs);
@@ -647,12 +957,38 @@ fn compare_on(c: &Case, vecs: &[Vec<i128>]) -> Option<usize> {
     let lowered = crate::ir::lower(&program);
     let d = synthesize(&program, &lowered, c.top, "test.lane", &Options::default())
         .unwrap_or_else(|r| panic!("{r:?}"));
-    let mut sim = netlist(c.name, &d)?;
+    let general: Vec<Vec<Arg>> = vecs
+        .iter()
+        .map(|v| v.iter().map(|x| Arg::N(*x)).collect())
+        .collect();
+    // The VHDL, simulated by GHDL, must give what the gates give.
+    let vhdl = vhdl_on_hardware(c.name, &d, &general);
+    let mut sim = netlist(c.name, &d);
+    if sim.is_none() && vhdl.is_none() {
+        return None;
+    }
     let f = &lowered.funcs[lowered.func_index[&c.top.to_ascii_lowercase()] as usize];
     let mut good = Vec::new();
     let mut good_hw = Vec::new();
-    for args in vecs {
-        let (r, fault, _) = on_hardware(&mut sim, &d, args);
+    for (i, args) in vecs.iter().enumerate() {
+        let (r, fault, cycles) = match (&mut sim, &vhdl) {
+            (Some(sim), v) => {
+                let gates = on_hardware(sim, &d, args);
+                if let Some(v) = v {
+                    assert_eq!(
+                        (v[i].0[0], v[i].1, v[i].2),
+                        gates,
+                        "`{}`{args:?}: the VHDL and the gates differ\n{}",
+                        c.top,
+                        d.vhdl()
+                    );
+                }
+                gates
+            }
+            (None, Some(v)) => (v[i].0[0], v[i].1, v[i].2),
+            (None, None) => unreachable!(),
+        };
+        let _ = cycles;
         if fault {
             // The VM must stop on this one too.
             let vm = on_vm(c, &lowered, std::slice::from_ref(args));
@@ -1733,9 +2069,30 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
 }
 
 #[test]
+fn vhdl_keeps_lane_names_as_extended_identifiers() {
+    use super::vhdl::id;
+    assert_eq!(id("speed__metres_i"), "\\speed__metres_i\\");
+    assert_eq!(id("n12"), "n12");
+    assert_eq!(id("STATE_LINE7_AT40"), "STATE_LINE7_AT40");
+    assert_eq!(id("signal"), "\\signal\\");
+    assert_eq!(id("ends_"), "\\ends_\\");
+    let d = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let text = d.vhdl();
+    assert!(text.contains("entity \\gcd__count_i\\ is"), "{text}");
+    assert!(
+        text.contains("\\a__count_i\\ : in unsigned(5 downto 0)"),
+        "{text}"
+    );
+    assert!(text.contains("type state_type is (STATE_IDLE"), "{text}");
+    // A task system is Verilog only, for now.
+    assert_eq!(system_as_vhdl().code, "L1210");
+}
+
+#[test]
 fn every_fpga_code_is_explained() {
     for code in [
         "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206", "L1207", "L1208", "L1209",
+        "L1210",
     ] {
         let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code}"));
         assert!(text.contains("FPGA"), "{code}");

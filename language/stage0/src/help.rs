@@ -386,7 +386,7 @@ COMMANDS
                      prove: the IR a compiler with no range prover
                      writes
 
-  fpga <file.lane> [--top <function>] [-o <file.v>] [--proven] [--keep-checks]
+  fpga <file.lane> [--top <function>] [-o <file.v>] [--vhdl] [--proven] [--keep-checks]
       Writes synthesizable Verilog-2005 for one pure function, straight
       from the Lane IR (direct FPGA synthesis, LN-890). Every value is
       held at the width its range gives (`range 0 .. 120` is 7 bits).
@@ -403,6 +403,8 @@ COMMANDS
       channels as FIFOs, and time as `tick__flag`, one clock cycle set
       each unit of the program's clock (L1209).
       -o <file.v>    write it to a file
+      --vhdl         VHDL-2008 instead, for one function (L1210); Lane's
+                     names are extended identifiers, `\speed__metres_i\`
       --proven       refuse while the hardware keeps a check (L1205)
       --ram-from <n> arrays of n elements or more are block RAM: one
                      read and one write a cycle, a read a cycle late
