@@ -15182,7 +15182,7 @@ with `obsolete` and no `short` or `long` is read only as `-5`, and
 `--help` writes it as GNU does, `-WIDTH` (its placeholder).
 
 #### LN-2157: The order of two different options, and `argument(k)` in declared tools
-- Status: decision needed (built as (b), 7090bf3; `join`, `fmt`, and `pr` still read words, (c) not built)
+- Status: decision needed (built as (b), 7090bf3, two `chooses` on one option refused 4672554; `join`, `fmt`, and `pr` still read words, (c) not built)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1850, LN-2120
 
