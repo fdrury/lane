@@ -255,12 +255,15 @@ array port (LN-2050), record port names (LN-2052), which arrays are
 block RAM (LN-2053), how unrolling and the serial divider are asked for
 (LN-2054, LN-2055), how time reaches a task system (LN-2056), how
 timing is reported (LN-2059): each module's header estimates its
-deepest cycle's logic depth, and design notes 13.12 gives nextpnr's
-MHz for the examples; and Lane's names in VHDL (LN-2060).
+deepest cycle's logic depth, and `--report` gives Yosys's cells and
+nextpnr's MHz when they are installed; Lane's names in VHDL (LN-2060);
+and how a clock target is met (LN-2061): `--clock 50MHz` splits a
+loop's cycles that the estimate finds too deep, or makes a deep divider
+serial, as Vitis HLS schedules to a target clock.
 
-Not built yet: outcomes and text (LN-1805); a task system as VHDL
-(L1210); device registers and the other tasks L1209 refuses (LN-2057); the
-proof-line comparators a development build keeps (LN-1806); a clock
-target and pipelining (LN-1808); proving the proof lines in `--proven`
+Not built yet: outcomes and text (LN-1805); device registers and the
+other tasks L1209 refuses (LN-2057); the proof-line comparators a
+development build keeps (LN-1806); pipelining a design with no loop
+(LN-1808); proving the proof lines in `--proven`
 (LN-1809); and the IR carrying a parameter's size and a record field's
 range (LN-2051).

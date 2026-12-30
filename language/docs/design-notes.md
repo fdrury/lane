@@ -6642,8 +6642,47 @@ range's.
   is not counted, which is why the producer and consumer, its FIFO
   logic around a 15-level step, is slower than `weighted`.
 
-  No clock target and no pipelining yet (LN-1808): the serial divider is
-  the one way to a faster clock, asked by hand.
+- **Report.** `lane fpga --report` runs Yosys and nextpnr when they
+  are installed (found as `$LANE_YOSYS`, `$LANE_NEXTPNR_ICE40`,
+  `$LANE_NEXTPNR_ECP5`, on the path, or where `pip install --user`
+  puts YoWASP's builds) and writes, to standard error, each part's
+  LUTs, carries, FFs, block RAM and DSPs and its clock rate, then the
+  estimate; without them, the estimate alone (LN-2059). `--part` picks
+  the parts: `ice40-up5k`, `ice40-hx8k`, `ecp5-25k`, `ecp5-85k`
+  (`ice40-up5k` and `ecp5-25k` without it):
+
+  ```
+  Report for `gcd__count_i`:
+    ice40-up5k: 102 LUT4, 64 SB_CARRY, 23 FF, 0 block RAM, 0 DSP; 12.78 MHz
+    ecp5-25k: 80 LUT4, 51 CCU2C, 23 FF, 0 block RAM, 0 DSP; 31.99 MHz
+  ```
+- **Clock target.** `--clock 50MHz` (or `20ns`) asks for a clock rate
+  on the first `--part` (the UP5K by default). The estimate gives a
+  cycle's delay as a fixed part and a part a level, fitted to nextpnr
+  (8 ns and 2.9 ns a level on the UP5K, 3 ns and 1.2 ns on an ECP5),
+  so 50 MHz allows 4 levels on the UP5K. When the deepest path is a
+  divider, in a design with a loop, the divisions are made serial; then
+  a cycle still too deep is split at half its levels, the values its
+  second half needs held in registers (`reg_cut...`), each such pass a
+  cycle longer; the header and standard error say whether the estimate
+  meets the target and, if not, where the deepest path is and what
+  takes most of it. A design with no loop keeps its timing, which is
+  its interface, and is only reported (LN-2061). Measured with
+  `--report`:
+
+  | Design | Changed | iCE40 UP5K MHz | ECP5 MHz | UP5K FF |
+  |---|---|---|---|---|
+  | `weighted` | nothing | 35.0 | 88.8 | 41 |
+  | `weighted --clock 25MHz` | 1 cycle split | 34.2 | 86.5 | 50 |
+  | `weighted --clock 50MHz` | 4 cycles split | 66.7 | 153.4 | 67 |
+  | `weighted --clock 100MHz` | 5 cycles split, still missed | 61.8 | 146.3 | 71 |
+  | `gcd` | nothing | 12.8 | 32.0 | 23 |
+  | `gcd --clock 25MHz` | the divider made serial | 50.3 | 147.2 | 56 |
+
+  At 100 MHz the estimate says 59.9 MHz and names the last path, a
+  3-by-8-bit multiplication in one cycle. Every split design stays
+  under the differential tests, its answers the VM's and its VHDL's
+  cycle counts the gates'.
 - **VHDL.** `lane fpga --vhdl --top <function>` writes the same graph
   as VHDL-2008: an entity with the same ports, `unsigned` where the
   range starts at 0 or above, `signed` otherwise, `std_logic` for a
@@ -6651,7 +6690,8 @@ range's.
   as Verilog would size it; the states an enumerated type; block RAM a
   synchronous write and a registered read. Lane's names keep their
   `__` as extended identifiers, `\speed__metres_i\` (LN-2060). A task
-  system is Verilog only for now (L1210). Synthesized through GHDL 6.1
+  system is VHDL too (`lane fpga <file> --vhdl`), the same circuit, each
+  step an entity (LN-2062). Synthesized through GHDL 6.1
   (`ghdl --synth --out=verilog`) and Yosys, the VHDL gives the
   Verilog's circuit within a few cells, block RAM included:
 
@@ -6739,10 +6779,10 @@ range's.
   port (LN-2050), record port names (LN-2052), which arrays are block
   RAM (LN-2053), how unrolling and the serial divider are asked for
   (LN-2054, LN-2055), how time reaches a task system (LN-2056), how
-  timing is reported (LN-2059), and Lane's names in VHDL (LN-2060).
-- **Not built yet** (LN-1805): outcomes, text, a task system as VHDL
-  (L1210), a clock target and pipelining (LN-1808), and the tasks L1209
-  refuses (LN-2057).
+  timing is reported (LN-2059), Lane's names in VHDL (LN-2060), and how
+  a clock target is met (LN-2061).
+- **Not built yet** (LN-1805): outcomes, text, pipelining a design with
+  no loop (LN-1808), and the tasks L1209 refuses (LN-2057).
 
 ---
 

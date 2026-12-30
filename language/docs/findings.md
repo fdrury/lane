@@ -14279,7 +14279,7 @@ so a port carries the same code as a CAN signal or a register field.
 Recommended: (a) inside, and (c) at ports where an encoding exists.
 
 #### LN-1804: Verilog first, VHDL later
-- Status: decision needed (built as (b) for one function, `lane fpga --vhdl`, e6e6747; a task system is Verilog only, L1210)
+- Status: decision needed (built as (b), `lane fpga --vhdl`: one function in e6e6747, a task system in b35b788, LN-2062)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14328,7 +14328,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: open (each module's header estimates its logic depth, LN-2059, 6b76fa0)
+- Status: fixed in part (b35b788): `--clock 50MHz` splits a loop's cycle that the estimate finds too deep, makes a deep divider serial, and names the path that still misses (LN-2061); a design with no loop is never pipelined
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -15274,7 +15274,7 @@ started. The second option, working out each step's longest job in
 cycles, waits on LN-2056 (b).
 
 #### LN-2059: How the FPGA target reports timing
-- Status: decision needed (built as (a), 6b76fa0)
+- Status: decision needed (built as (a), 6b76fa0; (b), the recommendation, built too at the coordinator's request, b35b788: `--report`, falling back to (a) when the tools aren't there)
 - Source: building LN-1808, 2026-12-30
 - Rules: LN-890; related LN-1808
 
@@ -15317,3 +15317,63 @@ names would become one; (c) a spelled-out separator
 basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
 Recommended: (a), as names are Lane's meaning, with (b) behind an
 option if a vendor tool refuses them.
+
+#### LN-2061: How a clock target is met
+- Status: decision needed (built as (a), b35b788)
+- Source: building LN-1808, 2026-12-30
+- Rules: LN-890, LN-1808; related LN-2055, LN-2059
+
+`lane fpga --clock 50MHz` (or `20ns`) asks for a clock rate on a part
+(`--part`, the iCE40 UP5K by default). As built: the logic depth
+estimate (LN-2059) gives each cycle's delay as a fixed part and a part
+a level, fitted to nextpnr (8 ns and 2.9 ns a level on the UP5K, 3 ns
+and 1.2 ns on an ECP5), so 50 MHz allows 4 levels on the UP5K. Then:
+when the deepest path is a divider in a design with a loop, the
+divisions are made serial (LN-2055); then, while a cycle is deeper than
+allowed, it is split at half its levels, the values the second half
+needs held in registers, each such pass a cycle longer; last, the
+header and standard error say whether the estimate meets the target
+and, if not, where the deepest path is and what takes it (`the loop at
+line 31 (STATE_LINE31_AT47), and 21 of its levels are a division of a
+7-bit value by a 7-bit value`). A design with no loop keeps its timing,
+which is its interface, and is only reported. Measured, `weighted` at
+`--clock 50MHz` went from 35 to 67 MHz on the UP5K (89 to 153 MHz on
+an ECP5); at `--clock 100MHz` the estimate said 59.9 MHz, a miss, and
+nextpnr 61.8. The estimate is coarse all the same: the routing of a
+small design varies, which `--report` shows. Options: (a) as built, by the estimate; (b) by place and route:
+split, run nextpnr, and split again until the measured clock meets the
+target, slow but exact; (c) only report, never change the design.
+Vitis HLS schedules operations into cycles from delay tables to a
+target clock, as (a) does more coarsely; Bluespec, Chisel and Clash
+leave registers to the designer, as (c) does; Vivado and Quartus retime
+registers after placement, as (b) would. Recommended: (a), with (b) as
+`--clock ... --report` once it proves worth its time.
+
+#### LN-2062: A task system as VHDL
+- Status: fixed (b35b788)
+- Source: building LN-1804, 2026-12-30
+- Rules: LN-890, LN-1804, LN-2060
+
+`lane fpga --vhdl` refused a program's task system (L1210). It now
+writes the same circuit as VHDL-2008: each step an entity, the top an
+entity that instantiates them, a FIFO's next items worked out in
+variables in its clocked process (VHDL's signals in a process take
+their value only after it). Every task test runs the VHDL in GHDL on
+the gates' schedule and checks the same watched values at the same
+instants and the same overran, late and fault flags. Synthesized
+through GHDL and Yosys for an iCE40, the sensor and controller take
+101 LUT4, 53 carries and 120 FFs, as the Verilog does; the producer and
+consumer 293, 76 and 112, against 283, 73 and 112. L1210 is retired.
+
+#### LN-2063: The regex linear-time test fails when the machine is busy
+- Status: open
+- Source: building LN-2061, 2026-12-30
+- Rules: none
+
+`regex::tests::a_pathological_pattern_runs_in_linear_time` times a
+search of 2,000 characters and one of 20,000 and asks that the second
+take under 40 times as long plus 50 ms. With five builds and nextpnr
+runs sharing the machine, it failed once in a full `cargo test
+--release` and passed when run again alone. Expected: a check that
+counts steps (the matcher's work) rather than wall time, or a margin
+that holds under load.
