@@ -1596,7 +1596,7 @@ and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
 Recommended: (a), which the coreutils need.
 
 #### LN-242: Arguments of different shapes
-- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); `bare` and lists of numbers built (7fe660a); outcome options are not built (LN-1854, LN-2146)
+- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); `bare` and lists of numbers built (7fe660a); outcome options built (54a5d5f); fixed point is not (LN-1854, LN-2146)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
 - Rules: R57, R80, R82, R38
 
@@ -14082,7 +14082,7 @@ The changes from the proposal's section 4.2, to fit today's Lane:
   `--help` (LN-243).
 
 #### LN-1854: What isn't built of LN-242 and LN-243
-- Status: open, in part: all but two built (7fe660a); also value words, `adds`, and `chooses` (ebadcc0, 7090bf3); fixed point and outcome options are left, LN-2146
+- Status: open, in part: all but fixed point built (7fe660a, 54a5d5f); also value words, `adds`, and `chooses` (ebadcc0, 7090bf3); fixed point is left, LN-2146
 - Source: building LN-198, 2026-12-25
 - Rules: R57, R82; LN-242, LN-243
 
@@ -14098,10 +14098,9 @@ into a list of numbers; an option that must be given, `missing "..."`
 LN-2143); and `write_usage_error(message)`, for a usage error the program
 finds itself (LN-2148). Beyond the list: a choice option whose value names
 a member (LN-2154), options that add a word to a list (LN-2155), and
-options that choose a member of another field (LN-2157). Not built yet:
-- outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`);
-- fixed point (`_q`) as a value.
-Each is refused when written, with L1241, never ignored (LN-2146).
+options that choose a member of another field (LN-2157). Outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`), are
+built too (LN-2146). Not built yet: fixed point (`_q`) as a value, refused
+when written, with L1241, never ignored (LN-2146).
 
 #### LN-1855: A constant can't hold a view of a record's array
 - Status: open
@@ -15007,16 +15006,27 @@ invalid UTF-8 unless the field is an `OsString`; GNU reads bytes.
 Recommended: (a) until LN-170; a tool that takes any bytes declares a
 word record instead.
 
-#### LN-2146: Fixed-point values and outcome options are still not built
-- Status: open
+#### LN-2146: Fixed-point values are still not built
+- Status: open, in part: outcome options built (54a5d5f); fixed point is left
 - Source: building LN-1854, 2026-12-30
-- Rules: LN-1854, LN-182
+- Rules: LN-1854, LN-182, LN-242
 
-Of LN-1854's list, two are left: fixed point (`_q`, which `sleep 0.5`
-would need; no coreutils tool here reads one), and outcome options with
-`conflict` and `missing` (`cut -b | -c | -f`). Each is still refused with
-L1241 when written. `cut` can be declared without them: three nullable
-words, and its own checks through `write_usage_error`, in GNU's order.
+Outcome options are built as LN-242 (a) and the proposal's section 4.8
+have them: an option whose type is an outcome, each member giving one
+word and listing the options that give it, with `missing "..."` (GNU's
+words when none is given, required) and `conflict "..."` (GNU's words
+when a second is given; without it the last one wins). L1256 for misuse.
+
+    option selection__cut_selection {
+        conflict "only one type of list may be specified";
+        missing "you must specify a list of bytes, characters, or fields";
+        BYTES__CUT_SELECTION { short "-b"; long "--bytes"; placeholder "LIST"; }
+        FIELDS__CUT_SELECTION { short "-f"; long "--fields"; placeholder "LIST"; }
+    }
+
+Left: fixed point (`_q`, which `sleep 0.5` would need; no coreutils tool
+here reads one), still refused with L1241 when written. It waits on how
+a decimal word is read into a type's `delta` (LN-182).
 
 #### LN-2147: Ten more tools read `argument(k)` through common code
 - Status: open, in part: 9 of the 10 declared (55461dc, 53ed612, 3b0e733); `b2sum` checks `-l` as GNU does, as it reads it, before a later bad option, which a declared command can't
@@ -15210,7 +15220,7 @@ set two variables in one `case`; `argparse` needs a custom `Action`;
 (b) for the first three; the rest need the words' positions, (c).
 
 #### LN-2158: What changed in the converted tools where no compare case looks
-- Status: open
+- Status: open, in part (`cut` 16d473b, `nl` 26f1bf7, and `join` 21bd981 fixed as (b))
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1859, LN-2120
 
@@ -15226,13 +15236,17 @@ case looks, tool by tool:
 - `tr`: a set longer than 65,536 bytes stops with L1011 (LN-2153).
 - `fold`: `-w0 -w5` is taken (GNU too), and a width out of range lacks
   GNU's ": Numerical result out of range".
-- `cut`: `-f1 -f1 -f1` says "--fields given more than 2 times", not GNU's
-  "only one list may be specified".
-- `nl`: only the last `-b`, `-h`, `-f`, `-w`, or `-n` is checked, so
-  `nl -b x -b a` runs where GNU stops.
+- `cut`: the lists are one outcome option (LN-2146), so a second list is
+  GNU's "only one list may be specified" (16d473b); with no list, `-d ab`
+  now says GNU's missing-list message, where GNU names the bad delimiter
+  first.
+- `nl`: each of `-b`, `-h`, `-f`, `-w`, and `-n` is a small list, so
+  every value given is checked and `nl -b x -b a` stops as GNU does
+  (26f1bf7); more than its count is a usage error.
 - `split`: `-3a5` is refused ("option -a after digits is not supported
   yet"); `-3d -x` gives decimal suffixes, GNU hex.
-- `join`: `-2 2 -j 1` says "incompatible join fields 0, 1", GNU "1, 0".
+- `join`: `-1`, `-2`, and `-j` choose which came last (LN-2157), so
+  `-2 2 -j 1` says GNU's "incompatible join fields 1, 0" (21bd981).
 - `sort`, `nl`, `factor`: declare `-0` as `unsupported` so that `-5` is
   an invalid option as in GNU, not an operand (LN-1861); `-0` itself now
   says "not supported yet".
@@ -15251,8 +15265,8 @@ case looks, tool by tool:
   the hidden `---disable-inotify` is unknown; `--help` lists `-NUM`,
   `-l`, `-b`.
 Options: (a) keep these, each listed in the tool's README row; (b) fix
-each in the tool or the command. Recommended: (b) for `nl` (a list
-checks every value) and `join` (the message), (a) for the rest.
+each in the tool or the command. Recommended: (b) for `cut`, `nl`, and
+`join` (built), (a) for the rest.
 
 #### LN-2159: `printf`, `test`, and `[` need words without a size
 - Status: open
