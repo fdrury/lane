@@ -701,7 +701,7 @@ fn the_lane_version_warns_then_refuses() {
         err.contains("warning[L0887]") && err.contains("built with Lane 9.9.9"),
         "{err}"
     );
-    let (_, err, code) = f.lane(".", &["check", "hello.lane", "--proven"]);
+    let (_, err, code) = f.lane(".", &["check", "hello.lane", "--checks", "none"]);
     assert_eq!(code, 65);
     assert!(err.contains("error[L0887]"), "{err}");
 }

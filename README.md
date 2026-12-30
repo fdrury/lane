@@ -89,7 +89,7 @@ the names, `.recipe` files, ranges, contracts, and proof lines), the
 bakery, the Lane IR virtual machine, and a native back end that writes
 Windows and Linux x86-64 executables itself (no C compiler or linker).
 Run-time checks stand in for what the prover can't yet show, and
-`--proven` builds refuse any that remain.
+`--checks none` builds refuse any that remain.
 
 ## Contributing
 

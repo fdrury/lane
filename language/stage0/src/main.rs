@@ -2,9 +2,9 @@
 //!
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
-//!   lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
+//!   lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
-//!   lane timing <file.lane> [--target <target>] [--proven]
+//!   lane timing <file.lane> [--target <target>] [--checks needed|all|none]
 //!   lane test [<file.lane> | <folder>]...
 //!   lane fetch [<folder>]
 //!   lane ir <file.lane> --main <procedure>
@@ -20,6 +20,7 @@ mod bakery;
 mod bitpack;
 mod builtins;
 mod check;
+mod checks_option;
 mod collections;
 mod command;
 mod debug;
@@ -51,6 +52,7 @@ mod parser;
 mod process;
 mod project;
 mod proofcheck;
+mod qualified;
 mod ranges;
 mod recursion;
 mod regex;
@@ -127,6 +129,7 @@ mod tests_wide;
 #[cfg(test)]
 mod tests_wrapping;
 mod timing;
+mod type_alias;
 mod typed;
 mod types;
 mod units;
@@ -217,13 +220,30 @@ pub fn parse_file(source: &str, file: u16) -> Parsed {
 
 /// `parse_file`, with the bakery's nesting and operator limits (LN-525).
 pub fn parse_file_with(source: &str, file: u16, limits: &limits::Limits) -> Parsed {
+    parse_file_rewritten(source, file, limits, &mut |_| {})
+}
+
+/// `parse_file_with`, with `rewrite` given the tokens before they are
+/// parsed: a type renamed on a `use` line is mapped back to its own name
+/// in every name of the file (LN-1340, `type_alias::rewrite`).
+pub fn parse_file_rewritten(
+    source: &str,
+    file: u16,
+    limits: &limits::Limits,
+    rewrite: &mut dyn FnMut(&mut Vec<lexer::Token>),
+) -> Parsed {
     let mut diags = Vec::new();
     let mut comment_lines = Vec::new();
-    let tokens = lex_file(source, file, &mut diags, &mut comment_lines);
+    let mut tokens = lex_file(source, file, &mut diags, &mut comment_lines);
+    rewrite(&mut tokens);
     let mut p = parser::Parser::new(&tokens)
         .with_source(source)
         .with_limits(limits);
     let program = p.parse_program();
+    // LN-006: a name qualified by its module names one of the file's
+    // imports.
+    p.diags
+        .extend(qualified::check(&program.uses, &p.qualified));
     // A text left open swallows what closed the statement (`)`, `;`):
     // the syntax errors on its line and the next follow from it, and are
     // not reported again (LN-1499).
@@ -910,7 +930,7 @@ fn run_ir_command(args: &[String]) -> ExitCode {
         None => (args, &[][..]),
     };
     let [file] = args else {
-        eprintln!("usage: lane run --ir <file.ir> [-- arguments...]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        eprintln!("usage: lane run --ir <file.ir> [-- arguments...]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --checks all`)");
         return ExitCode::from(diag::exit::USAGE);
     };
     let read = match read_ir_file(file) {
@@ -943,6 +963,29 @@ fn run_ir_command(args: &[String]) -> ExitCode {
 
 /// `lane ir <file.lane> --main <procedure>`: the Lane IR every engine
 /// runs or compiles, written out (`ir/print.rs`).
+/// `--checks needed|all|none` at `args[k]` (LN-1334), or the exit code
+/// of its usage message; `none` only where `takes_none` (a command that
+/// can refuse to build).
+fn checks_or_usage(
+    args: &[String],
+    k: usize,
+    command: &str,
+    takes_none: bool,
+) -> Result<checks_option::Checks, ExitCode> {
+    match checks_option::read(args, k) {
+        Some(Ok(checks_option::Checks::None)) if !takes_none => {
+            eprintln!("`{command} --checks none`: a proven build is one `lane check --checks none` or `lane build --checks none` makes, refused while a run-time check remains unproven; `{command}` takes `--checks needed` or `--checks all` (LN-1334)");
+            Err(ExitCode::from(diag::exit::USAGE))
+        }
+        Some(Ok(checks)) => Ok(checks),
+        Some(Err(message)) => {
+            eprintln!("{message}");
+            Err(ExitCode::from(diag::exit::USAGE))
+        }
+        None => Err(usage()),
+    }
+}
+
 fn ir_command(args: &[String]) -> ExitCode {
     let mut file = None;
     let mut entry = None;
@@ -954,12 +997,13 @@ fn ir_command(args: &[String]) -> ExitCode {
             ("--main", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(o.clone()),
             ("--target", Some(t)) => target = Some(t.clone()),
-            ("--keep-checks", _) => {
-                // Every run-time check kept, as a compiler with no range
-                // prover writes the IR (LN-1129).
-                ranges::set_keep_checks(true);
-                k += 1;
-                continue;
+            // `--checks all`: every run-time check kept, as a compiler
+            // with no range prover writes the IR (LN-1129, LN-1334).
+            ("--checks", _) | ("--keep-checks", _) | ("--audit-checks", _) | ("--proven", _) => {
+                match checks_or_usage(args, k, "lane ir", false) {
+                    Ok(checks) => checks.apply(),
+                    Err(code) => return code,
+                }
             }
             (f, _) if file.is_none() && !f.starts_with('-') => {
                 file = Some(f.to_string());
@@ -1081,7 +1125,7 @@ fn run_scenario(
     }
 }
 
-/// `lane timing <file.lane> [--target <target>] [--proven]` (section 4.3
+/// `lane timing <file.lane> [--target <target>] [--checks none]` (section 4.3
 /// of the concurrency proposal): each function's WCET, and for a program
 /// with tasks each step's WCET against its budget and each task's
 /// response time against its deadline (`timing::report`).
@@ -1097,9 +1141,13 @@ fn timing_command(args: &[String]) -> ExitCode {
                 target = Some(t.clone());
                 k += 2;
             }
-            ("--proven", _) => {
-                proven = true;
-                k += 1;
+            ("--checks", _) | ("--proven", _) | ("--keep-checks", _) | ("--audit-checks", _) => {
+                // `--checks none`: a proven build's timing (LN-1334).
+                match checks_or_usage(args, k, "lane timing", true) {
+                    Ok(checks) => proven = checks.proven(),
+                    Err(code) => return code,
+                }
+                k += 2;
             }
             (f, _) if file.is_none() && !f.starts_with("--") => {
                 file = Some(args[k].clone());
@@ -1188,7 +1236,7 @@ pub fn no_main_of(loaded: &project::Loaded, command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane debug --dap\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven] [--keep-checks] [--debug-info[=embedded]]\n  lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n  lane timing <file.lane> [--target <target>] [--proven]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--checks needed|all|none [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane debug --dap\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]\n  lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n  lane timing <file.lane> [--target <target>] [--checks needed|all|none]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--checks needed|all]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -1298,20 +1346,16 @@ fn command() -> ExitCode {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
                     ("--main", Some(e)) => entry = Some(e.to_string()),
                     ("--target", Some(t)) => target = Some(t.to_string()),
-                    ("--audit-checks", _) => {
-                        // Every check the ranges left out is evaluated
-                        // anyway; one that fails is a soundness failure.
-                        ranges::set_audit(true);
-                        k += 1;
-                        continue;
-                    }
-                    ("--keep-checks", _) => {
-                        // Every check kept, whatever the ranges prove
-                        // (LN-1129).
-                        ranges::set_keep_checks(true);
-                        k += 1;
-                        continue;
-                    }
+                    // `--checks all`: every check kept, whatever the
+                    // ranges prove, and one they proved that fails is a
+                    // bug in `lane` (L1090, LN-1334).
+                    ("--checks", _)
+                    | ("--keep-checks", _)
+                    | ("--audit-checks", _)
+                    | ("--proven", _) => match checks_or_usage(args, k, "lane run", false) {
+                        Ok(checks) => checks.apply(),
+                        Err(code) => return code,
+                    },
                     _ => return usage(),
                 }
                 k += 2;
@@ -1407,7 +1451,16 @@ fn command() -> ExitCode {
                         }
                         i += 1;
                     }
-                    "--proven" => proven = true,
+                    "--checks" | "--proven" | "--keep-checks" | "--audit-checks" => {
+                        // `--checks none`: compile it as a proven build
+                        // would (R115, LN-1334); `all` checks as `needed`
+                        // does, since nothing is built or run.
+                        match checks_or_usage(&args, i, "lane check", true) {
+                            Ok(checks) => proven = checks.proven(),
+                            Err(code) => return code,
+                        }
+                        i += 1;
+                    }
                     "--main" => {
                         let Some(e) = args.get(i + 1) else {
                             return usage();
@@ -1461,7 +1514,7 @@ fn command() -> ExitCode {
                 if proven && start.is_none() && !loaded.has_tasks {
                     eprintln!(
                         "{}: a proven build compiles what the program's main procedure reaches",
-                        no_main("lane check --proven")
+                        no_main("lane check --checks none")
                     );
                     return ExitCode::from(diag::exit::USAGE);
                 }

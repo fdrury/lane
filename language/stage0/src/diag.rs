@@ -1453,7 +1453,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       compiling, with more characters than the capacity it is stored in is this error: \
       `variable code__text[2__count_i] := \"abc\";` is this error. Text whose length is \
       known only when the program runs is checked then (L1011) in a development build, \
-      and a proven build (`--proven`) refuses to build until it is proved to fit. Fix: \
+      and a proven build (`--checks none`) refuses to build until it is proved to fit. Fix: \
       declare a larger capacity, or store a shorter view.",
     ),
     (
@@ -2113,7 +2113,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1090",
         "Soundness failure: a check proved never to fail fails (audit)",
-        "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \
+        "`lane run --checks all` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \
       every run-time check the range analysis left out because it proved the check can never \
       fail: range checks, the overflow, division, and bounds checks native code leaves out \
       (R100). One that fails here is a bug in the compiler's analysis, not in the program: \
@@ -2410,7 +2410,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       SPARK's `Loop_Variant` and Dafny's `decreases` are. Bounded by construction are a \
       for-each, a guard `loop_x.restarts() < N`, and a counter compared with a limit, \
       whose passes the compiler counts itself. A development build warns, since the \
-      program may still end; `lane check --proven` and `lane build --proven` refuse it. \
+      program may still end; `lane check --checks none` and `lane build --checks none` refuse it. \
       The measure, like a loop's `-- invariant`, names only what is in scope where the \
       loop starts: values declared before its `start` line, never one its block declares \
       (that one is L0605, whose help writes its value in the measure when it can, \
@@ -3317,7 +3317,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       expressions and no constants: the bakery holds data, never a build script (R34). \
       Every key has a default, so an empty bakery is valid. Each kind and key is written \
       once; a misspelt one names the nearest. There are two profiles only, development and \
-      proven (`--proven`), so there is no `profile` block (LN-524).",
+      proven (`--checks none`), so there is no `profile` block (LN-524).",
     ),
     (
         "L0884",
@@ -3465,7 +3465,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Another Lane version",
         "The bakery's `project` block names the exact Lane version the project is built with \
       (`lane: \"0.0.1\",`, LN-523), for bit-for-bit builds and the configuration index. With \
-      another compiler, a development build warns and goes on; a proven build (`--proven`) \
+      another compiler, a development build warns and goes on; a proven build (`--checks none`) \
       refuses. Go's `go` line, Cargo's `rust-version`, and Zig's `minimum_zig_version` are \
       minimums; Lane's is exact.\n\
       Fix: build with the version the bakery names, or change `lane` once the project builds \
@@ -3742,10 +3742,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       senders), and T_j a higher task's period or separation. Priorities come from \
       deadlines, every interrupt first (LN-506). This task's response time may be longer \
       than its deadline (R115). Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: give the task a longer deadline (at most its period), or the tasks above it \
       smaller budgets or longer periods or separations.",
@@ -3760,10 +3760,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`cycles_per__microseconds: 100,` in a `target` block). The kernel stops a job that \
       runs past its budget (LN-508), so a step whose WCET is longer may be stopped on its \
       longest path. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: give the task a larger budget in the bakery, or make the step do less on its \
       longest path (`lane timing` lists its loops and their bounds).",
@@ -3779,10 +3779,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       at most its stated depth (R5). A loop with none of these, an array whose size isn't \
       known when compiling, or a jump the analysis can't follow leaves the step's WCET with \
       no bound, and the message names it. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: write the loop's measure first in its block, `-- decreases ...;`, or bound it \
       with `.restarts() < N`, or give the array a fixed size.",
@@ -3940,19 +3940,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0853",
         "Unproven check in a proven build",
-        "A proven build (`lane build --proven`, or `lane check --proven --main \
-      <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
+        "A proven build (`lane build --checks none`, or `lane check --checks none \
+      --main <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
       be proven never to fail, so it is left out of the code (R100). This one remains, so \
       the build is refused and nothing is written. The message gives the check's kind \
       (range, bounds, overflow, division, length, file, contract, ...), its code (L1020, \
       L1001, L1009, ...), and why it couldn't be proven; for a range check, the stored \
       value's interval against the declared range, as `lane ranges` shows it. A statement \
-      that stops every time it runs is listed too. A development build (without \
-      `--proven`) keeps these checks and runs as before; `lane build --listing` shows \
+      that stops every time it runs is listed too. A development build (with \
+      `--checks needed`) keeps these checks and runs as before; `lane build --listing` shows \
       every check kept or left out. With `--format json` each is a JSON diagnostic.\n\
       Fix: make the check provable (a range that proves the value fits, an index the \
       compiler can prove inside the array, a divisor whose range excludes zero), or keep \
-      developing without `--proven`. Overflow checks stay until results are proven to \
+      developing with `--checks needed`. Overflow checks stay until results are proven to \
       fit from the operands' ranges (R86).",
     ),
     (
@@ -4195,7 +4195,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       itself, as IEEE 754 says. The check is left out where the operand's form shows it is \
       never below zero (a square `x * x`, a sum, product or quotient of such values, a \
       module constant at least zero, or another square root), since floats have no ranges \
-      yet (LN-623); a `--proven` build refuses any other (L0853). Compared: C's `sqrt` \
+      yet (LN-623); a `--checks none` build refuses any other (L0853). Compared: C's `sqrt` \
       returns NaN and may set `errno`, Rust's `f64::sqrt` returns NaN, and Ada raises \
       `Argument_Error`, a stop as here; SPARK must prove the operand at least zero.",
     ),
@@ -4264,13 +4264,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1205",
         "A proven FPGA build with a check left",
-        "`lane fpga --proven` builds hardware with no run-time check: every check the \
+        "`lane fpga --checks none` builds hardware with no run-time check: every check the \
       ranges can't prove, and every proof line, would be a `fault__flag` output, and a \
       proven build (R115) has none. This error lists the checks the hardware would \
       still carry: a division whose divisor can be 0, a store outside a range, an \
       index outside its array.\n\
       Fix: prove each check, as for a proven processor build (guard the division, \
-      narrow the range, add a `requires`), or build without `--proven`, which keeps \
+      narrow the range, add a `requires`), or build with `--checks needed`, which keeps \
       them as `fault__flag`: a sticky output set when one fails, the result then 0.",
     ),
     (
@@ -4390,7 +4390,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0872",
         "Built-in not allowed in a proven build",
-        "A proven build (`--proven`, R115) allows no built-in that stops the program when \
+        "A proven build (`--checks none`, R115) allows no built-in that stops the program when \
       the world outside fails it (LN-223): `read_file` and `file_length` stop when a file \
       can't be read, and `argument(position)` when an argument is longer than 65_536 \
       bytes. Such a failure is not a check the compiler could prove never fails; it \
@@ -4648,6 +4648,71 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       choice members (`FRONT__WHEEL_STATE`, `AND__GATE`). Names are case-insensitive (R28), \
       so `wheel_state` is the same name: a capital is a style warning, whose help gives \
       the lower-case name, and the formatter will enforce it.",
+    ),
+    (
+        "L1380",
+        "Keyword casing",
+        "Keywords are written in lower case (R93, LN-1481): `true`, `if`, `end`, `requires`. \
+      Keywords ignore case as names do (R28), so `True` is still `true` and the program \
+      means the same; a capital is a style warning, as a name's case is (L0901, L0902, \
+      L0906), and its help gives the lower-case word. A word that isn't a keyword where it \
+      stands (`requires` outside a proof line) is a name, and is not warned of here. \
+      Elsewhere: Ada and Pascal ignore a keyword's case and say nothing; C, Rust and Python \
+      are case-sensitive, so `True` is another word from `true` (in Python it is the \
+      literal, and `true` a name); Lane keeps Ada's reading \
+      and warns, so one spelling is seen everywhere.",
+    ),
+    (
+        "L1381",
+        "A module path no `use` line imports",
+        "A name may be qualified by the module it is imported from, `parsing::f(x)` or \
+      `common::parsing::f(x)` (LN-006): the path before the item's name is the end of a \
+      module path one of the file's `use` lines imports (`use local common::parsing { f };`, \
+      or for a library `use lib geodesy::distance { ... }`, so `distance::`). This path is \
+      the end of none, so it names no module the file knows. The qualified name means \
+      exactly what the name alone means; it says where the item comes from, and imports \
+      nothing.\n\
+      Fix: import the item on a `use` line, and qualify it by that line's module, or write \
+      the name alone. Elsewhere: Rust's `use common::parsing;` then `parsing::f()` makes \
+      every public item reachable through the module; Ada's `with Parsing;` then \
+      `Parsing.F (X)` does the same. Lane lists each item it imports (R26), so the path is \
+      a reminder at the call, never a way in.",
+    ),
+    (
+        "L1382",
+        "A module path two `use` lines end in",
+        "A qualified name's path is the end of the module path of more than one of the \
+      file's `use` lines (LN-006): `parsing::f(x)` with both `use local a::parsing { ... };` \
+      and `use local b::parsing { ... };`. The path must name one module.\n\
+      Fix: write more of the path, `a::parsing::f(x)`.",
+    ),
+    (
+        "L1383",
+        "A qualified item not on its module's `use` line",
+        "The module a qualified name's path names is imported, but its `use` line doesn't \
+      list the item (LN-006): every imported item is listed (R26), qualified or not, so \
+      `parsing::helper()` needs `helper` in `use local common::parsing { ..., helper };`. \
+      An item renamed with `as` (LN-668) is qualified by its new name, its only name in the \
+      file: after `{ digit_value__count_i as value_of__count_i }`, write \
+      `parsing::value_of__count_i(c)`.\n\
+      Fix: add the item to the line's list, or write the name the file knows it by.",
+    ),
+    (
+        "L1384",
+        "A type's new name that can't be used",
+        "A type imported from a module's `.liner` may be renamed on its `use` line, `use \
+      local common::parsing { text_span as span };` (LN-1340), and then every name in the \
+      file whose unit is the type is written with the new name: `first__span`, \
+      `parsed__span` for a routine giving one, `spans__span_queue`, and a choice's members \
+      (`PARK__GEAR` after `gear_state as gear`). Before the file is checked, each is mapped \
+      back to the type's own name, so the program has one type with one name. This new \
+      name can't be used: it has `__` (a type's name has none), it is the type's own name, \
+      it is already the new name of another type, or it is a type the file's recipes \
+      declare, which the mapping would hide.\n\
+      Fix: choose another new name, or import the type by its own. Elsewhere: Rust renames \
+      a type freely (`use a::TextSpan as Span;`) and Ada declares a subtype (`subtype Span \
+      is Parsing.Text_Span;`); neither has the type in its values' names, so neither \
+      renames anything else.",
     ),
     (
         "L0904",
