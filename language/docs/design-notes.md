@@ -5802,7 +5802,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   those that divide, are exact in 128 bits and rounded once; fixed-point
   values show their exact decimal. Nullable scalars and records carry a
   presence byte, and views of elements next to each other are an
-  address and lengths. binary32 floats run on the FPU
+  address and lengths, stored into by a copy or a fill. binary32 floats run on the FPU
   (FPv4-SP), with the VM's checks and its exact decimal in holes.
   Output and the exit status go through Arm semihosting, for
   debugging only, and a stop reports the VM's exact

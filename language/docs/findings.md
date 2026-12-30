@@ -14163,7 +14163,7 @@ STM32 and NXP files use; a patch file beside the SVD, so local fixes
 survive a new import.
 
 #### LN-1879: No bare-metal native target
-- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000) with binary32 floats on the FPU and bounded recursion (05921ab), nullable values, views, conversions and fixed point (782fdf7), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
+- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000) with binary32 floats on the FPU and bounded recursion (05921ab), nullable values, views, conversions and fixed point (782fdf7, 08611a3), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
 - Source: device registers build, 2026-12-25; LN-561, LN-511
 - Rules: R53
 
@@ -16169,7 +16169,7 @@ digits; Lane's product needs a delta, so one is taken. Recommended: (a).
 ## Thumb-2 target build
 
 #### LN-2000: The Cortex-M4 target compiles a subset of stage 0
-- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7)
+- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3)
 - Source: building LN-1879, 2026-12-30
 - Rules: R15, R53; LN-1879
 
@@ -16178,25 +16178,25 @@ target whose chip's core is a Cortex-M4) writes an ELF32 image for
 bare metal: a vector table, a reset handler, static memory only. It
 builds whole numbers (64-bit, in register pairs), flags, characters,
 bit patterns up to 64 bits, choices, fixed-size arrays (any rank) and
-texts, records, rows stored whole, contexts and loops, for-each over an
+texts, records, rows stored whole, lists of rows, contexts and loops, for-each over an
 array or a text, calls with the run-time checks the VM keeps
 (overflow, division, bounds, ranges, a text's fit, contracts with the
 calling line, shift counts, a bit pattern's width), binary32 floats on
 the FPU (LN-2004), recursion with its stated depth in the stack bound,
 unit conversions (those that divide too), fixed-point values with their
 exact decimal, nullable scalars and records, views whose elements are
-next to each other, text holes (with a format only when it changes
+next to each other (stored into by a copy or a fill), text holes (with a format only when it changes
 nothing, such as `exact`), and the exit status. Everything else is
 refused with L1300 naming what, never compiled wrong, and so is a kept
 check a template doesn't handle: binary64 floats (L1304), 128-bit whole
 numbers (which a `range ?` past 64 bits makes), a fixed-point product
 converted by a factor other than 1 or -1, collections, views with gaps,
-the text helpers and named text types, lists of arrays, tasks
+the text helpers and named text types, some lists of texts, tasks
 (LN-2005), files and the process built-ins.
 `programs_match_the_vm_on_the_cortex_m4` lists, each run, which test
 programs are built and which are refused and why. Expected: the subset
 grows to the x86-64 back end's, in that order of use: the text helpers
-and lists of arrays, collections, then 128-bit numbers through the
+and lists of texts, collections, then 128-bit numbers through the
 runtime.
 
 #### LN-2001: The memory map when no chip file names one

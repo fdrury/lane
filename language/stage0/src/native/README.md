@@ -187,8 +187,13 @@ shows `null` or the value, as the VM writes it. A view (R84) is the
 address of its first element and each dimension's length, in the
 frame: index brackets, then at most one range, then whole dimensions,
 so the elements are next to each other. Its bounds checks are the VM's
-(L1001, with the same messages). A view whose elements aren't next to
-each other, and a checked range over an array parameter, are refused.
+(L1001, with the same messages). A store into a view of a local array
+(`xs[a .. b] := ys;` or `:= { all := v };`) copies an array of the
+view's length (L1011 when the lengths differ) or fills every element.
+A view whose elements aren't next to each other, and a checked range
+over an array parameter, are refused. A whole row is stored as an
+array of the remaining dimensions; an array of records or texts is
+filled by copying the value into each element.
 
 **Calls.** AAPCS for scalars: each one (a whole number, flag,
 character, choice or bit pattern) is a double word, in an even register
