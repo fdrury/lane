@@ -14916,10 +14916,13 @@ GNU's `grep` writes "Usage: grep [OPTION]... PATTERNS [FILE]..." between
 "grep: invalid option -- 'Q'" and "Try 'grep --help' ...", for an
 unknown option, an unknown long option, and an option missing its
 value. A declared command writes only the first and the last, so the
-three cases in `compare.sh` are documented limits. Expected: a
-command's `usage` line, written after the error where the tool's GNU
-original writes it (LN-1854's `write_usage_error` covers the program's
-own usage errors, not these).
+three cases in `compare.sh` are documented limits. And GNU's `grep -m x`
+says "grep: invalid max count", where a command's `invalid` message is
+always followed by the word, "grep: invalid max count: 'x'" (as GNU's
+`head` writes it). Expected: a command's `usage` line, written after
+the error where the tool's GNU original writes it, and an `invalid`
+message that can leave the word out (LN-1854's `write_usage_error`
+covers the program's own usage errors, not these).
 
 #### LN-2082: Several compiled patterns take a static slot each
 - Status: decision needed (built as (a), 21c5e0c)
