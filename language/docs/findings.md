@@ -80,12 +80,13 @@ sits in the section where it was registered, whatever its ID):
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
-| FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
+| FPGA synthesis build | 1800-1809 | 4 | 5 | 0 | 1 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 1 | 6 | 0 | 2 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Coreutils command migration | 2120-2127 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 8 |
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
-| **Total** | | **361** | **101** | **115** | **528** | **9** | **1** | **5** | **1120** |
+| FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
+| **Total** | | **362** | **109** | **115** | **530** | **9** | **1** | **5** | **1131** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -14278,7 +14279,7 @@ so a port carries the same code as a CAN signal or a register field.
 Recommended: (a) inside, and (c) at ports where an encoding exists.
 
 #### LN-1804: Verilog first, VHDL later
-- Status: decision needed
+- Status: decision needed (built as (b) for one function, `lane fpga --vhdl`, e6e6747; a task system is Verilog only, L1210)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14290,7 +14291,7 @@ integers, which match Lane's ranges); (c) VHDL only. Recommended: (b),
 when a project asks for it.
 
 #### LN-1805: What the FPGA target doesn't build yet
-- Status: open
+- Status: open (mostly built: arrays and records at the ports in 2e7a1a1; block RAM and unrolling in bef651f; tasks, channels and shared values in 2feac8f; interrupts in 6b76fa0; VHDL for one function in e6e6747; left: outcomes, text, and the tasks L1209 refuses, LN-2057)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890; related LN-500
 
@@ -14315,7 +14316,7 @@ build drops it. Expected: the prover's facts passed on to the FPGA
 target, or the larger hardware of a development build said plainly.
 
 #### LN-1807: A division by a variable is one cycle of combinational logic
-- Status: open
+- Status: fixed (bef651f): `--divider serial` divides one bit a cycle in states of its own (LN-2055); the combinational divider stays the default
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14327,7 +14328,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: open
+- Status: open (each module's header estimates its logic depth, LN-2059, 6b76fa0)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -15097,3 +15098,222 @@ groups kept apart; (c) a capacity declared at the variable (LN-1836's
 (b)), so small patterns take less. Recommended: (b) when `grep -f` is
 built: a file of a hundred short patterns fits one program of 4096
 instructions, never a hundred slots.
+
+## FPGA phase 2 build
+
+Found while building the second phase of direct FPGA synthesis (LN-1805,
+LN-1807, LN-1808, design notes 13.12,
+[proposal](proposals/fpga-synthesis.md)), 2026-12-30.
+
+#### LN-2050: How an array reaches the FPGA module's ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, LN-1802
+
+An array parameter or result of the top function needs a port. As
+built, it is a memory inside the module with a memory-style port, the
+way a block RAM is wired: a parameter `xs__count_i` of 4 elements has
+`xs__count_i__address` (2 bits), `xs__count_i__data` and
+`xs__count_i__write__flag`, and is loaded one element a clock cycle
+before `start__flag` (a write while the machine is busy is ignored); a
+result has `doubled__count_i__address` in and `doubled__count_i__data`
+out, read after `done__flag`. Options: (a) as built, the shape of Vitis
+HLS's `ap_memory` port and of an Avalon-MM slave's `address`,
+`writedata` and `write`; (b) one port per element (`xs__count_i_e0` to
+`_e3`), as Clash flattens a `Vec`: simplest for 4 elements, unworkable
+for 1,000; (c) AXI4-Stream (`tvalid`, `tready`, `tdata`, `tlast`), the
+elements in order, as Vitis HLS's `axis` port: it plugs into vendor DMA
+but gives no random access to the result. Example: `function
+doubled__count_i(xs__count_i[] range 0 .. 9__count_i)` with `--
+requires xs__count_i.capacity() == 4__count_i;` loads in 4 cycles, runs
+in 5, and its result is read in 4. Recommended: (a), with a generated
+AXI4-Stream or AXI4-Lite wrapper later, as LN-1802 recommends for the
+handshake.
+
+#### LN-2051: The IR doesn't carry a parameter's required size or a record field's range
+- Status: open
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-322, LN-890
+
+The FPGA target reads the IR (13.11), but two facts its ports need are
+not in it: an array parameter's size, which Lane writes as `--
+requires xs__count_i.capacity() == 4__count_i;` (a parameter is always
+`[]`, R75), and a record field's declared range (`x__count_i range 0 ..
+99__count_i;`), which sets the field's port width. `lane fpga` reads
+both from the typed tree. A stage 1 compiler writing IR would get the
+rest of the FPGA target with no work of its own, but not these.
+Expected: the IR's record types carry each field's range, and a
+function's parameters carry the size a `requires` fixes.
+
+#### LN-2052: How a record's fields are named at the ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, R79
+
+As built, a record parameter or result is a port per field, named
+`<name>__<field>`: `p__point` gives `p__point__x__count_i` and
+`p__point__y__count_i`, each at the width of its field's range, and a
+result `moved__point` gives `moved__point__x__count_i`. Options: (a) as
+built, joined by Lane's own double underscore, so the type is still
+read from the end; (b) one underscore, `p__point_x__count_i`, as Chisel
+and SpinalHDL flatten a bundle (`io_p_x`) and Vitis HLS a struct
+(`p_x`), which reads as a different name; (c) a VHDL record type at the
+port, once VHDL is written (LN-1804). Recommended: (a).
+
+#### LN-2053: Which arrays become block RAM
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+A local array, or an array parameter or result, of 64 elements or more
+is block RAM; a smaller one is a register file. `lane fpga --ram-from
+<n>` moves the line (`--ram-from 0`: never block RAM). Block RAM gives
+one read and one write a clock cycle, and a read's value comes a cycle
+later, so a loop reading it takes a cycle more a pass. Example:
+`variable bins__count_i[bin: 100] := { all := 0 };` is one
+`SB_RAM40_4K` on iCE40, not 100 registers. Options: (a) as built, a
+size line with a flag to move it, as Yosys's own memory mapping
+chooses by size; (b) only where the program asks, by a marker on the
+declaration (as Vitis HLS's `#pragma HLS bind_storage` or Clash's
+`blockRam`), so nothing changes without being written; (c) a line in
+the bakery's target block, per project. Recommended: (c), with (b) for
+the odd array, since the right line depends on the FPGA.
+
+#### LN-2054: How a loop is asked to be unrolled
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+Unrolling makes a loop logic for every pass in one clock cycle, with no
+state: faster, and larger. It is never done unasked. As built, `lane
+fpga --unroll loop_w` names the loop (or `--unroll all`), the header
+lists each loop unrolled and its passes, and a loop whose passes the
+widths can't bound to 4,096 is refused (L1208). Options: (a) as built,
+a flag on the command; (b) a key in the bakery's target block,
+`unroll: loop_w`, so the build is the same every time; (c) a marker in
+the source, `-- unroll;` inside the loop, as Vitis HLS's `#pragma HLS
+unroll` (Chisel unrolls every Scala loop, since it runs when the
+circuit is built; Bluespec unrolls every static loop). Recommended:
+(b): the source stays the same for every target, and the build is
+written down.
+
+#### LN-2055: How a division one bit a cycle is asked for
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1807, 2026-12-30
+- Rules: LN-890
+
+A division by a variable is a whole combinational divider, finished in
+a cycle. As built, `lane fpga --divider serial` makes every such
+division a divider of one bit a cycle instead (restoring shift and
+subtract on the magnitudes, then the rounding's fix-up), in states of
+its own: `(a__count_i / b__count_i).round_toward_negative()` with `a`
+in `-50 .. 50` takes 6 cycles more, and a division by zero still
+raises `fault__flag`. Options: (a) as built, one flag for every
+division; (b) a key in the bakery's target block; (c) chosen by a clock
+target (LN-1808), as Vitis HLS picks a divider to meet its clock.
+Recommended: (c) once a clock target exists, (b) until then.
+
+#### LN-2056: How time reaches a program's tasks on an FPGA
+- Status: decision needed (built as (a), 2feac8f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-509, LN-890; related LN-500 to LN-506
+
+A program's tasks are released by its clock (`clock:
+release_microseconds`), counted in its unit. On a processor the kernel
+reads a hardware timer; on an FPGA the circuit needs the unit as clock
+cycles. As built, the module has an input `tick__flag`, set for one
+clock cycle each unit (each microsecond), from a divider the board's
+design supplies: a 100 MHz board sets it every 100 cycles. Each tick is
+an instant, the first time 0, and a release is an enable on the one
+clock, never a clock of its own (a derived clock is a known FPGA
+hazard). Options: (a) as built, a tick input; (b) the clock's frequency
+in the bakery's target block (`clock_hz: 100_000_000`), and the module
+divides the clock itself: nothing to wire, but the module is built for
+one board; (c) both, (b) with (a) as an override. Example: a task with
+`every: 100__microseconds_i` is released every 100th tick, every 10,000
+cycles at 100 MHz under (a) or (b). Vitis HLS has no time at all (a
+process runs when its inputs are ready); Bluespec and Clash leave a
+timer to the designer, as (a) does. Recommended: (c).
+
+#### LN-2057: The tasks the FPGA target doesn't build yet
+- Status: open (interrupts built, 6b76fa0)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-500 to LN-512, LN-890
+
+`lane fpga` with no `--top` builds periodic tasks, event tasks on a
+channel, and interrupts (a handler started by `<task>__raise__flag`,
+keeping its separation, a raise while one waits told to the health
+step as on the VM, LN-507), but refuses (L1209): a device register
+(LN-561); a
+connection two tasks write (a channel's writers would need an order
+within a cycle, which the VM gets from priorities); a record or array
+as a step's state or item; block RAM in a step; a deadline longer than
+the period (two publications waiting at once); and `.dropped()` and
+`received` (L1201). Expected: each built as the kernel would do it,
+device registers next.
+
+#### LN-2058: A job still running at the next tick isn't reported
+- Status: fixed (`<task>__late__flag`, 6b76fa0)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-503, LN-508
+
+The circuit gives the VM's results whenever each job ends within the
+tick it started in: a job takes clock cycles, the VM's none. A job that
+runs past its tick but within its budget is not an overrun, yet an
+event task released by its sends starts an instant late, and its
+`release_time()` differs from the VM's. Nothing reports it. Example: a
+consumer with a loop of 10 passes, 12 cycles a job, and `tick__flag`
+every 8 cycles. Expected: a `<task>__late__flag` output, or `lane fpga`
+working out each step's longest job in cycles (its states are known)
+and checking it against the cycles a tick, given as LN-2056 (b) would
+give them.
+
+When a job runs late, the circuit sets `<task>__late__flag` until
+reset: at a tick, the task is still running, or released and not yet
+started. The second option, working out each step's longest job in
+cycles, waits on LN-2056 (b).
+
+#### LN-2059: How the FPGA target reports timing
+- Status: decision needed (built as (a), 6b76fa0)
+- Source: building LN-1808, 2026-12-30
+- Rules: LN-890; related LN-1808
+
+The clock a design runs at is set by its deepest cycle, which only
+place and route measures. As built, each module's header estimates the
+deepest cycle's logic depth from the graph: a gate or multiplexer one
+level, an adder one and one per 8 bits of carry, a multiplier two and
+one per 4 bits, a divider a subtracter and a multiplexer a quotient bit.
+It names the state: `// Logic depth, estimated: 24 level(s) at most, in
+STATE_LINE31_AT47` for a 6-bit `gcd`, 11 with `--divider serial`.
+Across six single functions it orders them as nextpnr 0.11 does
+(design notes 13.12), but it gives no MHz and leaves out a task
+system's top module. Options: (a) as built, a depth estimate;
+(b) `lane fpga --report` runs Yosys and nextpnr when they are found and
+prints the MHz and cells, for a chosen part; (c) a clock target
+(`clock_hz` in the bakery's target block, LN-2056 (b)) with the
+estimate scaled by a per-family delay a level, refusing a design that
+misses it, the step before pipelining (LN-1808). Vitis HLS takes a
+target clock and reports estimated timing from its own delay tables, as
+(c) would; Clash, Chisel and SpinalHDL leave timing to the vendor tools,
+as (a) and (b) do. Recommended: (b) now, (c) with pipelining.
+
+#### LN-2060: How Lane's names are written in VHDL
+- Status: decision needed (built as (a), e6e6747)
+- Source: building LN-1804, 2026-12-30
+- Rules: LN-890, LN-1804
+
+Every Lane name has `__` before its unit (`speed__metres_i`), and a
+VHDL basic identifier can't have two underscores together. As built,
+`lane fpga --vhdl` writes each Lane name as an extended identifier,
+`\speed__metres_i\`, so the ports have the same names as in the
+Verilog and in the source; its own names (`node12`, `state`,
+`STATE_LINE7_AT40`) are basic identifiers. Extended identifiers are
+standard VHDL since 1993, and GHDL simulates and synthesizes them, but
+some tools handle them badly: GHDL's own Verilog output writes
+`\reset__flag\,` with no space, which Yosys can't read. Options: (a)
+as built; (b) `__` written as `_` (`speed_metres_i`), refused where two
+names would become one; (c) a spelled-out separator
+(`speed_in_metres_i`). Clash, Chisel and SpinalHDL make every name a
+basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
+Recommended: (a), as names are Lane's meaning, with (b) behind an
+option if a vendor tool refuses them.

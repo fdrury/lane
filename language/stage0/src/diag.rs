@@ -4135,8 +4135,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       its range gives: `range 0 .. 120` is 7 bits. A float (`_f`) is refused: \
       floating-point logic is large and slow in an FPGA, and fixed point does the same \
       work exactly with a shift or a constant multiplier (LN-108), so the FPGA target \
-      starts without floats, as the owner decided. Text, collections, records and \
-      outcomes, and nullable values are not built on the FPGA target yet.\n\
+      starts without floats, as the owner decided. Records are a wire per field. Text, \
+      collections, outcomes, arrays of records, and nullable values are not built on \
+      the FPGA target yet.\n\
       Fix: hold the value in fixed point (`x__volts_q range 0.0 .. 10.0__volts_q delta \
       1/256`), or keep the work that needs the float on a processor and pass the FPGA \
       only numbers it holds. Compared: Vitis HLS and Intel HLS synthesize C floats \
@@ -4148,14 +4149,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An operation the FPGA target doesn't build yet",
         "`lane fpga` synthesizes one pure function: arithmetic, comparisons, `if` and \
       `else if`, `on` over a choice, calls of other functions (inlined), loops (a state \
-      machine, one clock cycle a pass), and local arrays (registers). It refuses what \
-      has no hardware form yet: a procedure, or a call of one (a procedure may read and \
-      write files), input and output, views of arrays and whole-array operations, an \
-      array as the top function's parameter or result, a module-level variable, and a \
-      shift by an amount not known when compiling. The message names what was found.\n\
+      machine, one clock cycle a pass), local arrays (registers), and records. It \
+      refuses what has no hardware form yet: a procedure, or a call of one (a procedure \
+      may read and write files), input and output, views of arrays and whole-array \
+      operations, a module-level variable, and a shift by an amount not known when \
+      compiling. The message names what was found.\n\
       Fix: move the work out of the function to synthesize, or write it with what the \
-      FPGA target builds: a top function's array parameter can be single values, \
-      one per element.",
+      FPGA target builds.",
     ),
     (
         "L1202",
@@ -4199,6 +4199,90 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: prove each check, as for a proven processor build (guard the division, \
       narrow the range, add a `requires`), or build without `--proven`, which keeps \
       them as `fault__flag`: a sticky output set when one fails, the result then 0.",
+    ),
+    (
+        "L1206",
+        "An array at the FPGA ports with no size",
+        "An array parameter or result of the function `lane fpga` synthesizes is a \
+      memory inside the module, with a port to load it before `start__flag` (an \
+      address, the data, and a write flag) or to read the result after `done__flag`. \
+      Its size sets the memory and the address width, so it must be known when \
+      compiling. A parameter is written `xs__count_i[]`, any length (R75), so the FPGA \
+      target takes the size from a `-- requires xs__count_i.capacity() == 8__count_i;` \
+      line; with none, or with a size that is only a bound (`<=`), it can't build the \
+      port. An array inside a record at the ports is refused too: the memory port \
+      belongs to a parameter or the result itself.\n\
+      Fix: add the `requires` line with `==`, or pass the array's elements as \
+      parameters. Compared: Vitis HLS needs a constant array size at a port as well \
+      (an `ap_memory` or BRAM interface has a fixed depth); Clash's `Vec n` carries \
+      its length in the type.",
+    ),
+    (
+        "L1207",
+        "A block RAM array used in a way it can't be",
+        "On the FPGA target an array of 64 elements or more (`--ram-from` sets the \
+      number) is a block RAM: one element read and one written a clock cycle, a read \
+      giving its value a cycle later. So it starts from a fill, `{ all := 0 }`, which \
+      takes one cycle an element, and it can't be copied whole in one step: a list \
+      literal, a copy of another array, or two paths that meet with different arrays \
+      in one place would each need every element at once.\n\
+      Fix: start the array from a fill and copy into it an element at a time in a \
+      loop, or keep it in registers with a higher `--ram-from`. Compared: Vitis HLS \
+      copies an array into block RAM with a loop it schedules itself; Clash's \
+      `blockRam` starts from a list given when compiling (an initial value of the \
+      memory, which Lane's fill is when it is a constant).",
+    ),
+    (
+        "L1208",
+        "A loop that can't be unrolled",
+        "`lane fpga --unroll <loop>` asks for a loop to be unrolled on the FPGA: logic \
+      for every pass, in one clock cycle, with no state. That needs a count known \
+      when compiling, or a bound on it (a loop to `n__count_i` with `n__count_i range \
+      0 .. 20__count_i` unrolls to 20 passes, each chosen by `n__count_i`). A loop \
+      whose bound the circuit's widths give only loosely, such as one counting \
+      `m__count_i` down by 1 from `range 0 .. 100_000__count_i`, would be 100,000 \
+      copies of its logic, so it is refused after 4,096 passes; so is `--unroll` \
+      with a name that is no loop of the program.\n\
+      Fix: unroll only a counted loop or a for-each, or leave the loop a state \
+      machine, one cycle a pass. Compared: Vitis HLS's `#pragma HLS unroll` needs a \
+      constant trip count to unroll fully and otherwise unrolls partly; Chisel \
+      unrolls every Scala `for` because it runs when the circuit is built.",
+    ),
+    (
+        "L1209",
+        "A task system the FPGA target can't build yet",
+        "`lane fpga <file>` with no `--top`, on a program whose bakery block has \
+      tasks, builds them as one FPGA module: each task's step a module of its own, \
+      run as a process started by its release; shared values as registers that \
+      follow logical execution time; channels as FIFOs of their declared capacity; \
+      and time as `tick__flag`, set for one clock cycle each unit of the program's \
+      clock. It builds periodic tasks, event tasks on a channel, interrupts \
+      raised by `<task>__raise__flag`, and a health step told of early \
+      interrupts, overruns and first drops; each connection with one writer, a step \
+      whose state, item and connections hold single values (the health step's \
+      `task_fault` a value a field), and a deadline no longer than the period. \
+      Refused for now: a device register, a connection two tasks \
+      write (`items__count_i_channel` sent on by `producer` and `producer_too`), \
+      a record or array as another step's state or item, and block RAM in a \
+      step.\n\
+      Fix: give each connection one writer task, or build the program for a \
+      processor. Compared: Vitis HLS's dataflow regions connect processes by \
+      FIFOs with one writer and one reader each, as Kahn process networks do; \
+      Bluespec's FIFOs allow several writers by its rules' scheduling, which \
+      Lane would have to make explicit.",
+    ),
+    (
+        "L1210",
+        "VHDL for a task system isn't built yet",
+        "`lane fpga <file> --vhdl --top <function>` writes one function as \
+      VHDL-2008 for an FPGA, the same circuit as the Verilog: a state machine for a loop, \
+      block RAM, arrays and records at the ports. A program's task system \
+      (`lane fpga <file>` with no `--top`) is written as Verilog only, for now: \
+      `lane fpga sensors.lane --vhdl` is refused.\n\
+      Fix: build the task system as Verilog, which most VHDL tools take as \
+      one part of a mixed-language design. \
+      Compared: Clash and SpinalHDL write either language from one design; \
+      Vitis HLS writes both at once.",
     ),
     (
         "L0861",
