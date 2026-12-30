@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1753 | 104 | 22 | 65 | 215 | 7 | 1 | 2 | 416 |
+| Language design | 001-1753 | 103 | 20 | 68 | 215 | 7 | 1 | 2 | 416 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -77,13 +77,13 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1773 | 16 | 11 | 10 | 48 | 1 | 0 | 0 | 86 |
+| Advent of Code 2026 feedback | 1514-1773 | 16 | 10 | 11 | 48 | 1 | 0 | 0 | 86 |
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1900 | 2 | 9 | 0 | 0 | 0 | 0 | 0 | 11 |
-| **Total** | | **353** | **92** | **115** | **517** | **9** | **1** | **4** | **1091** |
+| **Total** | | **352** | **89** | **119** | **517** | **9** | **1** | **4** | **1091** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4636,7 +4636,7 @@ width changes. Built (c): `variable p__count_i range 0 .. MAX__COUNT_I
 (LN-1745), and `parse_integer` in it parses 128 bits (LN-1571).
 
 #### LN-1745: How far a 128-bit destination widens the arithmetic stored into it
-- Status: decision needed (built as (a))
+- Status: decided (owner, 2026-12-29): (a), the whole calculation stored into a 128-bit name is done in 128 bits; built (23e0deb)
 - Source: building LN-1572, 2026-12-25
 - Rules: R86; LN-1572
 
@@ -4653,7 +4653,7 @@ where only the operands' types decide, but a surprise beside (c)'s
 rule). Recommended: (a).
 
 #### LN-1753: A `range ?` local holding a 64-bit product beyond 64 bits is L0723
-- Status: open
+- Status: decided (owner, 2026-12-29): (b), a `range ?` local whose calculated range passes 64 bits becomes 128 bits, and the arithmetic stored into it widens as LN-1572 does
 - Source: building LN-1573, 2026-12-25
 - Rules: R86, R98; LN-1570, LN-1572
 
@@ -4685,7 +4685,7 @@ until a program needs it. Built (b): `variable total__metres_q range
 rescales exactly (LN-1746).
 
 #### LN-1746: A 128-bit fixed-point product must fit 128 bits before it is rescaled
-- Status: decision needed (built as (a))
+- Status: decided (owner, 2026-12-29): (b), the product and its rescaling fused, exact inside, so only the rounded result must fit; at 64 bits too, for consistency
 - Source: building LN-1573, 2026-12-25
 - Rules: R86, R70; LN-108, LN-1573, LN-1574
 
@@ -12669,7 +12669,7 @@ two tests in `main.rs` update instead of re-adding; the priority-queue
 test updates only a key it finds present.
 
 #### LN-1747: 2015 day 7 stops on an input that names a wire twice
-- Status: decision needed (built as (a))
+- Status: decided (owner, 2026-12-29): (a), as built; the language rule is LN-1550's, and the owner cares about the language, not how a sample program reports a malformed puzzle input
 - Source: migrating programs for LN-1550, 2026-12-25
 - Rules: R92; LN-1550
 
