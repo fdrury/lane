@@ -176,6 +176,9 @@ enum V {
     Never,
     /// `null`, before it is stored.
     Null,
+    /// `{ all := v }` stored into a view (`Op::FillLike` of a view, then
+    /// `Op::ViewStore`): the frame double word holding `v`.
+    Fill(u32, Sc),
 }
 
 /// Where a slot lives.
@@ -1471,6 +1474,16 @@ impl<'a> Gen<'a> {
                 let (place, _) = self.pop();
                 let (e, dims) = match place {
                     V::Agg(_, Lay::Arr(e, dims)) => (e, dims),
+                    // A view, whose lengths are known only when running:
+                    // the value, kept for the store into the view (any
+                    // other use of it is refused).
+                    V::Dyn(_, Lay::Sc(sc), _) if !matches!(sc, Sc::Bits(_)) => {
+                        self.load(&fill, fd, R0, R1, span)?;
+                        let off = self.alloc(8, 8);
+                        self.store8(R0, R1, Place::Frame(off));
+                        self.f.stack.push(V::Fill(off, sc));
+                        return Ok(at + 1);
+                    }
                     _ => {
                         return Err(unsupported(
                             span,
@@ -1479,7 +1492,12 @@ impl<'a> Gen<'a> {
                     }
                 };
                 let Lay::Sc(sc) = *e else {
-                    return Err(unsupported(span, "an array of records or texts filled"));
+                    let lay = Lay::Arr(e.clone(), dims.clone());
+                    let p = self.make_place(&lay);
+                    let count: u64 = dims.iter().product();
+                    self.fill_copies(p, &e, count, &fill, span)?;
+                    self.f.stack.push(V::Agg(p, lay));
+                    return Ok(at + 1);
                 };
                 let lay = Lay::Arr(e, dims.clone());
                 let p = self.make_place(&lay);
@@ -1620,6 +1638,7 @@ impl<'a> Gen<'a> {
             }
             // The array is under the brackets.
             Op::ViewTop(shape) => self.view(None, shape, at, span)?,
+            Op::ViewStore(slot, path, shape) => self.view_store(slot, path, shape, at, span)?,
             Op::DeclareView(slot, copy) => {
                 let (v, _) = self.pop();
                 let V::Dyn(w, e, rank) = v else {
@@ -2446,6 +2465,74 @@ impl<'a> Gen<'a> {
     /// elements are next to each other are built: indices, then one range,
     /// then whole dimensions from `first`. The VM's checks (L1001, in the
     /// VM's order and words) are kept when any of the view's are.
+    /// A store into a view of a local array (`xs[a .. b] := ...`, the
+    /// VM's `view_write`): a fill of every element, or an array of the
+    /// view's length copied in (L1011 when the lengths differ).
+    fn view_store(&mut self, slot: Slot, path: u32, shape: u32, at: u32, span: Span) -> G<()> {
+        if !self.ir.paths[path as usize].is_empty() {
+            return Err(unsupported(span, "a store into a view along a path"));
+        }
+        let base = match self.slot_storage(slot, span)? {
+            SlotLoc::Agg(p, lay @ Lay::Arr(..)) => V::Agg(p, lay),
+            _ => return Err(unsupported(span, "a store into a view of this array")),
+        };
+        self.view(Some(base), shape, at, span)?;
+        let (view, _) = self.pop();
+        let (v, _) = self.pop();
+        let V::Dyn(w, elem, rank) = view else {
+            return Err(unsupported(span, "a store into this view"));
+        };
+        match v {
+            V::Fill(off, sc) if elem == Lay::Sc(sc) => {
+                self.a.ldr(R3, FP, w as i64 + 4);
+                for k in 1..rank {
+                    self.a.ldr(R12, FP, (w + 4 + 4 * k as u32) as i64);
+                    self.a.mul(R3, R3, R12);
+                }
+                self.load8(R0, R1, Place::Frame(off));
+                self.a.ldr(R2, FP, w as i64);
+                let (top, done) = (self.a.new_label(), self.a.new_label());
+                self.a.cmp_imm(R3, 0);
+                self.a.bcond(Cond::Eq, done);
+                self.a.bind(top);
+                self.store_elem(sc, R0, R1, R2, 0);
+                self.a.addw(R2, R2, sc.size() as u16);
+                self.a.alu_imm(Alu::Sub, true, R3, R3, 1);
+                self.a.bcond(Cond::Ne, top);
+                self.a.bind(done);
+            }
+            V::Agg(src, Lay::Arr(e, dims))
+                if rank == 1
+                    && dims.len() == 1
+                    && *e == elem
+                    && matches!(elem, Lay::Sc(sc) if sc != Sc::Char) =>
+            {
+                self.asked.borrow_mut().insert("L1011".to_string());
+                let n = dims[0];
+                let stub = self.stub(
+                    &Diagnostic::error(
+                        "L1011",
+                        span,
+                        format!("cannot store {n} items into an array of \u{1}d0\u{1}"),
+                    )
+                    .with_help("an array is stored whole, from an array of its length"),
+                    vec![StubArg::A0FromR6],
+                );
+                self.a.ldr(R6, FP, w as i64 + 4);
+                self.a.movw(R7, 0);
+                self.a.mov32(R0, n as u32);
+                self.a.cmp(R6, R0);
+                self.a.bcond(Cond::Ne, stub);
+                self.a.ldr(R0, FP, w as i64);
+                self.addr(R1, src, 0);
+                self.a.mov32(R2, (n * e.size()) as u32);
+                self.a.bl(self.rt.copy);
+            }
+            _ => return Err(unsupported(span, "storing this value into a view")),
+        }
+        Ok(())
+    }
+
     fn view(&mut self, base: Option<V>, shape: u32, at: u32, span: Span) -> G<()> {
         let kinds = self.ir.shapes[shape as usize].clone();
         let n_cuts = kinds.len();
@@ -3455,7 +3542,13 @@ impl<'a> Gen<'a> {
             _ => return Err(unsupported(span, "this fill")),
         };
         let Lay::Sc(sc) = elem else {
-            return Err(unsupported(span, "an array of records or texts filled"));
+            // A record, or text that fits: each element a copy.
+            let lay = Lay::Arr(Box::new(elem.clone()), dims.clone());
+            let p = self.make_place(&lay);
+            let count: u64 = dims.iter().product();
+            self.fill_copies(p, &elem, count, &fill, span)?;
+            self.f.stack.push(V::Agg(p, lay));
+            return Ok(());
         };
         let lay = Lay::Arr(Box::new(elem), dims.clone());
         let p = self.make_place(&lay);
@@ -3474,30 +3567,81 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
+    /// `count` elements of layout `elem` from `p` on, each a copy of
+    /// `fill`: a record of that layout, or text no longer than the
+    /// elements' capacity.
+    fn fill_copies(&mut self, p: Place, elem: &Lay, count: u64, fill: &V, span: Span) -> G<()> {
+        let bytes = match (fill, elem) {
+            (V::Agg(_, l), Lay::Rec(_)) if l == elem => elem.size(),
+            (V::Str(_, n), Lay::Text(cap)) if n <= cap => 8 + n,
+            (V::Agg(_, Lay::Text(n)), Lay::Text(cap)) if n <= cap => 8 + n,
+            _ => return Err(unsupported(span, "an array of records or texts filled")),
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        self.addr(R4, p, 0);
+        self.a.mov32(R5, count as u32);
+        let top = self.a.new_label();
+        self.a.bind(top);
+        self.a.mov(R0, R4);
+        match fill {
+            V::Str(s, _) => self.a.data_address(R1, *s, 0),
+            V::Agg(src, _) => self.addr(R1, *src, 0),
+            _ => unreachable!("checked above"),
+        }
+        self.a.mov32(R2, bytes as u32);
+        self.a.bl(self.rt.copy);
+        self.a.add_const(R4, R4, elem.size() as i64);
+        self.a.alu_imm(Alu::Sub, true, R5, R5, 1);
+        self.a.bcond(Cond::Ne, top);
+        Ok(())
+    }
+
     fn make_list(&mut self, n: u32, ty: &Type, span: Span) -> G<()> {
         let items = self.pop_n(n as usize);
-        let elem = match ty {
-            Type::Array(e, _) => self.lay_of(e, span)?,
+        // Each item is an element, or a row of the dimensions after the
+        // first (`{ {1, 2}, {3, 4} }`).
+        let (elem, rest) = match ty {
+            Type::Array(e, dims) => {
+                let elem = self.lay_of(e, span)?;
+                let mut rest = Vec::new();
+                for d in dims.iter().skip(1) {
+                    match d {
+                        Dim::Fixed(k) => rest.push(*k),
+                        Dim::Dynamic => {
+                            return Err(unsupported(span, "a list of rows of unknown length"))
+                        }
+                    }
+                }
+                (elem, rest)
+            }
             _ => return Err(unsupported(span, "this list")),
         };
-        let lay = Lay::Arr(Box::new(elem.clone()), vec![n as u64]);
+        let item = if rest.is_empty() {
+            elem.clone()
+        } else {
+            Lay::Arr(Box::new(elem.clone()), rest.clone())
+        };
+        let mut dims = vec![n as u64];
+        dims.extend_from_slice(&rest);
+        let lay = Lay::Arr(Box::new(elem.clone()), dims);
         let p = self.make_place(&lay);
-        let size = elem.size();
+        let size = item.size();
         for (k, (v, d)) in items.iter().enumerate() {
-            match &elem {
+            match &item {
                 Lay::Sc(sc) => {
                     self.load(v, *d, R0, R1, span)?;
                     self.addr(R2, p, k as i64 * size as i64);
                     self.store_elem(*sc, R0, R1, R2, 0);
                 }
-                Lay::Rec(_) => {
+                _ => {
                     let Place::Frame(base) = p else {
                         unreachable!()
                     };
                     let dst = Place::Frame(base + (k as u64 * size) as u32);
-                    self.store_agg(v, dst, &elem, span, 0)?;
+                    self.store_agg(v, dst, &item, span, 0)?;
                 }
-                _ => return Err(unsupported(span, "a list of arrays or texts")),
             }
         }
         self.f.stack.push(V::Agg(p, lay));

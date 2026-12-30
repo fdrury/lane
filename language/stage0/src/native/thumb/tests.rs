@@ -495,6 +495,35 @@ procedure main(void) {
             "main__run_status",
         ),
         (
+            "view_stores",
+            r#"constant ORIGIN__POINT := point {
+    x__count_i := 1__count_i,
+    y__count_i := 2__count_i,
+    seen__flag := true,
+};
+
+procedure main(void) {
+    variable xs__count_i[6__count_i] range 0 .. 99__count_i := { all := 5__count_i };
+    variable ys__count_i[2__count_i] range 0 .. 99__count_i := { all := 7__count_i };
+    variable ps__point[3__count_i] := { all := ORIGIN__POINT };
+    variable from__count_i range 0 .. 9__count_i := 1__count_i;
+    variable total__count_i range ? := 0;
+    xs__count_i[first + from__count_i .. first + 3__count_i] := { all := 9__count_i };
+    write_output("{xs__count_i[first]} {xs__count_i[first + 1__count_i]} {xs__count_i[first + 3__count_i]} {xs__count_i[first + 4__count_i]}\n");
+    xs__count_i[first + 4__count_i .. last] := ys__count_i;
+    write_output("{xs__count_i[last]}\n");
+    ps__point[first + 1__count_i].x__count_i := 50__count_i;
+    total__count_i := ps__point[first].x__count_i + ps__point[first + 1__count_i].x__count_i + ps__point[last].y__count_i;
+    write_output("{total__count_i}\n");
+    xs__count_i[first + from__count_i .. last] := ys__count_i;
+    write_output("unreached\n");
+    return;
+} end main;
+"#,
+            own_recipe(),
+            "main",
+        ),
+        (
             "conversions",
             r#"function down__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
     return t__seconds_i.round_toward_negative();
