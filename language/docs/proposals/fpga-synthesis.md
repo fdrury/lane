@@ -62,7 +62,8 @@ states them:
 | Outcomes | Each field its own wire | no |
 | Tasks (periodic, and on a channel) | Parallel processes, each its own machine, started by its release counted in ticks of `tick__flag`; a budget's overrun stops the job | yes |
 | A health step | An event task on a FIFO of `task_fault` records, told of overruns and first drops | yes |
-| Interrupts, device registers | Refused (L1209) | no |
+| Interrupts | A process started by `<task>__raise__flag`, keeping its separation | yes |
+| Device registers | Refused (L1209) | no |
 | Channels | FIFOs of their capacity between processes, dropping the oldest item when full | yes |
 | Shared values | Registers written by one process, read by others, visible at the writer's deadline | yes |
 | Floats | Refused (L1200), as decided | refused |
@@ -250,10 +251,13 @@ whether a module with no check left still has a `fault__flag`
 how a choice is encoded (LN-1803), VHDL beside Verilog (LN-1804), the
 array port (LN-2050), record port names (LN-2052), which arrays are
 block RAM (LN-2053), how unrolling and the serial divider are asked for
-(LN-2054, LN-2055), and how time reaches a task system (LN-2056).
+(LN-2054, LN-2055), how time reaches a task system (LN-2056), and how
+timing is reported (LN-2059): each module's header estimates its
+deepest cycle's logic depth, and design notes 13.12 gives nextpnr's
+MHz for the examples.
 
-Not built yet: outcomes and text (LN-1805); interrupts, device
-registers and the other tasks L1209 refuses (LN-2057); the
+Not built yet: outcomes and text (LN-1805); device registers and the
+other tasks L1209 refuses (LN-2057); the
 proof-line comparators a development build keeps (LN-1806); a clock
 target and pipelining (LN-1808); proving the proof lines in `--proven`
 (LN-1809); and the IR carrying a parameter's size and a record field's

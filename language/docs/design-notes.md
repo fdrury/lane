@@ -4186,7 +4186,8 @@ listed at the end.
   comes first, with AUTOSAR Classic as a later target (LN-511), and the
   kernel is not built.
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
-  program's periodic and event tasks and its health step as one module:
+  program's periodic and event tasks, interrupts and health step as one
+  module:
   each task a process
   started by its release, shared values as registers that follow
   logical execution time, channels as FIFOs, budgets as tick counters
@@ -6497,7 +6498,10 @@ range's.
   - *A periodic task* counts ticks to its next release; *an event task*
     starts when its channel holds an item and its separation has passed,
     after any writer of the channel above it in priority is done for the
-    instant, as on the VM (LN-506). A job starts in a cycle after the
+    instant, as on the VM (LN-506); *an interrupt* starts when
+    `<task>__raise__flag` has been set and its separation has passed,
+    and raised again while one waits, the two are handled once and the
+    health step is told (LN-1267). A job starts in a cycle after the
     tick, so it sees what became visible at that instant.
   - *A step* is a procedure: its state and item are input ports, its
     new state an output; `latest` of a shared value and `release_time()`
@@ -6517,15 +6521,47 @@ range's.
     it published becomes visible, and `<task>__overran__flag` is set.
     A step's failed check sets `fault__flag` and stops the system.
   - *The health step* (`health monitor`) is an event task on its fault
-    channel, a FIFO of `task_fault` records, a register a field: a job
-    stopped at its budget is put in, then a channel's first drop, as
-    the VM tells them (LN-508).
+    channel, a FIFO of `task_fault` records, a register a field: an
+    interrupt raised again, a job stopped at its budget, then a
+    channel's first drop, as the VM tells them (LN-508).
   - So the circuit gives the VM's results whenever each job ends within
-    the tick it started in; nothing reports a job that doesn't yet
-    (LN-2058). Refused for now (L1209): interrupts, device registers, a
-    connection two tasks write, a record or array as a step's state or
-    item (but the health step's), block RAM in a step, and a deadline
-    longer than the period (LN-2057).
+    the tick it started in; a job still running, or not yet started,
+    when the next tick comes sets `<task>__late__flag` (LN-2058).
+    Refused for now (L1209): device registers, a connection two tasks
+    write, a record or array as a step's state or item (but the health
+    step's), block RAM in a step, and a deadline longer than the period
+    (LN-2057).
+- **Logic depth.** The header estimates the deepest clock cycle's
+  logic depth, counted on the graph (a gate or multiplexer 1 level, an
+  adder 1 and one per 8 bits of carry, a multiplier 2 and one per 4
+  bits, a divider a subtracter and a multiplexer a quotient bit):
+  `// Logic depth, estimated: 24 level(s) at most, in
+  STATE_LINE31_AT47` for `gcd`. It is a guide to which cycle sets the
+  clock, and orders the single functions below as nextpnr does;
+  nextpnr's report is the real one, and the estimate is coarse
+  (LN-2059).
+  Measured with nextpnr 0.11.1 (YoWASP, `pip install --user
+  yowasp-nextpnr-ice40 yowasp-nextpnr-ecp5`), on an iCE40 UP5K (HX8K
+  for the tasks, which need more pins) and an ECP5 LFE5U-25F:
+
+  | Design | Levels, estimated | iCE40 MHz | ECP5 MHz |
+  |---|---|---|---|
+  | `gcd`, 6-bit, combinational divider | 24 | 12.8 | 32.0 |
+  | `histogram`, 100 bins in block RAM | 20 | 15.9 | 38.8 |
+  | `histogram` in registers (`--ram-from 0`) | 119 | 5.3 | 19.0 |
+  | `weighted`, a state machine | 13 | 35.0 | 88.8 |
+  | `gcd` with `--divider serial` | 11 | 50.3 | 147.2 |
+  | `doubled`, arrays at the ports | 10 | 67.1 | 274.7 |
+  | sensor and controller (tasks) | 7 | 123.4 | 143.1 |
+  | producer and consumer (tasks, a FIFO, a loop) | 15 | 21.9 | 45.7 |
+
+  A task system's estimate is its deepest step module's, in that
+  module's header; the top module's own logic (FIFOs, release counters)
+  is not counted, which is why the producer and consumer, its FIFO
+  logic around a 15-level step, is slower than `weighted`.
+
+  No clock target and no pipelining yet (LN-1808): the serial divider is
+  the one way to a faster clock, asked by hand.
 - **Refused** with a diagnostic naming what isn't supported: a float,
   text, a collection, an outcome or nullable value (L1200); a procedure
   as the top or a call of one outside a task's step, input and output,
@@ -6543,9 +6579,10 @@ range's.
   combinational and sequential designs, records and arrays at the
   ports, block RAM (a 100-bin histogram, an 80-element parameter, a
   64-element result), unrolled loops, the serial divider with every
-  rounding, and three programs with tasks: a sensor and a controller
+  rounding, and four programs with tasks: a sensor and a controller
   that share values, a producer and a consumer on a channel that fills
-  and drops, and a health step told of the first drop, each run by its
+  and drops, a health step told of the first drop, and an interrupt
+  raised inside its separation, each run by its
   test program's scenario on the VM and tick by tick on the circuit,
   every watched value and the instant it becomes visible matching; and
   a job stopped at its budget when the ticks come too fast. Yosys is YoWASP's build (Yosys 0.72 as

@@ -14325,7 +14325,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: open
+- Status: open (each module's header estimates its logic depth, LN-2059, 6b76fa0)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14879,22 +14879,24 @@ process runs when its inputs are ready); Bluespec and Clash leave a
 timer to the designer, as (a) does. Recommended: (c).
 
 #### LN-2057: The tasks the FPGA target doesn't build yet
-- Status: open
+- Status: open (interrupts built, 6b76fa0)
 - Source: building LN-1805, 2026-12-30
 - Rules: LN-500 to LN-512, LN-890
 
-`lane fpga` with no `--top` builds periodic tasks and event tasks on a
-channel, but refuses (L1209): an interrupt (a handler released by an
-input flag, LN-507); a device register (LN-561); a
+`lane fpga` with no `--top` builds periodic tasks, event tasks on a
+channel, and interrupts (a handler started by `<task>__raise__flag`,
+keeping its separation, a raise while one waits told to the health
+step as on the VM, LN-507), but refuses (L1209): a device register
+(LN-561); a
 connection two tasks write (a channel's writers would need an order
 within a cycle, which the VM gets from priorities); a record or array
 as a step's state or item; block RAM in a step; a deadline longer than
 the period (two publications waiting at once); and `.dropped()` and
 `received` (L1201). Expected: each built as the kernel would do it,
-interrupts first.
+device registers next.
 
 #### LN-2058: A job still running at the next tick isn't reported
-- Status: open
+- Status: fixed (`<task>__late__flag`, 6b76fa0)
 - Source: building LN-1805, 2026-12-30
 - Rules: LN-503, LN-508
 
@@ -14908,3 +14910,32 @@ every 8 cycles. Expected: a `<task>__late__flag` output, or `lane fpga`
 working out each step's longest job in cycles (its states are known)
 and checking it against the cycles a tick, given as LN-2056 (b) would
 give them.
+
+When a job runs late, the circuit sets `<task>__late__flag` until
+reset: at a tick, the task is still running, or released and not yet
+started. The second option, working out each step's longest job in
+cycles, waits on LN-2056 (b).
+
+#### LN-2059: How the FPGA target reports timing
+- Status: decision needed (built as (a), 6b76fa0)
+- Source: building LN-1808, 2026-12-30
+- Rules: LN-890; related LN-1808
+
+The clock a design runs at is set by its deepest cycle, which only
+place and route measures. As built, each module's header estimates the
+deepest cycle's logic depth from the graph: a gate or multiplexer one
+level, an adder one and one per 8 bits of carry, a multiplier two and
+one per 4 bits, a divider a subtracter and a multiplexer a quotient bit.
+It names the state: `// Logic depth, estimated: 24 level(s) at most, in
+STATE_LINE31_AT47` for a 6-bit `gcd`, 11 with `--divider serial`.
+Across six single functions it orders them as nextpnr 0.11 does
+(design notes 13.12), but it gives no MHz and leaves out a task
+system's top module. Options: (a) as built, a depth estimate;
+(b) `lane fpga --report` runs Yosys and nextpnr when they are found and
+prints the MHz and cells, for a chosen part; (c) a clock target
+(`clock_hz` in the bakery's target block, LN-2056 (b)) with the
+estimate scaled by a per-family delay a level, refusing a design that
+misses it, the step before pipelining (LN-1808). Vitis HLS takes a
+target clock and reports estimated timing from its own delay tables, as
+(c) would; Clash, Chisel and SpinalHDL leave timing to the vendor tools,
+as (a) and (b) do. Recommended: (b) now, (c) with pipelining.
