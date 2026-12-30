@@ -44,6 +44,9 @@ const TAG_TEXT: u8 = 0;
 const TAG_DECIMAL: u8 = 1;
 const TAG_HEX: u8 = 2;
 const TAG_POSITION: u8 = 4;
+/// A fixed-point value: argument 0, at the delta in the block argument
+/// 1's low word points to (`out_fixed`).
+const TAG_FIXED: u8 = 5;
 const TAG_END: u8 = 0xFF;
 
 /// The routines, by label, and the runtime's static memory.
@@ -54,7 +57,10 @@ pub struct Rt {
     pub out_i64: Label,
     pub out_hex: Label,
     pub out_f32: Label,
+    pub out_fixed: Label,
     pub f32_whole: Label,
+    pub convert64: Label,
+    pub product64: Label,
     pub udivmod64: Label,
     pub sdivmod64: Label,
     pub mul64: Label,
@@ -87,6 +93,7 @@ pub fn encode_record(text: &str) -> Vec<u8> {
             out.push(match kind {
                 "d" => TAG_DECIMAL,
                 "x" => TAG_HEX,
+                "f" => TAG_FIXED,
                 _ => TAG_POSITION,
             });
             out.push(k.parse::<u8>().unwrap_or(0));
@@ -103,6 +110,15 @@ pub fn negate64(a: &mut Asm, lo: Reg, hi: Reg) {
     a.alu(Alu::Sbc, false, hi, R12, hi);
 }
 
+/// r8..r11, a 128-bit number, negated (r3 is used).
+fn negate128(a: &mut Asm) {
+    a.alu_imm(Alu::Rsb, true, R8, R8, 0);
+    a.movw(R3, 0);
+    a.alu(Alu::Sbc, true, R9, R3, R9);
+    a.alu(Alu::Sbc, true, R10, R3, R10);
+    a.alu(Alu::Sbc, false, R11, R3, R11);
+}
+
 impl Rt {
     pub fn emit(a: &mut Asm, d: &mut Data) -> Rt {
         let state = d.bss(BUF as u32 + BUFFER, 8);
@@ -115,7 +131,10 @@ impl Rt {
             out_i64: a.new_label(),
             out_hex: a.new_label(),
             out_f32: a.new_label(),
+            out_fixed: a.new_label(),
             f32_whole: a.new_label(),
+            convert64: a.new_label(),
+            product64: a.new_label(),
             udivmod64: a.new_label(),
             sdivmod64: a.new_label(),
             mul64: a.new_label(),
@@ -191,8 +210,10 @@ impl Rt {
 
         self.emit_out_i64(a);
         self.emit_out_hex(a);
+        self.emit_out_fixed(a);
         self.emit_out_f32(a, d);
         self.emit_f32_whole(a);
+        self.emit_convert64(a);
         self.emit_udivmod64(a);
         self.emit_sdivmod64(a);
         self.emit_mul64(a);
@@ -285,6 +306,65 @@ impl Rt {
         a.alu(Alu::Sub, false, R1, R1, R6);
         a.bl(self.out_bytes);
         a.addw(SP, SP, 24);
+        a.pop(&[R4, R5, R6, R7, R8, PC]);
+    }
+
+    /// out_fixed(r0:r1 = k, r2 = a block {den u64, places u32}): the
+    /// fixed-point value k / den as its exact decimal, as `fixed::show`:
+    /// the sign, the magnitude's whole part, then each place in turn (the
+    /// remainder times 10, divided by den). den is 2 to 2^59.
+    fn emit_out_fixed(&self, a: &mut Asm) {
+        a.bind(self.out_fixed);
+        a.name_label(self.out_fixed, "lane_out_fixed");
+        let (positive, top, done) = (a.new_label(), a.new_label(), a.new_label());
+        a.push(&[R4, R5, R6, R7, R8, LR]);
+        a.subw(SP, SP, 72);
+        a.mov(R8, R2);
+        a.mov(R4, R0);
+        a.mov(R5, R1);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Ge, positive);
+        negate64(a, R4, R5);
+        a.movw(R0, b'-' as u16);
+        a.mem(false, Size::B, R0, SP, 0);
+        a.mov(R0, SP);
+        a.movw(R1, 1);
+        a.bl(self.out_bytes);
+        a.bind(positive);
+        a.mov(R0, R4);
+        a.mov(R1, R5);
+        a.ldr(R2, R8, 0);
+        a.ldr(R3, R8, 4);
+        a.bl(self.udivmod64);
+        a.mov(R4, R2);
+        a.mov(R5, R3);
+        a.bl(self.out_i64);
+        a.ldr(R6, R8, 8);
+        a.cmp_imm(R6, 0);
+        a.bcond(Cond::Eq, done);
+        a.movw(R0, b'.' as u16);
+        a.mem(false, Size::B, R0, SP, 0);
+        a.addw(R7, SP, 1);
+        a.bind(top);
+        a.movw(R3, 10);
+        a.umull(R0, R1, R4, R3);
+        a.mla(R1, R5, R3, R1);
+        a.ldr(R2, R8, 0);
+        a.ldr(R3, R8, 4);
+        a.bl(self.udivmod64);
+        a.mov(R4, R2);
+        a.mov(R5, R3);
+        a.alu_imm(Alu::Add, false, R0, R0, b'0');
+        a.mem(false, Size::B, R0, R7, 0);
+        a.addw(R7, R7, 1);
+        a.alu_imm(Alu::Sub, true, R6, R6, 1);
+        a.bcond(Cond::Ne, top);
+        a.mov(R0, SP);
+        a.ldr(R1, R8, 8);
+        a.addw(R1, R1, 1);
+        a.bl(self.out_bytes);
+        a.bind(done);
+        a.addw(SP, SP, 72);
         a.pop(&[R4, R5, R6, R7, R8, PC]);
     }
 
@@ -638,6 +718,182 @@ impl Rt {
         a.pop(&[R4, R5, R6, R7, R8, PC]);
     }
 
+    /// convert64(r0:r1 = x, r2 = a block of num, add and den (double
+    /// words) and the rounding (a word: 0 toward zero, 1 toward negative,
+    /// 2 toward positive, 3 away from zero, 4 nearest even)) -> r0:r1 =
+    /// `(x * num + add) / den` rounded once, r3 = 1 when it doesn't fit
+    /// 64 bits (`semantics::convert`). The product and the sum are exact
+    /// in 128 bits; the quotient of their magnitude by `den` (positive,
+    /// below 2^63) comes a bit at a time, and the remainder against
+    /// `den` less it chooses whether the magnitude goes up by one.
+    fn emit_convert64(&self, a: &mut Asm) {
+        let l = |a: &mut Asm| a.new_label();
+        let (x_pos, n_pos, sum_pos, top, smaller, decided, positive, done) =
+            (l(a), l(a), l(a), l(a), l(a), l(a), l(a), l(a));
+        let (not_away, not_neg, not_pos, up, fits) = (l(a), l(a), l(a), l(a), l(a));
+        let (mul, a_pos, b_pos) = (l(a), l(a), l(a));
+        // product64(r0:r1 = a, r2:r3 = b, r12 = the block, its num 1 or
+        // -1): `(a * b * num + add) / den` the same way (LN-1746,
+        // `semantics::product_convert`): |a| * |b| is below 2^126.
+        a.bind(self.product64);
+        a.name_label(self.product64, "lane_product64");
+        a.push(&[R4, R5, R6, R7, R8, R9, R10, R11, LR]);
+        a.mov(R4, R0);
+        a.mov(R5, R1);
+        a.mov(R6, R2);
+        a.mov(R7, R3);
+        a.mov(R2, R12);
+        a.ldr(R3, R2, 4);
+        a.alu(Alu::Eor, false, R3, R3, R5);
+        a.alu(Alu::Eor, false, R3, R3, R7);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Ge, a_pos);
+        negate64(a, R4, R5);
+        a.bind(a_pos);
+        a.cmp_imm(R7, 0);
+        a.bcond(Cond::Ge, b_pos);
+        negate64(a, R6, R7);
+        a.bind(b_pos);
+        a.b(mul);
+        a.bind(self.convert64);
+        a.name_label(self.convert64, "lane_convert64");
+        a.push(&[R4, R5, R6, R7, R8, R9, R10, R11, LR]);
+        // r3: the product's sign; r4:r5 = |x|, r6:r7 = |num|.
+        a.ldr(R6, R2, 0);
+        a.ldr(R7, R2, 4);
+        a.alu(Alu::Eor, false, R3, R1, R7);
+        a.mov(R4, R0);
+        a.mov(R5, R1);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Ge, x_pos);
+        negate64(a, R4, R5);
+        a.bind(x_pos);
+        a.cmp_imm(R7, 0);
+        a.bcond(Cond::Ge, n_pos);
+        negate64(a, R6, R7);
+        a.bind(n_pos);
+        // r8..r11 = |x| * |num|, below 2^126.
+        a.bind(mul);
+        a.umull(R8, R9, R4, R6);
+        a.movw(R10, 0);
+        a.umlal(R9, R10, R4, R7);
+        a.movw(R11, 0);
+        a.umlal(R9, R11, R5, R6);
+        a.alu(Alu::Add, true, R10, R10, R11);
+        a.movw(R11, 0);
+        a.alu_imm(Alu::Adc, false, R11, R11, 0);
+        a.umlal(R10, R11, R5, R7);
+        // Signed: negated when the signs differ (a zero stays zero).
+        a.cmp_imm(R3, 0);
+        a.bcond(Cond::Ge, sum_pos);
+        negate128(a);
+        a.bind(sum_pos);
+        // Plus `add`, its sign extended.
+        a.ldr(R0, R2, 8);
+        a.ldr(R1, R2, 12);
+        a.shift_imm(Shift::Asr, false, R3, R1, 31);
+        a.alu(Alu::Add, true, R8, R8, R0);
+        a.alu(Alu::Adc, true, R9, R9, R1);
+        a.alu(Alu::Adc, true, R10, R10, R3);
+        a.alu(Alu::Adc, false, R11, R11, R3);
+        // r12 = 1 when the sum is negative; r8..r11 its magnitude.
+        a.shift_imm(Shift::Lsr, false, R12, R11, 31);
+        a.cmp_imm(R12, 0);
+        a.bcond(Cond::Eq, positive);
+        negate128(a);
+        a.bind(positive);
+        // Divided by den (r6:r7): the quotient replaces the magnitude, a
+        // bit at a time from the top, and r0:r1 is the remainder.
+        a.ldr(R6, R2, 16);
+        a.ldr(R7, R2, 20);
+        a.movw(R0, 0);
+        a.movw(R1, 0);
+        a.movw(R3, 128);
+        a.bind(top);
+        a.alu(Alu::Add, true, R8, R8, R8);
+        a.alu(Alu::Adc, true, R9, R9, R9);
+        a.alu(Alu::Adc, true, R10, R10, R10);
+        a.alu(Alu::Adc, true, R11, R11, R11);
+        a.alu(Alu::Adc, true, R0, R0, R0);
+        a.alu(Alu::Adc, false, R1, R1, R1);
+        a.alu(Alu::Sub, true, R4, R0, R6);
+        a.alu(Alu::Sbc, true, R5, R1, R7);
+        a.bcond(Cond::Cc, smaller);
+        a.mov(R0, R4);
+        a.mov(R1, R5);
+        a.alu_imm(Alu::Orr, false, R8, R8, 1);
+        a.bind(smaller);
+        a.alu_imm(Alu::Sub, true, R3, R3, 1);
+        a.bcond(Cond::Ne, top);
+        // r3 = 1 when the magnitude goes up: a remainder, and the mode.
+        a.movw(R3, 0);
+        a.alu(Alu::Orr, true, R4, R0, R1);
+        a.bcond(Cond::Eq, decided);
+        a.ldr(R5, R2, 24);
+        a.cmp_imm(R5, 3);
+        a.bcond(Cond::Ne, not_away);
+        a.movw(R3, 1);
+        a.b(decided);
+        a.bind(not_away);
+        a.cmp_imm(R5, 1);
+        a.bcond(Cond::Ne, not_neg);
+        a.mov(R3, R12);
+        a.b(decided);
+        a.bind(not_neg);
+        a.cmp_imm(R5, 2);
+        a.bcond(Cond::Ne, not_pos);
+        a.alu_imm(Alu::Eor, false, R3, R12, 1);
+        a.b(decided);
+        a.bind(not_pos);
+        a.cmp_imm(R5, 4);
+        a.bcond(Cond::Ne, decided);
+        // Nearest, ties to even: the remainder against den less it.
+        a.alu(Alu::Sub, true, R4, R6, R0);
+        a.alu(Alu::Sbc, false, R5, R7, R1);
+        // (den - r) - r: below zero goes up, zero is a tie.
+        a.alu(Alu::Sub, true, R4, R4, R0);
+        a.alu(Alu::Sbc, true, R5, R5, R1);
+        a.bcond(Cond::Lt, up);
+        a.alu(Alu::Orr, true, R4, R4, R5);
+        a.bcond(Cond::Ne, decided);
+        a.alu_imm(Alu::And, false, R3, R8, 1);
+        a.b(decided);
+        a.bind(up);
+        a.movw(R3, 1);
+        a.bind(decided);
+        a.alu(Alu::Add, true, R8, R8, R3);
+        a.alu_imm(Alu::Adc, true, R9, R9, 0);
+        a.alu_imm(Alu::Adc, true, R10, R10, 0);
+        a.alu_imm(Alu::Adc, false, R11, R11, 0);
+        // It fits 64 bits: below 2^63, or exactly 2^63 when negative.
+        let (over, neg) = (l(a), l(a));
+        a.alu(Alu::Orr, true, R4, R10, R11);
+        a.bcond(Cond::Ne, over);
+        a.mov(R0, R8);
+        a.mov(R1, R9);
+        a.cmp_imm(R12, 0);
+        a.bcond(Cond::Ne, neg);
+        a.cmp_imm(R1, 0);
+        a.bcond(Cond::Lt, over);
+        a.b(fits);
+        a.bind(neg);
+        negate64(a, R0, R1);
+        // -q fits when it is negative, or q is zero.
+        a.cmp_imm(R1, 0);
+        a.bcond(Cond::Lt, fits);
+        a.alu(Alu::Orr, true, R4, R0, R1);
+        a.bcond(Cond::Eq, fits);
+        a.bind(over);
+        a.movw(R0, 0);
+        a.movw(R1, 0);
+        a.movw(R3, 1);
+        a.b(done);
+        a.bind(fits);
+        a.movw(R3, 0);
+        a.bind(done);
+        a.pop(&[R4, R5, R6, R7, R8, R9, R10, R11, PC]);
+    }
+
     /// udivmod64(r0:r1 = n, r2:r3 = d, d not 0) -> r0:r1 = n / d, r2:r3 =
     /// n mod d, unsigned: one `udiv` when both fit 32 bits, else 64 steps
     /// of shift and subtract.
@@ -849,6 +1105,13 @@ impl Rt {
         a.bl(self.out_hex);
         a.b(top);
         a.bind(not_hex);
+        let not_fixed = a.new_label();
+        a.cmp_imm(R4, TAG_FIXED);
+        a.bcond(Cond::Ne, not_fixed);
+        a.mov(R2, R10);
+        a.bl(self.out_fixed);
+        a.b(top);
+        a.bind(not_fixed);
         // A position from `first`: `first`, `first + 4`, `first - 1`.
         a.mov(R4, R0);
         a.mov(R5, R1);

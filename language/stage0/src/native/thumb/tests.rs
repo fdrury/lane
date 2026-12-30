@@ -339,6 +339,18 @@ record point {
     )
 }
 
+/// Units for the conversion and fixed-point programs.
+fn units_recipe() -> Vec<crate::Recipe> {
+    recipe(
+        "units.recipe",
+        "unit metres;
+unit seconds;
+unit feet equals 0.304_8 * metres;
+unit minutes equals 60 * seconds;
+",
+    )
+}
+
 /// Programs written for this target: each feature it builds, with the
 /// run-time checks it keeps.
 fn own_programs() -> Vec<Prog> {
@@ -481,6 +493,80 @@ procedure main(void) {
 "#,
             own_recipe(),
             "main__run_status",
+        ),
+        (
+            "conversions",
+            r#"function down__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
+    return t__seconds_i.round_toward_negative();
+} end down__minutes_i;
+
+function up__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
+    return t__seconds_i.round_toward_positive();
+} end up__minutes_i;
+
+function zero__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
+    return t__seconds_i.round_toward_zero();
+} end zero__minutes_i;
+
+function away__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
+    return t__seconds_i.round_away_from_zero();
+} end away__minutes_i;
+
+function even__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
+    return t__seconds_i.round_nearest_even();
+} end even__minutes_i;
+
+function grow__feet_i(m__metres_i range 0 .. 9_000_000_000_000_000_000__metres_i) range 0 .. 9_223_372_036_854_775_807__feet_i {
+    return m__metres_i.round_nearest_even();
+} end grow__feet_i;
+
+procedure show(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) {
+    write_output("{t__seconds_i}: {down__minutes_i(t__seconds_i)} {up__minutes_i(t__seconds_i)} {zero__minutes_i(t__seconds_i)} {away__minutes_i(t__seconds_i)} {even__minutes_i(t__seconds_i)}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    show(-150__seconds_i);
+    show(-90__seconds_i);
+    show(-61__seconds_i);
+    show(-30__seconds_i);
+    show(-29__seconds_i);
+    show(0__seconds_i);
+    show(29__seconds_i);
+    show(30__seconds_i);
+    show(31__seconds_i);
+    show(90__seconds_i);
+    show(150__seconds_i);
+    show(1_000__seconds_i);
+    write_output("{grow__feet_i(1_000__metres_i)}\n");
+    write_output("{grow__feet_i(2_000_000_000_000_000_000__metres_i)}\n");
+    write_output("{grow__feet_i(3_000_000_000_000_000_000__metres_i)}\n");
+    return;
+} end main;
+"#,
+            units_recipe(),
+            "main",
+        ),
+        (
+            "fixed_point",
+            r#"procedure main(void) {
+    variable x__metres_q range ? delta 0.01 := 1.25__metres_q;
+    variable y__metres_q range -2.0__metres_q .. 2.0__metres_q delta 0.05 := 0;
+    variable e__count_q range ? delta 1/256 := 0.125__count_q;
+    write_output("{x__metres_q} {e__count_q}\n");
+    x__metres_q := -x__metres_q - 3__metres_q;
+    write_output("{x__metres_q}\n");
+    y__metres_q := 1.95__metres_q;
+    write_output("{y__metres_q}\n");
+    y__metres_q := -y__metres_q;
+    write_output("{y__metres_q}\n");
+    y__metres_q := y__metres_q - 0.1__metres_q;
+    write_output("{y__metres_q}\n");
+    return;
+} end main;
+"#,
+            units_recipe(),
+            "main",
         ),
     ];
     list.into_iter()

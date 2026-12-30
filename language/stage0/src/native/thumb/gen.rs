@@ -94,6 +94,18 @@ pub enum Lay {
     /// characters.
     Text(u64),
     Rec(Rc<RecLay>),
+    /// A nullable value: the value (a scalar in 8 bytes, or a record),
+    /// then a presence byte (1 present, 0 null) in a double word of its
+    /// own. A null one is all zeros.
+    Null(Box<Lay>),
+}
+
+/// Where a nullable value's presence byte is: after its value.
+fn presence_at(inner: &Lay) -> u64 {
+    match inner {
+        Lay::Sc(_) => 8,
+        l => align8(l.size()),
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -114,6 +126,7 @@ impl Lay {
             Lay::Arr(e, dims) => dims.iter().product::<u64>() * e.size(),
             Lay::Text(cap) => 8 + align8(*cap),
             Lay::Rec(r) => r.size as u64,
+            Lay::Null(b) => presence_at(b) + 8,
         }
     }
 
@@ -161,6 +174,8 @@ enum V {
     Holes(u32, Vec<V>),
     /// What a failure stands for: never used, since it never returns.
     Never,
+    /// `null`, before it is stored.
+    Null,
 }
 
 /// Where a slot lives.
@@ -473,6 +488,14 @@ impl<'a> Gen<'a> {
         if self.ir.choices.iter().any(|(n, _)| n.norm == unit) {
             return Ok(Lay::Sc(Sc::Choice));
         }
+        if let Some(base) = crate::names::nullable_base(unit) {
+            // A nullable field (`x__count_i_n`): what its base unit holds.
+            let name = norm.split_once("__").map_or("", |(n, _)| n);
+            return match self.lay_of_name(&format!("{name}__{base}"), span)? {
+                inner @ (Lay::Sc(_) | Lay::Rec(_)) => Ok(Lay::Null(Box::new(inner))),
+                _ => Err(unsupported(span, "a nullable array or text")),
+            };
+        }
         Ok(Lay::Sc(match unit {
             "flag" => Sc::Flag,
             "character" => Sc::Char,
@@ -516,7 +539,10 @@ impl<'a> Gen<'a> {
             }
             Type::Float | Type::Float32 => Err(unsupported(span, "floats")),
             Type::Wide => Err(unsupported(span, "128-bit whole numbers")),
-            Type::Nullable(_) => Err(unsupported(span, "nullable values")),
+            Type::Nullable(t) => match self.lay_of(t, span)? {
+                inner @ (Lay::Sc(_) | Lay::Rec(_)) => Ok(Lay::Null(Box::new(inner))),
+                _ => Err(unsupported(span, "a nullable array or text")),
+            },
             Type::Collection(_) => Err(unsupported(span, "collections")),
             other => Err(unsupported(span, format!("a value of type {other:?}"))),
         }
@@ -796,6 +822,9 @@ impl<'a> Gen<'a> {
                 let h = self.home(depth);
                 self.load8(lo, hi, Place::Frame(h));
             }
+            // A nullable value used as a value is known present (R82, the
+            // checker proves it): its value, with no check.
+            V::Agg(p, Lay::Null(inner)) if matches!(**inner, Lay::Sc(_)) => self.load8(lo, hi, *p),
             V::Never => {}
             _ => {
                 return Err(unsupported(
@@ -810,8 +839,35 @@ impl<'a> Gen<'a> {
     fn sc_of_v(v: &V) -> Option<Sc> {
         match v {
             V::Imm(_, s) | V::Slot(_, s) | V::Home(s) => Some(*s),
+            V::Agg(_, Lay::Null(inner)) => match **inner {
+                Lay::Sc(s) => Some(s),
+                _ => None,
+            },
             _ => None,
         }
+    }
+
+    /// Store `v` (at depth `d`) into `p` of layout `lay`: a scalar into a
+    /// nullable place is its value and the presence byte; anything else
+    /// is `store_agg`'s.
+    fn store_into(&mut self, v: &V, d: usize, p: Place, lay: &Lay, span: Span, at: u32) -> G<()> {
+        if let Lay::Null(inner) = lay {
+            if matches!(**inner, Lay::Sc(_)) && matches!(v, V::Imm(..) | V::Slot(..) | V::Home(_)) {
+                self.load(v, d, R0, R1, span)?;
+                self.store8(R0, R1, p);
+                self.set_present(p, inner);
+                return Ok(());
+            }
+        }
+        self.store_agg(v, p, lay, span, at)
+    }
+
+    /// The presence byte of a nullable value at `p` set.
+    fn set_present(&mut self, p: Place, inner: &Lay) {
+        self.addr(R0, p, 0);
+        self.a.movw(R1, 1);
+        self.a
+            .mem(false, Size::B, R1, R0, presence_at(inner) as i64);
     }
 
     /// Pop the top value: (it, its depth).
@@ -879,6 +935,10 @@ impl<'a> Gen<'a> {
             Type::Array(_, dims) => vec![Item::W32; 1 + dims.len()],
             Type::Text(_) => vec![Item::W32, Item::W32],
             Type::Record(_) => vec![Item::W32],
+            Type::Nullable(_) => {
+                self.lay_of(&info.ty, span)?;
+                vec![Item::W32]
+            }
             Type::Connection(..) => vec![Item::W64],
             t => {
                 self.lay_of(t, span)?;
@@ -1095,6 +1155,7 @@ impl<'a> Gen<'a> {
                 }
                 Type::Text(_) => SlotLoc::DynText(at),
                 Type::Record(r) => SlotLoc::RecPtr(at, Lay::Rec(self.record_lay(r, span)?)),
+                Type::Nullable(_) => SlotLoc::RecPtr(at, self.lay_of(&info.ty, span)?),
                 _ => return Err(unsupported(span, "this parameter")),
             };
             self.f.slots[p] = Some(loc);
@@ -1253,8 +1314,48 @@ impl<'a> Gen<'a> {
                 self.store_slot(s, span, at)?;
             }
             Op::Fit(info) => {
-                if info.sizes != 0 || info.text.is_some() || info.as_text {
+                if info.text.is_some() || (info.sizes == 0 && info.as_text) {
                     return Err(unsupported(span, "this fitting of a value"));
+                }
+                if info.sizes == 1 {
+                    // A value fitted to a size (`value::fit_into_text`, the
+                    // VM's `fit`): every size and length here is known when
+                    // compiling, so the check is decided now (L1011).
+                    let v = self.f.stack.pop().unwrap_or(V::Never);
+                    let (size, _) = self.pop();
+                    self.asked.borrow_mut().insert("L1011".to_string());
+                    let V::Imm(size, _) = size else {
+                        return Err(unsupported(span, "a size known only when running"));
+                    };
+                    if info.as_text {
+                        // Text gets the capacity: a copy of that layout.
+                        let ok = match &v {
+                            V::Str(..) => true,
+                            V::Agg(_, Lay::Text(n)) => *n as i64 <= size,
+                            _ => false,
+                        };
+                        if !ok || !(0..=1 << 20).contains(&size) {
+                            return Err(unsupported(span, "this fitting of a value"));
+                        }
+                        let lay = Lay::Text(size as u64);
+                        let p = self.make_place(&lay);
+                        self.store_agg(&v, p, &lay, span, at)?;
+                        self.f.stack.push(V::Agg(p, lay));
+                    } else {
+                        let V::Agg(_, Lay::Arr(_, dims)) = &v else {
+                            return Err(unsupported(span, "this fitting of a value"));
+                        };
+                        if dims[0] as i64 != size {
+                            let d = Diagnostic::error(
+                                "L1011",
+                                span,
+                                format!("{} items can't initialize an array of {size}", dims[0]),
+                            );
+                            self.fail_now(&d);
+                            self.f.reachable = false;
+                        }
+                        self.f.stack.push(v);
+                    }
                 }
             }
             Op::Binary(b) => self.binary(b, at, &ty, span)?,
@@ -1363,6 +1464,39 @@ impl<'a> Gen<'a> {
                 self.a.bcond(c, l);
             }
             Op::MakeFill(n) => self.make_fill(n, at, &ty, span)?,
+            Op::FillLike => {
+                // `{ all := v }` stored where an array is (R113): an array
+                // of its sizes, each element `v`.
+                let (fill, fd) = self.pop();
+                let (place, _) = self.pop();
+                let (e, dims) = match place {
+                    V::Agg(_, Lay::Arr(e, dims)) => (e, dims),
+                    _ => {
+                        return Err(unsupported(
+                            span,
+                            "`fill like` of a view or an array parameter",
+                        ))
+                    }
+                };
+                let Lay::Sc(sc) = *e else {
+                    return Err(unsupported(span, "an array of records or texts filled"));
+                };
+                let lay = Lay::Arr(e, dims.clone());
+                let p = self.make_place(&lay);
+                let count: u64 = dims.iter().product();
+                if count > 0 {
+                    self.load(&fill, fd, R0, R1, span)?;
+                    self.addr(R2, p, 0);
+                    self.a.mov32(R3, count as u32);
+                    let top = self.a.new_label();
+                    self.a.bind(top);
+                    self.store_elem(sc, R0, R1, R2, 0);
+                    self.a.addw(R2, R2, sc.size() as u16);
+                    self.a.alu_imm(Alu::Sub, true, R3, R3, 1);
+                    self.a.bcond(Cond::Ne, top);
+                }
+                self.f.stack.push(V::Agg(p, lay));
+            }
             Op::MakeList(n) => self.make_list(n, &ty, span)?,
             Op::MakeRecord(r, layout) => self.make_record(r, layout, span)?,
             Op::LoadIndex(s, n) => self.load_index(s, n, at, span)?,
@@ -1456,7 +1590,12 @@ impl<'a> Gen<'a> {
             }
             Op::ReturnValue => {
                 let (v, d) = self.pop();
+                let result = self.current.and_then(|f| self.funcs[f].agg_result.clone());
                 match (&v, self.f.result_ptr) {
+                    (_, Some(rp)) if matches!(result, Some(Lay::Null(_))) => {
+                        let lay = result.unwrap();
+                        self.store_into(&v, d, Place::Ptr(rp, 0), &lay, span, at)?;
+                    }
                     (V::Agg(p, lay), Some(rp)) => {
                         let size = lay.size();
                         self.a.ldr(R0, FP, rp as i64);
@@ -1471,6 +1610,74 @@ impl<'a> Gen<'a> {
                 self.f.reachable = false;
             }
             Op::RecursionEnter(cycle, first) => self.recursion_enter(cycle, first, at, span)?,
+            Op::ViewAt(slot, shape) => {
+                let base = match self.slot_storage(slot, span)? {
+                    SlotLoc::Agg(p, lay) => V::Agg(p, lay),
+                    SlotLoc::Dyn(w, e, n) => V::Dyn(w, e, n),
+                    _ => return Err(unsupported(span, "a view of this value")),
+                };
+                self.view(Some(base), shape, at, span)?;
+            }
+            // The array is under the brackets.
+            Op::ViewTop(shape) => self.view(None, shape, at, span)?,
+            Op::DeclareView(slot, copy) => {
+                let (v, _) = self.pop();
+                let V::Dyn(w, e, rank) = v else {
+                    return Err(unsupported(span, "this view constant"));
+                };
+                let Slot::Local(k) = slot else {
+                    return Err(unsupported(span, "a module-level view constant"));
+                };
+                let loc = match copy {
+                    None => SlotLoc::Dyn(w, e, rank),
+                    Some(cap) => {
+                        // The block may write the viewed array: the view's
+                        // elements copied now, as the VM's value is.
+                        if rank != 1 {
+                            return Err(unsupported(
+                                span,
+                                "a copied view of more than one dimension",
+                            ));
+                        }
+                        let size = e.size();
+                        let store = self.alloc(cap.max(1) * size, 8);
+                        let block = self.alloc(8, 4);
+                        self.addr(R0, Place::Frame(store), 0);
+                        self.a.str(R0, FP, block as i64);
+                        self.a.ldr(R1, FP, w as i64);
+                        self.a.ldr(R2, FP, w as i64 + 4);
+                        self.a.str(R2, FP, block as i64 + 4);
+                        self.a.mov32(R3, size as u32);
+                        self.a.mul(R2, R2, R3);
+                        self.a.bl(self.rt.copy);
+                        SlotLoc::Dyn(block, e, 1)
+                    }
+                };
+                if self.f.slots.len() <= k as usize {
+                    self.f.slots.resize(k as usize + 1, None);
+                }
+                self.f.slots[k as usize] = Some(loc);
+            }
+            Op::IsNull(not) => {
+                // `is null` (false) or `is not null` (true): the presence
+                // byte of a nullable value; anything else is known.
+                let (v, _) = self.pop();
+                match v {
+                    V::Agg(p, Lay::Null(inner)) => {
+                        let off = presence_at(&inner) as i64;
+                        self.addr(R12, p, 0);
+                        self.a.mem(true, Size::B, R0, R12, off);
+                        if !not {
+                            self.a.alu_imm(Alu::Eor, false, R0, R0, 1);
+                        }
+                        self.a.movw(R1, 0);
+                        self.push_r0(Sc::Flag);
+                    }
+                    V::Never => self.f.stack.push(V::Never),
+                    V::Null => self.f.stack.push(V::Imm(i64::from(!not), Sc::Flag)),
+                    _ => self.f.stack.push(V::Imm(i64::from(not), Sc::Flag)),
+                }
+            }
             Op::Check(id) => {
                 // The instruction is the check: whatever its site's code.
                 self.asked_all(at);
@@ -1535,8 +1742,14 @@ impl<'a> Gen<'a> {
                 if cap.is_some() {
                     return Err(unsupported(span, "text with holes kept as a value"));
                 }
-                if dens.iter().any(|&d| d > 0) {
-                    return Err(unsupported(span, "a fixed-point value in a hole"));
+                // A fixed-point value shows as its exact decimal through
+                // the runtime's `out_fixed`, whose remainder times 10
+                // must fit 64 bits.
+                if dens.iter().any(|&d| d == 1 || d > 1 << 59) {
+                    return Err(unsupported(
+                        span,
+                        "a fixed-point value in a hole at this delta",
+                    ));
                 }
                 // A format that changes nothing (`format exact {}`) shows
                 // what a plain hole does; any other isn't built.
@@ -1574,10 +1787,10 @@ impl<'a> Gen<'a> {
                 let sc = Self::sc_of_v(&v).unwrap_or(Sc::I64);
                 self.load(&v, d, R0, R1, span)?;
                 if self.kept(at, "L1020") {
-                    if den > 0 {
-                        return Err(unsupported(span, "a fixed-point range check"));
+                    if den == 1 || den > 1 << 59 {
+                        return Err(unsupported(span, "a fixed-point range check at this delta"));
                     }
-                    self.range_check(low, high, &dest, span);
+                    self.range_check(low, high, &dest, den, span);
                 }
                 self.push_r0(sc);
             }
@@ -1603,27 +1816,47 @@ impl<'a> Gen<'a> {
                 }
             }
             Op::OnValue(s) => {
-                let sc = self.pop_into(R0, R1, span)?;
                 let loc = self.local(s, span)?;
-                if let SlotLoc::Sc(p, _) = loc {
-                    self.store8(R0, R1, p);
+                match loc {
+                    SlotLoc::Sc(p, _) => {
+                        self.pop_into(R0, R1, span)?;
+                        self.store8(R0, R1, p);
+                    }
+                    SlotLoc::Agg(p, lay @ Lay::Null(_)) => {
+                        let (v, d) = self.pop();
+                        self.store_into(&v, d, p, &lay, span, at)?;
+                    }
+                    _ => return Err(unsupported(span, "`on` over this value")),
                 }
-                let _ = sc;
             }
             Op::OnTest(s, set, t) => {
                 let label = self.ir.label_sets[set as usize][0].clone();
+                let loc = self.local(s, span)?;
+                // Waiting values to their homes first: that uses r0 and r1.
+                self.flush(span)?;
                 let k = match &label {
                     crate::ast::OnLabel::Member(n) => match self.members.get(&n.norm) {
                         Some(&k) => k,
                         None => return Err(unsupported(span, "this `on` label")),
                     },
-                    _ => return Err(unsupported(span, "`on` over a nullable value")),
+                    crate::ast::OnLabel::Null(_) | crate::ast::OnLabel::NotNull(_) => {
+                        // `null` or `not null`: the presence byte.
+                        let SlotLoc::Agg(p, Lay::Null(inner)) = loc else {
+                            return Err(unsupported(span, "`on` over this value"));
+                        };
+                        self.addr(R12, p, 0);
+                        self.a
+                            .mem(true, Size::B, R0, R12, presence_at(&inner) as i64);
+                        self.a.cmp_imm(R0, 0);
+                        let l = self.label_at(t);
+                        let null = matches!(label, crate::ast::OnLabel::Null(_));
+                        self.a.bcond(if null { Cond::Eq } else { Cond::Ne }, l);
+                        return Ok(at + 1);
+                    }
                 };
-                let loc = self.local(s, span)?;
                 if let SlotLoc::Sc(p, _) = loc {
                     self.load8(R0, R1, p);
                 }
-                self.flush(span)?;
                 self.a.mov32(R2, k);
                 self.a.cmp(R0, R2);
                 let l = self.label_at(t);
@@ -1726,7 +1959,7 @@ impl<'a> Gen<'a> {
                         };
                         self.store8(R0, R1, p);
                     }
-                    Lay::Arr(..) | Lay::Rec(_) => {
+                    Lay::Arr(..) | Lay::Rec(_) | Lay::Null(_) => {
                         let loc = self.local(item, span)?;
                         let SlotLoc::Agg(p, lay) = loc else {
                             return Err(unsupported(span, "this for-each"));
@@ -1743,8 +1976,10 @@ impl<'a> Gen<'a> {
                 }
             }
             Op::LoadPath(s, p) => self.load_path(s, p, span)?,
+            Op::PathTop(p) => self.path_top(p, at, span)?,
             Op::StorePath(s, p) => self.store_path(s, p, at, span)?,
             Op::Convert(id) => self.convert(id, at, span)?,
+            Op::ProductConvert(id) => self.product_convert(id, at, span)?,
             other => {
                 return Err(unsupported(span, format!("`{}`", op_name(&other))));
             }
@@ -1794,7 +2029,7 @@ impl<'a> Gen<'a> {
             Value::Wide(_) => return Err(unsupported(span, "128-bit whole numbers")),
             Value::Float32(x) => V::Imm(i64::from(x.to_bits()), Sc::F32),
             Value::Float(_) => return Err(unsupported(span, "binary64 floats")),
-            Value::Null => return Err(unsupported(span, "`null`")),
+            Value::Null => V::Null,
             _ => return Err(unsupported(span, "this constant")),
         };
         self.f.stack.push(push);
@@ -1837,6 +2072,42 @@ impl<'a> Gen<'a> {
                 }
                 Ok(())
             }
+            // An array whose length is known only when running (a
+            // parameter, a view, a result): its length word.
+            (V::Dyn(w, e, 1), SlotLoc::Agg(_, Lay::Arr(e2, dims)))
+                if !as_text && dims.len() == 1 && **e2 == *e =>
+            {
+                let stub = self.stub(
+                    &Diagnostic::error(
+                        "L1011",
+                        span,
+                        format!("\u{1}d0\u{1} items can't initialize an array of {size}"),
+                    ),
+                    vec![StubArg::A0FromR6],
+                );
+                self.a.ldr(R6, FP, *w as i64 + 4);
+                self.a.movw(R7, 0);
+                self.a.mov32(R0, size as u32);
+                self.a.cmp(R6, R0);
+                self.a.bcond(Cond::Ne, stub);
+                Ok(())
+            }
+            // A character is a text of one (R21, the VM's `fit`).
+            (v, SlotLoc::Agg(_, Lay::Text(cap)))
+                if as_text && Self::sc_of_v(v) == Some(Sc::Char) =>
+            {
+                if size < 1 || size as u64 != *cap {
+                    let d = Diagnostic::error(
+                        "L1011",
+                        span,
+                        format!("text of 1 characters doesn't fit in a text of {size}"),
+                    )
+                    .with_help("text longer than where it is stored is never cut (LN-232)");
+                    self.fail_now(&d);
+                    self.f.reachable = false;
+                }
+                Ok(())
+            }
             _ => Err(unsupported(span, "this declaration")),
         }
     }
@@ -1853,7 +2124,7 @@ impl<'a> Gen<'a> {
                 self.load(&v, d, R0, R1, span)?;
                 self.store8(R0, R1, p);
             }
-            SlotLoc::Agg(p, lay) => self.store_agg(&v, p, &lay, span, at)?,
+            SlotLoc::Agg(p, lay) => self.store_into(&v, d, p, &lay, span, at)?,
             _ => return Err(unsupported(span, "a store to a parameter")),
         }
         Ok(())
@@ -1899,6 +2170,52 @@ impl<'a> Gen<'a> {
                 self.a.mov32(R2, 8 + *n as u32);
                 self.a.bl(self.rt.copy);
             }
+            (V::Null, Lay::Null(_)) => {
+                // Null is all zeros (the x86-64 layout's canonical bytes).
+                let size = lay.size();
+                if size > 1024 {
+                    return Err(unsupported(span, "`null` stored in a large record"));
+                }
+                self.addr(R0, p, 0);
+                self.a.movw(R1, 0);
+                for off in (0..size).step_by(4) {
+                    self.a.str(R1, R0, off as i64);
+                }
+            }
+            (V::Agg(src, l), Lay::Null(inner)) if **inner == *l => {
+                // A record into a nullable record: copied, then present.
+                self.addr(R0, p, 0);
+                self.addr(R1, *src, 0);
+                self.a.mov32(R2, l.size() as u32);
+                self.a.bl(self.rt.copy);
+                self.set_present(p, inner);
+            }
+            (V::Agg(_, Lay::Arr(e1, d1)), Lay::Arr(e2, d2))
+                if e1 == e2 && d1.len() == d2.len() && d1[0] != d2[0] && d1[1..] == d2[1..] =>
+            {
+                // An array of another length: the VM's `store_into` stops.
+                let d = Diagnostic::error(
+                    "L1011",
+                    span,
+                    format!("cannot store {} items into an array of {}", d1[0], d2[0]),
+                )
+                .with_help("an array is stored whole, from an array of its length");
+                self.fail_now(&d);
+                self.f.reachable = false;
+            }
+            (V::Str(_, n), Lay::Arr(e, dims))
+                if **e == Lay::Sc(Sc::Char) && dims.len() == 1 && dims[0] != *n =>
+            {
+                // Text into a character array of another length.
+                let d = Diagnostic::error(
+                    "L1011",
+                    span,
+                    format!("cannot store {n} items into an array of {}", dims[0]),
+                )
+                .with_help("an array is stored whole, from an array of its length");
+                self.fail_now(&d);
+                self.f.reachable = false;
+            }
             (V::Str(s, n), Lay::Arr(e, dims))
                 if **e == Lay::Sc(Sc::Char) && dims.len() == 1 && dims[0] == *n =>
             {
@@ -1906,6 +2223,48 @@ impl<'a> Gen<'a> {
                 self.a.data_address(R1, *s, 8);
                 self.a.mov32(R2, *n as u32);
                 self.a.bl(self.rt.copy);
+            }
+            // An array of a length known only when running, checked
+            // (the VM's `store_into`), then copied.
+            (V::Dyn(w, e, 1), Lay::Arr(e2, dims)) if dims.len() == 1 && **e2 == *e => {
+                let n = dims[0];
+                let stub = self.stub(
+                    &Diagnostic::error(
+                        "L1011",
+                        span,
+                        format!("cannot store \u{1}d0\u{1} items into an array of {n}"),
+                    )
+                    .with_help("an array is stored whole, from an array of its length"),
+                    vec![StubArg::A0FromR6],
+                );
+                self.a.ldr(R6, FP, *w as i64 + 4);
+                self.a.movw(R7, 0);
+                self.a.mov32(R0, n as u32);
+                self.a.cmp(R6, R0);
+                self.a.bcond(Cond::Ne, stub);
+                self.addr(R0, p, 0);
+                self.a.ldr(R1, FP, *w as i64);
+                self.a.mov32(R2, (n * e.size()) as u32);
+                self.a.bl(self.rt.copy);
+            }
+            // A character stored in text is a text of one (R21).
+            (V::Imm(_, Sc::Char) | V::Slot(_, Sc::Char), Lay::Text(cap)) => {
+                if *cap < 1 {
+                    let d = Diagnostic::error(
+                        "L1011",
+                        span,
+                        "text of 1 characters doesn't fit in a text of 0",
+                    )
+                    .with_help("text longer than where it is stored is never cut (LN-232)");
+                    self.fail_now(&d);
+                    self.f.reachable = false;
+                    return Ok(());
+                }
+                self.load(v, 0, R0, R1, span)?;
+                self.addr(R12, p, 0);
+                self.a.mem(false, Size::B, R0, R12, 8);
+                self.a.movw(R0, 1);
+                self.a.str(R0, R12, 0);
             }
             _ => return Err(unsupported(span, "storing this value")),
         }
@@ -1939,12 +2298,34 @@ impl<'a> Gen<'a> {
 
     /// r0:r1 against `low..=high` (R22), stopping with the VM's message
     /// (L1020); the value is kept in r0:r1.
-    fn range_check(&mut self, low: i128, high: i128, dest: &str, span: Span) {
-        let msg = format!("\u{1}d0\u{1} is outside the range {low} to {high} of {dest}");
-        let stub = self.stub(
-            &Diagnostic::error("L1020", span, msg),
-            vec![StubArg::A0FromR6],
-        );
+    /// A fixed-point value (`den` above 0) and its bounds show as decimals
+    /// (LN-108): the stub's argument 1 is the delta's block for
+    /// `out_fixed`, in r8.
+    fn range_check(&mut self, low: i128, high: i128, dest: &str, den: u64, span: Span) {
+        let stub = if den > 0 {
+            let show = |k: i128| crate::fixed::show(k, den);
+            let msg = format!(
+                "\u{1}f0\u{1} is outside the range {} to {} of {dest}",
+                show(low),
+                show(high)
+            );
+            let mut block = Vec::with_capacity(16);
+            block.extend_from_slice(&den.to_le_bytes());
+            block.extend_from_slice(&crate::fixed::places(den).to_le_bytes());
+            block.extend_from_slice(&0u32.to_le_bytes());
+            let sym = self.d.rodata(&block, 8);
+            self.a.data_address(R8, sym, 0);
+            self.stub(
+                &Diagnostic::error("L1020", span, msg),
+                vec![StubArg::A0FromR6, StubArg::A1FromR8],
+            )
+        } else {
+            let msg = format!("\u{1}d0\u{1} is outside the range {low} to {high} of {dest}");
+            self.stub(
+                &Diagnostic::error("L1020", span, msg),
+                vec![StubArg::A0FromR6],
+            )
+        };
         self.a.mov(R6, R0);
         self.a.mov(R7, R1);
         if let Ok(l) = i64::try_from(low) {
@@ -2059,6 +2440,227 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
+    /// A view of `base` (R84) by view shape `shape`, its brackets on the
+    /// stack: pushed as an array parameter is held, the address of its
+    /// first element and its lengths in a frame block. Only views whose
+    /// elements are next to each other are built: indices, then one range,
+    /// then whole dimensions from `first`. The VM's checks (L1001, in the
+    /// VM's order and words) are kept when any of the view's are.
+    fn view(&mut self, base: Option<V>, shape: u32, at: u32, span: Span) -> G<()> {
+        let kinds = self.ir.shapes[shape as usize].clone();
+        let n_cuts = kinds.len();
+        // The brackets' values, first bracket first: (start or index,
+        // length).
+        let mut cuts: Vec<(CutKind, (V, usize), Option<(V, usize)>)> = Vec::new();
+        for &kind in kinds.iter().rev() {
+            if kind == CutKind::Count {
+                let len = self.pop();
+                let start = self.pop();
+                cuts.push((kind, start, Some(len)));
+            } else {
+                let v = self.pop();
+                cuts.push((kind, v, None));
+            }
+        }
+        cuts.reverse();
+        // The array (popped after the brackets, which stay in their homes
+        // until loaded: nothing is pushed meanwhile).
+        let base = match base {
+            Some(b) => b,
+            None => self.pop().0,
+        };
+        let (elem, dims): (Lay, Vec<Len>) = match &base {
+            V::Agg(_, Lay::Arr(e, ds)) => ((**e).clone(), ds.iter().map(|&n| Len::K(n)).collect()),
+            V::Dyn(w, e, rank) => (
+                e.clone(),
+                (0..*rank)
+                    .map(|k| Len::Word(w + 4 + 4 * k as u32))
+                    .collect(),
+            ),
+            _ => return Err(unsupported(span, "a view of this value")),
+        };
+        if n_cuts > dims.len() {
+            return Err(unsupported(
+                span,
+                "a view with more brackets than dimensions",
+            ));
+        }
+        let Some(r) = kinds.iter().position(|k| *k != CutKind::Index) else {
+            return Err(unsupported(span, "a view of one element"));
+        };
+        // Whole dimensions after the range: their starts must be `first`.
+        for (kind, (v, _), _) in &cuts[r + 1..] {
+            if *kind != CutKind::All || !matches!(v, V::Imm(0, _)) {
+                return Err(unsupported(
+                    span,
+                    "a view whose elements aren't next to each other",
+                ));
+            }
+        }
+        // The dimensions after the range are known when compiling, or the
+        // view is of a parameter of one dimension.
+        let mut stride = elem.size();
+        let mut strides = vec![0u64; dims.len()];
+        for k in (0..dims.len()).rev() {
+            strides[k] = stride;
+            if k > 0 {
+                match dims[k] {
+                    Len::K(n) => stride *= n,
+                    Len::Word(_) => {
+                        return Err(unsupported(
+                            span,
+                            "a view of an array parameter of more than one dimension",
+                        ))
+                    }
+                }
+            }
+        }
+        self.asked.borrow_mut().insert("L1001".to_string());
+        let check = self
+            .sites
+            .get(&at)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .any(|&k| {
+                self.ir.sites[k].code == "L1001" && self.ir.sites[k].decision == Decision::Kept
+            });
+        let len_into = |g: &mut Gen, l: &Len, lo: Reg, hi: Reg| {
+            match l {
+                Len::K(n) => g.a.mov32(lo, *n as u32),
+                Len::Word(w) => g.a.ldr(lo, FP, *w as i64),
+            }
+            g.a.movw(hi, 0);
+        };
+        // r4: the offset in bytes of the first element.
+        self.a.movw(R4, 0);
+        for (k, (kind, (v, d), len)) in cuts.iter().enumerate() {
+            if k > r {
+                break;
+            }
+            let dim = crate::value::dimension(k, n_cuts);
+            let within = crate::value::in_dimension(dim);
+            self.load(v, *d, R0, R1, span)?;
+            if *kind == CutKind::Index {
+                if check {
+                    len_into(self, &dims[k], R8, R9);
+                    let stub = self.bounds_stub(span, dim);
+                    self.a.mov(R6, R0);
+                    self.a.mov(R7, R1);
+                    self.a.cmp(R0, R8);
+                    self.a.alu(Alu::Sbc, true, R12, R1, R9);
+                    self.a.bcond(Cond::Cs, stub);
+                }
+                self.a.mov32(R12, strides[k] as u32);
+                self.a.mla(R4, R0, R12, R4);
+                continue;
+            }
+            // The range: its start in r0:r1, its length to r2:r3.
+            if let Some((lv, ld)) = len {
+                self.load(lv, *ld, R2, R3, span)?;
+            }
+            len_into(self, &dims[k], R8, R9);
+            if check {
+                let p0 = "\u{1}p0\u{1}";
+                let before = self.stub(
+                    &Diagnostic::error(
+                        "L1001",
+                        span,
+                        format!("a view starts at {p0}, before first{within}"),
+                    ),
+                    vec![StubArg::A0FromR6],
+                );
+                self.a.mov(R6, R0);
+                self.a.mov(R7, R1);
+                self.a.cmp_imm(R1, 0);
+                self.a.bcond(Cond::Lt, before);
+                // past last: the length less the start below zero, with
+                // last (the length less one) as argument 1.
+                let past = match dims[k] {
+                    Len::K(0) => self.stub(
+                        &Diagnostic::error(
+                            "L1001",
+                            span,
+                            format!("a view starts at {p0}, in an empty array{within}"),
+                        ),
+                        vec![StubArg::A0FromR6],
+                    ),
+                    Len::K(_) => self.stub(
+                        &Diagnostic::error(
+                            "L1001",
+                            span,
+                            format!("a view starts at {p0}, past last (\u{1}p1\u{1}){within}"),
+                        ),
+                        vec![StubArg::A0FromR6, StubArg::A1FromR8],
+                    ),
+                    Len::Word(_) => {
+                        return Err(unsupported(span, "a checked view of an array parameter"));
+                    }
+                };
+                self.a.cmp(R8, R0);
+                self.a.alu(Alu::Sbc, true, R12, R9, R1);
+                let fine = self.a.new_label();
+                self.a.bcond(Cond::Ge, fine);
+                self.a.alu_imm(Alu::Sub, true, R8, R8, 1);
+                self.a.alu_imm(Alu::Sbc, false, R9, R9, 0);
+                self.a.b(past);
+                self.a.bind(fine);
+                if len.is_some() {
+                    let Len::K(n) = dims[k] else {
+                        return Err(unsupported(span, "a checked view of an array parameter"));
+                    };
+                    let long = self.stub(
+                        &Diagnostic::error(
+                            "L1001",
+                            span,
+                            format!("the view from {p0}, \u{1}d1\u{1} long, goes past the end of an array of {n}{within}"),
+                        ),
+                        vec![StubArg::A0FromR6, StubArg::A1FromR8],
+                    );
+                    // r8:r9 the length (argument 1); below 0, or above the
+                    // dimension less the start.
+                    self.a.mov(R8, R2);
+                    self.a.mov(R9, R3);
+                    self.a.cmp_imm(R3, 0);
+                    self.a.bcond(Cond::Lt, long);
+                    self.a.mov32(R12, n as u32);
+                    self.a.alu(Alu::Sub, true, R12, R12, R0);
+                    self.a.movw(R5, 0);
+                    self.a.alu(Alu::Sbc, false, R5, R5, R1);
+                    // (n - start) - length below zero.
+                    self.a.cmp(R12, R2);
+                    self.a.alu(Alu::Sbc, true, R5, R5, R3);
+                    self.a.bcond(Cond::Lt, long);
+                }
+            }
+            if len.is_none() {
+                // To the end: the dimension less the start.
+                len_into(self, &dims[k], R2, R3);
+                self.a.alu(Alu::Sub, false, R2, R2, R0);
+            }
+            self.a.mov32(R12, strides[k] as u32);
+            self.a.mla(R4, R0, R12, R4);
+        }
+        // The block: the first element's address, then each length.
+        let rank_out = dims.len() - r;
+        let block = self.alloc(4 * (1 + rank_out as u64), 4);
+        // The array's address last: loading a value may use r10.
+        match &base {
+            V::Agg(p, _) => self.addr(R10, *p, 0),
+            V::Dyn(w, ..) => self.a.ldr(R10, FP, *w as i64),
+            _ => {}
+        }
+        self.a.alu(Alu::Add, false, R10, R10, R4);
+        self.a.str(R10, FP, block as i64);
+        self.a.str(R2, FP, block as i64 + 4);
+        for (j, l) in dims[r + 1..].iter().enumerate() {
+            len_into(self, l, R0, R1);
+            self.a.str(R0, FP, block as i64 + 8 + 4 * j as i64);
+        }
+        self.f.stack.push(V::Dyn(block, elem, rank_out));
+        Ok(())
+    }
+
     fn overflow_stub(&mut self, span: Span) -> Label {
         self.stub(
             &Diagnostic::error("L1009", span, crate::semantics::Fault::Overflow.message()),
@@ -2082,9 +2684,12 @@ impl<'a> Gen<'a> {
         }
         let lsc = Self::sc_of_v(&l).unwrap_or(Sc::I64);
         let rsc = Self::sc_of_v(&r).unwrap_or(Sc::I64);
-        if matches!(l, V::Agg(..) | V::Str(..) | V::Dyn(..) | V::DynText(..))
-            || matches!(r, V::Agg(..) | V::Str(..) | V::Dyn(..) | V::DynText(..))
-        {
+        // A nullable scalar used as a value is known present: a scalar.
+        let whole = |v: &V| match v {
+            V::Agg(_, Lay::Null(inner)) => !matches!(**inner, Lay::Sc(_)),
+            _ => matches!(v, V::Agg(..) | V::Str(..) | V::Dyn(..) | V::DynText(..)),
+        };
+        if whole(&l) || whole(&r) {
             return Err(unsupported(
                 span,
                 format!("`{}` on arrays, records or text", b.symbol()),
@@ -2522,10 +3127,68 @@ impl<'a> Gen<'a> {
     /// A unit conversion: `(x * num + add) / den`, rounded (R25). Built
     /// for the common exact case of a whole factor (den 1, add 0): a
     /// checked multiplication.
+    /// A fixed-point product converted where it is stored, rounded once
+    /// (`Op::ProductConvert`, LN-1746): the runtime's `product64`, for a
+    /// factor of 1 or -1 (a change of delta that divides).
+    fn product_convert(&mut self, id: u32, at: u32, span: Span) -> G<()> {
+        let (num, add, den, rounding, from, to, width) = self.ir.conversions[id as usize].clone();
+        let (r, rd) = self.pop();
+        let (l, ld) = self.pop();
+        let scalar = |v: &V| matches!(Self::sc_of_v(v), Some(Sc::I64));
+        if width.is_some() || !scalar(&l) || !scalar(&r) {
+            return Err(unsupported(span, "a product converted of these values"));
+        }
+        if !(num == 1 || num == -1) || den <= 0 {
+            return Err(unsupported(
+                span,
+                "a product converted by a factor above one",
+            ));
+        }
+        self.load(&l, ld, R0, R1, span)?;
+        self.load(&r, rd, R2, R3, span)?;
+        let mode: u32 = match rounding {
+            Rounding::Exact | Rounding::TowardZero => 0,
+            Rounding::TowardNegative => 1,
+            Rounding::TowardPositive => 2,
+            Rounding::AwayFromZero => 3,
+            Rounding::NearestEven => 4,
+        };
+        let mut block = Vec::with_capacity(32);
+        block.extend_from_slice(&num.to_le_bytes());
+        block.extend_from_slice(&add.to_le_bytes());
+        block.extend_from_slice(&den.to_le_bytes());
+        block.extend_from_slice(&mode.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes());
+        let sym = self.d.rodata(&block, 8);
+        self.a.data_address(R12, sym, 0);
+        self.a.bl(self.rt.product64);
+        if self.kept(at, "L1009") {
+            let stub = self.stub(
+                &Diagnostic::error(
+                    "L1009",
+                    span,
+                    format!("arithmetic overflow converting {from} to {to}"),
+                ),
+                vec![],
+            );
+            self.a.cmp_imm(R3, 0);
+            self.a.bcond(Cond::Ne, stub);
+        }
+        self.push_r0(Sc::I64);
+        Ok(())
+    }
+
     fn convert(&mut self, id: u32, at: u32, span: Span) -> G<()> {
-        let (num, add, den, _rounding, from, to, width) = self.ir.conversions[id as usize].clone();
+        let (num, add, den, rounding, from, to, width) = self.ir.conversions[id as usize].clone();
         if width.is_some() {
             return Err(unsupported(span, "floats"));
+        }
+        if matches!(self.ir.ty(at), Type::Nullable(_)) {
+            // A null value converts to null (`operators::convert`).
+            return Err(unsupported(
+                span,
+                "a conversion of a value that may be null",
+            ));
         }
         let sc = self.pop_into(R0, R1, span)?;
         if den == 1 && add == 0 {
@@ -2549,7 +3212,41 @@ impl<'a> Gen<'a> {
             self.push_r0(sc);
             return Ok(());
         }
-        Err(unsupported(span, "a unit conversion that divides"))
+        if den <= 0 {
+            return Err(unsupported(span, "a unit conversion by a factor below one"));
+        }
+        // `(x * num + add) / den`, exact in 128 bits and rounded once
+        // (`semantics::convert`): the runtime's `convert64`.
+        let mode: u32 = match rounding {
+            Rounding::Exact | Rounding::TowardZero => 0,
+            Rounding::TowardNegative => 1,
+            Rounding::TowardPositive => 2,
+            Rounding::AwayFromZero => 3,
+            Rounding::NearestEven => 4,
+        };
+        let mut block = Vec::with_capacity(32);
+        block.extend_from_slice(&num.to_le_bytes());
+        block.extend_from_slice(&add.to_le_bytes());
+        block.extend_from_slice(&den.to_le_bytes());
+        block.extend_from_slice(&mode.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes());
+        let sym = self.d.rodata(&block, 8);
+        self.a.data_address(R2, sym, 0);
+        self.a.bl(self.rt.convert64);
+        if self.kept(at, "L1009") {
+            let stub = self.stub(
+                &Diagnostic::error(
+                    "L1009",
+                    span,
+                    format!("arithmetic overflow converting {from} to {to}"),
+                ),
+                vec![],
+            );
+            self.a.cmp_imm(R3, 0);
+            self.a.bcond(Cond::Ne, stub);
+        }
+        self.push_r0(sc);
+        Ok(())
     }
 
     // ----- arrays and records -----
@@ -2699,7 +3396,20 @@ impl<'a> Gen<'a> {
         let (lens, elem) = self.array_of(&loc, span)?;
         let rank = lens.len();
         if (n as usize) < rank {
-            return Err(unsupported(span, "a store of a whole row"));
+            // A whole row (`grid[i] := row`): stored as an array of the
+            // remaining dimensions, each known when compiling.
+            let mut rest = Vec::new();
+            for l in &lens[n as usize..] {
+                match l {
+                    Len::K(k) => rest.push(*k),
+                    Len::Word(_) => return Err(unsupported(span, "a row of an array parameter")),
+                }
+            }
+            self.element(&idx, &lens, elem.size(), rank, at, span)?;
+            let w = self.alloc(4, 4);
+            self.a.str(R10, FP, w as i64);
+            let lay = Lay::Arr(Box::new(elem), rest);
+            return self.store_agg(&v, Place::Ptr(w, 0), &lay, span, at);
         }
         self.element(&idx, &lens, elem.size(), rank, at, span)?;
         match elem {
@@ -2830,9 +3540,9 @@ impl<'a> Gen<'a> {
                 PStep::Field(..) => 0,
             })
             .sum();
-        let mut idx = self.pop_n(nidx).into_iter();
+        let idx = self.pop_n(nidx);
         let loc = self.slot_storage(s, span)?;
-        let mut lay = match &loc {
+        let lay = match &loc {
             SlotLoc::Agg(pl, lay) => {
                 self.addr(R10, *pl, 0);
                 lay.clone()
@@ -2843,6 +3553,20 @@ impl<'a> Gen<'a> {
             }
             _ => return Err(unsupported(span, "this path")),
         };
+        self.walk(steps, idx, lay, at, span)
+    }
+
+    /// A path's steps from the aggregate at r10 of layout `lay`: r10 ends
+    /// at the place it names, whose layout is returned.
+    fn walk(
+        &mut self,
+        steps: Vec<PStep>,
+        idx: Vec<(V, usize)>,
+        mut lay: Lay,
+        at: u32,
+        span: Span,
+    ) -> G<Lay> {
+        let mut idx = idx.into_iter();
         let mut site = 0usize;
         for st in steps {
             match st {
@@ -2937,6 +3661,40 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
+    /// A path into a value on the stack (`Op::PathTop`): the value under
+    /// the path's indices.
+    fn path_top(&mut self, p: u32, at: u32, span: Span) -> G<()> {
+        let steps = self.ir.paths[p as usize].clone();
+        let nidx: usize = steps
+            .iter()
+            .map(|s| match s {
+                PStep::Index(n) => *n,
+                PStep::Field(..) => 0,
+            })
+            .sum();
+        let idx = self.pop_n(nidx);
+        let (base, _) = self.pop();
+        let V::Agg(pl, lay) = base else {
+            return Err(unsupported(span, "a path into this value"));
+        };
+        if idx.iter().any(|(v, _)| matches!(v, V::Agg(..))) {
+            return Err(unsupported(span, "a path into this value"));
+        }
+        self.addr(R10, pl, 0);
+        match self.walk(steps, idx, lay, at, span)? {
+            Lay::Sc(sc) => {
+                self.load_elem(sc, R0, R1, R10, 0);
+                self.push_r0(sc);
+            }
+            lay => {
+                let w = self.alloc(4, 4);
+                self.a.str(R10, FP, w as i64);
+                self.f.stack.push(V::Agg(Place::Ptr(w, 0), lay));
+            }
+        }
+        Ok(())
+    }
+
     fn store_path(&mut self, s: Slot, p: u32, at: u32, span: Span) -> G<()> {
         // The path's indices are on top, the value under them.
         let lay = self.path(s, p, at, span)?;
@@ -3016,7 +3774,23 @@ impl<'a> Gen<'a> {
                         words.push(WordSrc::Frame(w + 4 * j as u32));
                     }
                 }
-                (V::Agg(p, Lay::Rec(_)), [Item::W32]) => words.push(WordSrc::Addr(*p)),
+                (V::Agg(p, Lay::Rec(_) | Lay::Null(_)), [Item::W32]) => {
+                    words.push(WordSrc::Addr(*p))
+                }
+                (V::Agg(_, Lay::Null(inner)), [Item::W64]) if matches!(**inner, Lay::Sc(_)) => {
+                    words.push(WordSrc::Scalar(v.clone(), *d))
+                }
+                (V::Imm(..) | V::Slot(..) | V::Home(_) | V::Null, [Item::W32])
+                    if matches!(self.ir.funcs[f].locals[k].ty, Type::Nullable(_)) =>
+                {
+                    // A value or `null` for a nullable parameter: a
+                    // temporary of its layout, passed by address.
+                    let ty = self.ir.funcs[f].locals[k].ty.clone();
+                    let lay = self.lay_of(&ty, span)?;
+                    let p = self.make_place(&lay);
+                    self.store_into(v, *d, p, &lay, span, at)?;
+                    words.push(WordSrc::Addr(p));
+                }
                 (V::Agg(p, Lay::Text(cap)), [Item::W32, Item::W32]) => {
                     words.push(WordSrc::Addr(*p));
                     words.push(WordSrc::K(*cap as u32));
@@ -3104,6 +3878,7 @@ impl<'a> Gen<'a> {
                     let h = self.home(*d);
                     self.load8(lo, hi, Place::Frame(h));
                 }
+                V::Agg(p, Lay::Null(_)) => self.load8(lo, hi, *p),
                 _ => return Err(unsupported(span, "this argument")),
             },
             WordSrc::Addr(p) => self.addr(lo, *p, 0),
@@ -3346,8 +4121,9 @@ impl<'a> Gen<'a> {
                 self.a.bl(self.rt.out_bytes);
             }
             V::Holes(id, values) => {
-                let (parts, _, _) = self.ir.holes[*id as usize].clone();
+                let (parts, _, dens) = self.ir.holes[*id as usize].clone();
                 let base = self.f.stack.len();
+                let mut dens = dens.into_iter();
                 let mut values = values.iter().enumerate();
                 for part in parts {
                     match part {
@@ -3362,7 +4138,25 @@ impl<'a> Gen<'a> {
                         }
                         None => {
                             let (k, v) = values.next().unwrap();
-                            self.write_value(v, base + k, span)?;
+                            let den = dens.next().unwrap_or(0);
+                            if den > 1 {
+                                if !matches!(v, V::Imm(..) | V::Slot(..) | V::Home(_)) {
+                                    return Err(unsupported(
+                                        span,
+                                        "a fixed-point value in a hole that may be null",
+                                    ));
+                                }
+                                self.load(v, base + k, R0, R1, span)?;
+                                let mut block = Vec::with_capacity(16);
+                                block.extend_from_slice(&den.to_le_bytes());
+                                block.extend_from_slice(&crate::fixed::places(den).to_le_bytes());
+                                block.extend_from_slice(&0u32.to_le_bytes());
+                                let sym = self.d.rodata(&block, 8);
+                                self.a.data_address(R2, sym, 0);
+                                self.a.bl(self.rt.out_fixed);
+                            } else {
+                                self.write_value(v, base + k, span)?;
+                            }
                         }
                     }
                 }
@@ -3374,42 +4168,64 @@ impl<'a> Gen<'a> {
     }
 
     /// One hole's value, as `collections::holes_value` shows it.
+    /// A scalar value (or a nullable one known present) in a hole.
+    fn write_scalar(&mut self, v: &V, depth: usize, span: Span) -> G<()> {
+        let sc = Self::sc_of_v(v).unwrap_or(Sc::I64);
+        self.load(v, depth, R0, R1, span)?;
+        match sc {
+            Sc::I64 => self.a.bl(self.rt.out_i64),
+            Sc::Flag => {
+                let (yes, done) = (self.a.new_label(), self.a.new_label());
+                self.a.cmp_imm(R0, 0);
+                self.a.bcond(Cond::Ne, yes);
+                self.a.data_address(R0, self.rt.false_text, 0);
+                self.a.movw(R1, 5);
+                self.a.b(done);
+                self.a.bind(yes);
+                self.a.data_address(R0, self.rt.true_text, 0);
+                self.a.movw(R1, 4);
+                self.a.bind(done);
+                self.a.bl(self.rt.out_bytes);
+            }
+            Sc::Char => {
+                // The character, from a byte in the frame.
+                let w = self.alloc(4, 4);
+                self.a.str(R0, FP, w as i64);
+                self.a.add_const(R0, FP, w as i64);
+                self.a.movw(R1, 1);
+                self.a.bl(self.rt.out_bytes);
+            }
+            Sc::Bits(w) => {
+                self.a.movw(R2, (w / 4) as u16);
+                self.a.bl(self.rt.out_hex);
+            }
+            Sc::Choice => return Err(unsupported(span, "a choice in a hole")),
+            Sc::F32 => self.a.bl(self.rt.out_f32),
+        }
+        Ok(())
+    }
+
     fn write_value(&mut self, v: &V, depth: usize, span: Span) -> G<()> {
         match v {
-            V::Imm(..) | V::Slot(..) | V::Home(_) => {
-                let sc = Self::sc_of_v(v).unwrap();
-                self.load(v, depth, R0, R1, span)?;
-                match sc {
-                    Sc::I64 => self.a.bl(self.rt.out_i64),
-                    Sc::Flag => {
-                        let (yes, done) = (self.a.new_label(), self.a.new_label());
-                        self.a.cmp_imm(R0, 0);
-                        self.a.bcond(Cond::Ne, yes);
-                        self.a.data_address(R0, self.rt.false_text, 0);
-                        self.a.movw(R1, 5);
-                        self.a.b(done);
-                        self.a.bind(yes);
-                        self.a.data_address(R0, self.rt.true_text, 0);
-                        self.a.movw(R1, 4);
-                        self.a.bind(done);
-                        self.a.bl(self.rt.out_bytes);
-                    }
-                    Sc::Char => {
-                        // The character, from a byte in the frame.
-                        let w = self.alloc(4, 4);
-                        self.a.str(R0, FP, w as i64);
-                        self.a.add_const(R0, FP, w as i64);
-                        self.a.movw(R1, 1);
-                        self.a.bl(self.rt.out_bytes);
-                    }
-                    Sc::Bits(w) => {
-                        self.a.movw(R2, (w / 4) as u16);
-                        self.a.bl(self.rt.out_hex);
-                    }
-                    Sc::Choice => return Err(unsupported(span, "a choice in a hole")),
-                    Sc::F32 => self.a.bl(self.rt.out_f32),
-                }
+            // A nullable value in a hole may be null: `null`, as the VM
+            // writes it, or its value.
+            V::Agg(p, Lay::Null(inner)) if matches!(**inner, Lay::Sc(_)) => {
+                let (null, done) = (self.a.new_label(), self.a.new_label());
+                self.addr(R12, *p, 0);
+                self.a
+                    .mem(true, Size::B, R0, R12, presence_at(inner) as i64);
+                self.a.cmp_imm(R0, 0);
+                self.a.bcond(Cond::Eq, null);
+                self.write_scalar(v, depth, span)?;
+                self.a.b(done);
+                self.a.bind(null);
+                let s = self.d.string(b"null");
+                self.a.data_address(R0, s, 0);
+                self.a.movw(R1, 4);
+                self.a.bl(self.rt.out_bytes);
+                self.a.bind(done);
             }
+            V::Imm(..) | V::Slot(..) | V::Home(_) => self.write_scalar(v, depth, span)?,
             V::Str(s, n) => {
                 self.a.data_address(R0, *s, 8);
                 self.a.mov32(R1, *n as u32);
