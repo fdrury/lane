@@ -615,7 +615,7 @@ pub fn clock_verdict(m: &exec::Machine, mhz: f64, part: &report::Part) -> String
     }
     t.push_str(&format!(
         "so the estimate misses it: the deepest path is in {}",
-        depth::place(&crit.state)
+        depth::place(&crit.state, !m.states.is_empty())
     ));
     if let Some((what, k)) = &crit.main {
         t.push_str(&format!(", and {k} of its levels are {what}"));

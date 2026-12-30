@@ -1800,7 +1800,7 @@ fn a_clock_target_makes_a_deep_divider_serial_and_names_what_misses() {
     assert!(!d.sequential());
     let t = d.timing.last().unwrap();
     assert!(t.contains("so the estimate misses it"), "{t}");
-    assert!(t.contains("the first cycle"), "{t}");
+    assert!(t.contains("the whole design, which has no loop"), "{t}");
     assert!(t.contains("a division of a"), "{t}");
 }
 
@@ -2658,6 +2658,224 @@ fn two_tasks_run_as_processes_and_match_the_vm() {
         (650, "raw__rpm_i_shared", 700),
     ];
     if let Some((hw, _)) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const RAM_TASK_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared peak__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared seen__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task binner {
+    program: sys,
+    step: binned,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 50__microseconds_i,
+}
+
+task watcher {
+    program: sys,
+    step: noted,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const RAM_TASK: &str = "procedure binned(raw__count_i_shared range 0 .. 255__count_i,
+        seen__count_i_shared range 0 .. 64__count_i,
+        peak__count_i_shared range 0 .. 64__count_i) {
+    variable bins__count_i[64__count_i] range 0 .. 64__count_i := { all := 0 };
+    constant START__COUNT_I := (latest(raw__count_i_shared) + latest(seen__count_i_shared)) rem 256__count_i;
+    variable v__count_i range 0 .. 255__count_i := START__COUNT_I;
+    start loop_fill if loop_fill.restarts() < 64__count_i {
+        bins__count_i[first + (v__count_i rem 64__count_i)] :=
+            minimum(bins__count_i[first + (v__count_i rem 64__count_i)] + 1__count_i, 64__count_i);
+        v__count_i := ((v__count_i * 37__count_i) + 11__count_i) rem 256__count_i;
+        restart loop_fill;
+    } end loop_fill;
+    publish(peak__count_i_shared, bins__count_i[first + (START__COUNT_I rem 64__count_i)]);
+    return;
+} end binned;
+
+procedure noted(peak__count_i_shared range 0 .. 64__count_i,
+        seen__count_i_shared range 0 .. 64__count_i) {
+    publish(seen__count_i_shared, latest(peak__count_i_shared));
+    return;
+} end noted;
+";
+
+const RAM_TASK_SCENARIO: &str =
+    "constant CHANGE__RELEASE_MICROSECONDS_I := 150__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 400__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        peak__count_i_shared range 0 .. 64__count_i,
+        seen__count_i_shared range 0 .. 64__count_i) {
+    watch(peak__count_i_shared);
+    watch(seen__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__count_i_shared, 200__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_step_holds_a_block_ram() {
+    let dir = task_project("ram-task", RAM_TASK_BAKERY, RAM_TASK, RAM_TASK_SCENARIO);
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    assert!(vm.contains("peak__count_i_shared := "), "{vm}");
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("// Block RAM: 64 element(s)"), "{v}");
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 200),
+    ];
+    // A job of some 140 cycles ends within its tick at 200 cycles a tick.
+    if let Some((hw, sim)) = system_on_hardware("ram-task", &sd, &outside, 400, 200) {
+        assert_eq!(hw, vm);
+        assert_eq!(sim.get("binner__late__flag", 1, false), 0);
+    }
+}
+
+const RECORD_TASK_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared rises__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared echoed__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task echo {
+    program: sys,
+    step: echoed,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task smoother {
+    program: sys,
+    step: smoothed__trend,
+    initial: START__TREND,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const TREND: &str = "record trend {
+    last__count_i range 0 .. 255__count_i;
+    rises__count_i range 0 .. 100__count_i;
+}
+";
+
+const RECORD_TASK: &str = "constant START__TREND := trend {
+    last__count_i := 10__count_i,
+    rises__count_i := 0__count_i,
+};
+
+procedure smoothed__trend(old__trend,
+        raw__count_i_shared range 0 .. 255__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i,
+        rises__count_i_shared range 0 .. 100__count_i) {
+    constant NOW__COUNT_I := latest(raw__count_i_shared);
+    variable next__trend := old__trend;
+    next__trend.last__count_i := NOW__COUNT_I;
+    start context_rise if (NOW__COUNT_I > old__trend.last__count_i) and (latest(echoed__count_i_shared) < 100__count_i) {
+        next__trend.rises__count_i := minimum(old__trend.rises__count_i + 1__count_i, 100__count_i);
+        leave context_rise;
+    } end context_rise;
+    publish(rises__count_i_shared, next__trend.rises__count_i);
+    return next__trend;
+} end smoothed__trend;
+
+procedure echoed(rises__count_i_shared range 0 .. 100__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i) {
+    publish(echoed__count_i_shared, latest(rises__count_i_shared));
+    return;
+} end echoed;
+";
+
+const RECORD_TASK_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 800__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        rises__count_i_shared range 0 .. 100__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i) {
+    watch(rises__count_i_shared);
+    watch(echoed__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(150__release_microseconds_i);
+    publish(raw__count_i_shared, 50__count_i);
+    run_until(350__release_microseconds_i);
+    publish(raw__count_i_shared, 30__count_i);
+    run_until(550__release_microseconds_i);
+    publish(raw__count_i_shared, 90__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_task_keeps_a_record_as_its_state() {
+    let dir = task_project(
+        "record-task",
+        RECORD_TASK_BAKERY,
+        RECORD_TASK,
+        RECORD_TASK_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{TREND}")).unwrap();
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    // 5 is no rise from the starting 10; 50 at 200 is, and 90 at 600.
+    assert!(
+        vm.contains("300 microseconds: rises__count_i_shared := 1\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("700 microseconds: rises__count_i_shared := 2\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("smoother__state_0 <= 8'ha;"), "{v}");
+    assert!(
+        v.contains("smoother__state_1 <= smoother__result_1;"),
+        "{v}"
+    );
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 50),
+        (350, "raw__count_i_shared", 30),
+        (550, "raw__count_i_shared", 90),
+    ];
+    if let Some((hw, _)) = system_on_hardware("record-task", &sd, &outside, 800, 3) {
         assert_eq!(hw, vm);
     }
 }

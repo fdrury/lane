@@ -180,9 +180,10 @@ pub fn critical(m: &Machine) -> Critical {
 }
 
 /// Where a state is, in words: `the loop at line 31 (STATE_LINE31_AT47)`.
-pub fn place(state: &Option<String>) -> String {
+pub fn place(state: &Option<String>, sequential: bool) -> String {
     match state {
-        None => "the first cycle (or the whole of a design with no loop)".to_string(),
+        None if sequential => "the cycle `start__flag` is set".to_string(),
+        None => "the whole design, which has no loop".to_string(),
         Some(s) => {
             let line = s
                 .split('_')

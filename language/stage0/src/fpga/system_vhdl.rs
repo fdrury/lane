@@ -8,7 +8,7 @@
 use std::fmt::Write;
 
 use super::graph::{self, Kind};
-use super::system::{event_names, Conn, Step, SystemDesign};
+use super::system::{event_names, state_name, Conn, Step, SystemDesign};
 use super::vhdl::{bits, cast, id, port_ty, Ty};
 use super::Port;
 
@@ -59,9 +59,12 @@ impl SystemDesign {
     fn vhdl_input_now(&self, s: &Step, p: &Port, index: usize) -> (String, Ty) {
         let t = &s.task;
         let d = &s.design;
-        let k = s.state.is_some() as usize;
-        if s.state.is_some() && index == 0 {
-            return (id(&format!("{t}__state")), port_ty(d.inputs[0].kind));
+        let k = s.state.len();
+        if index < k {
+            return (
+                id(&state_name(t, "state", index, k)),
+                port_ty(d.inputs[index].kind),
+            );
         }
         let c = s.on.map(|c| &self.conns[c]);
         if let Some(c) = c.filter(|c| s.item && index >= k && index < k + c.leaves.len()) {
@@ -269,13 +272,22 @@ impl SystemDesign {
             sig(decls, "raised", Ty::Flag);
             sig(decls, "early", Ty::Flag);
         }
-        if s.state.is_some() {
-            sig(decls, "state", port_ty(d.inputs[0].kind));
-            sig(decls, "result", port_ty(d.outputs[0].kind));
+        let ns = s.state.len();
+        // `state` or `state_<j>`, a field of a record.
+        let field = |what: &str, j: usize| {
+            if ns == 1 {
+                what.to_string()
+            } else {
+                format!("{what}_{j}")
+            }
+        };
+        for j in 0..ns {
+            sig(decls, &field("state", j), port_ty(d.inputs[j].kind));
+            sig(decls, &field("result", j), port_ty(d.outputs[j].kind));
         }
         for (i, p) in d.inputs.iter().enumerate() {
             sig(decls, &format!("in_{i}"), port_ty(p.kind));
-            if !(s.state.is_some() && i == 0) {
+            if i >= ns {
                 sig(decls, &format!("seen_{i}"), port_ty(p.kind));
             }
         }
@@ -294,7 +306,7 @@ impl SystemDesign {
             let to = port_ty(p.kind);
             let (now, from) = self.vhdl_input_now(s, p, i);
             let now = cast(&now, from, to);
-            if s.state.is_some() && i == 0 {
+            if i < ns {
                 let _ = writeln!(v, "    {} <= {now};", nm(&format!("in_{i}")));
             } else {
                 let _ = writeln!(
@@ -322,8 +334,12 @@ impl SystemDesign {
         for (i, p) in d.inputs.iter().enumerate() {
             map.push(format!("{} => {}", id(&p.name), nm(&format!("in_{i}"))));
         }
-        if s.state.is_some() {
-            map.push(format!("{} => {}", id(&d.outputs[0].name), nm("result")));
+        for j in 0..ns {
+            map.push(format!(
+                "{} => {}",
+                id(&d.outputs[j].name),
+                nm(&field("result", j))
+            ));
         }
         for (k, e) in m.events.iter().enumerate() {
             let (f, data) = event_names(&self.conns[e.conn as usize].name, e);
@@ -499,18 +515,18 @@ impl SystemDesign {
             "                {} <= '0';",
             id(&format!("{t}__late__flag"))
         );
-        if let Some(init) = s.state {
+        for (j, &init) in s.state.iter().enumerate() {
             let _ = writeln!(
                 p,
                 "                {} <= {};",
-                nm("state"),
-                konst(port_ty(d.inputs[0].kind), init)
+                nm(&field("state", j)),
+                konst(port_ty(d.inputs[j].kind), init)
             );
         }
         let _ = writeln!(p, "            else");
         let _ = writeln!(p, "                if {} = '1' then", nm("start"));
         for (i, pi) in d.inputs.iter().enumerate() {
-            if s.state.is_some() && i == 0 {
+            if i < ns {
                 continue;
             }
             let (now, from) = self.vhdl_input_now(s, pi, i);
@@ -568,18 +584,18 @@ impl SystemDesign {
             id(&format!("{t}__late__flag"))
         );
         let _ = writeln!(p, "                end if;");
-        if s.state.is_some() {
+        for j in 0..ns {
             let _ = writeln!(
                 p,
                 "                if {} = '1' and {} = '0' and {} = '0' then {} <= {}; end if;",
                 nm("done"),
                 nm("fault"),
                 nm("kill"),
-                nm("state"),
+                nm(&field("state", j)),
                 cast(
-                    &nm("result"),
-                    port_ty(d.outputs[0].kind),
-                    port_ty(d.inputs[0].kind)
+                    &nm(&field("result", j)),
+                    port_ty(d.outputs[j].kind),
+                    port_ty(d.inputs[j].kind)
                 )
             );
         }

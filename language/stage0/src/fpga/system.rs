@@ -75,9 +75,10 @@ pub struct Step {
     pub part: usize,
     /// An interrupt: released by `<task>__raise__flag`.
     pub interrupt: bool,
-    /// The state's starting value, when the step has one: the module's
-    /// first input, and its result.
-    pub state: Option<i128>,
+    /// The state's starting value, a value a field when it is a record
+    /// (empty when the step has none): the module's first inputs, and
+    /// its results.
+    pub state: Vec<i128>,
     /// The step takes its channel's item: the module's next input.
     pub item: bool,
 }
@@ -125,6 +126,46 @@ fn initial_value(prog: &Program, v: &Initial, what: &str) -> Result<i128, Refusa
                 )),
             }
         }
+    }
+}
+
+/// A starting state as numbers: one, or a record constant's fields
+/// (each a single value) in their order.
+fn initial_fields(prog: &Program, v: &Initial, what: &str) -> Result<Vec<i128>, Refusal> {
+    if let Initial::Name(c) = v {
+        let mut sink = std::io::sink();
+        let mut vm = crate::vm::Vm::new(prog, std::path::PathBuf::new(), &mut sink);
+        let value = vm
+            .init_globals()
+            .ok()
+            .and_then(|_| vm.global(c).or_else(|| vm.global_ending(&format!(":{c}"))));
+        if let Some(crate::value::Value::Record(r)) = value {
+            return r
+                .fields
+                .iter()
+                .map(|f| match f {
+                    crate::value::Value::Int(n) => Ok(i128::from(*n)),
+                    crate::value::Value::Bool(b) => Ok(i128::from(*b)),
+                    crate::value::Value::Char(ch) => Ok(i128::from(*ch)),
+                    crate::value::Value::Choice { index, .. } => Ok(i128::from(*index)),
+                    _ => Err(refuse(
+                        Span::default(),
+                        format!("a field of the starting value `{c}` of {what} is not a single value the FPGA target holds"),
+                    )),
+                })
+                .collect();
+        }
+    }
+    Ok(vec![initial_value(prog, v, what)?])
+}
+
+/// A task's state register or its step's result: `<task>__state`, or
+/// `<task>__state_<j>` a field when the state is a record.
+pub(crate) fn state_name(task: &str, what: &str, j: usize, fields: usize) -> String {
+    if fields == 1 {
+        format!("{task}__{what}")
+    } else {
+        format!("{task}__{what}_{j}")
     }
 }
 
@@ -239,9 +280,22 @@ pub fn synthesize_system(
         }
         let design = synthesize_step(ast, prog, t, &conn_ins, file, options)?;
         let state = match &t.initial {
-            Some(v) => Some(initial_value(prog, v, &format!("`{}`'s state", t.name))?),
-            None => None,
+            Some(v) => initial_fields(prog, v, &format!("`{}`'s state", t.name))?,
+            None => Vec::new(),
         };
+        if !state.is_empty() && state.len() != design.outputs.len() {
+            // The step's state and its starting value disagree; the
+            // checker refuses this first.
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}`'s starting state has {} value(s), its step's state {}",
+                    t.name,
+                    state.len(),
+                    design.outputs.len()
+                ),
+            ));
+        }
         for e in &design.machine.events {
             if !system.writers[e.conn as usize].contains(&steps.len()) {
                 // The wiring knows every writer; this can't happen.
@@ -336,19 +390,20 @@ fn synthesize_step(
             false,
             0,
         )?;
-        // A channel's item may be a record of single values (the health
-        // step's `task_fault`): an input a field.
+        // The state, and a channel's item, may be a record of single
+        // values (the health step's `task_fault`): an input a field.
         let item = task.on.is_some() && k == task.initial.is_some() as usize;
+        let state = task.initial.is_some() && k == 0;
         let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
         let fields = match &p {
-            exec::ParamIn::Record(_, fs) if item => fs.iter().all(single),
+            exec::ParamIn::Record(_, fs) if item || state => fs.iter().all(single),
             q => single(q),
         };
         if !fields {
             return Err(refuse(
                 slot.name.span,
                 format!(
-                    "`{}` of the step `{}` is not a single value, which the FPGA target doesn't build for a task yet",
+                    "`{}` of the step `{}` is not a single value (or, as the state or item, a record of them), which the FPGA target doesn't build for a task yet",
                     slot.name.text, func.name
                 ),
             ));
@@ -368,15 +423,6 @@ fn synthesize_step(
                 func.name
             ),
         });
-    }
-    if !machine.mems.is_empty() {
-        return Err(refuse(
-            func.span,
-            format!(
-                "`{}` holds a block RAM, which the FPGA target doesn't build in a task yet",
-                func.name
-            ),
-        ));
     }
     for (name, kind) in &machine.extra_inputs {
         inputs.push(Port {
@@ -399,11 +445,16 @@ fn synthesize_step(
             true,
             0,
         )?;
-        if outputs.len() != 1 || !matches!(p, exec::ParamIn::Scalar(..)) {
+        let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
+        let fields = match &p {
+            exec::ParamIn::Record(_, fs) => fs.iter().all(single),
+            q => single(q),
+        };
+        if !fields {
             return Err(refuse(
                 func.span,
                 format!(
-                    "the state `{}` gives is not a single value, which the FPGA target doesn't build for a task yet",
+                    "the state `{}` gives is not a single value or a record of them, which the FPGA target doesn't build for a task yet",
                     func.name
                 ),
             ));
@@ -634,9 +685,9 @@ impl SystemDesign {
     /// item, the time, or a shared value.
     fn input_now(&self, s: &Step, p: &Port, index: usize) -> String {
         let t = &s.task;
-        let k = s.state.is_some() as usize;
-        if s.state.is_some() && index == 0 {
-            return format!("{t}__state");
+        let k = s.state.len();
+        if index < k {
+            return state_name(t, "state", index, k);
         }
         let c = s.on.map(|c| &self.conns[c]);
         if let Some(c) = c.filter(|c| s.item && index >= k && index < k + c.leaves.len()) {
@@ -653,7 +704,7 @@ impl SystemDesign {
     /// value now; after it, the value seen then.
     fn input_source(&self, s: &Step, p: &Port, index: usize) -> String {
         let now = self.input_now(s, p, index);
-        if s.state.is_some() && index == 0 {
+        if index < s.state.len() {
             return now;
         }
         format!("({}__start ? {now} : {}__seen_{index})", s.task, s.task)
@@ -681,14 +732,25 @@ impl SystemDesign {
             let _ = writeln!(v, "    reg {t}__raised;");
             let _ = writeln!(v, "    reg {t}__early;");
         }
-        if s.state.is_some() {
-            let p = &d.inputs[0];
-            let _ = writeln!(v, "    reg {}{t}__state;", range_of(p.kind));
-            let o = &d.outputs[0];
-            let _ = writeln!(v, "    wire {}{t}__result;", range_of(o.kind));
+        let ns = s.state.len();
+        for j in 0..ns {
+            let p = &d.inputs[j];
+            let _ = writeln!(
+                v,
+                "    reg {}{};",
+                range_of(p.kind),
+                state_name(t, "state", j, ns)
+            );
+            let o = &d.outputs[j];
+            let _ = writeln!(
+                v,
+                "    wire {}{};",
+                range_of(o.kind),
+                state_name(t, "result", j, ns)
+            );
         }
         for (i, p) in d.inputs.iter().enumerate() {
-            if s.state.is_some() && i == 0 {
+            if i < ns {
                 continue;
             }
             let _ = writeln!(v, "    reg {}{t}__seen_{i};", range_of(p.kind));
@@ -721,8 +783,12 @@ impl SystemDesign {
                 self.input_source(s, p, i)
             ));
         }
-        if s.state.is_some() {
-            conns.push(format!("        .{}({t}__result)", d.outputs[0].name));
+        for j in 0..s.state.len() {
+            conns.push(format!(
+                "        .{}({})",
+                d.outputs[j].name,
+                state_name(t, "result", j, s.state.len())
+            ));
         }
         if seq {
             conns.push(format!("        .busy__flag({t}__busy)"));
@@ -906,14 +972,19 @@ impl SystemDesign {
         let _ = writeln!(v, "            {t}__budget_left <= {bud_bits}'d0;");
         let _ = writeln!(v, "            {t}__overran__flag <= 1'b0;");
         let _ = writeln!(v, "            {t}__late__flag <= 1'b0;");
-        if let Some(init) = s.state {
-            let w = width_of(d.inputs[0].kind);
-            let _ = writeln!(v, "            {t}__state <= {};", literal(w, init));
+        for (j, &init) in s.state.iter().enumerate() {
+            let w = width_of(d.inputs[j].kind);
+            let _ = writeln!(
+                v,
+                "            {} <= {};",
+                state_name(t, "state", j, s.state.len()),
+                literal(w, init)
+            );
         }
         let _ = writeln!(v, "        end else begin");
         let _ = writeln!(v, "            if ({t}__start) begin");
         for (i, p) in d.inputs.iter().enumerate() {
-            if s.state.is_some() && i == 0 {
+            if i < s.state.len() {
                 continue;
             }
             let now = self.input_now(s, p, i);
@@ -957,10 +1028,13 @@ impl SystemDesign {
             "                if (({t}__busy && !{t}__done){waiting}) {t}__late__flag <= 1'b1;"
         );
         let _ = writeln!(v, "            end");
-        if s.state.is_some() {
+        for j in 0..s.state.len() {
+            let n = s.state.len();
             let _ = writeln!(
                 v,
-                "            if ({t}__done && !{t}__fault && !{t}__kill) {t}__state <= {t}__result;"
+                "            if ({t}__done && !{t}__fault && !{t}__kill) {} <= {};",
+                state_name(t, "state", j, n),
+                state_name(t, "result", j, n)
             );
         }
         let _ = writeln!(v, "        end");
