@@ -381,9 +381,10 @@ fn vhdl_on_hardware(
     d: &Design,
     vectors: &[Vec<Arg>],
 ) -> Option<Vec<(Vec<i128>, bool, u32)>> {
+    // Written even without GHDL, so every test at least writes it.
+    let design = d.vhdl();
     let g = ghdl()?;
     let dir = Dir::new(&format!("vhdl-{name}"));
-    let design = d.vhdl();
     std::fs::write(dir.0.join("design.vhd"), &design).unwrap();
     std::fs::write(dir.0.join("bench.vhd"), vhdl_bench(d, vectors)).unwrap();
     let run = |args: &[&str]| {
