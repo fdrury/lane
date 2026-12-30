@@ -563,7 +563,9 @@ program brake_unit {
   releases (section 3.6).
 - `deadline` is at most the period or separation. `budget` is the
   longest the job may run; the runtime enforces it (section 4.4).
-- There is no priority line. Priorities are computed (section 3.8).
+- There is no priority line. Priorities are computed (section 3.8);
+  of two tasks with one deadline, the bakery says which comes first with
+  `above: other_task,` (LN-1512).
 - **Wiring is by name.** A step's connection parameter has the same
   name as a `shared` or `channel` in the bakery. A step named in two
   systems may be wired differently in each. Two instances of one step
@@ -614,19 +616,26 @@ where each block belongs in the block itself, as AUTOSAR's mapping names
 each component's ECU.
 
 **A connection between two programs** (a value one ECU sends another
-over a bus) is not built; its form is a decision, LN-1360. Today each
-program's connections are its own: the reading program marks the value
-`outside: true`, as for a sensor, and the writing program can't yet
-declare a value only something outside it reads. The recommendation is
-that the reading end names the program that writes it, `from:
-ecus::brake,`, in place of `outside`; the compiler then checks that the
-writer has a connection of that name, kind, and range, counts the other
-program's reader so the writer's L0857 is met, and a test can run both
-programs together. The bus itself (its frame, latency, and loss) would
-be a block of its own when buses and registers are designed (LN-035),
-as AUTOSAR maps a signal to a frame and ARINC 653's connection table
-names the channel between ports. The bakery refuses `from` and `to`
-until then, naming LN-1360.
+over a bus) is a `link` block (LN-1360, decided as its option (b),
+built): it names both ends and the medium, as ARINC 653's connection
+table joins two partitions' ports and AUTOSAR maps a signal to a frame:
+
+```
+link demand {
+    from: ecus::brake::demand__percent_i_shared,
+    to: ecus::engine::demand__percent_i_shared,
+    latency: 2__milliseconds_i,
+}
+```
+
+The compiler checks that both ends exist and agree in name, kind, unit,
+and range (L1360, L1361); the link counts as the reader's writer and
+the writer's reader (L0857 met); `to: outside,` is a value only the
+world outside the project reads (LN-2163); and a test program of one
+end runs the other beside it with `with: ecus::brake,` (LN-2164). Of the
+medium, the latency is built (LN-2170); the frame (LN-2162) and loss
+(LN-2165) wait for buses (LN-035), and the bakery refuses them naming
+their entries.
 
 Proposed here: the whole block. Bakery words are `task`, `interrupt`,
 `step`, `initial`, `every`, `separation`, `deadline`, `budget`,
@@ -824,11 +833,13 @@ gives a difference (R101).
 **Scheduling.** Fixed-priority preemptive, as Ravenscar and AUTOSAR OS:
 - **priorities are computed** from deadlines, shorter deadline first
   (deadline-monotonic, the optimal fixed-priority order when deadlines
-  are at most periods). Ties go to the order in the bakery. Every
-  interrupt is above every task. `lane timing` lists the result
+  are at most periods). Every interrupt is above every task. Two of one
+  class with one deadline are an error unless the bakery orders them:
+  `above: throttle_actuator,` in `idle_control`'s block puts
+  `idle_control` first (LN-1512, L1270). `lane timing` lists the result
   (option (a) of LN-506);
 - a ready job preempts a running job of lower priority. Jobs of equal
-  priority don't exist (ties are broken);
+  priority don't exist (every tie is ordered in the bakery);
 - **ceilings are computed** from the wiring. Only a channel with
   several senders needs a lock; its ceiling is the highest priority
   among its senders and receiver. A shared value, and a channel with one
@@ -1330,10 +1341,10 @@ end exists.
 
 - several instances of one step in one system (four wheels), with an
   explicit mapping of connections;
-- a connection between two programs of one project, a value one ECU
-  sends another over a bus (LN-1360);
+- a link's frame and losses (LN-2162, LN-2165), once buses are
+  designed; links themselves are built (LN-1360);
 - stale data: a reader learning that a writer stopped publishing (an
-  age, or ARINC 653's freshness check);
+  age, or ARINC 653's freshness check), LN-2167;
 - mode changes (flight phases, limp home), which change the task set's
   timing;
 - partitions with memory protection (ARINC 653, AUTOSAR OS-Applications);

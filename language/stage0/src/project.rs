@@ -877,7 +877,20 @@ pub fn load_spliced(
         (has_tasks, clean, ld.bakery.clone(), tasks_of.as_deref())
     {
         let test_file = tests.as_ref().map(|_| 0);
-        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown, test_file);
+        let (mut s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown, test_file);
+        // LN-1360: the links' other ends, and the program a test program
+        // runs beside the one it tests (LN-2164).
+        if let (Some(sys), Some((shown_root, root))) = (s.as_mut(), ld.root.as_ref()) {
+            let with = block.as_ref().and_then(|(p, _)| p.with.as_ref());
+            let root = crate::tasks::link::Root {
+                shown: shown_root,
+                canonical: root,
+            };
+            let with = with.filter(|_| tests.is_some());
+            diags.extend(crate::tasks::link::join(
+                sys, &program, &b, &file, &root, with,
+            ));
+        }
         // A test program's scenario, its bakery `main` (LN-1265).
         if let (Some(s), Some(entry), Some(_)) = (&s, &main, &tests) {
             if let Err(d) = crate::tasks::run::scenario(&program, s, entry) {

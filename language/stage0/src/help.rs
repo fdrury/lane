@@ -341,7 +341,8 @@ COMMANDS
       `send(c_channel, item);` delivers at once (a full channel drops its
       oldest, counted by `c_channel.dropped()`), `received(c_channel)`
       takes the oldest or gives null, and `release_time()` gives the
-      time. Priorities come from deadlines. A `health` block declares
+      time. Priorities come from deadlines; of two with one deadline,
+      `above: other_task,` says which comes first. A `health` block declares
       the health step, released by each fault the runtime reports (a
       job stopped at its budget, a channel's first drop, an interrupt
       raised again while one waits): its step takes a `task_fault`,
@@ -360,7 +361,12 @@ COMMANDS
       `lane timing prog.lane` gives each step's WCET and each task's
       response time; `lane build` refuses them until the kernel is
       built. See `lane explain L0854` to `L0859`, `L0863` to `L0865`,
-      and `L0873` to `L0876`.
+      `L0873` to `L0876`, `L1270`, and `L1271`. A `link` block joins
+      a connection of one program to the one of the same name in
+      another (`from: ecus::brake::demand__percent_i_shared,`, `to:
+      ecus::engine::demand__percent_i_shared,`, `latency:
+      2__milliseconds_i,`), and a test program runs both with `with:
+      ecus::brake,` (`lane explain L1360` to `L1363`).
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)
@@ -386,17 +392,33 @@ COMMANDS
                      prove: the IR a compiler with no range prover
                      writes
 
-  fpga <file.lane> --top <function> [-o <file.v>] [--proven] [--keep-checks]
+  fpga <file.lane> [--top <function>] [-o <file.v>] [--vhdl] [--proven] [--keep-checks]
       Writes synthesizable Verilog-2005 for one pure function, straight
       from the Lane IR (direct FPGA synthesis, LN-890). Every value is
       held at the width its range gives (`range 0 .. 120` is 7 bits).
       A function with no loop is combinational; one with a loop is a
       state machine, one clock cycle a pass, with `start__flag`,
       `busy__flag` and `done__flag`. A run-time check the ranges can't
-      prove sets `fault__flag`. Floats, text, collections, records and
-      procedures are refused (L1200 to L1203).
+      prove sets `fault__flag`. A record is a port per field; an array
+      parameter or result is a memory with an address, data and write
+      port (its size from `-- requires x.capacity() == N;`, L1206).
+      Floats, text, collections and procedures are refused (L1200 to
+      L1203). With no `--top`, a program whose bakery block has tasks
+      is one module: each task a process started by its release,
+      shared values as registers seen at the publishing job's deadline,
+      channels as FIFOs, and time as `tick__flag`, one clock cycle set
+      each unit of the program's clock (L1209).
       -o <file.v>    write it to a file
+      --vhdl         VHDL-2008 instead, for one function (L1210); Lane's
+                     names are extended identifiers, `\speed__metres_i\`
       --proven       refuse while the hardware keeps a check (L1205)
+      --ram-from <n> arrays of n elements or more are block RAM: one
+                     read and one write a cycle, a read a cycle late
+                     (64; 0 keeps every array in registers)
+      --unroll <loop> unroll the loops of that context name, or `all`:
+                     logic for every pass, no state (L1208)
+      --divider serial  each division by a value not known when
+                     compiling takes one cycle a bit of the dividend
 
   units <file.lane>
       Lists the units the program's recipes declare (readings with their

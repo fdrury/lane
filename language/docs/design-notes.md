@@ -4209,9 +4209,14 @@ listed at the end.
   `clock_time()` give whole numbers in it, counted from start-up. Every
   time in the bakery is a named number, `every: 10__milliseconds_i,`,
   and converts exactly to the clock (LN-1260, L0314).
-- **Priorities** are computed from deadlines, the shorter first, ties in
-  bakery order, every interrupt above every task (LN-506); a deadline is
-  at most its period or separation (L0863).
+- **Priorities** are computed from deadlines, the shorter first, every
+  interrupt above every task (LN-506); a deadline is at most its period
+  or separation (L0863). Two of one class with one deadline are an error
+  (L1270) unless the bakery orders them (LN-1512, LN-2160):
+  `above: throttle_actuator,` in `idle_control`'s block puts
+  `idle_control` first, and three or more of one deadline are a line,
+  each above the next. `above` names a task of the same program, class,
+  and deadline, with no loop (L1271).
 - **The wiring is checked when compiling** (section 6 of the proposal):
   each step's signature against its block (L0859); each shared value
   with exactly one writer and each channel with exactly one receiver,
@@ -4222,6 +4227,35 @@ listed at the end.
   tasks (R53, L0864). A connection the world outside writes (a register,
   or on the VM a test program's scenario) is marked `outside: true`
   (LN-1262).
+- **Links between programs** (LN-1360). A `link` block joins a shared
+  value or channel of one program with tasks to the one of the same
+  name in another, a value one ECU sends another over a bus:
+
+  ```
+  link demand {
+      from: ecus::brake::demand__percent_i_shared,
+      to: ecus::engine::demand__percent_i_shared,
+      latency: 2__milliseconds_i,
+  }
+  ```
+
+  Each end is its program's own `shared` or `channel` block (L1360);
+  the two have one name, so they agree in kind and in what they carry,
+  and the steps of both declare one range, checked by compiling the
+  other program too (L1361, LN-2161). The link is the reading end's one
+  writer and the writing end's reader, so neither end is `outside` and
+  the writer's L0857 is met; nothing else writes the reading end
+  (L1362, L0856). `to: outside,` says the world outside the project
+  reads it, a frame to an ECU not written in Lane (LN-2163). A value
+  arrives `latency` after the writer's publication becomes visible, or
+  after an item is sent; the latency is required, never 0, and converts
+  exactly to the clock (L0863, LN-2170). A test program of one end may
+  run the other beside it, `with: ecus::brake,` (L1363, LN-2164): both
+  then run in one logical time, each on a VM of its own, every value
+  crossing its link after its latency. Without `with`, the scenario
+  plays the other program and writes the reading end. Not built: the
+  frame that carries a link (LN-2162), its losses (LN-2165), and a
+  reader told that a value stopped arriving (LN-2167).
 - **On the VM, driven by a test program** (LN-1265, section 7.2 of the
   proposal). A program with tasks has no main; a test program drives
   it. The bakery declares it with the program it tests and its
@@ -4313,6 +4347,13 @@ listed at the end.
 - **Native code** refuses a program with tasks (L0701): Lane's own kernel
   comes first, with AUTOSAR Classic as a later target (LN-511), and the
   kernel is not built.
+- **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
+  program's periodic and event tasks, interrupts and health step as one
+  module:
+  each task a process
+  started by its release, shared values as registers that follow
+  logical execution time, channels as FIFOs, budgets as tick counters
+  that stop an overrunning job; its tests match the VM's runs.
 
 Not built yet: budgets enforced on a target, by the kernel's budget
 timer (LN-508); Taster's coverage of the coupling (5.3); the kernel
@@ -5245,8 +5286,8 @@ for the owner (LN-833).
   The scheduling words (`task`, `interrupt`, `step`, `initial`,
   `every`, `separation`, `deadline`, `budget`, `vector`, `clock`,
   `core`, `health`) are reserved in the bakery and name no block
-  (LN-512); there is no priority to write (LN-506), and `core` waits
-  for multicore.
+  (LN-512); there is no priority to write (LN-506), only `above` for
+  two of one deadline (LN-1512), and `core` waits for multicore.
 
   ```
   program idle_speed {
@@ -5331,10 +5372,10 @@ for the owner (LN-833).
   each block (nesting the blocks was the other option): the bakery keeps
   its one shape, `kind name { key: value, }`, and a block's owner is
   written where the block is, as AUTOSAR's mapping names each
-  component's ECU. A connection one program writes and another reads (a
-  value sent over a bus) is not built: how it is declared is LN-1360.
-  Each program's connections are its own, and one the world outside
-  writes is `outside: true`.
+  component's ECU. Each program's connections are its own; one the world
+  outside writes is `outside: true`, and one another program writes is
+  joined to it by a `link` block (LN-1360), as ARINC 653's connection
+  table joins two partitions' ports.
 - **Timing (LN-510, 12.3).** A `target` block may give the timing model
   `lane timing` uses: `cycles_per__<unit>`, its core's cycles in one unit
   of time the recipes declare (L0876 if it isn't one; a speed, not a
@@ -6227,30 +6268,51 @@ covers them).
   kind: a flag (`__flag`, no value); a whole number with a range, read
   in decimal and checked against it (`invalid` gives GNU's words for one
   that doesn't fit); a choice, whose members list the options that
-  choose them, the last one given winning; a **word**, a record of a
-  byte array and how many bytes are used; and a **list** of words, a
-  record of an array of words and how many are used (LN-1852). A list
+  choose them, the last one given winning, or the words the option's
+  own value names them by (`--to=si`, read as GNU's `argmatch` reads it,
+  LN-2154); an outcome whose members each give one word, exactly one of
+  whose options must be given (`cut -b | -c | -f`, with `missing` and
+  `conflict` in GNU's words, LN-2146); a character (`__character`,
+  one ASCII byte) or a named text type (`type label is text[64__count_i];`,
+  ASCII, LN-2145); a **word**, a record of a byte array and how many
+  bytes are used; a **list** of words, a record of an array of words and
+  how many are used (LN-1852); and a list of numbers, a record of an
+  array of whole numbers with a range and how many are used. A list
   option takes each time it is given; a list positional takes the words
   left over, and single positionals before and after it are filled from
-  the left. A field is given its `default` when absent, or is nullable
-  (`_n`, null when absent). The words are read as GNU's `getopt_long`
-  reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`, `--lines 5`, and
-  an unambiguous prefix (`--li`); options anywhere before `--`; `-` a
-  word; `obsolete "-NUM"` for `-5`; and `-5` a number when no option
-  could be it (LN-1861). A wrong command line is a usage error in GNU's
-  words (`head: invalid option -- 'x'`, then `Try 'head --help' for
-  more information.`), ending the program with the `usage_status`
-  member. A command with options also has `--help`, in GNU's layout
-  (the summary lines, the options, then a `notes { ... }` block), and
+  the left; `hidden;` leaves a positional out of the usage line; `adds
+  "x2" { short "-x"; }` on a list makes `-x` add `x2` to it, in order
+  with the option's own values, as `od -x` is `od -t x2` (LN-2155);
+  `chooses BYTES__TAIL_UNIT;` on an option also sets the choice field
+  with that member, so of `tail -n 5 -c 3` the last says which counts
+  (LN-2157). A field
+  is given its `default` when absent, or is nullable (`_n`, null when
+  absent), or must be given: `missing "..."` names GNU's words when it
+  isn't (LN-2144). `bare VALUE;` lets an option's value be left off,
+  `--color` or `-w` alone (LN-2143). The words are read as GNU's
+  `getopt_long` reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`,
+  `--lines 5`, and an unambiguous prefix (`--li`); options anywhere
+  before `--`; `-` a word; `obsolete "-NUM"` for `-5`, and for a digit
+  in a cluster (`fold -s12`, LN-2125), on an option that may have no
+  other name (`fmt -72`, LN-2156); and `-5` a number when no option
+  could be it (LN-1861). `options before operands;` stops reading
+  options at the first positional word, as GNU's `tr` does, and `options
+  none;` reads none, as GNU's `echo` (LN-2140). `unsupported { short
+  "-z"; }` names GNU's options not built yet, refused as "not supported
+  yet" (LN-2142). A wrong command line is a usage error in GNU's words
+  (`head: invalid option -- 'x'`, then `Try 'head --help' for more
+  information.`), ending the program with the `usage_status` member;
+  the program writes its own with `write_usage_error("...")` (LN-2148).
+  Every command but `options none;` has `--help`, in GNU's layout (the
+  summary lines, the options, then a `notes { ... }` block), and
   `--version` (the bakery's project name and version, LN-1858); both
-  end with the first status member whose exit code is 0. A command with
-  no options reads every word as it is (LN-1862). Nothing has a heap
-  (R5), so the sizes are declared: a word longer than its record, or
-  one too many for a list, is a usage error (LN-1859). The compiler
-  writes the main procedure, in Lane, and renames the program's own
-  (`stage0/src/command/`), so every engine runs the same code. Problems in a
-  command are L1240 to L1246. Not built yet: outcome options, `bare`,
-  fixed-point values, and `write_usage_error` (LN-1854).
+  end with the first status member whose exit code is 0 (LN-2141).
+  Nothing has a heap (R5), so the sizes are declared: a word longer than
+  its record, or one too many for a list, is a usage error (LN-1859).
+  The compiler writes the main procedure, in Lane, and renames the
+  program's own (`stage0/src/command/`), so every engine runs the same
+  code. Problems in a command are L1240 to L1250 and L1252 to L1256. Not built
+  yet: fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay
   (LN-163, LN-1850): `argument_count()` gives how many arguments follow
@@ -6500,9 +6562,10 @@ failures
 `lane fpga <file> --top <function> [-o out.v] [--proven]` writes
 synthesizable Verilog-2005 for one pure function, by direct synthesis:
 from the Lane IR straight to hardware, with no C and no HLS tool in
-between (the owner's decision, LN-890). The mapping in full, what is
-not built, and the comparison with Vitis HLS, Intel HLS, Clash, Chisel,
-Bluespec and VHDL are in
+between (the owner's decision, LN-890). With no `--top`, on a program
+whose bakery block has tasks, it writes one module for the program's
+tasks. The mapping in full, what is not built, and the comparison with
+Vitis HLS, Intel HLS, Clash, Chisel, Bluespec and VHDL are in
 [proposals/fpga-synthesis.md](proposals/fpga-synthesis.md).
 
 ```
@@ -6521,7 +6584,9 @@ range's.
   hardware needs: which checks are kept, each conversion's factor and
   rounding, each slot's range, and the loops. The IR is run with graph
   nodes for values; where paths meet, each slot becomes a multiplexer
-  chosen by the paths' conditions; a call is inlined.
+  chosen by the paths' conditions; a call is inlined. Two facts the
+  ports need are read from the typed tree for now, as the IR lacks
+  them: an array parameter's size and a record field's range (LN-2051).
 - **Widths.** Every node has an exact interval from its operands' (for
   `+`, `-` and `*` exactly), and its width is the fewest
   two's-complement bits that hold it. Nothing wraps, as nothing does in
@@ -6537,9 +6602,17 @@ range's.
   constant), and choices (a member's position). A division by a
   constant needs no divider: a shift for a power of two, otherwise a
   multiply by a constant and a shift, then the rounding's fix-up, as C
-  compilers divide. A float is refused
-  (L1200), as decided; so are text, collections, records, outcomes and
-  nullable values for now.
+  compilers divide. A division by a variable is a combinational
+  divider; `--divider serial` makes each one a divider of one bit a
+  cycle instead, in states of its own (restoring shift and subtract on
+  the magnitudes, then the rounding's fix-up), so `a / b` with `a` in
+  `-50 .. 50` takes 6 cycles more (LN-2055). A float is refused
+  (L1200), as decided; so are text, collections, outcomes and nullable
+  values for now.
+- **Records** are a port per field, named `<name>__<field>`: a
+  parameter `p__point` gives `p__point__x__count_i` and
+  `p__point__y__count_i`, each at its field's width (LN-2052); inside,
+  a record is its fields, each its own wire or register.
 - **A function with no loop is combinational**: the result follows the
   inputs.
 - **A loop is a state machine.** Each loop start (the target of a jump
@@ -6557,10 +6630,36 @@ range's.
   `start__flag` is set, `done__flag` is set for one cycle when the
   result is ready, and the result holds until the next `done__flag`.
   `summed__count_i` of the tests takes n + 2 cycles for n passes.
+- **Unrolling, only when asked.** `--unroll loop_w` (or `--unroll all`)
+  makes the loops of that context name logic for every pass in one
+  cycle, with no state; the header lists each loop unrolled and its
+  passes. A loop's count must be known when compiling or bounded by the
+  widths (a loop to `n__count_i` with `range 0 .. 20__count_i` is 20
+  passes, each chosen by `n__count_i`); past 4,096 passes it is refused
+  (L1208), as is a name that is no loop (LN-2054).
 - **Arrays** local to the function, and module-level constant arrays,
   are register files: one register per element, an index a
   multiplexer, a store an enable per element. A for-each and
   `restarts() < N` loops work over them.
+- **Block RAM.** An array of 64 elements or more (`--ram-from <n>`
+  moves the line, 0 for none, LN-2053) is block RAM: one read and one
+  write a cycle, a synchronous write and a registered read, as Yosys
+  infers block RAM. A read's value comes a cycle later, so the pass
+  that reads ends there and the next cycle goes on with it; a second
+  write, or a read of what this cycle wrote, waits a cycle; a fill (`{
+  all := 0 }`) writes an element a cycle in a state of its own. A
+  block RAM array copied or compared whole, or made from a list, is
+  refused (L1207).
+- **Arrays at the ports** (LN-2050). An array parameter needs its size,
+  written `-- requires xs__count_i.capacity() == 4__count_i;` (a
+  parameter is always `[]`), or it is refused (L1206). It is a memory
+  inside the module, loaded before `start__flag` an element a cycle
+  through `xs__count_i__address`, `xs__count_i__data` and
+  `xs__count_i__write__flag` (ignored while busy); an array result is
+  read after `done__flag` through `doubled__count_i__address` in and
+  `doubled__count_i__data` out (a cycle late when it is block RAM). The
+  memory-style port is Vitis HLS's `ap_memory` and an Avalon-MM slave's
+  shape; an AXI wrapper can be generated around it.
 - **Run-time checks.** Where the IR keeps a check (division by zero, a
   range, an index, overflow beyond 64 bits, a proof line in a
   development build) and the circuit's intervals can't rule it out, the
@@ -6571,12 +6670,108 @@ range's.
   replaced by 1, so no value is ever undefined. A module with no check
   left has no `fault__flag`; `--proven` builds the program as a proven
   build lowers it and refuses while any check remains (L1205).
+- **Tasks** (11.1). `lane fpga sys.lane` with no `--top` builds the
+  program's tasks as one module named after the program, with each
+  task's step a module of its own (`sensor__step`), built as a function
+  is, and run side by side, each its own process:
+  - *Time* is `tick__flag`, set for one clock cycle each unit of the
+    program's clock (each microsecond for `release_microseconds`); each
+    tick is an instant, the first time 0. A release is an enable on the
+    one clock, not a clock of its own, as FPGA design wants (LN-2056).
+  - *A periodic task* counts ticks to its next release; *an event task*
+    starts when its channel holds an item and its separation has passed,
+    after any writer of the channel above it in priority is done for the
+    instant, as on the VM (LN-506); *an interrupt* starts when
+    `<task>__raise__flag` has been set and its separation has passed,
+    and raised again while one waits, the two are handled once and the
+    health step is told (LN-1267). A job starts in a cycle after the
+    tick, so it sees what became visible at that instant.
+  - *A step* is a procedure: its state and item are input ports, its
+    new state an output; `latest` of a shared value and `release_time()`
+    are inputs, held as they were when the job started; each `publish`
+    and `send` is an output flag with a value, set in the cycle the job
+    makes it.
+  - *Shared values* follow logical execution time (LN-503): each is a
+    register and an output port with `<name>__new__flag`; what a job
+    publishes waits in a register of its task's and becomes visible at
+    the job's deadline, counted in ticks. One written from outside is an
+    input port.
+  - *Channels* are FIFOs of their declared capacity: in one cycle the
+    reader takes the oldest item, then each send is put in order, and a
+    full FIFO drops its oldest item (LN-504).
+  - *Budgets*: a job still running when its budget's ticks run out is
+    stopped (its module reset), its task keeps its old state, nothing
+    it published becomes visible, and `<task>__overran__flag` is set.
+    A step's failed check sets `fault__flag` and stops the system.
+  - *The health step* (`health monitor`) is an event task on its fault
+    channel, a FIFO of `task_fault` records, a register a field: an
+    interrupt raised again, a job stopped at its budget, then a
+    channel's first drop, as the VM tells them (LN-508).
+  - So the circuit gives the VM's results whenever each job ends within
+    the tick it started in; a job still running, or not yet started,
+    when the next tick comes sets `<task>__late__flag` (LN-2058).
+    Refused for now (L1209): device registers, a connection two tasks
+    write, a record or array as a step's state or item (but the health
+    step's), block RAM in a step, and a deadline longer than the period
+    (LN-2057).
+- **Logic depth.** The header estimates the deepest clock cycle's
+  logic depth, counted on the graph (a gate or multiplexer 1 level, an
+  adder 1 and one per 8 bits of carry, a multiplier 2 and one per 4
+  bits, a divider a subtracter and a multiplexer a quotient bit):
+  `// Logic depth, estimated: 24 level(s) at most, in
+  STATE_LINE31_AT47` for `gcd`. It is a guide to which cycle sets the
+  clock, and orders the single functions below as nextpnr does;
+  nextpnr's report is the real one, and the estimate is coarse
+  (LN-2059).
+  Measured with nextpnr 0.11.1 (YoWASP, `pip install --user
+  yowasp-nextpnr-ice40 yowasp-nextpnr-ecp5`), on an iCE40 UP5K (HX8K
+  for the tasks, which need more pins) and an ECP5 LFE5U-25F:
+
+  | Design | Levels, estimated | iCE40 MHz | ECP5 MHz |
+  |---|---|---|---|
+  | `gcd`, 6-bit, combinational divider | 24 | 12.8 | 32.0 |
+  | `histogram`, 100 bins in block RAM | 20 | 15.9 | 38.8 |
+  | `histogram` in registers (`--ram-from 0`) | 119 | 5.3 | 19.0 |
+  | `weighted`, a state machine | 13 | 35.0 | 88.8 |
+  | `gcd` with `--divider serial` | 11 | 50.3 | 147.2 |
+  | `doubled`, arrays at the ports | 10 | 67.1 | 274.7 |
+  | sensor and controller (tasks) | 7 | 123.4 | 143.1 |
+  | producer and consumer (tasks, a FIFO, a loop) | 15 | 21.9 | 45.7 |
+
+  A task system's estimate is its deepest step module's, in that
+  module's header; the top module's own logic (FIFOs, release counters)
+  is not counted, which is why the producer and consumer, its FIFO
+  logic around a 15-level step, is slower than `weighted`.
+
+  No clock target and no pipelining yet (LN-1808): the serial divider is
+  the one way to a faster clock, asked by hand.
+- **VHDL.** `lane fpga --vhdl --top <function>` writes the same graph
+  as VHDL-2008: an entity with the same ports, `unsigned` where the
+  range starts at 0 or above, `signed` otherwise, `std_logic` for a
+  flag; every node a signal, each operation sized by hand (`ext`, `low`)
+  as Verilog would size it; the states an enumerated type; block RAM a
+  synchronous write and a registered read. Lane's names keep their
+  `__` as extended identifiers, `\speed__metres_i\` (LN-2060). A task
+  system is Verilog only for now (L1210). Synthesized through GHDL 6.1
+  (`ghdl --synth --out=verilog`) and Yosys, the VHDL gives the
+  Verilog's circuit within a few cells, block RAM included:
+
+  | Function | Verilog, iCE40 LUT4 / carry / FF | VHDL, iCE40 LUT4 / carry / FF |
+  |---|---|---|
+  | `gcd`, 6-bit, combinational divider | 102 / 64 / 23 | 65 / 49 / 23 |
+  | `gcd` with `--divider serial` | 80 / 28 / 56 | 81 / 28 / 56 |
+  | `weighted`, a state machine | 70 / 22 / 41 | 77 / 21 / 41 |
+  | `weighted` with `--unroll loop_w` | 35 / 25 / 0 | 35 / 25 / 0 |
+  | `histogram`, 100 bins | 329 / 164 / 143, 1 `SB_RAM40_4K` | 331 / 172 / 143, 1 `SB_RAM40_4K` |
+  | `doubled`, arrays at the ports | 49 / 2 / 53 | 44 / 2 / 53 |
+
+  GHDL builds the combinational divider smaller than Yosys does.
 - **Refused** with a diagnostic naming what isn't supported: a float,
-  text, a collection, a record or nullable value (L1200); a procedure
-  or a call of one, input and output, views, whole-array operations, an
-  array as the top function's parameter or result, a module-level
-  variable, a shift by an amount not known when compiling (L1201); a
-  `--top` that isn't a function (L1202); recursion (L1203).
+  text, a collection, an outcome or nullable value (L1200); a procedure
+  as the top or a call of one outside a task's step, input and output,
+  views, whole-array operations other than a fill or `.sum()`, a
+  module-level variable, a shift by an amount not known when compiling
+  (L1201); a `--top` that isn't a function (L1202); recursion (L1203).
 - **Verified** by differential tests (`src/fpga/tests.rs`): each test
   function runs on the VM and as the circuit Yosys synthesizes from the
   Verilog, simulated gate by gate from its BLIF netlist
@@ -6584,13 +6779,27 @@ range's.
   tests cover combinational arithmetic with every rounding, signed
   ranges, decimal and binary fixed point, choices and calls, counted,
   for-each and `-- decreases` loops, a call of a looping function
-  inside an expression, register files, bit patterns, and faults in
-  combinational and sequential designs. Yosys is YoWASP's build (Yosys
-  0.72 as WebAssembly, `pip install --user yowasp-yosys`, no
-  administrator rights), found as `$LANE_YOSYS`, on the path, or in
-  Python's user scripts folder; without it the tests say so and pass.
+  inside an expression, register files, bit patterns, faults in
+  combinational and sequential designs, records and arrays at the
+  ports, block RAM (a 100-bin histogram, an 80-element parameter, a
+  64-element result), unrolled loops, the serial divider with every
+  rounding, and four programs with tasks: a sensor and a controller
+  that share values, a producer and a consumer on a channel that fills
+  and drops, a health step told of the first drop, and an interrupt
+  raised inside its separation, each run by its
+  test program's scenario on the VM and tick by tick on the circuit,
+  every watched value and the instant it becomes visible matching; and
+  a job stopped at its budget when the ticks come too fast. Yosys is YoWASP's build (Yosys 0.72 as
+  WebAssembly, `pip install --user yowasp-yosys`, no administrator
+  rights), found as `$LANE_YOSYS`, on the path, or in Python's user
+  scripts folder; without it the tests say so and pass. Each function
+  test also runs the VHDL in GHDL (6.1, the `mcode` build unzipped
+  anywhere, found as `$LANE_GHDL` or on the path) and checks it gives
+  the gates' results, faults and cycle counts; without GHDL it is
+  skipped the same way.
 - **Synthesis numbers** (Yosys 0.72: `synth` with generic gates,
-  `synth_ice40`, `synth_ecp5`; examples from the tests, 2026-12-25):
+  `synth_ice40`, `synth_ecp5`; examples from the tests, 2026-12-25 and
+  2026-12-30):
 
   | Function | Kind | Generic cells (FFs) | iCE40 LUT4 / carry / FF | ECP5 LUT4 / CCU2C / FF / DSP |
   |---|---|---|---|---|
@@ -6599,7 +6808,27 @@ range's.
   | `stepped`: decimal fixed point, rounded | comb | 1,729 (0) | 718 / 120 / 0 | 21 / 71 / 0 / 6 |
   | `summed`: counted loop, n up to 20 | FSM | 149 (33) | 46 / 22 / 33 | 24 / 13 / 33 / 0 |
   | `gcd`: Euclid, 8-bit, a divider | FSM | 494 (29) | 137 / 102 / 29 | 115 / 80 / 29 / 0 |
+  | `gcd`: Euclid, 6-bit, a divider | FSM | 334 (23) | 102 / 64 / 23 | 80 / 51 / 23 / 0 |
+  | the same with `--divider serial` | FSM | 296 (56) | 80 / 28 / 56 | 62 / 18 / 56 / 0 |
   | `histogram`: 4-entry register file | FSM | 137 (35) | 68 / 5 / 35 | 74 / 5 / 37 / 1 |
+  | `weighted`: for-each over 5 weights | FSM | 215 (41) | 70 / 22 / 41 | 30 / 7 / 41 / 1 |
+  | `weighted` with `--unroll loop_w` | comb | 94 (0) | 35 / 25 / 0 | 17 / 17 / 0 / 2 |
+  | `doubled`: 4-element array in and out | FSM | (memories) | 49 / 2 / 53 | 70 / 0 / 53 / 0 |
+
+  Block RAM, a histogram of 100 bins over 300 passes:
+
+  | Built as | iCE40 LUT4 / carry / FF / RAM | ECP5 LUT4 / CCU2C / FF / RAM |
+  |---|---|---|
+  | block RAM (the default) | 329 / 164 / 143 / 1 `SB_RAM40_4K` | 203 / 87 / 125 / 21 `TRELLIS_DPR16X4` |
+  | registers (`--ram-from 0`) | 3,169 / 61 / 1,037 / 0 | 5,043 / 31 / 1,037 / 0 |
+
+  ECP5 puts 100 elements of 9 bits in distributed RAM; a 1,024-element
+  array is a `DP16KD` block. Tasks, the two programs of the tests:
+
+  | Program | iCE40 LUT4 / carry / FF | ECP5 LUT4 / CCU2C / FF / DSP |
+  |---|---|---|
+  | sensor and controller, three shared values | 100 / 53 / 118 | 80 / 33 / 117 / 0 |
+  | producer and consumer, a FIFO of 2, a loop | 289 / 73 / 110 | 162 / 33 / 110 / 6 |
 
   The decimal conversion's division by 1,000 is a 24-by-26-bit
   multiply, small on ECP5's multipliers and large in iCE40 LUTs (no
@@ -6607,10 +6836,14 @@ range's.
 - **Waiting on the owner**, built as the first option meanwhile:
   whether a module with no check left keeps a `fault__flag` (LN-1800),
   what a failed check does (LN-1801), the handshake (LN-1802), a
-  choice's encoding (LN-1803), and VHDL beside Verilog (LN-1804).
-- **Not built yet** (LN-1805): unrolling constant-count loops, block RAM
-  for large arrays, array ports, records, VHDL output, and tasks as
-  parallel processes with channels as FIFOs (11.1).
+  choice's encoding (LN-1803), VHDL beside Verilog (LN-1804), the array
+  port (LN-2050), record port names (LN-2052), which arrays are block
+  RAM (LN-2053), how unrolling and the serial divider are asked for
+  (LN-2054, LN-2055), how time reaches a task system (LN-2056), how
+  timing is reported (LN-2059), and Lane's names in VHDL (LN-2060).
+- **Not built yet** (LN-1805): outcomes, text, a task system as VHDL
+  (L1210), a clock target and pipelining (LN-1808), and the tasks L1209
+  refuses (LN-2057).
 
 ---
 
