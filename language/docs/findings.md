@@ -14288,7 +14288,7 @@ integers, which match Lane's ranges); (c) VHDL only. Recommended: (b),
 when a project asks for it.
 
 #### LN-1805: What the FPGA target doesn't build yet
-- Status: open
+- Status: open (mostly built: arrays and records at the ports in 2e7a1a1; block RAM and unrolling in bef651f; tasks, channels and shared values in 2feac8f; left: outcomes, text, and the tasks L1209 refuses, LN-2057)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890; related LN-500
 
@@ -14855,3 +14855,57 @@ raises `fault__flag`. Options: (a) as built, one flag for every
 division; (b) a key in the bakery's target block; (c) chosen by a clock
 target (LN-1808), as Vitis HLS picks a divider to meet its clock.
 Recommended: (c) once a clock target exists, (b) until then.
+
+#### LN-2056: How time reaches a program's tasks on an FPGA
+- Status: decision needed (built as (a), 2feac8f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-509, LN-890; related LN-500 to LN-506
+
+A program's tasks are released by its clock (`clock:
+release_microseconds`), counted in its unit. On a processor the kernel
+reads a hardware timer; on an FPGA the circuit needs the unit as clock
+cycles. As built, the module has an input `tick__flag`, set for one
+clock cycle each unit (each microsecond), from a divider the board's
+design supplies: a 100 MHz board sets it every 100 cycles. Each tick is
+an instant, the first time 0, and a release is an enable on the one
+clock, never a clock of its own (a derived clock is a known FPGA
+hazard). Options: (a) as built, a tick input; (b) the clock's frequency
+in the bakery's target block (`clock_hz: 100_000_000`), and the module
+divides the clock itself: nothing to wire, but the module is built for
+one board; (c) both, (b) with (a) as an override. Example: a task with
+`every: 100__microseconds_i` is released every 100th tick, every 10,000
+cycles at 100 MHz under (a) or (b). Vitis HLS has no time at all (a
+process runs when its inputs are ready); Bluespec and Clash leave a
+timer to the designer, as (a) does. Recommended: (c).
+
+#### LN-2057: The tasks the FPGA target doesn't build yet
+- Status: open
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-500 to LN-512, LN-890
+
+`lane fpga` with no `--top` builds periodic tasks and event tasks on a
+channel, but refuses (L1209): an interrupt (a handler released by an
+input flag, LN-507); a health step and its fault channel (LN-508),
+whose items are `task_fault` records; a device register (LN-561); a
+connection two tasks write (a channel's writers would need an order
+within a cycle, which the VM gets from priorities); a record or array
+as a step's state or item; block RAM in a step; a deadline longer than
+the period (two publications waiting at once); and `.dropped()` and
+`received` (L1201). Expected: each built as the kernel would do it,
+the health step first.
+
+#### LN-2058: A job still running at the next tick isn't reported
+- Status: open
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-503, LN-508
+
+The circuit gives the VM's results whenever each job ends within the
+tick it started in: a job takes clock cycles, the VM's none. A job that
+runs past its tick but within its budget is not an overrun, yet an
+event task released by its sends starts an instant late, and its
+`release_time()` differs from the VM's. Nothing reports it. Example: a
+consumer with a loop of 10 passes, 12 cycles a job, and `tick__flag`
+every 8 cycles. Expected: a `<task>__late__flag` output, or `lane fpga`
+working out each step's longest job in cycles (its states are known)
+and checking it against the cycles a tick, given as LN-2056 (b) would
+give them.

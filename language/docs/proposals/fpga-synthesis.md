@@ -44,7 +44,7 @@ states them:
 | Bit pattern (`bits8` to `bits64`) | Its bits: `and or xor not`, shifts and rotations by a constant (wiring), wrapping `+% -% *%` (the low bits) | yes |
 | Choice | Its member's position, from 0, in the fewest bits | yes |
 | `+`, `-`, `*` | An adder or multiplier at the exact width of the result: nothing wraps, as nothing does in Lane | yes |
-| `/` with a rounding, `rem`, `mod` | A divider and a fix-up step for the rounding; by a constant, no divider: a shift for a power of two, otherwise a multiply by a constant and a shift, then the fix-up | yes |
+| `/` with a rounding, `rem`, `mod` | A divider and a fix-up step for the rounding; by a constant, no divider: a shift for a power of two, otherwise a multiply by a constant and a shift, then the fix-up; with `--divider serial`, a divider of one bit a cycle | yes |
 | A conversion (delta or unit) | A multiply by a constant, an add, and a division by a constant with its rounding (a shift for binary deltas) | yes |
 | Comparisons, `minimum`, `maximum`, `absolute_value` | Comparators and multiplexers | yes |
 | `if` / `else if` / `else`, guards, `on` over a choice, `and`/`or` | Multiplexers: every path is computed, the conditions choose | yes |
@@ -55,13 +55,15 @@ states them:
 | A call of a function with a loop | Its states join the caller's machine; values the caller has pending are held in registers | yes |
 | A kept run-time check | A `fault__flag` output, sticky until reset; the result is 0 | yes |
 | A proven build (`--proven`) | No `fault__flag`; refused (L1205) while any check remains | yes |
-| A constant-count loop unrolled into logic | Logic for every pass, no state | no |
-| A large array in block RAM | One read and one write port a cycle, passes scheduled around it | no |
-| An array as the top function's parameter or result | Ports per element, or a memory interface | no |
-| Records, outcomes | Each field its own wire | no |
-| Tasks | Parallel processes, each its own machine | no |
-| Channels | FIFOs between processes, with full and empty | no |
-| Shared values | Registers written by one process, read by others | no |
+| A loop unrolled into logic, when asked (`--unroll`) | Logic for every pass, no state; refused past 4,096 passes (L1208) | yes |
+| A large array (64 elements or more, `--ram-from`) | Block RAM: one read and one write a cycle, a read's value a cycle later, passes scheduled around it | yes |
+| An array as the top function's parameter or result | A memory inside the module with an address, data and write port; a parameter's size from its `requires` (L1206) | yes |
+| Records | Each field its own wire; at the ports, a port per field, `<name>__<field>` | yes |
+| Outcomes | Each field its own wire | no |
+| Tasks (periodic, and on a channel) | Parallel processes, each its own machine, started by its release counted in ticks of `tick__flag`; a budget's overrun stops the job | yes |
+| Interrupts, a health step, device registers | Refused (L1209) | no |
+| Channels | FIFOs of their capacity between processes, dropping the oldest item when full | yes |
+| Shared values | Registers written by one process, read by others, visible at the writer's deadline | yes |
 | Floats | Refused (L1200), as decided | refused |
 | Text, collections, nullable values, procedures, files | Refused (L1200, L1201) | refused |
 | Recursion | Refused (L1203): a circuit has no stack | refused |
@@ -126,6 +128,45 @@ number at or above `2^s / d` and `2^s` larger than the largest `x` times
 the rounding fix-up from the floor and the remainder. A decimal fixed
 point conversion (`delta 0.001` to `delta 0.01`) is one of these.
 
+**Block RAM.** An array of 64 elements or more (`--ram-from` moves the
+line) is a memory with a synchronous write and a registered read, the
+form Yosys and the vendor tools infer as block RAM (`SB_RAM40_4K` on
+iCE40, `DP16KD` on ECP5). A read's value comes a cycle later, so a
+path that reads ends its cycle there and the next goes on with the
+value; a second write to the same memory, or a read of what the cycle
+wrote, waits a cycle. A fill is a state of its own, an element a cycle.
+Vitis HLS schedules around a block RAM's ports the same way, from its
+`bind_storage` choice; here the choice is by size, and said in the
+Verilog's header.
+
+**Unrolling and the serial divider, when asked.** `--unroll <loop>`
+runs a loop's jumps back inside the cycle, so every pass is logic and
+the loop no state; `--divider serial` makes a division by a variable
+states of its own, a bit a cycle. Neither happens unasked, and the
+header lists both: Vitis HLS's `unroll` pragma and its choice of
+divider by clock target are the comparisons, Chisel's generator loops
+the other way round (always unrolled).
+
+**Arrays and records at the ports.** A record is a port per field,
+`p__point__x__count_i`. An array parameter, whose size its `requires`
+gives, is a memory loaded through an address, data and write port
+before `start__flag`; an array result is read through an address and
+data port after `done__flag`: Vitis HLS's `ap_memory` interface, with
+Lane names.
+
+**Tasks.** With no `--top`, the bakery's tasks become one module. Each
+step is a module built as a function is, its `publish` and `send` calls
+outputs with a flag, its `latest` reads and `release_time()` inputs.
+The top module counts `tick__flag`, one clock cycle each unit of the
+program's clock, to release each task; holds each shared value in a
+register that takes what its writer published at the job's deadline
+(logical execution time, as the VM runs it); holds each channel in a
+FIFO of its capacity that drops its oldest item when full; and stops a
+job whose budget's ticks run out. Vitis HLS's dataflow regions with
+`hls::stream` FIFOs are the nearest comparison, but they have no time:
+Lane's tasks are released by the clock, so the circuit's results are
+the VM's whenever every job ends within its tick.
+
 **The handshake.** A sequential module has `clock`, `reset__flag`
 (synchronous, active high), `start__flag`, `busy__flag` and
 `done__flag`. The inputs are read in the cycle `start__flag` is set;
@@ -168,7 +209,9 @@ emits no check at all and has no `fault__flag`.
   but Chisel's `+` wraps (`+&` widens); Lane's never wraps.
 - **Bluespec.** Rules that fire atomically, and methods with ready and
   enable signals. Its handshake discipline is the model for the start/
-  done ports; its scheduling of rules is the model for tasks later.
+  done ports. Its rules may share a FIFO by the scheduler's choice;
+  Lane's tasks give each connection one writer instead (L1209), so
+  nothing is decided where the code can't show it.
 - **VHDL's Ada heritage.** VHDL took Ada's syntax, strong typing, and
   ranged integer types (`integer range 0 to 120` synthesizes to 7
   bits), which is exactly Lane's range rule. Lane writes Verilog-2005
@@ -186,7 +229,12 @@ compare every answer and every fault. Yosys is the YoWASP build
 user scripts folder; without it the tests say so and pass. Section 13.12
 of the design notes gives the synthesis numbers: from 103 iCE40 LUTs
 for a 7-by-7-bit multiply to 718 for a rounded decimal fixed point step,
-and 29 to 35 flip-flops for the small state machines.
+and 29 to 35 flip-flops for the small state machines; a 100-bin
+histogram in one `SB_RAM40_4K` and 329 LUTs, against 3,169 LUTs and
+1,037 flip-flops in registers. Programs with tasks are run by their
+test program's scenario on the VM and tick by tick on the circuit, and
+every watched shared value, and the instant it becomes visible, must
+match.
 
 Hardware certification (DO-254 for airborne hardware, ISO 26262 part 5
 for road vehicles) treats generated logic as hardware to verify, not as
@@ -198,10 +246,14 @@ which checks it keeps in its header.
 Decisions the owner hasn't made, each built as option (a) for now:
 whether a module with no check left still has a `fault__flag`
 (LN-1800), what a failed check does (LN-1801), the handshake (LN-1802),
-how a choice is encoded (LN-1803), and VHDL beside Verilog (LN-1804).
+how a choice is encoded (LN-1803), VHDL beside Verilog (LN-1804), the
+array port (LN-2050), record port names (LN-2052), which arrays are
+block RAM (LN-2053), how unrolling and the serial divider are asked for
+(LN-2054, LN-2055), and how time reaches a task system (LN-2056).
 
-Not built yet: unrolling constant-count loops, block RAM for large
-arrays, array ports, records, tasks as processes and channels as FIFOs
-(LN-1805); the proof-line comparators a development build keeps
-(LN-1806); a multi-cycle divider (LN-1807); a clock target and
-pipelining (LN-1808); proving the proof lines in `--proven` (LN-1809).
+Not built yet: outcomes and text (LN-1805); interrupts, a health step,
+device registers and the other tasks L1209 refuses (LN-2057); the
+proof-line comparators a development build keeps (LN-1806); a clock
+target and pipelining (LN-1808); proving the proof lines in `--proven`
+(LN-1809); and the IR carrying a parameter's size and a record field's
+range (LN-2051).
