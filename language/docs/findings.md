@@ -12993,7 +12993,7 @@ LN-058, make the store into a larger local checked when compiling, and
 fix the two helps.
 
 #### LN-1653: A routine has no `end name`
-- Status: decided (owner, 2026-12-25): (b) every routine ends `} end solve;`; not built
+- Status: fixed (18c26bf, a6a53c7): as decided, (b): every function and procedure ends `} end name;`, its own name, read by the one place a routine's body is parsed (programs, modules, the routines a bakery's tasks step; a `.liner` holds no bodies and a recipe no routines); a bare `}` is L0220, at that `}`, whose help gives `} end name;`; another name is L0404 (`end twice` does not match `function twice__count_i`), whose help names the routine the `}` closes; a missing `;` is L0219; each is read as if it were right, so nothing cascades; the VS Code extension writes a routine's end when its `{` is typed, as a context's (`lane.contexts.addEnd`, `routineToClose`), and VS Code and Vim colour the end's name as the routine's; the code the compiler writes (the command-line parser, bit encodings, the debugger's wrapper, the fuzzer) ends its routines so; every tracked program, module, stage 1 source, the tests' programs and the docs' examples migrated by `language/stage0/tools/migrate_syntax.py routine-ends` (the dated records, this register included, keep their code); R39, 7.1, grammar 4.2 (`Routine`), the card, `lane help`, `lane explain` (L0219, L0220, L0404) and STARTER.md rewritten
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("functions and procedures don't have an `end`")
 - Rules: R39; LN-1515
 
