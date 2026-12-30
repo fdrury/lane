@@ -753,6 +753,8 @@ procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     let t = crate::project::load(&dir.join("test.lane"), checked).unwrap();
     assert!(errors(&t).is_empty(), "{:#?}", t.diags);
     let system = t.system.as_ref().unwrap();
+    // LN-511: Oven gives the same status natively.
+    crate::native::kernel::tests::agree(&t, "scenario__check_status");
     let status = crate::tasks::run::run_scenario(
         &t.program,
         system,

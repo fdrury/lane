@@ -420,3 +420,123 @@ procedure scenario__check_status(speed__rpm_i_shared range 0 .. 9_000__rpm_i,
     assert!(out.contains("nothing more"), "{out}");
     assert!(build(&l, "scenario__check_status", Target::host()).is_ok());
 }
+
+/// Two programs joined both ways (LN-1360, LN-2164): the sensor sends
+/// each count over a link to the logger's channel, which fills and drops
+/// its oldest item while the logger waits out its separation; the
+/// logger publishes what it took, carried back to the sensor's shared
+/// value. Natively as on the VM.
+#[test]
+fn items_and_values_cross_links_both_ways() {
+    let bakery = "program ecus::sensor {
+    clock: release_microseconds,
+}
+
+program ecus::logger {
+    clock: release_microseconds,
+}
+
+program ecus::logger_test {
+    tests: ecus::logger,
+    with: ecus::sensor,
+    main: scenario,
+}
+
+channel samples__count_i_channel {
+    program: ecus::sensor,
+    capacity: 2,
+}
+
+shared last__count_i_shared {
+    program: ecus::sensor,
+    initial: 0,
+}
+
+task sampler {
+    program: ecus::sensor,
+    step: sampled__count_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+channel samples__count_i_channel {
+    program: ecus::logger,
+    capacity: 2,
+}
+
+shared last__count_i_shared {
+    program: ecus::logger,
+    initial: 0,
+}
+
+task logger {
+    program: ecus::logger,
+    step: logged,
+    on: samples__count_i_channel,
+    separation: 3__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+link samples {
+    from: ecus::sensor::samples__count_i_channel,
+    to: ecus::logger::samples__count_i_channel,
+    latency: 300__microseconds_i,
+}
+
+link seen {
+    from: ecus::logger::last__count_i_shared,
+    to: ecus::sensor::last__count_i_shared,
+    latency: 200__microseconds_i,
+}
+";
+    let sensor = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure sampled__count_i(old__count_i range 0 .. 1_000__count_i,
+        samples__count_i_channel range 0 .. 1_000__count_i,
+        last__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant SEEN__COUNT_I := latest(last__count_i_shared);
+    send(samples__count_i_channel, old__count_i);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: sensor sends {old__count_i}, logger saw {SEEN__COUNT_I}\\n\");
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end sampled__count_i;
+";
+    let logger = "procedure logged(sample__count_i range 0 .. 1_000__count_i,
+        samples__count_i_channel range 0 .. 1_000__count_i,
+        last__count_i_shared range 0 .. 1_000__count_i) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant LOST__COUNT_I := samples__count_i_channel.dropped();
+    publish(last__count_i_shared, sample__count_i);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: logger takes {sample__count_i}, {LOST__COUNT_I} lost\\n\");
+    return;
+} end logged;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 8_000__release_microseconds_i;
+
+procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i,
+        last__count_i_shared range 0 .. 1_000__count_i) {
+    watch(samples__count_i_channel);
+    watch(last__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let dir = std::env::temp_dir().join(format!("lane-oven-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ecus")).unwrap();
+    std::fs::write(dir.join("lane.bakery"), bakery).unwrap();
+    std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
+    std::fs::write(dir.join("ecus").join("sensor.lane"), sensor).unwrap();
+    std::fs::write(dir.join("ecus").join("logger.lane"), logger).unwrap();
+    std::fs::write(dir.join("ecus").join("logger_test.lane"), test).unwrap();
+    let l = load(&dir.join("ecus").join("logger_test.lane"));
+    let out = agree(&l, "scenario");
+    assert!(out.contains("samples__count_i_channel <- 0"), "{out}");
+    assert!(out.contains("was full and dropped its oldest item"), "{out}");
+    assert!(out.contains("last__count_i_shared := "), "{out}");
+    assert!(!out.contains("logger saw 0\n7000"), "{out}");
+    assert!(build(&l, "scenario", Target::host()).is_ok());
+}
