@@ -1,0 +1,177 @@
+// syntax: list the syntax tree of one Lane source file, as the stage 1
+// parser (parser.lane) reads it, in the listing `lane syntax` prints for
+// stage 0's parser (stage0/src/syntax.rs), so the two can be compared
+// byte for byte (syntaxtest.sh). Each line is
+//
+//     INDENT KIND [WORD] [LINE:COLUMN]
+//
+// two spaces of indent for each level, or the first syntax error alone:
+// `error CODE LINE:COLUMN`.
+// Run: lane run syntax.lane -- FILE.lane
+
+use local lexer { SOURCE_LIMIT__COUNT_I, START__LEXER_STATE, scanned__scan, text_step__text_step, format_colon__count_i };
+use local parser { TOKEN_ROOM__COUNT_I, parsed__syntax_status };
+
+// What fills the token array before the lexer does.
+constant BLANK__TOKEN := token {
+    kind__token_kind := END_OF_FILE__TOKEN_KIND,
+    keyword__count_i := 0,
+    value__bits64 := 0x0,
+    start__cursor := START__LEXER_STATE.cursor__cursor,
+    end__cursor := START__LEXER_STATE.cursor__cursor,
+};
+
+// Whether a hole holds a bracket: a call or an element, not a path.
+function bracketed__flag(inner__byte[]) {
+    start loop_bytes for byte__byte in inner__byte {
+        return true if (byte__byte == to_byte("(")) or (byte__byte == to_byte("["));
+        restart loop_bytes;
+    } end loop_bytes;
+    return false;
+} end bracketed__flag;
+
+// A token lexed from a hole's own bytes, moved to where they are in the
+// file.
+function moved__token(token__token, at__count_i range 0 .. SOURCE_LIMIT__COUNT_I) {
+    variable result__token := token__token;
+    result__token.start__cursor.at__count_i := token__token.start__cursor.at__count_i + at__count_i;
+    result__token.end__cursor.at__count_i := token__token.end__cursor.at__count_i + at__count_i;
+    return result__token;
+} end moved__token;
+
+// Lexes the file, then each value hole's expression (LN-1240) after the
+// file's end of file, each ended by its own, in the order the parser
+// meets them; then parses and lists it.
+procedure lexed__syntax_status(source__byte[]) {
+    variable state__lexer_state := START__LEXER_STATE;
+    variable tokens__token[TOKEN_ROOM__COUNT_I] := { all := BLANK__TOKEN };
+    variable token_count__count_i range 0 .. TOKEN_ROOM__COUNT_I := 0;
+    variable main_count__count_i range 0 .. TOKEN_ROOM__COUNT_I := 0;
+    variable at__count_i range 0 .. TOKEN_ROOM__COUNT_I := 0;
+    start loop_lex {
+        -- decreases source__byte.capacity() - state__lexer_state.cursor__cursor.at__count_i;
+        constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
+        state__lexer_state := SCAN__SCAN.state__lexer_state;
+        start context_kind if SCAN__SCAN.kind__scan_kind == TOKEN__SCAN_KIND {
+            start context_full if token_count__count_i == TOKEN_ROOM__COUNT_I {
+                write_error("syntax: the file has more than {TOKEN_ROOM__COUNT_I} tokens, the lexer's limit\n");
+                return TOO_LARGE__SYNTAX_STATUS;
+            } end context_full;
+            tokens__token[first + token_count__count_i] := SCAN__SCAN.token__token;
+            token_count__count_i := token_count__count_i + 1__count_i;
+            leave loop_lex if SCAN__SCAN.token__token.kind__token_kind == END_OF_FILE__TOKEN_KIND;
+            leave context_kind;
+        } end context_kind;
+        restart loop_lex;
+    } end loop_lex;
+    main_count__count_i := token_count__count_i;
+    start loop_texts if at__count_i < main_count__count_i {
+        constant TOKEN__TOKEN := tokens__token[first + at__count_i];
+        variable cursor__cursor := cursor {
+            at__count_i := TOKEN__TOKEN.start__cursor.at__count_i + 1__count_i,
+            line__count_i := TOKEN__TOKEN.start__cursor.line__count_i,
+            column__count_i := TOKEN__TOKEN.start__cursor.column__count_i + 1__count_i,
+        };
+        at__count_i := at__count_i + 1__count_i;
+        restart loop_texts if TOKEN__TOKEN.kind__token_kind != HOLES__TOKEN_KIND;
+        start loop_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
+            -- decreases source__byte.capacity() - cursor__cursor.at__count_i;
+            constant PIECE__TEXT_STEP := text_step__text_step(source__byte, cursor__cursor);
+            constant INNER__CURSOR := PIECE__TEXT_STEP.inner__cursor;
+            constant INNER_END__COUNT_I := PIECE__TEXT_STEP.inner_end__count_i;
+            cursor__cursor := PIECE__TEXT_STEP.after__cursor;
+            leave loop_steps if (PIECE__TEXT_STEP.piece__text_piece == CLOSED__TEXT_PIECE)
+                    or (PIECE__TEXT_STEP.piece__text_piece == UNCLOSED__TEXT_PIECE);
+            restart loop_steps if PIECE__TEXT_STEP.piece__text_piece != HOLE__TEXT_PIECE;
+            restart loop_steps if INNER_END__COUNT_I <= INNER__CURSOR.at__count_i;
+            restart loop_steps if not bracketed__flag(source__byte[first + INNER__CURSOR.at__count_i
+                    .. first + (INNER_END__COUNT_I - 1__count_i)]);
+            start context_hole {
+                constant COLON__COUNT_I := format_colon__count_i(source__byte[first + INNER__CURSOR.at__count_i
+                        .. first + (INNER_END__COUNT_I - 1__count_i)]);
+                constant HOLE_END__COUNT_I := INNER__CURSOR.at__count_i + (COLON__COUNT_I - 1__count_i);
+                variable hole_state__lexer_state := lexer_state {
+                    cursor__cursor := cursor {
+                        at__count_i := 0,
+                        line__count_i := INNER__CURSOR.line__count_i,
+                        column__count_i := INNER__CURSOR.column__count_i,
+                    },
+                    proof_open__flag := false,
+                    proof_line__count_i := 0,
+                    last_line__count_i := 0,
+                };
+                start loop_hole {
+                    -- decreases COLON__COUNT_I - hole_state__lexer_state.cursor__cursor.at__count_i;
+                    constant HOLE_SCAN__SCAN := scanned__scan(source__byte[first + INNER__CURSOR.at__count_i .. first + HOLE_END__COUNT_I],
+                            hole_state__lexer_state);
+                    hole_state__lexer_state := HOLE_SCAN__SCAN.state__lexer_state;
+                    start context_hole_kind if HOLE_SCAN__SCAN.kind__scan_kind == TOKEN__SCAN_KIND {
+                        start context_hole_full if token_count__count_i == TOKEN_ROOM__COUNT_I {
+                            write_error("syntax: the file has more than {TOKEN_ROOM__COUNT_I} tokens, the lexer's limit\n");
+                            return TOO_LARGE__SYNTAX_STATUS;
+                        } end context_hole_full;
+                        tokens__token[first + token_count__count_i] := moved__token(HOLE_SCAN__SCAN.token__token, INNER__CURSOR.at__count_i);
+                        token_count__count_i := token_count__count_i + 1__count_i;
+                        leave loop_hole if HOLE_SCAN__SCAN.token__token.kind__token_kind == END_OF_FILE__TOKEN_KIND;
+                        leave context_hole_kind;
+                    } end context_hole_kind;
+                    restart loop_hole;
+                } end loop_hole;
+                leave context_hole;
+            } end context_hole;
+            restart loop_steps;
+        } end loop_steps;
+        restart loop_texts;
+    } end loop_texts;
+    return parsed__syntax_status(source__byte, tokens__token[first .. first + (token_count__count_i - 1__count_i)], main_count__count_i);
+} end lexed__syntax_status;
+
+// Reads the file named `name__byte` whole, a chunk at a time, then lexes,
+// parses, and lists it.
+procedure from_file__syntax_status(name__byte[]) {
+    variable source__byte[SOURCE_LIMIT__COUNT_I] := { all := 0x00 };
+    variable size__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
+    constant OPEN__OPEN_RESULT := open_file(name__byte);
+    start context_open on OPEN__OPEN_RESULT {
+        OPENED__OPEN_RESULT {
+            variable read__read_result := read_chunk(OPEN__OPEN_RESULT.file__count_i);
+            start loop_read on read__read_result {
+                DATA__READ_RESULT {
+                    start context_full if read__read_result.size__count_i > (SOURCE_LIMIT__COUNT_I - size__count_i) {
+                        write_error("syntax: the file has more than {SOURCE_LIMIT__COUNT_I} bytes, the lexer's limit\n");
+                        close_file(OPEN__OPEN_RESULT.file__count_i);
+                        return TOO_LARGE__SYNTAX_STATUS;
+                    } end context_full;
+                    source__byte[first + size__count_i .. first + size__count_i + (read__read_result.size__count_i - 1__count_i)] :=
+                            read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1__count_i)];
+                    size__count_i := size__count_i + read__read_result.size__count_i;
+                    read__read_result := read_chunk(OPEN__OPEN_RESULT.file__count_i);
+                    restart loop_read;
+                }
+                ENDED__READ_RESULT {
+                    leave loop_read;
+                }
+                FAILED__READ_RESULT {
+                    write_error("syntax: the file can't be read\n");
+                    close_file(OPEN__OPEN_RESULT.file__count_i);
+                    return UNREADABLE__SYNTAX_STATUS;
+                }
+            } end loop_read;
+            close_file(OPEN__OPEN_RESULT.file__count_i);
+            leave context_open;
+        }
+        FAILED__OPEN_RESULT {
+            write_error("syntax: the file can't be opened\n");
+            return UNREADABLE__SYNTAX_STATUS;
+        }
+    } end context_open;
+    return lexed__syntax_status(source__byte[first .. first + (size__count_i - 1__count_i)]);
+} end from_file__syntax_status;
+
+procedure syntax__syntax_status(void) {
+    start context_usage if argument_count() != 1__count_i {
+        write_error("usage: lane run syntax.lane -- FILE.lane\n");
+        return USAGE__SYNTAX_STATUS;
+    } end context_usage;
+    return from_file__syntax_status(argument(0));
+} end syntax__syntax_status;

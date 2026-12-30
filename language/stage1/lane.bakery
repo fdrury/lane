@@ -5,6 +5,10 @@ project stage1 {
     lane: "0.0.1",
 }
 
+program syntax {
+    main: syntax__syntax_status,
+}
+
 program tokens {
     main: tokens__tokens_status,
 }

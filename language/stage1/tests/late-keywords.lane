@@ -1,0 +1,13 @@
+// The keywords stage 0 took after the stage 1 lexer was written (LN-2090),
+// for the stage 1 differential tests (difftest.sh, syntaxtest.sh):
+// `wrapping` (LN-028) and `denominator` (LN-066), the longest keyword,
+// with the fractions' `_r` numbers (LN-1944). The parser lists each
+// range's parts; this file need not pass the checker.
+variable heading__degrees_i range 0 .. 359__degrees_i wrapping := 0;
+variable gear__ratio_r range 0 .. 10__ratio_r denominator 1_000__count_i := 0;
+constant HALF__RATIO_R := 0.5__ratio_r;
+
+procedure turn(void) {
+    heading__degrees_i := heading__degrees_i +% 90__degrees_i;
+    gear__ratio_r := (gear__ratio_r * 3__ratio_r) / 4__ratio_r;
+} end turn;

@@ -1,0 +1,17 @@
+// The stage 1 parser: tokens to a syntax tree in node arrays, the same
+// tree, at the same places, as stage 0's parser.rs, listed as `lane
+// syntax` lists it (language/stage0/src/syntax.rs). Imported by name,
+// e.g. `use local parser { parsed__syntax_status, TOKEN_ROOM__COUNT_I };`.
+
+// The most tokens the parser reads: the file's (lexer limit 262_144),
+// then the tokens of each value hole (`{grid__count_i[x: i][y: j]}`),
+// each run ending with its own end-of-file token.
+constant TOKEN_ROOM__COUNT_I := 524_288__count_i;
+
+// Parses `tokens__token` (the file's tokens, its end-of-file token at
+// `holes_at__count_i - 1`, then each value hole's tokens) and writes the
+// syntax listing: the tree, one node per line, or the first syntax
+// error, `error CODE LINE:COLUMN`. A file with more nodes than the
+// parser's tables hold is refused whole, with the limit named.
+procedure parsed__syntax_status(source__byte[], tokens__token[],
+        holes_at__count_i range 1__count_i .. TOKEN_ROOM__COUNT_I);

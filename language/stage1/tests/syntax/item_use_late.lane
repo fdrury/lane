@@ -1,0 +1,4 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+constant A__COUNT_I := 1__count_i;
+use local x { y };

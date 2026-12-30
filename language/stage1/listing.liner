@@ -1,0 +1,18 @@
+// How the stage 1 listings write a token's value: the token listing
+// (tokens.lane) and the syntax listing (syntax.lane) write numbers, bit
+// patterns, and text values the same way, as stage 0's listings do.
+// Each procedure writes the value alone, with no newline. Imported by
+// name, e.g. `use local listing { write_number, write_bits };`.
+
+// One byte of a text's value: printable ASCII as it is, `\\` and `\"`,
+// and any other byte as `\xHH`.
+procedure write_value_byte(code__count_i range 0 .. 255__count_i);
+
+// A number token's digits, without `_` and without a float's `f`, then
+// its name after a space if it is a named number (`5 metres_i`); a
+// whole number written in binary or hex and named, in decimal.
+procedure write_number(source__byte[], token__token);
+
+// A bit pattern's value in hex, small letters, with no leading zeros:
+// `0x1f`.
+procedure write_bits(value__bits64);
