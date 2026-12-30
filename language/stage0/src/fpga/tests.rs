@@ -2389,6 +2389,7 @@ task producer {
     every: 10__microseconds_i,
     deadline: 10__microseconds_i,
     budget: 5__microseconds_i,
+    above: consumer,
 }
 
 task consumer {
@@ -2509,6 +2510,7 @@ shared told__count_i_shared {
 task producer {
     program: sys,
     step: produced,
+    above: consumer,
     every: 10__microseconds_i,
     deadline: 10__microseconds_i,
     budget: 5__microseconds_i,
@@ -2517,6 +2519,7 @@ task producer {
 task consumer {
     program: sys,
     step: consumed,
+    above: monitor,
     on: items__count_i_channel,
     separation: 10__microseconds_i,
     deadline: 10__microseconds_i,

@@ -128,7 +128,7 @@ a real name carries its unit (L0406).
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding wheel_speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 .. first + 14], unused := bits[first + 15 .. last], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1_250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common::parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); a path joins its names with `::` (`common::parsing`), and the earlier `.` is L0300, whose help gives the path (LN-006) |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common::parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); a path joins its names with `::` (`common::parsing`), and the earlier `.` is L0300, whose help gives the path (LN-006); an imported name may be qualified by its module in an expression, `parsing::f(x)` (LN-006, L1381 to L1383) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -195,7 +195,7 @@ a real name carries its unit (L0406).
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no `??` or `?:`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82), or a context that stores a default where it is null (`start context_d if x is null { x := 0; leave context_d; } end context_d;`, LN-1522). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it, `??` or `?:` is L0825, which names the three ways; whether to add a default is LN-1542) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map's is `m := m.add(key, value);`, which only adds a key that is missing, and `m[key] := value;` only updates a key known present, L0839, LN-1524; an add of a key known present is L0878, and a run that adds a key already there stops, L1027, LN-1550). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
-| R93 | Keywords are lowercase, and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members); every other name, a type's included, is lower case (R31, LN-1317). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
+| R93 | Keywords are lowercase (one written otherwise, `True`, is still the keyword, with a warning, L1380, LN-1481), and each is reserved everywhere in its own kind of text (K11): source words in every source file and the bakery; proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) only inside a proof line, after its `-- `; `ordered` only in the files that declare types, recipes and `.liner` specs (LN-300); bakery words only in the bakery; `channel` and `shared` only as the last word of a connection's name, as `queue` is of a collection's (LN-512). Outside its own kind of text a word is an ordinary name. Within its kind it is never a name. Capitals are reserved for fixed values (constants, choice members); every other name, a type's included, is lower case (R31, LN-1317). Syntax colouring is provided for several editors from one shared keyword list, which gives each word its scope (`lane keywords`). | Decided; implemented: the proof-line words are keywords only in proof lines, in stage 0's and stage 1's lexers and in the editor grammars; `ordered` only in recipes and specs (stage 1 lexes programs, where it is a name); the bakery's scheduling words are reserved in the bakery, where they name no block, and `channel` and `shared` end a connection's name (LN-512, 11.1); `reading`, `of`, and `offset` are reserved everywhere (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `index` (a position, a reading of `count`, LN-1013), `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
@@ -217,11 +217,11 @@ a real name carries its unit (L0406).
 | R112 | A variable may be declared with no value (`variable space__count_i_n;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all := 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --main` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--checks none`, LN-256, LN-1334) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --checks none` and `lane check --checks none --main` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202); float to fixed point only through `to_fixed(y)` and one of the five, fixed point to float through `to_float(x)`, rounded once to nearest even (LN-923). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator; a line ends at its last visible character, so no line ends in spaces and a blank line is empty, and the formatter removes the rest (a text literal can't run past a line's end, so this changes no value, LN-1674). | Decided; formatter not yet built; the VS Code extension indents a continued line twice on Enter (LN-1667) and removes spaces at line ends on save (LN-1674) |
 | R118 | Map keys and set items are never nullable. | Decided |
-| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common::parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type is not renamed (LN-1340); a second copy of a package is a `copy_of` dependency (LN-470) |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as` on its `use` line (`use local common::parsing { line_length__count_i as width__count_i };`), and the new name is its only name in the file. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` (13.3, LN-668, L0260): functions, procedures and constants, the unit kept; a type too, with every name of the file whose unit it is mapped back to its own name (LN-1340, L1384), but not a unit; a second copy of a package is a `copy_of` dependency (LN-470) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; a whole number is written only in a hole (LN-292, L0250), and a hole holds a call, an element, or a field (LN-1240); LN-293 and LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding head_status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, or beside the choice in the `.liner` that declares it (LN-1161), covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding head_status exit_code` (K5; the older order is L0235) |
@@ -280,7 +280,10 @@ and `line_length` only says what the number is for.
 
 - Identifiers and keywords are case-insensitive, as in Ada, Fortran, and
   Pascal. `Airspeed__KNOTS_q` and `airspeed__knots_q` are the same name, and
-  the formatter writes one canonical form.
+  the formatter writes one canonical form. A keyword is written in lower
+  case: `True` is `true`, with a warning (L1380, LN-1481), as a name's
+  case is warned of. Ada and Pascal accept `True` silently; C, Rust and
+  Python, being case-sensitive, read it as another word.
 - Case-insensitivity makes symbol pairs such as `MW` (megawatt) and `mW`
   (milliwatt) collide, which is why units are spelled out (R29) and why a
   recipe rejects case-insensitive collisions.
@@ -959,6 +962,11 @@ Every number's name ends with a letter that says which one it uses
      `k as f64 / N as f64`, which rounds twice. A result beyond a whole
      number is L1009, and the destination's range is checked (L1020);
      a Lane float is never NaN or infinite, so neither needs a rule.
+     `lane units` lists each one, with its unit and the fixed-point
+     side's delta, so a reviewer finds every place a float meets fixed
+     point (LN-1346): a `to_float` as exact while its steps fit 53 bits
+     (24 at binary32) when the delta is binary, else rounded once to
+     nearest even; a `to_fixed` with its method and its destination.
      Ada converts with `Float (X)` and `Volts (F)` but leaves the
      rounding to the compiler; MATLAB's `fi` names it in a settings
      object; Embedded C converts implicitly. On the FPGA target a float
@@ -1261,7 +1269,16 @@ meets only its own unit in `+`, `-`, and comparisons (L0712), and
 converts where it is stored (`2__kilometres_i` into metres is 2000); a
 named fixed-point number takes its delta from what it meets or where it
 is stored, as a bare decimal did, and its unit must be the one there
-(L0313); a range's bounds are numbers of the value's own unit (L0313).
+(L0313), but in `*` and `/` it keeps its unit and takes the delta its
+digits give, as a constant of its value would (LN-1400):
+`(2.5__volts_q * i__amperes_q).round_nearest_even()` is volts at delta
+0.1 times amperes, stored as 25 steps, and the product is rounded once
+where it is stored, so `constant GAIN__VOLTS_Q delta 0.1 := 2.5__volts_q;`
+is no longer needed. Before, it was a `count` there, which scales, so
+any other unit was L0313. A delta from the digits is Ada's reading of a
+decimal literal as an exact value of universal type, held at the
+precision written; C's `2.5` is a binary double whatever its digits;
+Lane keeps the digits exact. A range's bounds are numbers of the value's own unit (L0313).
 So renaming a value into a new unit leaves its numbers in the old one,
 which the checker refuses, never a number that silently changes its
 meaning (`d__metres_i + 1` added one of whatever `d` was; Kennedy).
@@ -1428,7 +1445,29 @@ fixed rules from the source and the declared ranges (R110), the
 intervals and, since prover phase 2, the relations below: range checks
 (L1020, 5.2), and natively the overflow (L1009), division (L1002), and
 bounds checks (L1001: indices, views, and `argument(k)` positions). What
-it can't prove stays, and `--proven` refuses it (R115).
+it can't prove stays, and `--checks none` refuses it (R115).
+
+**Which checks a build keeps** is one option, `--checks needed|all|none`,
+on `lane check`, `run`, `build`, `timing`, `ir` and `fpga` (LN-1334):
+
+- `needed`, the default, a development build: each check the analysis
+  can't prove stays, and the rest are left out, each with its proof.
+- `all`: every check stays, whatever the analysis proves (the IR records
+  each as kept), and one it proved that fails is a bug in `lane`, not in
+  the program (L1090, the audit below). There is no separate audit mode.
+- `none`, a proven build: it builds only if every check is proven, and
+  lists each one that isn't (L0853). `lane run` and `lane ir` build no
+  proven program, so they take `needed` and `all`; `lane check` and
+  `lane timing` take `all` as `needed`, since they build nothing.
+
+The options it replaced, `--proven`, `--keep-checks` and
+`--audit-checks`, are refused with the new spelling. Compared: GCC and
+Clang choose checks by many flags (`-fsanitize=...`, `-ftrapv`), Rust has
+a switch per kind (`-C overflow-checks`, `debug-assertions`), and GNAT
+suppresses all with `-gnatp`, with GNATprove a separate tool that proves
+them absent; Lane has one option, named by what the build keeps. On the
+VM, `all` reports a proved check that fails as L1090; natively it keeps
+every check, and one that fails reports its own code (LN-2201).
 
 - **How others do it.** SPARK (GNATprove) proves absence of run-time
   errors modularly: each subprogram is proved alone, with its
@@ -1560,7 +1599,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   range whose stores, by the closed form `range ?` uses (each step times
   the passes it can run), all stay inside that range needs no check at
   any store: a running sum or a counter bounded by its loop. Where that
-  fails for a store kept, the listing and `--proven` say which loop
+  fails for a store kept, the listing and `--checks none` say which loop
   invariant to write.
 - **Loop measures (LN-012, LN-548).** A loop of one block that restarts,
   with no bound the ranges find (no for-each, `restarts() < N`, or
@@ -1662,7 +1701,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   ends when anything it reads is stored; each elimination step adds a
   non-negative multiple of a relation `<= 0`, which can only raise the
   bound.
-- **Audit (`lane run --audit-checks`, or the environment variable
+- **Audit (`lane run --checks all`, or the environment variable
   `LANE_AUDIT_CHECKS`).** The VM evaluates every check the analysis left
   out: range checks are wrapped as audited checks, and an overflow,
   bounds, view, argument, or division failure where the analysis proved
@@ -1725,7 +1764,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build
   --listing`) gives the same reason for each check it keeps, and
-  `--proven` gives it for each it refuses.
+  `--checks none` gives it for each it refuses.
 - **Limits (deliberate).** Relations are linear, with whole
   coefficients: no product of two values, and no relation between the
   elements of an array ("sorted" needs quantifiers, LN-551). The search
@@ -1762,7 +1801,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   and Clang where literals do (`-Wtautological-compare`); Polyspace
   reads whole programs, callers included. Not yet: identical arms, and
   arithmetic that changes nothing (`x * 0`, `x + 0`), LN-1770.
-- **Result** (by `lane check --proven`, summed over the Advent of Code
+- **Result** (by `lane check --checks none`, summed over the Advent of Code
   solutions' 50 `solve` entry points and over all 35 coreutils tools,
   before and after prover phase 2): Advent of Code 703 checks remain
   unproven (887 before): bounds 170 (297), range 316 (373), overflow 53,
@@ -2448,7 +2487,7 @@ analyse statically. Users write ordinary functions.
     stated depth must be at least that (L0917 otherwise): for
     Ackermann's `(m, n)` with `m` up to 3 and `n` up to 1000, 4 * 1001 -
     1 = 4,003, what `m * 1001 + n` gave. One measure is the same rule,
-    `H1`. `lane build --proven --listing` shows the bound with each
+    `H1`. `lane build --checks none --listing` shows the bound with each
     `Hk`. It is a bound, not the depth reached (Ackermann's table
     reaches 126), as a single measure's is (LN-774 would tighten both).
   - **The stack** is `N + 1` frames of the cycle's largest frame, above
@@ -3304,7 +3343,7 @@ constant LABEL__TEXT := "volts";
   literal or other text whose length is known when compiling is L0620;
   otherwise the store is checked when the program runs (L1011, "text of
   12 characters doesn't fit in a text of 8"), and a proven build
-  (`--proven`) lists the check until it is proved. A text's characters
+  (`--checks none`) lists the check until it is proved. A text's characters
   past its length are 0 wherever it is kept, so two equal texts have
   equal bytes.
 - **Building text (LN-234):** text grows by holes, `line__text :=
@@ -4743,7 +4782,7 @@ source (LN-510); they are in the bakery, in the same units.
   compiles (L0916, LN-544).
 - **Stage 0 also** checks the bounds, divisions, overflows, and stores
   into ranged whole numbers (L1020) its intervals can't prove (5.2,
-  5.2a); a proved one has no check, and `lane run --audit-checks`
+  5.2a); a proved one has no check, and `lane run --checks all`
   evaluates the left-out ones on the VM to catch an unsound proof
   (L1090). `lane proof` writes the build's certificate and checks it
   with a separate small checker (5.2a), an interim aid (LN-541).
@@ -4784,7 +4823,7 @@ source (LN-510); they are in the bakery, in the same units.
   the work is budgeted, so every program ends. Lane has no undefined
   behaviour and every run-time stop is a coded error, so the engines
   must agree exactly: each program runs on the VM, on the VM with
-  `--audit-checks` (which must never give L1090), natively on Windows,
+  `--checks all`'s audit (which must never give L1090), natively on Windows,
   and natively on Linux in WSL, and the standard output, the rendered
   error, and the exit status must match. A disagreement is reduced by
   delta reduction (drop routines, statements, arms, and constants;
@@ -4863,11 +4902,11 @@ function on the shared IR (13.11), for one simple core:
   channel with several senders (one `send`, LN-1312), and checked against
   its deadline (L0873). A step with no WCET bound is L0875. Where each
   is reported (LN-1310): `lane timing` gives the full report, each a
-  warning, and an error with `--proven`; `lane check` reports L0875
+  warning, and an error with `--checks none`; `lane check` reports L0875
   alone, since a missing loop bound needs no timing model (a warning,
-  and an error with `lane check --proven`); and a proven build refuses
+  and an error with `lane check --checks none`); and a proven build refuses
   all three. `lane build` refuses every program with tasks until the
-  kernel exists (L0701), so today `lane build --proven` reports L0873 to
+  kernel exists (L0701), so today `lane build --checks none` reports L0873 to
   L0875 first, with the target's model, then that.
 
 ```
@@ -4917,11 +4956,11 @@ loop bounds to such tools instead).
   that can't fail and no stop that can't be reached (R100).
 - **Proven builds (R115, implemented in stage 0).** A development
   build keeps every run-time check it can't prove away. `lane build
-  --proven` refuses to build while one remains, and lists each: its
+  --checks none` refuses to build while one remains, and lists each: its
   file, line, kind (range, bounds, overflow, division, length, file,
   contract, ...), and why it couldn't be proven, as errors (L0853) for a
   person or, with `--format json`, as JSON diagnostics; `lane check
-  --proven --main <procedure>` reports the same without building.
+  --checks none --main <procedure>` reports the same without building.
   "Unproven" is exactly what the listing's catalogue counts as kept
   (`CHK-...` failure paths, and `STOP-...` statements that stop every
   time), except a failure from outside the program (LN-223): an outcome
@@ -5224,7 +5263,7 @@ for the owner (LN-833).
   `system`; a program names the target it runs on, `target: brake_ecu,`
   in its block, when it has devices (11.3, LN-560, LN-1870).
 - **Profiles (LN-524):** two only, development (the default) and proven
-  (`--proven`, R115). A profile never changes what a program means, so
+  (`--checks none`, R115). A profile never changes what a program means, so
   there is no `profile` block. Cargo and Alire allow named profiles that
   change compiler switches; Lane has none to change.
 - **`program`** is named by its file's path from the root, with `::`
@@ -5276,7 +5315,7 @@ for the owner (LN-833).
   its `main` (`program idle_speed_test {` with `tests: idle_speed,` and
   `main: idled,`, 11.1, LN-1265); it has no clock of its own (L0883),
   and what it tests has one (L0884).
-  `lane run`, `check --proven`, and `build` start there unless `--main`
+  `lane run`, `check --checks none`, and `build` start there unless `--main`
   says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
   **One program per file (LN-665, decided).** Since a block is named by
@@ -5456,15 +5495,49 @@ use local flight::control::pid { update };
   another unit, in the wrong case, or the same as the old is L0260. The
   clash and unused-import rules (L0846, L0845) read the new name. A
   module may rename what it imports too; in the merged program every
-  call reaches the one item. A type is not renamed: its name is in every
-  value's name, every routine that gives one, and every member of a
-  choice (L0260, LN-1340). Two versions of one package are LN-470's: a
+  call reaches the one item. A type may be renamed too (LN-1340), `use
+  local common::parsing { text_span as span };`, and since its name is in
+  every value's name, every routine that gives one, every collection of
+  it and every member of a choice, the file then writes the new name in
+  all of them: `first__span`, `parsed__span`, `spans__span_queue`,
+  `PARK__GEAR` after `gear_state as gear`. Before anything reads the
+  file, each such name is mapped back to the type's own name, token by
+  token (`type_alias.rs`), so the file is checked, and merged, as if it
+  had written the type's own name, and the program has one type with
+  one name; the `use` line loses the type's `as`, and so does an item
+  whose new name differs only by the type (`parsed__text_span as
+  parsed__span`). The type is found in its module's `.liner`, read on
+  its own before the module is loaded. A new name with `__`, the type's
+  own name, another type's new name, or a type the file's recipes
+  declare is L1384. A unit is not renamed (L0260): it is written in
+  full, with its letter, in every number's name. Messages about the
+  file name the type by its own name (LN-2209). Two versions of one package are LN-470's: a
   second copy is a dependency with `copy_of` under its own name, and
   `as` renames an item the two copies share. `as` is a source
   keyword, reserved everywhere (K11). Rust (`use a::b as c;`), Python
   (`from a import b as c`), and Ada (a renaming declaration, `function
-  C renames A.B;`) rename one item the same way; none of them keeps the
-  unit, which Lane's names carry.
+  C renames A.B;`, or for a type a subtype, `subtype Span is
+  Parsing.Text_Span;`) rename one item the same way; none of them keeps
+  the unit, which Lane's names carry, so none renames anything else
+  with a type.
+- **A name qualified by its module (LN-006).** In an expression, an
+  imported name may follow the path of its module and `::`:
+  `parsing::line_length__count_i(line__text)`,
+  `common::parsing::TEXT_LIMIT__COUNT_I`, a procedure call
+  `parsing::greet();`. The path is the end of the module path of one of
+  the file's `use` lines (a library's too: `distance::` or
+  `geodesy::distance::`); none is L1381, two are L1382, and the longer
+  path tells them apart. The item is still listed on that line, by its
+  name in the file (its new name after `as`): otherwise L1383. A
+  qualified name means exactly the name alone: the parser keeps the
+  item by its own name, and only the path is checked, so the merged
+  program and every engine are unchanged. A hole takes no path
+  (`{width__count_i}`; LN-2207). The lexer reads `::` with no space as
+  one symbol, which `use` paths and the bakery's program paths share.
+  Rust (`use common::parsing;` then `parsing::f()`) and Ada (`with
+  Parsing;` then `Parsing.F (X)`) import the module and reach any public
+  item through it; Lane keeps its list of items (R26), so the path is a
+  reminder of where a name comes from, never a way in.
 - `lib` and `local` are distinct namespaces. Paths are root-relative:
   `use local flight::control::pid` reads `<root>/flight/control/pid.lane`
   (the body) and `pid.liner` (the spec) from the project root, the
@@ -5793,7 +5866,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   natively; a proved store has no check, and `lane ranges` lists both.
   The same intervals, a relation to array lengths, and array sizes from
   every call prove overflow, division, and bounds checks absent
-  natively (5.2a); `--audit-checks` audits them on the VM. Widths don't
+  natively (5.2a); `--checks all` audits them on the VM. Widths don't
   follow ranges yet (R86).
 - **Text holes** (LN-253, 10.3): `"Flew {distance__kilometres_i} km"`
   on every engine and natively; there is no `print` (R120, L0862).
@@ -5938,7 +6011,8 @@ comes first, and the VS Code extension starts it as its debugger
   (a file read as standard input) and `stopOnEntry`, which stops at the
   main procedure's first statement after the module values are set,
   and `target`, `keepChecks` and `auditChecks`, which load the program
-  as `lane run`'s `--target`, `--keep-checks` and `--audit-checks` do,
+  as `lane run`'s `--target` and `--checks all` do (`keepChecks` the
+  checks kept, `auditChecks` the proved ones audited),
   for that session alone (LN-1595). It
   gives breakpoints on a line, stepping a statement at a time (over,
   into, out), pause, the call stack, the locals and module values, and
@@ -6286,30 +6360,51 @@ covers them).
   kind: a flag (`__flag`, no value); a whole number with a range, read
   in decimal and checked against it (`invalid` gives GNU's words for one
   that doesn't fit); a choice, whose members list the options that
-  choose them, the last one given winning; a **word**, a record of a
-  byte array and how many bytes are used; and a **list** of words, a
-  record of an array of words and how many are used (LN-1852). A list
+  choose them, the last one given winning, or the words the option's
+  own value names them by (`--to=si`, read as GNU's `argmatch` reads it,
+  LN-2154); an outcome whose members each give one word, exactly one of
+  whose options must be given (`cut -b | -c | -f`, with `missing` and
+  `conflict` in GNU's words, LN-2146); a character (`__character`,
+  one ASCII byte) or a named text type (`type label is text[64__count_i];`,
+  ASCII, LN-2145); a **word**, a record of a byte array and how many
+  bytes are used; a **list** of words, a record of an array of words and
+  how many are used (LN-1852); and a list of numbers, a record of an
+  array of whole numbers with a range and how many are used. A list
   option takes each time it is given; a list positional takes the words
   left over, and single positionals before and after it are filled from
-  the left. A field is given its `default` when absent, or is nullable
-  (`_n`, null when absent). The words are read as GNU's `getopt_long`
-  reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`, `--lines 5`, and
-  an unambiguous prefix (`--li`); options anywhere before `--`; `-` a
-  word; `obsolete "-NUM"` for `-5`; and `-5` a number when no option
-  could be it (LN-1861). A wrong command line is a usage error in GNU's
-  words (`head: invalid option -- 'x'`, then `Try 'head --help' for
-  more information.`), ending the program with the `usage_status`
-  member. A command with options also has `--help`, in GNU's layout
-  (the summary lines, the options, then a `notes { ... }` block), and
+  the left; `hidden;` leaves a positional out of the usage line; `adds
+  "x2" { short "-x"; }` on a list makes `-x` add `x2` to it, in order
+  with the option's own values, as `od -x` is `od -t x2` (LN-2155);
+  `chooses BYTES__TAIL_UNIT;` on an option also sets the choice field
+  with that member, so of `tail -n 5 -c 3` the last says which counts
+  (LN-2157). A field
+  is given its `default` when absent, or is nullable (`_n`, null when
+  absent), or must be given: `missing "..."` names GNU's words when it
+  isn't (LN-2144). `bare VALUE;` lets an option's value be left off,
+  `--color` or `-w` alone (LN-2143). The words are read as GNU's
+  `getopt_long` reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`,
+  `--lines 5`, and an unambiguous prefix (`--li`); options anywhere
+  before `--`; `-` a word; `obsolete "-NUM"` for `-5`, and for a digit
+  in a cluster (`fold -s12`, LN-2125), on an option that may have no
+  other name (`fmt -72`, LN-2156); and `-5` a number when no option
+  could be it (LN-1861). `options before operands;` stops reading
+  options at the first positional word, as GNU's `tr` does, and `options
+  none;` reads none, as GNU's `echo` (LN-2140). `unsupported { short
+  "-z"; }` names GNU's options not built yet, refused as "not supported
+  yet" (LN-2142). A wrong command line is a usage error in GNU's words
+  (`head: invalid option -- 'x'`, then `Try 'head --help' for more
+  information.`), ending the program with the `usage_status` member;
+  the program writes its own with `write_usage_error("...")` (LN-2148).
+  Every command but `options none;` has `--help`, in GNU's layout (the
+  summary lines, the options, then a `notes { ... }` block), and
   `--version` (the bakery's project name and version, LN-1858); both
-  end with the first status member whose exit code is 0. A command with
-  no options reads every word as it is (LN-1862). Nothing has a heap
-  (R5), so the sizes are declared: a word longer than its record, or
-  one too many for a list, is a usage error (LN-1859). The compiler
-  writes the main procedure, in Lane, and renames the program's own
-  (`stage0/src/command/`), so every engine runs the same code. Problems in a
-  command are L1240 to L1246. Not built yet: outcome options, `bare`,
-  fixed-point values, and `write_usage_error` (LN-1854).
+  end with the first status member whose exit code is 0 (LN-2141).
+  Nothing has a heap (R5), so the sizes are declared: a word longer than
+  its record, or one too many for a list, is a usage error (LN-1859).
+  The compiler writes the main procedure, in Lane, and renames the
+  program's own (`stage0/src/command/`), so every engine runs the same
+  code. Problems in a command are L1240 to L1250 and L1252 to L1256. Not built
+  yet: fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay
   (LN-163, LN-1850): `argument_count()` gives how many arguments follow
@@ -6438,7 +6533,7 @@ the stack discipline; debug builds check every program they run.
 **Decisions it records**, so no engine makes them again:
 - each run-time check an instruction carries (a *site*): its kind and
   code, and whether it is kept or left out with the ranges' proof
-  (R100), or audited by `--audit-checks`; view brackets' proofs;
+  (R100), or audited by `--checks all`; view brackets' proofs;
 - contexts as jumps: a restart counter only where `.restarts()` is read
   or a for-each walks; no jump after a body that never reaches its end;
   an `on`'s compares for every branch but the last, nothing after them;
@@ -6453,7 +6548,7 @@ the stack discipline; debug builds check every program they run.
   coverage, and native code's leaving out what follows a statement that
   always stops), and what was left out (`Omission`).
 
-`--keep-checks` (on `lane ir`, `run` and `build`) records every check
+`--checks all` (on `lane ir`, `run`, `build` and `fpga`) records every check
 as kept, whatever the ranges prove: the proved range checks are put in
 (`ranges::apply`), every site is kept, and no view bracket is proved.
 That is the IR a compiler with no range prover writes, so stage 1's IR
@@ -6556,7 +6651,7 @@ failures
 
 ### 13.12 FPGA synthesis (LN-890, implemented in stage 0)
 
-`lane fpga <file> --top <function> [-o out.v] [--proven]` writes
+`lane fpga <file> --top <function> [-o out.v] [--checks none]` writes
 synthesizable Verilog-2005 for one pure function, by direct synthesis:
 from the Lane IR straight to hardware, with no C and no HLS tool in
 between (the owner's decision, LN-890). With no `--top`, on a program
@@ -6665,7 +6760,7 @@ range's.
   `fault__flag` stays set until reset (a Lane program stops at a failed
   check, so the hardware does too). A divisor that could be 0 is
   replaced by 1, so no value is ever undefined. A module with no check
-  left has no `fault__flag`; `--proven` builds the program as a proven
+  left has no `fault__flag`; `--checks none` builds the program as a proven
   build lowers it and refuses while any check remains (L1205).
 - **Tasks** (11.1). `lane fpga sys.lane` with no `--top` builds the
   program's tasks as one module named after the program, with each

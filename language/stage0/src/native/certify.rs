@@ -273,7 +273,7 @@ fn fix(u: &Unproven) -> &'static str {
         "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
         "L1008" => "read the file with `open_file` and `read_chunk` and handle their outcomes (LN-223)",
         "L1110" => "take the square root of a value never below zero: a square (`x * x`), a sum, product or quotient of such values, a constant at least zero, or another square root",
-        _ => "make the check provable, or build without `--proven` while developing",
+        _ => "make the check provable, or build with `--checks needed` while developing",
     }
 }
 

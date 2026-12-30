@@ -118,6 +118,13 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
         "constant START__KILOVOLTS_Q delta 0.001 := 1.5__kilovolts_q;\nvariable x__kilovolts_q range 0.0 .. 10.0__kilovolts_q delta 0.001 := START__KILOVOLTS_Q;",
     ),
     (
+        "help",
+        "p__watts_q := (2.5__volts_q * i__amperes_q).round_nearest_even();",
+        "unit volts;\nunit amperes;\nunit watts is volts * amperes;\n",
+        "",
+        "variable i__amperes_q range 0.0 .. 10.0__amperes_q delta 0.01 := 1.25__amperes_q;\nvariable p__watts_q range 0.0 .. 100.0__watts_q delta 0.01 := 0;",
+    ),
+    (
         "L0717",
         "constant HALF__COUNT_I := GRID__COUNT_I / 2__count_i;",
         "",

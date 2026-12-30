@@ -4,7 +4,10 @@ Lane as the stage 0 compiler accepts it today (LN-480). Every code block below p
 `lane check` (`.lane` files; a `.liner` through them); together they make one project.
 `lane run f.lane [--main proc] [-- args]` runs; `lane build f.lane [-o out]` writes native
 code with the same output for every checked program; `lane test` runs the tests the bakery
-names. `lane explain L0301` explains a code.
+names. `--checks needed|all|none` says which run-time checks a build keeps: those not
+proved (the default), every one (a proved one that fails is a bug in `lane`, L1090), or none
+(a proven build, refused while one is unproven). `lane units` lists every conversion, of
+units and between fixed point and floats. `lane explain L0301` explains a code.
 
 The owner has decided some changes that are not built yet; the card shows the form the
 compiler accepts, and the design notes list the changes in section 3.1. Short sketches
@@ -128,7 +131,12 @@ function parsed__parsed_leg(line__log_line);
   may not share a name with one the importer's recipes declare (L0846). An item may take a
   new name, its only one in the file: `use local legs { parsed__parsed_leg as
   leg__parsed_leg };` renames only the part before `__`, keeping the unit and the case
-  (L0260); a type isn't renamed. The body
+  (L0260). A type may be renamed too, `{ text_span as span }`, and then the file writes the
+  new name in every name whose unit is the type (`first__span`, `PARK__GEAR` for `gear_state
+  as gear`), each mapped back to the type's own name before checking (L1384); a unit isn't
+  renamed. A name may be qualified by its module, `legs::parsed__parsed_leg(line__text)`
+  (LN-006): the path ends an imported module's path (L1381, L1382), and the item is still
+  listed, by its name in the file (L1383). The body
   `legs.lane` sees the liner's constants and types (don't declare them again) and repeats
   each signature exactly, parameter names too (L0848). A dependency's `.liner` works the
   same way: `use lib geodesy::distance { great_circle__nautical_miles_q, nautical_miles };`.
@@ -145,7 +153,8 @@ function parsed__parsed_leg(line__log_line);
   long "--verbose"; help "say more"; } }`, one clause per line. `procedure
   flights__flights_status(arguments__flights_command)` reads `arguments__flights_command.verbose__flag`;
   the words are read as GNU's tools read them, with usage errors, `--help`, and `--version`
-  written for it (LN-198, L1240 to L1246).
+  written for it, and the program writes its own with `write_usage_error("...")` (LN-198,
+  L1240 to L1250, L1252 to L1256).
 - A program's other starts have short names in its bakery block (LN-1107, L0895):
   `program 2026::day07 {` with `main: solve,`, `main_example: example,` and
   `test_check: check__verdict,`. `lane run day07.lane` runs `solve`, `--main check` runs
@@ -169,7 +178,7 @@ function parsed__parsed_leg(line__log_line);
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
 - Every constant is `UPPER__CASE_I`, known when compiling or worked out while running;
-  variables lower, a record value too (`here__point`); types lower too (`record point {`, L0906); members `NAME__TYPE_NAME`; contexts `context_word`, loops `loop_word`. Names
+  variables lower, a record value too (`here__point`); types lower too (`record point {`, L0906), and keywords (`true`, not `True`, L1380); members `NAME__TYPE_NAME`; contexts `context_word`, loops `loop_word`. Names
   ignore case (`SEED__COUNT_I` and `seed__count_i` clash, L0604), so a value can't take a
   function's or a member's name (L0410, L0607), and a local never reuses an outer one.
 - A function's name carries its result's unit (`area__square_metres_i`, L0405), a
@@ -177,7 +186,8 @@ function parsed__parsed_leg(line__log_line);
 - Numbers carry their names: every number but `0` is written with its unit and letter after
   `__`, anywhere (L0311, LN-1144): `x__count_i + 1__count_i`, `range 0 .. 120__metres_i`,
   `[80__count_i]`, `x[first + 2__count_i]`. The letter says the form (L0312): `5__metres_i`
-  whole, `2.5__volts_q` or `5__volts_q` fixed point (its delta from where it stands),
+  whole, `2.5__volts_q` or `5__volts_q` fixed point (its delta from where it stands; in `*`
+  and `/` it keeps its unit, its delta from its digits: `2.5__volts_q * i__amperes_q`),
   `0.5__count_f` a float, whose exponent always shows its sign, `6.022e+23__count_f`
   (`1.0e300__count_f` is L0106). `0` is bare in every form (`0`, `0.0`, `0.0f`). A named
   number is a value of its unit: `d__feet_i + 1__metres_i` is L0712, and a range's bound in
@@ -516,7 +526,7 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
 - **Proof lines** start with `-- ` and end at `;`. After a signature: `requires`, `ensures`,
   `derives r from (a, b)` (`void`: no inputs). First in a loop block: `decreases` (shrinks
   at each `restart`) and `invariant` (also after a variable's declaration). Development
-  builds check them as they run; `--proven` builds only if each is proved. A `requires` not
+  builds check them as they run; `--checks none` builds only if each is proved. A `requires` not
   shown at a call is an error (L0909): guard the call, or repeat it in your `requires`. A
   loop with no `for`, `restarts() < N`, or counter needs `decreases` (L0955).
 - Every function and procedure ends `} end name;`, its own name, as a context does
@@ -849,7 +859,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 - `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
   budget (L0874), and each task's response time against its deadline (L0873). A `target`
   block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510).
-  `lane check` reports a step with no WCET bound (L0875), and `lane build --proven`
+  `lane check` reports a step with no WCET bound (L0875), and `lane build --checks none`
   refuses all three (LN-1310).
 
 ## 12. Common mistakes

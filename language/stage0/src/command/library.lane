@@ -6,94 +6,120 @@
 // parsed, so anything they report points there.
 
 // Where a long option's name ends in its word: at the `=`, or at the end.
-function command_name_end__count_i(word__byte[]) range 0 .. 65_536__count_i {
-    start loop_scan for byte__byte in word__byte {
-        return loop_scan.restarts() if byte__byte == to_byte("=");
+function command_name_end__count_i(command_word__byte[]) range 0 .. 65_536__count_i {
+    start loop_scan for command_byte__byte in command_word__byte {
+        return loop_scan.restarts() if command_byte__byte == to_byte("=");
         restart loop_scan;
     } end loop_scan;
-    return word__byte.capacity();
+    return command_word__byte.capacity();
 } end command_name_end__count_i;
 
+// Whether every byte of the word is ASCII, as text read from the command
+// line is.
+function command_ascii__flag(command_word__byte[]) {
+    start loop_scan for command_byte__byte in command_word__byte {
+        return false if to_count(command_byte__byte) > 127__count_i;
+        restart loop_scan;
+    } end loop_scan;
+    return true;
+} end command_ascii__flag;
+
+// The code of the word's first byte, which the caller knows is there.
+function command_first_code__count_i(command_word__byte[]) range 0 .. 255__count_i {
+    return to_count(command_word__byte[first]);
+} end command_first_code__count_i;
+
 // Whether the byte is a decimal digit.
-function command_digit__flag(byte__byte) {
-    return (to_count(byte__byte) >= character_code("0")) and (to_count(byte__byte) <= character_code("9"));
+function command_digit__flag(command_byte__byte) {
+    return (to_count(command_byte__byte) >= character_code("0")) and (to_count(command_byte__byte) <= character_code("9"));
 } end command_digit__flag;
 
 // What a word is, as GNU's getopt reads it: 0 a positional word (one that
 // doesn't start with `-`, `-` alone, any word after `--`, and with
-// `negative__flag` a negative number such as `-5`, as Python's argparse
+// `command_negative__flag` a negative number such as `-5`, as Python's argparse
 // reads one when no option looks like it); 1 option letters (`-vn5`); 2
 // `--` itself; 3 a long option (`--lines=5`); 4 the older form `-5` of an
 // option that declares `obsolete`.
-function command_word_kind__count_i(word__byte[], ended__flag, obsolete__flag, negative__flag) range 0 .. 4__count_i {
-    variable digits__flag := true;
-    return 0 if ended__flag or (word__byte.capacity() < 2__count_i);
-    return 0 if word__byte[first] != to_byte("-");
-    start loop_digits for byte__byte in word__byte[first + 1__count_i .. last] {
-        digits__flag := digits__flag and command_digit__flag(byte__byte);
+function command_word_kind__count_i(command_word__byte[], command_ended__flag, command_obsolete__flag, command_negative__flag) range 0 .. 4__count_i {
+    variable command_digits__flag := true;
+    return 0 if command_ended__flag or (command_word__byte.capacity() < 2__count_i);
+    return 0 if command_word__byte[first] != to_byte("-");
+    start loop_digits for command_byte__byte in command_word__byte[first + 1__count_i .. last] {
+        command_digits__flag := command_digits__flag and command_digit__flag(command_byte__byte);
         restart loop_digits;
     } end loop_digits;
-    return 4__count_i if digits__flag and obsolete__flag;
-    return 0 if negative__flag and command_digit__flag(word__byte[first + 1__count_i]);
-    return 1__count_i if word__byte[first + 1__count_i] != to_byte("-");
-    return 2__count_i if word__byte.capacity() == 2__count_i;
+    return 4__count_i if command_digits__flag and command_obsolete__flag;
+    return 0 if command_negative__flag and command_digit__flag(command_word__byte[first + 1__count_i]);
+    return 1__count_i if command_word__byte[first + 1__count_i] != to_byte("-");
+    return 2__count_i if command_word__byte.capacity() == 2__count_i;
     return 3__count_i;
 } end command_word_kind__count_i;
 
-// Whether the name in the word, after `--` and up to `end__count_i`,
-// starts the option name `name__text`.
-function command_starts_name__flag(word__byte[], end__count_i range 0 .. 65_536__count_i, name__text[]) {
-    return false if (end__count_i - 2__count_i) > name__text.used();
-    start loop_compare for byte__byte in word__byte[first + 2__count_i .. first + (end__count_i - 1__count_i)] {
-        return false if byte__byte != to_byte(name__text[first + loop_compare.restarts()]);
+// Whether the name in the word, after `--` and up to `command_end__count_i`,
+// starts the option name `command_name__text`.
+function command_starts_name__flag(command_word__byte[], command_end__count_i range 0 .. 65_536__count_i, command_name__text[]) {
+    return false if (command_end__count_i - 2__count_i) > command_name__text.used();
+    start loop_compare for command_byte__byte in command_word__byte[first + 2__count_i .. first + (command_end__count_i - 1__count_i)] {
+        return false if command_byte__byte != to_byte(command_name__text[first + loop_compare.restarts()]);
         restart loop_compare;
     } end loop_compare;
     return true;
 } end command_starts_name__flag;
 
-// The action a table of actions holds at `at__count_i`: each is a
+// Whether the word starts the value `command_value__text` (or is it), as
+// GNU's `argmatch` compares an option's value with the words it takes.
+function command_starts_value__flag(command_word__byte[], command_value__text[]) {
+    return false if command_word__byte.capacity() > command_value__text.used();
+    start loop_compare for command_byte__byte in command_word__byte {
+        return false if command_byte__byte != to_byte(command_value__text[first + loop_compare.restarts()]);
+        restart loop_compare;
+    } end loop_compare;
+    return true;
+} end command_starts_value__flag;
+
+// The action a table of actions holds at `command_at__count_i`: each is a
 // character, `0` for the first action, `1` for the next, and on.
-function command_action_at__count_i(actions__text[], at__count_i range 0 .. 255__count_i) range 0 .. 75__count_i {
-    return character_code(actions__text[first + at__count_i]) - character_code("0");
+function command_action_at__count_i(command_actions__text[], command_at__count_i range 0 .. 255__count_i) range 0 .. 75__count_i {
+    return character_code(command_actions__text[first + command_at__count_i]) - character_code("0");
 } end command_action_at__count_i;
 
-// The long option a word names: its position in `names__text` (each name
+// The long option a word names: its position in `command_names__text` (each name
 // followed by a space), counting from 0; -1 if no name starts with the
 // word's; -2 if names of different options do, and none is the whole
 // name. A whole name wins, as in glibc, and two names of one option
-// (`--quiet` and `--silent`) are not ambiguous. `actions__text` holds each
+// (`--quiet` and `--silent`) are not ambiguous. `command_actions__text` holds each
 // name's action.
-function command_long_match__count_i(word__byte[], names__text[], actions__text[]) range -2__count_i .. 255__count_i {
-    constant END__COUNT_I := command_name_end__count_i(word__byte);
-    variable found__count_i range -1__count_i .. 255__count_i := -1__count_i;
-    variable ambiguous__flag := false;
-    variable start__count_i range 0 .. 65_536__count_i := 0;
-    variable k__count_i range 0 .. 255__count_i := 0;
-    start loop_names for symbol__character in names__text {
-        constant AT__COUNT_I := loop_names.restarts();
-        restart loop_names if symbol__character != " ";
-        start context_match if command_starts_name__flag(word__byte, END__COUNT_I, names__text[first + start__count_i .. first + (AT__COUNT_I - 1__count_i)]) {
-            return k__count_i if (END__COUNT_I - 2__count_i) == (AT__COUNT_I - start__count_i);
-            start context_other if found__count_i >= 0 {
-                ambiguous__flag := ambiguous__flag or (actions__text[first + found__count_i] != actions__text[first + k__count_i]);
+function command_long_match__count_i(command_word__byte[], command_names__text[], command_actions__text[]) range -2__count_i .. 255__count_i {
+    constant COMMAND_END__COUNT_I := command_name_end__count_i(command_word__byte);
+    variable command_found__count_i range -1__count_i .. 255__count_i := -1__count_i;
+    variable command_ambiguous__flag := false;
+    variable command_start__count_i range 0 .. 65_536__count_i := 0;
+    variable command_k__count_i range 0 .. 255__count_i := 0;
+    start loop_names for command_symbol__character in command_names__text {
+        constant COMMAND_AT__COUNT_I := loop_names.restarts();
+        restart loop_names if command_symbol__character != " ";
+        start context_match if command_starts_name__flag(command_word__byte, COMMAND_END__COUNT_I, command_names__text[first + command_start__count_i .. first + (COMMAND_AT__COUNT_I - 1__count_i)]) {
+            return command_k__count_i if (COMMAND_END__COUNT_I - 2__count_i) == (COMMAND_AT__COUNT_I - command_start__count_i);
+            start context_other if command_found__count_i >= 0 {
+                command_ambiguous__flag := command_ambiguous__flag or (command_actions__text[first + command_found__count_i] != command_actions__text[first + command_k__count_i]);
                 leave context_other;
             } end context_other;
-            found__count_i := k__count_i;
+            command_found__count_i := command_k__count_i;
             leave context_match;
         } end context_match;
-        start__count_i := AT__COUNT_I + 1__count_i;
-        k__count_i := k__count_i + 1__count_i;
+        command_start__count_i := COMMAND_AT__COUNT_I + 1__count_i;
+        command_k__count_i := command_k__count_i + 1__count_i;
         restart loop_names;
     } end loop_names;
-    return -2__count_i if ambiguous__flag;
-    return found__count_i;
+    return -2__count_i if command_ambiguous__flag;
+    return command_found__count_i;
 } end command_long_match__count_i;
 
-// The action of an option letter: its position's action in `actions__text`,
+// The action of an option letter: its position's action in `command_actions__text`,
 // or -1 if no option has the letter.
-function command_short_action__count_i(letter__byte, letters__text[], actions__text[]) range -1__count_i .. 75__count_i {
-    start loop_letters for symbol__character in letters__text {
-        return command_action_at__count_i(actions__text, loop_letters.restarts()) if letter__byte == to_byte(symbol__character);
+function command_short_action__count_i(command_letter__byte, command_letters__text[], command_actions__text[]) range -1__count_i .. 75__count_i {
+    start loop_letters for command_symbol__character in command_letters__text {
+        return command_action_at__count_i(command_actions__text, loop_letters.restarts()) if command_letter__byte == to_byte(command_symbol__character);
         restart loop_letters;
     } end loop_letters;
     return -1__count_i;
@@ -102,55 +128,55 @@ function command_short_action__count_i(letter__byte, letters__text[], actions__t
 // A whole number written in decimal, with an optional sign: `5`, `+5`,
 // `-12`. Null if the word holds anything else, or more than 18 digits'
 // worth.
-function command_number__count_i_n(word__byte[]) range -999_999_999_999_999_999__count_i .. 999_999_999_999_999_999__count_i {
-    variable value__count_i range 0 .. 999_999_999_999_999_999__count_i := 0;
-    variable at__count_i range 0 .. 1__count_i := 0;
-    variable negative__flag := false;
-    return null if word__byte.capacity() == 0;
-    start context_sign if (word__byte[first] == to_byte("-")) or (word__byte[first] == to_byte("+")) {
-        negative__flag := word__byte[first] == to_byte("-");
-        at__count_i := 1__count_i;
+function command_number__count_i_n(command_word__byte[]) range -999_999_999_999_999_999__count_i .. 999_999_999_999_999_999__count_i {
+    variable command_value__count_i range 0 .. 999_999_999_999_999_999__count_i := 0;
+    variable command_at__count_i range 0 .. 1__count_i := 0;
+    variable command_negative__flag := false;
+    return null if command_word__byte.capacity() == 0;
+    start context_sign if (command_word__byte[first] == to_byte("-")) or (command_word__byte[first] == to_byte("+")) {
+        command_negative__flag := command_word__byte[first] == to_byte("-");
+        command_at__count_i := 1__count_i;
         leave context_sign;
     } end context_sign;
-    return null if at__count_i == word__byte.capacity();
-    start loop_digits for byte__byte in word__byte[first + at__count_i .. last] {
-        constant DIGIT__COUNT_I := to_count(byte__byte) - character_code("0");
-        return null if (DIGIT__COUNT_I < 0) or (DIGIT__COUNT_I > 9__count_i);
-        return null if value__count_i > ((999_999_999_999_999_999__count_i - DIGIT__COUNT_I) / 10__count_i).round_toward_zero();
-        value__count_i := (value__count_i * 10__count_i) + DIGIT__COUNT_I;
+    return null if command_at__count_i == command_word__byte.capacity();
+    start loop_digits for command_byte__byte in command_word__byte[first + command_at__count_i .. last] {
+        constant COMMAND_DIGIT__COUNT_I := to_count(command_byte__byte) - character_code("0");
+        return null if (COMMAND_DIGIT__COUNT_I < 0) or (COMMAND_DIGIT__COUNT_I > 9__count_i);
+        return null if command_value__count_i > ((999_999_999_999_999_999__count_i - COMMAND_DIGIT__COUNT_I) / 10__count_i).round_toward_zero();
+        command_value__count_i := (command_value__count_i * 10__count_i) + COMMAND_DIGIT__COUNT_I;
         restart loop_digits;
     } end loop_digits;
-    return 0 - value__count_i if negative__flag;
-    return value__count_i;
+    return 0 - command_value__count_i if command_negative__flag;
+    return command_value__count_i;
 } end command_number__count_i_n;
 
 // Whether GNU writes the byte unquoted in a name: a letter, a digit, or
 // one of `%+,-./:=@^_`.
-function command_unquoted__flag(byte__byte) {
-    variable safe__flag := ((to_count(byte__byte) >= character_code("a")) and (to_count(byte__byte) <= character_code("z"))) or ((to_count(byte__byte) >= character_code("A")) and (to_count(byte__byte) <= character_code("Z"))) or command_digit__flag(byte__byte);
-    start loop_punctuation for symbol__character in "%+,-./:=@^_" {
-        safe__flag := safe__flag or (byte__byte == to_byte(symbol__character));
+function command_unquoted__flag(command_byte__byte) {
+    variable command_safe__flag := ((to_count(command_byte__byte) >= character_code("a")) and (to_count(command_byte__byte) <= character_code("z"))) or ((to_count(command_byte__byte) >= character_code("A")) and (to_count(command_byte__byte) <= character_code("Z"))) or command_digit__flag(command_byte__byte);
+    start loop_punctuation for command_symbol__character in "%+,-./:=@^_" {
+        command_safe__flag := command_safe__flag or (command_byte__byte == to_byte(command_symbol__character));
         restart loop_punctuation;
     } end loop_punctuation;
-    return safe__flag;
+    return command_safe__flag;
 } end command_unquoted__flag;
 
 // Writes a word as GNU's `quote` writes it in the C locale: in single
 // quotes, or in double quotes if it holds a single quote.
-procedure command_write_quoted(word__byte[]) {
-    variable apostrophe__flag := false;
-    start loop_scan for byte__byte in word__byte {
-        apostrophe__flag := apostrophe__flag or (byte__byte == to_byte("'"));
+procedure command_write_quoted(command_word__byte[]) {
+    variable command_apostrophe__flag := false;
+    start loop_scan for command_byte__byte in command_word__byte {
+        command_apostrophe__flag := command_apostrophe__flag or (command_byte__byte == to_byte("'"));
         restart loop_scan;
     } end loop_scan;
-    start context_quote if apostrophe__flag {
+    start context_quote if command_apostrophe__flag {
         write_error("\"");
-        write_error(word__byte);
+        write_error(command_word__byte);
         write_error("\"");
         leave context_quote;
     } else {
         write_error("'");
-        write_error(word__byte);
+        write_error(command_word__byte);
         write_error("'");
         leave context_quote;
     }
@@ -158,133 +184,231 @@ procedure command_write_quoted(word__byte[]) {
     return;
 } end command_write_quoted;
 
+// Writes a word as GNU's `argmatch` quotes a value in the C locale: in
+// single quotes, with C's escapes for a quote, a backslash, and the
+// bytes that aren't printable (`\n`, `\001`, `\200`).
+procedure command_write_c_quoted(command_word__byte[]) {
+    constant COMMAND_ESCAPES__TEXT := "abtnvfr";
+    write_error("'");
+    start loop_command_bytes for command_byte__byte in command_word__byte {
+        constant COMMAND_CODE__COUNT_I := to_count(command_byte__byte);
+        start context_command_kind if (command_byte__byte == to_byte("'")) or (command_byte__byte == to_byte("\\")) {
+            write_error("\\");
+            write_error(command_byte__byte);
+            leave context_command_kind;
+        } else if (COMMAND_CODE__COUNT_I >= 32__count_i) and (COMMAND_CODE__COUNT_I < 127__count_i) {
+            write_error(command_byte__byte);
+            leave context_command_kind;
+        } else if (COMMAND_CODE__COUNT_I >= 7__count_i) and (COMMAND_CODE__COUNT_I <= 13__count_i) {
+            write_error("\\");
+            write_error(to_byte(COMMAND_ESCAPES__TEXT[first + (COMMAND_CODE__COUNT_I - 7__count_i)]));
+            leave context_command_kind;
+        } else {
+            constant COMMAND_EIGHTS__COUNT_I := (COMMAND_CODE__COUNT_I / 8__count_i).round_toward_zero();
+            write_error("\\");
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_EIGHTS__COUNT_I / 8__count_i).round_toward_zero())));
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_EIGHTS__COUNT_I rem 8__count_i))));
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_CODE__COUNT_I rem 8__count_i))));
+            leave context_command_kind;
+        }
+        end context_command_kind;
+        restart loop_command_bytes;
+    } end loop_command_bytes;
+    write_error("'");
+    return;
+} end command_write_c_quoted;
+
 // Writes the line GNU writes after a usage error.
-procedure command_write_try(program__text[]) {
+procedure command_write_try(command_program__text[]) {
     write_error("Try '");
-    write_error(program__text);
+    write_error(command_program__text);
     write_error(" --help' for more information.\n");
     return;
 } end command_write_try;
 
 // "PROGRAM: invalid option -- 'x'", then the line `command_write_try` writes.
-procedure command_write_invalid_option(program__text[], letter__byte) {
-    write_error(program__text);
+procedure command_write_invalid_option(command_program__text[], command_letter__byte) {
+    write_error(command_program__text);
     write_error(": invalid option -- '");
-    write_error(letter__byte);
+    write_error(command_letter__byte);
     write_error("'\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_invalid_option;
 
 // "PROGRAM: option requires an argument -- 'n'", then the line
 // `command_write_try` writes.
-procedure command_write_missing_letter(program__text[], letter__byte) {
-    write_error(program__text);
+procedure command_write_missing_letter(command_program__text[], command_letter__byte) {
+    write_error(command_program__text);
     write_error(": option requires an argument -- '");
-    write_error(letter__byte);
+    write_error(command_letter__byte);
     write_error("'\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_missing_letter;
 
 // "PROGRAM: unrecognized option '--name'" (the whole word), then the line
 // `command_write_try` writes.
-procedure command_write_unrecognized(program__text[], word__byte[]) {
-    write_error(program__text);
+procedure command_write_unrecognized(command_program__text[], command_word__byte[]) {
+    write_error(command_program__text);
     write_error(": unrecognized option '");
-    write_error(word__byte);
+    write_error(command_word__byte);
     write_error("'\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_unrecognized;
 
-// Writes the name at position `option__count_i` of `names__text`.
-procedure command_write_long_name(names__text[], option__count_i range 0 .. 255__count_i) {
-    variable start__count_i range 0 .. 65_536__count_i := 0;
-    variable k__count_i range 0 .. 255__count_i := 0;
-    start loop_names for symbol__character in names__text {
-        constant AT__COUNT_I := loop_names.restarts();
-        restart loop_names if symbol__character != " ";
-        start context_this if k__count_i == option__count_i {
-            write_error(names__text[first + start__count_i .. first + (AT__COUNT_I - 1__count_i)]);
+// Writes the name at position `command_option__count_i` of `command_names__text`.
+procedure command_write_long_name(command_names__text[], command_option__count_i range 0 .. 255__count_i) {
+    variable command_start__count_i range 0 .. 65_536__count_i := 0;
+    variable command_k__count_i range 0 .. 255__count_i := 0;
+    start loop_names for command_symbol__character in command_names__text {
+        constant COMMAND_AT__COUNT_I := loop_names.restarts();
+        restart loop_names if command_symbol__character != " ";
+        start context_this if command_k__count_i == command_option__count_i {
+            write_error(command_names__text[first + command_start__count_i .. first + (COMMAND_AT__COUNT_I - 1__count_i)]);
             return;
         } end context_this;
-        start__count_i := AT__COUNT_I + 1__count_i;
-        k__count_i := k__count_i + 1__count_i;
+        command_start__count_i := COMMAND_AT__COUNT_I + 1__count_i;
+        command_k__count_i := command_k__count_i + 1__count_i;
         restart loop_names;
     } end loop_names;
     return;
 } end command_write_long_name;
 
 // "PROGRAM: option '--lines' PROBLEM" for the long option at position
-// `option__count_i`, then the line `command_write_try` writes. GNU's
+// `command_option__count_i`, then the line `command_write_try` writes. GNU's
 // problems are "requires an argument" and "doesn't allow an argument".
-procedure command_write_long_problem(program__text[], names__text[], option__count_i range 0 .. 255__count_i, problem__text[]) {
-    write_error(program__text);
+procedure command_write_long_problem(command_program__text[], command_names__text[], command_option__count_i range 0 .. 255__count_i, command_problem__text[]) {
+    write_error(command_program__text);
     write_error(": option '--");
-    command_write_long_name(names__text, option__count_i);
+    command_write_long_name(command_names__text, command_option__count_i);
     write_error("' ");
-    write_error(problem__text);
+    write_error(command_problem__text);
     write_error("\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_long_problem;
 
 // "PROGRAM: option '--v' is ambiguous; possibilities: '--verbose'
 // '--version'", then the line `command_write_try` writes.
-procedure command_write_ambiguous(program__text[], word__byte[], names__text[]) {
-    constant END__COUNT_I := command_name_end__count_i(word__byte);
-    variable start__count_i range 0 .. 65_536__count_i := 0;
-    write_error(program__text);
+procedure command_write_ambiguous(command_program__text[], command_word__byte[], command_names__text[]) {
+    constant COMMAND_END__COUNT_I := command_name_end__count_i(command_word__byte);
+    variable command_start__count_i range 0 .. 65_536__count_i := 0;
+    write_error(command_program__text);
     write_error(": option '");
-    write_error(word__byte);
+    write_error(command_word__byte);
     write_error("' is ambiguous; possibilities:");
-    start loop_names for symbol__character in names__text {
-        constant AT__COUNT_I := loop_names.restarts();
-        restart loop_names if symbol__character != " ";
-        start context_match if command_starts_name__flag(word__byte, END__COUNT_I, names__text[first + start__count_i .. first + (AT__COUNT_I - 1__count_i)]) {
+    start loop_names for command_symbol__character in command_names__text {
+        constant COMMAND_AT__COUNT_I := loop_names.restarts();
+        restart loop_names if command_symbol__character != " ";
+        start context_match if command_starts_name__flag(command_word__byte, COMMAND_END__COUNT_I, command_names__text[first + command_start__count_i .. first + (COMMAND_AT__COUNT_I - 1__count_i)]) {
             write_error(" '--");
-            write_error(names__text[first + start__count_i .. first + (AT__COUNT_I - 1__count_i)]);
+            write_error(command_names__text[first + command_start__count_i .. first + (COMMAND_AT__COUNT_I - 1__count_i)]);
             write_error("'");
             leave context_match;
         } end context_match;
-        start__count_i := AT__COUNT_I + 1__count_i;
+        command_start__count_i := COMMAND_AT__COUNT_I + 1__count_i;
         restart loop_names;
     } end loop_names;
     write_error("\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_ambiguous;
 
 // "PROGRAM: MESSAGE: 'VALUE'", as GNU reports a value that doesn't read
 // or fit ("head: invalid number of lines: 'x'"), with no second line.
-procedure command_write_invalid_value(program__text[], message__text[], word__byte[]) {
-    write_error(program__text);
+procedure command_write_invalid_value(command_program__text[], command_message__text[], command_word__byte[]) {
+    write_error(command_program__text);
     write_error(": ");
-    write_error(message__text);
+    write_error(command_message__text);
     write_error(": ");
-    command_write_quoted(word__byte);
+    command_write_quoted(command_word__byte);
     write_error("\n");
     return;
 } end command_write_invalid_value;
 
+// GNU's `argmatch` report of a value an option doesn't take: "PROGRAM:
+// invalid argument 'x' for '--to'" ("ambiguous" when it starts the words
+// of two members), "Valid arguments are:" and the words
+// (`command_valid__text`, each line starting with a newline), then the
+// line `command_write_try` writes.
+procedure command_write_bad_argument(command_program__text[], command_ambiguous__flag, command_word__byte[], command_option__text[], command_valid__text[]) {
+    write_error(command_program__text);
+    start context_command_kind if command_ambiguous__flag {
+        write_error(": ambiguous argument ");
+        leave context_command_kind;
+    } else {
+        write_error(": invalid argument ");
+        leave context_command_kind;
+    }
+    end context_command_kind;
+    command_write_c_quoted(command_word__byte);
+    write_error(" for '");
+    write_error(command_option__text);
+    write_error("'\nValid arguments are:");
+    write_error(command_valid__text);
+    write_error("\n");
+    command_write_try(command_program__text);
+    return;
+} end command_write_bad_argument;
+
 // "PROGRAM: MESSAGE", then the line `command_write_try` writes: a usage
 // error with no word to quote ("missing operand").
-procedure command_write_usage(program__text[], message__text[]) {
-    write_error(program__text);
+procedure command_write_usage(command_program__text[], command_message__text[]) {
+    write_error(command_program__text);
     write_error(": ");
-    write_error(message__text);
+    write_error(command_message__text);
     write_error("\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_usage;
 
 // "PROGRAM: extra operand 'x'", then the line `command_write_try` writes.
-procedure command_write_extra(program__text[], word__byte[]) {
-    write_error(program__text);
+procedure command_write_extra(command_program__text[], command_word__byte[]) {
+    write_error(command_program__text);
     write_error(": extra operand ");
-    command_write_quoted(word__byte);
+    command_write_quoted(command_word__byte);
     write_error("\n");
-    command_write_try(program__text);
+    command_write_try(command_program__text);
     return;
 } end command_write_extra;
+
+// "PROGRAM: MESSAGE", with no second line: a usage error of a command
+// that has no `--help` (`options none;`), so no line points to it.
+procedure command_write_usage_only(command_program__text[], command_message__text[]) {
+    write_error(command_program__text);
+    write_error(": ");
+    write_error(command_message__text);
+    write_error("\n");
+    return;
+} end command_write_usage_only;
+
+// "PROGRAM: extra operand 'x'", with no second line (`options none;`).
+procedure command_write_extra_only(command_program__text[], command_word__byte[]) {
+    write_error(command_program__text);
+    write_error(": extra operand ");
+    command_write_quoted(command_word__byte);
+    write_error("\n");
+    return;
+} end command_write_extra_only;
+
+// "PROGRAM: option -z is not supported yet": a GNU option the command
+// names in `unsupported` (LN-2123).
+procedure command_write_unsupported_letter(command_program__text[], command_letter__byte) {
+    write_error(command_program__text);
+    write_error(": option -");
+    write_error(command_letter__byte);
+    write_error(" is not supported yet\n");
+    return;
+} end command_write_unsupported_letter;
+
+// "PROGRAM: option '--zero-terminated' is not supported yet", the whole
+// name, however much of it was written (LN-2123).
+procedure command_write_unsupported_long(command_program__text[], command_names__text[], command_option__count_i range 0 .. 255__count_i) {
+    write_error(command_program__text);
+    write_error(": option '--");
+    command_write_long_name(command_names__text, command_option__count_i);
+    write_error("' is not supported yet\n");
+    return;
+} end command_write_unsupported_long;

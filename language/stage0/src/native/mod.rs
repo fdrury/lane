@@ -251,12 +251,12 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 }
 
 /// `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
-/// [--listing <file> [--listing-format text|json]] [--proven [--format
-/// human|json]] [--debug-info[=embedded]]`.
+/// [--listing <file> [--listing-format text|json]] [--checks
+/// needed|all|none [--format human|json]] [--debug-info[=embedded]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--checks needed|all|none] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -277,10 +277,20 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut real_time = false;
     let mut k = 1;
     while k < args.len() {
-        if args[k] == "--proven" {
-            proven = true;
-            k += 1;
-            continue;
+        // `--checks needed|all|none` (LN-1334): `none` is a proven build
+        // (R115), `all` keeps every check, whatever the ranges prove.
+        match crate::checks_option::read(args, k) {
+            Some(Ok(checks)) => {
+                proven = checks.proven();
+                checks.apply();
+                k += 2;
+                continue;
+            }
+            Some(Err(message)) => {
+                eprintln!("{message}");
+                return ExitCode::from(crate::diag::exit::USAGE);
+            }
+            None => {}
         }
         if args[k] == "--real-time" {
             // A test program's tasks paced by the host's clock, each job
@@ -297,13 +307,6 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 Some(embedded) => debug_info = Some(embedded),
                 None => return usage(),
             }
-            k += 1;
-            continue;
-        }
-        if args[k] == "--keep-checks" {
-            // Every run-time check kept, whatever the ranges prove
-            // (LN-1129).
-            crate::ranges::set_keep_checks(true);
             k += 1;
             continue;
         }
@@ -532,7 +535,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
 /// source line: the IR carries no source.
 pub fn build_ir_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --keep-checks`)");
+        eprintln!("usage: lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]: the IR names its main procedure (its `start` line) and keeps the checks it was written with (`lane ir --checks all`)");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {

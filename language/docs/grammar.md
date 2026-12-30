@@ -155,7 +155,9 @@ name = word - keyword .
    reserved only in the bakery, where they name no block (`BakeryWord`);
    and `channel`
    and `shared` are only the last word of a connection's name, as
-   `queue` is of a collection's, so they lex as part of a name. *)
+   `queue` is of a collection's, so they lex as part of a name. A
+   keyword ignores case, as a name does (R28), and is written in lower
+   case: `True` is `true`, with a warning (L1380, LN-1481). *)
 keyword = source_keyword | proof_keyword | declarations_keyword .
 
 (* The keywords of source text, reserved everywhere. *)
@@ -312,7 +314,7 @@ hole_value = word { "(" { text_character } ")" | "[" { text_character } "]"
                   | "." word } .
 
 (* The symbols of the syntax. *)
-operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
+operator = ":=" | ":" | "::" | "=="| "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
          | "*" | "/" | "+%" | "-%" | "*%" | "<<" | ">>" | "<<%" | ">>%"
          | "." | ".." | "," | ";" | "?" | "(" | ")" | "[" | "]" | "{" | "}" .
 
@@ -410,10 +412,11 @@ UseItem = name [ "as" name ] .
 
 (* A package's path from the project root, `common::parsing` for
    `common/parsing.lane` (R26, LN-006), its names joined by `::` with no
-   space between the colons, as a bakery program's path is. Checked: the
-   earlier `.` between the names, or a space inside `::`, is L0300, whose
-   help gives the path. *)
-ModulePath = name { ":" ":" name } .
+   space between the colons, as a bakery program's path is: the lexer
+   reads `::` so written as one symbol. Checked: the earlier `.` between
+   the names, or a space inside `::` (two `:`), is L0300, whose help gives
+   the path. *)
+ModulePath = name { "::" name } .
 
 (* A declaration at the top of a file. *)
 Item = ConstantDeclaration | ModuleVariable | Routine .
@@ -780,8 +783,14 @@ PlainUnary = [ "-" ] Primary .
 Primary = Atom { Suffix } .
 
 (* A name, a call `f(x)`, a record literal `point { ... }` (R87), or a
-   common atom. *)
-Atom = name [ Arguments | RecordBody ] | CommonAtom .
+   common atom. A name may be qualified by its module, `parsing::f(x)`
+   (LN-006). Checked: the path is the end of a module path a `use` line
+   of the file imports, one only (L1381, L1382), and the item is in that
+   line's list, by its name in this file (L1383). *)
+Atom = QualifiedName [ Arguments | RecordBody ] | CommonAtom .
+
+(* A name, perhaps after the path of the module it is imported from. *)
+QualifiedName = name { "::" name } .
 
 (* A header expression: an expression with no record literal at its top
    level. *)
@@ -818,7 +827,7 @@ HeaderPlainUnary = [ "-" ] HeaderPrimary .
 HeaderPrimary = HeaderAtom { Suffix } .
 
 (* An atom in a header expression: no record literal. *)
-HeaderAtom = name [ Arguments ] | CommonAtom .
+HeaderAtom = QualifiedName [ Arguments ] | CommonAtom .
 
 (* The atoms both kinds share: a literal, a parenthesized expression, and
    the anchors of an index (R99), positions of the built-in unit `index`
@@ -1025,24 +1034,37 @@ Factor = Operand [ "/" Operand ] .
    positional words a program takes, which its main procedure gets as one
    record, `command head_command { ... }`. Its words (`command`,
    `summary`, `option`, `short`, and the rest) are names, not keywords
-   (LN-1860), read only here. Checked: L1240 to L1246. *)
+   (LN-1860), read only here. Checked: L1240 to L1250, L1252 to L1256. *)
 CommandDeclaration = name name "{" { CommandClause } "}" .
 
 (* A clause of a command: `summary "...";`, a line of `--help`;
    `usage_status FAILED__HEAD_STATUS;`, the status of a usage error;
-   `notes { "..."; }`, free text after the options in `--help`; or a
-   field, `option` or `positional`, its name, its range, and its clauses:
-   `option lines__count_i range 0 .. 9__count_i { short "-n"; }`. *)
+   `options before operands;` or `options none;`, where options are read
+   (LN-2140); `notes { "..."; }`, free text after the options in
+   `--help`; `unsupported { short "-z"; long "--zero-terminated"; }`, GNU's
+   names not built yet (LN-2142); or a field, `option` or `positional`,
+   its name, its range, and its clauses: `option lines__count_i range 0 ..
+   9__count_i { short "-n"; }`. The checker tells a `notes` block's lines
+   from an `unsupported` block's names. *)
 CommandClause = name ( text_literal ";"
-                     | name ( ";" | [ Range ] "{" { FieldClause } "}" )
-                     | "{" { text_literal ";" } "}" ) .
+                     | name ( ";" | name ";" | [ Range ] "{" { FieldClause } "}" )
+                     | "{" { text_literal ";" | name text_literal ";" } "}" ) .
 
 (* A clause of a field: `short "-n";`, `long "--lines";`, `help "...";`,
-   `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, or its
-   default, `default 10__count_i;`, `default BY_COUNT__HEADER_MODE;`, or
-   `default "-";`; or a member of a choice option with its own names,
-   `NEVER__HEADER_MODE { short "-q"; long "--quiet"; }`. *)
-FieldClause = name ( text_literal ";"
+   `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, `missing
+   "...";` (an option that must be given, LN-2144), `conflict "...";` (an
+   outcome option given twice, LN-2146), `hidden;` (a positional
+   left out of the usage line), its default, `default 10__count_i;`,
+   `default BY_COUNT__HEADER_MODE;`, or `default "-";`, or its value when
+   written bare, `bare 32__count_i;` (LN-2143); a word other options add
+   to a list, `adds "x2" { short "-x"; }` (LN-2155); the member of
+   another choice option it sets, `chooses BYTES__TAIL_UNIT;` (LN-2157);
+   or a member of a
+   choice option with its own names, `NEVER__HEADER_MODE { short "-q";
+   long "--quiet"; }`, or the words the option's value names it by,
+   `SI__SCALE { value "si"; }` (LN-2154). *)
+FieldClause = name ( ";"
+                   | text_literal ( ";" | "{" { name text_literal ";" } "}" )
                    | [ "-" ] whole_number ";"
                    | name ";"
                    | "{" { name text_literal ";" } "}" ) .
@@ -1093,7 +1115,7 @@ BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
    `program tools::compare_routes` is `tools/compare_routes.lane`, so a
    file holds one program (LN-665). Checked: only a program's name is a
    path (L0883). *)
-BakeryName = BakeryWord { ":" ":" BakeryWord } .
+BakeryName = BakeryWord { "::" BakeryWord } .
 
 (* A part of a block's name: a name, or `true` or `false`, so that
    `true.lane` and `false.lane` can be programs, or, in a program's
@@ -1142,7 +1164,7 @@ BakeryKey = name | "unit" | "on" | "offset" | "encoding" | "to" .
    computed: no expressions and no constants, so the bakery can't become
    a build script (R34). *)
 BakeryValue = text_literal | whole_number | bit_pattern | "true" | "false"
-            | name { ":" ":" name } .
+            | name { "::" name } .
 ```
 
 A complete bakery, every kind once (the design notes, 13.2, give each
