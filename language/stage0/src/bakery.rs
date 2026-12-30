@@ -681,11 +681,12 @@ impl Reader<'_> {
         self.next();
         let mut parts = vec![w];
         let mut span = first.span;
-        while self.peek().tok == Tok::Colon {
+        // The lexer reads `::` with no space as one token (LN-006); two
+        // colons with a space between them are an error.
+        while matches!(self.peek().tok, Tok::Colon | Tok::PathSep) {
             let a = self.next();
-            let b = self.next();
-            let adjacent =
-                b.tok == Tok::Colon && b.span.line == a.span.line && b.span.col == a.span.col + 1;
+            let adjacent = a.tok == Tok::PathSep;
+            let b = if adjacent { a.clone() } else { self.next() };
             if !adjacent {
                 self.error(
                     a.span,
@@ -805,22 +806,15 @@ impl Reader<'_> {
             Tok::Ident(s) => {
                 // A program's path, `program: ecus::brake,` (LN-1261).
                 let mut name = s.to_ascii_lowercase();
-                while self.peek().tok == Tok::Colon {
-                    let a = self.peek().clone();
-                    let b = self.toks.get(self.pos + 1).cloned();
-                    let adjacent = b.as_ref().is_some_and(|b| {
-                        b.tok == Tok::Colon
-                            && b.span.line == a.span.line
-                            && b.span.col == a.span.col + 1
-                    });
-                    let part = self.toks.get(self.pos + 2).and_then(|t| match &t.tok {
+                while self.peek().tok == Tok::PathSep {
+                    let part = self.toks.get(self.pos + 1).and_then(|t| match &t.tok {
                         Tok::Ident(p) => Some(p.to_ascii_lowercase()),
                         _ => None,
                     });
-                    let (true, Some(part)) = (adjacent, part) else {
+                    let Some(part) = part else {
                         break;
                     };
-                    self.pos += 3;
+                    self.pos += 2;
                     name = format!("{name}::{part}");
                 }
                 Value::Name(name)
@@ -1189,7 +1183,7 @@ fn unit_in_key<'a>(kind: &Kind, written: &'a str) -> Option<(&'static str, &'a s
 /// Kinds that are not blocks, and why.
 fn not_a_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "profile" => "there are two profiles only, development and proven, chosen by `--proven`; the target is chosen by `--target` from the `target` blocks (LN-524)",
+        "profile" => "there are two profiles only, development and proven, chosen by `--checks none`; the target is chosen by `--target` from the `target` blocks (LN-524)",
         "partition" | "schedule" | "table" => "partitions and time tables come after fixed priorities, with the same steps (LN-505)",
         "health" => "the health step, told of overruns and of a channel's first drop (LN-504, LN-508), is not built yet",
         "variant" | "workspace" | "double" => "variants, test doubles, and workspaces come later (R34)",

@@ -153,8 +153,8 @@ for standard input, or the options `lane run` takes, add a
 | `input` | A file whose bytes are the program's standard input, from the program's folder if the path is relative. Without it, standard input is empty. |
 | `stopOnEntry` | Stop at the main procedure's first statement. |
 | `target` | The target to check the program for, as `lane run --target` names it: a bakery `target` block (its memory limit), or a system. Without it, the bakery's first target for this system (LN-1595). |
-| `keepChecks` | `true` keeps every run-time check, even one the compiler proved can't fail, as `lane run --keep-checks` does. |
-| `auditChecks` | `true` evaluates every check the compiler left out as proved, as `lane run --audit-checks` does: one that fails is a bug in `lane` (L1090). |
+| `keepChecks` | `true` keeps every run-time check, even one the compiler proved can't fail, as `lane run --checks all` does. |
+| `auditChecks` | `true` evaluates every check the compiler left out as proved, as `lane run --checks all` does: one that fails is a bug in `lane` (L1090). |
 | `stepBackMemory` | The memory, in MiB, stepping back may keep (256 without it, LN-1603): see below. |
 
 What you get:

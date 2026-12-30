@@ -61,7 +61,7 @@ impl Refusal {
             "L1208" => "unroll only a loop whose count is known when compiling, or leave it a state machine",
             "L1209" => "see `lane explain L1209` for the tasks the FPGA target builds today",
             "L1210" => "build the task system as Verilog (leave out `--vhdl`), or build one function as VHDL with `--top`",
-            _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
+            _ => "a proven FPGA build has no run-time check: prove it, or build with `--checks needed`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
     }
@@ -593,12 +593,12 @@ fn system_as_vhdl() -> Refusal {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--vhdl] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
+    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--vhdl] [--checks needed|all|none] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
     ExitCode::from(diag::exit::USAGE)
 }
 
-/// `lane fpga <file.lane> --top <function> [-o out.v] [--proven]
-/// [--keep-checks] [--target <target>]`.
+/// `lane fpga <file.lane> --top <function> [-o out.v] [--checks
+/// needed|all|none] [--target <target>]`.
 pub fn command(args: &[String]) -> ExitCode {
     let mut file = None;
     let mut top = None;
@@ -620,18 +620,23 @@ pub fn command(args: &[String]) -> ExitCode {
             ("--divider", Some(d)) if d == "combinational" => options.serial_divider = false,
             ("-o", Some(o)) => output = Some(o.clone()),
             ("--target", Some(t)) => target = Some(t.clone()),
-            ("--proven", _) => {
-                proven = true;
-                k += 1;
-                continue;
+            // `--checks none`: hardware with no run-time check; `all`
+            // keeps every one (LN-1334).
+            ("--checks", _) | ("--proven", _) | ("--keep-checks", _) | ("--audit-checks", _) => {
+                match crate::checks_option::read(args, k) {
+                    Some(Ok(checks)) => {
+                        proven = checks.proven();
+                        checks.apply();
+                    }
+                    Some(Err(message)) => {
+                        eprintln!("{message}");
+                        return ExitCode::from(crate::diag::exit::USAGE);
+                    }
+                    None => return usage(),
+                }
             }
             ("--vhdl", _) => {
                 vhdl = true;
-                k += 1;
-                continue;
-            }
-            ("--keep-checks", _) => {
-                crate::ranges::set_keep_checks(true);
                 k += 1;
                 continue;
             }
