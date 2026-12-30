@@ -13883,7 +13883,7 @@ STM32 and NXP files use; a patch file beside the SVD, so local fixes
 survive a new import.
 
 #### LN-1879: No bare-metal native target
-- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
+- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000) with binary32 floats on the FPU and bounded recursion (05921ab), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
 - Source: device registers build, 2026-12-25; LN-561, LN-511
 - Rules: R53
 
@@ -14745,7 +14745,7 @@ work). Recommended: (a).
 ## Thumb-2 target build
 
 #### LN-2000: The Cortex-M4 target compiles a subset of stage 0
-- Status: open (the subset built, 5fc31c6)
+- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab)
 - Source: building LN-1879, 2026-12-30
 - Rules: R15, R53; LN-1879
 
@@ -14832,7 +14832,7 @@ to a UART) before the loop. Recommended: (c), with (a) as its default,
 so a stop always does what the program says.
 
 #### LN-2004: binary64 floats on the Cortex-M4
-- Status: decision needed (built as (a), 5fc31c6)
+- Status: decision needed (built as (a): binary64 refused 5fc31c6, binary32 on the FPU 05921ab)
 - Source: building LN-1879, 2026-12-30
 - Rules: R86; LN-1879
 
