@@ -478,3 +478,32 @@ impl FnGen<'_, '_> {
         Ok(())
     }
 }
+
+impl FnGen<'_, '_> {
+    /// `a == b` (or `!=`, `not_equal`) of two texts on the stack: by the
+    /// characters in use, so texts of different lengths are unequal
+    /// whatever their capacities (LN-233).
+    pub(super) fn text_equal(&mut self, not_equal: bool) -> G<()> {
+        let a = self.temp(Val::I32, 256);
+        let b = self.temp(Val::I32, 257);
+        self.code.local_set(b);
+        self.code.local_set(a);
+        let rt = self.g.text_rt();
+        // The same length, and `a` starts with `b`.
+        self.code.local_get(a);
+        self.code.i32_load(0);
+        self.code.local_get(b);
+        self.code.i32_load(0);
+        self.code.i32_eq();
+        self.code.local_get(a);
+        self.code.local_get(b);
+        self.code.i32_const(2);
+        self.code.call(rt.find);
+        self.code.i64_eqz();
+        self.code.i32_and();
+        if not_equal {
+            self.code.i32_eqz();
+        }
+        Ok(())
+    }
+}

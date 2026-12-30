@@ -153,6 +153,8 @@ pub fn shape_of(t: &Type) -> Option<Shape> {
         }
         // 16 bytes, as a record of its own (`wide.rs`).
         Type::Wide => Some(Shape::Record(std::rc::Rc::from(super::records::WIDE))),
+        // A collection, as a record of its own (`colls.rs`).
+        Type::Collection(c) => super::colls::layout(c).map(|l| Shape::Record(l.name.clone())),
         _ => None,
     }
 }
@@ -796,7 +798,10 @@ impl FnGen<'_, '_> {
         let span = self.span(at);
         let sized = size.is_some();
         let size = size.unwrap_or(0);
-        if let Shape::Record(_) = dest {
+        if let Shape::Record(name) = dest {
+            if super::colls::by_name(name).is_some() {
+                return self.copy_collection_object(d, name, src, src_ty, at);
+            }
             let bytes = dest.bytes().expect("laid out");
             self.code.local_get(d);
             self.code.local_get(src);

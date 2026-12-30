@@ -4661,7 +4661,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1320",
         "Not compiled by the WebAssembly back end yet",
         "`lane build --target wasi-wasm32` compiles a subset of what `lane run` runs. The \
-      message names what it met first, such as floats, records or reading a file. A \
+      message names what it met first, such as fractions or tasks. A \
       program is refused whole, never built with a part left out, so a module that \
       builds does what `lane run` does: the same output, the same run-time messages, the \
       same exit status. `lane run` and the native targets still run the program. What is \

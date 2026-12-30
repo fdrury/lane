@@ -46,7 +46,11 @@ pub fn unsupported(span: Span, what: impl Into<String>) -> Diagnostic {
 /// How an IR value is held: a scalar's machine type, or i32 for the
 /// address of an array or text object (`arrays.rs`).
 pub fn held(t: &Type) -> Option<Val> {
-    val_of(t).or_else(|| super::arrays::shape_of(t).map(|_| Val::I32))
+    val_of(t).or_else(|| match t {
+        // A for-each's items of text from a collection (`colls.rs`).
+        Type::Array(e, _) if matches!(**e, Type::Text(_)) => Some(Val::I32),
+        t => super::arrays::shape_of(t).map(|_| Val::I32),
+    })
 }
 
 /// A nullable scalar's machine type (`_i_n`, `_n` on a flag or a
@@ -213,6 +217,10 @@ pub struct Gen<'a> {
     pub text: Option<super::text::TextRt>,
     /// `views::param_rooms`, worked out when first needed.
     rooms: Option<HashMap<(usize, u32), u64>>,
+    /// Each collection type's search routine (`colls.rs`).
+    pub searches: HashMap<String, u32>,
+    /// Where a scalar key is written for a search.
+    key_scratch: Option<u32>,
 }
 
 impl<'a> Gen<'a> {
@@ -266,7 +274,22 @@ impl<'a> Gen<'a> {
             read_file: None,
             text: None,
             rooms: None,
+            searches: HashMap::new(),
+            key_scratch: None,
         }
+    }
+
+    /// Sixteen bytes a scalar key is written to for a search.
+    pub fn key_scratch(&mut self) -> u32 {
+        if let Some(a) = self.key_scratch {
+            return a;
+        }
+        self.statics.align(8);
+        let a = self.statics.addr();
+        let len = self.statics.image.len();
+        self.statics.image.resize(len + 16, 0);
+        self.key_scratch = Some(a);
+        a
     }
 
     /// The most elements parameter `k` of routine `f` is given, where
@@ -620,6 +643,8 @@ pub struct FnGen<'g, 'a> {
     /// The span an instruction's checks name, where it isn't its own: a
     /// view's path is checked at the path (`views[id]`).
     span_of: Option<(u32, Span)>,
+    /// The for-each items slots that hold a collection, and its type.
+    pub(super) coll_items: HashMap<u32, Type>,
 }
 
 impl<'g, 'a> FnGen<'g, 'a> {
@@ -658,6 +683,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             retyped: HashMap::new(),
             null_objects: HashMap::new(),
             span_of: None,
+            coll_items: HashMap::new(),
             current: u32::MAX,
             consumer: HashMap::new(),
             ops: Vec::new(),
@@ -1638,6 +1664,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     | Op::PathTop(_)
                     | Op::MethodAt(..)
                     | Op::MethodTop(..)
+                    | Op::MapLoad(_)
                     | Op::Fit(_)
             )
         {
@@ -1753,8 +1780,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 }
             }
             Op::Declare(slot, info) => {
-                if info.text.is_some() {
-                    return Err(unsupported(span, "named text types (R95)"));
+                // A named text type's value is fitted where it is copied
+                // in, with the same stop (`copy_object`).
+                if info.text.is_some_and(|(depth, _)| depth != 0) {
+                    return Err(unsupported(span, "arrays of a named text type"));
                 }
                 if self.is_object_slot(*slot) {
                     self.store_object(*slot, Some(*info), at)?
@@ -1766,6 +1795,15 @@ impl<'g, 'a> FnGen<'g, 'a> {
             }
             Op::LoadIndex(slot, n) => self.load_index(*slot, *n, at)?,
             Op::StoreIndex(slot, n) => self.store_index(*slot, *n, at)?,
+            Op::LengthOf(slot, 0, used) if Self::is_coll(self.slot_type(*slot)) => {
+                let t = self.slot_type(*slot).clone();
+                self.load(*slot, at)?;
+                self.coll_length(&t, *used, at)?
+            }
+            Op::LengthTop(used) if Self::is_coll(self.ty(self.operand(at, 0))) => {
+                let t = self.ty(self.operand(at, 0)).clone();
+                self.coll_length(&t, *used, at)?
+            }
             Op::LengthOf(slot, n, used) => self.length_of(*slot, *n, *used, at)?,
             Op::LengthTop(used) => self.length_top(0, *used, at)?,
             Op::LengthDim(k) => self.length_top(*k as usize, false, at)?,
@@ -1794,6 +1832,12 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::ViewStore(slot, path, s) => self.view_store(*slot, *path, *s, at)?,
             Op::DeclareView(slot, copy) => self.declare_view(*slot, *copy, at)?,
             Op::FitLike => self.fit_like(at)?,
+            Op::MethodAt(slot, m, _) if Self::is_coll(self.slot_type(*slot)) => {
+                self.coll_method(Some(*slot), *m, at)?
+            }
+            Op::MethodTop(m, _) if Self::is_coll(self.ty(self.operand(at, 0))) => {
+                self.coll_method(None, *m, at)?
+            }
             Op::MethodAt(slot, m, _) => self.text_method(Some(*slot), *m, at)?,
             Op::MethodTop(m, _) => self.text_method(None, *m, at)?,
             // A character argument was made a text of one by the caller.
@@ -1809,6 +1853,17 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.no_objects_here(at, "arrays made while running")?;
                 self.fill_like(at)?
             }
+            Op::EachStart(slot, copy) if Self::is_coll(self.ty(self.operand(at, 0))) => {
+                self.coll_each_start(*slot, *copy, at)?
+            }
+            Op::EachItem(items, c, item) if self.coll_items.contains_key(items) => {
+                self.coll_each_item(*items, *c, *item, at)?
+            }
+            Op::MakeCollection(_, n) => self.make_collection(*n, at)?,
+            Op::CopyCollection(_) => self.copy_collection(at)?,
+            Op::MapLoad(slot) => self.map_load(*slot, at)?,
+            Op::MapStore(slot) => self.map_store(*slot, at)?,
+            Op::MethodInPlace(slot, m, _) => self.coll_in_place(*slot, *m, at)?,
             Op::EachStart(slot, copy) => {
                 if *copy {
                     self.no_objects_here(at, "for-each over a copy")?;
@@ -2158,6 +2213,9 @@ impl<'g, 'a> FnGen<'g, 'a> {
                         format!("`{}` of bit patterns", op.symbol()),
                     )),
                 }
+            }
+            (Type::Text(_), Type::Text(_)) if matches!(op, BinOp::Eq | BinOp::Ne) => {
+                self.text_equal(op == BinOp::Ne)
             }
             (Type::Bits(w), Type::Whole)
                 if *w != 0

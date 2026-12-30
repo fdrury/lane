@@ -20,6 +20,7 @@
 
 mod arrays;
 mod cfg;
+mod colls;
 mod encode;
 mod files;
 mod floats;

@@ -96,8 +96,24 @@ thread_local! {
 /// bytes with no fields (`wide.rs`).
 pub const WIDE: &str = "#wide";
 
+/// Hold a layout of `size` bytes with no fields under `name` (a
+/// collection type, `colls.rs`).
+pub fn register(name: &str, size: u32) {
+    LAYOUTS.with(|l| {
+        l.borrow_mut().insert(
+            name.to_string(),
+            Ok(Rc::new(Layout {
+                size,
+                align: 8,
+                fields: Vec::new(),
+            })),
+        );
+    });
+}
+
 /// Lay out every record type of the program.
 pub fn set_program(ir: &Ir) {
+    super::colls::clear();
     LAYOUTS.with(|l| {
         let mut l = l.borrow_mut();
         l.clear();
@@ -296,6 +312,23 @@ pub fn write_headers(image: &mut [u8], at: usize, shape: &Shape) {
                 let data = at + shape.header() as usize;
                 for k in 0..count as usize {
                     write_headers(image, data + k * size, &inner);
+                }
+            }
+        }
+        Shape::Record(r) if super::colls::by_name(r).is_some() => {
+            // A collection: each item's and value's headers.
+            let c = super::colls::by_name(r).expect("a collection");
+            image[at + 4..at + 8].copy_from_slice(&c.cap.to_le_bytes());
+            for k in 0..c.cap as usize {
+                if let Kind::Object(s) = &c.item {
+                    write_headers(image, at + 16 + k * c.istride as usize, s);
+                }
+                if let Some((Kind::Object(s), _)) = &c.value {
+                    write_headers(
+                        image,
+                        at + (c.values_at as usize) + k * c.vstride as usize,
+                        s,
+                    );
                 }
             }
         }
@@ -523,7 +556,7 @@ impl FnGen<'_, '_> {
 
     /// Pop a value of `kind` into locals (keys from `key`): the value, and
     /// a nullable one's presence.
-    fn set_aside(&mut self, kind: &Kind, key: u32) -> Vec<u32> {
+    pub(super) fn set_aside(&mut self, kind: &Kind, key: u32) -> Vec<u32> {
         match kind {
             Kind::Scalar(t) => {
                 let v = self.temp(val_of(t).expect("a scalar"), key);
@@ -554,7 +587,14 @@ impl FnGen<'_, '_> {
 
     /// Store the value in `value` (from `set_aside`) at the address in
     /// local `cur`, a place of `kind`.
-    fn put(&mut self, cur: u32, kind: &Kind, value: &[u32], src_ty: &Type, at: u32) -> G<()> {
+    pub(super) fn put(
+        &mut self,
+        cur: u32,
+        kind: &Kind,
+        value: &[u32],
+        src_ty: &Type,
+        at: u32,
+    ) -> G<()> {
         match kind {
             Kind::Scalar(t) => {
                 self.code.local_get(cur);

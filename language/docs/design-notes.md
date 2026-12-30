@@ -6537,7 +6537,7 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   target's name (LN-2030), nullable scalars as two values (LN-2032),
   objects in routines that recurse (LN-2033), 128-bit numbers in memory
   (LN-2036), nullable arrays, text and records (LN-2038), file errors
-  (LN-2039), views of parameters (LN-2040).
+  (LN-2039), views of parameters (LN-2040), collections (LN-2041).
 - **Floats** are WebAssembly's own IEEE 754 instructions, which round
   as the VM's Rust arithmetic does, bit for bit; the checks for an
   infinite result, a zero divisor and a negative root are made where
@@ -6565,10 +6565,17 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
 - **Text** methods are small routines carried when needed; a view of
   text is text; a named text type is text of its capacity. A view of a
   parameter of unknown length has room for the most any call passes,
-  worked out over the whole program (LN-2040).
+  worked out over the whole program (LN-2040). `==` and `/=` of text
+  compare lengths, then characters.
+- **Queues, sets and maps** are fixed blocks laid out when compiling:
+  a 16-byte header holding the count, the capacity and a queue's start,
+  then the items, then a map's values. A queue is a ring; a set's items
+  and a map's keys are kept sorted and found by binary search, so the
+  order is the VM's (LN-2041). A parameter reads the capacity from the
+  header.
 - **Not built yet** (LN-2035): fractions, conversions of 128-bit
-  numbers, module-level nullable objects, some formats, collections,
-  arrays of text, arguments and standard input, and a bakery `target`
+  numbers, module-level nullable objects, some formats, sets with an
+  order of their own, arrays of text, arguments and standard input, and a bakery `target`
   block for the target (LN-2031).
 
 ---

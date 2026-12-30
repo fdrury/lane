@@ -14841,8 +14841,9 @@ conversions of 128-bit numbers, 128-bit products, and holes of 128-bit
 numbers with a format; holes with a format of a converted number or of
 text, and nullable holes with a format; views whose base's size is
 known only when running and isn't a parameter every call bounds
-(LN-2040); transposes, collections, and arrays of text or of a named
-text type; a file name made when running, arguments, standard input and
+(LN-2040); transposes, sets with an order of their own, making a
+collection whose capacity is known only when running, and arrays of
+text or of a named text type; a file name made when running, arguments, standard input and
 the outcome built-ins; module-level nullable records, text and arrays,
 and arrays of nullable values; tasks.
 `src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
@@ -14852,7 +14853,8 @@ arrays, for-each over rows, `fill_like` and `fit_like`, `compare` of
 whole numbers, nullable records, text and arrays in routines and
 fields (LN-2038), text with holes kept as a value, views of text, the
 text methods, named text types, and `read_file` and `file_length`
-(LN-2039) were refused at first and are built now (see the commits
+(LN-2039), queues, sets and maps (LN-2041), and `==` and `/=` of text
+were refused at first and are built now (see the commits
 that change this entry).
 
 #### LN-2036: A 128-bit whole number in WebAssembly is 16 bytes in memory
@@ -14961,3 +14963,44 @@ length, but memory sized at run time, which R5 rules out. Compared: Ada
 sizes such objects from the actual parameter at elaboration, as (a)
 does once for the whole program. Recommended: (a) now, (b) when the
 native proof is shared.
+
+#### LN-2041: A queue, set or map in WebAssembly is a fixed block with its capacity in its header
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, R88, R92
+
+A collection's capacity is known when compiling (R92), so each one is
+a block of memory laid out then, as a record is: the count, the
+capacity and a queue's start in a 16-byte header, then the items, then
+a map's values. `variable q__count_i_queue[3__count_i]` takes 16 bytes
+of header and 3 items of 8 bytes. A parameter of unknown capacity
+reads it from the header, so one routine takes collections of every
+capacity. A copy takes the items and keeps the target's capacity, as
+the VM's does. A queue is a ring, as on the VM. Options for sets and maps:
+(a) as built: the items (a map's keys) kept sorted from the start of
+the block, found by binary search, with an added or taken item moving
+the ones after it; the order and every result are the VM's, and
+`for each` reads the items in place. (b) A ring for sets and maps too,
+moving the nearer side, as the VM does: half the moves at most, but
+every look-up and loop pays for wrapping around. (c) A hash table:
+quicker look-ups, but R88's order would need sorting on every loop.
+Compared: Rust's `BTreeSet` and Go's maps allocate as they grow, which
+R5 rules out; Zig's `BoundedArray` and Ada's bounded containers keep a
+fixed capacity in place, as (a) does; AssemblyScript's `Set` and `Map`
+are hash tables on its heap. Sets with an order of their own (`order
+by`) and making a collection whose capacity is known only when running
+are refused (L1320, LN-2035). Recommended: (a).
+
+#### LN-2042: A view of text in WebAssembly had the capacity of its room, not its length
+- Status: fixed (the commit that adds this entry)
+- Source: `LANE_WASM_DIFF=1` run of the native differential tests, 2026-12-30
+- Rules: R84, LN-1103
+
+`constant PART__TEXT := GREETING__TEXT[first + 1__count_i .. first +
+3__count_i];` of `"hello"` is a text of 3 on the VM, so
+`PART__TEXT.capacity()` is 3. The module laid the copy out with room
+for the whole base and left that room as its capacity, so it showed 5.
+The copy now takes its length as its capacity, as the VM's slice does;
+the room it is laid out in is unchanged. Found by
+`readings_named_numbers_and_constant_sizes_match_the_vm`, which the
+narrower runs before 9d8c399 didn't cover.

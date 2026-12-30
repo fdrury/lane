@@ -575,7 +575,7 @@ impl FnGen<'_, '_> {
             })?;
         let mut dims = vec![Some(cap)];
         dims.resize(out_rank, Some(1));
-        // A view of text is text, its capacity the room it has.
+        // A view of text is text, laid out with the room it may need.
         let text = matches!(
             super::arrays::shape_of(super::gen::plain(self.ty(at))),
             Some(Shape::Text(_))
@@ -593,6 +593,12 @@ impl FnGen<'_, '_> {
             self.code.local_get(q);
             self.code.local_get(w.count);
             self.code.i64_store32(4 * j as u32);
+            if text {
+                // Its capacity is its length, as the VM's slice's is.
+                self.code.local_get(q);
+                self.code.local_get(w.count);
+                self.code.i64_store32(4);
+            }
         }
         self.copy_rows(p, base, wins, q, header_bytes(out_rank), false);
         self.code.local_get(q);

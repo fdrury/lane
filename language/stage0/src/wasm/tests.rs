@@ -655,6 +655,15 @@ fn showcases_and_advent_of_code_agree_with_the_vm() {
         ("10", "example", "day10"),
     ];
     if let Some(year) = crate::test_projects::project_dir("advent-of-code/2015") {
+        for day in 11..=25 {
+            let path = year.join(format!("day{day}.lane"));
+            cases.extend(disk_case(
+                &path,
+                &format!("day{day}"),
+                "example",
+                Vec::new(),
+            ));
+        }
         for (day, entry, example) in days {
             let Some(input) = crate::test_projects::aoc_example(example) else {
                 continue;
@@ -877,8 +886,8 @@ fn recursion_agrees_with_the_vm() {
 #[test]
 fn what_isnt_compiled_is_refused_and_explained() {
     let src = "procedure main(void) {
-    variable q__count_i_queue[4__count_i] range 0 .. 9__count_i := {};
-    q__count_i_queue := q__count_i_queue.add(1__count_i);
+    variable seen__count_i_set[4__count_i] range 0 .. 9__count_i order (descending) := {};
+    seen__count_i_set := seen__count_i_set.add(1__count_i);
     return;
 } end main;
 ";
@@ -891,7 +900,8 @@ fn what_isnt_compiled_is_refused_and_explained() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
     let files = vec![("program.lane".to_string(), src.to_string())];
-    let d = super::build(&program, "main", files).expect_err("collections are refused");
+    let d = super::build(&program, "main", files)
+        .expect_err("sets with an order of their own are refused");
     assert_eq!(d.code, "L1320");
     assert!(
         d.message
@@ -968,6 +978,185 @@ fn text_and_files_agree_with_the_vm() {
     assert!(tally.refused.is_empty(), "{:?}", tally.refused);
     finish(tally, "wasm, text and files");
 }
+
+/// Queues, sets and maps, of numbers, named text and records (LN-2041):
+/// each agrees with the VM, and so do the full-collection stop, a key
+/// too long for its named text type, and copies between capacities (the
+/// target keeps its own).
+#[test]
+fn collections_agree_with_the_vm() {
+    let tags = vec![crate::Recipe {
+        file: "tags.recipe".into(),
+        source: TAGS.into(),
+    }];
+    let formats = crate::tests::exact_format();
+    let long_key = COLLECTIONS.replace("contains(\"appl\")", "contains(\"apple\")");
+    let mut cases = Vec::new();
+    for (name, src) in [
+        ("collections", COLLECTIONS.to_string()),
+        ("collections_long_key", long_key),
+    ] {
+        cases.extend(recipe_case(name, &src, &tags, &formats, "main"));
+    }
+    cases.extend(source_case("collection_copies", COLLECTION_COPIES, "main"));
+    assert_eq!(cases.len(), 3, "every program checks");
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    assert!(tally.refused.is_empty(), "{:?}", tally.refused);
+    finish(tally, "wasm, collections");
+}
+
+const TAGS: &str = r#"type tag is text[4__count_i];
+
+record point {
+    x__count_i range -99__count_i .. 99__count_i;
+    y__count_i range -99__count_i .. 99__count_i;
+}
+"#;
+
+const COLLECTION_COPIES: &str = r#"procedure main(void) {
+    variable q__count_i_queue[3__count_i] range ? := {};
+    variable r__count_i_queue[5__count_i] range ? := {};
+    variable small__count_i_queue[2__count_i] range ? := {};
+    variable m__count_i_to_count_i_map[2__count_i] range ? := {};
+    variable n__count_i_to_count_i_map[6__count_i] range ? := {};
+    q__count_i_queue := q__count_i_queue.add(1__count_i);
+    q__count_i_queue := q__count_i_queue.add(2__count_i);
+    q__count_i_queue := q__count_i_queue.without_first();
+    q__count_i_queue := q__count_i_queue.add(3__count_i);
+    q__count_i_queue := q__count_i_queue.add(4__count_i);
+    r__count_i_queue := q__count_i_queue;
+    r__count_i_queue := r__count_i_queue.add(5__count_i);
+    start loop_r for each__count_i in r__count_i_queue {
+        write_output("{each__count_i} ");
+        restart loop_r;
+    } end loop_r;
+    write_output("\n");
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(7__count_i, 70__count_i);
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.add(3__count_i, 30__count_i);
+    n__count_i_to_count_i_map := m__count_i_to_count_i_map;
+    n__count_i_to_count_i_map := n__count_i_to_count_i_map.add(5__count_i, 50__count_i);
+    start loop_n for key__count_i in n__count_i_to_count_i_map {
+        write_output("{key__count_i}:{n__count_i_to_count_i_map[key__count_i]} ");
+        restart loop_n;
+    } end loop_n;
+    write_output("\n");
+    small__count_i_queue := r__count_i_queue;
+    return;
+} end main;
+"#;
+
+const COLLECTIONS: &str = r#"procedure show_count(n__count_i_n range -99__count_i .. 99__count_i) {
+    start context_show on n__count_i_n {
+        null {
+            write_output("none\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__count_i_n}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_count;
+
+procedure show_at(at__index_i_n range 0 .. 100__index_i) {
+    start context_show on at__index_i_n {
+        null {
+            write_output("none\n");
+            leave context_show;
+        }
+        not null {
+            constant AT__COUNT_I := at__index_i_n - first;
+            write_output("at {AT__COUNT_I}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_at;
+
+procedure main(void) {
+    variable q__count_i_queue[3__count_i] range -99__count_i .. 99__count_i := {};
+    variable s__count_i_set[5__count_i] range -99__count_i .. 99__count_i := {};
+    variable tags__tag_set[4__count_i] := {};
+    variable m__tag_to_count_i_map[4__count_i] range -99__count_i .. 99__count_i := {};
+    variable used__count_i range ?;
+    variable room__count_i range ?;
+    variable points__point_queue[4__count_i] := {};
+    variable p__point_set[4__count_i] := {};
+    variable total__count_i range ? := 0;
+    q__count_i_queue := q__count_i_queue.add(5__count_i);
+    q__count_i_queue := q__count_i_queue.add(7__count_i);
+    q__count_i_queue := q__count_i_queue.without_first();
+    q__count_i_queue := q__count_i_queue.add(9__count_i);
+    q__count_i_queue := q__count_i_queue.add(11__count_i);
+    show_count(q__count_i_queue.first());
+    show_count(q__count_i_queue.last());
+    start loop_q for each__count_i in q__count_i_queue {
+        total__count_i := total__count_i + each__count_i;
+        restart loop_q;
+    } end loop_q;
+    write_output("total {total__count_i}\n");
+    s__count_i_set := s__count_i_set.add(30__count_i);
+    s__count_i_set := s__count_i_set.add(-4__count_i);
+    s__count_i_set := s__count_i_set.add(12__count_i);
+    s__count_i_set := s__count_i_set.add(30__count_i);
+    show_count(s__count_i_set.first());
+    show_count(s__count_i_set.last());
+    show_at(s__count_i_set.index_of(12__count_i));
+    show_at(s__count_i_set.index_of(13__count_i));
+    s__count_i_set := s__count_i_set.without_first();
+    show_count(s__count_i_set.first());
+    tags__tag_set := tags__tag_set.add("pear");
+    tags__tag_set := tags__tag_set.add("ap");
+    tags__tag_set := tags__tag_set.add("app");
+    tags__tag_set := tags__tag_set.add("b");
+    start loop_t for each__tag in tags__tag_set {
+        write_output("{each__tag}\n");
+        restart loop_t;
+    } end loop_t;
+    start context_has if tags__tag_set.contains("app") and (not tags__tag_set.contains("appl")) {
+        write_output("has app\n");
+        leave context_has;
+    } end context_has;
+    m__tag_to_count_i_map := m__tag_to_count_i_map.add("zz", 1__count_i);
+    m__tag_to_count_i_map := m__tag_to_count_i_map.add("aa", 2__count_i);
+    m__tag_to_count_i_map["zz"] := 3__count_i;
+    m__tag_to_count_i_map["aa"] := 4__count_i;
+    show_count(m__tag_to_count_i_map["zz"]);
+    show_count(m__tag_to_count_i_map["qq"]);
+    show_count(m__tag_to_count_i_map.first());
+    start loop_m for key__tag in m__tag_to_count_i_map {
+        write_output("key {key__tag}\n");
+        restart loop_m;
+    } end loop_m;
+    points__point_queue := points__point_queue.add(point {
+        x__count_i := 1__count_i,
+        y__count_i := 2__count_i,
+    });
+    p__point_set := p__point_set.add(point {
+        x__count_i := 3__count_i,
+        y__count_i := 1__count_i,
+    });
+    p__point_set := p__point_set.add(point {
+        x__count_i := 1__count_i,
+        y__count_i := 5__count_i,
+    });
+    p__point_set := p__point_set.add(point {
+        x__count_i := 1__count_i,
+        y__count_i := 2__count_i,
+    });
+    start loop_p for each__point in p__point_set {
+        write_output("{each__point.x__count_i},{each__point.y__count_i}\n");
+        restart loop_p;
+    } end loop_p;
+    used__count_i := p__point_set.used();
+    room__count_i := p__point_set.capacity();
+    write_output("{used__count_i} of {room__count_i}\n");
+    q__count_i_queue := q__count_i_queue.add(13__count_i);
+    return;
+} end main;
+"#;
 
 /// A file that isn't there stops the program as on the VM (L1008, exit
 /// status 70); the words are WASI's, and the name is as written, since

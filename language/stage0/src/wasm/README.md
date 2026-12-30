@@ -69,6 +69,7 @@ second lowering, with its own chance of disagreeing.
 | `views.rs` | Views of arrays and text (R84) and rows of arrays, made and assigned to |
 | `text.rs` | The text methods (`find`, `parse_integer`, ...), and fitting text to a named text type |
 | `files.rs` | `read_file` and `file_length` under WASI |
+| `colls.rs` | Queues, sets and maps (R92): their layout, methods, look-ups and loops |
 | `runtime.rs` | The routines every module carries: buffered output, numbers, stops |
 | `tests.rs` | The differential tests |
 
@@ -236,6 +237,24 @@ stop is the VM's (LN-2039). Only a module that reads a file imports
 the size of the place it is stored in. A file that can't be opened
 gives WASI's words for why, with the name as written.
 
+### Collections
+
+A queue, set or map is an object laid out when compiling from its type,
+as a record is (LN-2041): bytes 0 to 3 hold the count, 4 to 7 the
+capacity, 8 to 11 a queue's start; the items (a map's keys) begin at
+byte 16, each as a record field of its type, and a map's values follow
+from the next multiple of 8. Each collection type is registered as a
+record type with no fields, so variables, parameters, copies and
+results need nothing new. A queue is a ring. A set's items and a map's
+keys are kept sorted from the start of the block and found by binary
+search, a routine carried once per collection type that compares
+numbers, text, records field by field and nullable values with null
+first, as the VM orders them. A parameter of unknown capacity reads
+the capacity from the header. A copy takes the items, a queue's from
+its ring's start, and keeps the target's capacity. A full collection stops with the VM's
+message (L1018), and a key too long for its named text type with
+L1011.
+
 ### Text with holes as a value
 
 Text with holes written straight out (`write_output("n={n}")`) is
@@ -278,6 +297,9 @@ variables, parameters, results and fields; a character passed for text;
 of parameters of unknown length; the text methods `starts_with`,
 `find`, `find_last` and `parse_integer`; named text types;
 `read_file` and `file_length` of a name known when compiling;
+queues, sets and maps, with `add`, `without_first`, `without_last`,
+`first`, `last`, `index_of`, `contains`, look-ups and stores by key,
+`for each`, `.used()` and `.capacity()`; `==` and `/=` of text;
 `write_output`, `write_error`, `minimum`, `maximum`, `absolute_value`,
 `character_code`, `to_count`, `to_bits`, `to_byte`.
 
@@ -289,8 +311,10 @@ Each is refused with L1320:
   products, and holes of 128-bit numbers with a format;
 - holes with a format of a converted number or of text;
 - views whose base's size is known only when running and isn't a
-  parameter every call bounds (LN-2040), transposes, collections, arrays
-  of text and of named text types;
+  parameter every call bounds (LN-2040), transposes, arrays of text and
+  of named text types;
+- sets with an order of their own (`order by`), and making a
+  collection whose capacity is known only when running;
 - a file name made when running, arguments and standard input (the
   process built-ins), and the outcome built-ins (`read_chunk`, ...);
 - module-level nullable records, text and arrays, and arrays of
