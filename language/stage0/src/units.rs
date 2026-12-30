@@ -5493,7 +5493,9 @@ impl UnitChecker {
             | Method::FindBacktrackingCompiled
             | Method::MatchesCompiled
             | Method::FindCompiledFrom
-            | Method::FindBacktrackingCompiledFrom => {
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => {
                 args.iter().for_each(|a| {
                     self.expr(a);
                 });

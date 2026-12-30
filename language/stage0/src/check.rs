@@ -1256,13 +1256,16 @@ impl Checker {
             | Method::FindCompiled
             | Method::FindBacktrackingCompiled
             | Method::FindCompiledFrom
-            | Method::FindBacktrackingCompiledFrom => {
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => {
                 let t = if matches!(
                     m,
                     Method::FindBasic
                         | Method::FindExtended
                         | Method::FindCompiled
                         | Method::FindCompiledFrom
+                        | Method::FindCompiledWithin
                 ) {
                     "pattern_match"
                 } else {

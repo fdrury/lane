@@ -65,6 +65,7 @@ fn add(
     pc: u32,
     mut caps: Captures,
     pos: usize,
+    eol: bool,
 ) {
     stack.push(Frame::Explore(pc));
     while let Some(f) = stack.pop() {
@@ -97,7 +98,7 @@ fn add(
                 }
             }
             Inst::End => {
-                if pos == text.len() {
+                if eol && pos == text.len() {
                     stack.push(Frame::Explore(pc + 1));
                 }
             }
@@ -124,12 +125,15 @@ fn add(
 /// captures, which need not be the leftmost-longest match's. The search
 /// starts at position `from` (LN-1838), and positions stay the whole
 /// text's: `^` matches only at 0 and `$` only at the text's end, as with
-/// POSIX's `REG_NOTBOL` from any later start.
+/// POSIX's `REG_NOTBOL` from any later start. Without `eol`, `$` doesn't
+/// match at the end of `text`, which is then a cut before the end of the
+/// text searched (POSIX's `REG_NOTEOL`, LN-2084).
 pub(super) fn search_with(
     p: &Program,
     text: &[u8],
     from: usize,
     whether: bool,
+    eol: bool,
 ) -> Option<Captures> {
     let n = p.insts.len();
     let mut now = Threads::new(n);
@@ -149,6 +153,7 @@ pub(super) fn search_with(
                 0,
                 [None; SLOTS],
                 pos,
+                eol,
             );
         }
         if now.pcs.is_empty() && (best.is_some() || pos >= text.len()) {
@@ -183,6 +188,7 @@ pub(super) fn search_with(
                     pc + 1,
                     caps,
                     pos + 1,
+                    eol,
                 );
             }
         }
@@ -209,12 +215,14 @@ enum Step {
 /// groups. Each instruction run is a step, and the search ends with
 /// [`Spent`] when `budget` steps have run. A stack entry is pushed only by
 /// a step, so the stack never holds more than `budget` entries. The first
-/// start is `from` (LN-1838), as in [`search_with`].
+/// start is `from` (LN-1838), and `eol` says whether `$` matches at the end
+/// of `text`, as in [`search_with`].
 pub(super) fn backtrack(
     p: &Program,
     text: &[u8],
     from: usize,
     budget: u64,
+    eol: bool,
 ) -> Result<Option<Captures>, Spent> {
     let mut steps: u64 = 0;
     let mut stack: Vec<Step> = Vec::new();
@@ -267,7 +275,7 @@ pub(super) fn backtrack(
                         pc += 1;
                     }
                     Inst::End => {
-                        if pos != text.len() {
+                        if !eol || pos != text.len() {
                             break;
                         }
                         pc += 1;

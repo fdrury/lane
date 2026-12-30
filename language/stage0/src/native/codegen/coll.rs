@@ -465,7 +465,9 @@ impl<'p> Cg<'p> {
             | Method::FindCompiled
             | Method::FindBacktrackingCompiled
             | Method::FindCompiledFrom
-            | Method::FindBacktrackingCompiledFrom => Shape::Obj(self.pattern_shape(m)?),
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => Shape::Obj(self.pattern_shape(m)?),
         })
     }
 
@@ -519,7 +521,9 @@ impl<'p> Cg<'p> {
             | Method::FindCompiled
             | Method::FindBacktrackingCompiled
             | Method::FindCompiledFrom
-            | Method::FindBacktrackingCompiledFrom => {
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => {
                 self.pattern_find(m, receiver, &args, dest, span)?;
             }
             Method::StartsWith

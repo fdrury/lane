@@ -4722,6 +4722,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       loop that searches on after each match takes its next start from the match's end, \
       and one past it after an empty match, so it ends once the start is past `last`.",
     ),
+    (
+        "L1063",
+        "A pattern search ended outside the text",
+        "`t.find_compiled_within(p, AT__INDEX_I, END__INDEX_I)` and \
+      `t.find_backtracking_compiled_within(p, BUDGET__COUNT_I, AT__INDEX_I, END__INDEX_I)` \
+      search `t` from position `AT` up to position `END`, where the search is cut: a match \
+      ends at `END` or before it, and `$` still matches only at the end of `t` itself. \
+      `END` runs from `AT` to one past `last`; an end before the start, or further on than \
+      one past `last`, stops the program.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

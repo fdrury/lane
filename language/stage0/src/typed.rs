@@ -2117,7 +2117,9 @@ fn method_type(m: Method, receiver: &Type) -> Type {
         | Method::FindCompiled
         | Method::FindBacktrackingCompiled
         | Method::FindCompiledFrom
-        | Method::FindBacktrackingCompiledFrom => Type::Unknown,
+        | Method::FindBacktrackingCompiledFrom
+        | Method::FindCompiledWithin
+        | Method::FindBacktrackingCompiledWithin => Type::Unknown,
     }
 }
 
@@ -2127,11 +2129,13 @@ pub fn pattern_result(m: Method) -> Option<&'static str> {
         Method::FindBasic
         | Method::FindExtended
         | Method::FindCompiled
-        | Method::FindCompiledFrom => Some("pattern_match"),
+        | Method::FindCompiledFrom
+        | Method::FindCompiledWithin => Some("pattern_match"),
         Method::FindBacktrackingBasic
         | Method::FindBacktrackingExtended
         | Method::FindBacktrackingCompiled
-        | Method::FindBacktrackingCompiledFrom => Some("backtracked_match"),
+        | Method::FindBacktrackingCompiledFrom
+        | Method::FindBacktrackingCompiledWithin => Some("backtracked_match"),
         _ => None,
     }
 }

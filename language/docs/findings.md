@@ -15114,7 +15114,7 @@ compiler. Expected: no other "always outside" in code that can't be
 reached.
 
 #### LN-2084: `grep -w` lets `$` match where the line was cut
-- Status: open
+- Status: fixed
 - Source: building `grep -w`, 2026-12-30
 - Rules: LN-1838
 
@@ -15127,7 +15127,11 @@ letter, and in the cut line `ab` matches `ab$`, followed by `-`. GNU
 selects nothing. Only a pattern with `$` inside an alternative or
 group meets this. Expected: a search with an end, as Rust's
 `Input::range` and RE2's `Match` take one, where `$` still matches
-only at the text's end: `t.find_compiled_within(p, AT, END)`.
+only at the text's end: `t.find_compiled_within(p, AT, END)`. Fixed:
+`find_compiled_within` and `find_backtracking_compiled_within` cut the
+search at `END`, where `$` matches only if it is the text's end (L1063
+for an end outside), and `grep -w` tries its shorter match with them;
+two cases in `compare.sh` check it against GNU's.
 
 #### LN-2085: How a search starts from a position
 - Status: decision needed (built as (a), 8eca94b)

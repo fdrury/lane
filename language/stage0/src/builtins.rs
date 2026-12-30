@@ -457,6 +457,12 @@ pub enum Method {
     /// `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`:
     /// `find_backtracking_compiled` starting at position `AT`.
     FindBacktrackingCompiledFrom,
+    /// `t.find_compiled_within(p, AT__INDEX_I, END__INDEX_I)`: a match from
+    /// `AT` up to `END`, where `$` matches only at `t`'s own end (LN-2084).
+    FindCompiledWithin,
+    /// `t.find_backtracking_compiled_within(p, BUDGET__COUNT_I, AT__INDEX_I,
+    /// END__INDEX_I)`: the same, by backtracking.
+    FindBacktrackingCompiledWithin,
 }
 
 pub const METHODS: &[(&str, Method, usize)] = &[
@@ -494,6 +500,12 @@ pub const METHODS: &[(&str, Method, usize)] = &[
         "find_backtracking_compiled_from",
         Method::FindBacktrackingCompiledFrom,
         3,
+    ),
+    ("find_compiled_within", Method::FindCompiledWithin, 3),
+    (
+        "find_backtracking_compiled_within",
+        Method::FindBacktrackingCompiledWithin,
+        4,
     ),
 ];
 
@@ -555,6 +567,8 @@ impl Method {
                 | Method::MatchesCompiled
                 | Method::FindCompiledFrom
                 | Method::FindBacktrackingCompiledFrom
+                | Method::FindCompiledWithin
+                | Method::FindBacktrackingCompiledWithin
         )
     }
 
@@ -575,20 +589,35 @@ impl Method {
     /// backtracks.
     pub fn compiled(self) -> Option<bool> {
         match self {
-            Method::FindCompiled | Method::MatchesCompiled | Method::FindCompiledFrom => {
-                Some(false)
-            }
-            Method::FindBacktrackingCompiled | Method::FindBacktrackingCompiledFrom => Some(true),
+            Method::FindCompiled
+            | Method::MatchesCompiled
+            | Method::FindCompiledFrom
+            | Method::FindCompiledWithin => Some(false),
+            Method::FindBacktrackingCompiled
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindBacktrackingCompiledWithin => Some(true),
             _ => None,
         }
     }
 
     /// A compiled search that starts at a given position (LN-1838): the
-    /// position is its last argument.
+    /// position is its last argument, or the one before the end.
     pub fn starts_at(self) -> bool {
         matches!(
             self,
-            Method::FindCompiledFrom | Method::FindBacktrackingCompiledFrom
+            Method::FindCompiledFrom
+                | Method::FindBacktrackingCompiledFrom
+                | Method::FindCompiledWithin
+                | Method::FindBacktrackingCompiledWithin
+        )
+    }
+
+    /// A compiled search that ends at a given position (LN-2084), its last
+    /// argument, after its start.
+    pub fn ends_at(self) -> bool {
+        matches!(
+            self,
+            Method::FindCompiledWithin | Method::FindBacktrackingCompiledWithin
         )
     }
 

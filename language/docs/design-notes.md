@@ -4008,6 +4008,19 @@ constant TWICE__BACKTRACKED_MATCH :=
   empty match right after the match before it. The searches start at
   the given position on the VM and in native code (the routines take
   it in a register).
+- **Searching within a span** (LN-2084, LN-2085):
+  `t.find_compiled_within(p, AT__INDEX_I, END__INDEX_I)` and
+  `t.find_backtracking_compiled_within(p, BUDGET__COUNT_I, AT__INDEX_I,
+  END__INDEX_I)` give the first match that starts at `AT` or after and
+  ends at `END` or before. `$` still matches only past `last`, so at a
+  cut before `t`'s end it doesn't, as POSIX's `REG_NOTEOL`; `^` keeps
+  its rule from a later start. `END` runs from `AT` to one past `last`;
+  any other end stops the program (L1063). This is Rust's
+  `Input::range` and RE2's `Match` with a start and an end, where the
+  anchors see the whole text; GNU's `grep -w` gets the same from a cut
+  and `not_eol`. `grep -w` uses it to try a shorter match at the same
+  start without `$` matching at the cut. The routines take the cut as
+  the length and the text's whole length as where `$` matches.
 - **Ignoring case** (LN-1838, LN-2087): `compile_basic_ignoring_case(p)`,
   `compile_extended_ignoring_case(p)`,
   `compile_backtracking_basic_ignoring_case(p)` and

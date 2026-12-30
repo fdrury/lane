@@ -788,6 +788,111 @@ procedure main(void) {
     );
 }
 
+/// `search_within(text, result, at, end)`: `find_compiled_within` and
+/// `find_backtracking_compiled_within` from position `at` up to `end`
+/// (LN-2084).
+const SEARCH_WITHIN: &str = r#"
+procedure search_within(text__text[], result__pattern_result, at__index_i range 0 .. 1_000__index_i,
+        end__index_i range 0 .. 1_000__index_i) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show(text__text.find_compiled_within(result__pattern_result.compiled__compiled_pattern, at__index_i, end__index_i));
+            show_backtracked(text__text.find_backtracking_compiled_within(result__pattern_result.compiled__compiled_pattern, 100_000__count_i, at__index_i, end__index_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search_within;
+"#;
+
+/// Each pattern of `tests_patterns`' cases searched within the whole text,
+/// all but its last byte, and from its second byte to its last but one:
+/// the matcher's matches, on the VM and natively (LN-2084).
+#[test]
+fn a_search_within_agrees_with_the_matcher_on_every_engine() {
+    let mut src = shows() + SEARCH_WITHIN;
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (flavour, pattern, texts) in crate::tests_patterns::CASES {
+        let p = compile(pattern.as_bytes(), *flavour, false, super::INSTRUCTIONS_MAX)
+            .unwrap_or_else(|e| panic!("{pattern}: {}", e.message()));
+        for text in *texts {
+            let n = text.len();
+            let mut spans = vec![(0, n)];
+            if n >= 1 {
+                spans.push((0, n - 1));
+            }
+            if n >= 2 {
+                spans.push((1, n - 1));
+            }
+            for (from, end) in spans {
+                src.push_str(&format!(
+                    "    search_within({}, {}({}), first + {from}__count_i, first + {end}__count_i);\n",
+                    literal(text.as_bytes()),
+                    compiler(*flavour, false),
+                    literal(pattern.as_bytes())
+                ));
+                want.push_str(&shown(p.search_within(text.as_bytes(), from, end)));
+                want.push_str(&match p.search_backtracking_within(
+                    text.as_bytes(),
+                    from,
+                    end,
+                    100_000,
+                ) {
+                    Ok(c) => shown(c),
+                    Err(_) => "spent\n".to_string(),
+                });
+            }
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
+
+/// Within a cut text `$` doesn't match at the cut, only at the text's own
+/// end; a match ends at the cut or before it; and an end before the start
+/// stops the program (L1063), on the VM and natively (LN-2084).
+#[test]
+fn a_search_within_matches_dollar_only_at_the_texts_end() {
+    let src = shows()
+        + SEARCH_WITHIN
+        + r#"
+procedure main(void) {
+    search_within("ab-x", compile_extended("ab$|ab-"), first, first + 3__count_i);
+    search_within("ab-x", compile_extended("ab$|ab-"), first, first + 2__count_i);
+    search_within("aba", compile_extended("a$"), first + 1__count_i, first + 3__count_i);
+    search_within("abcd", compile_extended("b.*"), first, first + 3__count_i);
+    search_within("abc", compile_extended("c"), first + 2__count_i, first + 1__count_i);
+    return;
+} end main;
+"#;
+    let (out, r) = crate::tests::run_shown(&[], &src, "main", ".".into());
+    let none = "none\n";
+    assert_eq!(
+        out,
+        [
+            "0+3 - - - - - - - - -\n",
+            "0+3 - - - - - - - - -\n",
+            none,
+            none,
+            "2+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "1+2 - - - - - - - - -\n",
+            "1+2 - - - - - - - - -\n",
+        ]
+        .concat()
+    );
+    let errors = r.unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L1063"]
+    );
+}
+
 /// A short pattern compiled alone, so the range checks see only its
 /// length: the compiler's code that can't run for it is never "always out
 /// of range" (LN-2083).

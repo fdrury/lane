@@ -28,15 +28,17 @@ const THREAD: i32 = 8 + 8 * SLOTS as i32;
 /// Labels of the routines, the captures they give, and how large their
 /// buffers must be.
 pub struct RegexRuntime {
-    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether, r11 =
-    /// from) -> rax = 1 (a match, its captures in [`RegexRuntime::caps`])
-    /// or 0`. With `whether` 1 it stops at the first match found
-    /// (LN-1837); it starts at position `from`, at most the length
-    /// (LN-1838).
+    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether, r10 =
+    /// where `$` matches, r11 = from) -> rax = 1 (a match, its captures in
+    /// [`RegexRuntime::caps`]) or 0`. With `whether` 1 it stops at the
+    /// first match found (LN-1837); it starts at position `from`, at most
+    /// the length (LN-1838). The length is where the search is cut, and `$`
+    /// matches only at the text's whole length, past a cut (LN-2084).
     pub pike: Label,
-    /// `backtrack(rcx = program, rdx = text, r8 = length, r10 = budget, r11
-    /// = from) -> rax = 1 (a match, its captures in
-    /// [`RegexRuntime::caps`]), 0 (none), or 2 (the budget ran out)`.
+    /// `backtrack(rcx = program, rdx = text, r8 = length, r9 = where `$`
+    /// matches, r10 = budget, r11 = from) -> rax = 1 (a match, its captures
+    /// in [`RegexRuntime::caps`]), 0 (none), or 2 (the budget ran out)`, as
+    /// `pike`.
     pub backtrack: Label,
     add: Label,
     /// The captures of the last match, made on first use.
@@ -111,12 +113,12 @@ impl RegexRuntime {
             let stack = img.bss(16 * (2 * n + 4), 16);
             let vars = img.bss(64, 16);
             self.emit_pike(a, caps, work, best, lists, mark, stack, vars);
-            self.emit_add(a, work, mark, stack);
+            self.emit_add(a, work, mark, stack, vars);
         }
         if self.backtrack_used {
             let stack = img.bss(16 * (BUDGET_MAX as u32 + 2), 16);
             let loops = img.bss(8 * self.loops.max(1) as u32, 16);
-            let vars = img.bss(16, 16);
+            let vars = img.bss(32, 16);
             self.emit_backtrack(a, caps, work, best, stack, loops, vars);
         }
     }
@@ -201,11 +203,14 @@ impl RegexRuntime {
         let found = Mem::Symbol(vars, 8);
         let k = Mem::Symbol(vars, 16);
         let whether = Mem::Symbol(vars, 24);
+        // Where `$` matches (LN-2084), read by `add`.
+        let eol_at = Mem::Symbol(vars, 32);
         a.bind(self.pike);
         for r in [R12, R13, R14, R15] {
             a.push(r);
         }
         a.store(W64, whether, R9);
+        a.store(W64, eol_at, R10);
         a.lea(R12, Mem::Base(Rcx, INSTRUCTION_BYTES as i32));
         a.mov_rr(W64, R13, Rdx);
         a.mov_rr(W64, R14, R8);
@@ -349,8 +354,10 @@ impl RegexRuntime {
     /// `work`, added to the list in priority order, as `regex::run::add`.
     /// A stack entry is (-1, instruction) to explore, or (slot, value) to
     /// restore. r8 = the stack's top, r9 = its base, r10 = the mark.
-    /// Keeps rbx and r12 to r15.
-    fn emit_add(&self, a: &mut Asm, work: Symbol, mark: Symbol, stack: Symbol) {
+    /// `$` matches where `pike` stored (`vars` at 32). Keeps rbx and r12
+    /// to r15.
+    fn emit_add(&self, a: &mut Asm, work: Symbol, mark: Symbol, stack: Symbol, vars: Symbol) {
+        let eol_at = Mem::Symbol(vars, 32);
         let l = |a: &mut Asm| a.new_label();
         let (pop, explore, done, step, keep, copy) = (l(a), l(a), l(a), l(a), l(a), l(a));
         let (no_jump, no_split, no_save, no_start, no_end) = (l(a), l(a), l(a), l(a), l(a));
@@ -422,7 +429,8 @@ impl RegexRuntime {
         a.bind(no_start);
         a.cmp_ri(W32, Rdx, i32::from(code::END));
         a.jcc(Cond::Ne, no_end);
-        a.cmp_rr(W64, R11, R14);
+        a.load(W64, Rdx, eol_at);
+        a.cmp_rr(W64, R11, Rdx);
         a.jcc(Cond::Ne, pop);
         a.jmp(step);
         a.bind(no_end);
@@ -490,10 +498,13 @@ impl RegexRuntime {
         let matched = Mem::Symbol(vars, 0);
         // Whether the back-reference being matched ignores case (LN-1838).
         let folded = Mem::Symbol(vars, 8);
+        // Where `$` matches (LN-2084).
+        let eol_at = Mem::Symbol(vars, 16);
         a.bind(self.backtrack);
         for r in [R12, R13, R14, R15] {
             a.push(r);
         }
+        a.store(W64, eol_at, R9);
         a.lea(R12, Mem::Base(Rcx, INSTRUCTION_BYTES as i32));
         a.mov_rr(W64, R13, Rdx);
         a.mov_rr(W64, R14, R8);
@@ -626,7 +637,8 @@ impl RegexRuntime {
         a.bind(no_start);
         a.cmp_ri(W32, Rcx, i32::from(code::END));
         a.jcc(Cond::Ne, no_end);
-        a.cmp_rr(W64, Rdi, R14);
+        a.load(W64, Rcx, eol_at);
+        a.cmp_rr(W64, Rdi, Rcx);
         a.jcc(Cond::Ne, fail);
         a.alu_ri(Alu::Add, W64, Rsi, 1);
         a.jmp(run);

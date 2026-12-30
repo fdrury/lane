@@ -311,6 +311,7 @@ pub fn compile(
 }
 
 /// The letters A to Z, as bits of a set.
+#[cfg(test)]
 const UPPER_LETTERS: u128 = 0x7FF_FFFE << 64;
 
 impl Program {
@@ -320,6 +321,8 @@ impl Program {
     /// takes the other case of each letter it holds, a negated set keeps a
     /// letter out unless it held both cases (`[^a]` matches neither `a`
     /// nor `A`), and a back-reference matches its group in either case.
+    /// The run-time compiler folds the same way; the tests compare them.
+    #[cfg(test)]
     pub fn folded(mut self) -> Program {
         let other = |bits: u128| ((bits >> 32) & UPPER_LETTERS) | ((bits & UPPER_LETTERS) << 32);
         let letters = UPPER_LETTERS | (UPPER_LETTERS << 32);
@@ -348,14 +351,22 @@ impl Program {
     /// backtracking (LN-1838). Positions stay the whole text's, so `^`
     /// matches only at 0 and `$` only at the end. `from` is at most the
     /// text's length.
+    #[cfg(test)]
     pub fn search_from(&self, text: &[u8], from: usize) -> Option<Captures> {
-        run::search_with(self, text, from, false)
+        run::search_with(self, text, from, false, true)
+    }
+
+    /// The leftmost-longest match from `from` up to `end`, never
+    /// backtracking (LN-2084): the text is cut at `end`, but `$` still
+    /// matches only at the text's own end. `from <= end <= text.len()`.
+    pub fn search_within(&self, text: &[u8], from: usize, end: usize) -> Option<Captures> {
+        run::search_with(self, &text[..end], from, false, end == text.len())
     }
 
     /// Whether the pattern matches anywhere in `text`, never backtracking,
     /// stopping at the first match found (LN-1837).
     pub fn matches(&self, text: &[u8]) -> bool {
-        run::search_with(self, text, 0, true).is_some()
+        run::search_with(self, text, 0, true, true).is_some()
     }
 
     /// The program [`Program::encode`] encoded, as a pattern compiled while
@@ -432,13 +443,26 @@ impl Program {
 
     /// [`Program::search_backtracking`] starting at or after `from`
     /// (LN-1838), as [`Program::search_from`] does.
+    #[cfg(test)]
     pub fn search_backtracking_from(
         &self,
         text: &[u8],
         from: usize,
         budget: u64,
     ) -> Result<Option<Captures>, Spent> {
-        run::backtrack(self, text, from, budget)
+        run::backtrack(self, text, from, budget, true)
+    }
+
+    /// [`Program::search_backtracking_from`] up to `end` (LN-2084), as
+    /// [`Program::search_within`] does.
+    pub fn search_backtracking_within(
+        &self,
+        text: &[u8],
+        from: usize,
+        end: usize,
+        budget: u64,
+    ) -> Result<Option<Captures>, Spent> {
+        run::backtrack(self, &text[..end], from, budget, end == text.len())
     }
 
     /// The program as bytes, as the native routines read it: a header of
