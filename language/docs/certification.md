@@ -861,7 +861,7 @@ written `-- decreases` for never-ending contexts, LN-012):
   CONVERT, REM-MOD, SHIFT-AMOUNT, MIN-MAX-ABS; SNAPSHOT;
   ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
 - the removals of 4.6, and L0834 in the checker;
-- `lane build --proven` and `lane check --proven --main <p>`
+- `lane build --checks none` and `lane check --checks none --main <p>`
   (R115, D3): a build refuses while any class C entry remains (every
   CHK-* failure path and STOP-* statement), and lists each with its
   file, line, kind, and why it couldn't be proven (L0853), for a person
@@ -954,7 +954,7 @@ Points that shape the plan:
 - **Random programs widen the differential tests, with the same
   limit.** The program generator (design notes 12.2, LN-324) makes valid
   programs from seeds and requires the VM, the VM with
-  `--audit-checks`, and native code on Windows and Linux to agree
+  `--checks all`, and native code on Windows and Linux to agree
   exactly; each disagreement is reduced, saved with its seed, and
   entered in the register (LN-430 on). It finds bugs no hand-written
   test was aimed at, and the audit finds checks left out on a wrong
@@ -995,7 +995,7 @@ today).
 Yes (R115): a certified build emits no run-time checks. Each check is a
 proof obligation, and one the prover can't discharge is a compile error.
 Development builds keep the checks not yet proven, as a cross-check.
-Built: `lane build --proven` refuses to build while one remains and
+Built: `lane build --checks none` refuses to build while one remains and
 lists each (4.7). This removes class C from every certified build and
 keeps the prover a gate. Outside-world failures handled through
 outcomes don't count against it (LN-223).

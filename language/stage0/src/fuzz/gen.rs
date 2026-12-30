@@ -23,6 +23,20 @@
 
 use std::fmt::Write as _;
 
+thread_local! {
+    static SMALL_TARGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Programs for a small target, on this thread (the Cortex-M4, LN-2004):
+/// no binary64 floats and no 128-bit whole numbers, which it refuses.
+pub(crate) fn small_target_here(on: bool) {
+    SMALL_TARGET.with(|s| s.set(on));
+}
+
+fn small_target() -> bool {
+    SMALL_TARGET.with(std::cell::Cell::get)
+}
+
 /// An interval of whole numbers, inclusive.
 pub type Iv = (i128, i128);
 pub const MIN: i128 = i64::MIN as i128;
@@ -2846,9 +2860,13 @@ impl Gen {
             63..=66 if !deep => Some(self.block_ctx()),
             67..=72 => self.guard(),
             73..=79 if self.kind == Kind::Procedure => self.proc_call(),
-            80..=83 if !deep && self.kind == Kind::Procedure => Some(self.float_ctx()),
+            80..=83 if !deep && self.kind == Kind::Procedure && !small_target() => {
+                Some(self.float_ctx())
+            }
             84..=86 if !deep && self.kind == Kind::Procedure => Some(self.fixed_ctx()),
-            87..=89 if !deep && self.kind == Kind::Procedure => Some(self.wide_ctx()),
+            87..=89 if !deep && self.kind == Kind::Procedure && !small_target() => {
+                Some(self.wide_ctx())
+            }
             90..=92 if !deep && self.kind == Kind::Procedure => Some(self.wrap_ctx()),
             _ => self.assign_stmt(),
         }
@@ -4097,11 +4115,13 @@ impl Gen {
         // number: no random draw, so every seed's program is otherwise the
         // one it was.
         let word = WORDS[n as usize % WORDS.len()];
-        b.stmts.push(S::Write {
-            id: self.id(),
-            value: E::raw(format!("\"{word}={{to_float({x}):exact}}\\n\"")),
-        });
-        if den2 <= den {
+        if !small_target() {
+            b.stmts.push(S::Write {
+                id: self.id(),
+                value: E::raw(format!("\"{word}={{to_float({x}):exact}}\\n\"")),
+            });
+        }
+        if den2 <= den && !small_target() {
             let method = ROUNDINGS[n as usize % ROUNDINGS.len()];
             b.stmts.push(S::Assign {
                 id: self.id(),
