@@ -1025,7 +1025,7 @@ Factor = Operand [ "/" Operand ] .
    positional words a program takes, which its main procedure gets as one
    record, `command head_command { ... }`. Its words (`command`,
    `summary`, `option`, `short`, and the rest) are names, not keywords
-   (LN-1860), read only here. Checked: L1240 to L1250, L1252. *)
+   (LN-1860), read only here. Checked: L1240 to L1250, L1252 to L1254. *)
 CommandDeclaration = name name "{" { CommandClause } "}" .
 
 (* A clause of a command: `summary "...";`, a line of `--help`;
@@ -1035,22 +1035,24 @@ CommandDeclaration = name name "{" { CommandClause } "}" .
    `--help`; `unsupported { short "-z"; long "--zero-terminated"; }`, GNU's
    names not built yet (LN-2142); or a field, `option` or `positional`,
    its name, its range, and its clauses: `option lines__count_i range 0 ..
-   9__count_i { short "-n"; }`. *)
+   9__count_i { short "-n"; }`. The checker tells a `notes` block's lines
+   from an `unsupported` block's names. *)
 CommandClause = name ( text_literal ";"
                      | name ( ";" | name ";" | [ Range ] "{" { FieldClause } "}" )
-                     | "{" { text_literal ";" } "}"
-                     | "{" { name text_literal ";" } "}" ) .
+                     | "{" { text_literal ";" | name text_literal ";" } "}" ) .
 
 (* A clause of a field: `short "-n";`, `long "--lines";`, `help "...";`,
    `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, `missing
    "...";` (an option that must be given, LN-2144), `hidden;` (a positional
    left out of the usage line), its default, `default 10__count_i;`,
    `default BY_COUNT__HEADER_MODE;`, or `default "-";`, or its value when
-   written bare, `bare 32__count_i;` (LN-2143); or a member of a choice
-   option with its own names, `NEVER__HEADER_MODE { short "-q"; long
-   "--quiet"; }`. *)
+   written bare, `bare 32__count_i;` (LN-2143); a word other options add
+   to a list, `adds "x2" { short "-x"; }` (LN-2155); or a member of a
+   choice option with its own names, `NEVER__HEADER_MODE { short "-q";
+   long "--quiet"; }`, or the words the option's value names it by,
+   `SI__SCALE { value "si"; }` (LN-2154). *)
 FieldClause = name ( ";"
-                   | text_literal ";"
+                   | text_literal ( ";" | "{" { name text_literal ";" } "}" )
                    | [ "-" ] whole_number ";"
                    | name ";"
                    | "{" { name text_literal ";" } "}" ) .

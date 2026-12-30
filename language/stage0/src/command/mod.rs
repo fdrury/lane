@@ -122,6 +122,18 @@ pub struct Field {
     /// `bare VALUE;` on an option with a value: the value may be left off,
     /// `--color` for `--color=always`, as getopt's optional arguments.
     pub bare: Option<Default>,
+    /// `adds "x2" { short "-x"; }` on a list of words: other options that
+    /// each add a word of their own to the list, in order with the
+    /// option's own values, as GNU's `od -x` adds `-t x2` (LN-2155).
+    pub adds: Vec<Adds>,
+}
+
+/// One `adds` block: the word, and the options that add it.
+#[derive(Debug, Clone)]
+pub struct Adds {
+    pub word: String,
+    pub span: Span,
+    pub names: Names,
 }
 
 /// The names and the help of an option, or of one member of a choice
@@ -140,6 +152,9 @@ pub struct Names {
 pub struct Member {
     pub name: Name,
     pub names: Names,
+    /// `value "si";`: the words the option's own value may be to choose
+    /// it, as GNU's `numfmt --to=si` (LN-2154).
+    pub values: Vec<(String, Span)>,
 }
 
 /// What a field holds when the command line doesn't give it.
@@ -609,6 +624,7 @@ impl Reader<'_> {
             hidden: None,
             missing: None,
             bare: None,
+            adds: Vec::new(),
         };
         loop {
             match self.peek().clone() {
@@ -628,6 +644,7 @@ impl Reader<'_> {
                         continue;
                     }
                     let mut names = Names::default();
+                    let mut values = Vec::new();
                     loop {
                         match self.peek().clone() {
                             Tok::RBrace => {
@@ -635,11 +652,20 @@ impl Reader<'_> {
                                 break;
                             }
                             Tok::Eof => break,
+                            Tok::Ident(w) if w.eq_ignore_ascii_case("value") => {
+                                self.bump();
+                                if let Some(v) = self.text() {
+                                    values.push(v);
+                                }
+                                if !self.expect(&Tok::Semi, "`;`") {
+                                    self.recover();
+                                }
+                            }
                             Tok::Ident(w) => {
                                 let word = w.to_ascii_lowercase();
                                 if !self.names_clause(&word, &mut names) {
                                     self.fail(format!(
-                                        "`{w}` is not a clause of a choice member in a command: a member has `short`, `long`, and `help`"
+                                        "`{w}` is not a clause of a choice member in a command: a member has `short`, `long`, `value`, and `help`"
                                     ));
                                     self.bump();
                                     self.recover();
@@ -647,7 +673,7 @@ impl Reader<'_> {
                             }
                             other => {
                                 self.fail(format!(
-                                    "expected `short`, `long`, or `help`, found {}",
+                                    "expected `short`, `long`, `value`, or `help`, found {}",
                                     other.describe()
                                 ));
                                 self.bump();
@@ -655,7 +681,11 @@ impl Reader<'_> {
                             }
                         }
                     }
-                    f.members.push(Member { name, names });
+                    f.members.push(Member {
+                        name,
+                        names,
+                        values,
+                    });
                 }
                 Tok::Ident(w) => {
                     let word = w.to_ascii_lowercase();
@@ -696,6 +726,46 @@ impl Reader<'_> {
                             if !self.expect(&Tok::Semi, "`;` after `bare`'s value") {
                                 self.recover();
                             }
+                        }
+                        "adds" => {
+                            self.bump();
+                            let Some((word, span)) = self.text() else {
+                                self.recover();
+                                continue;
+                            };
+                            if !self.expect(&Tok::LBrace, "`{` after the word `adds` adds") {
+                                self.recover();
+                                continue;
+                            }
+                            let mut names = Names::default();
+                            loop {
+                                match self.peek().clone() {
+                                    Tok::RBrace => {
+                                        self.bump();
+                                        break;
+                                    }
+                                    Tok::Eof => break,
+                                    Tok::Ident(w) => {
+                                        let word = w.to_ascii_lowercase();
+                                        if !self.names_clause(&word, &mut names) {
+                                            self.fail(format!(
+                                                "`{w}` is not a clause of `adds`: it has `short`, `long`, and `help`"
+                                            ));
+                                            self.bump();
+                                            self.recover();
+                                        }
+                                    }
+                                    other => {
+                                        self.fail(format!(
+                                            "expected `short`, `long`, or `help`, found {}",
+                                            other.describe()
+                                        ));
+                                        self.bump();
+                                        self.recover();
+                                    }
+                                }
+                            }
+                            f.adds.push(Adds { word, span, names });
                         }
                         _ => {
                             self.fail(format!("`{w}` is not a clause of a command's field"));
@@ -1190,13 +1260,13 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
         };
         let named = !f.names.shorts.is_empty() || !f.names.longs.is_empty();
         if f.positional {
-            if named || !f.members.is_empty() || f.obsolete.is_some() {
+            if named || !f.members.is_empty() || f.obsolete.is_some() || !f.adds.is_empty() {
                 diags.push(err(
                     "L1242",
                     f.span,
                     file,
                     format!("the positional field `{}` has option names", f.name.text),
-                    "a positional field is filled by position: it has `placeholder`, `default`, `invalid`, and `help`, and no `short`, `long`, `obsolete`, or members".into(),
+                    "a positional field is filled by position: it has `placeholder`, `default`, `invalid`, and `help`, and no `short`, `long`, `obsolete`, `adds`, or members".into(),
                 ));
             }
             if matches!(kind, Kind::Flag | Kind::Choice(..)) {
@@ -1226,14 +1296,57 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
         } else {
             match &kind {
                 Kind::Choice(choice, members) => {
-                    if named {
+                    let valued = f.members.iter().any(|m| !m.values.is_empty());
+                    if named && !valued {
                         diags.push(err(
-                            "L1242",
+                            "L1253",
                             f.span,
                             file,
-                            format!("the choice option `{}` has names of its own", f.name.text),
-                            format!("each member that an option chooses names it: `{} {{ short \"-x\"; }}`", members.first().cloned().unwrap_or_default()),
+                            format!("the choice option `{}` has names of its own, and no member has a `value`", f.name.text),
+                            VALUE_HELP.into(),
                         ));
+                    }
+                    if valued && !named && !c.broken {
+                        diags.push(err(
+                            "L1253",
+                            f.span,
+                            file,
+                            format!(
+                                "members of `{}` have values, and no option takes them",
+                                f.name.text
+                            ),
+                            VALUE_HELP.into(),
+                        ));
+                    }
+                    let mut words: Vec<&str> = Vec::new();
+                    for m in &f.members {
+                        for (v, span) in &m.values {
+                            let why = if v.is_empty() {
+                                Some("a value is a word, not empty".to_string())
+                            } else if !v.bytes().all(|b| b.is_ascii_graphic()) {
+                                Some(
+                                    "a value is ASCII letters, digits, and signs, with no blanks"
+                                        .to_string(),
+                                )
+                            } else if words.contains(&v.as_str()) {
+                                Some(format!("`{v}` is the value of two members"))
+                            } else {
+                                None
+                            };
+                            if let Some(why) = why {
+                                diags.push(err(
+                                    "L1253",
+                                    *span,
+                                    file,
+                                    format!(
+                                        "the value \"{v}\" of `{}` doesn't read: {why}",
+                                        m.name.text
+                                    ),
+                                    VALUE_HELP.into(),
+                                ));
+                            }
+                            words.push(v);
+                        }
                     }
                     if f.members.is_empty() {
                         diags.push(err(
@@ -1254,17 +1367,21 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                                 format!("its members are {}", members.join(", ")),
                             ));
                         }
-                        if m.names.shorts.is_empty() && m.names.longs.is_empty() {
+                        if m.names.shorts.is_empty()
+                            && m.names.longs.is_empty()
+                            && m.values.is_empty()
+                        {
                             diags.push(err(
                                 "L1242",
                                 m.name.span,
                                 file,
                                 format!("no option chooses `{}`", m.name.text),
-                                "give it `short \"-x\";` or `long \"--name\";`".into(),
+                                "give it `short \"-x\";`, `long \"--name\";`, or a `value \"word\";` of the option's own".into(),
                             ));
                         }
                         names_of(&m.names, diags);
                     }
+                    names_of(&f.names, diags);
                 }
                 _ => {
                     if !f.members.is_empty() {
@@ -1276,8 +1393,9 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                             "members are listed in a choice option".into(),
                         ));
                     }
-                    // A clause that didn't read may have been its name.
-                    if !named && !c.broken {
+                    // A clause that didn't read may have been its name. An
+                    // option with only `obsolete` is read only as `-5`.
+                    if !named && f.obsolete.is_none() && !c.broken {
                         diags.push(err(
                             "L1242",
                             f.span,
@@ -1288,6 +1406,33 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                     }
                     names_of(&f.names, diags);
                 }
+            }
+            // `adds`: options that add a word of their own to a list.
+            for a in &f.adds {
+                let why = match &kind {
+                    Kind::Words(l) if a.word.len() as i128 > l.word.capacity => Some(format!(
+                        "the word is longer than a `{}` holds, {} bytes",
+                        l.word.record, l.word.capacity
+                    )),
+                    Kind::Words(_) if a.names.shorts.is_empty() && a.names.longs.is_empty() => {
+                        Some(
+                            "no option adds it: give it `short \"-x\";` or `long \"--name\";`"
+                                .to_string(),
+                        )
+                    }
+                    Kind::Words(_) => None,
+                    _ => Some(format!("`{}` is not a list of words", f.name.text)),
+                };
+                if let Some(why) = why {
+                    diags.push(err(
+                        "L1254",
+                        a.span,
+                        file,
+                        format!("`adds \"{}\"` doesn't fit `{}`: {why}", a.word, f.name.text),
+                        ADDS_HELP.into(),
+                    ));
+                }
+                names_of(&a.names, diags);
             }
             if let Some(span) = f.obsolete {
                 obsolete += 1;
@@ -1422,7 +1567,10 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
             };
             let why = if f.positional {
                 Some("a positional field has no option to write bare".to_string())
-            } else if !kind.takes_value() {
+            } else if !kind.takes_value()
+                && !(matches!(kind, Kind::Choice(..))
+                    && (!f.names.shorts.is_empty() || !f.names.longs.is_empty()))
+            {
                 Some("the option takes no value to leave off".to_string())
             } else {
                 fits(&kind, b).err()
@@ -1505,6 +1653,10 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
     })
 }
 
+const VALUE_HELP: &str = "a choice option may take a value that names a member, as GNU's `numfmt --to=si`: give the option its own names and each member the words that choose it, `option to__scale { long \"--to\"; placeholder \"UNIT\"; NONE__SCALE { value \"none\"; } SI__SCALE { value \"si\"; } default NONE__SCALE; }`. A value is read as GNU's `argmatch` reads it: the word itself, or the start of one member's words; anything else is GNU's \"invalid argument\" or \"ambiguous argument\" with the valid words (LN-2154)";
+
+const ADDS_HELP: &str = "`adds \"x2\" { short \"-x\"; }` on a list of words makes `-x` add the word `x2` to the list, in order with the option's own values, as GNU's `od -x` is `od -t x2`; the word fits the list's word record, and an option adds it (LN-2155)";
+
 const MISSING_HELP: &str = "`missing \"you must specify a list of bytes, characters, or fields\";` makes an option one that must be given: an option with one value and no default, not nullable; leaving it out is a usage error with these words, after every option is read (LN-1854)";
 
 const BARE_HELP: &str = "`bare 32__count_i;` lets an option's value be left off: `-w` alone takes 32, `-w8` takes 8, and `--width` alone takes 32, `--width=8` takes 8; a value is never the next word, as getopt reads an optional argument. The value fits the field: a number in its range, a text no longer than its word, one character";
@@ -1549,6 +1701,18 @@ fn fits(kind: &Kind, d: &Default) -> Result<(), String> {
                 Ok(())
             }
         }
+        (Kind::Choice(_, members), Default::Member(m)) => {
+            if members.iter().any(|x| x.eq_ignore_ascii_case(&m.text)) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`{}` is not a member; its members are {}",
+                    m.text,
+                    members.join(", ")
+                ))
+            }
+        }
+        (Kind::Choice(..), _) => Err("its value is a member".into()),
         (Kind::Whole { .. } | Kind::Numbers(_), _) => Err("its value is a number".into()),
         _ => Err("its value is a text in quotes".into()),
     }
@@ -1700,13 +1864,22 @@ pub fn expand(program: &mut Program, commands: &[Command]) -> Vec<Diagnostic> {
     // program name.
     let mut usage_error: Option<String> = None;
     for (k, command) in starts {
-        let Some(c) = checked.iter().find(|c| c.command.name.norm == command) else {
-            continue;
-        };
         let Item::Function(f) = &program.items[k] else {
             continue;
         };
         let f = f.clone();
+        let Some(c) = checked.iter().find(|c| c.command.name.norm == command) else {
+            // The command has its own errors; the program's calls of
+            // `write_usage_error` still find it, so they add none.
+            if usage_error.is_none() {
+                let name = about
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| f.name.text.split("__").next().unwrap_or("").to_string());
+                usage_error = Some(generate::usage_error_routine(&name, true));
+            }
+            continue;
+        };
         match start_problem(program, &f, c) {
             Err(d) => diags.push(d),
             Ok((usage, success)) => {
@@ -1754,7 +1927,7 @@ pub fn expand(program: &mut Program, commands: &[Command]) -> Vec<Diagnostic> {
             }
         }
     }
-    if library {
+    if library || usage_error.is_some() {
         let text = format!(
             "{}\n{}",
             include_str!("library.lane"),

@@ -22,6 +22,9 @@ use crate::ast::Function;
 enum Act {
     Field(usize),
     Member(usize, String),
+    /// An option that adds a word of its own to field `.0`'s list: its
+    /// `adds` block `.1` (LN-2155).
+    Adds(usize, usize),
     /// A GNU option that isn't built yet: refused when given (LN-2123).
     Unsupported,
     Help,
@@ -74,6 +77,14 @@ pub fn literal(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
+            // The other escapes the lexer reads (LN-211), so a control
+            // character in a default or `bare` value is written as one.
+            '\r' => out.push_str("\\r"),
+            '\u{7}' => out.push_str("\\a"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{1b}' => out.push_str("\\e"),
+            '\u{c}' => out.push_str("\\f"),
+            '\u{b}' => out.push_str("\\v"),
             '{' => out.push_str("{{"),
             '}' => out.push_str("}}"),
             c => out.push(c),
@@ -91,7 +102,20 @@ fn actions(c: &Checked) -> Vec<Action> {
         }
         match &c.kinds[k] {
             Kind::Choice(..) => {
+                // A value that names a member (LN-2154).
+                if !f.names.shorts.is_empty() || !f.names.longs.is_empty() {
+                    out.push(Action {
+                        act: Act::Field(k),
+                        shorts: f.names.shorts.iter().map(|(s, _)| *s).collect(),
+                        longs: f.names.longs.iter().map(|(l, _)| l.clone()).collect(),
+                        takes: true,
+                        optional: f.bare.is_some(),
+                    });
+                }
                 for m in &f.members {
+                    if m.names.shorts.is_empty() && m.names.longs.is_empty() {
+                        continue;
+                    }
                     out.push(Action {
                         act: Act::Member(k, m.name.text.clone()),
                         shorts: m.names.shorts.iter().map(|(s, _)| *s).collect(),
@@ -108,6 +132,15 @@ fn actions(c: &Checked) -> Vec<Action> {
                 takes: kind.takes_value(),
                 optional: f.bare.is_some(),
             }),
+        }
+        for (j, a) in f.adds.iter().enumerate() {
+            out.push(Action {
+                act: Act::Adds(k, j),
+                shorts: a.names.shorts.iter().map(|(s, _)| *s).collect(),
+                longs: a.names.longs.iter().map(|(l, _)| l.clone()).collect(),
+                takes: false,
+                optional: false,
+            });
         }
     }
     for (names, _) in &c.command.unsupported {
@@ -156,13 +189,13 @@ fn usage_writer(c: &Checked) -> &'static str {
 /// `--help` (LN-1854).
 pub fn usage_error_routine(program: &str, help: bool) -> String {
     let mut out = String::from(
-        "// Writes a usage error the program finds itself, as GNU's tools do.\nprocedure write_usage_error(message__text[]) {\n",
+        "// Writes a usage error the program finds itself, as GNU's tools do.\nprocedure write_usage_error(command_message__text[]) {\n",
     );
     out.push_str(&format!(
         "    write_error({});\n",
         literal(&format!("{program}: "))
     ));
-    out.push_str("    write_error(message__text);\n    write_error(\"\\n\");\n");
+    out.push_str("    write_error(command_message__text);\n    write_error(\"\\n\");\n");
     if help {
         out.push_str(&format!(
             "    write_error({});\n",
@@ -183,6 +216,16 @@ fn shown(c: &Checked, k: usize) -> String {
         format!("-{s}")
     } else {
         placeholder(c, k)
+    }
+}
+
+/// How a field is named in `--help`'s "same as" line: its letter, else
+/// its first long option.
+fn shown_short(c: &Checked, k: usize) -> String {
+    let f = &c.command.fields[k];
+    match f.names.shorts.first() {
+        Some((s, _)) => format!("-{s}"),
+        None => shown(c, k),
     }
 }
 
@@ -259,6 +302,15 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
                         .find(|x| &x.name.text == m)
                         .and_then(|x| x.names.help.clone()),
                 ),
+                Act::Adds(k, j) => {
+                    let a = &c.command.fields[*k].adds[*j];
+                    (
+                        None,
+                        Some(a.names.help.clone().unwrap_or_else(|| {
+                            format!("same as {} {}", shown_short(c, *k), a.word)
+                        })),
+                    )
+                }
                 Act::Unsupported => continue,
                 Act::Help => (None, Some("display this help and exit".into())),
                 Act::Version => (None, Some("output version information and exit".into())),
@@ -270,6 +322,14 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
                 format!("      {}", names.join(", "))
             } else {
                 format!("  {}", names.join(", "))
+            };
+            // An option with only `obsolete`: GNU's `-WIDTH`.
+            let value = match value {
+                Some(v) if names.is_empty() => {
+                    left = format!("  -{v}");
+                    None
+                }
+                v => v,
             };
             if let Some(v) = value {
                 match (a.longs.is_empty(), a.optional) {
@@ -310,28 +370,28 @@ impl Writer {
 fn word_routines(w: &WordRecord) -> String {
     let r = &w.record;
     format!(
-        "function command_word_of_{r}__{r}(word__byte[]) {{
-    variable made__{r} := {r} {{
+        "function command_word_of_{r}__{r}(command_word__byte[]) {{
+    variable command_made__{r} := {r} {{
         {bytes} := {{ all := 0x00 }},
-        {size} := word__byte.capacity(),
+        {size} := command_word__byte.capacity(),
     }};
-    start loop_copy for byte__byte in word__byte {{
-        made__{r}.{bytes}[first + loop_copy.restarts()] := byte__byte;
+    start loop_copy for command_byte__byte in command_word__byte {{
+        command_made__{r}.{bytes}[first + loop_copy.restarts()] := command_byte__byte;
         restart loop_copy;
     }} end loop_copy;
-    return made__{r};
+    return command_made__{r};
 }} end command_word_of_{r}__{r};
 
-function command_text_word_of_{r}__{r}(word__text[]) {{
-    variable made__{r} := {r} {{
+function command_text_word_of_{r}__{r}(command_word__text[]) {{
+    variable command_made__{r} := {r} {{
         {bytes} := {{ all := 0x00 }},
-        {size} := word__text.used(),
+        {size} := command_word__text.used(),
     }};
-    start loop_copy for symbol__character in word__text {{
-        made__{r}.{bytes}[first + loop_copy.restarts()] := to_byte(symbol__character);
+    start loop_copy for command_symbol__character in command_word__text {{
+        command_made__{r}.{bytes}[first + loop_copy.restarts()] := to_byte(command_symbol__character);
         restart loop_copy;
     }} end loop_copy;
-    return made__{r};
+    return command_made__{r};
 }} end command_text_word_of_{r}__{r};
 ",
         bytes = w.bytes,
@@ -344,14 +404,14 @@ function command_text_word_of_{r}__{r}(word__text[]) {{
 fn text_routine(name: &str) -> String {
     let n = name.to_ascii_lowercase();
     format!(
-        "function command_text_of_{n}__{n}(word__byte[]) {{
-    variable made__{n} := \"\";
-    start loop_copy for byte__byte in word__byte {{
-        constant SYMBOL__CHARACTER := character_from_code(to_count(byte__byte));
-        made__{n} := \"{{made__{n}}}{{SYMBOL__CHARACTER}}\";
+        "function command_text_of_{n}__{n}(command_word__byte[]) {{
+    variable command_made__{n} := \"\";
+    start loop_copy for command_byte__byte in command_word__byte {{
+        constant COMMAND_SYMBOL__CHARACTER := character_from_code(to_count(command_byte__byte));
+        command_made__{n} := \"{{command_made__{n}}}{{COMMAND_SYMBOL__CHARACTER}}\";
         restart loop_copy;
     }} end loop_copy;
-    return made__{n};
+    return command_made__{n};
 }} end command_text_of_{n}__{n};
 "
     )
@@ -480,6 +540,105 @@ fn store_number(
     w.line(&format!("}} end context_command_whole_{tag};"));
 }
 
+/// Reads the member a value names, as GNU's `argmatch` reads it: the
+/// word itself, else the start of one member's words; else GNU's report
+/// of an invalid or ambiguous argument, with the valid words, and the
+/// usage status (LN-2154).
+#[allow(clippy::too_many_arguments)]
+fn store_member(
+    w: &mut Writer,
+    c: &Checked,
+    k: usize,
+    field: &str,
+    word: &str,
+    length: &str,
+    usage: &str,
+    tag: &str,
+    members: &[String],
+) {
+    let f = &c.command.fields[k];
+    let member = |text: &str| {
+        members
+            .iter()
+            .find(|x| x.eq_ignore_ascii_case(text))
+            .cloned()
+            .unwrap_or_else(|| text.to_string())
+    };
+    // Each value, its member's number (from 1), and the member.
+    let mut values = Vec::new();
+    let mut valid = String::new();
+    for (n, m) in f
+        .members
+        .iter()
+        .filter(|m| !m.values.is_empty())
+        .enumerate()
+    {
+        for (j, (v, _)) in m.values.iter().enumerate() {
+            values.push((v.clone(), n + 1, member(&m.name.text)));
+            valid.push_str(if j == 0 { "\n  - " } else { ", " });
+            valid.push_str(&format!("'{v}'"));
+        }
+    }
+    let chosen = values.iter().map(|v| v.1).max().unwrap_or(0);
+    let found = format!("command_found_{tag}__count_i");
+    let ambiguous = format!("command_ambiguous_{tag}__flag");
+    w.line(&format!("start context_command_value_{tag} {{"));
+    w.line(&format!(
+        "variable {found} range 0 .. {} := 0;",
+        number(chosen as i128, "count_i")
+    ));
+    w.line(&format!("variable {ambiguous} := false;"));
+    for (i, (v, _, m)) in values.iter().enumerate() {
+        w.line(&format!(
+            "start context_command_exact_{tag}_{i} if (({length}) == {}) and command_starts_value__flag({word}, {}) {{",
+            number(v.len() as i128, "count_i"),
+            literal(v)
+        ));
+        w.line(&format!("{field} := {m};"));
+        w.line(&format!("leave context_command_value_{tag};"));
+        w.line(&format!("}} end context_command_exact_{tag}_{i};"));
+    }
+    for (i, (v, n, _)) in values.iter().enumerate() {
+        let n = number(*n as i128, "count_i");
+        w.line(&format!(
+            "start context_command_prefix_{tag}_{i} if command_starts_value__flag({word}, {}) {{",
+            literal(v)
+        ));
+        w.line(&format!(
+            "{ambiguous} := {ambiguous} or (({found} != 0) and ({found} != {n}));"
+        ));
+        w.line(&format!("{found} := {n};"));
+        w.line(&format!("leave context_command_prefix_{tag}_{i};"));
+        w.line(&format!("}} end context_command_prefix_{tag}_{i};"));
+    }
+    w.line(&format!(
+        "start context_command_bad_{tag} if {ambiguous} or ({found} == 0) {{"
+    ));
+    w.line(&format!(
+        "command_write_bad_argument(COMMAND_PROGRAM__TEXT, {ambiguous}, {word}, {}, {});",
+        literal(&shown(c, k)),
+        literal(&valid)
+    ));
+    w.line(&format!("return {usage};"));
+    w.line(&format!("}} end context_command_bad_{tag};"));
+    let mut done = Vec::new();
+    for (_, n, m) in &values {
+        if done.contains(n) {
+            continue;
+        }
+        done.push(*n);
+        w.line(&format!(
+            "start context_command_chosen_{tag}_{n} if {found} == {} {{",
+            number(*n as i128, "count_i")
+        ));
+        w.line(&format!("{field} := {m};"));
+        w.line(&format!("leave context_command_value_{tag};"));
+        w.line(&format!("}} end context_command_chosen_{tag}_{n};"));
+    }
+    w.line(&format!("leave context_command_value_{tag};"));
+    w.line(&format!("}} end context_command_value_{tag};"));
+}
+
 /// The literal of a bare value, as the field's kind holds it.
 fn bare_value(c: &Checked, k: usize, d: &Default) -> String {
     match (&c.kinds[k], d) {
@@ -536,7 +695,9 @@ fn store(
     };
     match &c.kinds[k] {
         Kind::Flag => w.line(&format!("{field} := true;")),
-        Kind::Choice(..) => {}
+        Kind::Choice(_, members) => {
+            store_member(w, c, k, &field, word, length, usage, tag, members)
+        }
         Kind::Whole {
             unit, low, high, ..
         } => {
@@ -1125,6 +1286,38 @@ pub fn main_procedure(
             }
             Act::Member(k, m) => {
                 w.line(&format!("{target}.{} := {m};", cmd.fields[*k].name.text));
+            }
+            Act::Adds(k, j) => {
+                let field = format!("{target}.{}", cmd.fields[*k].name.text);
+                if let Kind::Words(ListRecord {
+                    items,
+                    count,
+                    capacity,
+                    word: record,
+                    ..
+                }) = &c.kinds[*k]
+                {
+                    w.line(&format!(
+                        "start context_command_adds_full_{a} if {field}.{count} >= {} {{",
+                        number(*capacity, "count_i")
+                    ));
+                    w.line(&format!(
+                        "{}(COMMAND_PROGRAM__TEXT, {});",
+                        usage_writer(c),
+                        literal(&format!(
+                            "{} given more than {capacity} times",
+                            shown(c, *k)
+                        ))
+                    ));
+                    w.line(&format!("return {usage};"));
+                    w.line(&format!("}} end context_command_adds_full_{a};"));
+                    w.line(&format!(
+                        "{field}.{items}[first + {field}.{count}] := command_text_word_of_{r}__{r}({});",
+                        literal(&cmd.fields[*k].adds[*j].word),
+                        r = record.record
+                    ));
+                    w.line(&format!("{field}.{count} := {field}.{count} + 1__count_i;"));
+                }
             }
             // Refused where its name is read.
             Act::Unsupported => {}

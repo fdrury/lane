@@ -6099,7 +6099,9 @@ covers them).
   kind: a flag (`__flag`, no value); a whole number with a range, read
   in decimal and checked against it (`invalid` gives GNU's words for one
   that doesn't fit); a choice, whose members list the options that
-  choose them, the last one given winning; a character (`__character`,
+  choose them, the last one given winning, or the words the option's
+  own value names them by (`--to=si`, read as GNU's `argmatch` reads it,
+  LN-2154); a character (`__character`,
   one ASCII byte) or a named text type (`type label is text[64__count_i];`,
   ASCII, LN-2145); a **word**, a record of a byte array and how many
   bytes are used; a **list** of words, a record of an array of words and
@@ -6107,7 +6109,9 @@ covers them).
   array of whole numbers with a range and how many are used. A list
   option takes each time it is given; a list positional takes the words
   left over, and single positionals before and after it are filled from
-  the left; `hidden;` leaves a positional out of the usage line. A field
+  the left; `hidden;` leaves a positional out of the usage line; `adds
+  "x2" { short "-x"; }` on a list makes `-x` add `x2` to it, in order
+  with the option's own values, as `od -x` is `od -t x2` (LN-2155). A field
   is given its `default` when absent, or is nullable (`_n`, null when
   absent), or must be given: `missing "..."` names GNU's words when it
   isn't (LN-2144). `bare VALUE;` lets an option's value be left off,
@@ -6115,7 +6119,8 @@ covers them).
   `getopt_long` reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`,
   `--lines 5`, and an unambiguous prefix (`--li`); options anywhere
   before `--`; `-` a word; `obsolete "-NUM"` for `-5`, and for a digit
-  in a cluster (`fold -s12`, LN-2125); and `-5` a number when no option
+  in a cluster (`fold -s12`, LN-2125), on an option that may have no
+  other name (`fmt -72`, LN-2156); and `-5` a number when no option
   could be it (LN-1861). `options before operands;` stops reading
   options at the first positional word, as GNU's `tr` does, and `options
   none;` reads none, as GNU's `echo` (LN-2140). `unsupported { short
@@ -6132,7 +6137,7 @@ covers them).
   its record, or one too many for a list, is a usage error (LN-1859).
   The compiler writes the main procedure, in Lane, and renames the
   program's own (`stage0/src/command/`), so every engine runs the same
-  code. Problems in a command are L1240 to L1250 and L1252. Not built
+  code. Problems in a command are L1240 to L1250 and L1252 to L1254. Not built
   yet: outcome options and fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay

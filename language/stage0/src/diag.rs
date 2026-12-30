@@ -4542,9 +4542,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and dashes. Several `long` lines are aliases (`--quiet` and `--silent`). No two \
       options of a command share a name, and none is `--help` or `--version`, which every \
       command with options has, written from its declaration (LN-243). A positional field \
-      has no names. A choice option has no names of its own: each member an option \
-      chooses names it, and is a member of the choice. Long names may be shortened to any \
-      prefix only one option starts with, as GNU's are (LN-241).",
+      has no names. A choice option's members are chosen by options of their own, each \
+      naming it (`ALWAYS__COLOUR_MODE { short \"-a\"; }`), or by the option's own value \
+      when its members have `value` words (L1253). An option with only `obsolete` has no \
+      name: it is read only as `-5`. Long names may be shortened to any prefix only one \
+      option starts with, as GNU's are (LN-241).",
     ),
     (
         "L1243",
@@ -4641,7 +4643,32 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `--width` alone takes VALUE and `--width=8` takes 8. A value is then never taken from \
       the next word, so `-w 8` is `-w` and a positional word `8`, as in GNU. `--help` writes \
       it `-w[N]` or `--width[=N]`. Only an option with a value has one, and it fits the \
-      field: a number in its range, a text no longer than its word, one character.",
+      field: a number in its range, a text no longer than its word, one character, a \
+      member of a choice.",
+    ),
+    (
+        "L1253",
+        "A choice option that takes a value",
+        "A choice option with names of its own takes a value that names a member, as GNU's \
+      `numfmt --to=si` and `ls --format=long`: each member lists the words that choose it, \
+      `SI__SCALE { value \"si\"; }`, and may also have options of its own (`-l` for \
+      `--format=long`), the last one given winning. The value is read as GNU's `argmatch` \
+      reads it: the word itself, else the start of one member's words (`--to=i` starts \
+      `iec` and `iec-i`, so it is ambiguous). Anything else is GNU's usage error \"invalid \
+      argument 'x' for '--to'\" (or \"ambiguous argument\"), then \"Valid arguments are:\" and \
+      the words, a member's words on one line, then the \"Try\" line, as soon as the option \
+      is read. Names on a choice option need a member with a `value`, values need the \
+      option's names, and a value is a word of ASCII letters, digits, and signs that no \
+      other member has (LN-2154).",
+    ),
+    (
+        "L1254",
+        "Options that add a word to a list",
+        "`adds \"x2\" { short \"-x\"; }` on an option that holds a list of words makes `-x` \
+      add the word `x2` to that list, in order with the option's own values, as GNU's \
+      `od -x` is `od -t x2`: `od -x -t c` gives the list `x2`, `c`. Only a list of words \
+      has `adds`, the word fits its word record, and an option (a `short` or a `long`) adds \
+      it. `--help` writes the line as \"same as -t x2\" unless it has a `help` (LN-2155).",
     ),
     (
         "L1259",

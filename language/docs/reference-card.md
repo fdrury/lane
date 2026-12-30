@@ -146,7 +146,7 @@ function parsed__parsed_leg(line__log_line);
   flights__flights_status(arguments__flights_command)` reads `arguments__flights_command.verbose__flag`;
   the words are read as GNU's tools read them, with usage errors, `--help`, and `--version`
   written for it, and the program writes its own with `write_usage_error("...")` (LN-198,
-  L1240 to L1250, L1252).
+  L1240 to L1250, L1252 to L1254).
 - A program's other starts have short names in its bakery block (LN-1107, L0895):
   `program 2026::day07 {` with `main: solve,`, `main_example: example,` and
   `test_check: check__verdict,`. `lane run day07.lane` runs `solve`, `--main check` runs

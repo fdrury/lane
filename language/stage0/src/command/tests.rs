@@ -698,6 +698,155 @@ fn options_first_unsupported_names_and_digits_in_clusters() {
     assert_eq!(shown[8], "main: option -z is not supported yet\n2");
 }
 
+/// A choice option that takes a value naming a member, read as GNU's
+/// `argmatch` reads it (LN-2154); options that add a word of their own to a
+/// list, in order (LN-2155); and an option with only `obsolete` (LN-2156),
+/// on every engine.
+#[test]
+fn values_that_name_members_words_options_add_and_bare_obsolete() {
+    let command = "choice scale {
+    NONE__SCALE,
+    SI__SCALE,
+    IEC__SCALE,
+    IEC_I__SCALE,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option to__scale {
+        long \"--to\";
+        short \"-t\";
+        placeholder \"UNIT\";
+        help \"scale to UNIT\";
+        default NONE__SCALE;
+        bare SI__SCALE;
+        NONE__SCALE {
+            value \"none\";
+        }
+        SI__SCALE {
+            value \"si\";
+            value \"thousands\";
+            short \"-k\";
+        }
+        IEC__SCALE {
+            value \"iec\";
+        }
+        IEC_I__SCALE {
+            value \"iec-i\";
+        }
+    }
+    option formats__words {
+        short \"-f\";
+        placeholder \"TYPE\";
+        adds \"x2\" {
+            short \"-x\";
+        }
+        adds \"c\" {
+            short \"-c\";
+            long \"--characters\";
+            help \"characters\";
+        }
+    }
+    option width__count_i range 0 .. 99__count_i {
+        obsolete \"-NUM\";
+        placeholder \"WIDTH\";
+        default 0;
+        help \"an older form of the width\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_to on arguments__main_command.to__scale {
+        NONE__SCALE {
+            write_output(\"none\\n\");
+            leave context_to;
+        }
+        SI__SCALE {
+            write_output(\"si\\n\");
+            leave context_to;
+        }
+        IEC__SCALE {
+            write_output(\"iec\\n\");
+            leave context_to;
+        }
+        IEC_I__SCALE {
+            write_output(\"iec-i\\n\");
+            leave context_to;
+        }
+    } end context_to;
+    start loop_formats for format__word in arguments__main_command.formats__words.items__word[first .. first + (arguments__main_command.formats__words.count__count_i - 1__count_i)] {
+        write_output(format__word.bytes__byte[first .. first + (format__word.size__count_i - 1__count_i)]);
+        write_output(\"|\");
+        restart loop_formats;
+    } end loop_formats;
+    write_output(\"width {arguments__main_command.width__count_i}\\n\");
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "members",
+        command,
+        src,
+        &[
+            &[],
+            &["--to=iec"],
+            &["--to=iec-", "-tn"],
+            &["--to=th"],
+            &["--to=i"],
+            &["--to=x", "--bogus"],
+            &["-k", "--to=none", "-k"],
+            &["--to"],
+            &["-x", "-f", "a", "--char"],
+            &["-12", "-x"],
+            &["--to="],
+            &["--help"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    let valid = "Valid arguments are:\n  - 'none'\n  - 'si', 'thousands'\n  - 'iec'\n  - 'iec-i'\nTry 'main --help' for more information.\n2";
+    assert_eq!(shown[0], "none\nwidth 0\n0");
+    assert_eq!(shown[1], "iec\nwidth 0\n0");
+    assert_eq!(shown[2], "none\nwidth 0\n0");
+    assert_eq!(shown[3], "si\nwidth 0\n0");
+    assert_eq!(
+        shown[4],
+        format!("main: ambiguous argument 'i' for '--to'\n{valid}")
+    );
+    assert_eq!(
+        shown[5],
+        format!("main: invalid argument 'x' for '--to'\n{valid}")
+    );
+    assert_eq!(shown[6], "si\nwidth 0\n0");
+    assert_eq!(shown[7], "si\nwidth 0\n0");
+    assert_eq!(shown[8], "none\nx2|a|c|width 0\n0");
+    assert_eq!(shown[9], "none\nx2|width 12\n0");
+    assert_eq!(
+        shown[10],
+        format!("main: ambiguous argument '' for '--to'\n{valid}")
+    );
+    let help = &shown[11];
+    assert!(
+        help.contains("  -t, --to[=UNIT]          scale to UNIT\n"),
+        "{help}"
+    );
+    assert!(help.contains("  -k\n"), "{help}");
+    assert!(
+        help.contains("  -x                       same as -f x2\n"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  -c, --characters         characters\n"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  -WIDTH                   an older form of the width\n"),
+        "{help}"
+    );
+}
+
 /// The values LN-1854 lists: a character, a named text type, repeated
 /// numbers, an option that must be given (`missing`), and values that may
 /// be left off (`bare`), on every engine.
@@ -1038,6 +1187,41 @@ fn bad_declarations_are_refused() {
     assert_eq!(codes(&with(quiet), nothing), vec!["L1246"]);
     // A clean one has none.
     assert!(codes(&with(quiet), main).is_empty());
+    // A choice option with a value (LN-2154): names need a member's
+    // `value`, values need names, and no two members share a word.
+    let scale = "    option colour__colour_mode {\n        long \"--colour\";\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            short \"-n\";\n        }\n    }\n";
+    assert_eq!(codes(&with(scale), main), vec!["L1253"]);
+    let unnamed = "    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            value \"never\";\n        }\n    }\n";
+    assert_eq!(codes(&with(unnamed), main), vec!["L1253"]);
+    let twice = "    option colour__colour_mode {\n        long \"--colour\";\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            value \"no\";\n        }\n        AUTO__COLOUR_MODE {\n            value \"no\";\n        }\n    }\n";
+    assert_eq!(codes(&with(twice), main), vec!["L1253"]);
+    // `adds` (LN-2155): only on a list of words, with a word it holds.
+    let on_flag = "    option quiet__flag {\n        short \"-q\";\n        adds \"x\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(on_flag), main), vec!["L1254"]);
+    let too_long = "    option all__words {\n        short \"-e\";\n        adds \"abcdefghijklmnopq\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(too_long), main), vec!["L1254"]);
+    // A command with an error of its own: the program's call of
+    // `write_usage_error` adds no second error (LN-2150).
+    let calling = "procedure main__main_status(arguments__main_command) {\n    write_usage_error(\"x\");\n    return SUCCESS__MAIN_STATUS;\n} end main__main_status;\n";
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        short \"q\";\n    }\n"),
+            calling
+        ),
+        vec!["L1242"]
+    );
+    // A control character in a default or a bare value is written back as
+    // its escape (LN-2151).
+    let escaped = "    option colour__word {\n        long \"--colour\";\n        default \"\\e[1m\";\n        bare \"\\a\\r\\f\\v\\b\";\n    }\n";
+    assert_eq!(codes(&with(escaped), main), Vec::<&str>::new());
+    // The written parser's names don't clash with the program's own
+    // (LN-2149): `split` has a constant `LETTERS__TEXT`.
+    let clashing = "constant LETTERS__TEXT := \"abc\";\nconstant WORD__BYTE := to_byte(\"a\");\nconstant PROGRAM__TEXT := \"x\";\nconstant MESSAGE__TEXT := \"m\";\nconstant AT__COUNT_I := 0__count_i;\n";
+    let words = "    option quiet__flag {\n        short \"-q\";\n    }\n    option name__word_n {\n        short \"-n\";\n    }\n    positional rest__words {\n        placeholder \"FILE\";\n    }\n";
+    assert_eq!(
+        codes(&with(words), &format!("{clashing}{main}")),
+        Vec::<&str>::new()
+    );
 }
 
 /// A command's diagnostic names its recipe, and each new code has an
@@ -1055,7 +1239,7 @@ fn command_diagnostics_name_the_recipe_and_are_explained() {
     assert_eq!(d.span.line, lines + 3);
     for code in [
         "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1247", "L1248", "L1249",
-        "L1250", "L1252", "L1259",
+        "L1250", "L1252", "L1253", "L1254", "L1259",
     ] {
         assert!(crate::diag::explain(code).is_some(), "{code}");
     }
