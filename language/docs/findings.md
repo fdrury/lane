@@ -165,7 +165,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: fixed (b4881d8, 6f9c7f7, 16bc79d, c99d297, HASHALL), as decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression is built (HASHALL): `parsing::f(x)`, `common::parsing::LIMIT__COUNT_I`, `parsing::greet();`; the path is the end of one imported module's path (L1381 for none, L1382 for two), and the item is on that `use` line by its name in the file (L1383); it means what the name alone means, so the engines are unchanged; the lexer reads `::` with no space as one symbol, in `use` paths and the bakery too. What a qualified name may reach is LN-2206, holes LN-2207, stage 1 LN-2208
+- Status: fixed (b4881d8, 6f9c7f7, 16bc79d, c99d297, 65e7cec), as decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression is built (65e7cec): `parsing::f(x)`, `common::parsing::LIMIT__COUNT_I`, `parsing::greet();`; the path is the end of one imported module's path (L1381 for none, L1382 for two), and the item is on that `use` line by its name in the file (L1383); it means what the name alone means, so the engines are unchanged; the lexer reads `::` with no space as one symbol, in `use` paths and the bakery too. What a qualified name may reach is LN-2206, holes LN-2207, stage 1 LN-2208
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -4202,7 +4202,7 @@ library in one image need two reviews and can disagree. Recommended:
 
 
 #### LN-1340: Renaming a type with `as`
-- Status: fixed (HASHALL), as decided (owner, 2026-12-02, (b)): a type a module's `.liner` declares may be renamed with `as` on its `use` line, `{ text_span as span }`, and every name of the importing file whose unit is the type (values, nullable ones, collections' items, keys and values, routines, choice members, and the type's name alone) is written with the new name and mapped back to the type's own name, token by token, before the file is checked and merged (`type_alias.rs`); the `use` line loses the type's `as`, and an item's `as` that differs only by the type; on the VM and natively. A new name with `__`, the same as the old, another type's new name, or a type the file's recipes declare is L1384; a unit is still not renamed (L0260). Messages name the type by its own name (LN-2209); a module's `.liner` names it so too (LN-2210)
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): a type a module's `.liner` declares may be renamed with `as` on its `use` line, `{ text_span as span }`, and every name of the importing file whose unit is the type (values, nullable ones, collections' items, keys and values, routines, choice members, and the type's name alone) is written with the new name and mapped back to the type's own name, token by token, before the file is checked and merged (`type_alias.rs`); the `use` line loses the type's `as`, and an item's `as` that differs only by the type; on the VM and natively. A new name with `__`, the same as the old, another type's new name, or a type the file's recipes declare is L1384; a unit is still not renamed (L0260). Messages name the type by its own name (LN-2209); a module's `.liner` names it so too (LN-2210)
 - Source: building LN-668, 2026-11-30
 - Rules: R119, R31; LN-1011, LN-1317, LN-470
 
@@ -4480,7 +4480,7 @@ Options: (a) as built; (b) an `index` number is refused everywhere but
 which keeps R99's rule whole.
 
 #### LN-1400: A named fixed-point number in a product is a `count`
-- Status: fixed (HASHALL), as decided (owner, 2026-12-02): a named fixed-point number in `*` or `/` keeps its unit, at the delta its digits give (`2.5__volts_q` is volts at delta 0.1), stored as that many steps, as a constant of its value would be; the product is rounded once where it is stored, and its unit is checked there; on the VM and natively. Whether zeros after the point count is LN-2211
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): a named fixed-point number in `*` or `/` keeps its unit, at the delta its digits give (`2.5__volts_q` is volts at delta 0.1), stored as that many steps, as a constant of its value would be; the product is rounded once where it is stored, and its unit is checked there; on the VM and natively. Whether zeros after the point count is LN-2211
 - Source: building LN-1144, 2026-11-30
 - Rules: R108; LN-108, LN-1144
 
@@ -10439,7 +10439,7 @@ known to be a float. `to_float(x)` is now a float in its argument's
 unit, so a hole of it takes a float's format.
 
 #### LN-1346: `lane units` doesn't list conversions between fixed point and floats
-- Status: fixed (HASHALL), as decided (owner, 2026-12-02, (b)): `lane units` lists, in source order, each `to_float` (its unit, the delta, binary64 or binary32, and exact while its steps fit 53 or 24 bits when the delta is binary, else rounded once to nearest even) and each `to_fixed` (its method, its destination and the destination's delta), after the unit conversions; read from the program as lowered, where both have names of their own. Whether to work out exactness from the value's range is LN-2204
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): `lane units` lists, in source order, each `to_float` (its unit, the delta, binary64 or binary32, and exact while its steps fit 53 or 24 bits when the delta is binary, else rounded once to nearest even) and each `to_fixed` (its method, its destination and the destination's delta), after the unit conversions; read from the program as lowered, where both have names of their own. Whether to work out exactness from the value's range is LN-2204
 - Source: building LN-923, 2026-11-30
 - Rules: R25; LN-923
 
@@ -11117,7 +11117,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: fixed (HASHALL), as decided (owner, 2026-12-02): one option, `--checks needed|all|none`, on `lane check`, `run`, `build`, `timing`, `ir` and `fpga`, `needed` the default (`checks_option.rs`). `all` keeps every check, recorded as kept in the IR, and audits: a check the ranges proved that fails is L1090 on the VM, so there is no separate audit mode. `none` is the proven build, refused while a check is unproven (L0853). `--proven`, `--keep-checks` and `--audit-checks` are refused, naming the new spelling (LN-2200); `lane help`, `lane explain`, the card and the design notes (5.2a) use it. Which commands take which values is LN-2201; a native build with `all` reports a proved check's failure by its own code, not L1090 (LN-2202); the debugger's two settings are LN-2203
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): one option, `--checks needed|all|none`, on `lane check`, `run`, `build`, `timing`, `ir` and `fpga`, `needed` the default (`checks_option.rs`). `all` keeps every check, recorded as kept in the IR, and audits: a check the ranges proved that fails is L1090 on the VM, so there is no separate audit mode. `none` is the proven build, refused while a check is unproven (L0853). `--proven`, `--keep-checks` and `--audit-checks` are refused, naming the new spelling (LN-2200); `lane help`, `lane explain`, the card and the design notes (5.2a) use it. Which commands take which values is LN-2201; a native build with `all` reports a proved check's failure by its own code, not L1090 (LN-2202); the debugger's two settings are LN-2203
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -12177,7 +12177,7 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 `!`, `%`, `+=`, `++`, `let`, `fn`, `while` get exact fixes; `&&`, `||` get "unexpected character"; `struct`, `enum`, `import`, `break`, `continue`, `**`, `?:`, `<>`, `for i in 0 .. 10` get generic syntax errors.
 
 #### LN-1481: `True` is accepted silently
-- Status: fixed (HASHALL), as decided (owner, 2026-12-02, (a)): a keyword not in lower case is L1380, a warning whose help gives the lower-case word, as a name's case is (L0901, L0902, L0906): `True` is `true`, warned of; a word that isn't a keyword where it stands is a name, and isn't warned of; `lane explain L1380`, R93, design notes 4.2, the card and `lane help` say so. No program, recipe, spec or bakery in the repo had one (the grammar test lexes each, and fails on any lexer diagnostic). Compared: Ada and Pascal accept `True` silently; C, Rust and Python read it as another word. Stage 1's lexer is LN-2205
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (a)): a keyword not in lower case is L1380, a warning whose help gives the lower-case word, as a name's case is (L0901, L0902, L0906): `True` is `true`, warned of; a word that isn't a keyword where it stands is a name, and isn't warned of; `lane explain L1380`, R93, design notes 4.2, the card and `lane help` say so. No program, recipe, spec or bakery in the repo had one (the grammar test lexes each, and fails on any lexer diagnostic). Compared: Ada and Pascal accept `True` silently; C, Rust and Python read it as another word. Stage 1's lexer is LN-2205
 - Source: help audit, 2026-11-30
 - Rules: K11, L0901, L1380
 
@@ -15326,7 +15326,7 @@ LN-1346, LN-1334, LN-006's module-qualified names, LN-1340 and LN-1400),
 2026-12-30.
 
 #### LN-2200: The options `--checks` replaced are refused, not kept as other spellings
-- Status: decision needed (built as (a), HASH1334)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1334, 2026-12-30
 - Rules: R27, R115; LN-1334, LN-1129
 
@@ -15341,7 +15341,7 @@ deprecated flag and later removes it; Lane has no outside users to break
 yet. Recommended: (a).
 
 #### LN-2201: Which commands take which values of `--checks`
-- Status: decision needed (built as (a), HASH1334)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1334, 2026-12-30
 - Rules: R115; LN-1334
 
@@ -15376,7 +15376,7 @@ site L1090's message. Not built here, to keep this build out of native
 code and the IR text, which the ARM, WebAssembly and stage 1 work share.
 
 #### LN-2203: The debugger keeps two settings for what `--checks all` does
-- Status: decision needed (built as (a), HASH1334)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1334, 2026-12-30
 - Rules: LN-1334, LN-1595
 
@@ -15388,7 +15388,7 @@ line has, with the two retired. Example: a `launch.json` with `"checks":
 "all"`. Recommended: (b), in the editors' next change.
 
 #### LN-2204: `lane units` says when a `to_float` is exact, not whether this one is
-- Status: decision needed (built as (a), HASH1346)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1346, 2026-12-30
 - Rules: R25; LN-1346, LN-923
 
@@ -15413,7 +15413,7 @@ reads `True` as `true` with no warning. Left for the stage 1 work, which
 is being built at the same time.
 
 #### LN-2206: What a module-qualified name may reach
-- Status: decision needed (built as (a), HASH006)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-006, 2026-12-30
 - Rules: R26, R119; LN-006, LN-668
 
@@ -15432,7 +15432,7 @@ and `parsing::digit_value__count_i("7")`, and refuses
 exception. Recommended: (a).
 
 #### LN-2207: A hole takes no module path
-- Status: decision needed (built as (a), HASH006)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-006, 2026-12-30
 - Rules: R21; LN-006, LN-1240
 
@@ -15457,7 +15457,7 @@ Stage 1's lexer still reads two colons, and its parser has no qualified
 name. Left for the stage 1 work, which is being built at the same time.
 
 #### LN-2209: Messages about a file that renames a type name the type by its own name
-- Status: decision needed (built as (a), HASH1340)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1340, 2026-12-30
 - Rules: R119; LN-1340
 
@@ -15473,7 +15473,7 @@ path (`a::TextSpan`), not by the `as` name. Recommended: (c), the
 message's own words for the file, and the type's own name beside them.
 
 #### LN-2210: A module's `.liner` names a type its body renames by the type's own name
-- Status: decision needed (built as (a), HASH1340)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1340, 2026-12-30
 - Rules: R43; LN-1340, LN-664
 
@@ -15488,7 +15488,7 @@ so both say `f__form`; (c) refuse a rename in a module body whose
 importers, who see the module's own names.
 
 #### LN-2211: A named fixed-point number's delta counts the zeros written after its point
-- Status: decision needed (built as (a), HASH1400)
+- Status: decision needed (built as (a), 65e7cec)
 - Source: building LN-1400, 2026-12-30
 - Rules: R108; LN-1400, LN-108
 
