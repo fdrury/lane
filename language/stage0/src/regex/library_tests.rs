@@ -574,3 +574,37 @@ fn a_byte_beyond_ascii_matches_only_dot_and_negated_sets() {
     );
     assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
 }
+
+/// `matches_basic` and `matches_extended` (LN-1837) on each case of
+/// `tests_patterns`: a flag that agrees with the matcher's search, on the
+/// VM and natively.
+#[test]
+fn matches_gives_whether_the_search_finds_one_on_every_engine() {
+    let mut src = String::from("procedure main(void) {\n");
+    let mut want = String::new();
+    for (flavour, pattern, texts) in crate::tests_patterns::CASES {
+        let Ok(p) = compile(pattern.as_bytes(), *flavour, false, super::INSTRUCTIONS_MAX) else {
+            continue;
+        };
+        let method = match flavour {
+            Flavour::Basic => "matches_basic",
+            Flavour::Extended => "matches_extended",
+        };
+        for text in *texts {
+            src.push_str(&format!(
+                "    start context_m{} if {}.{method}({}) {{\n        write_output(\"yes\\n\");\n        leave context_m{};\n    }} else {{\n        write_output(\"no\\n\");\n        leave context_m{};\n    }}\n    end context_m{};\n",
+                want.len(),
+                literal(text.as_bytes()),
+                literal(pattern.as_bytes()),
+                want.len(),
+                want.len(),
+                want.len()
+            ));
+            let found = p.search(text.as_bytes()).is_some();
+            assert_eq!(p.matches(text.as_bytes()), found);
+            want.push_str(if found { "yes\n" } else { "no\n" });
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
