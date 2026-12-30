@@ -404,7 +404,7 @@ procedure arrays(void) {
 - Every index of two or more dimensions names them in order: `grid[x: first, y: last]`;
   `grid.x.capacity()` is one dimension's length. A view is a window, read and written in place,
   from its first position to its last, both included (LN-010):
-  `t[first + i .. first + i + (LENGTH__COUNT_I - 1__count_i)]`, `t[first + i .. last]` (to the end), or
+  `t[first + i .. first + i + LENGTH__COUNT_I - 1__count_i]`, `t[first + i .. last]` (to the end), or
   a row, `grid[x: all, y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
   declares a range: `row__count_i[] range 0 .. 9__count_i`; never `frame__byte[8__count_i]`, L0413).
   A constant in a block may hold one: `constant LINE__TEXT := t[first + i .. last];`, the view
@@ -557,7 +557,7 @@ procedure io__flights_status(void) {
     // Copy standard input to standard output, a chunk at a time.
     start loop_read on read__read_result {
         DATA__READ_RESULT {
-            write_output(read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1__count_i)]);
+            write_output(read__read_result.data__byte[first .. first + read__read_result.size__count_i - 1__count_i]);
             read__read_result := read_chunk(standard_input());
             restart loop_read;
         }
@@ -646,7 +646,7 @@ encoding engine_frame engine_can {
 
 - An encoding starts with its frame `byte[N]`, its byte order, and its bit numbering. Pair
   them: Intel (DBC `@1`) is `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`
-  (`bits[first + k .. first + k + (n - 1)]` counts from each byte's low bit); Motorola (DBC `@0`) is
+  (`bits[first + k .. first + k + n - 1]` counts from each byte's low bit); Motorola (DBC `@0`) is
   `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (from byte 0's top bit; a DBC
   start bit `s` is position `((8 * (s / 8)) + 7) - (s mod 8)`). A mixed pair warns (L0321) and
   reads wrong values.

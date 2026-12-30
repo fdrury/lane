@@ -3080,7 +3080,7 @@ constant LABEL__TEXT := "volts";
   3 is outside 0..2"; for an empty array or view, "index 0 is outside an
   empty array", as Rust's message gives the length rather than an empty
   range). A lint
-  (L0907) suggests `x[last - (k - 1__count_i)]` for `x[first + (x.capacity() - k)]`.
+  (L0907) suggests `x[last - k + 1__count_i]` for `x[first + x.capacity() - k]`.
   `first` is 0 on every engine; each engine reads `last` as `.capacity() - 1`
   of what it indexes, so in stage 0 a call's result is computed once more
   for its length.
@@ -3275,7 +3275,7 @@ constant LABEL__TEXT := "volts";
   whatever the capacities. A character array compares with an array or
   view of its length only; text with characters compares through a
   window as long as the text (`row__character[first .. first +
-  (code__text.used() - 1)] == code__text`), and another length is L1011.
+  code__text.used() - 1] == code__text`), and another length is L1011.
 - **Time depends on the characters in use.** `find`, `==`, a hole and a
   copy touch the used part only; the worst case is the capacity, so a
   timing bound (WCET) stays what it was, and the average gets better.
@@ -3460,17 +3460,17 @@ constant LABEL__TEXT := "volts";
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
-`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]` is a
+`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + DATE_LENGTH__COUNT_I - 1__count_i]` is a
 window of `DATE_LENGTH__COUNT_I` elements starting `DATE__COUNT_I`
 after the first position; `line__text[first + DATE__COUNT_I .. last]`
 runs to the end (R108 names both numbers). Both ends are positions,
 written from an anchor (R99), and both are in the view, as in Ada's
 slices (`S (7 .. 13)`) and unlike Rust's `s[6..13]`, which leaves its
 end out (LN-010). A view of one element ends where it starts, and an
-empty view one before (`[first + i .. first + (i - 1__count_i)]`); an end
+empty view one before (`[first + i .. first + i - 1__count_i]`); an end
 further back, known when compiling, is L0232. The compiler works out
 the length, `end - start + 1`, term by term, so what both ends repeat
-cancels and `[first + i .. first + i + (n - 1__count_i)]` has the length `n`
+cancels and `[first + i .. first + i + n - 1__count_i]` has the length `n`
 itself. The form before LN-010, `[first + 6__count_i for 7__count_i]` and `[first + 6
 for all]`, is L0231, whose help gives the end to write.
 
@@ -3516,7 +3516,7 @@ dimension, rather than NumPy's views that outlive the expression.
   module-level constant, returned, or made from a single value (L0823).
 - **A constant in a block may hold a view (LN-1103, LN-460):**
   `constant LINE__TEXT := input__text[first + span.start__count_i ..
-  first + span.start__count_i + (span.length__count_i - 1)];` names the
+  first + span.start__count_i + span.length__count_i - 1];` names the
   view for the rest of its block, so a view used twice is written once.
   It has the view's shape: a dimension per range,
   each of the view's length, known when compiling when the bracket's
@@ -3745,7 +3745,7 @@ searches of 10.6a:
 - `t.find(other)` gives the first position of `other` in `t` (`_i_n`), or
   null;
 - `t.find_last(other)` gives the last position of `other` in `t`
-  (`_i_n`), or null: `line__text[first .. first + (BRACKET__COUNT_I - 1__count_i)].find_last("-")`;
+  (`_i_n`), or null: `line__text[first .. first + BRACKET__COUNT_I - 1__count_i].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
   whole number (null if there are no digits, or if they don't fit 64
@@ -3818,7 +3818,7 @@ constant TWICE__BACKTRACKED_MATCH :=
   `groups__pattern_span_n[9]`, each group's `pattern_span` (`at__index_i`
   and `length__count_i`) in the order its opening parenthesis comes, null
   for a group that took no part or that the pattern doesn't have. Group
-  `k` is `groups__pattern_span_n[first + (k - 1)]`.
+  `k` is `groups__pattern_span_n[first + k - 1]`.
 - **Leftmost-longest** (POSIX): the match that starts first, and of
   those the longest, so `"xab".find_extended("a|ab")` is `ab`, where
   Perl, Rust's `regex`, RE2 and Go's `regexp` by default give `a`. The
@@ -3900,7 +3900,7 @@ and its comparisons are in
 ```
 c__count_i := a__count_i + b__count_i;
 hot__flag := temperature__count_i > LIMIT__COUNT_I;
-lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all];
+lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + WIDTH__COUNT_I - 1, y: all] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + WIDTH__COUNT_I - 1, y: all];
 constant LIT__COUNT_I := lit__flag.count_of(true);
 limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
 ```
@@ -6014,7 +6014,7 @@ covers them).
   carries both the bytes and how many were filled:
   `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 ..
   65_536)`, so a read is used as
-  `read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1__count_i)]`.
+  `read__read_result.data__byte[first .. first + read__read_result.size__count_i - 1__count_i]`.
   POSIX's `read`, Rust's `Read::read`, and Go's `Read` fill a buffer the
   caller passes and return the count; Ada's `Read` gives the last index
   filled through an `out` parameter. Lane's parameters are read-only and

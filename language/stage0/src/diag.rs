@@ -544,7 +544,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       position to their last, both included and both counted from an anchor (R99, \
       LN-010): `line__text[first + 6__count_i .. first + 12__count_i]` is 7 characters, `line__text[first + \
       6__count_i .. last]` runs to the end, and `bits[first + 3 .. first + 14]` is 12 bits. A view \
-      of `n` from `first + i` ends at `first + i + (n - 1__count_i)`; an empty one ends one before \
+      of `n` from `first + i` ends at `first + i + n - 1__count_i`; an empty one ends one before \
       it starts. The form before, `[first + 6__count_i for 7__count_i]` and `[first + 6__count_i for all]`, wrote a \
       length after `for`. The help gives the end to write. Ada slices are `S (7 .. 13)`, \
       the end included; Rust's `&s[6..13]` leaves it out; Python's `s[6:13]` too.",
@@ -554,7 +554,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view's end before its start",
         "A view's end is its last position, included (LN-010), so a view of one element \
       ends where it starts, `x[first + i .. first + i]`, and an empty view ends one before \
-      it starts, `x[first + i .. first + i - 1__count_i]` written `x[first + i .. first + (i - 1__count_i)]`. \
+      it starts, `x[first + i .. first + i - 1__count_i]`. \
       An end further back than that, known when compiling, is this error; one known only \
       when the program runs stops it (L1001). Fix: write the end from the same anchor as \
       the start, at or after one before it.",
@@ -882,9 +882,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0907",
         "Counting back from the end by hand (warning)",
-        "`x[first + (x.capacity() - 1__count_i)]` and `x[first + (x.capacity() - k)]` count back from the \
+        "`x[first + x.capacity() - 1__count_i]` and `x[first + x.capacity() - k]` count back from the \
       end by hand, naming the array twice; a different array, or `.used()` for `.capacity()`, \
-      is an easy slip. Write `x[last]` and `x[last - (k - 1__count_i)]` instead (R99): `last` is \
+      is an easy slip. Write `x[last]` and `x[last - k + 1__count_i]` instead (R99): `last` is \
       the last position of exactly what is indexed. (Without `first +`, `x[x.capacity() - k]` \
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
@@ -896,8 +896,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       is one array operation (LN-590, LN-597): `start loop_add if loop_add.restarts() < \
       N__COUNT_I { c__count_i[first + loop_add.restarts()] := a__count_i[first + \
       loop_add.restarts()] + 1__count_i; restart loop_add; } end loop_add;` is \
-      `c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. \
-      first + (N__COUNT_I - 1__count_i)] + 1__count_i;`. The array form has no counter, \
+      `c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. \
+      first + N__COUNT_I - 1__count_i] + 1__count_i;`. The array form has no counter, \
       no bound to prove, and one statement to cover. A warning, never an error, on in \
       every build; it flags only loops whose array form gives the same results (no early \
       exit, no condition on an element, no element read at another position, the counter \
@@ -1726,7 +1726,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whose size is known whatever the program does, so the program would always stop \
       there (L1001) (R100, LN-1487): `xs__count_i[first + 5__count_i]` and \
       `xs__count_i[last + 1__count_i]` of a 3-element array, or `xs__count_i[first .. \
-      first + (LONG__COUNT_I - 1__count_i)]` of a 2-element array, with `LONG__COUNT_I` \
+      first + LONG__COUNT_I - 1__count_i]` of a 2-element array, with `LONG__COUNT_I` \
       larger than 2 (LN-431). It is the position's form of L0724. GNAT compiles Ada's `X \
       (1 .. 10)` of a 5-element array with a warning that `Constraint_Error` will be \
       raised; Rust refuses `a[10]` of a 5-element array (the `unconditional_panic` lint) \
@@ -1777,7 +1777,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       dimension 2\" after it in an array of more than one (dimensions counted from 1, in \
       the order they are declared). Lengths stay counts: \"the view from first + 4, 2 \
       long, goes past the end of an array of 5\". Or a view \
-      (`line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, R84) reached past its end: a view needs `first` <= \
+      (`line__text[first + at__count_i .. first + at__count_i + WIDTH__COUNT_I - 1__count_i]`, R84) reached past its end: a view needs `first` <= \
       start and start + length <= the array's length. The prover will rule this out at \
       compile time; stage 0 checks it while running.",
     ),
@@ -2941,7 +2941,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0823",
         "View misuse",
         "A view (R84) is a window into an array: `line__text[first + at__count_i .. first + \
-      at__count_i + (WIDTH__COUNT_I - 1__count_i)]` is the `WIDTH__COUNT_I` elements \
+      at__count_i + WIDTH__COUNT_I - 1__count_i]` is the `WIDTH__COUNT_I` elements \
       from `at__count_i` after `first`, and `line__text[first + at__count_i .. last]` \
       runs to the end. An array of more dimensions names each one (R56), in declaration \
       order: a position drops its dimension, a range keeps it, and `all` keeps it whole: \
@@ -3012,7 +3012,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`first` and `last` are the first and last positions of what is indexed (R99): \
       `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1__count_i]`, `grid[x: first + i, \
       y: last]` (each dimension its own), and a view's start, `line__text[last - \
-      (WIDTH__COUNT_I - 1__count_i) .. last]`. `last` is the last position: on an array, \
+      WIDTH__COUNT_I + 1__count_i .. last]`. `last` is the last position: on an array, \
       its length minus one; on text, its last character in use (LN-231), since positions \
       are only inside the used part (`.used()` characters of `.capacity()`). They are \
       written only inside the brackets they belong to: they are positions, so a view to \
@@ -3047,7 +3047,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       never `x[first + (first + w) - 1__count_i]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
-      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, but its length is a count. \
+      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + WIDTH__COUNT_I - 1__count_i]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
       a key, so neither has an anchor. Positions that `find` and `index_of` give are \
       `index` values (LN-1013), their own anchor: `line__text[COMMA__INDEX_I + 1__count_i .. last]`, \

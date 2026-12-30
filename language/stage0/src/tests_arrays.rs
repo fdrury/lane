@@ -548,12 +548,12 @@ fn loops_that_are_array_operations_are_flagged() {
         (
             "    start loop_add if loop_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + loop_add.restarts()];\n        restart loop_add;\n    } end loop_add;\n",
             "L0928",
-            "total__count_i := total__count_i + a__count_i[first .. first + (N__COUNT_I - 1__count_i)].sum();",
+            "total__count_i := total__count_i + a__count_i[first .. first + N__COUNT_I - 1__count_i].sum();",
         ),
         (
             "    start loop_copy if loop_copy.restarts() < N__COUNT_I {\n        c__count_i[first + loop_copy.restarts()] := a__count_i[first + loop_copy.restarts()] + 1__count_i;\n        restart loop_copy;\n    } end loop_copy;\n",
             "L0927",
-            "c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. first + (N__COUNT_I - 1__count_i)] + 1__count_i;",
+            "c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. first + N__COUNT_I - 1__count_i] + 1__count_i;",
         ),
     ];
     for (lines, code, help) in flagged {

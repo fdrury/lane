@@ -1904,19 +1904,45 @@ impl Checker {
     /// R99: a position is written from an anchor, `first` or `last`,
     /// then optionally `+ term` or
     /// `- term`. L0827 otherwise, with the anchored form to write; L0907
-    /// for `first + (x.capacity() - k)`, which is `last - (k - 1__count_i)`.
+    /// for `first + x.capacity() - k`, which is `last - k + 1__count_i`.
     fn anchored(&mut self, of: &Expr, i: &Expr, tail: Tail) {
         if self.is_anchored(i) {
             self.position_in_count(of, i, tail);
-            if let ExprKind::Binary {
-                op: BinOp::Add,
-                lhs,
-                rhs,
-            } = &i.kind
-            {
-                if matches!(lhs.kind, ExprKind::First) {
-                    self.lint_length_index(of, rhs, i.span);
+            match &i.kind {
+                ExprKind::Binary {
+                    op: BinOp::Add,
+                    lhs,
+                    rhs,
+                } if matches!(lhs.kind, ExprKind::First) => {
+                    self.lint_length_index(of, rhs, i);
                 }
+                // `first + x.capacity() - k`, read left to right (LN-1655).
+                ExprKind::Binary {
+                    op: BinOp::Sub,
+                    lhs,
+                    rhs,
+                } => {
+                    if let ExprKind::Binary {
+                        op: BinOp::Add,
+                        lhs: anchor,
+                        rhs: length,
+                    } = &lhs.kind
+                    {
+                        if matches!(anchor.kind, ExprKind::First) {
+                            let inner = Expr {
+                                id: crate::ast::NodeId::NONE,
+                                span: i.span,
+                                kind: ExprKind::Binary {
+                                    op: BinOp::Sub,
+                                    lhs: length.clone(),
+                                    rhs: rhs.clone(),
+                                },
+                            };
+                            self.lint_length_index(of, &inner, i);
+                        }
+                    }
+                }
+                _ => {}
             }
             return;
         }
@@ -2107,7 +2133,7 @@ impl Checker {
         is_anchor(left)
     }
 
-    /// `x[x.capacity() - k]` written from `last`: `x[last - (k - 1__count_i)]`.
+    /// `x[x.capacity() - k]` written from `last`: `x[last - k + 1__count_i]`.
     fn last_form(&self, of: &Expr, index: &Expr) -> Option<String> {
         let ExprKind::Binary {
             op: BinOp::Sub,
@@ -2127,9 +2153,11 @@ impl Checker {
             ExprKind::Int(k) if k == "1" => "last".to_string(),
             ExprKind::Int(k) => match k.parse::<i64>() {
                 Ok(n) if n > 1 => format!("last - {}__count_i", n - 1),
-                _ => format!("last - ({k} - 1__count_i)"),
+                _ => format!("last - {k} + 1__count_i"),
             },
-            _ => format!("last - ({} - 1__count_i)", crate::units::show(rhs)),
+            // A chain of `+` and `-` reads left to right (LN-1655, LN-1691):
+            // only another operator is grouped.
+            _ => format!("last - {} + 1__count_i", grouped_count(rhs)),
         })
     }
 
@@ -6609,7 +6637,7 @@ impl Checker {
                 }
             }
             // An array by name is never null, though its elements may be
-            // (`starts__count_i_n[first .. first + (n - 1__count_i)]`): it is viewed as it is read
+            // (`starts__count_i_n[first .. first + n - 1__count_i]`): it is viewed as it is read
             // whole, by `for` or as an argument.
             _ if self.nullable_elements(base) => self.read(base),
             _ => {
@@ -7680,7 +7708,7 @@ impl Checker {
                     "L0823",
                     e.span,
                     "a view is read where it is written, so it can't be used here",
-                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, name it with a constant in a block (`constant WORD__TEXT := line__text[first .. first + (WIDTH__COUNT_I - 1__count_i)];`), or copy it into an array: `variable word__text[8__count_i] := line__text[first .. first + (WIDTH__COUNT_I - 1__count_i)];`",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, name it with a constant in a block (`constant WORD__TEXT := line__text[first .. first + WIDTH__COUNT_I - 1__count_i];`), or copy it into an array: `variable word__text[8__count_i] := line__text[first .. first + WIDTH__COUNT_I - 1__count_i];`",
                 );
             }
             ExprKind::Index { base, indices } => {
@@ -8202,21 +8230,22 @@ impl Checker {
         }
     }
 
-    /// Lint (L0907): `x[first + (x.capacity() - k)]` counts back from the end
-    /// by hand; `x[last - (k - 1__count_i)]` says it directly and can't be off by
+    /// Lint (L0907): `x[first + x.capacity() - k]` counts back from the end
+    /// by hand; `x[last - k + 1__count_i]` says it directly and can't be off by
     /// one (R99). `of` is what the index belongs to: the array, or a row of
-    /// it; `inner` is the count after `first +`.
-    fn lint_length_index(&mut self, of: &Expr, inner: &Expr, at: Span) {
+    /// it; `inner` is the count after `first +`, and `index` the index as
+    /// written.
+    fn lint_length_index(&mut self, of: &Expr, inner: &Expr, index: &Expr) {
         let Some(better) = self.last_form(of, inner) else {
             return;
         };
         let shown = crate::units::show(of);
-        let written = crate::units::show(inner);
+        let written = crate::units::show(index);
         self.diags.push(
             Diagnostic::warning(
                 "L0907",
-                at,
-                format!("`{shown}[first + ({written})]` counts back from the end by hand: write `{shown}[{better}]`"),
+                index.span,
+                format!("`{shown}[{written}]` counts back from the end by hand: write `{shown}[{better}]`"),
             )
             .with_help(
                 "`last` is the last position of what is indexed (R99), so the index can't be off by one or name another array",
@@ -8880,6 +8909,16 @@ fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
     ))
 }
 
+/// A count as written after an anchor's `+` or `-` in a help: a chain of
+/// `+` and `-` would change its signs, and any other operator mixes, so
+/// only a name, a number, or a call goes bare (LN-1691).
+pub(crate) fn grouped_count(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Binary { .. } => format!("({})", crate::units::show(e)),
+        _ => crate::units::show(e),
+    }
+}
+
 /// An unanchored index written from `first` (R99), for L0827's help: `0`
 /// is `first`, `-k` is `first - k`, a chain of `+` and `-` continues after
 /// `first +` (`i - 1` is `first + i - 1__count_i`, LN-1655), a chain with
@@ -8915,7 +8954,7 @@ fn anchored_text(written: &Expr) -> String {
             crate::lexer::Num::named(k.digits.clone(), "count_i").written(false)
         ),
         // `x[-1]` means the last item, as in Python (LN-1455): `-k` is
-        // `last - (k - 1)`.
+        // `last - k + 1`.
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
@@ -8928,7 +8967,7 @@ fn anchored_text(written: &Expr) -> String {
                 ),
                 _ => format!("last - {}", show(operand)),
             },
-            _ => format!("last - ({} - 1__count_i)", grouped(operand)),
+            _ => format!("last - {} + 1__count_i", grouped(operand)),
         },
         ExprKind::Binary {
             op: BinOp::Add | BinOp::Sub,

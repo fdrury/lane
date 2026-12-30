@@ -6920,10 +6920,26 @@ procedure main(void) {
         );
         assert!(
             d[1].message
-                .contains("write `xs__count_i[last - (FROM_END__COUNT_I - 1__count_i)]`"),
+                .contains("write `xs__count_i[last - FROM_END__COUNT_I + 1__count_i]`"),
             "{d:?}"
         );
         assert_eq!(d[1].severity, super::Severity::Warning);
+        // The same without parentheses, a chain read left to right
+        // (LN-1655), is the same warning, quoting it as written (LN-1691).
+        let d = check_source(&main_with(
+            "    constant FROM_END__COUNT_I := 3__count_i;\n    variable xs__count_i[4__count_i] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + xs__count_i.capacity() - FROM_END__COUNT_I]}\");\n    write_output(\"\\n\");\n",
+        ));
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0907"],
+            "{d:?}"
+        );
+        assert!(
+            d[0].message.contains(
+                "`xs__count_i[first + xs__count_i.capacity() - FROM_END__COUNT_I]` counts back from the end by hand: write `xs__count_i[last - FROM_END__COUNT_I + 1__count_i]`"
+            ),
+            "{d:?}"
+        );
         // Another array's length is not the same thing.
         assert!(check_source(&main_with(
             "    variable xs__count_i[4__count_i] range ? := { all := 0 };\n    variable ys__count_i[2__count_i] range ? := { all := 0 };\n    write_output(\"{xs__count_i[first + (ys__count_i.capacity() - 1__count_i)]}\");\n    write_output(\"\\n\");\n"

@@ -816,8 +816,8 @@ VIEWS: WINDOWS INTO ARRAYS
       grid[y: first + 2__count_i .. first + 4__count_i, x: first + 4__count_i .. first + 8__count_i]
                                               a block of 3 rows of 5
       grid[y: all, x: first + j]              a column
-  A view of `n` from `first + i` ends at `first + i + (n -
-  1__count_i)`; an empty view ends one before it starts.
+  A view of `n` from `first + i` ends at `first + i + n -
+  1__count_i`; an empty view ends one before it starts.
   A view is passed to a parameter with the same dimensions (`b[y:, x:]`
   for a block), looped over with `for` (row by row: each item is a row
   of the view), compared with `==`, copied into an array of its shape

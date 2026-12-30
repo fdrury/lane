@@ -84,7 +84,7 @@ const NOT_CHECKED: &[(&str, &str, &str)] = &[
 const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
     (
         "L0927",
-        "c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. first + (N__COUNT_I - 1__count_i)] + 1__count_i;",
+        "c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. first + N__COUNT_I - 1__count_i] + 1__count_i;",
         "",
         "constant N__COUNT_I := 4__count_i;\n",
         "variable a__count_i[N__COUNT_I] range 0 .. 9__count_i := { all := 0 };\nvariable c__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := 0 };",
