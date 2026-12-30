@@ -486,7 +486,10 @@ impl RegexRuntime {
         let (no_start, no_end, no_mark, no_moved, no_back, set_read) =
             (l(a), l(a), l(a), l(a), l(a), l(a));
         let (same, take, back_top, back_ok) = (l(a), l(a), l(a), l(a));
+        let back_same = l(a);
         let matched = Mem::Symbol(vars, 0);
+        // Whether the back-reference being matched ignores case (LN-1838).
+        let folded = Mem::Symbol(vars, 8);
         a.bind(self.backtrack);
         for r in [R12, R13, R14, R15] {
             a.push(r);
@@ -655,7 +658,10 @@ impl RegexRuntime {
         a.bind(no_moved);
         a.cmp_ri(W32, Rcx, i32::from(code::BACK));
         a.jcc(Cond::Ne, no_back);
-        // What group g matched, text[s .. e], again at the position.
+        // What group g matched, text[s .. e], again at the position, in
+        // either case if its operand y says so.
+        a.load(W32, Rax, Mem::Base(R9, 8));
+        a.store(W64, folded, Rax);
         a.load(W32, Rax, Mem::Base(R9, 4));
         a.lea(Rcx, Mem::Symbol(work, 0));
         a.shift_ri(Shift::Shl, W64, Rax, 4);
@@ -679,7 +685,20 @@ impl RegexRuntime {
         a.load_u8(Rcx, Mem::Base(Rdx, 0));
         a.load_u8(R9, Mem::Base(Rax, 0));
         a.cmp_rr(W32, Rcx, R9);
+        a.jcc(Cond::E, back_same);
+        // Different bytes: the same letter in the other case, if folded.
+        a.load(W64, R9, folded);
+        a.test_rr(W64, R9, R9);
+        a.jcc(Cond::E, fail);
+        a.load_u8(R9, Mem::Base(Rax, 0));
+        a.alu_ri(Alu::Or, W32, Rcx, 0x20);
+        a.alu_ri(Alu::Or, W32, R9, 0x20);
+        a.cmp_rr(W32, Rcx, R9);
         a.jcc(Cond::Ne, fail);
+        a.alu_ri(Alu::Sub, W32, Rcx, i32::from(b'a'));
+        a.cmp_ri(W32, Rcx, 25);
+        a.jcc(Cond::A, fail);
+        a.bind(back_same);
         a.alu_ri(Alu::Add, W64, Rdx, 1);
         a.alu_ri(Alu::Add, W64, Rax, 1);
         a.alu_ri(Alu::Sub, W64, R11, 1);

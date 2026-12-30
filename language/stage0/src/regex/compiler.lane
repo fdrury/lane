@@ -65,6 +65,7 @@ constant PATTERN_BIT__BITS64 := 0x1;
 constant PATTERN_LOW_BYTE__BITS64 := 0xFF;
 // The classes' sets, characters 0 to 63 and 64 to 127.
 constant PATTERN_ALPHA_HIGH__BITS64 := 0x7FF_FFFE_07FF_FFFE;
+constant PATTERN_NOT_ALPHA_HIGH__BITS64 := 0xF800_0001_F800_0001;
 constant PATTERN_DIGIT_LOW__BITS64 := 0x3FF_0000_0000_0000;
 constant PATTERN_UPPER_HIGH__BITS64 := 0x7FF_FFFE;
 constant PATTERN_LOWER_HIGH__BITS64 := 0x7FF_FFFE_0000_0000;
@@ -95,6 +96,22 @@ function pattern_high_bit__bits64(code__count_i range 0 .. 127__count_i) {
     return 0x0 if code__count_i < 64__count_i;
     return PATTERN_BIT__BITS64 << (code__count_i - 64__count_i);
 } end pattern_high_bit__bits64;
+
+// Whether the code is a letter, of either case.
+function pattern_letter__flag(code__count_i range -PATTERN_COUNTED_MOST__COUNT_I .. PATTERN_COUNTED_MOST__COUNT_I) {
+    return ((code__count_i >= character_code("A")) and (code__count_i <= character_code("Z")))
+            or ((code__count_i >= character_code("a")) and (code__count_i <= character_code("z")));
+} end pattern_letter__flag;
+
+// A set's high half (characters 64 to 127) ignoring case (LN-1838): the
+// other case of each letter in it, or for a negated set (`[^a]`) only the
+// letters it holds in both cases, as `regex::Program::folded` makes it.
+function pattern_folded_high__bits64(high__bits64, negated__flag) {
+    constant OTHER__BITS64 := ((high__bits64 >> 32__count_i) and PATTERN_UPPER_HIGH__BITS64)
+            or ((high__bits64 and PATTERN_UPPER_HIGH__BITS64) << 32__count_i);
+    return high__bits64 and (OTHER__BITS64 or PATTERN_NOT_ALPHA_HIGH__BITS64) if negated__flag;
+    return high__bits64 or OTHER__BITS64;
+} end pattern_folded_high__bits64;
 
 // A class's set (1 alpha to 12 xdigit), its low half.
 function pattern_class_low__bits64(class__count_i range 1__count_i .. 12__count_i) {
@@ -447,7 +464,7 @@ function pattern_@NAME@_bracket__pattern_bracket_scan(pattern__@KIND@[],
 
 // The pattern compiled: POSIX basic syntax if `basic`, else extended; a
 // back-reference refused unless `backtracking`.
-function pattern_@NAME@_compiled__pattern_result(pattern__@KIND@[], basic__flag, backtracking__flag) {
+function pattern_@NAME@_compiled__pattern_result(pattern__@KIND@[], basic__flag, backtracking__flag, folded__flag) {
     constant LENGTH__COUNT_I := pattern__@KIND@.@USED@();
     // The program: each instruction's code, its operands (a target as an
     // offset from itself until the end), and a set's two halves.
@@ -997,9 +1014,27 @@ function pattern_@NAME@_compiled__pattern_result(pattern__@KIND@[], basic__flag,
             } else if code__count_i[first + k__count_i] == PATTERN_MOVED__COUNT_I {
                 one__count_i[first + k__count_i] := one__count_i[first + (k__count_i + one__count_i[first + k__count_i])];
                 leave context_resolve;
+            } else if folded__flag and (code__count_i[first + k__count_i] == PATTERN_CHAR__COUNT_I)
+                    and pattern_letter__flag(one__count_i[first + k__count_i]) {
+                // Ignoring case (LN-1838): a letter is a set of both cases.
+                code__count_i[first + k__count_i] := PATTERN_SET__COUNT_I;
+                high__bits64[first + k__count_i] := pattern_folded_high__bits64(
+                        pattern_high_bit__bits64(maximum(minimum(one__count_i[first + k__count_i], 127__count_i), 0)), false);
+                low__bits64[first + k__count_i] := 0x0;
+                one__count_i[first + k__count_i] := 0;
+                leave context_resolve;
+            } else if folded__flag and (code__count_i[first + k__count_i] == PATTERN_SET__COUNT_I) {
+                high__bits64[first + k__count_i] := pattern_folded_high__bits64(high__bits64[first + k__count_i],
+                        one__count_i[first + k__count_i] == 1__count_i);
+                leave context_resolve;
             } else {
-                // Every other instruction keeps its operands.
+                // Every other instruction keeps its operands; a
+                // back-reference ignoring case says so in its second.
                 backs__flag := backs__flag or (code__count_i[first + k__count_i] == PATTERN_BACK__COUNT_I);
+                start context_back_case if folded__flag and (code__count_i[first + k__count_i] == PATTERN_BACK__COUNT_I) {
+                    two__count_i[first + k__count_i] := 1__count_i;
+                    leave context_back_case;
+                } end context_back_case;
                 leave context_resolve;
             } end context_resolve;
             k__count_i := k__count_i + 1__count_i;

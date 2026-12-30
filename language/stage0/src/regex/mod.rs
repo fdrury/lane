@@ -230,8 +230,10 @@ pub enum Inst {
     Mark(u32),
     /// Go on only if the position moved since loop register `k` was marked.
     Moved(u32),
-    /// Match what group `n` (1 to 9) matched.
-    Back(u8),
+    /// Match what group `n` (1 to 9) matched; with the flag, a letter
+    /// matches either case of it (a pattern compiled ignoring case,
+    /// LN-1838). Encoded with the flag as operand y.
+    Back(u8, bool),
     /// A match ends here.
     Match,
 }
@@ -250,7 +252,7 @@ impl Inst {
             Inst::End => 8,
             Inst::Mark(_) => 9,
             Inst::Moved(_) => 10,
-            Inst::Back(_) => 11,
+            Inst::Back(..) => 11,
             Inst::Match => 12,
         }
     }
@@ -308,7 +310,34 @@ pub fn compile(
     compile::compile(&tree, allowed)
 }
 
+/// The letters A to Z, as bits of a set.
+const UPPER_LETTERS: u128 = 0x7FF_FFFE << 64;
+
 impl Program {
+    /// The program ignoring case, as a pattern compiled by
+    /// `compile_basic_ignoring_case` and the others is (LN-1838, POSIX's
+    /// `REG_ICASE` in the C locale): a letter matches either case, a set
+    /// takes the other case of each letter it holds, a negated set keeps a
+    /// letter out unless it held both cases (`[^a]` matches neither `a`
+    /// nor `A`), and a back-reference matches its group in either case.
+    pub fn folded(mut self) -> Program {
+        let other = |bits: u128| ((bits >> 32) & UPPER_LETTERS) | ((bits & UPPER_LETTERS) << 32);
+        let letters = UPPER_LETTERS | (UPPER_LETTERS << 32);
+        for inst in &mut self.insts {
+            *inst = match *inst {
+                Inst::Char(c) if c.is_ascii_alphabetic() => {
+                    let bits = 1u128 << c;
+                    Inst::Set(bits | other(bits), false)
+                }
+                Inst::Set(bits, true) => Inst::Set(bits & (other(bits) | !letters), true),
+                Inst::Set(bits, false) => Inst::Set(bits | other(bits), false),
+                Inst::Back(g, _) => Inst::Back(g, true),
+                i => i,
+            };
+        }
+        self
+    }
+
     /// The leftmost-longest match in `text`, never backtracking.
     #[cfg(test)]
     pub fn search(&self, text: &[u8]) -> Option<Captures> {
@@ -373,9 +402,9 @@ impl Program {
                 code::END => Inst::End,
                 code::MARK if (x as usize) < loops => Inst::Mark(x),
                 code::MOVED if (x as usize) < loops => Inst::Moved(x),
-                code::BACK if (1..=GROUPS as u32).contains(&x) => {
+                code::BACK if (1..=GROUPS as u32).contains(&x) && y <= 1 => {
                     backrefs = true;
-                    Inst::Back(x as u8)
+                    Inst::Back(x as u8, y == 1)
                 }
                 code::MATCH => Inst::Match,
                 _ => {
@@ -429,7 +458,8 @@ impl Program {
                 Inst::Char(c) => (u32::from(c), 0),
                 Inst::Split(x, y) => (x, y),
                 Inst::Jump(x) | Inst::Mark(x) | Inst::Moved(x) => (x, 0),
-                Inst::Save(n) | Inst::Back(n) => (u32::from(n), 0),
+                Inst::Save(n) => (u32::from(n), 0),
+                Inst::Back(n, folded) => (u32::from(n), u32::from(folded)),
                 Inst::Set(_, high) => (u32::from(high), 0),
                 _ => (0, 0),
             };

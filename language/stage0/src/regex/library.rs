@@ -73,12 +73,22 @@ record pattern_element_scan {
 ";
 
 /// The functions a program calls: their names, whether their syntax is
-/// basic, and whether they allow a back-reference.
-pub const COMPILERS: [(&str, bool, bool); 4] = [
-    ("compile_basic", true, false),
-    ("compile_extended", false, false),
-    ("compile_backtracking_basic", true, true),
-    ("compile_backtracking_extended", false, true),
+/// basic, whether they allow a back-reference, and whether they ignore
+/// case (LN-1838).
+pub const COMPILERS: [(&str, bool, bool, bool); 8] = [
+    ("compile_basic", true, false, false),
+    ("compile_extended", false, false, false),
+    ("compile_backtracking_basic", true, true, false),
+    ("compile_backtracking_extended", false, true, false),
+    ("compile_basic_ignoring_case", true, false, true),
+    ("compile_extended_ignoring_case", false, false, true),
+    ("compile_backtracking_basic_ignoring_case", true, true, true),
+    (
+        "compile_backtracking_extended_ignoring_case",
+        false,
+        true,
+        true,
+    ),
 ];
 
 /// The record a pattern is compiled into.
@@ -154,7 +164,8 @@ impl Rewrite {
             }
             _ => return,
         };
-        let Some(&(_, basic, backtracking)) = COMPILERS.iter().find(|c| c.0 == name.norm) else {
+        let Some(&(_, basic, backtracking, folded)) = COMPILERS.iter().find(|c| c.0 == name.norm)
+        else {
             if let ExprKind::Call { args: a, .. } = &mut e.kind {
                 *a = args;
             }
@@ -190,6 +201,7 @@ impl Rewrite {
         let span = e.span;
         args.push(Expr::new(ExprKind::Bool(basic), span));
         args.push(Expr::new(ExprKind::Bool(backtracking), span));
+        args.push(Expr::new(ExprKind::Bool(folded), span));
         let callee_text = compiler_name(bytes);
         let callee = Name {
             norm: callee_text.to_ascii_lowercase(),

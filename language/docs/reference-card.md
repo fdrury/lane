@@ -613,7 +613,9 @@ procedure io__flights_status(void) {
   `t.find_compiled(p)`, `t.matches_compiled(p)`, `t.find_backtracking_compiled(p, BUDGET)`,
   on text or bytes; `t.find_compiled_from(p, AT__INDEX_I)` and
   `t.find_backtracking_compiled_from(p, BUDGET, AT__INDEX_I)` start at `AT` (up to one past
-  `last`, else L1062), where `^` doesn't match.
+  `last`, else L1062), where `^` doesn't match. `compile_basic_ignoring_case(p)` (and
+  `compile_extended_ignoring_case`, `compile_backtracking_basic_ignoring_case`, ...) compile
+  so a letter, a bracket expression and a back-reference match either case.
 
 ## 9. Bit encodings
 

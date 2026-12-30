@@ -112,7 +112,7 @@ impl Compiler {
             }
             Node::Back(k) => {
                 self.backrefs = true;
-                self.emit(Inst::Back(*k));
+                self.emit(Inst::Back(*k, false));
             }
             Node::Group(k, e) => {
                 self.emit(Inst::Save(2 * k));

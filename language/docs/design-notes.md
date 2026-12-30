@@ -4008,6 +4008,21 @@ constant TWICE__BACKTRACKED_MATCH :=
   empty match right after the match before it. The searches start at
   the given position on the VM and in native code (the routines take
   it in a register).
+- **Ignoring case** (LN-1838, LN-2087): `compile_basic_ignoring_case(p)`,
+  `compile_extended_ignoring_case(p)`,
+  `compile_backtracking_basic_ignoring_case(p)` and
+  `compile_backtracking_extended_ignoring_case(p)` compile as the four
+  others do, then fold the program, as POSIX's `REG_ICASE` does in the C
+  locale: a letter becomes a set of both its cases, a bracket expression
+  takes the other case of each letter it holds, a negated one keeps a
+  letter out unless it named both cases (`[^a]` matches neither `a` nor
+  `A`, as GNU's), and a back-reference's instruction says to compare in
+  either case, so `\(a\)\1` matches `aA`. The compile-time compiler
+  folds the same way (`Program::folded`), and a test holds the two to the
+  same bytes. RE2 and Rust's `regex` take `(?i)` or a builder's
+  `case_insensitive`, Go's `regexp` `(?i)`, GNU's `regcomp` the
+  `REG_ICASE` flag; Lane has no flags inside a pattern (POSIX syntax has
+  none), so the case is the compiler's name.
 - **How the run-time compiler is built.** It is Lane code
   (`regex/compiler.lane`), compiled by stage 0 into a program that calls
   one of the compilers, so it runs the same on the VM and natively and

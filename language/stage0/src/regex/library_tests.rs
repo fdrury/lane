@@ -824,3 +824,84 @@ fn a_short_pattern_compiled_alone_passes_the_checks() {
         }
     });
 }
+
+/// The compilers that ignore case give the compile-time compiler's
+/// program, folded (LN-1838).
+#[test]
+fn the_compilers_ignoring_case_give_the_folded_program() {
+    let mut src = dump_procedure();
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (p, flavour) in PATTERNS {
+        for backtracking in [false, true] {
+            let name = format!("{}_ignoring_case", compiler(*flavour, backtracking));
+            src.push_str(&format!("    dump({name}({}));\n", literal(p.as_bytes())));
+            want.push_str(&match compile(
+                p.as_bytes(),
+                *flavour,
+                backtracking,
+                super::INSTRUCTIONS_MAX,
+            ) {
+                Ok(program) => {
+                    let mut out = String::new();
+                    for b in program.folded().encode() {
+                        out.push_str(&format!(" {b}"));
+                    }
+                    out.push('\n');
+                    out
+                }
+                Err(e) => format!("malformed {} at {}\n", e.reason().member(), e.at),
+            });
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    let got = run_vm(&src);
+    for (g, w) in got.lines().zip(want.lines()) {
+        assert_eq!(g, w);
+    }
+    assert_eq!(got.lines().count(), want.lines().count());
+}
+
+/// A pattern compiled ignoring case: letters, sets, negated sets and a
+/// back-reference match either case, on the VM and natively (LN-1838).
+#[test]
+fn a_pattern_ignoring_case_matches_either_case_on_every_engine() {
+    let src = shows()
+        + r#"
+procedure search(text__text[], result__pattern_result) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show_backtracked(text__text.find_backtracking_compiled(result__pattern_result.compiled__compiled_pattern, 10_000__count_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search;
+
+procedure main(void) {
+    search("xaAy", compile_backtracking_basic_ignoring_case("\\(a\\)\\1"));
+    search("xaAy", compile_backtracking_basic("\\(a\\)\\1"));
+    search("b-B", compile_backtracking_extended_ignoring_case("(b).\\1"));
+    search("aAb", compile_extended_ignoring_case("[^a]"));
+    search("say HeLLo", compile_basic_ignoring_case("hello"));
+    search("abC1", compile_extended_ignoring_case("[[:upper:]]+"));
+    search("1Zz", compile_extended_ignoring_case("[^[:lower:]]+"));
+    return;
+} end main;
+"#;
+    let want = [
+        "1+2 1+1 - - - - - - - -\n",
+        "none\n",
+        "0+3 0+1 - - - - - - - -\n",
+        "2+1 - - - - - - - - -\n",
+        "4+5 - - - - - - - - -\n",
+        "0+3 - - - - - - - - -\n",
+        "0+1 - - - - - - - - -\n",
+    ]
+    .concat();
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}

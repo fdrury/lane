@@ -103,7 +103,7 @@ fn add(
             }
             Inst::Mark(_) | Inst::Moved(_) => stack.push(Frame::Explore(pc + 1)),
             // Refused when compiling for this search.
-            Inst::Back(_) => {}
+            Inst::Back(..) => {}
             Inst::Char(_) | Inst::Any | Inst::Set(..) | Inst::Match => {
                 list.pcs.push(pc);
                 list.caps.push(caps);
@@ -284,13 +284,20 @@ pub(super) fn backtrack(
                         }
                         pc += 1;
                     }
-                    Inst::Back(g) => {
+                    Inst::Back(g, folded) => {
                         let g = usize::from(g);
                         let (Some(s), Some(e)) = (caps[2 * g], caps[2 * g + 1]) else {
                             break;
                         };
                         let len = e - s;
-                        if pos + len <= text.len() && text[s..e] == text[pos..pos + len] {
+                        let same = |a: &[u8], b: &[u8]| {
+                            if folded {
+                                a.eq_ignore_ascii_case(b)
+                            } else {
+                                a == b
+                            }
+                        };
+                        if pos + len <= text.len() && same(&text[s..e], &text[pos..pos + len]) {
                             pos += len;
                             pc += 1;
                         } else {

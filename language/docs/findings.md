@@ -15097,7 +15097,7 @@ built: a file of a hundred short patterns fits one program of 4096
 instructions, never a hundred slots.
 
 #### LN-2083: A short pattern compiled alone fails the range checks
-- Status: open
+- Status: fixed (8eca94b)
 - Source: building LN-1838's search from a position, 2026-12-30
 - Rules: LN-1836, LN-980
 
@@ -15169,3 +15169,24 @@ finds the empty match at 0 and searches on from 1, writes the `x` at 1
 and searches on from 2, finds the empty match at 2 and searches on
 from 3, where the empty match at the end stops it. Recommended: (a)
 until Lane has iterators.
+
+#### LN-2087: How a pattern is compiled ignoring case
+- Status: decision needed (built as (a))
+- Source: building LN-1838 (4), 2026-12-30
+- Rules: LN-1836, LN-1838
+
+`grep -i` wrote each letter of a pattern as both cases before compiling,
+so a back-reference still matched its group's own case: `grep -i
+'\(a\)\1'` missed `aA`, which GNU's matches. Built: (a) four more
+compilers, `compile_basic_ignoring_case(p)` and the like, whose program
+is folded: a letter is a set of both cases, a bracket expression takes
+the other case of each letter, a negated one keeps out a letter unless
+it named both cases, and a back-reference compares in either case.
+`grep -i` and `sed`'s `I` flag use them. Options: (a) as built, a name
+for each; (b) a second argument, `compile_basic(p, IGNORING_CASE)`, as
+GNU's `regcomp` takes `REG_ICASE` (one name, but arity checks become
+per-compiler); (c) `(?i)` inside the pattern, as RE2, Rust and Go take
+it (not POSIX syntax, and a pattern from a user could switch it). Example:
+`compile_backtracking_basic_ignoring_case("\\(a\\)\\1")` matches `xaAy`
+at 1 for 2. Recommended: (a) while there is one flag; (b) once a second
+(`REG_NEWLINE`, LN-1838's (3)) is wanted.
