@@ -12414,7 +12414,7 @@ for-each" needs is to be asked: a for-each's `.restarts()` counts from
 0; a position counts from `first`.
 
 #### LN-1512: Unique priorities for every task
-- Status: decided (owner, 2026-12-02): (b) two tasks with one deadline are an error unless the bakery orders them explicitly; not built
+- Status: fixed (5b74bb7): as decided (owner, 2026-12-02), (b): two tasks, interrupts, or a task and the health step of one program with one deadline are L1270 unless the bakery orders them with `above: other_task,` in the first one's block (the form is LN-2160); an `above` that orders nothing is L1271; the idle speed example orders its two ties
 - Source: owner, 2026-12-02, on LN-1362
 - Rules: R100; LN-506, LN-1362
 
