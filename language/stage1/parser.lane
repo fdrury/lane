@@ -127,6 +127,8 @@ constant L0638__COUNT_I := 638__count_i;
 constant L0722__COUNT_I := 722__count_i;
 constant L0802__COUNT_I := 802__count_i;
 constant L0809__COUNT_I := 809__count_i;
+constant L0612__COUNT_I := 612__count_i;
+constant L0822__COUNT_I := 822__count_i;
 constant L0811__COUNT_I := 811__count_i;
 constant L0814__COUNT_I := 814__count_i;
 constant L0823__COUNT_I := 823__count_i;
@@ -377,6 +379,63 @@ constant FOREIGN_WORDS__WORD[42__count_i] := {
     "string",
     "goto",
 };
+
+// The jumps a statement may misspell, in stage 0's order (`near_jump`,
+// LN-1645), and other languages' words for them before a context's
+// name; `last` is a keyword, so it never starts a statement.
+constant JUMP_WORDS__WORD[3__count_i] := {
+    "restart",
+    "leave",
+    "return",
+};
+constant JUMP_RETURN__COUNT_I := 3__count_i;
+constant FOREIGN_JUMPS__WORD[10__count_i] := {
+    "repeat",
+    "continue",
+    "next",
+    "redo",
+    "again",
+    "iterate",
+    "cycle",
+    "break",
+    "exit",
+    "quit",
+};
+
+// A statement `x.f(...);` changes nothing (R37, R85). Stage 0 names the
+// collection methods replaced when methods stopped changing their
+// receiver (L0822, its `replaced_method`), and the built-in methods
+// that only read (L0612, its METHODS less `add` and `without_*`).
+constant REPLACED_METHODS__METHOD_WORD[4__count_i] := {
+    "take_first",
+    "take_last",
+    "peek_first",
+    "peek_last",
+};
+constant READING_METHODS__METHOD_WORD[13__count_i] := {
+    "first",
+    "last",
+    "index_of",
+    "contains",
+    "starts_with",
+    "find",
+    "find_last",
+    "parse_integer",
+    "dropped",
+    "find_basic",
+    "find_extended",
+    "find_backtracking_basic",
+    "find_backtracking_extended",
+};
+
+// The edit distance table (stage 0's `edit_distance`): a row for each
+// letter of a name up to `JUMP_LONGEST__COUNT_I + 2`, and a column for
+// each letter of a jump word, `restart` the longest, and one more.
+constant JUMP_LONGEST__COUNT_I := 7__count_i;
+constant NAME_LONGEST__COUNT_I := 9__count_i;
+constant ROW__COUNT_I := 8__count_i;
+constant DISTANCE_ROOM__COUNT_I := 80__count_i;
+constant FAR__COUNT_I := 99__count_i;
 
 constant BLANK__TEXT_STEP := text_step {
     piece__text_piece := CHARACTER__TEXT_PIECE,
@@ -814,6 +873,130 @@ procedure write_tree(source__byte[], tokens__token[], nodes__node[], root__count
     } end loop_nodes;
     return;
 } end write_tree;
+
+// How many edits make a name's bytes, in any case, the word: a letter
+// added, dropped, changed, or two side by side swapped (stage 0's
+// `edit_distance`). A name too long to be near is FAR__COUNT_I.
+function edit_distance__count_i(name__byte[], word__word) range 0 .. FAR__COUNT_I {
+    constant A__COUNT_I := name__byte.capacity();
+    constant B__COUNT_I := word__word.used();
+    variable d__count_i[DISTANCE_ROOM__COUNT_I] range 0 .. FAR__COUNT_I := { all := 0 };
+    variable i__count_i range 0 .. NAME_LONGEST__COUNT_I + 1__count_i := 0;
+    return FAR__COUNT_I if (A__COUNT_I > NAME_LONGEST__COUNT_I) or (B__COUNT_I > JUMP_LONGEST__COUNT_I);
+    start loop_rows if i__count_i <= A__COUNT_I {
+        variable j__count_i range 0 .. ROW__COUNT_I := 0;
+        start loop_columns if j__count_i <= B__COUNT_I {
+            constant AT__COUNT_I := (i__count_i * ROW__COUNT_I) + j__count_i;
+            start context_cell if i__count_i == 0 {
+                d__count_i[first + AT__COUNT_I] := j__count_i;
+                leave context_cell;
+            } else if j__count_i == 0 {
+                d__count_i[first + AT__COUNT_I] := i__count_i;
+                leave context_cell;
+            } else {
+                constant ONE__COUNT_I := lowered__count_i(to_count(name__byte[first + (i__count_i - 1__count_i)]));
+                constant TWO__COUNT_I := character_code(word__word[first + (j__count_i - 1__count_i)]);
+                variable best__count_i range 0 .. FAR__COUNT_I := d__count_i[first + (AT__COUNT_I - ROW__COUNT_I)] + 1__count_i;
+                start context_left if (d__count_i[first + (AT__COUNT_I - 1__count_i)] + 1__count_i) < best__count_i {
+                    best__count_i := d__count_i[first + (AT__COUNT_I - 1__count_i)] + 1__count_i;
+                    leave context_left;
+                } end context_left;
+                start context_same if (ONE__COUNT_I == TWO__COUNT_I) and (d__count_i[first + (AT__COUNT_I - (ROW__COUNT_I + 1__count_i))] < best__count_i) {
+                    best__count_i := d__count_i[first + (AT__COUNT_I - (ROW__COUNT_I + 1__count_i))];
+                    leave context_same;
+                } else if (d__count_i[first + (AT__COUNT_I - (ROW__COUNT_I + 1__count_i))] + 1__count_i) < best__count_i {
+                    best__count_i := d__count_i[first + (AT__COUNT_I - (ROW__COUNT_I + 1__count_i))] + 1__count_i;
+                    leave context_same;
+                } else {
+                    // nothing more to do: the cell above is the nearest
+                    leave context_same;
+                } end context_same;
+                start context_swap if (i__count_i > 1__count_i) and (j__count_i > 1__count_i)
+                        and (ONE__COUNT_I == character_code(word__word[first + (j__count_i - 2__count_i)]))
+                        and (lowered__count_i(to_count(name__byte[first + (i__count_i - 2__count_i)])) == TWO__COUNT_I)
+                        and ((d__count_i[first + (AT__COUNT_I - ((2__count_i * ROW__COUNT_I) + 2__count_i))] + 1__count_i) < best__count_i) {
+                    best__count_i := d__count_i[first + (AT__COUNT_I - ((2__count_i * ROW__COUNT_I) + 2__count_i))] + 1__count_i;
+                    leave context_swap;
+                } end context_swap;
+                d__count_i[first + AT__COUNT_I] := best__count_i;
+                leave context_cell;
+            } end context_cell;
+            j__count_i := j__count_i + 1__count_i;
+            restart loop_columns;
+        } end loop_columns;
+        i__count_i := i__count_i + 1__count_i;
+        restart loop_rows;
+    } end loop_rows;
+    return d__count_i[first + ((A__COUNT_I * ROW__COUNT_I) + B__COUNT_I)];
+} end edit_distance__count_i;
+
+// The jump word a name is a misspelling of, 1 to 3 in JUMP_WORDS__WORD's
+// order, or 0: one edit away, or two for a name of five letters or more.
+function misspelt_jump__count_i(name__byte[]) range 0 .. JUMP_RETURN__COUNT_I {
+    start loop_words for written__word in JUMP_WORDS__WORD {
+        constant DISTANCE__COUNT_I := edit_distance__count_i(name__byte, written__word);
+        return loop_words.restarts() + 1__count_i if (DISTANCE__COUNT_I == 1__count_i)
+                or ((DISTANCE__COUNT_I == 2__count_i) and (name__byte.capacity() > 4__count_i));
+        restart loop_words;
+    } end loop_words;
+    return 0;
+} end misspelt_jump__count_i;
+
+// Whether the token's text is one of the methods, in any case.
+function listed_method__flag(source__byte[], token__token, methods__method_word[]) {
+    constant START__COUNT_I := token__token.start__cursor.at__count_i;
+    constant LENGTH__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    start loop_methods for method__method_word in methods__method_word {
+        variable same__flag := true;
+        restart loop_methods if (LENGTH__COUNT_I != method__method_word.used()) or (LENGTH__COUNT_I == 0);
+        start loop_letters for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (LENGTH__COUNT_I - 1__count_i)] {
+            same__flag := same__flag
+                    and (lowered__count_i(to_count(byte__byte)) == character_code(method__method_word[first + loop_letters.restarts()]));
+            restart loop_letters;
+        } end loop_letters;
+        return true if same__flag;
+        restart loop_methods;
+    } end loop_methods;
+    return false;
+} end listed_method__flag;
+
+// Whether a name starts with a context's prefix, `loop_` or `context_`,
+// and no second `_` (stage 0's `context_prefix`).
+function jump_target__flag(source__byte[], token__token) {
+    constant START__COUNT_I := token__token.start__cursor.at__count_i;
+    constant LENGTH__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    return true if (LENGTH__COUNT_I >= 5__count_i) and bytes_spell__flag(source__byte, START__COUNT_I, 5__count_i, "loop_")
+            and ((LENGTH__COUNT_I == 5__count_i) or (source__byte[first + START__COUNT_I + 5__count_i] != to_byte("_")));
+    return (LENGTH__COUNT_I >= 8__count_i) and bytes_spell__flag(source__byte, START__COUNT_I, 8__count_i, "context_")
+            and ((LENGTH__COUNT_I == 8__count_i) or (source__byte[first + START__COUNT_I + 8__count_i] != to_byte("_")));
+} end jump_target__flag;
+
+// A statement that starts with a word close to `restart`, `leave` or
+// `return` (stage 0's `near_jump`, LN-1645): L0212 for another
+// language's jump before a context's name (`break loop_x;`), L0201 for a
+// misspelt one (`restrat loop_x;`, `retrun x;`), or 0.
+function near_jump__count_i(source__byte[], tokens__token[], at__count_i range 0 .. TOKEN_ROOM__COUNT_I)
+        range 0 .. ERROR_LIMIT__COUNT_I {
+    constant TOKEN__TOKEN := token_at__token(tokens__token, at__count_i);
+    constant NEXT__TOKEN := token_at__token(tokens__token, at__count_i + 1__count_i);
+    constant START__COUNT_I := TOKEN__TOKEN.start__cursor.at__count_i;
+    constant LENGTH__COUNT_I := TOKEN__TOKEN.end__cursor.at__count_i - START__COUNT_I;
+    constant CONTEXT__FLAG := (NEXT__TOKEN.kind__token_kind == NAME__TOKEN_KIND) and jump_target__flag(source__byte, NEXT__TOKEN);
+    constant MISSPELT__COUNT_I := misspelt_jump__count_i(source__byte[first + START__COUNT_I
+            .. first + START__COUNT_I + (LENGTH__COUNT_I - 1__count_i)]);
+    variable other__flag := false;
+    start loop_jumps for written__word in FOREIGN_JUMPS__WORD {
+        other__flag := other__flag or spells__flag(source__byte, TOKEN__TOKEN, written__word);
+        restart loop_jumps;
+    } end loop_jumps;
+    return L0212__COUNT_I if other__flag and CONTEXT__FLAG;
+    return L0201__COUNT_I if CONTEXT__FLAG and (MISSPELT__COUNT_I > 0);
+    return 0 if CONTEXT__FLAG;
+    return L0201__COUNT_I if (MISSPELT__COUNT_I == JUMP_RETURN__COUNT_I)
+            and ((NEXT__TOKEN.kind__token_kind == NAME__TOKEN_KIND) or (NEXT__TOKEN.kind__token_kind == INTEGER__TOKEN_KIND)
+                or (NEXT__TOKEN.kind__token_kind == SEMICOLON__TOKEN_KIND));
+    return 0;
+} end near_jump__count_i;
 
 // The kind of the value on top of the value stack, or none if the
 // current routine has none of its own.
@@ -2291,6 +2474,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         calling__flag := true;
                         work__frame.step__count_i := 5__count_i;
                         leave context_statement_kind;
+                    } else if (K0__TOKEN_KIND == NAME__TOKEN_KIND) and (near_jump__count_i(source__byte, tokens__token, pos__count_i) > 0) {
+                        error__count_i := near_jump__count_i(source__byte, tokens__token, pos__count_i);
+                        error_at__count_i := pos__count_i;
+                        leave context_routine;
                     } else if (K0__TOKEN_KIND == NAME__TOKEN_KIND) and foreign__flag(source__byte, tokens__token, pos__count_i) {
                         error__count_i := L0212__COUNT_I;
                         error_at__count_i := pos__count_i;
@@ -2392,10 +2579,26 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         finish__flag := true;
                         leave context_statement_after;
                     } else if TOP__NODE_KIND == METHOD__NODE_KIND {
-                        error__count_i := L0809__COUNT_I;
-                        error_line__count_i := TOP__NODE.line__count_i;
-                        error_column__count_i := TOP__NODE.column__count_i;
-                        leave context_routine;
+                        // `x.f(...);` changes nothing: a change is an
+                        // assignment (R37, R85). The method's token is
+                        // the node's.
+                        constant METHOD__TOKEN := token_at__token(tokens__token, TOP__NODE.token__count_i);
+                        start context_statement_method if listed_method__flag(source__byte, METHOD__TOKEN,
+                                REPLACED_METHODS__METHOD_WORD) {
+                            error__count_i := L0822__COUNT_I;
+                            error_at__count_i := TOP__NODE.token__count_i;
+                            leave context_routine;
+                        } else if listed_method__flag(source__byte, METHOD__TOKEN, READING_METHODS__METHOD_WORD) {
+                            error__count_i := L0612__COUNT_I;
+                            error_line__count_i := TOP__NODE.line__count_i;
+                            error_column__count_i := TOP__NODE.column__count_i;
+                            leave context_routine;
+                        } else {
+                            error__count_i := L0809__COUNT_I;
+                            error_line__count_i := TOP__NODE.line__count_i;
+                            error_column__count_i := TOP__NODE.column__count_i;
+                            leave context_routine;
+                        } end context_statement_method;
                     } else {
                         error__count_i := L0201__COUNT_I;
                         error_at__count_i := pos__count_i;

@@ -338,11 +338,11 @@ and its text (a number without `_`, a text's value with other bytes as
 8:63-8:64 symbol ;
 ```
 
-Results: all 167 files match on both engines, with no known
+Results: all 277 files match on both engines, with no known
 differences. The largest file, `numfmt.lane` (135 KB, 13,975
 tokens), lexes in 0.05 s natively and 0.4 s on the VM, compile included;
 262,144 tokens take 0.2 s natively and 7 s on the VM. The whole test
-takes under a minute.
+takes a few minutes.
 
 Run it:
 
@@ -401,7 +401,8 @@ program
 A file with a syntax error lists only the first, `error L0201 2:10`,
 code, line, and column, and both exit 65. An error token from the lexer
 is skipped as stage 0 skips it (LN-358); the lexer's own diagnostics are
-milestone 1b's.
+milestone 1b's. Stage 0's nesting limits (L0120, L0121) are not built
+(LN-2100).
 
 The listing shows what stage 0's tree keeps, so stage 1 copies its
 shapes: a declaration's children in stage 0's order (sizes, dimensions,
@@ -411,8 +412,8 @@ chain that takes in a same-operator chain in parentheses on its left
 view's end only as `end last` or `end bounded`, since stage 0 keeps its
 length instead (LN-2092).
 
-Results: all 264 files match natively, with no known differences: the
-repository's 181, programs and lexer tests, and 83 small files in
+Results: all 277 files match natively, with no known differences: the
+repository's 181, programs and lexer tests, and 96 small files in
 `tests/syntax/` with one syntax error each. The largest file,
 `numfmt.lane`, is parsed and listed in 0.16 s natively, about what
 `lane syntax` takes. The native build takes about 80 s, and the whole
@@ -517,9 +518,9 @@ calibrated on milestone 1; their spread is about 40 percent either way.
 | # | Milestone | Its test | Hours | Tokens |
 |--:|-----------|----------|------:|-------:|
 | 0 | Stage 0 hooks, in Rust: `lane tokens` (LN-1120); `lane syntax` (LN-2091), IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 3 | 8M |
-| 1 | **Lexer** (built) | 264 of 264 files identical, VM and native | 1.5 | 3M |
+| 1 | **Lexer** (built) | 277 of 277 files identical, VM and native | 1.5 | 3M |
 | 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
-| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 264 of 264, native | 7 | 25M |
+| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 277 of 277, native | 7 | 25M |
 | 3 | Files and project: bakery keys of the subset, recipes, liners, `use local` | the items each program loads equal | 4 | 10M |
 | 4 | Names, scopes, contexts, flow, purity, definite assignment | `lane check --format json` equal on the subset corpus | 10 | 25M |
 | 5 | Types and units of the subset | the same, with type and unit errors | 6 | 15M |
@@ -638,3 +639,5 @@ From the parser, source "building the stage 1 parser":
 - What the syntax listing can't compare: a view's end (LN-2092),
   parentheses on a chain's left (LN-2093), and a rounding method folded
   into its division (LN-2094).
+- Stage 0 takes minutes to check the parser's one large procedure
+  (LN-2101), so the parser is tested natively.

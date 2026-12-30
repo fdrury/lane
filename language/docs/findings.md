@@ -14905,16 +14905,36 @@ asks for it only on an `else if` chain's final `else`, as Lane does;
 the cost is that a state machine has many such chains. Recommended:
 keep the rule.
 
-#### LN-2100: The stage 1 parser doesn't yet give every error stage 0's parser gives
+#### LN-2100: The stage 1 parser doesn't give stage 0's nesting limits
 - Status: open
 - Source: building the stage 1 parser, 2026-12-30
-- Rules: LN-1645, LN-1120
+- Rules: LN-1120; L0120, L0121
 
-On 83 small files with one error each (`language/stage1/tests/syntax/`)
+On 96 small files with one error each (`language/stage1/tests/syntax/`)
 and every file in the repository, stage 1 lists the same first error as
-stage 0, code, line, and column. Some of stage 0's errors are not built
-yet, and no test file reaches them: the nesting limits (L0120, L0121),
-a statement that calls a built-in method (L0612, L0822; stage 1 gives
-L0809), and a misspelt jump word (`restrat loop_x;`, L0201 at the word,
-LN-1645; stage 1 gives L0201 at the next name). Each is a few steps;
-they come with milestone 1b's error tests.
+stage 0, code, line, and column, misspelt jumps (`restrat loop_x;`,
+LN-1645) and statements that only call a built-in method (L0612, L0822)
+included. Not built: stage 0's limits on nesting (L0120, more than 256
+levels of brackets, calls, and blocks) and on an expression's operators
+(L0121). Stage 1 has its own limits instead (4,096 routine frames,
+262,144 nodes), each reported by name. To match, each frame would carry
+stage 0's two heights, as its `reach` counts them. Proposed: build it
+with milestone 1b's error tests, or leave the limits to each compiler
+and keep them out of the comparison.
+
+#### LN-2101: Stage 0 takes minutes to check the stage 1 parser
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1125
+
+`lane check syntax.lane` takes 2 min 37 s; `lane check tokens.lane`, a
+third the size, takes 0.23 s (both measured together on a busy
+machine). `lane build` takes about 80 s on a quiet one, and `lane run
+syntax.lane -- FILE` about 6 minutes for a 4-line file, almost all of it
+checking and compiling. The parser is one procedure of about 3,000
+lines with some 250 contexts and 110 locals (LN-1125, LN-2096), so some
+pass in stage 0 is far worse than linear in a routine's size. C and
+Rust compilers take well under a second for a function of that size.
+Proposed: time each pass on `syntax.lane` (a `--timings` switch, as
+rustc's `-Z time-passes`), and fix the slow one; until then, test the
+parser natively.

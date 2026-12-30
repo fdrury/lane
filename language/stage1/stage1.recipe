@@ -167,6 +167,10 @@ encoding tokens_status exit_code {
 type kind_word is text[11__count_i];
 type word is text[9__count_i];
 
+// A built-in method's name, padded with spaces:
+// `find_backtracking_extended` the longest.
+type method_word is text[26__count_i];
+
 // What a node is: one kind for each line `lane syntax` writes
 // (language/stage0/src/syntax.rs), so the listing is a table lookup.
 choice node_kind {
