@@ -48,6 +48,11 @@ pub struct Parser<'a> {
     /// first + j]`: it is read as `][`, so the checker sees two indices and
     /// says how a named array is indexed (L0633, LN-1647).
     comma_index: bool,
+    /// Each name qualified by its module in an expression,
+    /// `parsing::line_length__count_i(x)` (LN-006): the module's path as
+    /// written and the item. The item stands in the tree by its own name;
+    /// `qualified::check` checks the path against the file's `use` lines.
+    pub qualified: Vec<(Vec<Name>, Name)>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -131,6 +136,7 @@ impl<'a> Parser<'a> {
             too_deep: false,
             negating: false,
             comma_index: false,
+            qualified: Vec::new(),
             diags: Vec::new(),
         }
     }
@@ -1481,11 +1487,12 @@ impl<'a> Parser<'a> {
         // error's help can give the whole path.
         let (mut dotted, mut split) = (None, None);
         loop {
-            if *self.peek() == Tok::Colon && *self.peek_at(1) == Tok::Colon {
+            if *self.peek() == Tok::PathSep {
+                self.bump();
+            } else if *self.peek() == Tok::Colon && *self.peek_at(1) == Tok::Colon {
+                // `: :`, a space inside (the lexer reads `::` as one).
                 let (a, b) = (self.span(), self.peek_at_span(1));
-                if b.line != a.line || b.col != a.col + 1 {
-                    split.get_or_insert(a.to(b));
-                }
+                split.get_or_insert(a.to(b));
                 self.bump();
                 self.bump();
             } else if *self.peek() == Tok::Dot && matches!(self.peek_at(1), Tok::Ident(_)) {
@@ -4897,6 +4904,7 @@ impl<'a> Parser<'a> {
         let parsed = sub.expr();
         let leftover = parsed.is_ok() && !matches!(sub.peek(), Tok::Eof);
         diags.append(&mut sub.diags);
+        self.qualified.append(&mut sub.qualified);
         // A diagnostic that leaves an expression (L0301) is reported, and
         // the expression goes on to the checker, as anywhere else.
         let failed = leftover;
@@ -5019,7 +5027,16 @@ impl<'a> Parser<'a> {
     /// recursion a small frame in a debug build.)
     #[inline(never)]
     fn identifier(&mut self, start: Span) -> PResult<Expr> {
-        let name = self.name("a name")?;
+        let mut name = self.name("a name")?;
+        // `parsing::f(x)`: a name qualified by its module (LN-006).
+        if *self.peek() == Tok::PathSep {
+            let mut path = vec![name];
+            while self.eat(&Tok::PathSep) {
+                path.push(self.name("the name of an imported item, after `::`")?);
+            }
+            name = path.pop().expect("an item after `::`");
+            self.qualified.push((path, name.clone()));
+        }
         if *self.peek() == Tok::LBrace && !self.no_record {
             return self.record_literal(name);
         }

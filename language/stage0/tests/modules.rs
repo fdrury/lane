@@ -772,29 +772,135 @@ fn an_imported_item_may_be_renamed_with_as() {
             "{list}: {err}"
         );
     }
-    // A type is not renamed (L0260, LN-1340).
+    // A unit is not renamed (L0260); a type is (LN-1340, below).
     let typed = MAIN.replace(
         "point_of__parsed_point };",
-        "point_of__parsed_point };\nuse local common::shapes { shape as Form };",
+        "point_of__parsed_point };\nuse local common::shapes { sides as edges };",
     );
     let p = Project::new(
-        "renamed_type",
+        "renamed_unit",
         &[
             BAKERY,
             TYPES,
             SPEC,
             BODY,
-            (
-                "common/shapes.liner",
-                "record shape {\n    sides__count_i range 0 .. 9__count_i;\n}\n",
-            ),
-            ("common/shapes.lane", "// Only the type.\n"),
+            ("common/shapes.liner", "unit sides;\n"),
+            ("common/shapes.lane", "// Only the unit.\n"),
             ("app/main.lane", &typed),
         ],
     );
     let err = p.check("app");
     assert!(
-        err.contains("[L0260]") && err.contains("can't be renamed"),
+        err.contains("[L0260]") && err.contains("a unit can't be renamed"),
+        "{err}"
+    );
+}
+
+const SHAPES_LINER: (&str, &str) = (
+    "common/shapes.liner",
+    "record shape {
+    sides__count_i range 0 .. 9__count_i;
+}
+choice gear_state {
+    PARK__GEAR_STATE,
+    DRIVE__GEAR_STATE,
+}
+function make__shape(n__count_i range 0 .. 9__count_i);
+function next__gear_state(g__gear_state);
+",
+);
+
+const SHAPES_BODY: (&str, &str) = (
+    "common/shapes.lane",
+    "function make__shape(n__count_i range 0 .. 9__count_i) {
+    return shape {
+        sides__count_i := n__count_i,
+    };
+} end make__shape;
+
+function next__gear_state(g__gear_state) {
+    return DRIVE__GEAR_STATE if g__gear_state == PARK__GEAR_STATE;
+    return PARK__GEAR_STATE;
+} end next__gear_state;
+",
+);
+
+/// LN-1340: a type renamed with `as` on its `use` line, and with it every
+/// name in the importing file whose unit is the type (values, routines,
+/// choice members), mapped back to the type's own name before the file is
+/// checked and merged; on the VM and natively.
+#[test]
+fn a_type_may_be_renamed_with_as() {
+    let main = "use local common::shapes { shape as form, gear_state as gear, make__shape as make__form, next__gear_state };
+
+procedure main(void) {
+    constant ONE__FORM := make__form(3__count_i);
+    variable other__form := form {
+        sides__count_i := 5__count_i,
+    };
+    variable g__gear := PARK__GEAR;
+    g__gear := next__gear(g__gear);
+    other__form := ONE__FORM;
+    write_output(\"{other__form.sides__count_i}\\n\");
+    start context_drive if g__gear == DRIVE__GEAR {
+        write_output(\"drive\\n\");
+        leave context_drive;
+    } end context_drive;
+    return;
+} end main;
+";
+    let p = Project::new(
+        "renamed_types",
+        &[BAKERY, SHAPES_LINER, SHAPES_BODY, ("app/main.lane", main)],
+    );
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
+    assert_eq!(vm.0, "3\ndrive\n", "{}", vm.1);
+    if cfg!(windows) {
+        let built = p.lane(
+            "app",
+            &["build", "main.lane", "--main", "main", "-o", "main.exe"],
+        );
+        assert_eq!(built.2, 0, "{}", built.1);
+        let out = Command::new(p.0.join("app").join("main.exe"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), vm.0);
+    }
+    // A new name with `__`, the same name, or a type the file's recipes
+    // declare is L1384.
+    for (from, to, says) in [
+        ("shape as form", "shape as x__form", "with no `__`"),
+        ("shape as form", "shape as shape", "renames nothing"),
+        (
+            "gear_state as gear",
+            "gear_state as form",
+            "the new name of two types",
+        ),
+    ] {
+        let bad = main.replace(from, to);
+        let p = Project::new(
+            "renamed_types_bad",
+            &[BAKERY, SHAPES_LINER, SHAPES_BODY, ("app/main.lane", &bad)],
+        );
+        let err = p.check("app");
+        assert!(err.contains("[L1384]") && err.contains(says), "{to}: {err}");
+    }
+    let p = Project::new(
+        "renamed_types_own",
+        &[
+            BAKERY,
+            SHAPES_LINER,
+            SHAPES_BODY,
+            (
+                "app/types.recipe",
+                "record form {\n    x__count_i range 0 .. 9__count_i;\n}\n",
+            ),
+            ("app/main.lane", main),
+        ],
+    );
+    let err = p.check("app");
+    assert!(
+        err.contains("[L1384]") && err.contains("declares too"),
         "{err}"
     );
 }
@@ -975,4 +1081,88 @@ procedure main(void) {
         ("4 different\nmalformed\n", 0),
         "{err}"
     );
+}
+
+/// LN-006: a name qualified by its module in an expression,
+/// `parsing::digit_value__count_i(x)`, means the name alone: the path is
+/// the end of an imported module's path, and the item is on its `use`
+/// line, by its name in this file. A call, a procedure call and a
+/// constant take it, on the VM and natively.
+#[test]
+fn a_name_may_be_qualified_by_its_module() {
+    let main = MAIN
+        .replace(
+            "constant DIGIT__COUNT_I := digit_value__count_i(\"7\");",
+            "constant DIGIT__COUNT_I := parsing::digit_value__count_i(\"7\") + common::parsing::digit_value__count_i(\"0\");",
+        )
+        .replace("    greet();", "    parsing::greet();")
+        .replace(
+            "[DIGIT_LIMIT__COUNT_I]",
+            "[parsing::DIGIT_LIMIT__COUNT_I]",
+        )
+;
+    let p = project("qualified", &main);
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
+    assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n", "{}", vm.1);
+    if cfg!(windows) {
+        let built = p.lane(
+            "app",
+            &["build", "main.lane", "--main", "main", "-o", "main.exe"],
+        );
+        assert_eq!(built.2, 0, "{}", built.1);
+        let out = Command::new(p.0.join("app").join("main.exe"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), vm.0);
+    }
+    // A renamed item is qualified by its new name, its only one here.
+    let renamed = MAIN
+        .replace(
+            "{ digit_value__count_i, greet,",
+            "{ digit_value__count_i as value_of__count_i, greet,",
+        )
+        .replace(
+            "digit_value__count_i(\"7\")",
+            "parsing::value_of__count_i(\"7\")",
+        );
+    let vm =
+        project("qualified_renamed", &renamed).lane("app", &["run", "main.lane", "--main", "main"]);
+    assert!(vm.0.starts_with("10\n7\n"), "{}{}", vm.0, vm.1);
+    for (from, to, code, says) in [
+        (
+            "digit_value__count_i(\"7\")",
+            "shapes::digit_value__count_i(\"7\")",
+            "L1381",
+            "imports no module `shapes`",
+        ),
+        (
+            "    greet();",
+            "    parsing::helper();",
+            "L1383",
+            "doesn't list `helper`",
+        ),
+        (
+            "{ digit_value__count_i, greet,",
+            "{ digit_value__count_i as value_of__count_i, greet,",
+            "L1383",
+            "is imported as `value_of__count_i`",
+        ),
+    ] {
+        let mut bad = MAIN.replace(from, to);
+        if code == "L1383" && says.contains("imported as") {
+            bad = bad.replace(
+                "digit_value__count_i(\"7\")",
+                "parsing::digit_value__count_i(\"7\")",
+            );
+        }
+        let err = project("qualified_bad", &bad).check("app");
+        assert!(
+            err.contains(&format!("[{code}]")) && err.contains(says),
+            "{to}: {err}"
+        );
+    }
+    // A space inside `::` is two colons (L0300 in a `use` path).
+    let split = MAIN.replace("common::parsing", "common: :parsing");
+    let err = project("qualified_split", &split).check("app");
+    assert!(err.contains("[L0300]"), "{err}");
 }
