@@ -400,6 +400,13 @@ COMMANDS
       L1203).
       -o <file.v>    write it to a file
       --proven       refuse while the hardware keeps a check (L1205)
+      --ram-from <n> arrays of n elements or more are block RAM: one
+                     read and one write a cycle, a read a cycle late
+                     (64; 0 keeps every array in registers)
+      --unroll <loop> unroll the loops of that context name, or `all`:
+                     logic for every pass, no state (L1208)
+      --divider serial  each division by a value not known when
+                     compiling takes one cycle a bit of the dividend
 
   units <file.lane>
       Lists the units the program's recipes declare (readings with their

@@ -51,7 +51,71 @@ pub enum Val {
     /// A record: its type (in `Program::record_types`) and its fields, in
     /// declaration order.
     Rec(u32, Rc<Vec<Val>>),
+    /// An array in block RAM, by its number in `Machine::mems`.
+    Mem(u32),
+    /// The element a block RAM read gives one clock cycle later: the
+    /// value of its read register when the next cycle starts.
+    Pending(u32),
 }
+
+/// A block RAM (design notes 13.12): an array of at least
+/// `Options::ram_from` elements, read and written one element a clock
+/// cycle, a read giving its value a cycle later.
+#[derive(Clone, Debug)]
+pub struct MemInfo {
+    /// The array's name, made fit for Verilog.
+    pub name: String,
+    /// Each element's interval.
+    pub kind: Kind,
+    pub dims: Vec<usize>,
+    /// The array parameter it holds, loaded through the parameter's port
+    /// (its number in `Design::arrays`).
+    pub param: Option<u32>,
+}
+
+impl MemInfo {
+    pub fn len(&self) -> usize {
+        self.dims.iter().product()
+    }
+
+    pub fn address_width(&self) -> u32 {
+        graph::unsigned_width((self.len() as i128 - 1).max(1))
+    }
+}
+
+/// A write a path makes to a block RAM this cycle: when `en` holds (on
+/// the path), `data` goes to element `addr`.
+#[derive(Clone, Debug)]
+struct MemWrite {
+    m: u32,
+    en: N,
+    addr: N,
+    data: N,
+}
+
+/// A state the IR has no loop for, which the FPGA target adds: filling a
+/// block RAM, an element a cycle, or a division one bit a cycle. Its key
+/// is its continuation's (the state's place once it is done) with one
+/// more number, `MICRO_FILL` or `MICRO_DIVIDE`.
+#[derive(Clone, Debug)]
+enum Micro {
+    /// Fill memory `m` with `value` (a constant, or `None`: the value is
+    /// in the state's register 1).
+    Fill { m: u32, value: Option<i128> },
+    /// `a op b` by shift and subtract, `bits` steps (the dividend's
+    /// magnitude's width): the quotient rounded as written, the
+    /// remainder (`rem`), or the modulus (`mod`), of the given interval.
+    Divide {
+        op: BinOp,
+        bits: u32,
+        result: Kind,
+        a: Kind,
+        b: Kind,
+    },
+}
+
+const MICRO_FILL: u32 = u32::MAX;
+const MICRO_DIVIDE: u32 = u32::MAX - 1;
 
 /// How a parameter of the top function reaches the circuit: a single
 /// value is an input port (by its position in `Design::inputs`); a record
@@ -66,6 +130,8 @@ pub enum ParamIn {
         port: u32,
         kind: Kind,
         dims: Vec<usize>,
+        /// Held in block RAM.
+        ram: bool,
     },
 }
 
@@ -82,6 +148,10 @@ struct Frame {
 struct St {
     cond: N,
     frames: Vec<Frame>,
+    /// The block RAM writes made on the path this cycle.
+    writes: Vec<MemWrite>,
+    /// Registers of an added state set on the way into it.
+    sets: Vec<(RegKey, N)>,
 }
 
 impl St {
@@ -117,6 +187,11 @@ pub enum RegKey {
         depth: u32,
         elem: u32,
     },
+    /// Register `which` of an added state (`Micro`), by its key.
+    Micro {
+        key: Vec<u32>,
+        which: u32,
+    },
 }
 
 /// A register: its name in the Verilog and its interval.
@@ -140,6 +215,11 @@ pub struct Seg {
     pub result: Vec<N>,
     /// A kept run-time check failed.
     pub fault: N,
+    /// Each block RAM read this cycle: the memory and the address.
+    pub reads: Vec<(u32, N)>,
+    /// Each block RAM written this cycle: the memory, the write enable,
+    /// the address and the data.
+    pub mem_writes: Vec<(u32, N, N, N)>,
 }
 
 /// The machine: the entry's segment (run when `start__flag` is set) and
@@ -153,14 +233,25 @@ pub struct Machine {
     pub checks: Vec<String>,
     /// The shape of the result, as the `return`s give it.
     pub result_shape: Shape,
+    /// Every block RAM.
+    pub mems: Vec<MemInfo>,
+    /// The block RAM the result is, when it is one.
+    pub result_mem: Option<u32>,
+    /// The loops unrolled, in words (for the header).
+    pub unrolled: Vec<String>,
+    /// The divisions given a divider of one bit a cycle, in words.
+    pub serial: Vec<String>,
 }
 
 /// What one segment's run found.
 #[derive(Default)]
 struct SegOut {
     trans: Vec<(N, Vec<u32>, St)>,
-    rets: Vec<(N, Val)>,
+    rets: Vec<(N, Val, Vec<MemWrite>)>,
     faults: Vec<N>,
+    /// Each block RAM read issued: the path's condition, the memory and
+    /// the address.
+    reads: Vec<(N, u32, N)>,
 }
 
 /// The shape of a slot at a state: what registers it needs.
@@ -173,13 +264,17 @@ pub enum Shape {
     /// An array parameter as loaded, unchanged: its memory holds it while
     /// the machine runs, so it needs no registers of its own.
     Loaded(u32, Kind, Vec<usize>),
+    /// A block RAM: no registers.
+    Mem(u32),
+    /// A block RAM's read, read from its read register.
+    Pending(u32),
 }
 
 /// Every single value a value holds, in order: an array's elements row by
 /// row, a record's fields in declaration order (each flattened).
 pub fn leaves(v: &Val, out: &mut Vec<N>) {
     match v {
-        Val::Undef => {}
+        Val::Undef | Val::Mem(_) | Val::Pending(_) => {}
         Val::S(n) => out.push(*n),
         Val::Arr(e, _) => out.extend(e.iter()),
         Val::Rec(_, fs) => fs.iter().for_each(|f| leaves(f, out)),
@@ -210,6 +305,34 @@ pub struct Ctx<'a> {
     writes: HashMap<RegKey, (i128, i128)>,
     checks: Vec<String>,
     result_shape: Shape,
+    options: super::Options,
+    /// Every block RAM this round, and each local array's by its place
+    /// (call sites, function, slot).
+    mems: Vec<MemInfo>,
+    mem_ids: BTreeMap<(Vec<u32>, u32, u32), u32>,
+    result_mem: Option<u32>,
+    /// Each added state this round, by its key.
+    micros: BTreeMap<Vec<u32>, Micro>,
+    /// Each added state's register's limit.
+    micro_kinds: HashMap<RegKey, Kind>,
+    /// The loop starts to unroll (the targets of their jumps back).
+    unroll: Vec<bool>,
+    /// How many passes of unrolled loops this segment has run.
+    passes: u32,
+    unroll_counts: BTreeMap<String, u32>,
+    serial: Vec<String>,
+    /// What can't be built, found where no refusal can be returned.
+    bad: Option<Refusal>,
+}
+
+/// The most passes of unrolled loops one cycle runs.
+const UNROLL_LIMIT: u32 = 4096;
+
+/// A path that goes on to the next instruction in another cycle's
+/// place: a transition to the state there.
+fn work_push(out: &mut SegOut, st: St) {
+    let key = st.key();
+    out.trans.push((st.cond, key, st));
 }
 
 /// How many indices a path pops.
@@ -286,7 +409,12 @@ pub fn unsupported_type(ty: &Type) -> Option<&'static str> {
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(prog: &'a Program, top: u32, params: Vec<ParamIn>) -> Ctx<'a> {
+    pub fn new(
+        prog: &'a Program,
+        top: u32,
+        params: Vec<ParamIn>,
+        options: &super::Options,
+    ) -> Ctx<'a> {
         let n = prog.code.len() + 1;
         let mut labels = vec![false; n];
         let mut headers = vec![false; n];
@@ -312,6 +440,30 @@ impl<'a> Ctx<'a> {
             writes: HashMap::new(),
             checks: Vec::new(),
             result_shape: Shape::None,
+            options: options.clone(),
+            mems: Vec::new(),
+            mem_ids: BTreeMap::new(),
+            result_mem: None,
+            micros: BTreeMap::new(),
+            micro_kinds: HashMap::new(),
+            unroll: {
+                let mut u = vec![false; n];
+                for l in &prog.loops {
+                    if options
+                        .unroll
+                        .iter()
+                        .any(|w| w == "all" || *w == l.name.norm)
+                    {
+                        u[l.restart as usize] = true;
+                        u[l.top as usize] = true;
+                    }
+                }
+                u
+            },
+            passes: 0,
+            unroll_counts: BTreeMap::new(),
+            serial: Vec::new(),
+            bad: None,
         }
     }
 
@@ -371,7 +523,9 @@ impl<'a> Ctx<'a> {
                             elems.extend(e.iter());
                             inner = Some(d.to_vec());
                         }
-                        Val::Undef | Val::Rec(..) => return Err(self.unsupported_value(pc)),
+                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
+                            return Err(self.unsupported_value(pc))
+                        }
                     }
                 }
                 let mut dims = vec![items.len()];
@@ -405,6 +559,8 @@ impl<'a> Ctx<'a> {
         let dummy = St {
             cond,
             frames: Vec::new(),
+            writes: Vec::new(),
+            sets: Vec::new(),
         };
         let mut out = SegOut::default();
         while pc < prog.init_end {
@@ -455,7 +611,7 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef | Val::Rec(..) => ok = false,
+                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => ok = false,
                         }
                     }
                     let mut dims = vec![*n as usize];
@@ -673,6 +829,62 @@ impl<'a> Ctx<'a> {
         }
         let mut out = sts[0].clone();
         out.cond = cond;
+        // Block RAM writes: enabled where a path wrote, the address and
+        // data of the path that did.
+        let mut mems: Vec<u32> = sts
+            .iter()
+            .flat_map(|s| s.writes.iter().map(|w| w.m))
+            .collect();
+        mems.sort();
+        mems.dedup();
+        out.writes.clear();
+        for m in mems {
+            let off = self.g.flag(false);
+            let mut ens = Vec::new();
+            let mut cs = Vec::new();
+            let mut addrs = Vec::new();
+            let mut datas = Vec::new();
+            for s in &sts {
+                match s.writes.iter().find(|w| w.m == m) {
+                    Some(w) => {
+                        ens.push(Val::S(w.en));
+                        cs.push(s.cond);
+                        addrs.push(Val::S(w.addr));
+                        datas.push(Val::S(w.data));
+                    }
+                    None => ens.push(Val::S(off)),
+                }
+            }
+            let (Val::S(en), Val::S(addr), Val::S(data)) = (
+                self.merge_vals(&conds, &ens),
+                self.merge_vals(&cs, &addrs),
+                self.merge_vals(&cs, &datas),
+            ) else {
+                unreachable!()
+            };
+            out.writes.push(MemWrite { m, en, addr, data });
+        }
+        // Registers set on the way into an added state.
+        let mut keys: Vec<RegKey> = sts
+            .iter()
+            .flat_map(|s| s.sets.iter().map(|(k, _)| k.clone()))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        out.sets.clear();
+        for k in keys {
+            let mut cs = Vec::new();
+            let mut vs = Vec::new();
+            for s in &sts {
+                if let Some((_, n)) = s.sets.iter().find(|(j, _)| *j == k) {
+                    cs.push(s.cond);
+                    vs.push(Val::S(*n));
+                }
+            }
+            if let Val::S(n) = self.merge_vals(&cs, &vs) {
+                out.sets.push((k, n));
+            }
+        }
         for d in 0..out.frames.len() {
             let nl = out.frames[d].locals.len();
             for j in 0..nl {
@@ -743,6 +955,16 @@ impl<'a> Ctx<'a> {
                 }
                 Val::Rec(*r, Rc::new(merged))
             }
+            Val::Mem(_) | Val::Pending(_) => {
+                if self.bad.is_none() {
+                    self.bad = Some(Refusal {
+                        code: "L1207",
+                        span: Span::default(),
+                        message: "two paths meet with different block RAM arrays in one place, which the FPGA target can't choose between".to_string(),
+                    });
+                }
+                (*last).clone()
+            }
             Val::Undef => Val::Undef,
         }
     }
@@ -755,6 +977,9 @@ impl<'a> Ctx<'a> {
             if let Some(k) = kind_of(self.prog, &info.ty, info.range) {
                 return k;
             }
+        }
+        if let Some(k) = self.micro_kinds.get(key) {
+            return *k;
         }
         match written {
             Some(Kind::Flag) => Kind::Flag,
@@ -824,6 +1049,7 @@ impl<'a> Ctx<'a> {
         let mut k = key.clone();
         match &mut k {
             RegKey::Local { elem, .. } | RegKey::Stack { elem, .. } => *elem = e,
+            RegKey::Micro { .. } => {}
         }
         k
     }
@@ -850,6 +1076,8 @@ impl<'a> Ctx<'a> {
                 )
             }
             Val::Rec(r, fs) => Shape::Rec(*r, fs.iter().map(|f| self.shape(f)).collect()),
+            Val::Mem(m) => Shape::Mem(*m),
+            Val::Pending(m) => Shape::Pending(*m),
         }
     }
 
@@ -904,7 +1132,12 @@ impl<'a> Ctx<'a> {
             });
         }
         let cond = self.g.flag(true);
-        St { cond, frames }
+        St {
+            cond,
+            frames,
+            writes: Vec::new(),
+            sets: Vec::new(),
+        }
     }
 
     fn read_shape(&mut self, key: &RegKey, s: &Shape) -> Val {
@@ -941,7 +1174,13 @@ impl<'a> Ctx<'a> {
                 port: *port,
                 kind: *kind,
                 dims: dims.clone(),
+                ram: false,
             }),
+            Shape::Mem(m) => Val::Mem(*m),
+            Shape::Pending(m) => {
+                let kind = self.mems[*m as usize].kind;
+                Val::S(self.g.mem_data(*m, kind))
+            }
         }
     }
 
@@ -974,6 +1213,13 @@ impl<'a> Ctx<'a> {
             self.reg_list.clear();
             self.writes.clear();
             self.checks.clear();
+            self.mems.clear();
+            self.mem_ids.clear();
+            self.result_mem = None;
+            self.micros.clear();
+            self.micro_kinds.clear();
+            self.unroll_counts.clear();
+            self.serial.clear();
             self.init_globals()?;
             let m = self.build()?;
             last = Some(m);
@@ -1046,6 +1292,8 @@ impl<'a> Ctx<'a> {
                 locals,
                 stack: Vec::new(),
             }],
+            writes: Vec::new(),
+            sets: Vec::new(),
         };
         let mut keys: Vec<Vec<u32>> = Vec::new();
         let mut layouts: Vec<Layout> = Vec::new();
@@ -1056,10 +1304,18 @@ impl<'a> Ctx<'a> {
         while k < keys.len() {
             let layout = layouts[k].clone();
             let st = self.state_from_regs(&layout);
-            let out = self.segment(st)?;
+            let key = keys[k].clone();
+            let out = if *key.last().unwrap() >= MICRO_DIVIDE {
+                self.micro_segment(&key, st)?
+            } else {
+                self.segment(st)?
+            };
             let seg = self.finish(out, &mut keys, &mut layouts)?;
             states.push((self.state_name(&keys[k]), seg));
             k += 1;
+        }
+        if let Some(r) = self.bad.take() {
+            return Err(r);
         }
         let regs = self
             .reg_list
@@ -1076,7 +1332,222 @@ impl<'a> Ctx<'a> {
             states,
             checks: self.checks.clone(),
             result_shape: self.result_shape.clone(),
+            mems: self.mems.clone(),
+            result_mem: self.result_mem,
+            unrolled: self
+                .unroll_counts
+                .iter()
+                .map(|(name, n)| format!("`{name}`, {n} passes"))
+                .collect(),
+            serial: self.serial.clone(),
         })
+    }
+
+    /// One cycle of an added state: a block RAM's fill, or a step of a
+    /// division.
+    fn micro_segment(&mut self, key: &[u32], st: St) -> Result<SegOut, Refusal> {
+        let mut out = SegOut::default();
+        let cont: Vec<u32> = key[..key.len() - 1].to_vec();
+        let micro = self.micros.get(key).cloned();
+        let reg = |which: u32| RegKey::Micro {
+            key: key.to_vec(),
+            which,
+        };
+        match micro {
+            Some(Micro::Fill { m, value }) => {
+                let n = self.mems[m as usize].len() as i128;
+                let cid = self.reg(reg(0), None);
+                let count = self.reg_node(cid);
+                let data = match value {
+                    Some(v) => self.g.num(v),
+                    None => {
+                        let vid = self.reg(reg(1), None);
+                        self.reg_node(vid)
+                    }
+                };
+                let last = self.g.num(n - 1);
+                let done = self.g.cmp(Cmp::Eq, count, last);
+                let addr = self.g.narrow(count, Kind::Num(0, n - 1));
+                let one = self.g.num(1);
+                let next = self.g.add(count, one);
+                let next = self.g.narrow(next, Kind::Num(0, n - 1));
+                let on = self.g.flag(true);
+                let write = MemWrite {
+                    m,
+                    en: on,
+                    addr,
+                    data,
+                };
+                let mut stay = st.clone();
+                stay.cond = self.g.not(done);
+                stay.writes.push(write.clone());
+                stay.sets.push((reg(0), next));
+                if value.is_none() {
+                    stay.sets.push((reg(1), data));
+                }
+                out.trans.push((stay.cond, key.to_vec(), stay));
+                let mut go = st;
+                go.cond = done;
+                go.writes.push(write);
+                out.trans.push((done, cont, go));
+            }
+            Some(Micro::Divide {
+                op,
+                bits,
+                result,
+                a,
+                b,
+            }) => {
+                self.divide_step(key, st, op, bits, result, a, b, &mut out);
+            }
+            None => {
+                return Err(Refusal {
+                    code: "L1201",
+                    span: Span::default(),
+                    message: "an added state the FPGA target lost".to_string(),
+                })
+            }
+        }
+        Ok(out)
+    }
+
+    /// The memory for a local array, by its place, made the first time.
+    fn local_mem(&mut self, st: &St, slot: u32, kind: Kind, dims: &[usize]) -> u32 {
+        let pcs = st.key();
+        let calls = pcs[..pcs.len() - 1].to_vec();
+        let func = st.frames.last().unwrap().func;
+        let place = (calls.clone(), func, slot);
+        if let Some(m) = self.mem_ids.get(&place) {
+            return *m;
+        }
+        let info = &self.prog.funcs[func as usize].locals[slot as usize];
+        let mut name = String::from("ram_");
+        for c in &calls {
+            name.push_str(&format!("call{c}_"));
+        }
+        name.extend(
+            info.name
+                .text
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }),
+        );
+        self.mems.push(MemInfo {
+            name,
+            kind,
+            dims: dims.to_vec(),
+            param: None,
+        });
+        let m = self.mems.len() as u32 - 1;
+        self.mem_ids.insert(place, m);
+        m
+    }
+
+    /// Whether a path has a write to memory `m` this cycle already.
+    fn writes_to(&self, st: &St, m: u32) -> bool {
+        st.writes
+            .iter()
+            .any(|w| w.m == m && self.g.konst(w.en) != Some(0))
+    }
+
+    /// A block RAM read: the address goes out this cycle and the path
+    /// stops; the next cycle starts at the next instruction, with the
+    /// value read in the stack (`to` is `None`) or in a local slot. A
+    /// read after a write to the same memory in the same cycle waits a
+    /// cycle, so it sees the write: the indices go back on the stack and
+    /// the next cycle starts at this instruction again.
+    #[allow(clippy::too_many_arguments)]
+    fn mem_read(
+        &mut self,
+        mut st: St,
+        m: u32,
+        idx: &[N],
+        to: Option<u32>,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<(), Refusal> {
+        if self.writes_to(&st, m) {
+            for i in idx {
+                st.push(Val::S(*i));
+            }
+            let key = st.key();
+            out.trans.push((st.cond, key, st));
+            return Ok(());
+        }
+        let dims = self.mems[m as usize].dims.clone();
+        let at = self.position(&st, &dims, idx, pc, out)?;
+        out.reads.push((st.cond, m, at));
+        match to {
+            None => st.push(Val::Pending(m)),
+            Some(slot) => st.top().locals[slot as usize] = Val::Pending(m),
+        }
+        st.top().pc = pc + 1;
+        let key = st.key();
+        out.trans.push((st.cond, key, st));
+        Ok(())
+    }
+
+    /// A local array of `Options::ram_from` elements or more becomes a
+    /// block RAM where it is declared: filled with its starting value,
+    /// one element a cycle, in a state of its own. Gives whether it did.
+    fn declare_mem(
+        &mut self,
+        st: &mut St,
+        slot: Slot,
+        v: &Val,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<bool, Refusal> {
+        let (Slot::Local(s), Val::Arr(e, dims)) = (slot, v) else {
+            return Ok(false);
+        };
+        let from = self.options.ram_from;
+        if from == 0 || e.len() < from {
+            return Ok(false);
+        }
+        let first = e[0];
+        if e.iter().any(|x| *x != first) {
+            return Err(self.refuse(
+                pc,
+                "L1207",
+                format!(
+                    "this array of {} elements is a block RAM on the FPGA target, which starts from a fill such as `{{ all := 0 }}`, not a list or a copy",
+                    e.len()
+                ),
+            ));
+        }
+        if self.g.kind(first) == Kind::Flag {
+            return Ok(false);
+        }
+        let func = st.frames.last().unwrap().func;
+        let info = &self.prog.funcs[func as usize].locals[s as usize];
+        let kind = kind_of(self.prog, &info.ty, info.range).unwrap_or(self.g.kind(first));
+        let m = self.local_mem(st, s, kind, dims);
+        let mut go = st.clone();
+        go.top().locals[s as usize] = Val::Mem(m);
+        go.top().pc = pc + 1;
+        let mut key = go.key();
+        key.push(MICRO_FILL);
+        let value = self.g.konst(first);
+        self.micros.insert(key.clone(), Micro::Fill { m, value });
+        let n = e.len() as i128;
+        let count = RegKey::Micro {
+            key: key.clone(),
+            which: 0,
+        };
+        self.micro_kinds.insert(count.clone(), Kind::Num(0, n - 1));
+        let zero = self.g.num(0);
+        go.sets.push((count, zero));
+        if value.is_none() {
+            let vkey = RegKey::Micro {
+                key: key.clone(),
+                which: 1,
+            };
+            self.micro_kinds.insert(vkey.clone(), kind);
+            let first = self.g.narrow(first, kind);
+            go.sets.push((vkey, first));
+        }
+        out.trans.push((go.cond, key, go));
+        Ok(true)
     }
 
     /// A parameter's value at the entry: input ports, and the elements of
@@ -1088,7 +1559,23 @@ impl<'a> Ctx<'a> {
                 let fs = fields.iter().map(|f| self.param_val(f)).collect();
                 Val::Rec(*r, Rc::new(fs))
             }
-            ParamIn::Array { port, kind, dims } => {
+            ParamIn::Array {
+                port,
+                kind,
+                dims,
+                ram: true,
+            } => {
+                self.mems.push(MemInfo {
+                    name: format!("ram_param{port}"),
+                    kind: *kind,
+                    dims: dims.clone(),
+                    param: Some(*port),
+                });
+                Val::Mem(self.mems.len() as u32 - 1)
+            }
+            ParamIn::Array {
+                port, kind, dims, ..
+            } => {
                 let n: usize = dims.iter().product();
                 let e = (0..n)
                     .map(|k| self.g.in_elem(*port, k as u32, *kind))
@@ -1099,13 +1586,18 @@ impl<'a> Ctx<'a> {
     }
 
     fn state_name(&self, key: &[u32]) -> String {
+        let (key, what) = match key.last() {
+            Some(&MICRO_FILL) => (&key[..key.len() - 1], "_FILL"),
+            Some(&MICRO_DIVIDE) => (&key[..key.len() - 1], "_DIVIDE"),
+            _ => (key, ""),
+        };
         let pc = *key.last().unwrap();
         let s = span_of(self.prog, pc);
         let mut name = String::from("STATE");
         for c in &key[..key.len() - 1] {
             name.push_str(&format!("_CALL{c}"));
         }
-        name.push_str(&format!("_LINE{}_AT{pc}", s.line));
+        name.push_str(&format!("_LINE{}_AT{pc}{what}", s.line));
         name
     }
 
@@ -1145,6 +1637,17 @@ impl<'a> Ctx<'a> {
                 name.push_str(&format!("_d{depth}_e{elem}"));
                 name
             }
+            RegKey::Micro { key, which } => {
+                let mut name = String::from(match key.last() {
+                    Some(&MICRO_FILL) => "reg_fill",
+                    _ => "reg_divide",
+                });
+                for c in &key[..key.len() - 1] {
+                    name.push_str(&format!("_{c}"));
+                }
+                name.push_str(&format!("_r{which}"));
+                name
+            }
         }
     }
 
@@ -1160,16 +1663,43 @@ impl<'a> Ctx<'a> {
             fault = self.g.or(fault, *f);
         }
         let mut done = self.g.flag(false);
-        for (c, _) in &out.rets {
+        for (c, _, _) in &out.rets {
             done = self.g.or(done, *c);
         }
         let mut result = Vec::new();
         if !out.rets.is_empty() {
-            let conds: Vec<N> = out.rets.iter().map(|(c, _)| *c).collect();
-            let vals: Vec<Val> = out.rets.iter().map(|(_, v)| v.clone()).collect();
+            let conds: Vec<N> = out.rets.iter().map(|(c, _, _)| *c).collect();
+            let vals: Vec<Val> = out.rets.iter().map(|(_, v, _)| v.clone()).collect();
             let merged = self.merge_vals(&conds, &vals);
             self.result_shape = self.shape(&merged);
+            if let Val::Mem(m) = merged {
+                self.result_mem = Some(m);
+            }
             leaves(&merged, &mut result);
+        }
+        // Block RAM reads: one address a memory, the paths' own.
+        let mut read_cands: BTreeMap<u32, Vec<(N, N)>> = BTreeMap::new();
+        for (c, m, a) in &out.reads {
+            read_cands.entry(*m).or_default().push((*c, *a));
+        }
+        let mut reads = Vec::new();
+        for (m, cs) in read_cands {
+            let mut acc = cs.last().unwrap().1;
+            for (c, a) in cs.iter().rev().skip(1) {
+                acc = self.g.mux(*c, *a, acc);
+            }
+            reads.push((m, acc));
+        }
+        // Block RAM writes, from every path that leaves the cycle.
+        let mut write_cands: BTreeMap<u32, Vec<(N, N, N)>> = BTreeMap::new();
+        for (c, _, ws) in &out.rets {
+            for w in ws {
+                let en = self.g.and(*c, w.en);
+                write_cands
+                    .entry(w.m)
+                    .or_default()
+                    .push((en, w.addr, w.data));
+            }
         }
         // Group the transitions by where they go.
         let mut by_key: BTreeMap<Vec<u32>, Vec<St>> = BTreeMap::new();
@@ -1189,8 +1719,20 @@ impl<'a> Ctx<'a> {
                 }
             };
             next.push((st.cond, idx));
+            for w in &st.writes {
+                let en = self.g.and(st.cond, w.en);
+                write_cands
+                    .entry(w.m)
+                    .or_default()
+                    .push((en, w.addr, w.data));
+            }
+            for (rk, n) in &st.sets {
+                let id = self.reg(rk.clone(), Some(self.g.kind(*n)));
+                self.note_write(rk, *n);
+                cands.entry(id).or_default().push((st.cond, *n));
+            }
             for (rk, v) in self.regs_of(&st) {
-                if let Shape::Loaded(..) = self.shape(&v) {
+                if let Shape::Loaded(..) | Shape::Mem(_) | Shape::Pending(_) = self.shape(&v) {
                     continue;
                 }
                 let mut ls = Vec::new();
@@ -1218,12 +1760,29 @@ impl<'a> Ctx<'a> {
                 updates.push((id, self.g.narrow(acc, kind)));
             }
         }
+        let mut mem_writes = Vec::new();
+        for (m, cs) in write_cands {
+            let mut we = self.g.flag(false);
+            for (en, _, _) in &cs {
+                we = self.g.or(we, *en);
+            }
+            let (_, mut addr, mut data) = *cs.last().unwrap();
+            for (en, a, d) in cs.iter().rev().skip(1) {
+                addr = self.g.mux(*en, *a, addr);
+                data = self.g.mux(*en, *d, data);
+            }
+            let kind = self.mems[m as usize].kind;
+            let data = self.g.narrow(data, kind);
+            mem_writes.push((m, we, addr, data));
+        }
         Ok(Seg {
             next,
             updates,
             done,
             result,
             fault,
+            reads,
+            mem_writes,
         })
     }
 
@@ -1240,12 +1799,14 @@ impl<'a> Ctx<'a> {
         let mut work: BTreeMap<Vec<u32>, Vec<St>> = BTreeMap::new();
         work.insert(start.key(), vec![start]);
         let mut first = true;
+        self.passes = 0;
         while let Some((key, sts)) = work.pop_first() {
             let st = self.merge(sts);
             if self.g.konst(st.cond) == Some(0) {
                 continue;
             }
-            if !first && self.headers[*key.last().unwrap() as usize] {
+            let at = *key.last().unwrap() as usize;
+            if !first && self.headers[at] && !self.unroll[at] {
                 out.trans.push((st.cond, key, st));
                 continue;
             }
@@ -1256,7 +1817,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn goto(
-        &self,
+        &mut self,
         mut st: St,
         target: u32,
         out: &mut SegOut,
@@ -1267,12 +1828,224 @@ impl<'a> Ctx<'a> {
         }
         let from = st.top().pc;
         st.top().pc = target;
-        if target <= from {
+        if target <= from && !self.unroll[target as usize] {
             // A loop's jump back: the next clock cycle starts there.
             out.trans.push((st.cond, st.key(), st));
         } else {
+            if target <= from {
+                // An unrolled loop's jump back: the next pass is more
+                // logic in the same cycle.
+                self.passes += 1;
+                let name = self.loop_name(target);
+                *self.unroll_counts.entry(name.clone()).or_default() += 1;
+                if self.passes > UNROLL_LIMIT {
+                    if self.bad.is_none() {
+                        self.bad = Some(self.refuse(
+                            from,
+                            "L1208",
+                            format!(
+                                "`{name}` can't be unrolled: it runs more than {UNROLL_LIMIT} passes, or a number not known when compiling"
+                            ),
+                        ));
+                    }
+                    return;
+                }
+            }
             work.entry(st.key()).or_default().push(st);
         }
+    }
+
+    /// The name of the loop a jump back to `target` restarts.
+    fn loop_name(&self, target: u32) -> String {
+        self.prog
+            .loops
+            .iter()
+            .find(|l| l.restart == target || l.top == target)
+            .map_or_else(|| format!("the loop at {target}"), |l| l.name.text.clone())
+    }
+
+    /// An array's sizes: its own, or its block RAM's.
+    fn dims_of(&self, v: &Val) -> Option<Rc<Vec<usize>>> {
+        match v {
+            Val::Arr(_, d) => Some(d.clone()),
+            Val::Mem(m) => Some(Rc::new(self.mems[*m as usize].dims.clone())),
+            _ => None,
+        }
+    }
+
+    /// A division by a value not known when compiling, as a divider of
+    /// one bit a cycle (LN-1807): the path stops here, and a state of its
+    /// own runs one step of shift and subtract a cycle on the operands'
+    /// magnitudes, then gives the result, rounded as written, to the
+    /// next instruction.
+    #[allow(clippy::too_many_arguments)]
+    fn serial_divide(
+        &mut self,
+        mut st: St,
+        op: BinOp,
+        a: N,
+        b: N,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<(), Refusal> {
+        if self.kept(pc, CheckKind::Division) {
+            let zero = self.g.num(0);
+            let z = self.g.cmp(Cmp::Eq, b, zero);
+            self.fault(out, &st, z, pc, "a division by zero");
+        }
+        let d = self.g.nonzero(b);
+        // The result's interval, as the one-cycle divider's (its logic is
+        // never written: nothing uses it).
+        let comb = match op {
+            BinOp::Div(r) => self.g.div(a, d, r),
+            BinOp::Rem => self.g.rem(a, d),
+            _ => self.g.modulo(a, d),
+        };
+        let result = self.g.kind(comb);
+        let (rlo, rhi) = result.bounds();
+        if rlo < i128::from(i64::MIN) || rhi > i128::from(i64::MAX) {
+            // Only the most negative number divided by -1 gets here:
+            // keep the one-cycle divider and its overflow check.
+            self.overflow(&st, comb, pc, out);
+            st.push(Val::S(comb));
+            st.top().pc = pc + 1;
+            work_push(out, st);
+            return Ok(());
+        }
+        let (alo, ahi) = self.g.bounds(a);
+        let amax = alo.unsigned_abs().max(ahi.unsigned_abs());
+        let bits = graph::unsigned_width(i128::try_from(amax).unwrap_or(i128::MAX));
+        let (blo, bhi) = self.g.bounds(d);
+        let (bmin, bmax) = if blo > 0 {
+            (blo, bhi)
+        } else if bhi < 0 {
+            (-bhi, -blo)
+        } else {
+            (1, blo.abs().max(bhi.abs()))
+        };
+        st.top().pc = pc + 1;
+        let mut key = st.key();
+        key.push(MICRO_DIVIDE);
+        let ka = self.g.kind(a);
+        let kb = self.g.kind(d);
+        self.micros.insert(
+            key.clone(),
+            Micro::Divide {
+                op,
+                bits,
+                result,
+                a: ka,
+                b: kb,
+            },
+        );
+        let s = span_of(self.prog, pc);
+        let note = format!("a division at line {} ({bits} cycles)", s.line);
+        if !self.serial.contains(&note) {
+            self.serial.push(note);
+        }
+        let reg = |which: u32| RegKey::Micro {
+            key: key.clone(),
+            which,
+        };
+        let limits = [
+            Kind::Num(0, i128::from(bits) - 1),
+            Kind::Num(0, (1i128 << bits) - 1),
+            Kind::Num(0, bmax - 1),
+            Kind::Num(bmin, bmax),
+            Kind::Flag,
+            Kind::Flag,
+        ];
+        for (k, lim) in limits.iter().enumerate() {
+            self.micro_kinds.insert(reg(k as u32), *lim);
+        }
+        let zero = self.g.num(0);
+        let qa = self.g.abs(a);
+        let bm = self.g.abs(d);
+        let an = self.g.cmp(Cmp::Lt, a, zero);
+        let bn = self.g.cmp(Cmp::Lt, d, zero);
+        st.sets.push((reg(0), zero));
+        st.sets.push((reg(1), qa));
+        st.sets.push((reg(2), zero));
+        st.sets.push((reg(3), bm));
+        st.sets.push((reg(4), an));
+        st.sets.push((reg(5), bn));
+        out.trans.push((st.cond, key, st));
+        Ok(())
+    }
+
+    /// One cycle of a serial division: one quotient bit; in the last, the
+    /// result goes to the next instruction.
+    #[allow(clippy::too_many_arguments)]
+    fn divide_step(
+        &mut self,
+        key: &[u32],
+        st: St,
+        op: BinOp,
+        bits: u32,
+        result: Kind,
+        _a: Kind,
+        _b: Kind,
+        out: &mut SegOut,
+    ) {
+        let cont: Vec<u32> = key[..key.len() - 1].to_vec();
+        let reg = |which: u32| RegKey::Micro {
+            key: key.to_vec(),
+            which,
+        };
+        let mut r = Vec::new();
+        for k in 0..6 {
+            let flag = if k >= 4 { Some(Kind::Flag) } else { None };
+            let id = self.reg(reg(k), flag);
+            r.push(self.reg_node(id));
+        }
+        let (count, q, rem, bm, an, bn) = (r[0], r[1], r[2], r[3], r[4], r[5]);
+        let Kind::Num(_, bmax) = self.micro_kinds[&reg(3)] else {
+            unreachable!()
+        };
+        // Shift the next dividend bit into the partial remainder.
+        let top = self.g.shr(q, bits - 1);
+        let top = self.g.narrow(top, Kind::Num(0, 1));
+        let two = self.g.num(2);
+        let twice = self.g.mul(rem, two);
+        let r2 = self.g.add(twice, top);
+        let q2 = self.g.shl(q, 1, bits);
+        let ge = self.g.cmp(Cmp::Ge, r2, bm);
+        let less = self.g.sub(r2, bm);
+        let r3 = self.g.mux(ge, less, r2);
+        let r3 = self.g.narrow(r3, Kind::Num(0, bmax - 1));
+        let one = self.g.num(1);
+        let q2b = self.g.bit_or(q2, one);
+        let q3 = self.g.mux(ge, q2b, q2);
+        let q3 = self.g.narrow(q3, Kind::Num(0, (1i128 << bits) - 1));
+        let last_n = self.g.num(i128::from(bits) - 1);
+        let last = self.g.cmp(Cmp::Eq, count, last_n);
+        let next = self.g.add(count, one);
+        let next = self.g.narrow(next, Kind::Num(0, i128::from(bits) - 1));
+        let mut stay = st.clone();
+        stay.cond = self.g.not(last);
+        stay.sets.push((reg(0), next));
+        stay.sets.push((reg(1), q3));
+        stay.sets.push((reg(2), r3));
+        out.trans.push((stay.cond, key.to_vec(), stay));
+        // The signs: the quotient toward zero, the remainder with the
+        // dividend's sign, then the rounding as written.
+        let differ = self.g.xor(an, bn);
+        let nq = self.g.neg(q3);
+        let quot = self.g.mux(differ, nq, q3);
+        let nr = self.g.neg(r3);
+        let remainder = self.g.mux(an, nr, r3);
+        let nb = self.g.neg(bm);
+        let divisor = self.g.mux(bn, nb, bm);
+        let v = match op {
+            BinOp::Div(rounding) => self.g.round_quotient(quot, remainder, divisor, rounding),
+            BinOp::Rem => remainder,
+            _ => self.g.mod_fix(remainder, divisor),
+        };
+        let v = self.g.narrow(v, result);
+        let mut go = st;
+        go.cond = last;
+        go.push(Val::S(v));
+        out.trans.push((last, cont, go));
     }
 
     /// Splits a path on a condition: the part where `c` holds goes to
@@ -1404,6 +2177,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn store(&mut self, st: &mut St, slot: Slot, v: Val, pc: u32) -> Result<(), Refusal> {
+        if let Val::Mem(_) = v {
+            // A block RAM array can't be copied in one cycle.
+            return Err(self.refuse(
+                pc,
+                "L1207",
+                "a block RAM array copied whole, which the FPGA target doesn't build: copy it an element at a time in a loop".to_string(),
+            ));
+        }
         let func = st.frames.last().unwrap().func;
         let v = self.narrow_val(v, self.slot_kind(func, slot));
         match slot {
@@ -1547,11 +2328,18 @@ impl<'a> Ctx<'a> {
                     if info.as_text || info.text.is_some() {
                         return Err(self.unsupported_op(pc, "text"));
                     }
+                    if self.declare_mem(&mut st, slot, &v, pc, out)? {
+                        return Ok(());
+                    }
                     self.store(&mut st, slot, v, pc)?;
                 }
                 Op::LoadIndex(slot, n) => {
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(e, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    if let Val::Mem(m) = base {
+                        return self.mem_read(st, m, &idx, None, pc, out);
+                    }
+                    let Val::Arr(e, d) = base else {
                         return Err(self.unsupported_op(pc, "this index"));
                     };
                     let at = self.position(&st, &d, &idx, pc, out)?;
@@ -1561,7 +2349,36 @@ impl<'a> Ctx<'a> {
                 Op::StoreIndex(slot, n) => {
                     let v = self.pop_s(&mut st, pc)?;
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(e, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    if let Val::Mem(m) = base {
+                        if self.mems[m as usize].param.is_some() {
+                            return Err(self.unsupported_op(pc, "a store into a parameter"));
+                        }
+                        if self.writes_to(&st, m) {
+                            // One write a cycle: this one waits for the next.
+                            for i in &idx {
+                                st.push(Val::S(*i));
+                            }
+                            st.push(Val::S(v));
+                            let key = st.key();
+                            out.trans.push((st.cond, key, st));
+                            return Ok(());
+                        }
+                        let kind = self.mems[m as usize].kind;
+                        let data = self.g.narrow(v, kind);
+                        let dims = self.mems[m as usize].dims.clone();
+                        let addr = self.position(&st, &dims, &idx, pc, out)?;
+                        let en = self.g.flag(true);
+                        st.writes.push(MemWrite { m, en, addr, data });
+                        let npc = pc + 1;
+                        st.top().pc = npc;
+                        if self.labels[npc as usize] {
+                            work.entry(st.key()).or_default().push(st);
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    let Val::Arr(e, d) = base else {
                         return Err(self.unsupported_op(pc, "this index"));
                     };
                     let func = st.frames.last().unwrap().func;
@@ -1583,7 +2400,8 @@ impl<'a> Ctx<'a> {
                 }
                 Op::LengthOf(slot, n, _) => {
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(_, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let len = d.get(idx.len()).copied().unwrap_or(0);
@@ -1591,14 +2409,16 @@ impl<'a> Ctx<'a> {
                     st.push(Val::S(v));
                 }
                 Op::LengthTop(_) => {
-                    let Val::Arr(_, d) = st.pop() else {
+                    let base = st.pop();
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let v = self.g.num(d[0] as i128);
                     st.push(Val::S(v));
                 }
                 Op::LengthDim(k) => {
-                    let Val::Arr(_, d) = st.pop() else {
+                    let base = st.pop();
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let len = d.get(k as usize - 1).copied().unwrap_or(0);
@@ -1620,7 +2440,7 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef | Val::Rec(..) => {
+                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
                                 return Err(self.unsupported_op(pc, "an array of records"))
                             }
                         }
@@ -1656,7 +2476,7 @@ impl<'a> Ctx<'a> {
                             dims.extend(d.iter());
                             (all, dims)
                         }
-                        Val::Undef | Val::Rec(..) => {
+                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
                             return Err(self.unsupported_op(pc, "this fill"))
                         }
                     };
@@ -1665,6 +2485,15 @@ impl<'a> Ctx<'a> {
                 Op::Binary(bop) => {
                     let b = st.pop();
                     let a = st.pop();
+                    if self.options.serial_divider
+                        && matches!(bop, BinOp::Div(_) | BinOp::Rem | BinOp::Mod)
+                    {
+                        if let (Val::S(x), Val::S(y)) = (&a, &b) {
+                            if self.g.konst(*y).is_none() {
+                                return self.serial_divide(st, bop, *x, *y, pc, out);
+                            }
+                        }
+                    }
                     let v = self.binary(&st, bop, a, b, pc, out)?;
                     st.push(v);
                 }
@@ -1796,7 +2625,7 @@ impl<'a> Ctx<'a> {
                         Val::Undef
                     };
                     if st.frames.len() == 1 {
-                        out.rets.push((st.cond, v));
+                        out.rets.push((st.cond, v, st.writes.clone()));
                         return Ok(());
                     }
                     let callee = st.frames.pop().unwrap();
@@ -1904,16 +2733,15 @@ impl<'a> Ctx<'a> {
                 }
                 Op::EachStart(slot, _) => {
                     let v = st.pop();
-                    if !matches!(v, Val::Arr(..)) {
+                    if !matches!(v, Val::Arr(..) | Val::Mem(_)) {
                         return Err(self.unsupported_op(pc, "a for-each over this value"));
                     }
                     st.top().locals[slot as usize] = v;
                 }
                 Op::EachTest(items, c) => {
                     let f = st.frames.last().unwrap();
-                    let (Val::Arr(_, d), Val::S(k)) =
-                        (f.locals[items as usize].clone(), f.locals[c as usize].clone())
-                    else {
+                    let (items, k) = (f.locals[items as usize].clone(), f.locals[c as usize].clone());
+                    let (Some(d), Val::S(k)) = (self.dims_of(&items), k) else {
                         return Err(self.unsupported_op(pc, "this for-each"));
                     };
                     let n = self.g.num(d[0] as i128);
@@ -1922,6 +2750,19 @@ impl<'a> Ctx<'a> {
                 }
                 Op::EachItem(items, c, item) => {
                     let f = st.frames.last().unwrap();
+                    if let (Val::Mem(m), Val::S(k)) =
+                        (f.locals[items as usize].clone(), f.locals[c as usize].clone())
+                    {
+                        if self.mems[m as usize].dims.len() != 1 {
+                            return Err(self.unsupported_op(
+                                pc,
+                                "a for-each over an array of two or more dimensions",
+                            ));
+                        }
+                        let top = self.mems[m as usize].len() as i128 - 1;
+                        let at = self.g.narrow(k, Kind::Num(0, top));
+                        return self.mem_read(st, m, &[at], Some(item), pc, out);
+                    }
                     let (Val::Arr(e, d), Val::S(k)) =
                         (f.locals[items as usize].clone(), f.locals[c as usize].clone())
                     else {

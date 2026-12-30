@@ -255,6 +255,7 @@ fn on_hardware_general(sim: &mut Sim, d: &Design, args: &[Arg]) -> (Vec<i128>, b
         sim.eval();
     }
     let mut out = Vec::new();
+    let done_fault = fault(sim);
     match &d.result_array {
         Some(a) => {
             let (w, signed) = port_width(a.kind);
@@ -264,7 +265,12 @@ fn on_hardware_general(sim: &mut Sim, d: &Design, args: &[Arg]) -> (Vec<i128>, b
                     a.address_width(),
                     k as i128,
                 );
-                sim.eval();
+                if a.ram {
+                    // A block RAM gives the element a cycle after its address.
+                    sim.clock();
+                } else {
+                    sim.eval();
+                }
                 out.push(sim.get(&format!("{}__data", a.name), w, signed));
             }
         }
@@ -275,7 +281,7 @@ fn on_hardware_general(sim: &mut Sim, d: &Design, args: &[Arg]) -> (Vec<i128>, b
             }
         }
     }
-    (out, fault(sim), cycles)
+    (out, done_fault, cycles)
 }
 
 /// A whole number written in Lane, in the unit of a name.
@@ -1143,6 +1149,340 @@ fn refusal(src: &str, recipe: Option<&str>, top: &str) -> Refusal {
     }
 }
 
+const RAMS: &str = "function histogram__count_i(seed__count_i range 0 .. 255__count_i, pick__count_i range 0 .. 99__count_i)
+        range 0 .. 300__count_i {
+    variable bins__count_i[100__count_i] range 0 .. 300__count_i := { all := 0 };
+    variable v__count_i range 0 .. 255__count_i := seed__count_i;
+    start loop_fill if loop_fill.restarts() < 300__count_i {
+        bins__count_i[first + (v__count_i rem 100__count_i)] := bins__count_i[first + (v__count_i rem 100__count_i)] + 1__count_i;
+        v__count_i := ((v__count_i * 37__count_i) + 11__count_i) rem 256__count_i;
+        restart loop_fill;
+    } end loop_fill;
+    return bins__count_i[first + pick__count_i];
+} end histogram__count_i;
+
+function summed__count_i(xs__count_i[] range 0 .. 1_000__count_i) range 0 .. 100_000__count_i
+-- requires xs__count_i.capacity() == 80__count_i;
+{
+    return xs__count_i.sum();
+} end summed__count_i;
+
+function filled__count_i(k__count_i range 0 .. 9__count_i, n__count_i range 0 .. 64__count_i)
+        range 0 .. 10_000__count_i {
+    variable out__count_i[64__count_i] range 0 .. 10_000__count_i := { all := k__count_i };
+    start loop_q if loop_q.restarts() < n__count_i {
+        out__count_i[first + loop_q.restarts()] := (loop_q.restarts() * loop_q.restarts()) + k__count_i;
+        restart loop_q;
+    } end loop_q;
+    return out__count_i;
+} end filled__count_i;
+";
+
+#[test]
+fn large_arrays_are_block_ram_with_a_cycle_to_read() {
+    let d = design(RAMS, None, "histogram__count_i").unwrap();
+    assert_eq!(d.machine.mems.len(), 1);
+    let v = d.verilog();
+    assert!(
+        v.contains("// Block RAM `ram_bins__count_i`: 100 element(s)"),
+        "{v}"
+    );
+    // The fill is a state of its own; reads end a cycle's pass.
+    assert!(v.contains("_FILL"), "{v}");
+    let c = Case {
+        name: "ram_histogram",
+        src: RAMS,
+        recipe: None,
+        top: "histogram__count_i",
+        dens: &[],
+        result_den: 0,
+    };
+    let mut vecs = Vec::new();
+    for (s, p) in [(0, 0), (7, 18), (255, 99), (100, 11), (13, 50)] {
+        vecs.push(vec![s, p]);
+    }
+    compare_on(&c, &vecs);
+    // Below the threshold, the same array is a register file.
+    let small = Options {
+        ram_from: 200,
+        ..Options::default()
+    };
+    let d = design_with(RAMS, None, "histogram__count_i", &small).unwrap();
+    assert!(d.machine.mems.is_empty());
+    // An array parameter of 80 elements is loaded into block RAM.
+    let d = design(RAMS, None, "summed__count_i").unwrap();
+    assert!(d.arrays[0].ram);
+    let xs: Vec<i128> = (0..80).map(|k| (k * 37) % 1001).collect();
+    let vecs = vec![vec![Arg::A(xs)], vec![Arg::A(vec![1_000; 80])]];
+    compare_general(
+        "ram_summed",
+        RAMS,
+        None,
+        "summed__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    // An array result in block RAM, read a cycle after its address.
+    let d = design(RAMS, None, "filled__count_i").unwrap();
+    assert!(d.result_array.as_ref().unwrap().ram);
+    let vecs = vec![
+        vec![Arg::N(3), Arg::N(64)],
+        vec![Arg::N(9), Arg::N(10)],
+        vec![Arg::N(0), Arg::N(0)],
+    ];
+    compare_general(
+        "ram_filled",
+        RAMS,
+        None,
+        "filled__count_i",
+        &Options::default(),
+        &vecs,
+    );
+}
+
+#[test]
+fn block_ram_synthesizes_as_block_ram() {
+    let d = design(RAMS, None, "histogram__count_i").unwrap();
+    let script = "read_verilog design.v; synth_ice40 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ice40_ram", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("SB_RAM40_4K"), "{text}");
+    }
+    // ECP5 holds 100 elements in its LUTs' distributed RAM, and 1,024 in
+    // a block RAM (EBR).
+    let script = "read_verilog design.v; synth_ecp5 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ecp5_ram", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("TRELLIS_DPR16X4"), "{text}");
+    }
+    let big = RAMS
+        .replace("[100__count_i]", "[1_024__count_i]")
+        .replace("rem 100__count_i", "rem 1_024__count_i")
+        .replace(
+            "pick__count_i range 0 .. 99__count_i",
+            "pick__count_i range 0 .. 1_023__count_i",
+        );
+    let d = design(&big, None, "histogram__count_i").unwrap();
+    let script = "read_verilog design.v; synth_ecp5 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ecp5_ebr", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("DP16KD"), "{text}");
+    }
+}
+
+#[test]
+fn a_block_ram_from_a_list_is_refused_l1207() {
+    let src = "function copied__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i
+-- requires xs__count_i.capacity() == 4__count_i;
+{
+    variable ys__count_i[4__count_i] range 0 .. 9__count_i := xs__count_i;
+    ys__count_i[first] := 1__count_i;
+    return ys__count_i[first + 1__count_i];
+} end copied__count_i;
+";
+    let tiny = Options {
+        ram_from: 2,
+        ..Options::default()
+    };
+    match design_with(src, None, "copied__count_i", &tiny) {
+        Err(r) => assert_eq!(r.code, "L1207", "{}", r.message),
+        Ok(_) => panic!("a block RAM was copied"),
+    }
+}
+
+const UNROLLED: &str = "constant WEIGHTS__COUNT_I := {
+    3__count_i,
+    1__count_i,
+    4__count_i,
+    1__count_i,
+    5__count_i,
+};
+
+function weighted__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable total__count_i range 0 .. 10_000__count_i := 0;
+    start loop_w for w__count_i in WEIGHTS__COUNT_I {
+        total__count_i := total__count_i + (w__count_i * x__count_i);
+        restart loop_w;
+    } end loop_w;
+    return total__count_i;
+} end weighted__count_i;
+
+function summed__count_i(n__count_i range 0 .. 20__count_i) range 0 .. 1_000__count_i {
+    variable total__count_i range 0 .. 1_000__count_i := 0;
+    start loop_add if loop_add.restarts() < n__count_i {
+        total__count_i := total__count_i + loop_add.restarts();
+        restart loop_add;
+    } end loop_add;
+    return total__count_i;
+} end summed__count_i;
+
+function gcd__count_i(a__count_i range 1__count_i .. 63__count_i, b__count_i range 1__count_i .. 63__count_i)
+        range 1__count_i .. 63__count_i {
+    variable x__count_i range 0 .. 63__count_i := a__count_i;
+    variable y__count_i range 0 .. 63__count_i := b__count_i;
+    start loop_euclid if y__count_i > 0 {
+        -- decreases y__count_i;
+        constant R__COUNT_I := x__count_i rem y__count_i;
+        x__count_i := y__count_i;
+        y__count_i := R__COUNT_I;
+        restart loop_euclid;
+    } end loop_euclid;
+    return maximum(x__count_i, 1__count_i);
+} end gcd__count_i;
+
+function counted_down__count_i(n__count_i range 0 .. 100_000__count_i) range 0 .. 100_000__count_i {
+    variable m__count_i range 0 .. 100_000__count_i := n__count_i;
+    start loop_down if m__count_i > 0 {
+        -- decreases m__count_i;
+        m__count_i := m__count_i - 1__count_i;
+        restart loop_down;
+    } end loop_down;
+    return m__count_i;
+} end counted_down__count_i;
+";
+
+#[test]
+fn an_unrolled_loop_is_logic_with_no_state() {
+    let unroll = |l: &str| Options {
+        unroll: vec![l.to_string()],
+        ..Options::default()
+    };
+    // As asked: without `--unroll`, the loop is a state machine.
+    let d = design(UNROLLED, None, "weighted__count_i").unwrap();
+    assert!(d.sequential());
+    let d = design_with(UNROLLED, None, "weighted__count_i", &unroll("loop_w")).unwrap();
+    assert!(!d.sequential());
+    let v = d.verilog();
+    assert!(
+        v.contains("// Unrolled (asked with --unroll): `loop_w`"),
+        "{v}"
+    );
+    let vecs: Vec<Vec<Arg>> = [0, 1, 7, 99, 100]
+        .iter()
+        .map(|x| vec![Arg::N(*x)])
+        .collect();
+    compare_general(
+        "unrolled_weighted",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &unroll("loop_w"),
+        &vecs,
+    );
+    // A count known only within a bound unrolls to the bound: each pass
+    // is chosen by the count.
+    let d = design_with(UNROLLED, None, "summed__count_i", &unroll("all")).unwrap();
+    assert!(!d.sequential());
+    let vecs: Vec<Vec<Arg>> = (0..=20).map(|n| vec![Arg::N(n)]).collect();
+    compare_general(
+        "unrolled_summed",
+        UNROLLED,
+        None,
+        "summed__count_i",
+        &unroll("all"),
+        &vecs,
+    );
+}
+
+#[test]
+fn a_loop_that_cant_be_unrolled_is_refused_l1208() {
+    let unroll = |l: &str| Options {
+        unroll: vec![l.to_string()],
+        ..Options::default()
+    };
+    // Up to 100,000 passes: far beyond the limit of 4,096.
+    match design_with(
+        UNROLLED,
+        None,
+        "counted_down__count_i",
+        &unroll("loop_down"),
+    ) {
+        Err(r) => {
+            assert_eq!(r.code, "L1208", "{}", r.message);
+            assert!(r.message.contains("loop_down"), "{}", r.message);
+        }
+        Ok(_) => panic!("a loop of 100,000 passes was unrolled"),
+    }
+    match design_with(UNROLLED, None, "gcd__count_i", &unroll("loop_nowhere")) {
+        Err(r) => assert_eq!(r.code, "L1208", "{}", r.message),
+        Ok(_) => panic!("a missing loop was unrolled"),
+    }
+}
+
+#[test]
+fn a_serial_divider_takes_a_cycle_a_bit() {
+    let serial = Options {
+        serial_divider: true,
+        ..Options::default()
+    };
+    let src = "function rounded__count_i(a__count_i range -50__count_i .. 50__count_i, b__count_i range -7__count_i .. 7__count_i,
+        m__count_i range 0 .. 3__count_i)
+        range -100__count_i .. 100__count_i {
+    return 0 if b__count_i == 0;
+    start context_m if m__count_i == 0 {
+        return (a__count_i / b__count_i).round_toward_negative();
+    } else if m__count_i == 1__count_i {
+        return (a__count_i / b__count_i).round_nearest_even();
+    } else if m__count_i == 2__count_i {
+        return a__count_i mod b__count_i;
+    } else {
+        return a__count_i rem b__count_i;
+    } end context_m;
+} end rounded__count_i;
+
+function shared__count_i(total__count_i range 0 .. 1_000__count_i, parts__count_i range 0 .. 10__count_i)
+        range 0 .. 1_000__count_i {
+    return (total__count_i / parts__count_i).round_away_from_zero();
+} end shared__count_i;
+";
+    let d = design_with(src, None, "rounded__count_i", &serial).unwrap();
+    assert!(d.sequential());
+    let v = d.verilog();
+    assert!(v.contains("// Divider of one bit a cycle"), "{v}");
+    assert!(!v.contains(" / ") && !v.contains(" % "), "{v}");
+    let mut vecs = Vec::new();
+    for a in [-50, -13, -9, -7, -4, -3, -1, 0, 1, 3, 4, 7, 12, 50] {
+        for b in [-7, -3, -2, -1, 1, 2, 3, 7] {
+            for m in 0..4 {
+                vecs.push(vec![Arg::N(a), Arg::N(b), Arg::N(m)]);
+            }
+        }
+    }
+    let cycles = compare_general(
+        "serial_rounded",
+        src,
+        None,
+        "rounded__count_i",
+        &serial,
+        &vecs,
+    );
+    if let Some(c) = cycles {
+        // |a| up to 50 is 6 bits: the entry, 6 steps, then the result.
+        assert_eq!(c[0], 8, "{c:?}");
+    }
+    // A division by zero still raises `fault__flag` where it is reached.
+    let vecs = vec![
+        vec![Arg::N(100), Arg::N(0)],
+        vec![Arg::N(999), Arg::N(7)],
+        vec![Arg::N(1_000), Arg::N(3)],
+        vec![Arg::N(0), Arg::N(10)],
+    ];
+    compare_general(
+        "serial_shared",
+        src,
+        None,
+        "shared__count_i",
+        &serial,
+        &vecs,
+    );
+    // Euclid's `rem` in a loop.
+    let mut vecs = Vec::new();
+    for (a, b) in [(1, 1), (63, 1), (48, 18), (17, 63), (60, 45)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general("serial_gcd", UNROLLED, None, "gcd__count_i", &serial, &vecs);
+}
+
 #[test]
 fn a_float_is_refused_l1200() {
     let src = "function half__volts_f(x__volts_f) {
@@ -1395,7 +1735,7 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
 #[test]
 fn every_fpga_code_is_explained() {
     for code in [
-        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206",
+        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206", "L1207", "L1208",
     ] {
         let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code}"));
         assert!(text.contains("FPGA"), "{code}");

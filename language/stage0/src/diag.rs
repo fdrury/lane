@@ -4215,6 +4215,37 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       its length in the type.",
     ),
     (
+        "L1207",
+        "A block RAM array used in a way it can't be",
+        "On the FPGA target an array of 64 elements or more (`--ram-from` sets the \
+      number) is a block RAM: one element read and one written a clock cycle, a read \
+      giving its value a cycle later. So it starts from a fill, `{ all := 0 }`, which \
+      takes one cycle an element, and it can't be copied whole in one step: a list \
+      literal, a copy of another array, or two paths that meet with different arrays \
+      in one place would each need every element at once.\n\
+      Fix: start the array from a fill and copy into it an element at a time in a \
+      loop, or keep it in registers with a higher `--ram-from`. Compared: Vitis HLS \
+      copies an array into block RAM with a loop it schedules itself; Clash's \
+      `blockRam` starts from a list given when compiling (an initial value of the \
+      memory, which Lane's fill is when it is a constant).",
+    ),
+    (
+        "L1208",
+        "A loop that can't be unrolled",
+        "`lane fpga --unroll <loop>` asks for a loop to be unrolled on the FPGA: logic \
+      for every pass, in one clock cycle, with no state. That needs a count known \
+      when compiling, or a bound on it (a loop to `n__count_i` with `n__count_i range \
+      0 .. 20__count_i` unrolls to 20 passes, each chosen by `n__count_i`). A loop \
+      whose bound the circuit's widths give only loosely, such as one counting \
+      `m__count_i` down by 1 from `range 0 .. 100_000__count_i`, would be 100,000 \
+      copies of its logic, so it is refused after 4,096 passes; so is `--unroll` \
+      with a name that is no loop of the program.\n\
+      Fix: unroll only a counted loop or a for-each, or leave the loop a state \
+      machine, one cycle a pass. Compared: Vitis HLS's `#pragma HLS unroll` needs a \
+      constant trip count to unroll fully and otherwise unrolls partly; Chisel \
+      unrolls every Scala `for` because it runs when the circuit is built.",
+    ),
+    (
         "L0861",
         "A literal with holes has no capacity here",
         "Used as a value (stored, passed, or compared), a literal with holes is text whose \

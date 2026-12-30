@@ -54,6 +54,8 @@ impl Refusal {
             "L1203" => "write the recursion as a loop with `-- decreases`, which becomes a state machine",
             "L1204" => "give the values narrower ranges",
             "L1206" => "give the array parameter a size: `-- requires xs__count_i.capacity() == 8__count_i;`",
+            "L1207" => "start the array from a fill, `{ all := 0 }`, and copy into it an element at a time; or keep it in registers with a higher `--ram-from`",
+            "L1208" => "unroll only a loop whose count is known when compiling, or leave it a state machine",
             _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
@@ -78,6 +80,9 @@ pub struct ArrayPort {
     /// Each element's interval.
     pub kind: Kind,
     pub dims: Vec<usize>,
+    /// Held in block RAM: a result's element is read a cycle after its
+    /// address.
+    pub ram: bool,
 }
 
 impl ArrayPort {
@@ -92,9 +97,29 @@ impl ArrayPort {
     }
 }
 
-/// What a build asks of the FPGA target beyond the function.
-#[derive(Debug, Clone, Default)]
-pub struct Options {}
+/// What a build asks of the FPGA target beyond the function: each is
+/// asked for, never decided silently, and the Verilog's header says what
+/// it did.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// An array of this many elements or more is a block RAM (0: none).
+    pub ram_from: usize,
+    /// The loops to unroll, by context name (`all`: every loop).
+    pub unroll: Vec<String>,
+    /// Each division by a value not known when compiling is a divider of
+    /// one bit a cycle.
+    pub serial_divider: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            ram_from: 64,
+            unroll: Vec::new(),
+            serial_divider: false,
+        }
+    }
+}
 
 /// A synthesized function.
 pub struct Design {
@@ -111,6 +136,8 @@ pub struct Design {
     /// The result, when it is an array.
     pub result_array: Option<ArrayPort>,
     pub machine: exec::Machine,
+    /// The block RAM threshold the build used.
+    pub ram_from: usize,
 }
 
 impl Design {
@@ -236,6 +263,7 @@ fn port_of(
     ports: &mut Vec<Port>,
     arrays: &mut Vec<ArrayPort>,
     nested: bool,
+    ram_from: usize,
 ) -> Result<exec::ParamIn, Refusal> {
     if let Some(what) = exec::unsupported_type(ty) {
         return Err(Refusal {
@@ -257,7 +285,7 @@ fn port_of(
             for (fname, fty, frange) in info.fields(r) {
                 let full = format!("{name}__{fname}");
                 fields.push(port_of(
-                    prog, info, &full, &fty, frange, span, ports, arrays, true,
+                    prog, info, &full, &fty, frange, span, ports, arrays, true, ram_from,
                 )?);
             }
             Ok(exec::ParamIn::Record(rt as u32, fields))
@@ -296,15 +324,19 @@ fn port_of(
                     message: format!("`{name}` has a type the FPGA target does not support yet"),
                 });
             };
+            let n: usize = sizes.iter().product();
+            let ram = ram_from > 0 && n >= ram_from;
             arrays.push(ArrayPort {
                 name: name.to_string(),
                 kind,
                 dims: sizes.clone(),
+                ram,
             });
             Ok(exec::ParamIn::Array {
                 port: arrays.len() as u32 - 1,
                 kind,
                 dims: sizes,
+                ram,
             })
         }
         _ => {
@@ -333,8 +365,17 @@ pub fn synthesize(
     file: &str,
     options: &Options,
 ) -> Result<Design, Refusal> {
-    let _ = options;
     let norm = top.to_ascii_lowercase();
+    for name in &options.unroll {
+        let lower = name.to_ascii_lowercase();
+        if lower != "all" && !prog.loops.iter().any(|l| l.name.norm == lower) {
+            return Err(Refusal {
+                code: "L1208",
+                span: Span::default(),
+                message: format!("`--unroll {name}` names no loop of the program"),
+            });
+        }
+    }
     let Some(&index) = prog.func_index.get(&norm) else {
         return Err(Refusal {
             code: "L1202",
@@ -375,6 +416,7 @@ pub fn synthesize(
             &mut inputs,
             &mut arrays,
             false,
+            options.ram_from,
         )?);
     }
     if let Some(what) = exec::unsupported_type(&func.ty) {
@@ -390,7 +432,7 @@ pub fn synthesize(
     // Every type the reachable code computes with must be one the target
     // holds: a float anywhere is refused where it is.
     check_types(prog, index)?;
-    let mut ctx = exec::Ctx::new(prog, index, params);
+    let mut ctx = exec::Ctx::new(prog, index, params, options);
     let machine = ctx.machine()?;
     if machine.graph.too_wide {
         return Err(Refusal {
@@ -405,6 +447,16 @@ pub fn synthesize(
     let mut outputs = Vec::new();
     let mut result_array = None;
     match &func.ty {
+        Type::Array(elem, _) if machine.result_mem.is_some() => {
+            let mem = &machine.mems[machine.result_mem.unwrap() as usize];
+            let kind = exec::kind_of(prog, elem, func.result_range).unwrap_or(mem.kind);
+            result_array = Some(ArrayPort {
+                name: func.name.clone(),
+                kind,
+                dims: mem.dims.clone(),
+                ram: true,
+            });
+        }
         Type::Array(elem, _) => {
             let exec::Shape::Arr(dims, _) = &machine.result_shape else {
                 return Err(Refusal {
@@ -430,6 +482,7 @@ pub fn synthesize(
                 name: func.name.clone(),
                 kind,
                 dims: dims.clone(),
+                ram: false,
             });
         }
         ty => {
@@ -444,6 +497,7 @@ pub fn synthesize(
                 &mut outputs,
                 &mut no_arrays,
                 true,
+                0,
             )?;
         }
     }
@@ -455,6 +509,7 @@ pub fn synthesize(
         outputs,
         result_array,
         machine,
+        ram_from: options.ram_from,
     })
 }
 
@@ -505,7 +560,7 @@ fn check_types(prog: &Program, top: u32) -> Result<(), Refusal> {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: lane fpga <file.lane> --top <function> [-o out.v] [--proven] [--keep-checks] [--target <target>]");
+    eprintln!("usage: lane fpga <file.lane> --top <function> [-o out.v] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
     ExitCode::from(diag::exit::USAGE)
 }
 
@@ -517,10 +572,18 @@ pub fn command(args: &[String]) -> ExitCode {
     let mut output = None;
     let mut target = None;
     let mut proven = false;
+    let mut options = Options::default();
     let mut k = 0;
     while k < args.len() {
         match (args[k].as_str(), args.get(k + 1)) {
             ("--top", Some(t)) => top = Some(t.clone()),
+            ("--ram-from", Some(n)) => match n.parse() {
+                Ok(n) => options.ram_from = n,
+                Err(_) => return usage(),
+            },
+            ("--unroll", Some(l)) => options.unroll.push(l.clone()),
+            ("--divider", Some(d)) if d == "serial" => options.serial_divider = true,
+            ("--divider", Some(d)) if d == "combinational" => options.serial_divider = false,
             ("-o", Some(o)) => output = Some(o.clone()),
             ("--target", Some(t)) => target = Some(t.clone()),
             ("--proven", _) => {
@@ -556,14 +619,15 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(diag::exit::NO_INPUT);
         }
     };
-    let options = crate::project::Options { target, proven };
-    let loaded = match crate::project::load_with(std::path::Path::new(&file), &source, &options) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(e.exit_code());
-        }
-    };
+    let project_options = crate::project::Options { target, proven };
+    let loaded =
+        match crate::project::load_with(std::path::Path::new(&file), &source, &project_options) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(e.exit_code());
+            }
+        };
     for d in &loaded.diags {
         eprint!("{}", loaded.sources.render(d));
     }
@@ -576,7 +640,7 @@ pub fn command(args: &[String]) -> ExitCode {
         loaded.program.clone()
     };
     let lowered = crate::ir::lower(&program);
-    let design = match synthesize(&program, &lowered, &top, &file, &Options::default()) {
+    let design = match synthesize(&program, &lowered, &top, &file, &options) {
         Ok(d) => d,
         Err(r) => {
             eprint!("{}", loaded.sources.render(&r.diagnostic()));

@@ -72,7 +72,7 @@ fn needed(g: &Graph, roots: &[N]) -> Vec<bool> {
         }
         need[n as usize] = true;
         let ops: Vec<N> = match g.op(n) {
-            Op::Const(_) | Op::Input(_) | Op::Reg(_) | Op::InElem(..) => vec![],
+            Op::Const(_) | Op::Input(_) | Op::Reg(_) | Op::InElem(..) | Op::MemData(_) => vec![],
             Op::Add(a, b)
             | Op::Sub(a, b)
             | Op::Mul(a, b)
@@ -122,6 +122,15 @@ fn expr(d: &Design, m: &Machine, n: N) -> String {
             }
         }
         Op::Reg(r) => m.regs[r as usize].name.clone(),
+        Op::MemData(k) => {
+            let mem = &m.mems[k as usize];
+            match mem.kind {
+                Kind::Num(lo, _) if lo >= 0 => {
+                    format!("$signed({{1'b0, {}_q}})", mem_name(d, k))
+                }
+                _ => format!("{}_q", mem_name(d, k)),
+            }
+        }
         Op::Add(a, b) => format!("n{a} + n{b}"),
         Op::Sub(a, b) => format!("n{a} - n{b}"),
         Op::Mul(a, b) => format!("n{a} * n{b}"),
@@ -179,6 +188,10 @@ fn seg_roots(s: &Seg, out: &mut Vec<N>) {
     out.extend(s.updates.iter().map(|(_, n)| *n));
     out.extend([s.done, s.fault]);
     out.extend(s.result.iter());
+    out.extend(s.reads.iter().map(|(_, a)| *a));
+    for (_, we, a, d) in &s.mem_writes {
+        out.extend([*we, *a, *d]);
+    }
 }
 
 /// The result's single values as output ports: the outputs, or for an
@@ -186,6 +199,7 @@ fn seg_roots(s: &Seg, out: &mut Vec<N>) {
 /// through its port).
 fn result_ports(d: &Design) -> Vec<Port> {
     match &d.result_array {
+        Some(a) if a.ram => Vec::new(),
         Some(a) => (0..a.len())
             .map(|k| Port {
                 name: format!("{}__result_e{k}", a.name),
@@ -201,6 +215,126 @@ fn array_port_range(a: &ArrayPort) -> String {
         name: String::new(),
         kind: a.kind,
     })
+}
+
+/// A block RAM's name in the Verilog: a parameter's memory is named
+/// after the parameter.
+fn mem_name(d: &Design, k: u32) -> String {
+    let mem = &d.machine.mems[k as usize];
+    match mem.param {
+        Some(p) => format!("{}__memory", d.arrays[p as usize].name),
+        None => mem.name.clone(),
+    }
+}
+
+/// A node's value at `w` bits: its low bits when it is wider.
+fn fit(m: &Machine, n: N, w: u32) -> String {
+    if m.graph.kind(n).width() > w {
+        format!("n{n}[{}:0]", w - 1)
+    } else {
+        format!("n{n}")
+    }
+}
+
+/// Each block RAM: its storage, its read register, and its one write and
+/// one read port a cycle, driven by the state's segment (or, while idle,
+/// by the parameter's load port and the result's read address). Written
+/// so Yosys infers block RAM: a synchronous write and a registered read.
+fn memories(d: &Design, v: &mut String) {
+    let m = &d.machine;
+    let seq = d.sequential();
+    for (k, mem) in m.mems.iter().enumerate() {
+        let k = k as u32;
+        let name = mem_name(d, k);
+        let p = Port {
+            name: String::new(),
+            kind: mem.kind,
+        };
+        let w = port_width(&p);
+        let a = mem.address_width();
+        let signed = if matches!(mem.kind, Kind::Num(lo, _) if lo < 0) {
+            "signed "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            v,
+            "    // Block RAM: {} element(s) of {w} bits, one read and one write a cycle.",
+            mem.len()
+        );
+        let _ = writeln!(
+            v,
+            "    reg {signed}[{}:0] {name} [0:{}];",
+            w - 1,
+            mem.len() - 1
+        );
+        let _ = writeln!(v, "    reg {signed}[{}:0] {name}_q;", w - 1);
+        let _ = writeln!(v, "    reg {name}_we;");
+        let _ = writeln!(v, "    reg [{}:0] {name}_waddr;", a - 1);
+        let _ = writeln!(v, "    reg [{}:0] {name}_raddr;", a - 1);
+        let _ = writeln!(v, "    reg {signed}[{}:0] {name}_wdata;", w - 1);
+        let seg_ports = |s: &Seg, indent: &str| -> String {
+            let mut t = String::new();
+            for (mm, addr) in &s.reads {
+                if *mm == k {
+                    let _ = writeln!(t, "{indent}{name}_raddr = {};", fit(m, *addr, a));
+                }
+            }
+            for (mm, we, addr, data) in &s.mem_writes {
+                if *mm == k {
+                    let _ = writeln!(t, "{indent}{name}_we = n{we};");
+                    let _ = writeln!(t, "{indent}{name}_waddr = {};", fit(m, *addr, a));
+                    let _ = writeln!(t, "{indent}{name}_wdata = {};", fit(m, *data, w));
+                }
+            }
+            t
+        };
+        let mut idle = String::new();
+        if let Some(pi) = mem.param {
+            let pn = &d.arrays[pi as usize].name;
+            let _ = writeln!(idle, "                {name}_we = {pn}__write__flag;");
+            let _ = writeln!(idle, "                {name}_waddr = {pn}__address;");
+            let _ = writeln!(idle, "                {name}_wdata = {pn}__data;");
+        }
+        if m.result_mem == Some(k) {
+            if let Some(r) = &d.result_array {
+                let _ = writeln!(idle, "                {name}_raddr = {}__address;", r.name);
+            }
+        }
+        let _ = writeln!(v, "    always @(*) begin");
+        let _ = writeln!(v, "        {name}_we = 1'b0;");
+        let _ = writeln!(v, "        {name}_waddr = {a}'d0;");
+        let _ = writeln!(v, "        {name}_raddr = {a}'d0;");
+        let _ = writeln!(v, "        {name}_wdata = {w}'d0;");
+        if seq {
+            let _ = writeln!(v, "        case (state)");
+            let _ = writeln!(v, "            STATE_IDLE: if (start__flag) begin");
+            let _ = write!(v, "{}", seg_ports(&m.entry, "                "));
+            let _ = writeln!(v, "            end else begin");
+            let _ = write!(v, "{idle}");
+            let _ = writeln!(v, "            end");
+            for (sname, s) in &m.states {
+                let text = seg_ports(s, "                ");
+                if !text.is_empty() {
+                    let _ = writeln!(v, "            {sname}: begin");
+                    let _ = write!(v, "{text}");
+                    let _ = writeln!(v, "            end");
+                }
+            }
+            let _ = writeln!(v, "            default: begin end");
+            let _ = writeln!(v, "        endcase");
+        } else {
+            let _ = write!(v, "{}", idle.replace("                ", "        "));
+        }
+        let _ = writeln!(v, "    end");
+        let _ = writeln!(v, "    always @(posedge clock) begin");
+        let _ = writeln!(
+            v,
+            "        if ({name}_we) {name}[{name}_waddr] <= {name}_wdata;"
+        );
+        let _ = writeln!(v, "        {name}_q <= {name}[{name}_raddr];");
+        let _ = writeln!(v, "    end");
+    }
 }
 
 pub fn write(d: &Design) -> String {
@@ -248,11 +382,39 @@ pub fn write(d: &Design) -> String {
         );
     }
     if let Some(a) = &d.result_array {
+        if a.ram {
+            let _ = writeln!(
+                v,
+                "// Array result `{0}`, {1} element(s), in block RAM: set `{0}__address`, and `{0}__data` gives",
+                a.name,
+                a.len()
+            );
+            let _ = writeln!(v, "// that element one clock cycle later (while idle).");
+        } else {
+            let _ = writeln!(
+                v,
+                "// Array result `{0}`, {1} element(s): set `{0}__address`, read `{0}__data` (it follows the address).",
+                a.name,
+                a.len()
+            );
+        }
+    }
+    for (k, mem) in m.mems.iter().enumerate() {
         let _ = writeln!(
             v,
-            "// Array result `{0}`, {1} element(s): set `{0}__address`, read `{0}__data` (it follows the address).",
-            a.name,
-            a.len()
+            "// Block RAM `{}`: {} element(s) (arrays of {} or more are block RAM; a read takes a cycle).",
+            mem_name(d, k as u32),
+            mem.len(),
+            d.ram_from
+        );
+    }
+    for u in &m.unrolled {
+        let _ = writeln!(v, "// Unrolled (asked with --unroll): {u}.");
+    }
+    for s in &m.serial {
+        let _ = writeln!(
+            v,
+            "// Divider of one bit a cycle (asked with --divider serial): {s}."
         );
     }
     if has_fault {
@@ -306,7 +468,8 @@ pub fn write(d: &Design) -> String {
             a.name
         ));
         ports.push(format!(
-            "    output reg {}{}__data",
+            "    output {} {}{}__data",
+            if a.ram { "wire" } else { "reg" },
             array_port_range(a),
             a.name
         ));
@@ -345,7 +508,7 @@ pub fn write(d: &Design) -> String {
         let _ = writeln!(v, "    assign busy__flag = state != STATE_IDLE;");
     }
     // Each array parameter's memory, loaded through its port while idle.
-    for a in &d.arrays {
+    for a in d.arrays.iter().filter(|a| !a.ram) {
         let signed = if matches!(a.kind, Kind::Num(lo, _) if lo < 0) {
             "signed "
         } else {
@@ -403,7 +566,7 @@ pub fn write(d: &Design) -> String {
         }
     }
     if seq {
-        if let Some(a) = &d.result_array {
+        if let Some(a) = d.result_array.as_ref().filter(|a| !a.ram) {
             for p in &results {
                 let _ = writeln!(v, "    reg {}{};", array_port_range(a), p.name);
             }
@@ -414,6 +577,24 @@ pub fn write(d: &Design) -> String {
             continue;
         }
         let _ = writeln!(v, "    {} n{k} = {};", decl(node.kind), expr(d, m, k as N));
+    }
+    memories(d, &mut v);
+    if let (Some(a), Some(k)) = (&d.result_array, m.result_mem) {
+        let w = port_width(&Port {
+            name: String::new(),
+            kind: a.kind,
+        });
+        let fault = if has_fault {
+            format!("fault__flag ? {w}'d0 : ")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            v,
+            "    assign {}__data = {fault}{}_q;",
+            a.name,
+            mem_name(d, k)
+        );
     }
     if !seq {
         let s = &m.entry;
@@ -458,7 +639,7 @@ pub fn write(d: &Design) -> String {
         let _ = writeln!(v, "endmodule");
         return v;
     }
-    if let Some(a) = &d.result_array {
+    if let Some(a) = d.result_array.as_ref().filter(|a| !a.ram) {
         let _ = writeln!(v, "    always @(*) begin");
         let _ = writeln!(v, "        case ({}__address)", a.name);
         for (k, p) in results.iter().enumerate() {

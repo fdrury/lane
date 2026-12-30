@@ -104,6 +104,9 @@ pub enum Op {
     /// Element `e` of array parameter `a`, as the module loaded it
     /// through the array's port: (a, e).
     InElem(u32, u32),
+    /// The element block RAM `m` read in the last clock cycle: its read
+    /// register.
+    MemData(u32),
     Add(N, N),
     Sub(N, N),
     Mul(N, N),
@@ -237,6 +240,10 @@ impl Graph {
 
     pub fn in_elem(&mut self, port: u32, elem: u32, kind: Kind) -> N {
         self.make(Op::InElem(port, elem), kind)
+    }
+
+    pub fn mem_data(&mut self, m: u32, kind: Kind) -> N {
+        self.make(Op::MemData(m), kind)
     }
 
     pub fn reg(&mut self, reg: u32, kind: Kind) -> N {
@@ -373,7 +380,7 @@ impl Graph {
         }
         let (alo, ahi) = self.bounds(a);
         let (blo, bhi) = self.bounds(b);
-        let bmax = blo.unsigned_abs().max(bhi.unsigned_abs()) - 1;
+        let bmax = blo.unsigned_abs().max(bhi.unsigned_abs()).saturating_sub(1);
         let amax = alo.unsigned_abs().max(ahi.unsigned_abs());
         let m = i128::try_from(bmax.min(amax)).unwrap_or(i128::MAX);
         let lo = if alo >= 0 { 0 } else { -m };
@@ -431,6 +438,12 @@ impl Graph {
             }
         }
         let r = self.rem_raw(a, b);
+        self.mod_fix(r, b)
+    }
+
+    /// `mod` from the remainder `r` (with the dividend's sign) and the
+    /// divisor `b`, never 0: the sign of `b` (R64).
+    pub fn mod_fix(&mut self, r: N, b: N) -> N {
         let zero = self.num(0);
         let r_neg = self.cmp(Cmp::Lt, r, zero);
         let b_neg = self.cmp(Cmp::Lt, b, zero);
@@ -441,7 +454,7 @@ impl Graph {
         let m = self.mux(fix, plus, r);
         // `mod` has the divisor's sign and is smaller than it.
         let (blo, bhi) = self.bounds(b);
-        let bmax = blo.unsigned_abs().max(bhi.unsigned_abs()) - 1;
+        let bmax = blo.unsigned_abs().max(bhi.unsigned_abs()).saturating_sub(1);
         let bmax = i128::try_from(bmax).unwrap_or(i128::MAX);
         let lo = if blo > 0 { 0 } else { -bmax };
         let hi = if bhi < 0 { 0 } else { bmax };
@@ -473,6 +486,13 @@ impl Graph {
         }
         let q = self.quot(a, b);
         let r = self.rem_raw(a, b);
+        self.round_quotient(q, r, b, rounding)
+    }
+
+    /// The quotient rounded as written from the quotient toward zero `q`,
+    /// the remainder `r` (with the dividend's sign) and the divisor `b`,
+    /// never 0.
+    pub fn round_quotient(&mut self, q: N, r: N, b: N, rounding: Rounding) -> N {
         let zero = self.num(0);
         let one = self.num(1);
         let nz = self.cmp(Cmp::Ne, r, zero);
@@ -840,7 +860,9 @@ impl Graph {
         let raw = match node.op {
             Op::Const(c) => c,
             Op::Input(k) => inputs[k as usize],
-            Op::Reg(_) | Op::InElem(..) => panic!("a register has no value here"),
+            Op::Reg(_) | Op::InElem(..) | Op::MemData(_) => {
+                panic!("a register has no value here")
+            }
             Op::Add(a, b) => v(a) + v(b),
             Op::Sub(a, b) => v(a) - v(b),
             Op::Mul(a, b) => v(a) * v(b),
