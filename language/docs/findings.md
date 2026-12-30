@@ -15130,7 +15130,7 @@ group meets this. Expected: a search with an end, as Rust's
 only at the text's end: `t.find_compiled_within(p, AT, END)`.
 
 #### LN-2085: How a search starts from a position
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a), 8eca94b)
 - Source: building LN-1838 (1), 2026-12-30
 - Rules: LN-1836, LN-1838
 
@@ -15152,7 +15152,7 @@ on `abcab` with `^ab` finds nothing, where the view `line__byte[first +
 end as a further method when `sed` or `grep -w` needs it.
 
 #### LN-2086: Who keeps the rule after an empty match
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a), 8eca94b)
 - Source: building LN-1838 (1), 2026-12-30
 - Rules: LN-1838
 
@@ -15171,7 +15171,7 @@ from 3, where the empty match at the end stops it. Recommended: (a)
 until Lane has iterators.
 
 #### LN-2087: How a pattern is compiled ignoring case
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a), b65f514)
 - Source: building LN-1838 (4), 2026-12-30
 - Rules: LN-1836, LN-1838
 
@@ -15190,3 +15190,40 @@ it (not POSIX syntax, and a pattern from a user could switch it). Example:
 `compile_backtracking_basic_ignoring_case("\\(a\\)\\1")` matches `xaAy`
 at 1 for 2. Recommended: (a) while there is one flag; (b) once a second
 (`REG_NEWLINE`, LN-1838's (3)) is wanted.
+
+#### LN-2088: The checker's time grows much faster than a procedure
+- Status: open
+- Source: building `sed`, 2026-12-30
+- Rules: LN-980
+
+`sed`'s first draft was one procedure of about 900 lines, with the
+parser and the line loop nested inside its main loop and four calls of
+the run-time compilers. `lane check` ran for more than 4 minutes and was
+stopped. The same code split into 20 functions and procedures, with the
+compilers called from one function, checks in about 6 seconds. Each
+call of a run-time compiler adds the compiler's own checks again, and
+the range checks seem to revisit a loop's body for each loop around it.
+A safety-critical program is often one long state machine, so a writer
+can't always split it. Expected: checking time close to linear in a
+procedure's size and its nesting, and the run-time compiler checked once
+per program, not once per call.
+
+#### LN-2089: What `sed` refuses, and what it would take
+- Status: open
+- Source: building LN-1838 (5), 2026-12-30
+- Rules: LN-1838, LN-2081
+
+The minimal `sed` (`projects/coreutils/sed.lane`) runs `s p d q = N`,
+addresses (a line number, `$`, `/RE/`, `0,/RE/`, ranges, `!`), `-n`,
+`-e`, `-E`. It refuses, with a message and exit status 1: blocks (`{`
+and `}`), branches (`b t T :`), the hold space (`h H g G x`), `a i c y
+l n D P r w R W e F z`, the `s` flags `w e M`, GNU's address forms
+(`first~step`, `addr,+N`, `addr,~N`, refused as an unknown command), the options `-i -s -z -f -u -l
+--posix`, and GNU's case conversions in a replacement (`\U \L \u \l
+\E`). It holds a line of up to 65536 bytes, 64 commands and 8
+patterns. GNU's usage on no script and after an unknown option is the
+whole help text; `sed` writes its first line (LN-2081). Expected, in
+order of use in scripts: blocks and `n`, the hold space, `y`, branches,
+`a i c`, then `-i`, which writes a file in place. `M` needs LN-1838's
+(3), `REG_NEWLINE`; without it `.` already matches a newline after `N`,
+as GNU's does.
