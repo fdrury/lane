@@ -88,8 +88,8 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| Native kernel build | 2240-2248 | 2 | 7 | 0 | 0 | 0 | 0 | 0 | 9 |
-| **Total** | | **374** | **143** | **107** | **546** | **9** | **1** | **5** | **1185** |
+| Native kernel build | 2240-2248 | 1 | 7 | 0 | 1 | 0 | 0 | 0 | 9 |
+| **Total** | | **373** | **143** | **107** | **547** | **9** | **1** | **5** | **1185** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -16308,7 +16308,7 @@ of that value. Recommended: (c) for shared values on a target, with
 (b) proving the bound; (a) is enough for tests on a host.
 
 #### LN-2246: Three FPGA tests fail on main since two tasks with one deadline are refused
-- Status: open
+- Status: fixed (b043b16, on main, merged here in d0f7216)
 - Source: native kernel build, 2026-12-30: `cargo test --release` on the branch and on main
 - Rules: LN-1512, L1270
 
@@ -16321,6 +16321,8 @@ error. Not caused by Oven and not fixed here: the FPGA build owns the
 tests, and the fix is to give each test's tasks priorities or
 different deadlines. A tiny example: two tasks `every: 10 ms` with no
 `priority:` now need one, such as `priority: 2` and `priority: 1`.
+Fixed on main by b043b16, which orders those tests' tasks with
+`above`; the merged branch passes all three.
 
 #### LN-2247: Two programs run together natively: one executable, one logical time
 - Status: decision needed (built as (a))
