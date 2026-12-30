@@ -1,11 +1,13 @@
-# Native back end (phase 1): x86-64 for Windows and Linux
+# Native back end (phase 1): x86-64 for Windows and Linux, and the Cortex-M4
 
 `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
 [--listing <file> [--listing-format json]] [--debug-info[=embedded]]` compiles a program to an
 x86-64 executable: a Windows console executable
 (`windows-x86-64`, the default on Windows) or a static Linux executable
 (`linux-x86-64`). Nothing else is involved: no C compiler, no linker, no
-libc (R15, R52). The executable goes next to the `.lane` file by default
+libc (R15, R52). A bare-metal Arm Cortex-M4 target, `--target cortex-m4`, has its own
+code generator over the same IR (see "The Cortex-M4 target" below).
+The executable goes next to the `.lane` file by default
 (`.exe` on Windows, no extension on Linux), because the files `read_file`
 reads are found relative to the executable's own folder.
 
@@ -91,6 +93,105 @@ load the executable anywhere.
 
 The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
 `out` keeps its source pointer in rsi across a flush.
+
+## The Cortex-M4 target (`thumb/`, LN-1879)
+
+`lane build file.lane --main main --target cortex-m4 [-o out.elf]`
+writes an ELF32 Arm image for a bare-metal Cortex-M4 (ARMv7E-M,
+Thumb-2). `--target <name>` also takes a bakery `target` block whose
+`chip` is a target file with `core: "cortex-m4"` (or `"cortex-m4f"`);
+any other core is L1302 (LN-2002). The image goes next to the `.lane`
+file as `.elf` by default, and the build line gives its sizes and the
+memory it uses.
+
+It is a separate code generator over the same IR, smaller than the
+x86-64 one: one template per IR instruction, each value kept in a frame
+slot between instructions (no register allocation yet), and a refusal
+(L1300, naming what) for anything it doesn't build (LN-2000). It never
+compiles a program partly: a kept run-time check that a template doesn't
+ask about is refused too, so no check is dropped unseen.
+
+| File | Role |
+|------|------|
+| `thumb/asm.rs` | The Thumb-2 encoder: 32-bit forms, labels, `movw`/`movt` address fixups (no literal pools) |
+| `thumb/gen.rs` | IR to Thumb-2: values, frames, AAPCS calls, arrays, texts, records, checks, holes |
+| `thumb/runtime.rs` | Output through semihosting, 64-bit division and multiplication, copying, the stop, the reset handler |
+| `thumb/data.rs` | Read-only data (deduplicated texts) and zeroed data |
+| `thumb/layout.rs` | Where flash and RAM are: the chip file's regions, or the default map |
+| `thumb/elf32.rs` | The ELF32 writer: two loadable segments, sections and function symbols |
+| `thumb/device.rs` | A register access as one `ldr`/`ldrh`/`ldrb` or `str`/`strh`/`strb` (LN-2006) |
+| `thumb/tests.rs` | Capstone encoding checks, and programs run in Unicorn against the VM |
+| `../../tools/run_thumb.py` | The Unicorn runner: semihosting, device regions, an instruction limit |
+
+**Memory.** Flash holds the vector table (32 words: the initial stack
+pointer, reset, the system exceptions, SysTick, 16 interrupts), the
+code, read-only data, and the initial values of `.data`; RAM holds
+`.data`, `.bss` and the stack, which grows down from the top of RAM. A
+chip file's first region that isn't `writable` is flash and its first
+writable one is RAM (LN-1887). With no chip file the default is flash at
+`0x0000_0000` (1 MiB) and RAM at `0x2000_0000` (128 KiB), LN-2001. The
+stack is sized from the call graph (each routine's frame along the
+deepest chain, plus 256 bytes for the runtime); a program whose static
+memory and stack don't fit RAM, or whose image doesn't fit flash, is
+L1301. There is no heap, and recursion is refused for now.
+
+**Reset.** The reset handler copies `.data` from flash, zeroes `.bss`,
+turns on the FPU's coprocessors only if the program uses floats, opens
+standard output and standard error through semihosting, runs the
+module-level initialisation and the entry procedure, and exits with its
+status. Every other exception goes to the fault path.
+
+**Numbers.** A whole number is 64 bits in a register pair (low word
+first), as on the VM (LN-2008); `adds`/`adcs` and `subs`/`sbcs` with
+the V flag check overflow, a product checks through a runtime routine
+using `umull`, and division uses `udiv` when both values fit 32 bits and
+a shift-and-subtract loop otherwise, with every rounding the VM has.
+Comparisons are `cmp` and `sbcs` on the pair. Bit patterns of 8 to 64
+bits, with shifts and rotations of any count, as `operators::shifted`
+defines them. 128-bit whole numbers, fractions and unit conversions that
+divide are refused. Floats are refused: binary64 with L1304 (the FPU
+does binary32 only, LN-2004), binary32 with L1300 until built.
+
+**Calls.** AAPCS for scalars: each one (a whole number, flag,
+character, choice or bit pattern) is a double word, in an even register
+pair (r0:r1 or r2:r3) or an 8-byte-aligned stack slot, and a result
+comes back in r0:r1. An array is its address and
+each dimension's length, a text its address and capacity, a record its
+address, and an aggregate result goes through an address the caller
+passes first (LN-2007). Each routine saves r3 to r11 and lr, and r11 is
+its frame pointer. A routine with a contract that names its caller reads
+the calling line from a static word the caller sets (`called from line
+N`), as the x86-64 back end does.
+
+**Stops.** A failed check writes the VM's exact report (code, message,
+source line, help) to standard error through semihosting, then exits
+with status 70 (SYS_EXIT_EXTENDED), then turns interrupts off and waits
+in a loop. Semihosting is for debugging only: it needs a debugger or an
+emulator, and on a board running alone `bkpt` faults; what a stop does
+in the field is LN-2003.
+
+**Output.** `write_output` and text holes go through a 256-byte buffer
+written with semihosting's SYS_WRITE, flushed at exit and before a
+stop's report. Semihosting output is slow and debug-only too.
+
+**Testing.** `tests.rs` checks every encoder form against Capstone, and
+runs each stage 0 test program, the programs written for this target,
+and a slice of the fuzzer's seeds (`LANE_THUMB_FUZZ_SEEDS`, 60 by
+default) on the VM and in Unicorn (`tools/run_thumb.py`, Cortex-M4 CPU
+model): standard output, standard error and the exit status must match.
+Programs the target doesn't build yet are listed, not failed. The tests
+skip, saying so once, when Python lacks `unicorn` or `capstone` (`py
+-3.14 -m pip install --user unicorn capstone`). The runner maps the
+peripheral (`0x4000_0000`) and system (`0xE000_0000`) areas as device
+memory: `--trace-devices` prints each access and `--device ADDR=VALUE`
+gives a register's value; `--limit N` stops after N instructions (exit
+124).
+
+Compared: GCC and Clang need a linker script and a start-up file from
+the vendor or CMSIS; Rust's cortex-m-rt provides the reset handler and
+vector table and takes `memory.x`; GNAT's ravenscar runtimes are built
+per board. Lane writes the vector table, reset handler and layout
+itself from the chip's target file, with no linker.
 
 ## Proven builds (R115)
 

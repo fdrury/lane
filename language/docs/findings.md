@@ -13883,7 +13883,7 @@ STM32 and NXP files use; a patch file beside the SVD, so local fixes
 survive a new import.
 
 #### LN-1879: No bare-metal native target
-- Status: open
+- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
 - Source: device registers build, 2026-12-25; LN-561, LN-511
 - Rules: R53
 
@@ -13977,7 +13977,7 @@ reader see a register mid-way through another task's
 read-modify-write, and many registers change on a read.
 
 #### LN-1887: A target file's regions are read and used by nothing
-- Status: open
+- Status: fixed in part (5fc31c6): the Cortex-M4 target puts flash in the chip's first region that isn't writable and RAM in its first writable one, and refuses a program that doesn't fit (L1301). Still open: DMA buffers placed where `dma` allows (R62, 11.3a)
 - Source: device registers build, 2026-12-25; LN-560, R62
 - Rules: R62
 
@@ -14741,3 +14741,161 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## Thumb-2 target build
+
+#### LN-2000: The Cortex-M4 target compiles a subset of stage 0
+- Status: open (the subset built, 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R15, R53; LN-1879
+
+`lane build file.lane --main main --target cortex-m4` (or a bakery
+target whose chip's core is a Cortex-M4) writes an ELF32 image for
+bare metal: a vector table, a reset handler, static memory only. It
+builds whole numbers (64-bit, in register pairs), flags, characters,
+bit patterns up to 64 bits, choices, fixed-size arrays (any rank) and
+texts, records, contexts and loops, for-each over an array or a text,
+calls with the run-time checks the VM keeps (overflow, division,
+bounds, ranges, a text's fit, contracts with the calling line, shift
+counts), text holes, and the exit status. Everything else is refused
+with L1300 naming what, never compiled wrong, and so is a kept check a
+template doesn't handle: floats (LN-2004), 128-bit whole numbers (which
+a `range ?` past 64 bits makes), nullable values, collections, views,
+the text helpers and named text types, rows stored whole, lists of
+arrays, unit conversions that divide, recursion, tasks (LN-2005), files
+and the process built-ins. `programs_match_the_vm_on_the_cortex_m4` lists, each
+run, which test programs are built and which are refused and why.
+Expected: the subset grows to the x86-64 back end's, in that order of
+use: views and the text helpers, nullable values, 128-bit numbers
+through the runtime, then recursion with its stated depth.
+
+#### LN-2001: The memory map when no chip file names one
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R5, R62; LN-1887
+
+A chip's target file says where flash and RAM are (its first region
+that isn't writable, and its first that is); the image is placed
+there, and a program that doesn't fit is L1301. `--target cortex-m4`
+alone names no chip. Options: (a) as built: a documented default, the
+Cortex-M memory map's code and SRAM areas, flash at `0x0000_0000`
+(1 MiB) and RAM at `0x2000_0000` (128 KiB), printed on the build line;
+(b) refuse to build without a chip file, as a linker with no script
+does for a bare-metal target; (c) a default that takes its sizes from
+the bakery target's `memory__mebibytes`. GCC and Clang need a linker
+script; cortex-m-rt needs a `memory.x`; GNAT's ravenscar runtimes are
+built per board. For example, `lane build blink.lane --target
+cortex-m4` builds today with (a); with (b) it would ask for a target
+block naming a chip, `target board { chip: "chips/demo_mcu.target", }`,
+and `--target board`. Recommended: (a) for tests and trying the target,
+with (b) for `--proven` builds, where a hidden default has no place.
+
+#### LN-2002: Only the Cortex-M4 core is a target
+- Status: open
+- Source: building LN-1879, 2026-12-30
+- Rules: R15
+
+A chip file whose `core` isn't `cortex-m4` or `cortex-m4f` is L1302.
+The Cortex-M3 and M7 run the same Thumb-2 code (the M7 also has
+binary64 in hardware, LN-2004); the M0 and M0+ (ARMv6-M) lack most
+32-bit instructions the encoder writes (`movw`, `movt`, `udiv`, wide
+compares), and the M33 adds the security extension. Expected: the M3
+and M7 as aliases once tested; ARMv6-M as its own instruction
+selection.
+
+#### LN-2003: How a stop is reported on a board with no debugger
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R100, R53
+
+A failed run-time check writes the VM's report through Arm
+semihosting (`bkpt 0xab`: SYS_WRITE to standard error), exits with
+SYS_EXIT_EXTENDED and status 70, then turns interrupts off and waits
+for an interrupt in a loop forever. Every exception but reset goes to
+the same fault path. Semihosting needs a debugger or an emulator: on a
+board running alone, `bkpt` itself faults, and the fault path ends in
+the loop with nothing reported. Options: (a) as built: semihosting,
+then the loop, documented as debug-only; (b) a stop record (the
+diagnostic's code and source position) written to RAM that the reset
+handler doesn't clear, then a system reset, so the next start can see
+why; (c) a stop procedure the program names in the bakery (a UART
+write, a safe output state), called before the loop. Rust's
+cortex-m-rt calls a `#[panic_handler]` the program chooses; GNAT's
+ravenscar runtimes call `Last_Chance_Handler`, which a board overrides;
+GCC with newlib's `rdimon` uses semihosting as here. For example, with
+(c) a bakery target might say `on_stop: safe_state,` and the stop would
+call `procedure safe_state(void)` (drive the outputs off, write the code
+to a UART) before the loop. Recommended: (c), with (a) as its default,
+so a stop always does what the program says.
+
+#### LN-2004: binary64 floats on the Cortex-M4
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R86; LN-1879
+
+The Cortex-M4's FPU (FPv4-SP) does binary32 only. Built: a program
+with a binary64 value is L1304, and binary32 is refused for now with
+L1300. Options: (a) as built: binary64 refused, binary32 through the
+FPU when built; (b) binary64 in a software library, as GCC's libgcc and
+Rust's compiler-builtins do (slow, and a large body of code to verify);
+(c) binary64 only on cores with a double FPU (the Cortex-M7). For
+example, `variable v__volts_f := 1.5__volts_f;` is binary64 unless the
+recipe says `unit volts float 32;`, and is L1304 on this target
+with (a). Recommended: (a) with (c) when the M7 is a target: no hidden
+software floating point in a safety build.
+
+#### LN-2005: Tasks don't run on the Cortex-M target
+- Status: open
+- Source: building LN-1879, 2026-12-30
+- Rules: R53; LN-511
+
+A program with tasks is refused (L1300). Expected: a cyclic executive
+on SysTick: each task's step called at its period from a table built
+when compiling, deadlines checked, as the VM's simulated scheduler runs
+them; then the device registers they own (LN-2006) and interrupts.
+
+#### LN-2006: Register accesses are built for Thumb-2 and reached by no program
+- Status: open (the instruction selection built, 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R100; LN-561, LN-1879
+
+`thumb/device.rs` emits one `ldrb`, `ldrh` or `ldr` (`strb`, `strh`,
+`str`) of the register's width at its address, the address in r12 from
+`movw` and `movt`, tested against Capstone. An 8-byte register or an
+address past 32 bits is refused. A device is a task step's parameter,
+so no program reaches it until tasks run (LN-2005). The Unicorn runner
+already maps the peripheral and system areas and can trace and seed
+register values (`--trace-devices`, `--device`).
+
+#### LN-2007: Records and arrays are passed by address, not as AAPCS composites
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R54
+
+Scalars follow AAPCS as double words: each (a whole number, a flag, a
+character, a choice, a bit pattern) in an even register pair or an
+8-byte-aligned stack slot, and a result in r0:r1.
+A record, array or text goes as its address (with each dimension's
+length for an array parameter), and an aggregate result through an
+address the caller passes first, as the x86-64 back end does. AAPCS
+passes a small composite in registers by value. Options: (a) as built,
+Lane's own rule for aggregates, which matters only when calling C; (b)
+AAPCS composites in full, so a Lane routine can be called from C. Lane
+has no C interface yet (R54). For example, `moved__point(p__point,
+5__count_i)` passes the record's address in r0 and 5 in r2:r3 with (a);
+with (b) a 24-byte record would go on the stack by value. Recommended:
+(a) now; (b) with R54.
+
+#### LN-2008: Whole numbers are 64-bit on a 32-bit core
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R86
+
+Every whole number is 64 bits in a register pair, as on the VM, so
+results and overflow checks are the VM's exactly; a multiply checks
+through a runtime routine and a division of two numbers that fit 32
+bits is one `udiv`. Options: (a) as built; (b) 32 bits when the
+range proves it fits, as R86 plans for every target: `variable
+k__count_i range 0__count_i .. 100__count_i` would take one register
+and its `k__count_i + 1__count_i` one `adds`, where (a) takes two. Recommended: (a) until R86's
+widths are built for every engine, then (b).
