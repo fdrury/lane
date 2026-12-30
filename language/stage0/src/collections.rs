@@ -1069,7 +1069,12 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
         Method::FindBasic
         | Method::FindExtended
         | Method::FindBacktrackingBasic
-        | Method::FindBacktrackingExtended => Err(rt(
+        | Method::FindBacktrackingExtended
+        | Method::MatchesBasic
+        | Method::MatchesExtended
+        | Method::FindCompiled
+        | Method::FindBacktrackingCompiled
+        | Method::MatchesCompiled => Err(rt(
             "L1010",
             span,
             format!("`{}` needs the language's recipe", m.name()),

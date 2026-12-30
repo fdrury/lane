@@ -308,7 +308,7 @@ fn the_encoding_holds_every_instruction() {
     let set = p
         .insts
         .iter()
-        .position(|i| matches!(i, Inst::Set(_)))
+        .position(|i| matches!(i, Inst::Set(..)))
         .unwrap();
     let at = INSTRUCTION_BYTES * (set + 1);
     assert_eq!(bytes[at], code::SET);

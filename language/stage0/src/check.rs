@@ -1245,11 +1245,20 @@ impl Checker {
             Method::Dropped => plain(Some("count_i"), false),
             // LN-476: a match of the language's recipe, or null; a
             // backtracking search's outcome.
+            // LN-1837: only whether it matched.
+            Method::MatchesBasic | Method::MatchesExtended | Method::MatchesCompiled => {
+                plain(Some("flag"), false)
+            }
             Method::FindBasic
             | Method::FindExtended
             | Method::FindBacktrackingBasic
-            | Method::FindBacktrackingExtended => {
-                let t = if matches!(m, Method::FindBasic | Method::FindExtended) {
+            | Method::FindBacktrackingExtended
+            | Method::FindCompiled
+            | Method::FindBacktrackingCompiled => {
+                let t = if matches!(
+                    m,
+                    Method::FindBasic | Method::FindExtended | Method::FindCompiled
+                ) {
                     "pattern_match"
                 } else {
                     "backtracked_match"
@@ -6928,7 +6937,11 @@ impl Checker {
             let character = matches!(rty.kind, Kind::Scalar(_))
                 && rty.dims.is_none_or(|d| d == 0)
                 && rty.unit.as_deref() == Some("character");
-            if !self.is_text(&rty) && !unknown && !character {
+            // LN-1836: a compiled pattern searches bytes too.
+            let bytes = m.compiled().is_some()
+                && rty.dims == Some(1)
+                && rty.unit.as_deref() == Some("byte");
+            if !self.is_text(&rty) && !unknown && !character && !bytes {
                 let desc = self.describe(&rty);
                 self.err_help(
                     "L0824",
@@ -7026,7 +7039,20 @@ impl Checker {
                 _ => {}
             }
         }
-        // LN-476: a pattern is checked when compiling.
+        // LN-476: a pattern is checked when compiling; LN-1836: a compiled
+        // one is a `compiled_pattern`.
+        if let (true, Some(a), Some(_)) = (ok, args.first(), m.compiled()) {
+            let t = self.ty_of(a, true);
+            if t.kind != Kind::Unknown
+                && (t.unit.as_deref() != Some(crate::regex::library::COMPILED)
+                    || t.nullable
+                    || t.dims.is_some_and(|d| d > 0))
+            {
+                let desc = self.describe(&t);
+                self.diags
+                    .push(crate::regex::check::not_compiled(m, a.span, &desc));
+            }
+        }
         if let (true, Some(a)) = (ok, args.first()) {
             let budget = args.get(1).map(|b| (b.span, self.fold(b)));
             self.diags

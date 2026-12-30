@@ -98,8 +98,11 @@ pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
     }
     // A stop inside the functions a bounded fraction's operators become
     // (LN-066) shows their own source.
+    let library = crate::regex::library::full_source();
     let (file, source) = if d.span.file == crate::fractions::FILE && d.file.is_none() {
         (crate::fractions::PATH, crate::fractions::SOURCE)
+    } else if d.span.file == crate::regex::library::FILE && d.file.is_none() {
+        (crate::regex::library::PATH, library.as_str())
     } else {
         (file, source)
     };
@@ -4656,6 +4659,58 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       memory (16 bytes a step natively, R5). A budget worked out while the program runs, \
       or one out of that range, is refused: write a constant, \
       `find_backtracking_basic(PATTERN, 10_000__count_i)`.",
+    ),
+    (
+        "L1225",
+        "A pattern compiler called without one pattern",
+        "`compile_basic`, `compile_extended`, `compile_backtracking_basic` and \
+      `compile_backtracking_extended` compile a pattern known only when the program runs \
+      (LN-1836), and take exactly one: the pattern, as text or bytes. \
+      `compile_extended(argument(1__count_i))` gives a `pattern_result`: \
+      `COMPILED__PATTERN_RESULT` with the `compiled__compiled_pattern` to search with, or \
+      `MALFORMED__PATTERN_RESULT` with why (`error__pattern_error`) and where \
+      (`error_at__index_i`).",
+    ),
+    (
+        "L1226",
+        "A compiled pattern made other than by compiling",
+        "A `compiled_pattern` holds the program the searches run, as it is: `find_compiled` \
+      trusts it to stay inside its own instructions and captures. So only the pattern \
+      compilers make one (`compile_basic` and the others, LN-1836): a record literal of \
+      `compiled_pattern` is refused, and an assignment into one's fields, as \
+      `p__compiled_pattern.groups__count_i := 2__count_i;` is this error. A compiled \
+      pattern may be read (`p__compiled_pattern.groups__count_i`), copied whole, passed, \
+      and stored in a record or an array.",
+    ),
+    (
+        "L1227",
+        "A compiled search without a compiled pattern",
+        "`t.find_compiled(p)`, `t.find_backtracking_compiled(p, BUDGET__COUNT_I)` and \
+      `t.matches_compiled(p)` search with a pattern compiled while the program runs \
+      (LN-1836): `p` is a `compiled_pattern`, from `compile_basic(pattern)` or another \
+      compiler's `COMPILED__PATTERN_RESULT`. A pattern known when compiling is searched by \
+      `find_basic`, `find_extended` and `matches_basic` instead, which check it then.",
+    ),
+    (
+        "L1060",
+        "A compiled pattern with no program the searches can run",
+        "A stop when a search reads a `compiled_pattern` whose program is not one the \
+      pattern compilers make: an instruction count outside 1 to 4096, or an operand that \
+      would reach outside the program or its captures. Only the compilers make a compiled \
+      pattern (L1226), so this stop means a fault in the compiler or the memory under it: \
+      please report it, with the pattern. The VM checks each instruction as it reads the \
+      program.",
+    ),
+    (
+        "L1061",
+        "A back-reference searched without backtracking",
+        "`find_compiled` and `matches_compiled` never backtrack, so they can't match a \
+      back-reference (`\\1`), and stop on a compiled pattern that holds one. \
+      `compile_basic` and `compile_extended` refuse a back-reference \
+      (`BACK_REFERENCE__PATTERN_ERROR`), so their patterns never stop here; a pattern from \
+      `compile_backtracking_basic` or `compile_backtracking_extended` may hold one, which \
+      `p.back_references__flag` tells: search such a pattern with \
+      `find_backtracking_compiled(p, BUDGET__COUNT_I)`, whose budget bounds its time.",
     ),
 ];
 
