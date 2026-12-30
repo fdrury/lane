@@ -4652,10 +4652,14 @@ written, and a register that clears on a read doesn't clear (LN-1875).
 `lane debug` shows a device as its word in hex.
 
 **Natively.** The instruction selection is built and tested for
-x86-64 (`devices/native.rs`): the address into a scratch register, then
-one `mov` or `movzx` of the register's width. No program reaches it
-yet: the native back end has no bare-metal target, and refuses tasks
-(L0701), LN-1879.
+x86-64 (`devices/native.rs`: the address into a scratch register, then
+one `mov` or `movzx` of the register's width) and for the Cortex-M4
+(`native/thumb/device.rs`: the address into r12 with `movw` and `movt`,
+then one `ldrb`, `ldrh` or `ldr`, or `strb`, `strh` or `str`), each
+checked against a disassembler. An 8-byte register is refused on the
+Cortex-M4, whose bus does 32 bits at a time. No program reaches either
+yet: a device is a task step's parameter, and neither native target
+runs tasks (L0701 on x86-64, L1300 on the Cortex-M4; LN-2005, LN-2006).
 
 **Not built yet:** barriers (LN-564); byte swapping for a peripheral of
 the other byte order (refused, L1263, LN-1881); `lane build --listing`
@@ -4982,7 +4986,8 @@ loop bounds to such tools instead).
   development build, accepted only when nothing is left to drop.
 - Targets, most popular first:
   1. x86-64 (host): Windows and Linux in stage 0 (13.7)
-  2. ARM Thumb-2
+  2. ARM Thumb-2: a bare-metal Cortex-M4 in stage 0, `--target
+     cortex-m4` (13.7, LN-1879)
   3. AArch64
   4. TriCore
   5. PowerPC
@@ -5261,7 +5266,10 @@ for the owner (LN-833).
   A target for a chip names its target file instead, `chip:
   "chips/demo_mcu.target",` (a path from the root), and needs no
   `system`; a program names the target it runs on, `target: brake_ecu,`
-  in its block, when it has devices (11.3, LN-560, LN-1870).
+  in its block, when it has devices (11.3, LN-560, LN-1870). `lane build
+  --target brake_ecu` builds for the chip when its core is a Cortex-M4,
+  placing the program in the chip's regions; `--target cortex-m4` builds
+  for a Cortex-M4 with a default memory map (13.7, LN-2001).
 - **Profiles (LN-524):** two only, development (the default) and proven
   (`--checks none`, R115). A profile never changes what a program means, so
   there is no `profile` block. Cargo and Alire allow named profiles that
@@ -5845,6 +5853,29 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   than the VM (1.5 µs per hash); day 9 (records) about 25x. Design and
   differences:
   `language/stage0/src/native/README.md`.
+- **Cortex-M4 target** (`lane build file.lane --main <procedure>
+  --target cortex-m4`, or a bakery target whose chip's core is one;
+  LN-1879): an ELF32 image for bare metal, from the same IR, with no
+  assembler or linker. A vector table, a reset handler that copies
+  `.data` and zeroes `.bss`, static memory only, in the chip file's
+  flash and RAM regions or a default map (LN-2001), and a stack sized
+  from the call graph (L1301 when it doesn't fit), where a recursion
+  cycle counts its depth plus one of its largest frame. Whole numbers
+  are 64 bits in register pairs, with the VM's checks; calls follow
+  AAPCS for scalars (LN-2007, LN-2008). Unit conversions, including
+  those that divide, are exact in 128 bits and rounded once; fixed-point
+  values show their exact decimal. Nullable scalars and records carry a
+  presence byte, and views of elements next to each other are an
+  address and lengths, stored into by a copy or a fill. binary32 floats run on the FPU
+  (FPv4-SP), with the VM's checks and its exact decimal in holes.
+  Output and the exit status go through Arm semihosting, for
+  debugging only, and a stop reports the VM's exact
+  error there, then waits in a loop with interrupts off (LN-2003). It
+  builds a subset (LN-2000) and refuses the rest with L1300, naming
+  what; binary64 floats are L1304 (LN-2004), tasks aren't run yet
+  (LN-2005). Tests run the stage 0 test programs and a slice of the
+  fuzzer's seeds in the Unicorn emulator against the VM, and check the
+  encoder against Capstone. Design: `native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Coverage, Taster** (R48, 12.2; certification.md sections 1 and 7):
   `lane taste file.lane --main <procedure>` runs on the VM with probes

@@ -38,6 +38,7 @@ pub mod pe;
 pub mod regex_runtime;
 pub mod runtime;
 pub mod target;
+pub mod thumb;
 pub mod unwind;
 #[cfg(test)]
 mod unwind_tests;
@@ -266,6 +267,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let Some(file) = args.first() else {
         return usage();
     };
+    // The Cortex-M target (LN-1879): `--target cortex-m4`, or a bakery
+    // target whose chip is one, has a back end of its own.
+    if let Some(k) = args.iter().position(|a| a == "--target") {
+        if args.get(k + 1).is_some_and(|t| thumb::is_target(file, t)) {
+            return thumb::build_command(args);
+        }
+    }
     let mut entry = None;
     let mut output = None;
     let mut target_name = None;

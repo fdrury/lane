@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Run a Lane Cortex-M executable (`lane build --target cortex-m4`) in the
+Unicorn CPU emulator, as a debug probe with semihosting would.
+
+    py -3.14 tools/run_thumb.py program.elf [--device ADDR=VALUE ...]
+        [--trace-devices] [--limit N]
+
+It loads the ELF32 file's segments (flash, and RAM with `.data` copied
+from flash by the program's own reset handler), maps the rest of each
+region the program's memory map names, starts at the reset vector with
+the stack pointer from the vector table, and answers the program's ARM
+semihosting calls (`bkpt 0xab`): SYS_OPEN of ":tt" (standard input,
+output and error by mode, as a debugger gives them), SYS_WRITE, SYS_WRITE0,
+SYS_WRITEC and SYS_EXIT_EXTENDED. What the program writes goes to this
+process's standard output and error, and its exit status is this
+process's.
+
+Device memory: `0x4000_0000` to `0x5FFF_FFFF` (the Cortex-M peripheral
+region) and `0xE000_0000` to `0xE00F_FFFF` (the system control space) are
+mapped as simulated registers. A register reads as the last value written
+to it, or the value `--device ADDR=VALUE` gives, or 0. With
+`--trace-devices`, each access is written to standard error as
+`device read|write ADDR BYTES VALUE`, in hex, in order.
+
+Install Unicorn in user space: `py -3.14 -m pip install --user unicorn`.
+Exit status 124 means the instruction limit was reached; 125 a fault the
+emulator reported (an unmapped access, an undefined instruction).
+"""
+
+import struct
+import sys
+
+try:
+    from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
+                         UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_READ,
+                         UC_HOOK_MEM_WRITE, UC_PROT_ALL)
+    from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP,
+                                   UC_ARM_REG_PC, UC_CPU_ARM_CORTEX_M4)
+except ImportError:
+    sys.stderr.write("run_thumb: the Unicorn emulator is not installed "
+                     "(py -3.14 -m pip install --user unicorn)\n")
+    sys.exit(126)
+
+PAGE = 0x1000
+SYS_OPEN = 0x01
+SYS_WRITEC = 0x03
+SYS_WRITE0 = 0x04
+SYS_WRITE = 0x05
+SYS_EXIT = 0x18
+SYS_EXIT_EXTENDED = 0x20
+ADP_STOPPED_APPLICATION_EXIT = 0x20026
+
+DEVICE_REGIONS = [(0x4000_0000, 0x2000_0000), (0xE000_0000, 0x10_0000)]
+
+
+def segments(elf):
+    if elf[:4] != b"\x7fELF" or elf[4] != 1 or elf[5] != 1:
+        raise SystemExit("run_thumb: not a little-endian ELF32 file")
+    (e_entry, e_phoff) = struct.unpack_from("<II", elf, 24)
+    (e_phentsize, e_phnum) = struct.unpack_from("<HH", elf, 42)
+    out = []
+    for k in range(e_phnum):
+        (p_type, off, vaddr, paddr, filesz, memsz, flags, align) = struct.unpack_from(
+            "<8I", elf, e_phoff + k * e_phentsize)
+        if p_type == 1:
+            out.append((off, vaddr, paddr, filesz, memsz))
+    return e_entry, out
+
+
+def symbol(elf, name):
+    """The value of the symbol `name` in the ELF file's symbol table."""
+    (e_shoff,) = struct.unpack_from("<I", elf, 32)
+    (e_shentsize, e_shnum) = struct.unpack_from("<HH", elf, 46)
+    for k in range(e_shnum):
+        sh = struct.unpack_from("<10I", elf, e_shoff + k * e_shentsize)
+        if sh[1] != 2:
+            continue
+        link = struct.unpack_from("<10I", elf, e_shoff + sh[6] * e_shentsize)
+        strings = elf[link[4]:link[4] + link[5]]
+        for at in range(sh[4], sh[4] + sh[5], 16):
+            (n, value) = struct.unpack_from("<II", elf, at)
+            end = strings.index(b"\0", n)
+            if strings[n:end] == name.encode():
+                return value
+    return None
+
+
+def run(path, devices, trace, limit):
+    elf = open(path, "rb").read()
+    entry, segs = segments(elf)
+    uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+    try:
+        uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
+    except Exception:
+        pass
+    mapped = []
+
+    def map_range(start, size):
+        lo = start // PAGE * PAGE
+        hi = (start + size + PAGE - 1) // PAGE * PAGE
+        for (a, b) in mapped:
+            if lo < b and a < hi:
+                lo2, hi2 = max(lo, a), min(hi, b)
+                if lo < lo2:
+                    map_range(lo, lo2 - lo)
+                if hi2 < hi:
+                    map_range(hi2, hi - hi2)
+                return
+        uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+        mapped.append((lo, hi))
+
+    # Flash holds the first segment and `.data`'s image; RAM the second
+    # segment, with the stack above it up to the initial stack pointer.
+    flash = segs[0]
+    for (off, vaddr, paddr, filesz, memsz) in segs:
+        map_range(vaddr, max(memsz, 1))
+        if paddr != vaddr:
+            map_range(paddr, max(filesz, 1))
+    sp0, reset = struct.unpack_from("<II", elf, flash[0])
+    for (off, vaddr, paddr, filesz, memsz) in segs:
+        if paddr != vaddr:
+            uc.mem_write(paddr, elf[off:off + filesz])
+        else:
+            uc.mem_write(vaddr, elf[off:off + filesz])
+    ram = segs[1] if len(segs) > 1 else None
+    if ram is not None:
+        top = sp0
+        map_range(ram[1], top - ram[1])
+
+    for (base, size) in DEVICE_REGIONS:
+        uc.mem_map(base, size, UC_PROT_ALL)
+    words = dict(devices)
+
+    def on_read(uc_, access, address, size, value, data):
+        v = words.get(address, 0) & ((1 << (8 * size)) - 1)
+        uc_.mem_write(address, v.to_bytes(size, "little"))
+        if trace:
+            sys.stderr.write("device read 0x%08x %d 0x%x\n" % (address, size, v))
+
+    def on_write(uc_, access, address, size, value, data):
+        v = value & ((1 << (8 * size)) - 1)
+        words[address] = v
+        if trace:
+            sys.stderr.write("device write 0x%08x %d 0x%x\n" % (address, size, v))
+
+    for (base, size) in DEVICE_REGIONS:
+        uc.hook_add(UC_HOOK_MEM_READ, on_read, begin=base, end=base + size - 1)
+        uc.hook_add(UC_HOOK_MEM_WRITE, on_write, begin=base, end=base + size - 1)
+
+    state = {"exit": None, "handles": {}}
+    out = sys.stdout.buffer
+    err = sys.stderr.buffer
+
+    def read_word(addr):
+        return struct.unpack("<I", uc.mem_read(addr, 4))[0]
+
+    def read_cstr(addr):
+        bs = bytearray()
+        while True:
+            b = uc.mem_read(addr, 1)[0]
+            if b == 0:
+                return bytes(bs)
+            bs.append(b)
+            addr += 1
+
+    def semihost():
+        op = uc.reg_read(UC_ARM_REG_R0)
+        arg = uc.reg_read(UC_ARM_REG_R1)
+        result = 0
+        if op == SYS_OPEN:
+            name = read_cstr(read_word(arg))
+            mode = read_word(arg + 4)
+            if name == b":tt":
+                result = 1 if mode < 4 else (2 if mode < 8 else 3)
+            else:
+                result = 0xFFFF_FFFF
+        elif op == SYS_WRITEC:
+            out.write(uc.mem_read(arg, 1))
+        elif op == SYS_WRITE0:
+            out.write(read_cstr(arg))
+        elif op == SYS_WRITE:
+            handle, ptr, n = read_word(arg), read_word(arg + 4), read_word(arg + 8)
+            data = bytes(uc.mem_read(ptr, n))
+            (err if handle == 3 else out).write(data)
+            result = 0
+        elif op == SYS_EXIT_EXTENDED:
+            reason, code = read_word(arg), read_word(arg + 4)
+            state["exit"] = code if reason == ADP_STOPPED_APPLICATION_EXIT else 1
+            uc.emu_stop()
+            return
+        elif op == SYS_EXIT:
+            state["exit"] = 0 if arg == ADP_STOPPED_APPLICATION_EXIT else 1
+            uc.emu_stop()
+            return
+        else:
+            result = 0xFFFF_FFFF
+        uc.reg_write(UC_ARM_REG_R0, result)
+
+    # Semihosting is `bkpt 0xab`: found where it runs, answered, and
+    # stepped over.
+    def on_code(uc_, address, size, data):
+        if size == 2 and uc_.mem_read(address, 2) == b"\xab\xbe":
+            semihost()
+            if state["exit"] is None:
+                uc_.reg_write(UC_ARM_REG_PC, (address + 2) | 1)
+
+    # The program's one `bkpt 0xab` is at its symbol `lane_semihost`;
+    # without the symbol, every instruction is looked at (slower).
+    at = symbol(elf, "lane_semihost")
+    if at is not None:
+        at &= ~1
+        uc.hook_add(UC_HOOK_CODE, on_code, begin=at, end=at + 1)
+    else:
+        uc.hook_add(UC_HOOK_CODE, on_code, begin=flash[1], end=flash[1] + flash[4])
+
+    def on_intr(uc_, intno, data):
+        state["fault"] = intno
+        uc_.emu_stop()
+
+    uc.hook_add(UC_HOOK_INTR, on_intr)
+    uc.reg_write(UC_ARM_REG_SP, sp0)
+    try:
+        uc.emu_start(reset | 1, 0xFFFF_FFFF, count=limit)
+    except UcError as e:
+        out.flush()
+        sys.stderr.write("run_thumb: fault at 0x%08x: %s\n" % (uc.reg_read(UC_ARM_REG_PC), e))
+        return 125
+    out.flush()
+    err.flush()
+    if state["exit"] is not None:
+        return state["exit"]
+    if "fault" in state:
+        sys.stderr.write("run_thumb: exception %d at 0x%08x\n"
+                         % (state["fault"], uc.reg_read(UC_ARM_REG_PC)))
+        return 125
+    sys.stderr.write("run_thumb: stopped after %d instructions at 0x%08x\n"
+                     % (limit, uc.reg_read(UC_ARM_REG_PC)))
+    return 124
+
+
+def main(argv):
+    if not argv:
+        sys.stderr.write(__doc__)
+        return 2
+    path = argv[0]
+    devices = []
+    trace = False
+    limit = 200_000_000
+    k = 1
+    while k < len(argv):
+        a = argv[k]
+        if a == "--device" and k + 1 < len(argv):
+            addr, value = argv[k + 1].split("=")
+            devices.append((int(addr.replace("_", ""), 0), int(value.replace("_", ""), 0)))
+            k += 2
+        elif a == "--trace-devices":
+            trace = True
+            k += 1
+        elif a == "--limit" and k + 1 < len(argv):
+            limit = int(argv[k + 1])
+            k += 2
+        else:
+            sys.stderr.write(__doc__)
+            return 2
+    return run(path, devices, trace, limit)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
