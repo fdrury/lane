@@ -927,6 +927,97 @@ command main_command {
     );
 }
 
+/// An outcome option: one of its members' options must be given, once,
+/// as GNU's `cut -b | -c | -f` (LN-2146).
+#[test]
+fn outcome_options_take_exactly_one_member() {
+    let command = "outcome selection {
+    BYTES__SELECTION gives bytes__word,
+    FIELDS__SELECTION gives fields__word,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option selection__selection {
+        conflict \"only one type of list may be specified\";
+        missing \"you must specify a list of bytes or fields\";
+        BYTES__SELECTION {
+            short \"-b\";
+            long \"--bytes\";
+            placeholder \"LIST\";
+            help \"select only these bytes\";
+        }
+        FIELDS__SELECTION {
+            short \"-f\";
+            long \"--fields\";
+            placeholder \"LIST\";
+        }
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_selection on arguments__main_command.selection__selection {
+        BYTES__SELECTION {
+            write_output(\"bytes \");
+            write_output(arguments__main_command.selection__selection.bytes__word.bytes__byte[first .. first + (arguments__main_command.selection__selection.bytes__word.size__count_i - 1__count_i)]);
+            write_output(\"\\n\");
+            leave context_selection;
+        }
+        FIELDS__SELECTION {
+            write_output(\"fields \");
+            write_output(arguments__main_command.selection__selection.fields__word.bytes__byte[first .. first + (arguments__main_command.selection__selection.fields__word.size__count_i - 1__count_i)]);
+            write_output(\"\\n\");
+            leave context_selection;
+        }
+    } end context_selection;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "outcome",
+        command,
+        src,
+        &[
+            &["-b", "1-3"],
+            &["--fields=2"],
+            &[],
+            &["-b1", "-f2"],
+            &["-b1", "-b2"],
+            &["-b", "12345678901234567"],
+            &["--help"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    let try_line = "Try 'main --help' for more information.\n2";
+    assert_eq!(shown[0], "bytes 1-3\n0");
+    assert_eq!(shown[1], "fields 2\n0");
+    assert_eq!(
+        shown[2],
+        format!("main: you must specify a list of bytes or fields\n{try_line}")
+    );
+    assert_eq!(
+        shown[3],
+        format!("main: only one type of list may be specified\n{try_line}")
+    );
+    assert_eq!(
+        shown[4],
+        format!("main: only one type of list may be specified\n{try_line}")
+    );
+    assert_eq!(
+        shown[5],
+        format!("main: argument longer than 16 bytes for --bytes\n{try_line}")
+    );
+    assert!(
+        shown[6].contains("  -b, --bytes=LIST         select only these bytes\n"),
+        "{}",
+        shown[6]
+    );
+    assert!(shown[6].contains("  -f, --fields=LIST\n"), "{}", shown[6]);
+}
+
 /// The values LN-1854 lists: a character, a named text type, repeated
 /// numbers, an option that must be given (`missing`), and values that may
 /// be left off (`bare`), on every engine.
@@ -1288,6 +1379,12 @@ fn bad_declarations_are_refused() {
     assert_eq!(codes(&with(on_flag), main), vec!["L1254"]);
     let too_long = "    option all__words {\n        short \"-e\";\n        adds \"abcdefghijklmnopq\" {\n            short \"-x\";\n        }\n    }\n";
     assert_eq!(codes(&with(too_long), main), vec!["L1254"]);
+    // An outcome option needs `missing`; `conflict` is only for one.
+    let outcome_types = "outcome pick {\n    ONE__PICK gives one__word,\n}\n";
+    let no_missing = format!("{outcome_types}command main_command {{\n    usage_status USAGE__MAIN_STATUS;\n    option pick__pick {{\n        ONE__PICK {{\n            short \"-o\";\n        }}\n    }}\n}}\n");
+    assert_eq!(codes(&no_missing, main), vec!["L1256"]);
+    let stray = "    option quiet__flag {\n        short \"-q\";\n        conflict \"x\";\n    }\n";
+    assert_eq!(codes(&with(stray), main), vec!["L1256"]);
     // A command with an error of its own: the program's call of
     // `write_usage_error` adds no second error (LN-2150).
     let calling = "procedure main__main_status(arguments__main_command) {\n    write_usage_error(\"x\");\n    return SUCCESS__MAIN_STATUS;\n} end main__main_status;\n";
@@ -1327,7 +1424,7 @@ fn command_diagnostics_name_the_recipe_and_are_explained() {
     assert_eq!(d.span.line, lines + 3);
     for code in [
         "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1247", "L1248", "L1249",
-        "L1250", "L1252", "L1253", "L1254", "L1255", "L1259",
+        "L1250", "L1252", "L1253", "L1254", "L1255", "L1256", "L1259",
     ] {
         assert!(crate::diag::explain(code).is_some(), "{code}");
     }

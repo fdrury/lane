@@ -130,6 +130,9 @@ pub struct Field {
     /// that has this member, so the last of several such options wins, as
     /// GNU's `tail -n`/`-c` and `md5sum --tag`/`-t` (LN-2157).
     pub chooses: Option<Name>,
+    /// `conflict "...";` on an outcome option: GNU's words when a second
+    /// of its options is given (`cut -b 1 -f 2`, LN-2146).
+    pub conflict: Option<(String, Span)>,
 }
 
 /// One `adds` block: the word, and the options that add it.
@@ -159,6 +162,9 @@ pub struct Member {
     /// `value "si";`: the words the option's own value may be to choose
     /// it, as GNU's `numfmt --to=si` (LN-2154).
     pub values: Vec<(String, Span)>,
+    /// `placeholder "LIST";`: the value's name in `--help`, for a member
+    /// of an outcome option.
+    pub placeholder: Option<String>,
 }
 
 /// What a field holds when the command line doesn't give it.
@@ -642,6 +648,7 @@ impl Reader<'_> {
             bare: None,
             adds: Vec::new(),
             chooses: None,
+            conflict: None,
         };
         loop {
             match self.peek().clone() {
@@ -662,6 +669,7 @@ impl Reader<'_> {
                     }
                     let mut names = Names::default();
                     let mut values = Vec::new();
+                    let mut placeholder = None;
                     loop {
                         match self.peek().clone() {
                             Tok::RBrace => {
@@ -669,6 +677,15 @@ impl Reader<'_> {
                                 break;
                             }
                             Tok::Eof => break,
+                            Tok::Ident(w) if w.eq_ignore_ascii_case("placeholder") => {
+                                self.bump();
+                                if let Some((p, _)) = self.text() {
+                                    placeholder = Some(p);
+                                }
+                                if !self.expect(&Tok::Semi, "`;`") {
+                                    self.recover();
+                                }
+                            }
                             Tok::Ident(w) if w.eq_ignore_ascii_case("value") => {
                                 self.bump();
                                 if let Some(v) = self.text() {
@@ -702,6 +719,7 @@ impl Reader<'_> {
                         name,
                         names,
                         values,
+                        placeholder,
                     });
                 }
                 Tok::Ident(w) => {
@@ -710,13 +728,14 @@ impl Reader<'_> {
                         continue;
                     }
                     match word.as_str() {
-                        "placeholder" | "invalid" | "obsolete" | "missing" => {
+                        "placeholder" | "invalid" | "obsolete" | "missing" | "conflict" => {
                             self.bump();
                             if let Some((s, span)) = self.text() {
                                 match word.as_str() {
                                     "placeholder" => f.placeholder = Some(s),
                                     "invalid" => f.invalid = Some(s),
                                     "missing" => f.missing = Some((s, span)),
+                                    "conflict" => f.conflict = Some((s, span)),
                                     _ => f.obsolete = Some(span),
                                 }
                             }
@@ -968,6 +987,13 @@ pub enum Kind {
     /// A character (`__character`): a word of one ASCII byte; and whether
     /// it is nullable.
     Character(bool),
+    /// An outcome whose members each give one word: each member is an
+    /// option with a value, and one must be given (LN-2146).
+    Outcome {
+        name: String,
+        /// Each member, and the word record of its one payload.
+        members: Vec<(String, WordRecord)>,
+    },
     /// A named text type (`type label is text[64__count_i];`): a word of ASCII
     /// bytes no longer than its capacity; and whether it is nullable.
     Text {
@@ -994,7 +1020,7 @@ pub struct NumberList {
 impl Kind {
     /// Whether an option of this kind takes a value.
     pub fn takes_value(&self) -> bool {
-        !matches!(self, Kind::Flag | Kind::Choice(..))
+        !matches!(self, Kind::Flag | Kind::Choice(..) | Kind::Outcome { .. })
     }
 
     /// Whether the field may be null.
@@ -1131,7 +1157,7 @@ fn kind_of(f: &Field, items: &[Item], file: &str) -> Result<Kind, Option<Diagnos
             f.name.span,
             file,
             format!("a command can't fill `{}`: {why}", f.name.text),
-            "a command's field is a flag (`__flag`), a choice, a whole number with a range (`__count_i range 0 .. 9__count_i`), a character (`__character`), a named text type (`type label is text[64__count_i];`), a word (a record of a byte array and its size), words (a record of an array of words and their count), or numbers (a record of an array of whole numbers with a range, and their count) (LN-198, LN-1852)".into(),
+            "a command's field is a flag (`__flag`), a choice, an outcome whose members each give a word, a whole number with a range (`__count_i range 0 .. 9__count_i`), a character (`__character`), a named text type (`type label is text[64__count_i];`), a word (a record of a byte array and its size), words (a record of an array of words and their count), or numbers (a record of an array of whole numbers with a range, and their count) (LN-198, LN-1852)".into(),
         ))
     };
     if base == "flag" && !nullable {
@@ -1148,6 +1174,35 @@ fn kind_of(f: &Field, items: &[Item], file: &str) -> Result<Kind, Option<Diagnos
             c.name.text.clone(),
             c.members.iter().map(|m| m.text.clone()).collect(),
         ));
+    }
+    if let Some(o) = items.iter().find_map(|i| match i {
+        Item::Outcome(o) if o.name.norm == base => Some(o),
+        _ => None,
+    }) {
+        if nullable {
+            return Err(refuse(
+                "an outcome option is never null: one of its options must be given (`missing`)"
+                    .into(),
+            ));
+        }
+        let mut members = Vec::new();
+        for m in &o.members {
+            let word = match m.payloads.as_slice() {
+                [p] => crate::names::unit(&p.name.norm).and_then(|u| word_record(items, u)),
+                _ => None,
+            };
+            let Some(word) = word else {
+                return Err(refuse(format!(
+                    "each member of an outcome option gives one word (a record of a byte array and its size), and `{}` doesn't",
+                    m.name.text
+                )));
+            };
+            members.push((m.name.text.clone(), word));
+        }
+        return Ok(Kind::Outcome {
+            name: o.name.text.clone(),
+            members,
+        });
     }
     if crate::names::letter(base) == Some('i') && crate::names::collection(base).is_none() {
         if !f.head.iter().any(|t| t.tok == Tok::Keyword(Kw::Range)) {
@@ -1293,7 +1348,7 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                     "a positional field is filled by position: it has `placeholder`, `default`, `invalid`, and `help`, and no `short`, `long`, `obsolete`, `adds`, or members".into(),
                 ));
             }
-            if matches!(kind, Kind::Flag | Kind::Choice(..)) {
+            if matches!(kind, Kind::Flag | Kind::Choice(..) | Kind::Outcome { .. }) {
                 diags.push(err(
                     "L1241",
                     f.span,
@@ -1411,6 +1466,78 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                         names_of(&m.names, diags);
                     }
                     names_of(&f.names, diags);
+                }
+                Kind::Outcome { name, members } => {
+                    if named {
+                        diags.push(err(
+                            "L1242",
+                            f.span,
+                            file,
+                            format!("the outcome option `{}` has names of its own", f.name.text),
+                            "each member is an option with a value, and names it: `BYTES__CUT_SELECTION { short \"-b\"; }`".into(),
+                        ));
+                    }
+                    if f.members.is_empty() {
+                        diags.push(err(
+                            "L1242",
+                            f.span,
+                            file,
+                            format!("no option gives a member of `{}`", f.name.text),
+                            "list the members, each with its names: `BYTES__CUT_SELECTION { short \"-b\"; long \"--bytes\"; }`".into(),
+                        ));
+                    }
+                    for m in &f.members {
+                        if !members
+                            .iter()
+                            .any(|(x, _)| x.eq_ignore_ascii_case(&m.name.text))
+                        {
+                            diags.push(err(
+                                "L1242",
+                                m.name.span,
+                                file,
+                                format!("`{}` is not a member of `{name}`", m.name.text),
+                                format!(
+                                    "its members are {}",
+                                    members
+                                        .iter()
+                                        .map(|(x, _)| x.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                ),
+                            ));
+                        }
+                        if m.names.shorts.is_empty() && m.names.longs.is_empty() {
+                            diags.push(err(
+                                "L1242",
+                                m.name.span,
+                                file,
+                                format!("no option gives `{}`", m.name.text),
+                                "give it `short \"-x\";` or `long \"--name\";`".into(),
+                            ));
+                        }
+                        if !m.values.is_empty() {
+                            diags.push(err(
+                                "L1253",
+                                m.name.span,
+                                file,
+                                format!(
+                                    "`{}` is a member of an outcome, which has no `value` words",
+                                    m.name.text
+                                ),
+                                VALUE_HELP.into(),
+                            ));
+                        }
+                        names_of(&m.names, diags);
+                    }
+                    if f.missing.is_none() && !c.broken {
+                        diags.push(err(
+                            "L1256",
+                            f.span,
+                            file,
+                            format!("the outcome option `{}` has no `missing`", f.name.text),
+                            OUTCOME_HELP.into(),
+                        ));
+                    }
                 }
                 _ => {
                     if !f.members.is_empty() {
@@ -1571,8 +1698,8 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
         if let Some((_, span)) = &f.missing {
             let why = if f.positional {
                 Some("a positional field with no default is already required: its usage error is \"missing operand\"".to_string())
-            } else if !kind.single() {
-                Some("only an option with one value (a number, a word, a character, or a text) is required; a flag, a choice, and a list may be left out".to_string())
+            } else if !kind.single() && !matches!(kind, Kind::Outcome { .. }) {
+                Some("only an option with one value (a number, a word, a character, or a text), or an outcome option, is required; a flag, a choice, and a list may be left out".to_string())
             } else if kind.nullable() || f.default.is_some() {
                 Some("it has a default or is nullable, so it may be left out".to_string())
             } else {
@@ -1587,6 +1714,24 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                     MISSING_HELP.into(),
                 ));
             }
+        }
+        // `conflict`: only an outcome option has it.
+        if let Some((_, span)) = &f.conflict {
+            if !matches!(kind, Kind::Outcome { .. }) {
+                diags.push(err(
+                    "L1256",
+                    *span,
+                    file,
+                    format!(
+                        "`conflict` is for an outcome option, and `{}` isn't one",
+                        f.name.text
+                    ),
+                    OUTCOME_HELP.into(),
+                ));
+            }
+        }
+        if let (Kind::Outcome { .. }, Some(d)) = (&kind, &f.default) {
+            diags.push(default_err(f, d, file, "an outcome option has no default: one of its options must be given, `missing \"...\"`"));
         }
         // `bare`: the value of an option written without one.
         if let Some(b) = &f.bare {
@@ -1728,6 +1873,8 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
 }
 
 const VALUE_HELP: &str = "a choice option may take a value that names a member, as GNU's `numfmt --to=si`: give the option its own names and each member the words that choose it, `option to__scale { long \"--to\"; placeholder \"UNIT\"; NONE__SCALE { value \"none\"; } SI__SCALE { value \"si\"; } default NONE__SCALE; }`. A value is read as GNU's `argmatch` reads it: the word itself, or the start of one member's words; anything else is GNU's \"invalid argument\" or \"ambiguous argument\" with the valid words (LN-2154)";
+
+const OUTCOME_HELP: &str = "an outcome option (`option selection__cut_selection { ... }`, an outcome whose members each give one word) takes exactly one of its members' options, as GNU's `cut -b | -c | -f`: `missing \"you must specify a list of bytes, characters, or fields\";` is GNU's words when none is given, and `conflict \"only one type of list may be specified\";` its words when a second is, else the last one given wins (LN-2146)";
 
 const CHOOSES_HELP: &str = "`chooses BYTES__TAIL_UNIT;` on an option sets the command's choice option that has the member `BYTES__TAIL_UNIT` whenever the option is given, so of `-n 5` and `-c 3` the last one given says which value counts, as GNU's `tail` reads them. The member belongs to one choice option of the command, which then needs no options of its own (LN-2157)";
 

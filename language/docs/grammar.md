@@ -1025,7 +1025,7 @@ Factor = Operand [ "/" Operand ] .
    positional words a program takes, which its main procedure gets as one
    record, `command head_command { ... }`. Its words (`command`,
    `summary`, `option`, `short`, and the rest) are names, not keywords
-   (LN-1860), read only here. Checked: L1240 to L1250, L1252 to L1255. *)
+   (LN-1860), read only here. Checked: L1240 to L1250, L1252 to L1256. *)
 CommandDeclaration = name name "{" { CommandClause } "}" .
 
 (* A clause of a command: `summary "...";`, a line of `--help`;
@@ -1043,7 +1043,8 @@ CommandClause = name ( text_literal ";"
 
 (* A clause of a field: `short "-n";`, `long "--lines";`, `help "...";`,
    `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, `missing
-   "...";` (an option that must be given, LN-2144), `hidden;` (a positional
+   "...";` (an option that must be given, LN-2144), `conflict "...";` (an
+   outcome option given twice, LN-2146), `hidden;` (a positional
    left out of the usage line), its default, `default 10__count_i;`,
    `default BY_COUNT__HEADER_MODE;`, or `default "-";`, or its value when
    written bare, `bare 32__count_i;` (LN-2143); a word other options add

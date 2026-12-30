@@ -25,6 +25,8 @@ enum Act {
     /// An option that adds a word of its own to field `.0`'s list: its
     /// `adds` block `.1` (LN-2155).
     Adds(usize, usize),
+    /// A member of an outcome option, given with its word (LN-2146).
+    Outcome(usize, String),
     /// A GNU option that isn't built yet: refused when given (LN-2123).
     Unsupported,
     Help,
@@ -125,6 +127,8 @@ fn actions(c: &Checked) -> Vec<Action> {
                     });
                 }
             }
+            // Each member is an option of its own, below.
+            Kind::Outcome { .. } => {}
             kind => out.push(Action {
                 act: Act::Field(k),
                 shorts: f.names.shorts.iter().map(|(s, _)| *s).collect(),
@@ -132,6 +136,17 @@ fn actions(c: &Checked) -> Vec<Action> {
                 takes: kind.takes_value(),
                 optional: f.bare.is_some(),
             }),
+        }
+        if let Kind::Outcome { .. } = &c.kinds[k] {
+            for m in &f.members {
+                out.push(Action {
+                    act: Act::Outcome(k, m.name.text.clone()),
+                    shorts: m.names.shorts.iter().map(|(s, _)| *s).collect(),
+                    longs: m.names.longs.iter().map(|(l, _)| l.clone()).collect(),
+                    takes: true,
+                    optional: false,
+                });
+            }
         }
         for (j, a) in f.adds.iter().enumerate() {
             out.push(Action {
@@ -216,6 +231,23 @@ fn shown(c: &Checked, k: usize) -> String {
         format!("-{s}")
     } else {
         placeholder(c, k)
+    }
+}
+
+/// How an outcome member's option is named in messages: its first long
+/// option, else its letter.
+fn outcome_shown(c: &Checked, k: usize, member: &str) -> String {
+    let m = c.command.fields[k]
+        .members
+        .iter()
+        .find(|x| x.name.text == member);
+    match m {
+        Some(m) => match (m.names.longs.first(), m.names.shorts.first()) {
+            (Some((l, _)), _) => format!("--{l}"),
+            (None, Some((s, _))) => format!("-{s}"),
+            _ => placeholder(c, k),
+        },
+        None => placeholder(c, k),
     }
 }
 
@@ -319,6 +351,20 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
                         .find(|x| &x.name.text == m)
                         .and_then(|x| x.names.help.clone()),
                 ),
+                Act::Outcome(k, m) => {
+                    let member = c.command.fields[*k]
+                        .members
+                        .iter()
+                        .find(|x| &x.name.text == m);
+                    (
+                        Some(
+                            member
+                                .and_then(|x| x.placeholder.clone())
+                                .unwrap_or_else(|| placeholder(c, *k)),
+                        ),
+                        member.and_then(|x| x.names.help.clone()),
+                    )
+                }
                 Act::Adds(k, j) => {
                     let a = &c.command.fields[*k].adds[*j];
                     (
@@ -450,6 +496,11 @@ fn initial(c: &Checked, k: usize) -> String {
     let f = &c.command.fields[k];
     match &c.kinds[k] {
         Kind::Flag => "false".into(),
+        // Never read so: the option must be given (`missing`).
+        Kind::Outcome { members, .. } => match members.first() {
+            Some((m, r)) => format!("{m}({})", empty_word(r)),
+            None => String::new(),
+        },
         Kind::Choice(_, members) => match &f.default {
             Some(Default::Member(m)) => members
                 .iter()
@@ -712,6 +763,8 @@ fn store(
     };
     match &c.kinds[k] {
         Kind::Flag => w.line(&format!("{field} := true;")),
+        // Each member is stored where its option is read.
+        Kind::Outcome { .. } => {}
         Kind::Choice(_, members) => {
             store_member(w, c, k, &field, word, length, usage, tag, members)
         }
@@ -875,13 +928,16 @@ pub fn main_procedure(
     // The word records the fields use, each copied by one routine.
     let mut words: Vec<WordRecord> = Vec::new();
     for kind in &c.kinds {
-        let r = match kind {
-            Kind::Word(r, _) => r,
-            Kind::Words(l) => &l.word,
+        let rs: Vec<&WordRecord> = match kind {
+            Kind::Word(r, _) => vec![r],
+            Kind::Words(l) => vec![&l.word],
+            Kind::Outcome { members, .. } => members.iter().map(|(_, r)| r).collect(),
             _ => continue,
         };
-        if !words.iter().any(|x| x.record == r.record) {
-            words.push(r.clone());
+        for r in rs {
+            if !words.iter().any(|x| x.record == r.record) {
+                words.push(r.clone());
+            }
         }
     }
     for r in &words {
@@ -1311,6 +1367,49 @@ pub fn main_procedure(
             }
             Act::Member(k, m) => {
                 w.line(&format!("{target}.{} := {m};", cmd.fields[*k].name.text));
+            }
+            Act::Outcome(k, m) => {
+                let field = format!("{target}.{}", cmd.fields[*k].name.text);
+                if let Some((conflict, _)) = &cmd.fields[*k].conflict {
+                    w.line(&format!(
+                        "start context_command_conflict_{a} if command_given_{k}__flag {{"
+                    ));
+                    w.line(&format!(
+                        "{}(COMMAND_PROGRAM__TEXT, {});",
+                        usage_writer(c),
+                        literal(conflict)
+                    ));
+                    w.line(&format!("return {usage};"));
+                    w.line(&format!("}} end context_command_conflict_{a};"));
+                }
+                if demanded.contains(k) {
+                    w.line(&format!("command_given_{k}__flag := true;"));
+                }
+                if let Kind::Outcome { members, .. } = &c.kinds[*k] {
+                    if let Some((member, record)) =
+                        members.iter().find(|(x, _)| x.eq_ignore_ascii_case(m))
+                    {
+                        w.line(&format!(
+                            "start context_command_long_a{a} if ({length}) > {} {{",
+                            number(record.capacity, "count_i")
+                        ));
+                        w.line(&format!(
+                            "{}(COMMAND_PROGRAM__TEXT, {});",
+                            usage_writer(c),
+                            literal(&format!(
+                                "argument longer than {} bytes for {}",
+                                record.capacity,
+                                outcome_shown(c, *k, m)
+                            ))
+                        ));
+                        w.line(&format!("return {usage};"));
+                        w.line(&format!("}} end context_command_long_a{a};"));
+                        w.line(&format!(
+                            "{field} := {member}(command_word_of_{r}__{r}({view}));",
+                            r = record.record
+                        ));
+                    }
+                }
             }
             Act::Adds(k, j) => {
                 let field = format!("{target}.{}", cmd.fields[*k].name.text);

@@ -6101,7 +6101,9 @@ covers them).
   that doesn't fit); a choice, whose members list the options that
   choose them, the last one given winning, or the words the option's
   own value names them by (`--to=si`, read as GNU's `argmatch` reads it,
-  LN-2154); a character (`__character`,
+  LN-2154); an outcome whose members each give one word, exactly one of
+  whose options must be given (`cut -b | -c | -f`, with `missing` and
+  `conflict` in GNU's words, LN-2146); a character (`__character`,
   one ASCII byte) or a named text type (`type label is text[64__count_i];`,
   ASCII, LN-2145); a **word**, a record of a byte array and how many
   bytes are used; a **list** of words, a record of an array of words and
@@ -6140,8 +6142,8 @@ covers them).
   its record, or one too many for a list, is a usage error (LN-1859).
   The compiler writes the main procedure, in Lane, and renames the
   program's own (`stage0/src/command/`), so every engine runs the same
-  code. Problems in a command are L1240 to L1250 and L1252 to L1255. Not built
-  yet: outcome options and fixed-point values (LN-2146).
+  code. Problems in a command are L1240 to L1250 and L1252 to L1256. Not built
+  yet: fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay
   (LN-163, LN-1850): `argument_count()` gives how many arguments follow

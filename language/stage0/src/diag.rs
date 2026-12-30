@@ -4521,7 +4521,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A command field the command line can't fill",
         "Each field of a command holds a kind of value the runtime reads from a word \
       (LN-198, LN-1852): a flag (`quiet__flag`, an option with no value: given is true); \
-      a choice, whose members the options choose (the last one given wins); a whole \
+      a choice, whose members the options choose (the last one given wins); an outcome \
+      whose members each give one word, exactly one of whose options is given (L1256); a whole \
       number with a range written in numbers, read in decimal and checked against the \
       range (at most 18 digits); a word, a record of exactly a byte array and a count \
       from 0 to the array's size (`record file_name` with `bytes__byte` and \
@@ -4680,6 +4681,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       The member belongs to exactly one choice option of the command, which then needs \
       no options of its own (`option unit__tail_unit { default LINES__TAIL_UNIT; }`). A \
       positional field, or a choice option itself, has no `chooses` (LN-2157).",
+    ),
+    (
+        "L1256",
+        "An outcome option",
+        "An option whose type is an outcome takes exactly one of its members' options, as \
+      GNU's `cut -b | -c | -f`: each member gives one word (`BYTES__CUT_SELECTION gives \
+      list__file_name`) and lists the options that give it, with a `placeholder`; the \
+      option says `missing \"...\"`, GNU's words when none is given, and may say \
+      `conflict \"...\"`, GNU's words when a second is given (else the last one wins). \
+      The program reads the word in the member's `on` branch. `conflict` is only for an \
+      outcome option, which has no default (LN-2146).",
     ),
     (
         "L1259",
