@@ -15509,12 +15509,14 @@ of 64 elements, its job's loop a few cycles a pass), and its state may
 be a record of single values: a register a field, each starting at its
 field of the `initial:` constant (`initial: START__TREND`), all taking
 the step's results together when a job ends. It refuses (L1209): a
-device register (LN-561); a connection two tasks write (a channel's
-writers would need an order within a cycle, which the VM gets from
-priorities); an array as a step's state, and a record or array as a
-channel's item (but the health step's); a deadline longer than the
-period (two publications waiting at once); and `.dropped()` and
-`received` (L1201). Expected: each built as the kernel would do it,
+device register (LN-561); a channel two tasks send on (the sends would
+need an order within a cycle, which the VM gets from running jobs one
+at a time in priority order, and the circuit runs them side by side; a
+shared value has one writer in every build, L0856); an array as a step's state, and a record or array as a
+channel's item (but the health step's); and `.dropped()` and
+`received` (L1201). A deadline longer than the period, once on this
+list, is refused by the checker in every build (L0863), so the FPGA
+target never sees one. Expected: each built as the kernel would do it,
 device registers next.
 
 #### LN-2058: A job still running at the next tick isn't reported

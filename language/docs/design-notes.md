@@ -6740,10 +6740,10 @@ range's.
     when the next tick comes sets `<task>__late__flag` (LN-2058).
     A step may hold a block RAM, and its state may be a record of
     single values, a register a field.
-    Refused for now (L1209): device registers, a connection two tasks
-    write, an array as a step's state, a record or array as a channel's
-    item (but the health step's), and a deadline longer than the period
-    (LN-2057).
+    Refused for now (L1209): device registers, a channel two tasks send
+    on, an array as a step's state, and a record or array as a
+    channel's item (but the health step's) (LN-2057). A deadline longer
+    than the period never reaches it: the checker refuses one (L0863).
 - **Logic depth.** The header estimates the deepest clock cycle's
   logic depth, counted on the graph (a gate or multiplexer 1 level, an
   adder 1 and one per 8 bits of carry, a multiplier 2 and one per 4
