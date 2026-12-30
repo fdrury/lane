@@ -14741,3 +14741,108 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## WebAssembly target build
+
+#### LN-2030: The WebAssembly target's name
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: notes 13.1
+
+`lane build --target wasi-wasm32` writes a `.wasm` module that imports
+WASI preview 1. The name follows the other two targets, system first and
+machine second (`windows-x86-64`, `linux-x86-64`). Options: (a) as
+built, `wasi-wasm32`; (b) `wasm32-wasi`, the machine first, as Rust and
+Clang triples were written until 2024; (c) `wasm32-wasip1`, Rust's name
+now, which also says which WASI. Rust renamed its target when WASI
+preview 2 came, so a Lane name for preview 2 would be needed anyway:
+`wasi2-wasm32`, say. Recommended: (a).
+
+#### LN-2031: The WebAssembly target has no bakery `target` block or `lane run --target`
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: LN-524
+
+`project::load_with` selects a target from the bakery's `target` blocks
+(LN-524), and native builds check the program against it (its stack,
+its sizes). `wasi-wasm32` isn't one of the known targets there, so
+`lane build --target wasi-wasm32` loads the project with no target
+selected, as for the machine running the compiler. A program that names
+a `target` block for WebAssembly can't yet say so. What the target needs
+from the bakery is small (no stack size: WebAssembly's call stack is the
+engine's; memory is laid out when compiling), so this is a short
+change to `native/target.rs` and the bakery's target list, left out here
+to keep this build's edits to shared files small.
+
+#### LN-2032: A nullable scalar in WebAssembly is two values
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R82, R91
+
+A nullable whole number (`best__count_i_n`), flag or choice has to carry
+"no value" as well as a value. Options: (a) as built: two WebAssembly
+values, the value and an `i32` presence (1 present, 0 null), in two
+locals, two parameters, or a two-value result, as Rust passes an
+`Option<i64>` in two registers; where the checker has proved it present,
+only the value is kept. `x__count_i_n := null;` sets both to 0. (b) In
+memory, as native code keeps it (the value, then a presence byte), and
+its address passed around: one layout everywhere, but every nullable
+local becomes a memory object, and a call's result needs a buffer. (c) A
+spare value as null (`-9_223_372_036_854_775_808` for a whole number
+whose range leaves it out), as Rust uses a niche for `Option<&T>`: one
+value, but only for ranges that leave a value spare, so not every
+program. Recommended: (a). Records still hold a nullable field as native
+code does, value and presence byte, so a record has one layout.
+
+#### LN-2033: A routine that recurses can't hold an array, text or record in WebAssembly
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, LN-1125
+
+Every object (an array, a text, a record) has its storage in static
+memory, laid out when compiling: one per variable, one per instruction
+that makes one. A routine that doesn't recurse has one frame at a time,
+so that is safe. A routine that recurses has as many frames as its
+depth, and they would share the one copy. Scalars are no problem:
+WebAssembly's call stack gives each call its locals. Options: (a) as
+built: such a routine is refused (L1320) if it has an array, text or
+record variable, or makes one, or calls a routine that gives one;
+`largest__count_i(xs__count_i, at__count_i)`, which only reads an array
+parameter, compiles. (b) A shadow stack in linear memory, as Clang and
+Rust keep one for WebAssembly (`__stack_pointer`): each call takes its
+objects' bytes from it, and the cycle's stated depth (`-- recursion <=
+N;`) times the frame's bytes bounds it when compiling, as native code
+sizes its stack. (c) Copy the routine's objects out on each call and
+back on each return. Recommended: (b), when a program needs it.
+
+#### LN-2034: WebAssembly's call stack isn't sized from the program
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5
+
+Native code works out the deepest stack a program can use, from its
+calls and each cycle's stated depth, and reserves it. In WebAssembly the
+call stack is the engine's, outside the module, and its size is the
+engine's choice (wasmtime's default is 512 KiB; browsers differ). A
+module checks each cycle's depth as the VM does, but a deep enough
+recursion with large frames could run out of the engine's stack first,
+which the engine reports as a trap (exit status 134 under
+`tools/wasm/run_wasi.py`), not as a coded Lane error. The bound the
+compiler knows could be written into the module's documentation, or
+checked against a host's stated limit: nothing does that yet.
+
+#### LN-2035: What the WebAssembly back end doesn't compile yet
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R59, R84, R92, R95, LN-1403
+
+Refused with L1320, never compiled wrong: floats (`_f`) and fixed point
+beyond storing it (`_q` range checks, holes); fractions (`_r`); 128-bit
+whole numbers; holes with a format, and text with holes kept as a value;
+views, transposes, collections and named text types; the process
+built-ins (`read_file`, arguments, standard input); nullable records,
+text and arrays; tasks. `src/wasm/README.md` lists what is compiled. On
+the corpus `wasm/tests.rs` runs, these are what refuses the most
+programs: of 300 random programs from the generator, float constants,
+128-bit constants, views, record fields with views and fixed-point
+holes, in that order.

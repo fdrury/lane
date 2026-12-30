@@ -134,6 +134,7 @@ mod value;
 mod view_ends;
 mod vm;
 mod walk;
+mod wasm;
 mod wide;
 mod wrapping;
 

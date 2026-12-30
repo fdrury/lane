@@ -1,0 +1,108 @@
+"""Run a WebAssembly module that `lane build --target wasi-wasm32` wrote,
+under wasmtime's WASI preview 1, as a native executable runs.
+
+    py -3 tools/wasm/run_wasi.py program.wasm [arguments...]
+
+The module's folder is the current folder (preopened as `.`), standard
+input, output and error are the process's own, and the exit status is the
+program's. wasmtime validates the whole module when it compiles it, so a
+module that isn't valid WebAssembly fails here (exit status 125, with
+wasmtime's reason), never runs wrongly.
+
+    py -3 tools/wasm/run_wasi.py --batch jobs.txt
+
+runs many modules in one process (the tests use it): each line of
+`jobs.txt` is a module's path, then its arguments, separated by tabs.
+Module `x.wasm` writes its standard output to `x.wasm.out`, its standard
+error to `x.wasm.err` and its exit status to `x.wasm.status`; standard
+input is empty.
+
+Needs wasmtime's Python bindings (`py -3 -m pip install --user wasmtime`);
+without them it exits with status 127 and says so.
+"""
+
+import os
+import sys
+
+
+def run(wasmtime, engine, linker, path, args, files=None):
+    """Run one module; its exit status."""
+
+    def log(text):
+        if files is None:
+            print(text, file=sys.stderr)
+        else:
+            with open(files[1], "a", encoding="utf-8") as f:
+                print(text, file=f)
+
+    try:
+        module = wasmtime.Module.from_file(engine, path)
+    except Exception as e:  # not valid WebAssembly
+        log(f"run_wasi.py: invalid module {path}: {e}")
+        return 125
+    store = wasmtime.Store(engine)
+    wasi = wasmtime.WasiConfig()
+    wasi.argv = [os.path.basename(path)] + args
+    if files is None:
+        wasi.inherit_stdin()
+        wasi.inherit_stdout()
+        wasi.inherit_stderr()
+    else:
+        wasi.stdout_file = files[0]
+        wasi.stderr_file = files[1]
+    folder = os.path.dirname(os.path.abspath(path))
+    wasi.preopen_dir(folder, ".")
+    store.set_wasi(wasi)
+    instance = linker.instantiate(store, module)
+    start = instance.exports(store)["_start"]
+    try:
+        start(store)
+    except wasmtime.ExitTrap as e:
+        return e.code
+    except wasmtime.Trap as e:
+        log(f"run_wasi.py: trap: {e}")
+        return 134
+    # Every module ends with `proc_exit`; returning means it didn't.
+    log("run_wasi.py: _start returned without proc_exit")
+    return 134
+
+
+def main(argv):
+    if len(argv) < 2:
+        print("usage: run_wasi.py <module.wasm> [arguments...]", file=sys.stderr)
+        return 64
+    try:
+        import wasmtime
+    except ImportError:
+        print(
+            "run_wasi.py: wasmtime's Python bindings are not installed "
+            "(py -3 -m pip install --user wasmtime)",
+            file=sys.stderr,
+        )
+        return 127
+    engine = wasmtime.Engine()
+    linker = wasmtime.Linker(engine)
+    linker.define_wasi()
+    if argv[1] == "--batch":
+        with open(argv[2], encoding="utf-8") as jobs:
+            for line in jobs:
+                line = line.rstrip("\n")
+                if not line:
+                    continue
+                path, *args = line.split("\t")
+                out, err = path + ".out", path + ".err"
+                try:
+                    status = run(wasmtime, engine, linker, path, args, (out, err))
+                except Exception as e:
+                    with open(err, "a", encoding="utf-8") as f:
+                        print(f"run_wasi.py: {e}", file=f)
+                    status = 134
+                with open(path + ".status", "w", encoding="utf-8") as f:
+                    f.write(str(status))
+        return 0
+    return run(wasmtime, engine, linker, argv[1], argv[2:])
+
+
+if __name__ == "__main__":
+    sys.stdout.flush()
+    sys.exit(main(sys.argv))

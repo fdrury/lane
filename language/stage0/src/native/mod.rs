@@ -262,6 +262,10 @@ pub fn build_command(args: &[String]) -> ExitCode {
     if args.first().is_some_and(|a| a == "--ir") {
         return build_ir_command(&args[1..]);
     }
+    // The WebAssembly target has a back end of its own (`../wasm/`).
+    if crate::wasm::wanted(args) {
+        return crate::wasm::build_command(args);
+    }
     let Some(file) = args.first() else {
         return usage();
     };

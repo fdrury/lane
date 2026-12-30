@@ -192,6 +192,14 @@ fn same_with(
     if let Some(linux) = linux_with(name, src, recipes, entry, &dir.0) {
         assert_eq!(linux, vm, "{name}: Linux and VM disagree");
     }
+    // With `LANE_WASM_DIFF=1`, as WebAssembly too (`../wasm/tests.rs`).
+    if crate::wasm::tests::everywhere() {
+        let (program, _) = front(src, recipes);
+        let sources = vec![(FILE.to_string(), src.to_string())];
+        let vm = (vm.stdout.as_str(), vm.stderr.as_str(), vm.exit);
+        let render = |d: &crate::diag::Diagnostic| crate::render(d, FILE, src, recipes);
+        crate::wasm::tests::also(name, &program, entry, sources, files, vm, &render);
+    }
     native
 }
 

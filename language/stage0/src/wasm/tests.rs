@@ -1,0 +1,769 @@
+//! Differential tests of the WebAssembly back end: each program runs on
+//! the VM, as `lane run` does, and as a WebAssembly module under
+//! wasmtime's WASI (`tools/wasm/run_wasi.py`, through wasmtime's Python
+//! bindings). Standard output, the error report on standard error (as
+//! `lane run` renders it), and the exit status must all match. A program
+//! the back end doesn't compile yet is refused with L1320 and counted,
+//! never run; any other build error must be the VM's own.
+//!
+//! wasmtime validates every module as it compiles it, so each module
+//! built here is also checked to be valid WebAssembly. Without wasmtime
+//! (or Python) the modules are still built, and the runs are skipped with
+//! a note saying so.
+//!
+//! The corpus: the shared stage 0 test programs (`crate::tests`), this
+//! file's own programs (each feature and each run-time stop), the
+//! showcase and example projects, and a slice of the random-program
+//! generator's seeds (`LANE_WASM_FUZZ_SEEDS`, 300 by default). With
+//! `LANE_WASM_DIFF=1`, every program the native differential tests run
+//! (`same_with` in `differential.rs`) is also run as WebAssembly.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+use crate::diag::{Diagnostic, Severity};
+
+/// What a run showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ran {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit: i32,
+}
+
+/// The Python with wasmtime's bindings, as a command and its first
+/// arguments: `LANE_WASM_PYTHON` if set, else the first of `py -3.14`,
+/// `py -3`, `python3`, `python` that can import wasmtime. Asked once;
+/// when none can, say so once.
+fn python() -> Option<&'static Vec<String>> {
+    static FOUND: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let mut candidates: Vec<Vec<String>> = Vec::new();
+            if let Ok(p) = std::env::var("LANE_WASM_PYTHON") {
+                candidates.push(p.split_whitespace().map(String::from).collect());
+            }
+            for c in [
+                &["py", "-3.14"][..],
+                &["py", "-3"],
+                &["python3"],
+                &["python"],
+            ] {
+                candidates.push(c.iter().map(|s| s.to_string()).collect());
+            }
+            let found = candidates.into_iter().find(|c| {
+                std::process::Command::new(&c[0])
+                    .args(&c[1..])
+                    .args(["-c", "import wasmtime"])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            });
+            if found.is_none() {
+                eprintln!("note: wasmtime's Python bindings are not available (py -3 -m pip install --user wasmtime), so the WebAssembly modules are built and not run");
+            }
+            found
+        })
+        .as_ref()
+}
+
+fn script() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/wasm/run_wasi.py")
+}
+
+/// A fresh folder under the system's temporary folder, removed when
+/// dropped.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let k = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lane-wasm-{}-{k}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A module to run: its bytes, the files beside it, its arguments.
+pub(crate) struct Job {
+    pub name: String,
+    pub module: Vec<u8>,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub args: Vec<String>,
+}
+
+/// Run the modules in one wasmtime process: what each showed, or `None`
+/// when wasmtime isn't available.
+pub(crate) fn run_batch(jobs: &[Job]) -> Option<Vec<Ran>> {
+    let python = python()?;
+    let root = Dir::new("batch");
+    let mut list = String::new();
+    let mut paths = Vec::new();
+    for (k, job) in jobs.iter().enumerate() {
+        let dir = root.0.join(format!("{k}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, bytes) in &job.files {
+            std::fs::write(dir.join(f), bytes).unwrap();
+        }
+        let path = dir.join(format!("{}.wasm", job.name));
+        std::fs::write(&path, &job.module).unwrap();
+        list.push_str(&path.display().to_string());
+        for a in &job.args {
+            list.push('\t');
+            list.push_str(a);
+        }
+        list.push('\n');
+        paths.push(path);
+    }
+    let jobs_file = root.0.join("jobs.txt");
+    std::fs::write(&jobs_file, list).unwrap();
+    let out = std::process::Command::new(&python[0])
+        .args(&python[1..])
+        .arg(script())
+        .arg("--batch")
+        .arg(&jobs_file)
+        .output()
+        .expect("run the WebAssembly runner");
+    assert!(
+        out.status.success(),
+        "the runner failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let read = |p: &Path, ext: &str| {
+        let mut name = p.as_os_str().to_owned();
+        name.push(ext);
+        std::fs::read(PathBuf::from(name)).unwrap_or_default()
+    };
+    Some(
+        paths
+            .iter()
+            .map(|p| Ran {
+                stdout: String::from_utf8_lossy(&read(p, ".out")).into_owned(),
+                stderr: String::from_utf8_lossy(&read(p, ".err")).into_owned(),
+                exit: String::from_utf8_lossy(&read(p, ".status"))
+                    .trim()
+                    .parse()
+                    .unwrap_or(-1),
+            })
+            .collect(),
+    )
+}
+
+/// The VM's run of a checked program, as `lane run` shows it.
+fn on_vm(
+    program: crate::ast::Program,
+    diags: Vec<Diagnostic>,
+    entry: &str,
+    dir: &Path,
+    render: &dyn Fn(&Diagnostic) -> String,
+) -> Ran {
+    let mut out = Vec::new();
+    let process = crate::process::Process::real(Vec::new());
+    let r = crate::run_process(program, diags, entry, dir.to_path_buf(), &mut out, process);
+    let stdout = String::from_utf8_lossy(&out).into_owned();
+    match r {
+        Ok((_, status)) => Ran {
+            stdout,
+            stderr: String::new(),
+            exit: i32::from(status),
+        },
+        Err(errors) => Ran {
+            stdout,
+            stderr: errors.iter().map(render).collect(),
+            exit: i32::from(crate::diag::exit::of_failure(&errors)),
+        },
+    }
+}
+
+/// One program of the corpus, built and run on the VM.
+struct Case {
+    name: String,
+    /// The module, or the build's error rendered with its code.
+    built: Result<Vec<u8>, (String, String)>,
+    vm: Ran,
+    files: Vec<(String, Vec<u8>)>,
+}
+
+/// Build a checked program and run it on the VM; `None` if it doesn't
+/// check (it isn't part of the corpus then).
+fn case(
+    name: &str,
+    program: crate::ast::Program,
+    diags: Vec<Diagnostic>,
+    files: Vec<(String, String)>,
+    dir_files: Vec<(String, Vec<u8>)>,
+    entry: &str,
+    render: &dyn Fn(&Diagnostic) -> String,
+) -> Option<Case> {
+    if diags.iter().any(|d| d.severity == Severity::Error) {
+        return None;
+    }
+    crate::start::find(&program, entry).ok()?;
+    let built = super::build(&program, entry, files).map_err(|d| (d.code.to_string(), render(&d)));
+    let dir = Dir::new(name);
+    for (f, bytes) in &dir_files {
+        std::fs::write(dir.0.join(f), bytes).unwrap();
+    }
+    let vm = on_vm(program, diags, entry, &dir.0, render);
+    Some(Case {
+        name: name.to_string(),
+        built,
+        vm,
+        files: dir_files,
+    })
+}
+
+fn source_case(name: &str, src: &str, entry: &str) -> Option<Case> {
+    let (program, diags) = crate::front_end_formats(src, &[], &crate::tests::exact_format());
+    let files = vec![("program.lane".to_string(), src.to_string())];
+    let render = |d: &Diagnostic| crate::diag::render_human(d, "program.lane", src);
+    case(name, program, diags, files, Vec::new(), entry, &render)
+}
+
+/// `source_case` for a program with recipes and a bakery's formats.
+fn recipe_case(
+    name: &str,
+    src: &str,
+    recipes: &[crate::Recipe],
+    formats: &[crate::bakery::Format],
+    entry: &str,
+) -> Option<Case> {
+    let (program, diags) = crate::front_end_formats(src, recipes, formats);
+    let files = vec![("program.lane".to_string(), src.to_string())];
+    let render = |d: &Diagnostic| crate::render(d, "program.lane", src, recipes);
+    case(name, program, diags, files, Vec::new(), entry, &render)
+}
+
+/// A program on disk, loaded with its project, run in a folder holding
+/// `dir_files`.
+fn disk_case(
+    path: &Path,
+    name: &str,
+    entry: &str,
+    dir_files: Vec<(String, Vec<u8>)>,
+) -> Option<Case> {
+    let source = std::fs::read_to_string(path).ok()?;
+    let loaded = crate::project::load(path, &source).ok()?;
+    let render = |d: &Diagnostic| loaded.sources.render(d);
+    case(
+        name,
+        loaded.program.clone(),
+        loaded.diags.clone(),
+        loaded.sources.file_table(),
+        dir_files,
+        entry,
+        &render,
+    )
+}
+
+/// The tally of a corpus: how many agreed, how many were refused (by
+/// reason), and every disagreement.
+#[derive(Default)]
+struct Tally {
+    agreed: usize,
+    refused: BTreeMap<String, usize>,
+    stopped_alike: usize,
+    built: usize,
+    failures: Vec<String>,
+}
+
+impl Tally {
+    fn report(&self, what: &str) {
+        let refused: usize = self.refused.values().sum();
+        eprintln!(
+            "{what}: {} built, {} agreed with the VM, {} stopped when building as the VM did, {refused} refused (L1320)",
+            self.built, self.agreed, self.stopped_alike
+        );
+        let mut reasons: Vec<(&String, &usize)> = self.refused.iter().collect();
+        reasons.sort_by(|a, b| b.1.cmp(a.1));
+        for (r, n) in reasons.iter().take(12) {
+            eprintln!("  {n:4}  {r}");
+        }
+    }
+}
+
+/// Run every built case and compare it with the VM.
+fn compare(cases: Vec<Case>, tally: &mut Tally) {
+    let mut jobs = Vec::new();
+    let mut expected = Vec::new();
+    for c in cases {
+        match c.built {
+            Ok(module) => {
+                tally.built += 1;
+                jobs.push(Job {
+                    name: "program".into(),
+                    module,
+                    files: c.files,
+                    args: Vec::new(),
+                });
+                expected.push((c.name, c.vm));
+            }
+            Err((code, text)) if code == "L1320" => {
+                let reason = text
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches("error[L1320]: the WebAssembly back end doesn't compile ")
+                    .trim_end_matches(" yet")
+                    .to_string();
+                *tally.refused.entry(reason).or_default() += 1;
+            }
+            Err((code, text)) => {
+                if c.vm.exit != 0 && c.vm.stderr.contains(&format!("[{code}]")) {
+                    tally.stopped_alike += 1;
+                } else {
+                    tally.failures.push(format!(
+                        "{}: the build stopped, and the VM didn't stop so:\n{text}\nVM: {:?}",
+                        c.name, c.vm
+                    ));
+                }
+            }
+        }
+    }
+    let Some(runs) = run_batch(&jobs) else {
+        return;
+    };
+    for ((name, vm), ran) in expected.into_iter().zip(runs) {
+        if ran == vm {
+            tally.agreed += 1;
+        } else {
+            tally.failures.push(format!(
+                "{name}: WebAssembly and VM disagree\n  wasm: {ran:?}\n  vm:   {vm:?}"
+            ));
+        }
+    }
+}
+
+fn finish(tally: Tally, what: &str) {
+    tally.report(what);
+    if !tally.failures.is_empty() {
+        panic!(
+            "{} failure(s):\n{}",
+            tally.failures.len(),
+            tally.failures.join("\n\n")
+        );
+    }
+}
+
+// ---------------------------------------------------------------------
+// The opt-in hooks (`LANE_WASM_DIFF=1`)
+// ---------------------------------------------------------------------
+
+/// Is the WebAssembly back end to run every program the other tests run
+/// (`LANE_WASM_DIFF=1`)?
+pub(crate) fn everywhere() -> bool {
+    std::env::var("LANE_WASM_DIFF").is_ok_and(|v| v == "1")
+}
+
+/// A program another test ran on the VM (`differential.rs`):
+/// built and run as WebAssembly too, when `everywhere()`. A refusal
+/// (L1320) is counted; a disagreement fails the test. `stderr` is the
+/// VM's report, rendered with `render`.
+pub(crate) fn also(
+    name: &str,
+    program: &crate::ast::Program,
+    entry: &str,
+    files: Vec<(String, String)>,
+    dir_files: &[(&str, &[u8])],
+    vm: (&str, &str, i32),
+    render: &dyn Fn(&Diagnostic) -> String,
+) {
+    if !everywhere() {
+        return;
+    }
+    static COUNTS: [AtomicUsize; 3] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    ];
+    let (stdout, stderr, exit) = vm;
+    let built = match super::build(program, entry, files) {
+        Ok(m) => m,
+        Err(d) if d.code == "L1320" => {
+            COUNTS[1].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        Err(d) => {
+            assert!(
+                exit != 0 && stderr.contains(&format!("[{}]", d.code)),
+                "{name}: the WebAssembly build stopped, and the VM didn't stop so:\n{}",
+                render(&d)
+            );
+            return;
+        }
+    };
+    let job = Job {
+        name: "program".into(),
+        module: built,
+        files: dir_files
+            .iter()
+            .map(|(f, b)| (f.to_string(), b.to_vec()))
+            .collect(),
+        args: Vec::new(),
+    };
+    let Some(runs) = run_batch(&[job]) else {
+        return;
+    };
+    let want = Ran {
+        stdout: stdout.to_string(),
+        stderr: stderr.to_string(),
+        exit,
+    };
+    assert_eq!(runs[0], want, "{name}: WebAssembly and VM disagree");
+    let agreed = COUNTS[0].fetch_add(1, Ordering::Relaxed) + 1;
+    eprintln!(
+        "wasm: {name} agrees ({agreed} agreed, {} refused so far)",
+        COUNTS[1].load(Ordering::Relaxed)
+    );
+}
+
+// ---------------------------------------------------------------------
+// The corpus
+// ---------------------------------------------------------------------
+
+/// Programs of this file: each feature the back end compiles, and each
+/// run-time stop it reports as the VM does.
+const OWN: &[(&str, &str)] = &[
+    (
+        "loop_and_call",
+        "function square__count_i(n__count_i range 0 .. 1_000__count_i) range 0 .. 1_000_000__count_i {
+    return n__count_i * n__count_i;
+} end square__count_i;
+
+procedure main(void) {
+    variable total__count_i range 0 .. 1_000_000__count_i := 0;
+    start loop_sum if loop_sum.restarts() < 10__count_i {
+        total__count_i := total__count_i + square__count_i(loop_sum.restarts());
+        restart loop_sum;
+    } end loop_sum;
+    write_output(\"total {total__count_i}\\n\");
+    return;
+} end main;
+",
+    ),
+    (
+        "range_stop",
+        "procedure main(void) {
+    variable total__count_i range 0 .. 100__count_i := 0;
+    start loop_sum if loop_sum.restarts() < 10__count_i {
+        total__count_i := total__count_i + (loop_sum.restarts() * 5__count_i);
+        write_output(\"at {total__count_i}\\n\");
+        restart loop_sum;
+    } end loop_sum;
+    return;
+} end main;
+",
+    ),
+    (
+        "overflow_stop",
+        "procedure main(void) {
+    variable big__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 1__count_i;
+    start loop_double if loop_double.restarts() < 70__count_i {
+        big__count_i := big__count_i * 2__count_i;
+        write_output(\"{big__count_i}\\n\");
+        restart loop_double;
+    } end loop_double;
+    return;
+} end main;
+",
+    ),
+    (
+        "roundings",
+        "procedure show(x__count_i range -100__count_i .. 100__count_i, y__count_i range -10__count_i .. 10__count_i) {
+    constant Z__COUNT_I := (x__count_i / y__count_i).round_toward_zero();
+    constant A__COUNT_I := (x__count_i / y__count_i).round_away_from_zero();
+    constant N__COUNT_I := (x__count_i / y__count_i).round_toward_negative();
+    constant P__COUNT_I := (x__count_i / y__count_i).round_toward_positive();
+    constant E__COUNT_I := (x__count_i / y__count_i).round_nearest_even();
+    constant R__COUNT_I := x__count_i rem y__count_i;
+    constant M__COUNT_I := x__count_i mod y__count_i;
+    write_output(\"{Z__COUNT_I} {A__COUNT_I} {N__COUNT_I} {P__COUNT_I} {E__COUNT_I} {R__COUNT_I} {M__COUNT_I}\\n\");
+    return;
+} end show;
+
+procedure main(void) {
+    show(7__count_i, 2__count_i);
+    show(-7__count_i, 2__count_i);
+    show(7__count_i, -2__count_i);
+    show(-7__count_i, -2__count_i);
+    show(5__count_i, 2__count_i);
+    show(-5__count_i, 2__count_i);
+    show(9__count_i, 4__count_i);
+    show(-9__count_i, 4__count_i);
+    show(10__count_i, 5__count_i);
+    show(1__count_i, 3__count_i);
+    show(-1__count_i, 3__count_i);
+    show(0, 0);
+    return;
+} end main;
+",
+    ),
+    (
+        "nullable",
+        "function half__count_i_n(n__count_i range -100__count_i .. 100__count_i) range -50__count_i .. 50__count_i {
+    return null if (n__count_i rem 2__count_i) != 0;
+    return (n__count_i / 2__count_i).round_toward_zero();
+} end half__count_i_n;
+
+procedure show_count(n__count_i_n range -1_000__count_i .. 1_000__count_i, if_null__count_i range -1_000__count_i .. 1_000__count_i) {
+    start context_show on n__count_i_n {
+        null {
+            write_output(\"{if_null__count_i}\\n\");
+            leave context_show;
+        }
+        not null {
+            write_output(\"{n__count_i_n}\\n\");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_count;
+
+procedure main(void) {
+    variable q__count_i_n range -1_000__count_i .. 1_000__count_i := 4__count_i;
+    show_count(q__count_i_n, -1__count_i);
+    q__count_i_n := null;
+    show_count(q__count_i_n, -1__count_i);
+    show_count(half__count_i_n(6__count_i), -1__count_i);
+    show_count(half__count_i_n(7__count_i), -2__count_i);
+    q__count_i_n := half__count_i_n(10__count_i);
+    start context_q if q__count_i_n is not null {
+        constant D__COUNT_I := q__count_i_n * 3__count_i;
+        write_output(\"{D__COUNT_I}\\n\");
+        leave context_q;
+    } end context_q;
+    return;
+} end main;
+",
+    ),
+];
+
+#[test]
+fn own_programs_agree_with_the_vm() {
+    let cases: Vec<Case> = OWN
+        .iter()
+        .filter_map(|(name, src)| {
+            let c = source_case(name, src, "main");
+            assert!(c.is_some(), "{name} doesn't check");
+            c
+        })
+        .collect();
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    assert!(tally.refused.is_empty(), "{:?}", tally.refused);
+    finish(tally, "wasm, own programs");
+}
+
+/// The stage 0 test programs every engine runs (`crate::tests`).
+#[test]
+fn shared_programs_agree_with_the_vm() {
+    use crate::tests as t;
+    let programs: &[(&str, &str)] = &[
+        ("contexts_guards_and_calls", t::CONTEXTS_GUARDS_AND_CALLS),
+        ("check_bounds", t::CHECK_BOUNDS),
+        ("check_divide", t::CHECK_DIVIDE),
+        ("check_zero", t::CHECK_ZERO),
+        ("check_ordered", t::CHECK_ORDERED),
+        ("if_and_while", t::IF_AND_WHILE),
+        ("arms_flags_and_contracts", t::ARMS_FLAGS_AND_CONTRACTS),
+        ("increments", t::INCREMENTS),
+        ("compound_assignment", t::COMPOUND_ASSIGNMENT),
+        ("length_and_size", t::LENGTH_AND_SIZE),
+        ("bit_patterns", t::BIT_PATTERNS),
+        ("bits_plus", t::BITS_PLUS),
+        ("bits_shift", t::BITS_SHIFT),
+        ("array_results", t::ARRAY_RESULTS),
+        ("array_copy", t::ARRAY_COPY),
+        ("array_parameters", t::ARRAY_PARAMETERS),
+        ("for_each_and_restarts", t::FOR_EACH_AND_RESTARTS),
+        ("constant_sizes", t::CONSTANT_SIZES),
+        ("module_init_calls", t::MODULE_INIT_CALLS),
+        ("leave_proves_present", t::LEAVE_PROVES_PRESENT),
+        ("character_as_text", t::CHARACTER_AS_TEXT),
+        ("pure_methods", t::PURE_METHODS),
+        ("priority_queue", t::PRIORITY_QUEUE),
+        ("last_and_guards", t::LAST_AND_GUARDS),
+        ("choice_arrays", t::CHOICE_ARRAYS),
+        ("keyed_fill", t::KEYED_FILL),
+    ];
+    let types = t::types();
+    let formats = t::exact_format();
+    let mut unchecked = Vec::new();
+    let cases: Vec<Case> = programs
+        .iter()
+        .filter_map(|(name, src)| {
+            let c = source_case(name, src, "main")
+                .or_else(|| recipe_case(name, src, &types, &formats, "main"));
+            if c.is_none() {
+                unchecked.push(*name);
+            }
+            c
+        })
+        .collect();
+    if !unchecked.is_empty() {
+        eprintln!("wasm, shared programs: not checked alone, so left out: {unchecked:?}");
+    }
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    finish(tally, "wasm, shared programs");
+}
+
+/// The showcase programs of `projects/examples`, and the Advent of Code
+/// days of `projects/advent-of-code` with their example inputs.
+#[test]
+fn showcases_and_advent_of_code_agree_with_the_vm() {
+    let mut cases = Vec::new();
+    for folder in [
+        "ring-buffer-crc",
+        "state-machine",
+        "project-euler",
+        "rosetta-code",
+        "benchmarks-game",
+        "pid-controller",
+        "pid-controller-fixed",
+        "can-decoding",
+        "kalman-filter",
+        "number-formats",
+    ] {
+        let Some(dir) = crate::test_projects::project_dir(&format!("examples/{folder}")) else {
+            continue;
+        };
+        let program = folder.replace('-', "_");
+        let entry = format!("{program}__{program}_status");
+        let path = dir.join(format!("{program}.lane"));
+        cases.extend(disk_case(&path, &program, &entry, Vec::new()));
+    }
+    let days = [
+        ("01", "solve", "day01"),
+        ("02", "solve", "day02"),
+        ("03", "solve", "day03"),
+        ("04", "check_md5", "day04"),
+        ("05", "solve", "day05"),
+        ("06", "solve", "day06"),
+        ("07", "example", "day07"),
+        ("08", "solve", "day08"),
+        ("09", "solve", "day09"),
+        ("10", "example", "day10"),
+    ];
+    if let Some(year) = crate::test_projects::project_dir("advent-of-code/2015") {
+        for (day, entry, example) in days {
+            let Some(input) = crate::test_projects::aoc_example(example) else {
+                continue;
+            };
+            let files = vec![(format!("input_day{day}.txt"), input.into_bytes())];
+            let path = year.join(format!("day{day}.lane"));
+            cases.extend(disk_case(&path, &format!("day{day}"), entry, files));
+        }
+    }
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    finish(tally, "wasm, showcases and Advent of Code");
+}
+
+/// A slice of the random-program generator's seeds, as the fuzz tests
+/// check and run them (`LANE_WASM_FUZZ_SEEDS`, 300 by default, from
+/// `LANE_WASM_FUZZ_START`, 0 by default).
+#[test]
+fn fuzz_seeds_agree_with_the_vm() {
+    let count: u64 = std::env::var("LANE_WASM_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let start: u64 = std::env::var("LANE_WASM_FUZZ_START")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut cases = Vec::new();
+    for seed in start..start + count {
+        let Some((src, recipes, formats)) = crate::fuzz::sample(seed) else {
+            continue;
+        };
+        crate::ranges::allow_constant_conditions_here(true);
+        let (program, diags) = crate::front_end_formats(&src, &recipes, &formats);
+        let files = vec![("program.lane".to_string(), src.clone())];
+        let render = |d: &Diagnostic| crate::render(d, "program.lane", &src, &recipes);
+        cases.extend(case(
+            &format!("seed{seed}"),
+            program,
+            diags,
+            files,
+            Vec::new(),
+            "main",
+            &render,
+        ));
+        crate::ranges::allow_constant_conditions_here(false);
+    }
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    finish(tally, "wasm, fuzz seeds");
+}
+
+/// Bounded recursion (R5): WebAssembly's own call stack gives each call
+/// its locals, and the development build's checks of depth and measures
+/// stop as the VM does.
+#[test]
+fn recursion_agrees_with_the_vm() {
+    use crate::tests_recursion as r;
+    let deep_enough = r::factorial("20", 10);
+    let too_deep = r::factorial("3", 10);
+    let programs: Vec<(&str, &str)> = vec![
+        ("factorial", &deep_enough),
+        ("factorial_too_deep", &too_deep),
+        ("even_odd", r::EVEN_ODD),
+        ("hanoi", r::HANOI),
+        ("over_an_array", r::OVER_AN_ARRAY),
+    ];
+    let cases: Vec<Case> = programs
+        .iter()
+        .map(|(name, src)| source_case(name, src, "main").expect("it checks"))
+        .collect();
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    assert!(tally.refused.is_empty(), "{:?}", tally.refused);
+    finish(tally, "wasm, recursion");
+}
+
+/// What the back end doesn't compile is refused with L1320, naming it,
+/// and both of its codes are explained.
+#[test]
+fn what_isnt_compiled_is_refused_and_explained() {
+    let src = "procedure main(void) {
+    variable x__metres_f := 1.5__metres_f;
+    write_output(\"{x__metres_f:exact}\\n\");
+    return;
+} end main;
+";
+    let recipes = [crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\n".into(),
+    }];
+    let (program, diags) = crate::front_end_formats(src, &recipes, &crate::tests::exact_format());
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| crate::render(d, "program.lane", src, &recipes))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let files = vec![("program.lane".to_string(), src.to_string())];
+    let d = super::build(&program, "main", files).expect_err("floats are refused");
+    assert_eq!(d.code, "L1320");
+    assert!(
+        d.message
+            .starts_with("the WebAssembly back end doesn't compile "),
+        "{}",
+        d.message
+    );
+    for code in ["L1320", "L1321"] {
+        let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code} is explained"));
+        assert!(text.contains("WebAssembly"), "{text}");
+    }
+}

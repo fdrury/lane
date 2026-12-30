@@ -29,7 +29,7 @@ pub const BAKERY_FILE: &str = "lane.bakery";
 pub const BAKERY: &str = "format exact {}
 ";
 
-fn formats() -> Vec<crate::bakery::Format> {
+pub fn formats() -> Vec<crate::bakery::Format> {
     crate::bakery::parse(BAKERY).0.formats
 }
 
@@ -94,7 +94,7 @@ pub struct Outcome {
     pub unsupported: Option<String>,
 }
 
-fn recipes(recipe: &str) -> Vec<Recipe> {
+pub fn recipes(recipe: &str) -> Vec<Recipe> {
     vec![Recipe {
         file: RECIPE_FILE.into(),
         source: recipe.into(),
