@@ -238,7 +238,9 @@ no operator precedence, a chain repeats one operator (`a + b + c`), and
 anything else is parenthesized, so the parser needs no precedence
 climbing. The printer walks the finished tree with a third stack. Lane
 allows recursion with `-- recursion <= N;`, but an explicit stack keeps
-the limit in one place and the frame small; the price is LN-2096.
+the limit in one place and the frame small; the price is LN-2096. Stage
+0's own nesting limits (L0120, L0121) come from counting its
+recursion, so each frame also keeps that count's part (LN-2100).
 
 ### How a phase is written: a step function and a loop
 
@@ -338,7 +340,7 @@ and its text (a number without `_`, a text's value with other bytes as
 8:63-8:64 symbol ;
 ```
 
-Results: all 491 files match on both engines, with no known
+Results: all 515 files match on both engines, with no known
 differences. The largest file, `numfmt.lane` (135 KB, 13,975
 tokens), lexes in 0.05 s natively and 0.4 s on the VM, compile included;
 262,144 tokens take 0.2 s natively and 7 s on the VM. The whole test
@@ -359,7 +361,7 @@ It took about 1.5 agent hours and 3M tokens, with this plan.
 
 In `language/stage1/`, beside the lexer:
 
-- `parser.liner`, `parser.lane`: the parser, about 4,400 lines. It reads
+- `parser.liner`, `parser.lane`: the parser, about 4,600 lines. It reads
   the tokens as stage 0's `parser.rs` does, one routine for each of its
   parsing functions, with no recursion (section 4): the routines being
   run are a stack of frames, and finished nodes wait on a value stack.
@@ -401,7 +403,10 @@ program
 A file with a syntax error lists only the first, `error L0201 2:10`,
 code, line, and column, and both exit 65. An error token from the lexer
 is skipped as stage 0 skips it (LN-358); the lexer's own diagnostics are
-milestone 1b's. Stage 0's nesting limits (L0120, L0121) are not built
+milestone 1b's. Stage 0's limits on nesting (L0120) and on an
+expression's operators (L0121) are given where stage 0 gives them:
+stage 1 can't recurse, so it copies stage 0's count of heights, a
+level and a peak, with what each routine set aside in its frame
 (LN-2100).
 
 The listing shows what stage 0's tree keeps, so stage 1 copies its
@@ -412,8 +417,8 @@ chain that takes in a same-operator chain in parentheses on its left
 view's end only as `end last` or `end bounded`, since stage 0 keeps its
 length instead (LN-2092).
 
-Results: all 491 files match natively: the repository's 181, programs
-and lexer tests, and 310 small files in `tests/syntax/`, most with one
+Results: all 515 files match natively: the repository's 181, programs
+and lexer tests, and 334 small files in `tests/syntax/`, most with one
 syntax error each. One difference is known, and no file has it: in
 `((-x__metre_f / y).round_down())` stage 1 doesn't see the float behind
 the `-`, so it reports L0718 where stage 0 lists a tree (LN-2094). The
@@ -520,9 +525,9 @@ calibrated on milestone 1; their spread is about 40 percent either way.
 | # | Milestone | Its test | Hours | Tokens |
 |--:|-----------|----------|------:|-------:|
 | 0 | Stage 0 hooks, in Rust: `lane tokens` (LN-1120); `lane syntax` (LN-2091), IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 3 | 8M |
-| 1 | **Lexer** (built) | 491 of 491 files identical, VM and native | 1.5 | 3M |
+| 1 | **Lexer** (built) | 515 of 515 files identical, VM and native | 1.5 | 3M |
 | 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
-| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 491 of 491, native | 7 | 25M |
+| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 515 of 515, native | 7 | 25M |
 | 3 | Files and project: bakery keys of the subset, recipes, liners, `use local` | the items each program loads equal | 4 | 10M |
 | 4 | Names, scopes, contexts, flow, purity, definite assignment | `lane check --format json` equal on the subset corpus | 10 | 25M |
 | 5 | Types and units of the subset | the same, with type and unit errors | 6 | 15M |
@@ -563,11 +568,11 @@ Plan: milestone 0 and milestone 1b can go ahead now. Each change, once
 built in stage 0, is applied to stage 1 by a migration subagent, as the
 other Lane code is (about 0.3 hours and 1M tokens each; one return point
 about 1 hour and 3M). Milestone 2 was built before the surface freeze,
-at the owner's call, and stage 1 is now about 6,600 lines. The parser
+at the owner's call, and stage 1 is now about 6,800 lines. The parser
 has about 100 `return`s, most in small helpers; its steps end in
 `leave`, so one return point would cost it little. **Milestone 3 and
 later should wait for the surface freeze** (decision sheet, part 3):
-rewriting 6,600 lines is cheap, rewriting 30,000 is not.
+rewriting 6,800 lines is cheap, rewriting 30,000 is not.
 
 ## 10. Risks
 
@@ -626,7 +631,7 @@ Each is in the [findings register](findings.md). From the lexer, source
 From the parser, source "building the stage 1 parser":
 
 - With no recursion, and no procedure that can add to its caller's
-  arrays, stage 0's 40 parsing functions became one 3,000-line state
+  arrays, stage 0's 40 parsing functions became one 3,400-line state
   machine whose steps are numbered by hand (LN-2096).
 - Each syntax error takes three statements and a `leave`, about 160
   times, since no helper can set the caller's variables or leave its
@@ -641,5 +646,9 @@ From the parser, source "building the stage 1 parser":
 - What the syntax listing can't compare: a view's end (LN-2092),
   parentheses on a chain's left (LN-2093), and a rounding method folded
   into its division (LN-2094).
-- Stage 0 takes minutes to check the parser's one large procedure
-  (LN-2101), so the parser is tested natively.
+- Stage 0's nesting limits fall out of its recursion; with none, stage
+  1 counts stage 0's heights by hand, in two variables and seven frame
+  fields, to give L0120 and L0121 at the same places (LN-2100).
+- Stage 0 takes 10 to 30 minutes, on a shared machine, to check the
+  parser's one large procedure (LN-2101), so each change costs about an
+  hour to test, and the parser is tested natively.

@@ -14856,7 +14856,7 @@ can't do that: recursion needs `-- recursion <= N;` and a bound proof,
 and a called procedure can't add nodes to its caller's arrays (LN-400).
 So each function became a routine whose steps are numbered by hand,
 with a stack of frames and a stack of finished nodes, all in one
-procedure (`parsed__syntax_status`, about 3,000 lines). A step asks for
+procedure (`parsed__syntax_status`, about 3,400 lines). A step asks for
 a node, a call, or its end by setting variables the loop then acts on.
 Each call costs a step number and a resume. C, Rust, and Ada write this
 as plain recursion; Ada would nest the routines inside the procedure
@@ -14909,26 +14909,37 @@ asks for it only on an `else if` chain's final `else`, as Lane does;
 the cost is that a state machine has many such chains. Recommended:
 keep the rule.
 
-#### LN-2100: The stage 1 parser doesn't give stage 0's nesting limits
-- Status: open
+#### LN-2100: The stage 1 parser copies stage 0's count of nesting to give its limits
+- Status: fixed (c8d8ecc)
 - Source: building the stage 1 parser, 2026-12-30
 - Rules: LN-1120; L0120, L0121
 
-On 310 small files, most with one error each
+On 334 small files, most with one error each
 (`language/stage1/tests/syntax/`), and every file in the repository,
 stage 1 lists the same first error as stage 0, code, line, and column,
 misspelt jumps (`restrat loop_x;`, LN-1645), statements that only call
-a built-in method (L0612, L0822), old rounding names (L0718), and
-unnamed dimensions (`grid__count_i[3][4]`, L0633) included. Not
-built: stage 0's limits on nesting (L0120, more than 256 levels of
-brackets, calls, and blocks) and on an expression's operators (L0121):
-300 nested parentheses are L0120 in stage 0 and a tree in stage 1, and
-`a + a + ...` with 10,005 operands is L0121 in stage 0 and a tree in
-stage 1. Stage 1 has its own limits instead (4,096 routine frames,
-262,144 nodes), each reported by name. To match, each frame would carry
-stage 0's two heights, as its `reach` counts them. Proposed: build it with
-milestone 1b's error tests, or leave the limits to each compiler and
-keep them out of the comparison.
+a built-in method (L0612, L0822), old rounding names (L0718), unnamed
+dimensions (`grid__count_i[3][4]`, L0633), and stage 0's two limits
+included: more than 256 levels of nesting (L0120: brackets, calls,
+lists, and blocks, a chain of one operator one level) and an
+expression more than 10,000 operators deep (L0121).
+
+Stage 0 counts both as it recurses (`nested`, `measured`, and `reach`
+in parser.rs): a height that rises through each operand, each `-x` or
+`x is null`, each step such as `[i]` or `.f`, and each change between
+`+` and `-` in a chain. Stage 1 doesn't recurse, so it copies the
+count: the level and the peak are two variables of the parser loop,
+and each routine frame keeps the peak it set aside while it measures a
+part, and the heights it gathers. A value hole counts from level 0, as
+stage 0 reads it with a parser of its own. Each limit is checked where
+stage 0 checks it, so the error's place matches: 255 nested
+parentheses in a procedure are L0120 at the innermost `(`'s operand,
+and a chain of 10,000 operands is L0121 just after its 9,999th
+operator. 24 tests sit at and just past each limit
+(`tests/syntax/limit_*.lane`). The bakery's `limits` block
+(`nesting: 64,`) isn't read; `lane syntax` uses stage 0's defaults
+too. Stage 1's own limits (4,096 routine frames, 262,144 nodes) are
+reached later than stage 0's on every test.
 
 #### LN-2101: Stage 0 takes minutes to check the stage 1 parser
 - Status: open
@@ -14939,9 +14950,13 @@ keep them out of the comparison.
 third the size, takes 0.23 s (both measured together on a busy
 machine). `lane build` takes about 80 s on a quiet one, and `lane run
 syntax.lane -- FILE` about 6 minutes for a 4-line file, almost all of it
-checking and compiling. The parser is one procedure of about 3,000
-lines with some 250 contexts and 110 locals (LN-1125, LN-2096), so some
-pass in stage 0 is far worse than linear in a routine's size. C and
+checking and compiling. Later the same day, with five other builds on
+the machine and the parser grown to about 3,300 lines in that
+procedure, `lane check syntax.lane` took 10 to 30 minutes and `lane
+build` as long, so each change to the parser took about an hour to
+check, build, and test. The parser is one procedure with some 270
+contexts and 120 locals (LN-1125, LN-2096), so some pass in stage 0 is
+far worse than linear in a routine's size. C and
 Rust compilers take well under a second for a function of that size.
 Proposed: time each pass on `syntax.lane` (a `--timings` switch, as
 rustc's `-Z time-passes`), and fix the slow one; until then, test the
