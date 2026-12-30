@@ -64,9 +64,19 @@
 //! event task whose item is a `task_fault` (`tasks::recipe`), naming its
 //! source by a member of `task_part` (LN-1301).
 //!
+//! **Two programs together** (LN-1360, LN-2164). A test program whose
+//! block says `with: ecus::brake,` runs that program beside the one it
+//! tests, each on a VM of its own, in one logical time. At each instant
+//! both apply what became visible or arrived, then what crossed a link is
+//! passed on, to arrive after the link's latency; then both run the jobs
+//! released now, the tested program's first, and what they sent over a
+//! link is passed on. What the other program writes goes to the same
+//! output, after the tested program's at each step.
+//!
 //! Native code doesn't run tasks yet (LN-511): Lane's kernel, Oven, isn't
 //! built, so `lane build` refuses a program with tasks (L0701).
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::rc::Rc;
@@ -75,7 +85,7 @@ use super::wiring::System;
 use crate::ast::{Function, Item, Program};
 use crate::bakery::Initial;
 use crate::diag::Diagnostic;
-use crate::names;
+use crate::names::{self, ConnKind};
 use crate::span::Span;
 use crate::value::{rt, RecordInfo, RecordValue, Value, R};
 use crate::vm::Vm;
@@ -137,6 +147,35 @@ pub struct Live {
     /// How many times a job has started or ended: a debugger's measure of
     /// which stretch of the run it is in (LN-1590).
     stretch: u64,
+    /// The programs run alongside (LN-2164), in `System::partners`' order.
+    partners: Vec<PartnerRun>,
+    /// Which connections a link carries out of this program (LN-1360).
+    routed: Vec<bool>,
+    /// What left this program over a link since it was last passed on:
+    /// when, the connection, and the value.
+    outbox: Vec<(i64, usize, Value)>,
+}
+
+/// A program run alongside the tested one (LN-2164): its code, and its run
+/// between its turns.
+#[derive(Clone)]
+struct PartnerRun {
+    ir: Rc<crate::ir::Program>,
+    live: Option<Box<Live>>,
+}
+
+/// An output a partner's VM writes to, read after each of its turns.
+struct Buffer(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// What the runtime tells the health step (LN-508): the members of
@@ -381,6 +420,11 @@ impl Live {
     fn deliver(&mut self, i: usize, v: Value) {
         if self.conns[i].watched {
             self.sent.push((i, v.clone()));
+        }
+        // An item a link carries to another program (LN-1360).
+        if self.routed.get(i).copied().unwrap_or(false) {
+            self.outbox.push((self.now, i, v));
+            return;
         }
         let c = &mut self.conns[i];
         c.queue.push_back(v);
@@ -655,6 +699,28 @@ pub fn run_scenario(
 /// 0 with nothing released yet, for a scenario to drive (`drive`).
 /// `lane run` and `lane debug` (LN-1590) both start a run so.
 pub fn start(vm: &mut Vm, system: &System) -> R<()> {
+    // The programs run alongside (LN-2164), each started on a VM of its
+    // own, whose run is kept here between its turns.
+    let routed = |side: usize, n: usize| -> Vec<bool> {
+        (0..n)
+            .map(|i| system.routes.iter().any(|r| r.from == (side, i)))
+            .collect()
+    };
+    let mut partners = Vec::new();
+    for (j, p) in system.partners.iter().enumerate() {
+        let ir = p.ir.clone();
+        let mut sink = std::io::sink();
+        let dir = std::env::current_dir().unwrap_or_default();
+        let mut pvm = Vm::new(&ir, dir, &mut sink);
+        start(&mut pvm, &p.system)?;
+        let mut live = pvm.process.tasks.take().expect("started");
+        drop(pvm);
+        live.routed = routed(j + 1, p.system.conns.len());
+        partners.push(PartnerRun {
+            ir,
+            live: Some(live),
+        });
+    }
     vm.init_globals()?;
     let ir = vm.ir();
     let conns: Vec<ConnState> = system
@@ -716,6 +782,9 @@ pub fn start(vm: &mut Vm, system: &System) -> R<()> {
         trace: Vec::new(),
         job: None,
         stretch: 0,
+        partners,
+        routed: routed(0, system.conns.len()),
+        outbox: Vec::new(),
     }));
     Ok(())
 }
@@ -770,6 +839,9 @@ pub fn run_until(vm: &mut Vm, args: Vec<Value>, span: Span) -> R<Option<Value>> 
             format!("`run_until` to {until} {unit}, and the run is already at {t}"),
         ));
     }
+    if !live(vm).partners.is_empty() {
+        return run_together(vm, t, until);
+    }
     while t < until {
         instant(vm, t)?;
         t = live(vm).next_event(t).map_or(until, |n| n.min(until));
@@ -784,14 +856,27 @@ pub fn run_until(vm: &mut Vm, args: Vec<Value>, span: Span) -> R<Option<Value>> 
 /// the faults of jobs stopped at their budgets, and every job released
 /// now, run to its end in priority order.
 fn instant(vm: &mut Vm, t: i64) -> R<()> {
+    due(vm, t)?;
+    release(vm, t)
+}
+
+/// What becomes visible or arrives at `t`, and the faults of jobs stopped
+/// at their budgets, reported now: the first half of an instant.
+fn due(vm: &mut Vm, t: i64) -> R<()> {
     {
         let l = live(vm);
         let unit = l.system.base.clone();
+        l.now = t;
         l.pending.sort_by_key(|(at, seq, _, _)| (*at, *seq));
         let due: Vec<(i64, u64, usize, Value)> =
             l.pending.iter().filter(|p| p.0 <= t).cloned().collect();
         l.pending.retain(|p| p.0 > t);
         for (_, _, i, v) in due {
+            // An item another program sent over a link arrives (LN-1360).
+            if l.system.conns[i].kind == ConnKind::Channel {
+                l.deliver(i, v);
+                continue;
+            }
             if l.conns[i].watched {
                 l.trace.push(format!(
                     "{t} {unit}: {} := {}",
@@ -799,10 +884,12 @@ fn instant(vm: &mut Vm, t: i64) -> R<()> {
                     v.display()
                 ));
             }
+            if l.routed[i] {
+                l.outbox.push((t, i, v.clone()));
+            }
             l.conns[i].value = v;
         }
         // Jobs stopped at their budget, reported now (LN-508).
-        l.now = t;
         l.late.sort_by_key(|(at, k)| (*at, *k));
         let due: Vec<usize> = l.late.iter().filter(|f| f.0 <= t).map(|f| f.1).collect();
         l.late.retain(|f| f.0 > t);
@@ -811,7 +898,12 @@ fn instant(vm: &mut Vm, t: i64) -> R<()> {
             l.report(t, Fault::Overrun, part);
         }
     }
-    flush(vm)?;
+    flush(vm)
+}
+
+/// Every job released at `t`, run to its end in priority order: the
+/// second half of an instant.
+fn release(vm: &mut Vm, t: i64) -> R<()> {
     let system = live(vm).system.clone();
     let order = live(vm).order.clone();
     let mut ran = vec![false; system.tasks.len()];
@@ -881,6 +973,107 @@ fn instant(vm: &mut Vm, t: i64) -> R<()> {
         flush(vm)?;
     }
     Ok(())
+}
+
+/// `run_until` with programs alongside (LN-2164): every instant of any of
+/// them from `t` to just before `until`, each program's on its own VM.
+fn run_together(vm: &mut Vm, mut t: i64, until: i64) -> R<Option<Value>> {
+    let irs: Vec<Rc<crate::ir::Program>> = live(vm).partners.iter().map(|p| p.ir.clone()).collect();
+    let bufs: Vec<Rc<RefCell<Vec<u8>>>> = irs.iter().map(|_| Rc::default()).collect();
+    let mut outs: Vec<Buffer> = bufs.iter().map(|b| Buffer(b.clone())).collect();
+    let dir = std::env::current_dir().unwrap_or_default();
+    let mut pvms: Vec<Vm> = irs
+        .iter()
+        .zip(outs.iter_mut())
+        .map(|(ir, out)| Vm::new(ir, dir.clone(), out))
+        .collect();
+    for p in &mut pvms {
+        p.init_globals()?;
+    }
+    while t < until {
+        due(vm, t)?;
+        for (j, p) in pvms.iter_mut().enumerate() {
+            turn(vm, p, j, &bufs[j], |p| due(p, t))?;
+        }
+        pass_on(live(vm));
+        release(vm, t)?;
+        for (j, p) in pvms.iter_mut().enumerate() {
+            turn(vm, p, j, &bufs[j], |p| release(p, t))?;
+        }
+        pass_on(live(vm));
+        let l = live(vm);
+        let mut next = l.next_event(t);
+        for pl in l.partners.iter().filter_map(|p| p.live.as_ref()) {
+            if let Some(n) = pl.next_event(t) {
+                next = Some(next.map_or(n, |m| m.min(n)));
+            }
+        }
+        t = next.map_or(until, |n| n.min(until));
+    }
+    let l = live(vm);
+    l.t = until;
+    l.now = until;
+    for pl in l.partners.iter_mut().filter_map(|p| p.live.as_mut()) {
+        pl.t = until;
+        pl.now = until;
+    }
+    Ok(None)
+}
+
+/// A turn of the program alongside `j` on its VM `p`: its run is lent to
+/// it for `f`, and what it wrote, whole lines, goes to the output.
+fn turn(
+    vm: &mut Vm,
+    p: &mut Vm,
+    j: usize,
+    buf: &RefCell<Vec<u8>>,
+    f: impl FnOnce(&mut Vm) -> R<()>,
+) -> R<()> {
+    p.process.tasks = live(vm).partners[j].live.take();
+    let result = f(p);
+    live(vm).partners[j].live = p.process.tasks.take();
+    let text = {
+        let mut b = buf.borrow_mut();
+        let end = b.iter().rposition(|&c| c == b'\n').map_or(0, |e| e + 1);
+        b.drain(..end).collect::<Vec<u8>>()
+    };
+    for line in String::from_utf8_lossy(&text).lines() {
+        vm.write_line(line)?;
+    }
+    result
+}
+
+/// Pass on what left each program over a link, to arrive at the other
+/// end after the link's latency (LN-1360): a shared value as a
+/// publication there, an item as one sent there.
+fn pass_on(l: &mut Live) {
+    let routes = l.system.routes.clone();
+    let mut moving: Vec<(usize, i64, usize, Value)> = std::mem::take(&mut l.outbox)
+        .into_iter()
+        .map(|(at, i, v)| (0, at, i, v))
+        .collect();
+    for (j, p) in l.partners.iter_mut().enumerate() {
+        if let Some(pl) = p.live.as_mut() {
+            let out = std::mem::take(&mut pl.outbox);
+            moving.extend(out.into_iter().map(|(at, i, v)| (j + 1, at, i, v)));
+        }
+    }
+    for (side, at, i, v) in moving {
+        for r in routes.iter().filter(|r| r.from == (side, i)) {
+            let target: &mut Live = if r.to.0 == 0 {
+                &mut *l
+            } else {
+                match l.partners.get_mut(r.to.0 - 1).and_then(|p| p.live.as_mut()) {
+                    Some(pl) => pl,
+                    None => continue,
+                }
+            };
+            target
+                .pending
+                .push((at + r.latency, target.seq, r.to.1, v.clone()));
+            target.seq += 1;
+        }
+    }
 }
 
 /// Write the faults reported and what the watched connections did, in

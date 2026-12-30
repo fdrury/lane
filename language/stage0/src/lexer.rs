@@ -565,6 +565,10 @@ pub enum Tok {
     Assign, // :=
     /// `:` between a dimension's name and its size or position (R56).
     Colon,
+    /// `::`, two colons with no space between them: between the names of
+    /// a module path (`common::parsing`, R26) and before the item a
+    /// module qualifies (`parsing::f(x)`, LN-006).
+    PathSep,
     EqEq,
     NotEq,
     Lt,
@@ -622,6 +626,7 @@ impl Tok {
             Tok::Str(_) | Tok::Holes(_) => "string".to_string(),
             Tok::Assign => "`:=`".into(),
             Tok::Colon => "`:`".into(),
+            Tok::PathSep => "`::`".into(),
             Tok::EqEq => "`==`".into(),
             Tok::NotEq => "`!=`".into(),
             Tok::Lt => "`<`".into(),
@@ -1001,7 +1006,21 @@ fn lex_in(
                 Some(k) => Tok::Keyword(k),
                 None => Tok::Ident(text.to_string()),
             };
-            out.push(make(&c, tok));
+            let token = make(&c, tok);
+            // A keyword ignores case (R28) but is written in lower case
+            // (R93), as a name's case is warned of (L0901, L0902, L0906):
+            // `True` is `true`, with a warning (LN-1481).
+            if matches!(token.tok, Tok::Keyword(_)) && text != lower {
+                diags.push(
+                    Diagnostic::warning(
+                        "L1380",
+                        token.span,
+                        format!("keyword `{text}` should be lower case"),
+                    )
+                    .with_help(format!("write `{lower}`")),
+                );
+            }
+            out.push(token);
             continue;
         }
 
@@ -1594,6 +1613,11 @@ fn lex_in(
                 if c.peek() == Some(b'=') {
                     c.bump();
                     Tok::Assign
+                } else if c.peek() == Some(b':') {
+                    // A module path's `::` (R26, LN-006); with a space
+                    // inside, it is two colons, which L0300 reports.
+                    c.bump();
+                    Tok::PathSep
                 } else {
                     // A dimension's name and its position (R56); anywhere
                     // else the parser reports L0109.
@@ -2046,6 +2070,18 @@ mod tests {
         let tokens = lex("If END", &mut diags, &mut Vec::new());
         assert_eq!(tokens[0].tok, Tok::Keyword(Kw::If));
         assert_eq!(tokens[1].tok, Tok::Keyword(Kw::End));
+    }
+
+    #[test]
+    fn a_keyword_not_in_lower_case_is_a_warning() {
+        let mut diags = Vec::new();
+        lex("x := True and y", &mut diags, &mut Vec::new());
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].code, "L1380");
+        assert!(diags[0].message.contains("`True`"), "{diags:?}");
+        let mut diags = Vec::new();
+        lex("x := true and True_thing", &mut diags, &mut Vec::new());
+        assert!(diags.is_empty(), "a name is not a keyword: {diags:?}");
     }
 
     #[test]

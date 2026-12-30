@@ -1,0 +1,1038 @@
+// Patterns compiled while running (LN-1836, design notes 10.6a): the
+// compiler `compile_basic(p)` and the others become calls of
+// (`regex/library.rs`). It follows `regex/parse.rs` and
+// `regex/compile.rs` step for step, so it refuses the same patterns, at
+// the same place, and gives the same program, encoded as
+// `regex::Program::encode` encodes one. Every engine runs this code, so
+// they agree by construction. `@NAME@` and `@KIND@` are `text` or
+// `bytes` and `byte`: the library is written once for each.
+//
+// It builds the program in one pass, without a tree. Each part's code is
+// written where it ends up, and a target is held as an offset from its
+// own instruction until the end, so a part can be copied (an interval
+// writes its part out) or moved (an alternative's split goes before it)
+// as it is. A position at or past the capacity is counted but not
+// written: a part that large is either repeated zero times later, which
+// removes it, or the program is refused as too large.
+
+// Where a part of the pattern is, and how many instructions the program
+// has so far (counted past the capacity, up to the second).
+constant PATTERN_POSITION_MOST__COUNT_I := 4_611_686_018_427_387_903__count_i;
+constant PATTERN_COUNTED_MOST__COUNT_I := 1_000_000_000__count_i;
+// The capacity, and the bytes of the program encoded.
+constant PATTERN_INSTRUCTIONS__COUNT_I := 4_096__count_i;
+constant PATTERN_PROGRAM_BYTES__COUNT_I := 131_104__count_i;
+constant PATTERN_INSTRUCTION_BYTES__COUNT_I := 32__count_i;
+// The instruction codes (`regex::code`).
+constant PATTERN_CHAR__COUNT_I := 1__count_i;
+constant PATTERN_ANY__COUNT_I := 2__count_i;
+constant PATTERN_SET__COUNT_I := 3__count_i;
+constant PATTERN_SPLIT__COUNT_I := 4__count_i;
+constant PATTERN_JUMP__COUNT_I := 5__count_i;
+constant PATTERN_SAVE__COUNT_I := 6__count_i;
+constant PATTERN_START__COUNT_I := 7__count_i;
+constant PATTERN_END__COUNT_I := 8__count_i;
+constant PATTERN_MARK__COUNT_I := 9__count_i;
+constant PATTERN_MOVED__COUNT_I := 10__count_i;
+constant PATTERN_BACK__COUNT_I := 11__count_i;
+constant PATTERN_MATCH__COUNT_I := 12__count_i;
+// What the last item of a branch is (`Last` in `parse.rs`).
+constant PATTERN_NOTHING__COUNT_I := 0;
+constant PATTERN_START_ANCHOR__COUNT_I := 1__count_i;
+constant PATTERN_ANCHOR__COUNT_I := 2__count_i;
+constant PATTERN_ATOM__COUNT_I := 3__count_i;
+constant PATTERN_REPEATED__COUNT_I := 4__count_i;
+// Why a pattern is refused: the members of `pattern_error`, from 1.
+constant PATTERN_BAD_REPETITION__COUNT_I := 1__count_i;
+constant PATTERN_BAD_ESCAPE__COUNT_I := 2__count_i;
+constant PATTERN_TRAILING_BACKSLASH__COUNT_I := 3__count_i;
+constant PATTERN_BAD_BACK_REFERENCE__COUNT_I := 4__count_i;
+constant PATTERN_UNCLOSED_BRACKET__COUNT_I := 5__count_i;
+constant PATTERN_UNCLOSED_GROUP__COUNT_I := 6__count_i;
+constant PATTERN_UNOPENED_GROUP__COUNT_I := 7__count_i;
+constant PATTERN_UNMATCHED_BRACE__COUNT_I := 8__count_i;
+constant PATTERN_BAD_INTERVAL__COUNT_I := 9__count_i;
+constant PATTERN_BAD_RANGE__COUNT_I := 10__count_i;
+constant PATTERN_BAD_CLASS__COUNT_I := 11__count_i;
+constant PATTERN_BAD_COLLATING__COUNT_I := 12__count_i;
+constant PATTERN_EMPTY_ALTERNATIVE__COUNT_I := 13__count_i;
+constant PATTERN_NOT_ASCII__COUNT_I := 14__count_i;
+constant PATTERN_TOO_MANY_GROUPS__COUNT_I := 15__count_i;
+constant PATTERN_BACK_REFERENCE__COUNT_I := 16__count_i;
+constant PATTERN_TOO_LARGE__COUNT_I := 17__count_i;
+// Bits.
+constant PATTERN_BIT__BITS64 := 0x1;
+constant PATTERN_LOW_BYTE__BITS64 := 0xFF;
+// The classes' sets, characters 0 to 63 and 64 to 127.
+constant PATTERN_ALPHA_HIGH__BITS64 := 0x7FF_FFFE_07FF_FFFE;
+constant PATTERN_DIGIT_LOW__BITS64 := 0x3FF_0000_0000_0000;
+constant PATTERN_UPPER_HIGH__BITS64 := 0x7FF_FFFE;
+constant PATTERN_LOWER_HIGH__BITS64 := 0x7FF_FFFE_0000_0000;
+constant PATTERN_SPACE_LOW__BITS64 := 0x1_0000_3E00;
+constant PATTERN_BLANK_LOW__BITS64 := 0x1_0000_0200;
+constant PATTERN_PUNCT_LOW__BITS64 := 0xFC00_FFFE_0000_0000;
+constant PATTERN_PUNCT_HIGH__BITS64 := 0x7800_0001_F800_0001;
+constant PATTERN_PRINT_LOW__BITS64 := 0xFFFF_FFFF_0000_0000;
+constant PATTERN_PRINT_HIGH__BITS64 := 0x7FFF_FFFF_FFFF_FFFF;
+constant PATTERN_GRAPH_LOW__BITS64 := 0xFFFF_FFFE_0000_0000;
+constant PATTERN_CNTRL_LOW__BITS64 := 0xFFFF_FFFF;
+constant PATTERN_CNTRL_HIGH__BITS64 := 0x8000_0000_0000_0000;
+constant PATTERN_XDIGIT_HIGH__BITS64 := 0x7E_0000_007E;
+
+// Whether the code is a decimal digit.
+function pattern_digit__flag(code__count_i range -1__count_i .. 255__count_i) {
+    return (code__count_i >= character_code("0")) and (code__count_i <= character_code("9"));
+} end pattern_digit__flag;
+
+// Bit `code` of a set, in its low half (characters 0 to 63).
+function pattern_low_bit__bits64(code__count_i range 0 .. 127__count_i) {
+    return 0x0 if code__count_i >= 64__count_i;
+    return PATTERN_BIT__BITS64 << code__count_i;
+} end pattern_low_bit__bits64;
+
+// Bit `code` of a set, in its high half (characters 64 to 127).
+function pattern_high_bit__bits64(code__count_i range 0 .. 127__count_i) {
+    return 0x0 if code__count_i < 64__count_i;
+    return PATTERN_BIT__BITS64 << (code__count_i - 64__count_i);
+} end pattern_high_bit__bits64;
+
+// A class's set (1 alpha to 12 xdigit), its low half.
+function pattern_class_low__bits64(class__count_i range 1__count_i .. 12__count_i) {
+    return 0x0 if class__count_i == 1__count_i;
+    return PATTERN_DIGIT_LOW__BITS64 if class__count_i == 2__count_i;
+    return PATTERN_DIGIT_LOW__BITS64 if class__count_i == 3__count_i;
+    return 0x0 if class__count_i == 4__count_i;
+    return 0x0 if class__count_i == 5__count_i;
+    return PATTERN_SPACE_LOW__BITS64 if class__count_i == 6__count_i;
+    return PATTERN_BLANK_LOW__BITS64 if class__count_i == 7__count_i;
+    return PATTERN_PUNCT_LOW__BITS64 if class__count_i == 8__count_i;
+    return PATTERN_PRINT_LOW__BITS64 if class__count_i == 9__count_i;
+    return PATTERN_GRAPH_LOW__BITS64 if class__count_i == 10__count_i;
+    return PATTERN_CNTRL_LOW__BITS64 if class__count_i == 11__count_i;
+    return PATTERN_DIGIT_LOW__BITS64;
+} end pattern_class_low__bits64;
+
+// A class's set, its high half.
+function pattern_class_high__bits64(class__count_i range 1__count_i .. 12__count_i) {
+    return PATTERN_ALPHA_HIGH__BITS64 if class__count_i == 1__count_i;
+    return 0x0 if class__count_i == 2__count_i;
+    return PATTERN_ALPHA_HIGH__BITS64 if class__count_i == 3__count_i;
+    return PATTERN_UPPER_HIGH__BITS64 if class__count_i == 4__count_i;
+    return PATTERN_LOWER_HIGH__BITS64 if class__count_i == 5__count_i;
+    return 0x0 if class__count_i == 6__count_i;
+    return 0x0 if class__count_i == 7__count_i;
+    return PATTERN_PUNCT_HIGH__BITS64 if class__count_i == 8__count_i;
+    return PATTERN_PRINT_HIGH__BITS64 if class__count_i == 9__count_i;
+    return PATTERN_PRINT_HIGH__BITS64 if class__count_i == 10__count_i;
+    return PATTERN_CNTRL_HIGH__BITS64 if class__count_i == 11__count_i;
+    return PATTERN_XDIGIT_HIGH__BITS64;
+} end pattern_class_high__bits64;
+
+// Whether `\` may come before the character, for the character itself.
+function pattern_escapable__flag(code__count_i range -1__count_i .. 255__count_i, basic__flag) {
+    constant SHARED__FLAG := (code__count_i == character_code(".")) or (code__count_i == character_code("["))
+            or (code__count_i == character_code("\\")) or (code__count_i == character_code("*"))
+            or (code__count_i == character_code("^")) or (code__count_i == character_code("$"));
+    return SHARED__FLAG if basic__flag;
+    return SHARED__FLAG or (code__count_i == character_code("(")) or (code__count_i == character_code(")"))
+            or (code__count_i == character_code("|")) or (code__count_i == character_code("+"))
+            or (code__count_i == character_code("?")) or (code__count_i == character_code("{{"));
+} end pattern_escapable__flag;
+
+// The member of `pattern_error` numbered from 1.
+function pattern_error_named__pattern_error(error__count_i range 1__count_i .. 17__count_i) {
+    return BAD_REPETITION__PATTERN_ERROR if error__count_i == PATTERN_BAD_REPETITION__COUNT_I;
+    return BAD_ESCAPE__PATTERN_ERROR if error__count_i == PATTERN_BAD_ESCAPE__COUNT_I;
+    return TRAILING_BACKSLASH__PATTERN_ERROR if error__count_i == PATTERN_TRAILING_BACKSLASH__COUNT_I;
+    return BAD_BACK_REFERENCE__PATTERN_ERROR if error__count_i == PATTERN_BAD_BACK_REFERENCE__COUNT_I;
+    return UNCLOSED_BRACKET__PATTERN_ERROR if error__count_i == PATTERN_UNCLOSED_BRACKET__COUNT_I;
+    return UNCLOSED_GROUP__PATTERN_ERROR if error__count_i == PATTERN_UNCLOSED_GROUP__COUNT_I;
+    return UNOPENED_GROUP__PATTERN_ERROR if error__count_i == PATTERN_UNOPENED_GROUP__COUNT_I;
+    return UNMATCHED_BRACE__PATTERN_ERROR if error__count_i == PATTERN_UNMATCHED_BRACE__COUNT_I;
+    return BAD_INTERVAL__PATTERN_ERROR if error__count_i == PATTERN_BAD_INTERVAL__COUNT_I;
+    return BAD_RANGE__PATTERN_ERROR if error__count_i == PATTERN_BAD_RANGE__COUNT_I;
+    return BAD_CLASS__PATTERN_ERROR if error__count_i == PATTERN_BAD_CLASS__COUNT_I;
+    return BAD_COLLATING__PATTERN_ERROR if error__count_i == PATTERN_BAD_COLLATING__COUNT_I;
+    return EMPTY_ALTERNATIVE__PATTERN_ERROR if error__count_i == PATTERN_EMPTY_ALTERNATIVE__COUNT_I;
+    return NOT_ASCII__PATTERN_ERROR if error__count_i == PATTERN_NOT_ASCII__COUNT_I;
+    return TOO_MANY_GROUPS__PATTERN_ERROR if error__count_i == PATTERN_TOO_MANY_GROUPS__COUNT_I;
+    return BACK_REFERENCE__PATTERN_ERROR if error__count_i == PATTERN_BACK_REFERENCE__COUNT_I;
+    return TOO_LARGE__PATTERN_ERROR;
+} end pattern_error_named__pattern_error;
+
+// A pattern refused: why, and where (from 0).
+function pattern_refused__pattern_result(error__count_i range 1__count_i .. 17__count_i,
+        at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) {
+    return MALFORMED__PATTERN_RESULT(pattern_error_named__pattern_error(error__count_i), first + at__count_i);
+} end pattern_refused__pattern_result;
+
+// An interval refused.
+function pattern_interval_refused__pattern_interval_scan(error__count_i range 1__count_i .. 17__count_i) {
+    return pattern_interval_scan {
+        least__count_i := 0,
+        most__count_i := 0,
+        next__count_i := 0,
+        error__count_i := error__count_i,
+    };
+} end pattern_interval_refused__pattern_interval_scan;
+
+// A bracket expression refused, at `at`.
+function pattern_bracket_refused__pattern_bracket_scan(error__count_i range 1__count_i .. 17__count_i,
+        at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) {
+    return pattern_bracket_scan {
+        low__bits64 := 0x0,
+        high__bits64 := 0x0,
+        next__count_i := 0,
+        error__count_i := error__count_i,
+        error_at__count_i := at__count_i,
+    };
+} end pattern_bracket_refused__pattern_bracket_scan;
+
+// A bracket element refused, at `at`.
+function pattern_element_refused__pattern_element_scan(error__count_i range 1__count_i .. 17__count_i,
+        at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) {
+    return pattern_element_scan {
+        set__flag := false,
+        code__count_i := 0,
+        low__bits64 := 0x0,
+        high__bits64 := 0x0,
+        next__count_i := 0,
+        error__count_i := error__count_i,
+        error_at__count_i := at__count_i,
+    };
+} end pattern_element_refused__pattern_element_scan;
+
+// The code of the pattern's character at `at`, or -1 past its end.
+function pattern_@NAME@_code__count_i(pattern__@KIND@[], at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I)
+        range -1__count_i .. 255__count_i {
+    return -1__count_i if at__count_i >= pattern__@KIND@.@USED@();
+    return @CODE@(pattern__@KIND@[first + at__count_i]);
+} end pattern_@NAME@_code__count_i;
+
+// Whether the pattern's `length` characters from `from` are `name`.
+function pattern_@NAME@_names__flag(pattern__@KIND@[], from__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I,
+        length__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I, name__text[]) {
+    return false if length__count_i != name__text.used();
+    start loop_compare for symbol__character in name__text {
+        return false if pattern_@NAME@_code__count_i(pattern__@KIND@, from__count_i + loop_compare.restarts()) != character_code(symbol__character);
+        restart loop_compare;
+    } end loop_compare;
+    return true;
+} end pattern_@NAME@_names__flag;
+
+// The class the pattern's `length` characters from `from` name: 1 alpha
+// to 12 xdigit, or 0 for none.
+function pattern_@NAME@_class__count_i(pattern__@KIND@[], from__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I,
+        length__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) range 0 .. 12__count_i {
+    return 1__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "alpha");
+    return 2__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "digit");
+    return 3__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "alnum");
+    return 4__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "upper");
+    return 5__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "lower");
+    return 6__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "space");
+    return 7__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "blank");
+    return 8__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "punct");
+    return 9__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "print");
+    return 10__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "graph");
+    return 11__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "cntrl");
+    return 12__count_i if pattern_@NAME@_names__flag(pattern__@KIND@, from__count_i, length__count_i, "xdigit");
+    return 0;
+} end pattern_@NAME@_class__count_i;
+
+// An interval's bounds, from its `{` (or `\{`) at `at`: `m`, `m,`, or
+// `m,n`, then `}` (or `\}`). A most of -1 is none.
+function pattern_@NAME@_interval__pattern_interval_scan(pattern__@KIND@[],
+        at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I, basic__flag) {
+    variable here__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I := at__count_i + 1__count_i;
+    variable least__count_i range 0 .. 256__count_i := 0;
+    variable most__count_i range -1__count_i .. 256__count_i := -1__count_i;
+    variable digits__flag := false;
+    start context_open if basic__flag {
+        here__count_i := here__count_i + 1__count_i;
+        leave context_open;
+    } end context_open;
+    start loop_least if pattern_digit__flag(pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i)) {
+        -- decreases PATTERN_POSITION_MOST__COUNT_I - here__count_i;
+        least__count_i := minimum((least__count_i * 10__count_i) + (pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i) - character_code("0")), 256__count_i);
+        here__count_i := here__count_i + 1__count_i;
+        digits__flag := true;
+        restart loop_least;
+    } end loop_least;
+    return pattern_interval_refused__pattern_interval_scan(PATTERN_BAD_INTERVAL__COUNT_I) if not digits__flag;
+    most__count_i := least__count_i;
+    start context_comma if pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i) == character_code(",") {
+        here__count_i := here__count_i + 1__count_i;
+        most__count_i := -1__count_i;
+        start loop_most if pattern_digit__flag(pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i)) {
+            -- decreases PATTERN_POSITION_MOST__COUNT_I - here__count_i;
+            most__count_i := minimum((maximum(most__count_i, 0) * 10__count_i) + (pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i) - character_code("0")), 256__count_i);
+            here__count_i := here__count_i + 1__count_i;
+            restart loop_most;
+        } end loop_most;
+        leave context_comma;
+    } end context_comma;
+    start context_close if basic__flag {
+        return pattern_interval_refused__pattern_interval_scan(PATTERN_UNMATCHED_BRACE__COUNT_I)
+                if (pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i) != character_code("\\"))
+                or (pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i + 1__count_i) != character_code("}}"));
+        here__count_i := here__count_i + 2__count_i;
+        leave context_close;
+    } else {
+        return pattern_interval_refused__pattern_interval_scan(PATTERN_UNMATCHED_BRACE__COUNT_I)
+                if pattern_@NAME@_code__count_i(pattern__@KIND@, here__count_i) != character_code("}}");
+        here__count_i := here__count_i + 1__count_i;
+        leave context_close;
+    } end context_close;
+    return pattern_interval_refused__pattern_interval_scan(PATTERN_BAD_INTERVAL__COUNT_I)
+            if (least__count_i > 255__count_i) or (most__count_i > 255__count_i);
+    return pattern_interval_refused__pattern_interval_scan(PATTERN_BAD_INTERVAL__COUNT_I)
+            if (most__count_i >= 0) and (most__count_i < least__count_i);
+    return pattern_interval_scan {
+        least__count_i := least__count_i,
+        most__count_i := most__count_i,
+        next__count_i := here__count_i,
+        error__count_i := 0,
+    };
+} end pattern_@NAME@_interval__pattern_interval_scan;
+
+// A bracket expression's element at `at`: a character, `[:class:]`,
+// `[=c=]` or `[.c.]`.
+function pattern_@NAME@_element__pattern_element_scan(pattern__@KIND@[],
+        at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) {
+    constant CODE__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i);
+    constant KIND__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i);
+    constant LENGTH__COUNT_I := pattern__@KIND@.@USED@();
+    variable end__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I := at__count_i + 2__count_i;
+    return pattern_element_refused__pattern_element_scan(PATTERN_UNCLOSED_BRACKET__COUNT_I, at__count_i) if CODE__COUNT_I < 0;
+    return pattern_element_refused__pattern_element_scan(PATTERN_NOT_ASCII__COUNT_I, at__count_i) if CODE__COUNT_I >= 128__count_i;
+    start context_plain if (CODE__COUNT_I != character_code("[")) or ((KIND__COUNT_I != character_code(":"))
+            and (KIND__COUNT_I != character_code("=")) and (KIND__COUNT_I != character_code("."))) {
+        return pattern_element_scan {
+            set__flag := false,
+            code__count_i := CODE__COUNT_I,
+            low__bits64 := 0x0,
+            high__bits64 := 0x0,
+            next__count_i := at__count_i + 1__count_i,
+            error__count_i := 0,
+            error_at__count_i := 0,
+        };
+    } end context_plain;
+    start loop_end if (end__count_i + 1__count_i) < LENGTH__COUNT_I {
+        -- decreases LENGTH__COUNT_I - end__count_i;
+        leave loop_end if (pattern_@NAME@_code__count_i(pattern__@KIND@, end__count_i) == KIND__COUNT_I)
+                and (pattern_@NAME@_code__count_i(pattern__@KIND@, end__count_i + 1__count_i) == character_code("]"));
+        end__count_i := end__count_i + 1__count_i;
+        restart loop_end;
+    } end loop_end;
+    return pattern_element_refused__pattern_element_scan(PATTERN_UNCLOSED_BRACKET__COUNT_I, at__count_i)
+            if (end__count_i + 1__count_i) >= LENGTH__COUNT_I;
+    start context_name {
+        constant NAME_LENGTH__COUNT_I := end__count_i - (at__count_i + 2__count_i);
+        constant CLASS__COUNT_I := pattern_@NAME@_class__count_i(pattern__@KIND@, at__count_i + 2__count_i, NAME_LENGTH__COUNT_I);
+        constant NAMED__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 2__count_i);
+        return pattern_element_refused__pattern_element_scan(PATTERN_BAD_CLASS__COUNT_I, at__count_i)
+                if (KIND__COUNT_I == character_code(":")) and (CLASS__COUNT_I == 0);
+        start context_class if KIND__COUNT_I == character_code(":") {
+            return pattern_element_scan {
+                set__flag := true,
+                code__count_i := 0,
+                low__bits64 := pattern_class_low__bits64(maximum(CLASS__COUNT_I, 1__count_i)),
+                high__bits64 := pattern_class_high__bits64(maximum(CLASS__COUNT_I, 1__count_i)),
+                next__count_i := end__count_i + 2__count_i,
+                error__count_i := 0,
+                error_at__count_i := 0,
+            };
+        } end context_class;
+        return pattern_element_refused__pattern_element_scan(PATTERN_NOT_ASCII__COUNT_I, at__count_i + 2__count_i)
+                if (NAME_LENGTH__COUNT_I == 1__count_i) and (NAMED__COUNT_I >= 128__count_i);
+        return pattern_element_refused__pattern_element_scan(PATTERN_BAD_COLLATING__COUNT_I, at__count_i)
+                if NAME_LENGTH__COUNT_I != 1__count_i;
+        return pattern_element_scan {
+            set__flag := false,
+            code__count_i := maximum(NAMED__COUNT_I, 0),
+            low__bits64 := 0x0,
+            high__bits64 := 0x0,
+            next__count_i := end__count_i + 2__count_i,
+            error__count_i := 0,
+            error_at__count_i := 0,
+        };
+    } end context_name;
+} end pattern_@NAME@_element__pattern_element_scan;
+
+// A bracket expression from its `[` at `open`: its set, and where it ends.
+function pattern_@NAME@_bracket__pattern_bracket_scan(pattern__@KIND@[],
+        open__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I) {
+    constant LENGTH__COUNT_I := pattern__@KIND@.@USED@();
+    variable at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I := open__count_i + 1__count_i;
+    variable low__bits64 := 0x0;
+    variable high__bits64 := 0x0;
+    variable negate__flag := false;
+    variable leading__flag := true;
+    variable after_range__flag := false;
+    start context_negate if pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i) == character_code("^") {
+        negate__flag := true;
+        at__count_i := at__count_i + 1__count_i;
+        leave context_negate;
+    } end context_negate;
+    start loop_elements if at__count_i <= LENGTH__COUNT_I {
+        -- decreases (LENGTH__COUNT_I + 1__count_i) - at__count_i;
+        constant CODE__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i);
+        constant FOLLOWING__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i);
+        constant START__PATTERN_ELEMENT_SCAN := pattern_@NAME@_element__pattern_element_scan(pattern__@KIND@, at__count_i);
+        constant ELEMENT_AT__COUNT_I := at__count_i;
+        return pattern_bracket_refused__pattern_bracket_scan(PATTERN_UNCLOSED_BRACKET__COUNT_I, open__count_i) if CODE__COUNT_I < 0;
+        start context_closing if (CODE__COUNT_I == character_code("]")) and (not leading__flag) {
+            at__count_i := at__count_i + 1__count_i;
+            leave loop_elements;
+        } end context_closing;
+        return pattern_bracket_refused__pattern_bracket_scan(PATTERN_BAD_RANGE__COUNT_I, at__count_i)
+                if (CODE__COUNT_I == character_code("-")) and after_range__flag and (FOLLOWING__COUNT_I != character_code("]"));
+        leading__flag := false;
+        after_range__flag := false;
+        return pattern_bracket_refused__pattern_bracket_scan(START__PATTERN_ELEMENT_SCAN.error__count_i, START__PATTERN_ELEMENT_SCAN.error_at__count_i)
+                if START__PATTERN_ELEMENT_SCAN.error__count_i > 0;
+        at__count_i := START__PATTERN_ELEMENT_SCAN.next__count_i;
+        start context_class if START__PATTERN_ELEMENT_SCAN.set__flag {
+            low__bits64 := low__bits64 or START__PATTERN_ELEMENT_SCAN.low__bits64;
+            high__bits64 := high__bits64 or START__PATTERN_ELEMENT_SCAN.high__bits64;
+            return pattern_bracket_refused__pattern_bracket_scan(PATTERN_BAD_RANGE__COUNT_I, ELEMENT_AT__COUNT_I)
+                    if (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i) == character_code("-"))
+                    and (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i) >= 0)
+                    and (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i) != character_code("]"));
+            restart loop_elements;
+        } end context_class;
+        start context_range if (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i) == character_code("-"))
+                and (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i) >= 0)
+                and (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i) != character_code("]")) {
+            constant END__PATTERN_ELEMENT_SCAN := pattern_@NAME@_element__pattern_element_scan(pattern__@KIND@, at__count_i + 1__count_i);
+            variable bit__count_i range 0 .. 128__count_i := START__PATTERN_ELEMENT_SCAN.code__count_i;
+            return pattern_bracket_refused__pattern_bracket_scan(END__PATTERN_ELEMENT_SCAN.error__count_i, END__PATTERN_ELEMENT_SCAN.error_at__count_i)
+                    if END__PATTERN_ELEMENT_SCAN.error__count_i > 0;
+            return pattern_bracket_refused__pattern_bracket_scan(PATTERN_BAD_RANGE__COUNT_I, at__count_i + 1__count_i)
+                    if END__PATTERN_ELEMENT_SCAN.set__flag;
+            return pattern_bracket_refused__pattern_bracket_scan(PATTERN_BAD_RANGE__COUNT_I, ELEMENT_AT__COUNT_I)
+                    if END__PATTERN_ELEMENT_SCAN.code__count_i < START__PATTERN_ELEMENT_SCAN.code__count_i;
+            start loop_bits if bit__count_i <= END__PATTERN_ELEMENT_SCAN.code__count_i {
+                low__bits64 := low__bits64 or pattern_low_bit__bits64(minimum(bit__count_i, 127__count_i));
+                high__bits64 := high__bits64 or pattern_high_bit__bits64(minimum(bit__count_i, 127__count_i));
+                bit__count_i := bit__count_i + 1__count_i;
+                restart loop_bits;
+            } end loop_bits;
+            at__count_i := END__PATTERN_ELEMENT_SCAN.next__count_i;
+            after_range__flag := true;
+            leave context_range;
+        } else {
+            low__bits64 := low__bits64 or pattern_low_bit__bits64(START__PATTERN_ELEMENT_SCAN.code__count_i);
+            high__bits64 := high__bits64 or pattern_high_bit__bits64(START__PATTERN_ELEMENT_SCAN.code__count_i);
+            leave context_range;
+        } end context_range;
+        restart loop_elements;
+    } end loop_elements;
+    start context_negated if negate__flag {
+        low__bits64 := not low__bits64;
+        high__bits64 := not high__bits64;
+        leave context_negated;
+    } end context_negated;
+    return pattern_bracket_scan {
+        low__bits64 := low__bits64,
+        high__bits64 := high__bits64,
+        next__count_i := at__count_i,
+        error__count_i := 0,
+        error_at__count_i := 0,
+    };
+} end pattern_@NAME@_bracket__pattern_bracket_scan;
+
+// The pattern compiled: POSIX basic syntax if `basic`, else extended; a
+// back-reference refused unless `backtracking`.
+function pattern_@NAME@_compiled__pattern_result(pattern__@KIND@[], basic__flag, backtracking__flag) {
+    constant LENGTH__COUNT_I := pattern__@KIND@.@USED@();
+    // The program: each instruction's code, its operands (a target as an
+    // offset from itself until the end), and a set's two halves.
+    variable code__count_i[PATTERN_INSTRUCTIONS__COUNT_I] range 0 .. 12__count_i := { all := 0 };
+    variable one__count_i[PATTERN_INSTRUCTIONS__COUNT_I] range -PATTERN_COUNTED_MOST__COUNT_I .. PATTERN_COUNTED_MOST__COUNT_I := { all := 0 };
+    variable two__count_i[PATTERN_INSTRUCTIONS__COUNT_I] range -PATTERN_COUNTED_MOST__COUNT_I .. PATTERN_COUNTED_MOST__COUNT_I := { all := 0 };
+    variable low__bits64[PATTERN_INSTRUCTIONS__COUNT_I] := { all := 0x0 };
+    variable high__bits64[PATTERN_INSTRUCTIONS__COUNT_I] := { all := 0x0 };
+    // A frame for the whole pattern and each open group (`Frame` in
+    // `parse.rs`): its group, where it opened, where its branch started
+    // in the pattern and in the program, what its last item is and where
+    // that starts, whether the branch has items and the frame
+    // alternatives, the chain of its alternatives' jumps, and what can
+    // match nothing: the items before the last, the last, a finished
+    // alternative.
+    variable frame_group__count_i[10__count_i] range 0 .. 9__count_i := { all := 0 };
+    variable frame_open__count_i[10__count_i] range 0 .. PATTERN_POSITION_MOST__COUNT_I := { all := 0 };
+    variable frame_branch_at__count_i[10__count_i] range 0 .. PATTERN_POSITION_MOST__COUNT_I := { all := 0 };
+    variable frame_branch_start__count_i[10__count_i] range 0 .. PATTERN_COUNTED_MOST__COUNT_I := { all := 0 };
+    variable frame_last__count_i[10__count_i] range 0 .. 4__count_i := { all := 0 };
+    variable frame_item_start__count_i[10__count_i] range 0 .. PATTERN_COUNTED_MOST__COUNT_I := { all := 0 };
+    variable frame_save__count_i[10__count_i] range 0 .. PATTERN_COUNTED_MOST__COUNT_I := { all := 0 };
+    variable frame_jumps__count_i[10__count_i] range -1__count_i .. PATTERN_COUNTED_MOST__COUNT_I := { all := -1__count_i };
+    variable frame_items__flag[10__count_i] := { all := false };
+    variable frame_branches__flag[10__count_i] := { all := false };
+    variable frame_prefix__flag[10__count_i] := { all := true };
+    variable frame_nullable__flag[10__count_i] := { all := false };
+    variable frame_alternatives__flag[10__count_i] := { all := false };
+    variable closed__flag[10__count_i] := { all := false };
+    variable top__count_i range 0 .. 9__count_i := 0;
+    variable groups__count_i range 0 .. 9__count_i := 0;
+    variable here__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := 1__count_i;
+    variable back_at__count_i range -1__count_i .. PATTERN_POSITION_MOST__COUNT_I := -1__count_i;
+    variable at__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I := 0;
+    variable chain__count_i range -1__count_i .. PATTERN_COUNTED_MOST__COUNT_I := -1__count_i;
+    variable link__count_i range -PATTERN_COUNTED_MOST__COUNT_I .. PATTERN_COUNTED_MOST__COUNT_I := 0;
+    // Save 0 starts the program.
+    code__count_i[first] := PATTERN_SAVE__COUNT_I;
+    frame_branch_start__count_i[first] := 1__count_i;
+    start loop_scan if at__count_i < LENGTH__COUNT_I {
+        -- decreases LENGTH__COUNT_I - at__count_i;
+        constant C__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i);
+        constant NEXT__COUNT_I := pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 1__count_i);
+        constant LAST__COUNT_I := frame_last__count_i[first + top__count_i];
+        constant STAR__FLAG := (C__COUNT_I == character_code("*")) and ((not basic__flag)
+                or ((LAST__COUNT_I != PATTERN_NOTHING__COUNT_I) and (LAST__COUNT_I != PATTERN_START_ANCHOR__COUNT_I)));
+        constant SIGN__FLAG := (not basic__flag) and ((C__COUNT_I == character_code("+")) or (C__COUNT_I == character_code("?")));
+        constant BRACE__FLAG := ((not basic__flag) and (C__COUNT_I == character_code("{{")))
+                or (basic__flag and (C__COUNT_I == character_code("\\")) and (NEXT__COUNT_I == character_code("{{")));
+        // An atom to add: its instruction, whether it can match nothing,
+        // what it leaves last, and how many characters it takes.
+        variable kind__count_i range 1__count_i .. 12__count_i := PATTERN_CHAR__COUNT_I;
+        variable operand__count_i range 0 .. 255__count_i := maximum(C__COUNT_I, 0);
+        variable set_low__bits64 := 0x0;
+        variable set_high__bits64 := 0x0;
+        variable empty__flag := false;
+        variable left__count_i range 0 .. 4__count_i := PATTERN_ATOM__COUNT_I;
+        variable step__count_i range 1__count_i .. PATTERN_POSITION_MOST__COUNT_I := 1__count_i;
+        variable least__count_i range 0 .. 255__count_i := 0;
+        variable most__count_i range -1__count_i .. 255__count_i := -1__count_i;
+        variable after__count_i range 0 .. PATTERN_POSITION_MOST__COUNT_I := at__count_i + 1__count_i;
+        variable opens__flag := false;
+        variable closes__flag := false;
+        // A repetition: `*`, `+`, `?`, `{m,n}`, `\{m,n\}`.
+        start context_repeat if STAR__FLAG or SIGN__FLAG or BRACE__FLAG {
+            start context_bounds if BRACE__FLAG {
+                constant INTERVAL__PATTERN_INTERVAL_SCAN := pattern_@NAME@_interval__pattern_interval_scan(pattern__@KIND@, at__count_i, basic__flag);
+                return pattern_refused__pattern_result(INTERVAL__PATTERN_INTERVAL_SCAN.error__count_i, at__count_i)
+                        if INTERVAL__PATTERN_INTERVAL_SCAN.error__count_i > 0;
+                least__count_i := minimum(INTERVAL__PATTERN_INTERVAL_SCAN.least__count_i, 255__count_i);
+                most__count_i := minimum(INTERVAL__PATTERN_INTERVAL_SCAN.most__count_i, 255__count_i);
+                after__count_i := INTERVAL__PATTERN_INTERVAL_SCAN.next__count_i;
+                leave context_bounds;
+            } else if C__COUNT_I == character_code("+") {
+                least__count_i := 1__count_i;
+                leave context_bounds;
+            } else if C__COUNT_I == character_code("?") {
+                most__count_i := 1__count_i;
+                leave context_bounds;
+            } else {
+                // `*`: from none to any number.
+                least__count_i := 0;
+                leave context_bounds;
+            } end context_bounds;
+            return pattern_refused__pattern_result(PATTERN_BAD_REPETITION__COUNT_I, at__count_i)
+                    if LAST__COUNT_I != PATTERN_ATOM__COUNT_I;
+            start context_build {
+                // The part repeated is the branch's last item, `S` to
+                // `here`; `FINAL` is where the repetition ends.
+                constant S__COUNT_I := frame_item_start__count_i[first + top__count_i];
+                constant L__COUNT_I := here__count_i - S__COUNT_I;
+                constant GUARD__FLAG := (most__count_i < 0) and frame_nullable__flag[first + top__count_i];
+                variable tail__count_i range 0 .. 1_000_000_000_000__count_i := 0;
+                variable final__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := 0;
+                variable d__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := here__count_i;
+                variable source__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := S__COUNT_I;
+                variable copies__count_i range 0 .. 255__count_i := 0;
+                variable k__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := 0;
+                variable shift__count_i range 0 .. 2__count_i := 0;
+                variable top_at__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := 0;
+                variable mark_at__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := 0;
+                start context_tail if most__count_i < 0 {
+                    tail__count_i := L__COUNT_I + 2__count_i;
+                    start context_guarded if GUARD__FLAG {
+                        tail__count_i := L__COUNT_I + 4__count_i;
+                        leave context_guarded;
+                    } end context_guarded;
+                    leave context_tail;
+                } else {
+                    tail__count_i := (maximum(most__count_i, 0) - least__count_i) * (L__COUNT_I + 1__count_i);
+                    leave context_tail;
+                } end context_tail;
+                final__count_i := minimum(S__COUNT_I + (least__count_i * L__COUNT_I) + tail__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                start context_least if least__count_i > 0 {
+                    // The part stays; its copies follow it.
+                    start loop_copies if copies__count_i < (least__count_i - 1__count_i) {
+                        k__count_i := 0;
+                        start loop_copy if (k__count_i < L__COUNT_I) and ((d__count_i + k__count_i) < PATTERN_INSTRUCTIONS__COUNT_I) {
+                            code__count_i[first + d__count_i + k__count_i] := code__count_i[first + S__COUNT_I + k__count_i];
+                            one__count_i[first + d__count_i + k__count_i] := one__count_i[first + S__COUNT_I + k__count_i];
+                            two__count_i[first + d__count_i + k__count_i] := two__count_i[first + S__COUNT_I + k__count_i];
+                            low__bits64[first + d__count_i + k__count_i] := low__bits64[first + S__COUNT_I + k__count_i];
+                            high__bits64[first + d__count_i + k__count_i] := high__bits64[first + S__COUNT_I + k__count_i];
+                            k__count_i := k__count_i + 1__count_i;
+                            restart loop_copy;
+                        } end loop_copy;
+                        d__count_i := minimum(d__count_i + L__COUNT_I, PATTERN_COUNTED_MOST__COUNT_I);
+                        copies__count_i := copies__count_i + 1__count_i;
+                        restart loop_copies;
+                    } end loop_copies;
+                    leave context_least;
+                } else {
+                    // None: the part moves along for the split, and the
+                    // mark, before it.
+                    shift__count_i := 1__count_i;
+                    start context_mark if GUARD__FLAG {
+                        shift__count_i := 2__count_i;
+                        leave context_mark;
+                    } end context_mark;
+                    start context_shift if most__count_i == 0 {
+                        // `{0}`: the part goes.
+                        d__count_i := S__COUNT_I;
+                        leave context_shift;
+                    } else {
+                        k__count_i := minimum(L__COUNT_I, maximum(PATTERN_INSTRUCTIONS__COUNT_I - (S__COUNT_I + shift__count_i), 0));
+                        start loop_shift if k__count_i > 0 {
+                            k__count_i := k__count_i - 1__count_i;
+                            code__count_i[first + S__COUNT_I + k__count_i + shift__count_i] := code__count_i[first + S__COUNT_I + k__count_i];
+                            one__count_i[first + S__COUNT_I + k__count_i + shift__count_i] := one__count_i[first + S__COUNT_I + k__count_i];
+                            two__count_i[first + S__COUNT_I + k__count_i + shift__count_i] := two__count_i[first + S__COUNT_I + k__count_i];
+                            low__bits64[first + S__COUNT_I + k__count_i + shift__count_i] := low__bits64[first + S__COUNT_I + k__count_i];
+                            high__bits64[first + S__COUNT_I + k__count_i + shift__count_i] := high__bits64[first + S__COUNT_I + k__count_i];
+                            restart loop_shift;
+                        } end loop_shift;
+                        start context_split if S__COUNT_I < PATTERN_INSTRUCTIONS__COUNT_I {
+                            code__count_i[first + S__COUNT_I] := PATTERN_SPLIT__COUNT_I;
+                            one__count_i[first + S__COUNT_I] := 1__count_i;
+                            two__count_i[first + S__COUNT_I] := final__count_i - S__COUNT_I;
+                            low__bits64[first + S__COUNT_I] := 0x0;
+                            high__bits64[first + S__COUNT_I] := 0x0;
+                            leave context_split;
+                        } end context_split;
+                        start context_put_mark if GUARD__FLAG and ((S__COUNT_I + 1__count_i) < PATTERN_INSTRUCTIONS__COUNT_I) {
+                            code__count_i[first + S__COUNT_I + 1__count_i] := PATTERN_MARK__COUNT_I;
+                            one__count_i[first + S__COUNT_I + 1__count_i] := 0;
+                            two__count_i[first + S__COUNT_I + 1__count_i] := 0;
+                            low__bits64[first + S__COUNT_I + 1__count_i] := 0x0;
+                            high__bits64[first + S__COUNT_I + 1__count_i] := 0x0;
+                            leave context_put_mark;
+                        } end context_put_mark;
+                        source__count_i := S__COUNT_I + shift__count_i;
+                        d__count_i := minimum(S__COUNT_I + shift__count_i + L__COUNT_I, PATTERN_COUNTED_MOST__COUNT_I);
+                        leave context_shift;
+                    } end context_shift;
+                    leave context_least;
+                } end context_least;
+                // What follows the copies: a loop, or the optional copies.
+                start context_after if (most__count_i < 0) and (least__count_i > 0) {
+                    top_at__count_i := d__count_i;
+                    start context_loop_split if d__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                        code__count_i[first + d__count_i] := PATTERN_SPLIT__COUNT_I;
+                        one__count_i[first + d__count_i] := 1__count_i;
+                        two__count_i[first + d__count_i] := final__count_i - d__count_i;
+                        low__bits64[first + d__count_i] := 0x0;
+                        high__bits64[first + d__count_i] := 0x0;
+                        leave context_loop_split;
+                    } end context_loop_split;
+                    d__count_i := minimum(d__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                    mark_at__count_i := d__count_i;
+                    start context_loop_mark if GUARD__FLAG {
+                        start context_loop_mark_put if d__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                            code__count_i[first + d__count_i] := PATTERN_MARK__COUNT_I;
+                            one__count_i[first + d__count_i] := 0;
+                            two__count_i[first + d__count_i] := 0;
+                            low__bits64[first + d__count_i] := 0x0;
+                            high__bits64[first + d__count_i] := 0x0;
+                            leave context_loop_mark_put;
+                        } end context_loop_mark_put;
+                        d__count_i := minimum(d__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                        leave context_loop_mark;
+                    } end context_loop_mark;
+                    k__count_i := 0;
+                    start loop_body if (k__count_i < L__COUNT_I) and ((d__count_i + k__count_i) < PATTERN_INSTRUCTIONS__COUNT_I) {
+                        code__count_i[first + d__count_i + k__count_i] := code__count_i[first + S__COUNT_I + k__count_i];
+                        one__count_i[first + d__count_i + k__count_i] := one__count_i[first + S__COUNT_I + k__count_i];
+                        two__count_i[first + d__count_i + k__count_i] := two__count_i[first + S__COUNT_I + k__count_i];
+                        low__bits64[first + d__count_i + k__count_i] := low__bits64[first + S__COUNT_I + k__count_i];
+                        high__bits64[first + d__count_i + k__count_i] := high__bits64[first + S__COUNT_I + k__count_i];
+                        k__count_i := k__count_i + 1__count_i;
+                        restart loop_body;
+                    } end loop_body;
+                    d__count_i := minimum(d__count_i + L__COUNT_I, PATTERN_COUNTED_MOST__COUNT_I);
+                    leave context_after;
+                } else if (most__count_i < 0) {
+                    // None and any number: the split and mark are in
+                    // place, the part after them.
+                    top_at__count_i := S__COUNT_I;
+                    mark_at__count_i := S__COUNT_I + 1__count_i;
+                    leave context_after;
+                } else {
+                    // Up to `most`: each optional copy a split and the part.
+                    copies__count_i := 0;
+                    start context_first_optional if least__count_i == 0 {
+                        copies__count_i := minimum(most__count_i, 1__count_i);
+                        leave context_first_optional;
+                    } end context_first_optional;
+                    start loop_optional if copies__count_i < (most__count_i - least__count_i) {
+                        start context_optional_split if d__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                            code__count_i[first + d__count_i] := PATTERN_SPLIT__COUNT_I;
+                            one__count_i[first + d__count_i] := 1__count_i;
+                            two__count_i[first + d__count_i] := final__count_i - d__count_i;
+                            low__bits64[first + d__count_i] := 0x0;
+                            high__bits64[first + d__count_i] := 0x0;
+                            leave context_optional_split;
+                        } end context_optional_split;
+                        d__count_i := minimum(d__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                        k__count_i := 0;
+                        start loop_optional_copy if (k__count_i < L__COUNT_I) and ((d__count_i + k__count_i) < PATTERN_INSTRUCTIONS__COUNT_I) {
+                            code__count_i[first + d__count_i + k__count_i] := code__count_i[first + source__count_i + k__count_i];
+                            one__count_i[first + d__count_i + k__count_i] := one__count_i[first + source__count_i + k__count_i];
+                            two__count_i[first + d__count_i + k__count_i] := two__count_i[first + source__count_i + k__count_i];
+                            low__bits64[first + d__count_i + k__count_i] := low__bits64[first + source__count_i + k__count_i];
+                            high__bits64[first + d__count_i + k__count_i] := high__bits64[first + source__count_i + k__count_i];
+                            k__count_i := k__count_i + 1__count_i;
+                            restart loop_optional_copy;
+                        } end loop_optional_copy;
+                        d__count_i := minimum(d__count_i + L__COUNT_I, PATTERN_COUNTED_MOST__COUNT_I);
+                        copies__count_i := copies__count_i + 1__count_i;
+                        restart loop_optional;
+                    } end loop_optional;
+                    leave context_after;
+                } end context_after;
+                // A loop ends with its guard and the jump back to its split.
+                start context_loop_end if most__count_i < 0 {
+                    start context_moved if GUARD__FLAG {
+                        start context_moved_put if d__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                            code__count_i[first + d__count_i] := PATTERN_MOVED__COUNT_I;
+                            one__count_i[first + d__count_i] := mark_at__count_i - d__count_i;
+                            two__count_i[first + d__count_i] := 0;
+                            low__bits64[first + d__count_i] := 0x0;
+                            high__bits64[first + d__count_i] := 0x0;
+                            leave context_moved_put;
+                        } end context_moved_put;
+                        d__count_i := minimum(d__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                        leave context_moved;
+                    } end context_moved;
+                    start context_jump_put if d__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                        code__count_i[first + d__count_i] := PATTERN_JUMP__COUNT_I;
+                        one__count_i[first + d__count_i] := top_at__count_i - d__count_i;
+                        two__count_i[first + d__count_i] := 0;
+                        low__bits64[first + d__count_i] := 0x0;
+                        high__bits64[first + d__count_i] := 0x0;
+                        leave context_jump_put;
+                    } end context_jump_put;
+                    leave context_loop_end;
+                } end context_loop_end;
+                here__count_i := final__count_i;
+                leave context_build;
+            } end context_build;
+            frame_nullable__flag[first + top__count_i] := (least__count_i == 0) or frame_nullable__flag[first + top__count_i];
+            frame_last__count_i[first + top__count_i] := PATTERN_REPEATED__COUNT_I;
+            at__count_i := after__count_i;
+            restart loop_scan;
+        } end context_repeat;
+        // Anything else: an atom, an anchor, a group, or an alternative.
+        start context_kind if C__COUNT_I == character_code("[") {
+            constant BRACKET__PATTERN_BRACKET_SCAN := pattern_@NAME@_bracket__pattern_bracket_scan(pattern__@KIND@, at__count_i);
+            return pattern_refused__pattern_result(BRACKET__PATTERN_BRACKET_SCAN.error__count_i, BRACKET__PATTERN_BRACKET_SCAN.error_at__count_i)
+                    if BRACKET__PATTERN_BRACKET_SCAN.error__count_i > 0;
+            kind__count_i := PATTERN_SET__COUNT_I;
+            operand__count_i := 0;
+            // A negated set matches every byte from 128 up.
+            start context_negated_set if NEXT__COUNT_I == character_code("^") {
+                operand__count_i := 1__count_i;
+                leave context_negated_set;
+            } end context_negated_set;
+            set_low__bits64 := BRACKET__PATTERN_BRACKET_SCAN.low__bits64;
+            set_high__bits64 := BRACKET__PATTERN_BRACKET_SCAN.high__bits64;
+            step__count_i := maximum(BRACKET__PATTERN_BRACKET_SCAN.next__count_i - at__count_i, 1__count_i);
+            leave context_kind;
+        } else if C__COUNT_I == character_code(".") {
+            kind__count_i := PATTERN_ANY__COUNT_I;
+            operand__count_i := 0;
+            leave context_kind;
+        } else if (C__COUNT_I == character_code("^")) and ((not basic__flag)
+                or ((LAST__COUNT_I == PATTERN_NOTHING__COUNT_I) and (not frame_items__flag[first + top__count_i]))) {
+            kind__count_i := PATTERN_START__COUNT_I;
+            operand__count_i := 0;
+            empty__flag := true;
+            left__count_i := PATTERN_ANCHOR__COUNT_I;
+            start context_basic_start if basic__flag {
+                left__count_i := PATTERN_START_ANCHOR__COUNT_I;
+                leave context_basic_start;
+            } end context_basic_start;
+            leave context_kind;
+        } else if (C__COUNT_I == character_code("$")) and ((not basic__flag) or (NEXT__COUNT_I < 0)
+                or ((NEXT__COUNT_I == character_code("\\"))
+                and (pattern_@NAME@_code__count_i(pattern__@KIND@, at__count_i + 2__count_i) == character_code(")")))) {
+            kind__count_i := PATTERN_END__COUNT_I;
+            operand__count_i := 0;
+            empty__flag := true;
+            left__count_i := PATTERN_ANCHOR__COUNT_I;
+            leave context_kind;
+        } else if (C__COUNT_I == character_code("(")) and (not basic__flag) {
+            opens__flag := true;
+            leave context_kind;
+        } else if (C__COUNT_I == character_code(")")) and (not basic__flag) and (top__count_i > 0) {
+            closes__flag := true;
+            leave context_kind;
+        } else if (C__COUNT_I == character_code("|")) and (not basic__flag) {
+            return pattern_refused__pattern_result(PATTERN_EMPTY_ALTERNATIVE__COUNT_I, at__count_i)
+                    if not frame_items__flag[first + top__count_i];
+            // The branch ends: a split goes before it, a jump after it to
+            // the end (held in a chain until the group closes).
+            start context_branch {
+                constant B__COUNT_I := frame_branch_start__count_i[first + top__count_i];
+                constant LB__COUNT_I := here__count_i - B__COUNT_I;
+                constant JUMP__COUNT_I := minimum(B__COUNT_I + 1__count_i + LB__COUNT_I, PATTERN_COUNTED_MOST__COUNT_I);
+                variable moved__count_i range 0 .. PATTERN_COUNTED_MOST__COUNT_I := minimum(LB__COUNT_I, maximum(PATTERN_INSTRUCTIONS__COUNT_I - (B__COUNT_I + 1__count_i), 0));
+                frame_alternatives__flag[first + top__count_i] := frame_alternatives__flag[first + top__count_i]
+                        or (frame_prefix__flag[first + top__count_i] and frame_nullable__flag[first + top__count_i]);
+                start loop_move if moved__count_i > 0 {
+                    moved__count_i := moved__count_i - 1__count_i;
+                    code__count_i[first + B__COUNT_I + moved__count_i + 1__count_i] := code__count_i[first + B__COUNT_I + moved__count_i];
+                    one__count_i[first + B__COUNT_I + moved__count_i + 1__count_i] := one__count_i[first + B__COUNT_I + moved__count_i];
+                    two__count_i[first + B__COUNT_I + moved__count_i + 1__count_i] := two__count_i[first + B__COUNT_I + moved__count_i];
+                    low__bits64[first + B__COUNT_I + moved__count_i + 1__count_i] := low__bits64[first + B__COUNT_I + moved__count_i];
+                    high__bits64[first + B__COUNT_I + moved__count_i + 1__count_i] := high__bits64[first + B__COUNT_I + moved__count_i];
+                    restart loop_move;
+                } end loop_move;
+                start context_branch_split if B__COUNT_I < PATTERN_INSTRUCTIONS__COUNT_I {
+                    code__count_i[first + B__COUNT_I] := PATTERN_SPLIT__COUNT_I;
+                    one__count_i[first + B__COUNT_I] := 1__count_i;
+                    two__count_i[first + B__COUNT_I] := minimum(LB__COUNT_I + 2__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                    low__bits64[first + B__COUNT_I] := 0x0;
+                    high__bits64[first + B__COUNT_I] := 0x0;
+                    leave context_branch_split;
+                } end context_branch_split;
+                start context_branch_jump if JUMP__COUNT_I < PATTERN_INSTRUCTIONS__COUNT_I {
+                    code__count_i[first + JUMP__COUNT_I] := PATTERN_JUMP__COUNT_I;
+                    one__count_i[first + JUMP__COUNT_I] := frame_jumps__count_i[first + top__count_i];
+                    two__count_i[first + JUMP__COUNT_I] := 0;
+                    low__bits64[first + JUMP__COUNT_I] := 0x0;
+                    high__bits64[first + JUMP__COUNT_I] := 0x0;
+                    leave context_branch_jump;
+                } end context_branch_jump;
+                frame_jumps__count_i[first + top__count_i] := JUMP__COUNT_I;
+                here__count_i := minimum(JUMP__COUNT_I + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+                frame_branch_start__count_i[first + top__count_i] := here__count_i;
+                frame_branches__flag[first + top__count_i] := true;
+                frame_branch_at__count_i[first + top__count_i] := at__count_i + 1__count_i;
+                frame_last__count_i[first + top__count_i] := PATTERN_NOTHING__COUNT_I;
+                frame_items__flag[first + top__count_i] := false;
+                frame_prefix__flag[first + top__count_i] := true;
+                frame_nullable__flag[first + top__count_i] := false;
+                leave context_branch;
+            } end context_branch;
+            at__count_i := at__count_i + 1__count_i;
+            restart loop_scan;
+        } else if C__COUNT_I == character_code("\\") {
+            return pattern_refused__pattern_result(PATTERN_TRAILING_BACKSLASH__COUNT_I, at__count_i) if NEXT__COUNT_I < 0;
+            step__count_i := 2__count_i;
+            start context_escape if (NEXT__COUNT_I == character_code("(")) and basic__flag {
+                opens__flag := true;
+                leave context_escape;
+            } else if (NEXT__COUNT_I == character_code(")")) and basic__flag {
+                return pattern_refused__pattern_result(PATTERN_UNOPENED_GROUP__COUNT_I, at__count_i) if top__count_i == 0;
+                closes__flag := true;
+                leave context_escape;
+            } else if (NEXT__COUNT_I == character_code("}}")) and basic__flag {
+                return pattern_refused__pattern_result(PATTERN_UNMATCHED_BRACE__COUNT_I, at__count_i);
+            } else if (NEXT__COUNT_I >= character_code("1")) and (NEXT__COUNT_I <= character_code("9")) {
+                return pattern_refused__pattern_result(PATTERN_BAD_BACK_REFERENCE__COUNT_I, at__count_i)
+                        if not closed__flag[first + (NEXT__COUNT_I - character_code("0"))];
+                start context_first_back if back_at__count_i < 0 {
+                    back_at__count_i := at__count_i;
+                    leave context_first_back;
+                } end context_first_back;
+                kind__count_i := PATTERN_BACK__COUNT_I;
+                operand__count_i := NEXT__COUNT_I - character_code("0");
+                empty__flag := true;
+                leave context_escape;
+            } else if pattern_escapable__flag(NEXT__COUNT_I, basic__flag) {
+                operand__count_i := NEXT__COUNT_I;
+                leave context_escape;
+            } else {
+                return pattern_refused__pattern_result(PATTERN_BAD_ESCAPE__COUNT_I, at__count_i);
+            } end context_escape;
+            leave context_kind;
+        } else {
+            return pattern_refused__pattern_result(PATTERN_NOT_ASCII__COUNT_I, at__count_i) if C__COUNT_I >= 128__count_i;
+            leave context_kind;
+        } end context_kind;
+        // A group opens: its Save goes in now, and a frame for it.
+        start context_open if opens__flag {
+            return pattern_refused__pattern_result(PATTERN_TOO_MANY_GROUPS__COUNT_I, at__count_i) if groups__count_i == 9__count_i;
+            groups__count_i := groups__count_i + 1__count_i;
+            start context_save_open if here__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                code__count_i[first + here__count_i] := PATTERN_SAVE__COUNT_I;
+                one__count_i[first + here__count_i] := 2__count_i * groups__count_i;
+                two__count_i[first + here__count_i] := 0;
+                low__bits64[first + here__count_i] := 0x0;
+                high__bits64[first + here__count_i] := 0x0;
+                leave context_save_open;
+            } end context_save_open;
+            top__count_i := top__count_i + 1__count_i;
+            frame_group__count_i[first + top__count_i] := groups__count_i;
+            frame_open__count_i[first + top__count_i] := at__count_i;
+            frame_branch_at__count_i[first + top__count_i] := at__count_i + step__count_i;
+            frame_save__count_i[first + top__count_i] := here__count_i;
+            here__count_i := minimum(here__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+            frame_branch_start__count_i[first + top__count_i] := here__count_i;
+            frame_last__count_i[first + top__count_i] := PATTERN_NOTHING__COUNT_I;
+            frame_jumps__count_i[first + top__count_i] := -1__count_i;
+            frame_items__flag[first + top__count_i] := false;
+            frame_branches__flag[first + top__count_i] := false;
+            frame_prefix__flag[first + top__count_i] := true;
+            frame_nullable__flag[first + top__count_i] := false;
+            frame_alternatives__flag[first + top__count_i] := false;
+            at__count_i := at__count_i + step__count_i;
+            restart loop_scan;
+        } end context_open;
+        // A group closes: its alternatives' jumps now reach its end, its
+        // second Save goes in, and it is an item of the frame around it.
+        start context_close if closes__flag {
+            return pattern_refused__pattern_result(PATTERN_EMPTY_ALTERNATIVE__COUNT_I, at__count_i)
+                    if (not basic__flag) and frame_branches__flag[first + top__count_i] and (not frame_items__flag[first + top__count_i]);
+            empty__flag := frame_alternatives__flag[first + top__count_i] or (not frame_items__flag[first + top__count_i])
+                    or (frame_prefix__flag[first + top__count_i] and frame_nullable__flag[first + top__count_i]);
+            chain__count_i := frame_jumps__count_i[first + top__count_i];
+            start loop_patch if (chain__count_i >= 0) and (chain__count_i < PATTERN_INSTRUCTIONS__COUNT_I) {
+                -- decreases chain__count_i + 1__count_i;
+                link__count_i := one__count_i[first + chain__count_i];
+                one__count_i[first + chain__count_i] := here__count_i - chain__count_i;
+                chain__count_i := maximum(minimum(link__count_i, chain__count_i - 1__count_i), -1__count_i);
+                restart loop_patch;
+            } end loop_patch;
+            start context_save_close if here__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+                code__count_i[first + here__count_i] := PATTERN_SAVE__COUNT_I;
+                one__count_i[first + here__count_i] := (2__count_i * frame_group__count_i[first + top__count_i]) + 1__count_i;
+                two__count_i[first + here__count_i] := 0;
+                low__bits64[first + here__count_i] := 0x0;
+                high__bits64[first + here__count_i] := 0x0;
+                leave context_save_close;
+            } end context_save_close;
+            here__count_i := minimum(here__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+            closed__flag[first + frame_group__count_i[first + top__count_i]] := true;
+            chain__count_i := frame_save__count_i[first + top__count_i];
+            top__count_i := top__count_i - 1__count_i;
+            frame_prefix__flag[first + top__count_i] := frame_prefix__flag[first + top__count_i]
+                    and ((not frame_items__flag[first + top__count_i]) or frame_nullable__flag[first + top__count_i]);
+            frame_items__flag[first + top__count_i] := true;
+            frame_nullable__flag[first + top__count_i] := empty__flag;
+            frame_item_start__count_i[first + top__count_i] := chain__count_i;
+            frame_last__count_i[first + top__count_i] := PATTERN_ATOM__COUNT_I;
+            at__count_i := at__count_i + step__count_i;
+            restart loop_scan;
+        } end context_close;
+        // An atom or an anchor: an item of the branch.
+        frame_prefix__flag[first + top__count_i] := frame_prefix__flag[first + top__count_i]
+                and ((not frame_items__flag[first + top__count_i]) or frame_nullable__flag[first + top__count_i]);
+        frame_items__flag[first + top__count_i] := true;
+        frame_nullable__flag[first + top__count_i] := empty__flag;
+        frame_item_start__count_i[first + top__count_i] := here__count_i;
+        frame_last__count_i[first + top__count_i] := left__count_i;
+        start context_atom if here__count_i < PATTERN_INSTRUCTIONS__COUNT_I {
+            code__count_i[first + here__count_i] := kind__count_i;
+            one__count_i[first + here__count_i] := operand__count_i;
+            two__count_i[first + here__count_i] := 0;
+            low__bits64[first + here__count_i] := set_low__bits64;
+            high__bits64[first + here__count_i] := set_high__bits64;
+            leave context_atom;
+        } end context_atom;
+        here__count_i := minimum(here__count_i + 1__count_i, PATTERN_COUNTED_MOST__COUNT_I);
+        at__count_i := at__count_i + step__count_i;
+        restart loop_scan;
+    } end loop_scan;
+    return pattern_refused__pattern_result(PATTERN_UNCLOSED_GROUP__COUNT_I, frame_open__count_i[first + top__count_i]) if top__count_i > 0;
+    return pattern_refused__pattern_result(PATTERN_EMPTY_ALTERNATIVE__COUNT_I, frame_branch_at__count_i[first])
+            if (not basic__flag) and frame_branches__flag[first] and (not frame_items__flag[first]);
+    return pattern_refused__pattern_result(PATTERN_BACK_REFERENCE__COUNT_I, maximum(back_at__count_i, 0))
+            if (not backtracking__flag) and (back_at__count_i >= 0);
+    return pattern_refused__pattern_result(PATTERN_TOO_LARGE__COUNT_I, 0)
+            if (here__count_i + 2__count_i) > PATTERN_INSTRUCTIONS__COUNT_I;
+    start context_finish {
+        constant COUNT__COUNT_I := here__count_i + 2__count_i;
+        variable k__count_i range 0 .. PATTERN_INSTRUCTIONS__COUNT_I := 0;
+        variable loops__count_i range 0 .. PATTERN_INSTRUCTIONS__COUNT_I := 0;
+        variable backs__flag := false;
+        variable program__byte[PATTERN_PROGRAM_BYTES__COUNT_I] := { all := 0x00 };
+        variable byte_at__count_i range 0 .. PATTERN_PROGRAM_BYTES__COUNT_I := 0;
+        variable half__count_i range 0 .. 8__count_i := 0;
+        // The top frame's alternatives reach the end.
+        chain__count_i := frame_jumps__count_i[first];
+        start loop_top_patch if chain__count_i >= 0 {
+            -- decreases chain__count_i + 1__count_i;
+            link__count_i := one__count_i[first + chain__count_i];
+            one__count_i[first + chain__count_i] := here__count_i - chain__count_i;
+            chain__count_i := maximum(minimum(link__count_i, chain__count_i - 1__count_i), -1__count_i);
+            restart loop_top_patch;
+        } end loop_top_patch;
+        // Save 1 and Match end the program.
+        code__count_i[first + here__count_i] := PATTERN_SAVE__COUNT_I;
+        one__count_i[first + here__count_i] := 1__count_i;
+        two__count_i[first + here__count_i] := 0;
+        low__bits64[first + here__count_i] := 0x0;
+        high__bits64[first + here__count_i] := 0x0;
+        code__count_i[first + here__count_i + 1__count_i] := PATTERN_MATCH__COUNT_I;
+        one__count_i[first + here__count_i + 1__count_i] := 0;
+        two__count_i[first + here__count_i + 1__count_i] := 0;
+        low__bits64[first + here__count_i + 1__count_i] := 0x0;
+        high__bits64[first + here__count_i + 1__count_i] := 0x0;
+        // Targets become positions; each Mark takes the next loop
+        // register, in order, and its Moved the same.
+        start loop_resolve if k__count_i < COUNT__COUNT_I {
+            start context_resolve if code__count_i[first + k__count_i] == PATTERN_SPLIT__COUNT_I {
+                one__count_i[first + k__count_i] := k__count_i + one__count_i[first + k__count_i];
+                two__count_i[first + k__count_i] := k__count_i + two__count_i[first + k__count_i];
+                leave context_resolve;
+            } else if code__count_i[first + k__count_i] == PATTERN_JUMP__COUNT_I {
+                one__count_i[first + k__count_i] := k__count_i + one__count_i[first + k__count_i];
+                leave context_resolve;
+            } else if code__count_i[first + k__count_i] == PATTERN_MARK__COUNT_I {
+                one__count_i[first + k__count_i] := loops__count_i;
+                loops__count_i := loops__count_i + 1__count_i;
+                leave context_resolve;
+            } else if code__count_i[first + k__count_i] == PATTERN_MOVED__COUNT_I {
+                one__count_i[first + k__count_i] := one__count_i[first + (k__count_i + one__count_i[first + k__count_i])];
+                leave context_resolve;
+            } else {
+                // Every other instruction keeps its operands.
+                backs__flag := backs__flag or (code__count_i[first + k__count_i] == PATTERN_BACK__COUNT_I);
+                leave context_resolve;
+            } end context_resolve;
+            k__count_i := k__count_i + 1__count_i;
+            restart loop_resolve;
+        } end loop_resolve;
+        // The header: the instruction count, the groups, the loop
+        // registers, each 4 bytes, least significant first.
+        program__byte[first] := to_byte(COUNT__COUNT_I rem 256__count_i);
+        program__byte[first + 1__count_i] := to_byte((COUNT__COUNT_I / 256__count_i).round_toward_zero());
+        program__byte[first + 4__count_i] := to_byte(groups__count_i);
+        program__byte[first + 8__count_i] := to_byte(loops__count_i rem 256__count_i);
+        program__byte[first + 9__count_i] := to_byte((loops__count_i / 256__count_i).round_toward_zero());
+        k__count_i := 0;
+        start loop_encode if k__count_i < COUNT__COUNT_I {
+            byte_at__count_i := PATTERN_INSTRUCTION_BYTES__COUNT_I * (k__count_i + 1__count_i);
+            program__byte[first + byte_at__count_i] := to_byte(code__count_i[first + k__count_i]);
+            program__byte[first + byte_at__count_i + 4__count_i] := to_byte(one__count_i[first + k__count_i] rem 256__count_i);
+            program__byte[first + byte_at__count_i + 5__count_i] := to_byte((one__count_i[first + k__count_i] / 256__count_i).round_toward_zero());
+            program__byte[first + byte_at__count_i + 8__count_i] := to_byte(two__count_i[first + k__count_i] rem 256__count_i);
+            program__byte[first + byte_at__count_i + 9__count_i] := to_byte((two__count_i[first + k__count_i] / 256__count_i).round_toward_zero());
+            half__count_i := 0;
+            start loop_set_bytes if half__count_i < 8__count_i {
+                program__byte[first + byte_at__count_i + 16__count_i + half__count_i] :=
+                        to_byte(to_count((low__bits64[first + k__count_i] >> (8__count_i * half__count_i)) and PATTERN_LOW_BYTE__BITS64));
+                program__byte[first + byte_at__count_i + 24__count_i + half__count_i] :=
+                        to_byte(to_count((high__bits64[first + k__count_i] >> (8__count_i * half__count_i)) and PATTERN_LOW_BYTE__BITS64));
+                half__count_i := half__count_i + 1__count_i;
+                restart loop_set_bytes;
+            } end loop_set_bytes;
+            k__count_i := k__count_i + 1__count_i;
+            restart loop_encode;
+        } end loop_encode;
+        return COMPILED__PATTERN_RESULT(compiled_pattern {
+            groups__count_i := groups__count_i,
+            back_references__flag := backs__flag,
+            program__byte := program__byte,
+        });
+    } end context_finish;
+} end pattern_@NAME@_compiled__pattern_result;

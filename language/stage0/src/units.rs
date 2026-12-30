@@ -459,6 +459,26 @@ pub struct Conversion {
     pub from: String,
 }
 
+/// A conversion between fixed point and a float (LN-923), for `lane
+/// units` (LN-1346): `to_float(x)` of a fixed-point value, or
+/// `to_fixed(y).round_x()` of a float stored at a fixed-point delta.
+#[derive(Debug, Clone)]
+pub struct FixedFloat {
+    pub span: Span,
+    /// The call, as written (with its rounding method, for `to_fixed`).
+    pub text: String,
+    /// The unit, which both sides share (L0262 otherwise).
+    pub unit: String,
+    /// The N of the fixed-point side's delta 1/N.
+    pub den: u64,
+    /// `to_fixed`'s rounding method; `None` for `to_float`.
+    pub rounding: Option<Rounding>,
+    /// `to_fixed`'s destination, where it is known.
+    pub dest: Option<String>,
+    /// A `to_float` in a binary32 place, which rounds to binary32.
+    pub single: bool,
+}
+
 /// A conversion (R25): a value stored where a unit of the same dimension
 /// but another scale (a reading: or another zero, R101) is wanted.
 #[derive(Debug, Clone)]
@@ -542,6 +562,8 @@ pub struct Report {
     pub single: HashSet<String>,
     pub conversions: Vec<Conversion>,
     pub implicit: Vec<Implicit>,
+    /// Each conversion between fixed point and a float (LN-1346).
+    pub fixed_float_list: Vec<FixedFloat>,
     /// Each hole whose format converts to a unit (LN-484): the address of
     /// its `HoleFormat`, and `(num, add, den)`.
     pub holes: Vec<(usize, (i64, i64, i64))>,
@@ -675,6 +697,7 @@ struct UnitChecker {
     to_fixed_floats: HashMap<usize, (Span, U)>,
     fixed_floats: Vec<(usize, u64)>,
     floats_fixed: Vec<(usize, Rounding, u64)>,
+    fixed_float_list: Vec<FixedFloat>,
     /// The bakery's clock unit (LN-509), if it names one.
     clock: Option<String>,
     /// `lane debug`'s expression (`Program::evaluate`), and its unit and
@@ -783,6 +806,7 @@ impl UnitChecker {
             to_fixed_floats: HashMap::new(),
             fixed_floats: Vec::new(),
             floats_fixed: Vec::new(),
+            fixed_float_list: Vec::new(),
             clock: None,
             evaluate: None,
             evaluated: None,
@@ -963,6 +987,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             .collect(),
         conversions: c.conversions,
         implicit: c.implicit,
+        fixed_float_list: c.fixed_float_list,
         holes: c.holes,
         literals: c.literals,
         fused: c.fused,
@@ -1470,6 +1495,44 @@ pub fn listing(program: &Program, file: &str) -> String {
                 c.from,
                 c.to,
                 c.arithmetic()
+            ));
+        }
+    }
+    if report.fixed_float_list.is_empty() {
+        out.push_str("No conversions between fixed point and floats.\n");
+    } else {
+        out.push_str(
+            "Conversions between fixed point and floats (LN-923), each rounded at most once:\n",
+        );
+        let mut list: Vec<&FixedFloat> = report.fixed_float_list.iter().collect();
+        list.sort_by_key(|c| (c.span.line, c.span.col));
+        for c in list {
+            let delta = crate::fixed::delta_text(c.den);
+            let what = match c.rounding {
+                None => {
+                    let (at, bits) = if c.single {
+                        ("binary32", 24)
+                    } else {
+                        ("binary64", 53)
+                    };
+                    let how = if c.den.is_power_of_two() {
+                        format!("exact while its steps fit {bits} bits, else rounded to the nearest {at}, ties to even")
+                    } else {
+                        format!("rounded once to the nearest {at}, ties to even (a decimal delta)")
+                    };
+                    format!("fixed point at delta {delta} -> a {at} float: {how}")
+                }
+                Some(r) => format!(
+                    "a float -> fixed point at delta {delta}{}: {}, once",
+                    c.dest
+                        .as_ref()
+                        .map_or(String::new(), |d| format!(" into {d}")),
+                    r.describe()
+                ),
+            };
+            out.push_str(&format!(
+                "  {file}:{}:{}  {}  {}, {what}\n",
+                c.span.line, c.span.col, c.text, c.unit
             ));
         }
     }
@@ -2772,6 +2835,19 @@ impl UnitChecker {
     ) -> bool {
         let shown_at = shown as *const Expr as usize;
         let wden = want.den();
+        // LN-1346: a lowered `to_fixed` stored here, for `lane units`.
+        if let ExprKind::Call { callee, .. } = &shown.kind {
+            if crate::floats::to_fixed_rounding(&callee.norm).is_some() {
+                if let Some(f) = self
+                    .fixed_float_list
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f.span == shown.span)
+                {
+                    f.dest = Some(dest.to_string());
+                }
+            }
+        }
         // LN-923: a float made fixed point here, at this delta.
         if let Some((_, float)) = self.to_fixed_floats.remove(&shown_at) {
             self.float_to_fixed(want, &float, (value, shown), rounding, dest, kind);
@@ -2924,6 +3000,21 @@ impl UnitChecker {
         };
         self.floats_fixed
             .push((value as *const Expr as usize, r, wden));
+        let unit = match want {
+            U::Dim {
+                dim, scale, zero, ..
+            } => self.name_of(dim, *scale, *zero),
+            _ => String::new(),
+        };
+        self.fixed_float_list.push(FixedFloat {
+            span: value.span,
+            text: show(value),
+            unit,
+            den: wden,
+            rounding: Some(r),
+            dest: Some(dest.to_string()),
+            single: false,
+        });
     }
 
     /// `to_float(x)` of a fixed-point value stored (LN-923): a float of
@@ -4026,6 +4117,52 @@ impl UnitChecker {
         }
     }
 
+    /// LN-1400: a named fixed-point number in a product or a quotient
+    /// keeps its unit, with the delta its digits give, as a constant of
+    /// its value would: `2.5__volts_q` is volts at delta 0.1, `0.125__count_q`
+    /// a count at delta 0.001. It is stored as that many steps (25, 125),
+    /// and the product's delta is its factors' together, rounded once where
+    /// it is stored (LN-108). `u` is returned as it is for anything else.
+    fn named_factor(&mut self, e: &Expr, u: U) -> U {
+        if !matches!(u, U::Flex) {
+            return u;
+        }
+        let number = match &e.kind {
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => &**operand,
+            _ => e,
+        };
+        let ExprKind::Decimal(n) = &number.kind else {
+            return u;
+        };
+        let at = number as *const Expr as usize;
+        if n.unit.is_none() || !self.named_q.contains_key(&at) {
+            return u;
+        }
+        let digits = n.digits.replace('_', "");
+        let places = digits.split_once('.').map_or(0, |(_, f)| f.len());
+        let Some(den) = u32::try_from(places)
+            .ok()
+            .and_then(|p| 10u64.checked_pow(p))
+        else {
+            return u;
+        };
+        let Ok(k) = crate::fixed::stored(number, den) else {
+            return u;
+        };
+        let Some(mine) = self.named_q.remove(&at) else {
+            return u;
+        };
+        if !matches!(mine, U::Dim { .. }) {
+            return mine;
+        }
+        self.literals.push((at, k));
+        self.forget_decimal(e);
+        mine.with_den(den)
+    }
+
     fn index_of_u(&mut self, e: &Expr, u: U, what: &str) {
         if matches!(u, U::Flex) {
             self.settle(e, &count_u());
@@ -4889,6 +5026,13 @@ impl UnitChecker {
     ) -> U {
         let span = whole.span;
         let what = format!("`{}`", op.symbol());
+        // LN-1400: a named fixed-point number keeps its unit in `*` and
+        // `/`, so a reading's is refused below as a reading's value is.
+        let (l, r) = if matches!(op, BinOp::Mul | BinOp::Div(_)) {
+            (self.named_factor(lhs, l), self.named_factor(rhs, r))
+        } else {
+            (l, r)
+        };
         // A reading only moves by differences and compares (R101).
         if matches!(op, BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod)
             && (l.reading() || r.reading())
@@ -5098,6 +5242,9 @@ impl UnitChecker {
     /// A call of a function, procedure, or built-in (`receiver.f(args)` is
     /// `f(receiver, args)`, R85). Its unit is its name's (R66).
     fn call(&mut self, callee: &Name, args: &[&Expr], call: &Expr) -> U {
+        if let Some(u) = self.lowered_fixed_float(callee, args, call) {
+            return u;
+        }
         if let Some(b) = builtins::find(&callee.norm) {
             return self.builtin(b.name, args, call);
         }
@@ -5119,6 +5266,53 @@ impl UnitChecker {
             }
         }
         self.name_u(&callee.norm)
+    }
+
+    /// LN-1346: `lane units` reads the program as lowered, where
+    /// `to_float(x)` and `to_fixed(y).round_x()` have names of their own
+    /// with the N of the fixed-point delta as a last argument
+    /// (`floats::FIXED_TO_FLOAT`, `floats::TO_FIXED`): each is listed as
+    /// written. `None` for any other call.
+    fn lowered_fixed_float(&mut self, callee: &Name, args: &[&Expr], call: &Expr) -> Option<U> {
+        let name = callee.norm.as_str();
+        let to_float = matches!(
+            name,
+            crate::floats::FIXED_TO_FLOAT | crate::floats::FIXED_TO_FLOAT32
+        );
+        let rounding = crate::floats::to_fixed_rounding(name);
+        if !to_float && rounding.is_none() {
+            return None;
+        }
+        let [value, n] = args else {
+            return Some(U::Skip);
+        };
+        let u = self.expr(value);
+        let den = crate::fixed::exact(n)
+            .and_then(|(k, d)| u64::try_from(k / d).ok())
+            .unwrap_or(0);
+        let unit = match &u {
+            U::Dim {
+                dim, scale, zero, ..
+            } => self.name_of(dim, *scale, *zero),
+            _ => String::new(),
+        };
+        let text = match rounding {
+            Some(r) => format!("to_fixed({}).{}()", show(value), r.method()),
+            None => format!("to_float({})", show(value)),
+        };
+        self.fixed_float_list.push(FixedFloat {
+            span: call.span,
+            text,
+            unit,
+            den,
+            rounding,
+            dest: None,
+            single: name == crate::floats::FIXED_TO_FLOAT32,
+        });
+        Some(match rounding {
+            Some(_) => U::Skip,
+            None => u.with_den(0).with_fw(Fw::Any),
+        })
     }
 
     fn builtin(&mut self, name: &str, args: &[&Expr], call: &Expr) -> U {
@@ -5184,6 +5378,21 @@ impl UnitChecker {
         if name == "to_float" && arg(0).den() > 0 {
             self.fixed_floats
                 .push((call as *const Expr as usize, arg(0).den()));
+            let unit = match arg(0) {
+                U::Dim {
+                    dim, scale, zero, ..
+                } => self.name_of(&dim, scale, zero),
+                _ => String::new(),
+            };
+            self.fixed_float_list.push(FixedFloat {
+                span: call.span,
+                text: show(call),
+                unit,
+                den: arg(0).den(),
+                rounding: None,
+                dest: None,
+                single: false,
+            });
             return arg(0).with_den(0).with_fw(Fw::Any);
         }
         // LN-923: a float to fixed point, at its destination's delta, by
@@ -5486,7 +5695,12 @@ impl UnitChecker {
             Method::FindBasic
             | Method::FindExtended
             | Method::FindBacktrackingBasic
-            | Method::FindBacktrackingExtended => {
+            | Method::FindBacktrackingExtended
+            | Method::MatchesBasic
+            | Method::MatchesExtended
+            | Method::FindCompiled
+            | Method::FindBacktrackingCompiled
+            | Method::MatchesCompiled => {
                 args.iter().for_each(|a| {
                     self.expr(a);
                 });

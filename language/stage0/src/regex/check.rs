@@ -62,6 +62,21 @@ fn writing(flavour: Flavour) -> &'static str {
     }
 }
 
+/// L1227: a compiled search's pattern isn't a `compiled_pattern` (LN-1836).
+pub fn not_compiled(m: Method, at: Span, found: &str) -> Diagnostic {
+    Diagnostic::error(
+        "L1227",
+        at,
+        format!(
+            "`{}` searches with a `compiled_pattern`, and this is a {found}",
+            m.name()
+        ),
+    )
+    .with_help(
+        "compile the pattern first: `compile_basic(p)` or `compile_extended(p)` gives a `pattern_result`, whose `COMPILED__PATTERN_RESULT` holds the `compiled__compiled_pattern` to search with; a pattern known when compiling is searched by `find_basic` or `find_extended` instead",
+    )
+}
+
 /// The diagnostics for a call of pattern method `m`: `pattern` is its first
 /// argument, and `budget` its second's place and folded value, if it has one.
 pub fn check_call(
@@ -69,8 +84,11 @@ pub fn check_call(
     pattern: &Expr,
     budget: Option<(Span, Option<i128>)>,
 ) -> Vec<Diagnostic> {
-    let Some((flavour, backtracking)) = m.pattern() else {
-        return Vec::new();
+    // A compiled pattern's search: only its budget is checked here.
+    let (flavour, backtracking) = match (m.pattern(), m.compiled()) {
+        (Some(p), _) => p,
+        (None, Some(backtracking)) => (Flavour::Basic, backtracking),
+        (None, None) => return Vec::new(),
     };
     let mut out = Vec::new();
     if backtracking {
@@ -94,6 +112,9 @@ pub fn check_call(
             None => {}
         }
     }
+    if m.compiled().is_some() {
+        return out;
+    }
     let ExprKind::Str(text) = &pattern.kind else {
         out.push(
             Diagnostic::error(
@@ -113,7 +134,7 @@ pub fn check_call(
     };
     let at = caret(pattern.span, bytes, e.at);
     out.push(match &e.kind {
-        ErrorKind::Syntax(message) => Diagnostic::error(
+        ErrorKind::Syntax(_, message) => Diagnostic::error(
             "L1220",
             at,
             format!("this pattern isn't valid POSIX {} syntax: {message}", flavour.name()),

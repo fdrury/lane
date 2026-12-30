@@ -101,6 +101,44 @@ outcome backtracked_match {
     NOT_FOUND__BACKTRACKED_MATCH,
     BUDGET_SPENT__BACKTRACKED_MATCH,
 }
+
+// Why a pattern compiled while running is refused (LN-1836), named after
+// POSIX's `REG_` codes where one fits.
+choice pattern_error {
+    BAD_REPETITION__PATTERN_ERROR,
+    BAD_ESCAPE__PATTERN_ERROR,
+    TRAILING_BACKSLASH__PATTERN_ERROR,
+    BAD_BACK_REFERENCE__PATTERN_ERROR,
+    UNCLOSED_BRACKET__PATTERN_ERROR,
+    UNCLOSED_GROUP__PATTERN_ERROR,
+    UNOPENED_GROUP__PATTERN_ERROR,
+    UNMATCHED_BRACE__PATTERN_ERROR,
+    BAD_INTERVAL__PATTERN_ERROR,
+    BAD_RANGE__PATTERN_ERROR,
+    BAD_CLASS__PATTERN_ERROR,
+    BAD_COLLATING__PATTERN_ERROR,
+    EMPTY_ALTERNATIVE__PATTERN_ERROR,
+    NOT_ASCII__PATTERN_ERROR,
+    TOO_MANY_GROUPS__PATTERN_ERROR,
+    BACK_REFERENCE__PATTERN_ERROR,
+    TOO_LARGE__PATTERN_ERROR,
+}
+
+// A pattern compiled while running: its groups, whether it holds a
+// back-reference, and its program as the searches read it, in the
+// capacity the language fixes (4096 instructions of 32 bytes, after a
+// header of 32).
+record compiled_pattern {
+    groups__count_i range 0 .. 9__count_i;
+    back_references__flag;
+    program__byte[131_104__count_i];
+}
+
+// A pattern compiled, or why not and where.
+outcome pattern_result {
+    COMPILED__PATTERN_RESULT gives compiled__compiled_pattern,
+    MALFORMED__PATTERN_RESULT gives (error__pattern_error, error_at__index_i range 0 .. 9_223_372_036_854_775_806__index_i),
+}
 ";
 
 /// The members of `compare_outcome`, in order (`floats::compare`).

@@ -28,8 +28,9 @@ const THREAD: i32 = 8 + 8 * SLOTS as i32;
 /// Labels of the routines, the captures they give, and how large their
 /// buffers must be.
 pub struct RegexRuntime {
-    /// `pike(rcx = program, rdx = text, r8 = length) -> rax = 1 (a match,
-    /// its captures in [`RegexRuntime::caps`]) or 0`.
+    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether) -> rax =
+    /// 1 (a match, its captures in [`RegexRuntime::caps`]) or 0`. With
+    /// `whether` 1 it stops at the first match found (LN-1837).
     pub pike: Label,
     /// `backtrack(rcx = program, rdx = text, r8 = length, r10 = budget) ->
     /// rax = 1 (a match, its captures in [`RegexRuntime::caps`]), 0 (none),
@@ -149,6 +150,16 @@ impl RegexRuntime {
         a.bind(not_any);
         a.cmp_ri(W32, Rcx, i32::from(code::SET));
         a.jcc(Cond::Ne, no);
+        // A byte from 128 up: the set's operand says whether it matches
+        // (a negated bracket expression).
+        let seven_bit = a.new_label();
+        a.cmp_ri(W32, Rax, 128);
+        a.jcc(Cond::B, seven_bit);
+        a.load(W32, R8, Mem::Base(Rdx, 4));
+        a.test_ri(W32, R8, 1);
+        a.jcc(Cond::E, no);
+        a.jmp(yes);
+        a.bind(seven_bit);
         // Bit c of the set: byte c / 8 of the 16 at offset 16, bit c % 8.
         a.mov_rr(W64, R8, Rax);
         a.shift_ri(Shift::Shr, W64, R8, 3);
@@ -187,10 +198,12 @@ impl RegexRuntime {
         let next_list = Mem::Symbol(vars, 0);
         let found = Mem::Symbol(vars, 8);
         let k = Mem::Symbol(vars, 16);
+        let whether = Mem::Symbol(vars, 24);
         a.bind(self.pike);
         for r in [R12, R13, R14, R15] {
             a.push(r);
         }
+        a.store(W64, whether, R9);
         a.lea(R12, Mem::Base(Rcx, INSTRUCTION_BYTES as i32));
         a.mov_rr(W64, R13, Rdx);
         a.mov_rr(W64, R14, R8);
@@ -272,6 +285,10 @@ impl RegexRuntime {
         a.lea(Rdi, Mem::Symbol(best, 0));
         Self::copy_caps(a);
         a.store_imm(W64, found, 1);
+        // Only whether it matches: this match will do.
+        a.load(W64, Rax, whether);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::Ne, done);
         a.jmp(next);
 
         a.bind(not_match);

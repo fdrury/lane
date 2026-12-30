@@ -25,15 +25,24 @@ COMMANDS
       Checks names, contexts, arrays, and the other rules, and reports
       every problem it finds. `--format json` produces machine-readable
       output for editors, scripts, and AI assistants.
-      --proven [--main <procedure>]
-                     also compiles the program as `build --proven`
-                     would, and reports every run-time check that
-                     remains unproven (L0853) and every proof line it
-                     can't prove (L0916, L0917), without building; a
-                     precondition not shown at its call is an error in
-                     every build (L0909).
+      --checks needed|all|none [--main <procedure>]
+                     which run-time checks a build keeps, one option
+                     for check, run, build, timing, ir and fpga
+                     (LN-1334). `needed`, the default, keeps each
+                     check the compiler can't prove never fails and
+                     leaves out the rest. `all` keeps every check,
+                     and one the compiler proved that fails is a bug
+                     in `lane` (L1090), not in the program. `none` is
+                     a proven build: it builds only if every check is
+                     proven. Here, `none` also compiles the program as
+                     `build --checks none` would, and reports every
+                     run-time check that remains unproven (L0853) and
+                     every proof line it can't prove (L0916, L0917),
+                     without building; `all` checks as `needed` does.
+                     A precondition not shown at its call is an error
+                     in every build (L0909).
 
-  run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [--keep-checks]
+  run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all]
   run --ir <file.ir> [-- arguments...]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
@@ -63,12 +72,12 @@ COMMANDS
       that gives nothing exits with 0; a failed run-time check exits
       with 70. Paths that the
       program reads (read_file) are relative to the program's own folder.
-      --audit-checks evaluates every run-time check the compiler left
-                     out because it proved the check can't fail; one
-                     that fails is a bug in `lane` (L1090, see
-                     `lane explain L1090`).
-      --keep-checks  keeps every run-time check, even one the compiler
-                     proved can't fail (as `ir --keep-checks` records).
+      --checks all   keeps every run-time check, even one the compiler
+                     proved can't fail (as `ir --checks all` records);
+                     one it proved that fails is a bug in `lane`
+                     (L1090, see `lane explain L1090`). `needed` is the
+                     default; `none`, a proven build, is for `check`
+                     and `build`.
       --ir <file.ir> runs Lane IR text that `lane ir` (or another Lane
                      compiler, such as stage 1) wrote, instead of a
                      .lane file: the IR names its main procedure, and
@@ -93,8 +102,8 @@ COMMANDS
       Emacs, Helix and Zed start it through their DAP clients. The
       launch names the program, and may name `main`, `args`, `input` (a
       file read as standard input), `stopOnEntry`, `target`,
-      `keepChecks` and `auditChecks` (as `lane run --target`,
-      `--keep-checks` and `--audit-checks`), and `stepBackMemory` (the
+      `keepChecks` and `auditChecks` (as `lane run --target` and
+      `--checks all`, which turns on both), and `stepBackMemory` (the
       MiB stepping back may keep, 256 without it). It stops at a
       breakpoint on a line, steps a statement at a time (over, into,
       out), and shows the call stack and every local and module value
@@ -142,7 +151,7 @@ COMMANDS
       those files and folders (a path with none is an error). Exits 1
       when a test fails.
 
-  timing <file.lane> [--target <target>] [--proven]
+  timing <file.lane> [--target <target>] [--checks needed|all|none]
       Checks the program, then writes each function's worst-case
       execution time (WCET) in cycles of one simple core: the longest
       path through its IR, each instruction at its opcode's cost, each
@@ -153,8 +162,8 @@ COMMANDS
       writes and reads each), and the steps that read the clock. A step
       with no bound (L0875), a WCET over its budget (L0874), or a
       deadline not shown met (L0873) is a warning, and an error with
-      --proven. `lane check` reports a step with no bound too, which
-      needs no timing model, and `lane build --proven` refuses all
+      `--checks none`. `lane check` reports a step with no bound too, which
+      needs no timing model, and `lane build --checks none` refuses all
       three (LN-1310).
       --target <name>  the bakery `target` block whose core it is:
                        `cycles_per__microseconds: 100,` (its speed, in a
@@ -164,7 +173,7 @@ COMMANDS
                        either, or the abstract core: its cost table, one
                        cycle per unit of the clock.
 
-  build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--keep-checks] [--debug-info[=embedded]]
+  build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]
   build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
@@ -190,18 +199,21 @@ COMMANDS
                                the checks kept and left out, and why. The
                                executable is the same with or without it.
       --listing-format json    the listing as JSON (default: text)
-      --proven                 a proven build: it refuses to build
-                               while any run-time check remains that the
-                               compiler can't prove never fails (a range,
-                               bounds, overflow, division, or file check,
-                               ...), and lists each one with its file,
-                               line, kind, and why (L0853). Without it,
-                               a development build keeps those checks.
-                               A proven build that passes is the
-                               same executable.
+      --checks needed|all|none which run-time checks the executable
+                               keeps (LN-1334). `needed`, the default,
+                               is a development build: it keeps each
+                               check the compiler can't prove never
+                               fails. `none` is a proven build: it
+                               refuses to build while any run-time check
+                               remains that the compiler can't prove
+                               never fails (a range, bounds, overflow,
+                               division, or file check, ...), and lists
+                               each one with its file, line, kind, and
+                               why (L0853); one that passes is the same
+                               executable. `all` keeps every run-time
+                               check, even one the compiler proved
+                               can't fail.
       --format json            the proven build's report as JSON
-      --keep-checks            keep every run-time check, even one the
-                               compiler proved can't fail
       --debug-info             also write debug information, in a file
                                beside the executable: x.pdb beside x.exe
                                on Windows (for Visual Studio, WinDbg and
@@ -295,7 +307,19 @@ COMMANDS
       `as` gives an item a new name in your file, its only name there:
           use local common::parsing { line_length__count_i as width__count_i };
       The new name keeps the unit after `__` and the case (a constant's
-      capitals); a type keeps its own name (L0260).
+      capitals). A type may be renamed too, and then every name in your
+      file whose unit is the type is written with the new name:
+          use local common::parsing { text_span as span, parsed__text_span };
+          constant FIRST__SPAN := parsed__span(line__text);
+      Before your file is checked, each is mapped back to the type's own
+      name, so the program has one type (L1384 for a new name that can't
+      be used). A unit keeps its own name (L0260).
+      A name may be qualified by its module, to show where it comes from:
+          constant WIDTH__COUNT_I := parsing::width__count_i(line__text);
+      The path is the end of a module path a `use` line imports
+      (`parsing::` or `common::parsing::`, L1381, L1382), and the item is
+      still listed on that line, by its name in your file (L1383). A hole
+      takes no path: `{width__count_i}`.
 
   BAKERY: `lane.bakery` marks the project root and holds its settings,
       as blocks of `key: value` pairs, one per line, each with a comma:
@@ -341,7 +365,8 @@ COMMANDS
       `send(c_channel, item);` delivers at once (a full channel drops its
       oldest, counted by `c_channel.dropped()`), `received(c_channel)`
       takes the oldest or gives null, and `release_time()` gives the
-      time. Priorities come from deadlines. A `health` block declares
+      time. Priorities come from deadlines; of two with one deadline,
+      `above: other_task,` says which comes first. A `health` block declares
       the health step, released by each fault the runtime reports (a
       job stopped at its budget, a channel's first drop, an interrupt
       raised again while one waits): its step takes a `task_fault`,
@@ -360,14 +385,19 @@ COMMANDS
       `lane timing prog.lane` gives each step's WCET and each task's
       response time; `lane build` refuses them until the kernel is
       built. See `lane explain L0854` to `L0859`, `L0863` to `L0865`,
-      and `L0873` to `L0876`.
+      `L0873` to `L0876`, `L1270`, and `L1271`. A `link` block joins
+      a connection of one program to the one of the same name in
+      another (`from: ecus::brake::demand__percent_i_shared,`, `to:
+      ecus::engine::demand__percent_i_shared,`, `latency:
+      2__milliseconds_i,`), and a test program runs both with `with:
+      ecus::brake,` (`lane explain L1360` to `L1363`).
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)
       into the project, and writes each dependency's SHA-256 hash into
       the bakery. Fetching over the network is not built yet (LN-661).
 
-  ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--keep-checks]
+  ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--checks needed|all]
       Checks the program, then writes the Lane IR it is lowered to: the
       one list of instructions that `run` executes, `build` compiles,
       and `taste` measures. One line per instruction: `%n =` when it
@@ -382,28 +412,47 @@ COMMANDS
       command writes it.
       -o <file.ir>   write it to a file (PowerShell's `>` would write
                      UTF-16, which isn't read)
-      --keep-checks  every run-time check kept, whatever the ranges
+      --checks all   every run-time check kept, whatever the ranges
                      prove: the IR a compiler with no range prover
                      writes
 
-  fpga <file.lane> --top <function> [-o <file.v>] [--proven] [--keep-checks]
+  fpga <file.lane> [--top <function>] [-o <file.v>] [--vhdl] [--checks needed|all|none]
       Writes synthesizable Verilog-2005 for one pure function, straight
       from the Lane IR (direct FPGA synthesis, LN-890). Every value is
       held at the width its range gives (`range 0 .. 120` is 7 bits).
       A function with no loop is combinational; one with a loop is a
       state machine, one clock cycle a pass, with `start__flag`,
       `busy__flag` and `done__flag`. A run-time check the ranges can't
-      prove sets `fault__flag`. Floats, text, collections, records and
-      procedures are refused (L1200 to L1203).
+      prove sets `fault__flag`. A record is a port per field; an array
+      parameter or result is a memory with an address, data and write
+      port (its size from `-- requires x.capacity() == N;`, L1206).
+      Floats, text, collections and procedures are refused (L1200 to
+      L1203). With no `--top`, a program whose bakery block has tasks
+      is one module: each task a process started by its release,
+      shared values as registers seen at the publishing job's deadline,
+      channels as FIFOs, and time as `tick__flag`, one clock cycle set
+      each unit of the program's clock (L1209).
       -o <file.v>    write it to a file
-      --proven       refuse while the hardware keeps a check (L1205)
+      --vhdl         VHDL-2008 instead, for one function (L1210); Lane's
+                     names are extended identifiers, `\speed__metres_i\`
+      --checks none  refuse while the hardware keeps a check (L1205);
+                     `all` keeps every check
+      --ram-from <n> arrays of n elements or more are block RAM: one
+                     read and one write a cycle, a read a cycle late
+                     (64; 0 keeps every array in registers)
+      --unroll <loop> unroll the loops of that context name, or `all`:
+                     logic for every pass, no state (L1208)
+      --divider serial  each division by a value not known when
+                     compiling takes one cycle a bit of the dividend
 
   units <file.lane>
       Lists the units the program's recipes declare (readings with their
       offset), every place a value is converted to another unit (with
       the exact arithmetic, and whether it is exact or how it rounds),
-      and every place the program deliberately strips a unit with
-      `to_count(...)`.
+      every conversion between fixed point and floats (each `to_float`,
+      exact or rounded once to nearest even, and each `to_fixed` with
+      its method and the destination's delta), and every place the
+      program deliberately strips a unit with `to_count(...)`.
 
   floats <file.lane>
       Lists every float literal that isn't exact in binary, with the
@@ -554,6 +603,10 @@ RANGES OF WHOLE NUMBERS
   A product is exact and rounds where it is stored; a quotient by a
   fixed-point value is computed at its destination's delta, rounded once:
       rate__metres_per_second_q := (d__metres_q / t__seconds_q).round_nearest_even();
+  A named fixed-point number takes its delta from where it stands, but
+  in a product or quotient it keeps its unit, with the delta its digits
+  give, as a constant would (`2.5__volts_q` is volts at delta 0.1):
+      p__watts_q := (2.5__volts_q * i__amperes_q).round_nearest_even();
   A whole number becomes fixed point by `to_fixed(n)`, and back by a
   rounding method, always written, even when nothing rounds (L0308).
   A fixed-point value becomes a float of its unit by `to_float(x)`,
@@ -592,7 +645,9 @@ CAPITALS
   but case shows what a name is: constants and choice members are UPPER
   (`LETTERS__COUNT_I`, `AND__GATE`), and everything else is lower case,
   types included (`record wheel_state {`, L0906), as a type is where it
-  is a value's unit (`front__wheel_state`).
+  is a value's unit (`front__wheel_state`). Keywords ignore case too,
+  and are written in lower case: `True` is `true`, with a warning
+  (L1380).
 
   A context's name says whether it loops: every for-each, and any
   context a `restart` names, is `loop_` (`start loop_items for

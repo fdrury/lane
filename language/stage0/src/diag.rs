@@ -98,8 +98,11 @@ pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
     }
     // A stop inside the functions a bounded fraction's operators become
     // (LN-066) shows their own source.
+    let library = crate::regex::library::full_source();
     let (file, source) = if d.span.file == crate::fractions::FILE && d.file.is_none() {
         (crate::fractions::PATH, crate::fractions::SOURCE)
+    } else if d.span.file == crate::regex::library::FILE && d.file.is_none() {
+        (crate::regex::library::PATH, library.as_str())
     } else {
         (file, source)
     };
@@ -1450,7 +1453,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       compiling, with more characters than the capacity it is stored in is this error: \
       `variable code__text[2__count_i] := \"abc\";` is this error. Text whose length is \
       known only when the program runs is checked then (L1011) in a development build, \
-      and a proven build (`--proven`) refuses to build until it is proved to fit. Fix: \
+      and a proven build (`--checks none`) refuses to build until it is proved to fit. Fix: \
       declare a larger capacity, or store a shorter view.",
     ),
     (
@@ -2110,7 +2113,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1090",
         "Soundness failure: a check proved never to fail fails (audit)",
-        "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \
+        "`lane run --checks all` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates \
       every run-time check the range analysis left out because it proved the check can never \
       fail: range checks, the overflow, division, and bounds checks native code leaves out \
       (R100). One that fails here is a bug in the compiler's analysis, not in the program: \
@@ -2407,7 +2410,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       SPARK's `Loop_Variant` and Dafny's `decreases` are. Bounded by construction are a \
       for-each, a guard `loop_x.restarts() < N`, and a counter compared with a limit, \
       whose passes the compiler counts itself. A development build warns, since the \
-      program may still end; `lane check --proven` and `lane build --proven` refuse it. \
+      program may still end; `lane check --checks none` and `lane build --checks none` refuse it. \
       The measure, like a loop's `-- invariant`, names only what is in scope where the \
       loop starts: values declared before its `start` line, never one its block declares \
       (that one is L0605, whose help writes its value in the measure when it can, \
@@ -3314,7 +3317,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       expressions and no constants: the bakery holds data, never a build script (R34). \
       Every key has a default, so an empty bakery is valid. Each kind and key is written \
       once; a misspelt one names the nearest. There are two profiles only, development and \
-      proven (`--proven`), so there is no `profile` block (LN-524).",
+      proven (`--checks none`), so there is no `profile` block (LN-524).",
     ),
     (
         "L0884",
@@ -3462,7 +3465,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Another Lane version",
         "The bakery's `project` block names the exact Lane version the project is built with \
       (`lane: \"0.0.1\",`, LN-523), for bit-for-bit builds and the configuration index. With \
-      another compiler, a development build warns and goes on; a proven build (`--proven`) \
+      another compiler, a development build warns and goes on; a proven build (`--checks none`) \
       refuses. Go's `go` line, Cargo's `rust-version`, and Zig's `minimum_zig_version` are \
       minimums; Lane's is exact.\n\
       Fix: build with the version the bakery names, or change `lane` once the project builds \
@@ -3617,9 +3620,82 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       R101, LN-509). Each time in a task names its unit in its key (`every: 5__milliseconds_i,`) \
       and converts exactly to the clock's. A deadline is at most the period or separation, \
       and a budget at most the deadline. Priorities are computed from deadlines, the shorter \
-      first, ties in bakery order, every interrupt above every task (LN-506): there is no \
-      priority to write.\n\
+      first, every interrupt above every task (LN-506): there is no priority to write, only \
+      the order of two with one deadline (L1270).\n\
       Fix: write each time in a unit that converts exactly, and keep deadlines within periods.",
+    ),
+    (
+        "L1270",
+        "Two tasks with one deadline, in no order",
+        "Priorities are computed from deadlines, the shorter first, every interrupt above every \
+      task (LN-506). Two tasks, two interrupts, or a task and the health step of one program \
+      with one deadline would have one priority, and which runs first would be an accident: \
+      of the bakery's line order, or, as with ARINC 653, OSEK and Ravenscar, which arrived \
+      first. So the bakery says (LN-1512): `above: throttle_actuator,` in `idle_control`'s \
+      block puts `idle_control` first. Three or more of one deadline are a line, each above \
+      the next. The deadlines are compared in the clock's unit, so `1__milliseconds_i` and \
+      `1_000__microseconds_i` are one deadline.\n\
+      Fix: write `above` in each one's block but the last, naming the next; or give them \
+      different deadlines, if the system means that.",
+    ),
+    (
+        "L1271",
+        "An `above` that orders nothing",
+        "`above: other_task,` orders two tasks of one program with one deadline (LN-1512). It \
+      names another task, interrupt, or health step of the same program, of the same class \
+      (every interrupt is above every task already) and the same deadline (a shorter deadline \
+      is above already), and the tasks it orders form a line, with no loop: `a` above `b` \
+      and `b` above `a` orders neither.\n\
+      Fix: name the task of the same deadline that comes next, or remove `above`.",
+    ),
+    (
+        "L1360",
+        "A link's end that names no connection",
+        "A `link` block joins a shared value or channel of one program with tasks to one of \
+      another (LN-1360), a value one ECU sends another over a bus: `link demand {` with \
+      `from: ecus::brake::demand__percent_i_shared,`, `to: \
+      ecus::engine::demand__percent_i_shared,`, and `latency: 2__milliseconds_i,`, how long \
+      after the writer publishes or sends a value it arrives. Each end is a program's path \
+      and its connection's name, joined by `::`. The program \
+      is a `program` block with a `clock`, and the connection its own `shared` or `channel` \
+      block, which its steps use by name; a device is not linked. `to: outside,` says the \
+      world outside the project reads it (LN-2163); a value the world outside writes is \
+      `outside: true,` in its reader's block, not a link `from: outside`.\n\
+      Fix: name a connection the program's bakery blocks declare.",
+    ),
+    (
+        "L1361",
+        "A link's two ends that disagree",
+        "A link's two ends are one value seen from two programs (LN-1360), so they agree in \
+      everything: they have one name, which says what they carry and whether they are a \
+      shared value or a channel, and the steps of both programs declare one range, the \
+      writer proving each value it sends is in it and the reader relying on it (LN-1263). \
+      The range is checked by compiling the program at the other end too, so `lane check` \
+      of either program finds it.\n\
+      Fix: name both ends alike, and declare one range on every step's parameter in both \
+      programs.",
+    ),
+    (
+        "L1362",
+        "A link that joins what can't be joined",
+        "A link is the one writer of its reading end (LN-502), and the reader of its writing \
+      end. So its reading end is not also the end of another link, nor `outside: true`, \
+      and no step of the reading program writes it (L0856); its writing end is written by \
+      a step (L0857). A link joins two programs: within one, steps share a connection by \
+      its name alone.\n\
+      Fix: remove the second link, the `outside`, or the step's write.",
+    ),
+    (
+        "L1363",
+        "A test program that can't run another program beside the one it tests",
+        "A test program's block may name a second program to run beside the one it tests, \
+      `with: ecus::brake,` (LN-2164): its scenario then drives both in one logical time, \
+      each on a VM of its own, every value crossing its link after the link's latency. The \
+      program named is another program with tasks, joined to the tested one by a `link`, \
+      that checks on its own, and whose clock counts the same unit. It writes its end of \
+      each link, so the scenario writes none of those (without `with`, the scenario plays \
+      that program and writes them, as it writes a value from outside).\n\
+      Fix: link the two programs, fix the other program's errors, or remove `with`.",
     ),
     (
         "L0864",
@@ -3666,10 +3742,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       senders), and T_j a higher task's period or separation. Priorities come from \
       deadlines, every interrupt first (LN-506). This task's response time may be longer \
       than its deadline (R115). Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: give the task a longer deadline (at most its period), or the tasks above it \
       smaller budgets or longer periods or separations.",
@@ -3684,10 +3760,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`cycles_per__microseconds: 100,` in a `target` block). The kernel stops a job that \
       runs past its budget (LN-508), so a step whose WCET is longer may be stopped on its \
       longest path. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: give the task a larger budget in the bakery, or make the step do less on its \
       longest path (`lane timing` lists its loops and their bounds).",
@@ -3703,10 +3779,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       at most its stated depth (R5). A loop with none of these, an array whose size isn't \
       known when compiling, or a jump the analysis can't follow leaves the step's WCET with \
       no bound, and the message names it. Where each is reported (LN-1310): `lane timing` reports L0873 to L0875, as \
-      warnings, and as errors with `--proven`; `lane check` reports L0875 alone, which \
-      needs no timing model, a warning, and an error with `lane check --proven`; a proven \
-      build (`lane build --proven`) refuses all three. Native code doesn't run tasks yet \
-      (L0701), so today `lane build --proven` reports them, then refuses the program for \
+      warnings, and as errors with `--checks none`; `lane check` reports L0875 alone, which \
+      needs no timing model, a warning, and an error with `lane check --checks none`; a proven \
+      build (`lane build --checks none`) refuses all three. Native code doesn't run tasks yet \
+      (L0701), so today `lane build --checks none` reports them, then refuses the program for \
       that.\n\
       Fix: write the loop's measure first in its block, `-- decreases ...;`, or bound it \
       with `.restarts() < N`, or give the array a fixed size.",
@@ -3864,19 +3940,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0853",
         "Unproven check in a proven build",
-        "A proven build (`lane build --proven`, or `lane check --proven --main \
-      <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
+        "A proven build (`lane build --checks none`, or `lane check --checks none \
+      --main <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
       be proven never to fail, so it is left out of the code (R100). This one remains, so \
       the build is refused and nothing is written. The message gives the check's kind \
       (range, bounds, overflow, division, length, file, contract, ...), its code (L1020, \
       L1001, L1009, ...), and why it couldn't be proven; for a range check, the stored \
       value's interval against the declared range, as `lane ranges` shows it. A statement \
-      that stops every time it runs is listed too. A development build (without \
-      `--proven`) keeps these checks and runs as before; `lane build --listing` shows \
+      that stops every time it runs is listed too. A development build (with \
+      `--checks needed`) keeps these checks and runs as before; `lane build --listing` shows \
       every check kept or left out. With `--format json` each is a JSON diagnostic.\n\
       Fix: make the check provable (a range that proves the value fits, an index the \
       compiler can prove inside the array, a divisor whose range excludes zero), or keep \
-      developing without `--proven`. Overflow checks stay until results are proven to \
+      developing with `--checks needed`. Overflow checks stay until results are proven to \
       fit from the operands' ranges (R86).",
     ),
     (
@@ -4119,7 +4195,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       itself, as IEEE 754 says. The check is left out where the operand's form shows it is \
       never below zero (a square `x * x`, a sum, product or quotient of such values, a \
       module constant at least zero, or another square root), since floats have no ranges \
-      yet (LN-623); a `--proven` build refuses any other (L0853). Compared: C's `sqrt` \
+      yet (LN-623); a `--checks none` build refuses any other (L0853). Compared: C's `sqrt` \
       returns NaN and may set `errno`, Rust's `f64::sqrt` returns NaN, and Ada raises \
       `Argument_Error`, a stop as here; SPARK must prove the operand at least zero.",
     ),
@@ -4132,8 +4208,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       its range gives: `range 0 .. 120` is 7 bits. A float (`_f`) is refused: \
       floating-point logic is large and slow in an FPGA, and fixed point does the same \
       work exactly with a shift or a constant multiplier (LN-108), so the FPGA target \
-      starts without floats, as the owner decided. Text, collections, records and \
-      outcomes, and nullable values are not built on the FPGA target yet.\n\
+      starts without floats, as the owner decided. Records are a wire per field. Text, \
+      collections, outcomes, arrays of records, and nullable values are not built on \
+      the FPGA target yet.\n\
       Fix: hold the value in fixed point (`x__volts_q range 0.0 .. 10.0__volts_q delta \
       1/256`), or keep the work that needs the float on a processor and pass the FPGA \
       only numbers it holds. Compared: Vitis HLS and Intel HLS synthesize C floats \
@@ -4145,14 +4222,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An operation the FPGA target doesn't build yet",
         "`lane fpga` synthesizes one pure function: arithmetic, comparisons, `if` and \
       `else if`, `on` over a choice, calls of other functions (inlined), loops (a state \
-      machine, one clock cycle a pass), and local arrays (registers). It refuses what \
-      has no hardware form yet: a procedure, or a call of one (a procedure may read and \
-      write files), input and output, views of arrays and whole-array operations, an \
-      array as the top function's parameter or result, a module-level variable, and a \
-      shift by an amount not known when compiling. The message names what was found.\n\
+      machine, one clock cycle a pass), local arrays (registers), and records. It \
+      refuses what has no hardware form yet: a procedure, or a call of one (a procedure \
+      may read and write files), input and output, views of arrays and whole-array \
+      operations, a module-level variable, and a shift by an amount not known when \
+      compiling. The message names what was found.\n\
       Fix: move the work out of the function to synthesize, or write it with what the \
-      FPGA target builds: a top function's array parameter can be single values, \
-      one per element.",
+      FPGA target builds.",
     ),
     (
         "L1202",
@@ -4188,14 +4264,98 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1205",
         "A proven FPGA build with a check left",
-        "`lane fpga --proven` builds hardware with no run-time check: every check the \
+        "`lane fpga --checks none` builds hardware with no run-time check: every check the \
       ranges can't prove, and every proof line, would be a `fault__flag` output, and a \
       proven build (R115) has none. This error lists the checks the hardware would \
       still carry: a division whose divisor can be 0, a store outside a range, an \
       index outside its array.\n\
       Fix: prove each check, as for a proven processor build (guard the division, \
-      narrow the range, add a `requires`), or build without `--proven`, which keeps \
+      narrow the range, add a `requires`), or build with `--checks needed`, which keeps \
       them as `fault__flag`: a sticky output set when one fails, the result then 0.",
+    ),
+    (
+        "L1206",
+        "An array at the FPGA ports with no size",
+        "An array parameter or result of the function `lane fpga` synthesizes is a \
+      memory inside the module, with a port to load it before `start__flag` (an \
+      address, the data, and a write flag) or to read the result after `done__flag`. \
+      Its size sets the memory and the address width, so it must be known when \
+      compiling. A parameter is written `xs__count_i[]`, any length (R75), so the FPGA \
+      target takes the size from a `-- requires xs__count_i.capacity() == 8__count_i;` \
+      line; with none, or with a size that is only a bound (`<=`), it can't build the \
+      port. An array inside a record at the ports is refused too: the memory port \
+      belongs to a parameter or the result itself.\n\
+      Fix: add the `requires` line with `==`, or pass the array's elements as \
+      parameters. Compared: Vitis HLS needs a constant array size at a port as well \
+      (an `ap_memory` or BRAM interface has a fixed depth); Clash's `Vec n` carries \
+      its length in the type.",
+    ),
+    (
+        "L1207",
+        "A block RAM array used in a way it can't be",
+        "On the FPGA target an array of 64 elements or more (`--ram-from` sets the \
+      number) is a block RAM: one element read and one written a clock cycle, a read \
+      giving its value a cycle later. So it starts from a fill, `{ all := 0 }`, which \
+      takes one cycle an element, and it can't be copied whole in one step: a list \
+      literal, a copy of another array, or two paths that meet with different arrays \
+      in one place would each need every element at once.\n\
+      Fix: start the array from a fill and copy into it an element at a time in a \
+      loop, or keep it in registers with a higher `--ram-from`. Compared: Vitis HLS \
+      copies an array into block RAM with a loop it schedules itself; Clash's \
+      `blockRam` starts from a list given when compiling (an initial value of the \
+      memory, which Lane's fill is when it is a constant).",
+    ),
+    (
+        "L1208",
+        "A loop that can't be unrolled",
+        "`lane fpga --unroll <loop>` asks for a loop to be unrolled on the FPGA: logic \
+      for every pass, in one clock cycle, with no state. That needs a count known \
+      when compiling, or a bound on it (a loop to `n__count_i` with `n__count_i range \
+      0 .. 20__count_i` unrolls to 20 passes, each chosen by `n__count_i`). A loop \
+      whose bound the circuit's widths give only loosely, such as one counting \
+      `m__count_i` down by 1 from `range 0 .. 100_000__count_i`, would be 100,000 \
+      copies of its logic, so it is refused after 4,096 passes; so is `--unroll` \
+      with a name that is no loop of the program.\n\
+      Fix: unroll only a counted loop or a for-each, or leave the loop a state \
+      machine, one cycle a pass. Compared: Vitis HLS's `#pragma HLS unroll` needs a \
+      constant trip count to unroll fully and otherwise unrolls partly; Chisel \
+      unrolls every Scala `for` because it runs when the circuit is built.",
+    ),
+    (
+        "L1209",
+        "A task system the FPGA target can't build yet",
+        "`lane fpga <file>` with no `--top`, on a program whose bakery block has \
+      tasks, builds them as one FPGA module: each task's step a module of its own, \
+      run as a process started by its release; shared values as registers that \
+      follow logical execution time; channels as FIFOs of their declared capacity; \
+      and time as `tick__flag`, set for one clock cycle each unit of the program's \
+      clock. It builds periodic tasks, event tasks on a channel, interrupts \
+      raised by `<task>__raise__flag`, and a health step told of early \
+      interrupts, overruns and first drops; each connection with one writer, a step \
+      whose state, item and connections hold single values (the health step's \
+      `task_fault` a value a field), and a deadline no longer than the period. \
+      Refused for now: a device register, a connection two tasks \
+      write (`items__count_i_channel` sent on by `producer` and `producer_too`), \
+      a record or array as another step's state or item, and block RAM in a \
+      step.\n\
+      Fix: give each connection one writer task, or build the program for a \
+      processor. Compared: Vitis HLS's dataflow regions connect processes by \
+      FIFOs with one writer and one reader each, as Kahn process networks do; \
+      Bluespec's FIFOs allow several writers by its rules' scheduling, which \
+      Lane would have to make explicit.",
+    ),
+    (
+        "L1210",
+        "VHDL for a task system isn't built yet",
+        "`lane fpga <file> --vhdl --top <function>` writes one function as \
+      VHDL-2008 for an FPGA, the same circuit as the Verilog: a state machine for a loop, \
+      block RAM, arrays and records at the ports. A program's task system \
+      (`lane fpga <file>` with no `--top`) is written as Verilog only, for now: \
+      `lane fpga sensors.lane --vhdl` is refused.\n\
+      Fix: build the task system as Verilog, which most VHDL tools take as \
+      one part of a mixed-language design. \
+      Compared: Clash and SpinalHDL write either language from one design; \
+      Vitis HLS writes both at once.",
     ),
     (
         "L0861",
@@ -4230,7 +4390,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0872",
         "Built-in not allowed in a proven build",
-        "A proven build (`--proven`, R115) allows no built-in that stops the program when \
+        "A proven build (`--checks none`, R115) allows no built-in that stops the program when \
       the world outside fails it (LN-223): `read_file` and `file_length` stop when a file \
       can't be read, and `argument(position)` when an argument is longer than 65_536 \
       bytes. Such a failure is not a check the compiler could prove never fails; it \
@@ -4490,6 +4650,71 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the lower-case name, and the formatter will enforce it.",
     ),
     (
+        "L1380",
+        "Keyword casing",
+        "Keywords are written in lower case (R93, LN-1481): `true`, `if`, `end`, `requires`. \
+      Keywords ignore case as names do (R28), so `True` is still `true` and the program \
+      means the same; a capital is a style warning, as a name's case is (L0901, L0902, \
+      L0906), and its help gives the lower-case word. A word that isn't a keyword where it \
+      stands (`requires` outside a proof line) is a name, and is not warned of here. \
+      Elsewhere: Ada and Pascal ignore a keyword's case and say nothing; C, Rust and Python \
+      are case-sensitive, so `True` is another word from `true` (in Python it is the \
+      literal, and `true` a name); Lane keeps Ada's reading \
+      and warns, so one spelling is seen everywhere.",
+    ),
+    (
+        "L1381",
+        "A module path no `use` line imports",
+        "A name may be qualified by the module it is imported from, `parsing::f(x)` or \
+      `common::parsing::f(x)` (LN-006): the path before the item's name is the end of a \
+      module path one of the file's `use` lines imports (`use local common::parsing { f };`, \
+      or for a library `use lib geodesy::distance { ... }`, so `distance::`). This path is \
+      the end of none, so it names no module the file knows. The qualified name means \
+      exactly what the name alone means; it says where the item comes from, and imports \
+      nothing.\n\
+      Fix: import the item on a `use` line, and qualify it by that line's module, or write \
+      the name alone. Elsewhere: Rust's `use common::parsing;` then `parsing::f()` makes \
+      every public item reachable through the module; Ada's `with Parsing;` then \
+      `Parsing.F (X)` does the same. Lane lists each item it imports (R26), so the path is \
+      a reminder at the call, never a way in.",
+    ),
+    (
+        "L1382",
+        "A module path two `use` lines end in",
+        "A qualified name's path is the end of the module path of more than one of the \
+      file's `use` lines (LN-006): `parsing::f(x)` with both `use local a::parsing { ... };` \
+      and `use local b::parsing { ... };`. The path must name one module.\n\
+      Fix: write more of the path, `a::parsing::f(x)`.",
+    ),
+    (
+        "L1383",
+        "A qualified item not on its module's `use` line",
+        "The module a qualified name's path names is imported, but its `use` line doesn't \
+      list the item (LN-006): every imported item is listed (R26), qualified or not, so \
+      `parsing::helper()` needs `helper` in `use local common::parsing { ..., helper };`. \
+      An item renamed with `as` (LN-668) is qualified by its new name, its only name in the \
+      file: after `{ digit_value__count_i as value_of__count_i }`, write \
+      `parsing::value_of__count_i(c)`.\n\
+      Fix: add the item to the line's list, or write the name the file knows it by.",
+    ),
+    (
+        "L1384",
+        "A type's new name that can't be used",
+        "A type imported from a module's `.liner` may be renamed on its `use` line, `use \
+      local common::parsing { text_span as span };` (LN-1340), and then every name in the \
+      file whose unit is the type is written with the new name: `first__span`, \
+      `parsed__span` for a routine giving one, `spans__span_queue`, and a choice's members \
+      (`PARK__GEAR` after `gear_state as gear`). Before the file is checked, each is mapped \
+      back to the type's own name, so the program has one type with one name. This new \
+      name can't be used: it has `__` (a type's name has none), it is the type's own name, \
+      it is already the new name of another type, or it is a type the file's recipes \
+      declare, which the mapping would hide.\n\
+      Fix: choose another new name, or import the type by its own. Elsewhere: Rust renames \
+      a type freely (`use a::TextSpan as Span;`) and Ada declares a subtype (`subtype Span \
+      is Parsing.Text_Span;`); neither has the type in its values' names, so neither \
+      renames anything else.",
+    ),
+    (
         "L0904",
         "One statement per line",
         "Each statement goes on its own line (R13).",
@@ -4500,13 +4725,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A recipe declares the command line a program takes as a `command` (LN-198): \
       `command head_command {`, then its clauses, then `}`. Its clauses are `summary` \
       and a text (a line of `--help`, as often as needed), `usage_status` and the member \
-      of the main procedure's status that a usage error ends with, `notes` and a block of \
-      texts (lines written after the options in `--help`), and its fields: `option` or \
+      of the main procedure's status that a usage error ends with, `options` and where \
+      options are read (L1247), `notes` and a block of texts (lines written after the \
+      options in `--help`), `unsupported` and a block of names (L1248), and its fields: `option` or \
       `positional`, then a field's line as a record writes it (`lines__count_i range 0 \
       .. 999__count_i`), then a block of the field's clauses. A field's clauses are \
       `short` and `long` (its names, `short \"-n\"`, `long \"--lines\"`), `placeholder` \
       (the value's name in `--help`), `default`, `invalid` (GNU's words for a value that \
-      doesn't read or fit), `obsolete` (GNU's older `-5`), and `help`; a choice option \
+      doesn't read or fit), `obsolete` (GNU's older `-5`), `missing` (L1250), `bare` \
+      (L1252), `hidden` (L1249), and `help`; a choice option \
       lists the members its options choose, each with its own names and help. Each \
       clause ends with a semicolon. The command declares a record of its own name, \
       which no other type may have, and two commands don't share a name. Elsewhere: \
@@ -4519,15 +4746,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A command field the command line can't fill",
         "Each field of a command holds a kind of value the runtime reads from a word \
       (LN-198, LN-1852): a flag (`quiet__flag`, an option with no value: given is true); \
-      a choice, whose members the options choose (the last one given wins); a whole \
+      a choice, whose members the options choose (the last one given wins); an outcome \
+      whose members each give one word, exactly one of whose options is given (L1256); a whole \
       number with a range written in numbers, read in decimal and checked against the \
       range (at most 18 digits); a word, a record of exactly a byte array and a count \
       from 0 to the array's size (`record file_name` with `bytes__byte` and \
       `size__count_i`), as a read's data is; or repeated words, a record of exactly an \
-      array of words and a count from 0 to its size. A flag or a choice is only an option, \
-      never a positional field. A number or a word may be nullable (`width__count_i_n`): \
-      null when not given. Fixed point, floats, text, outcomes, and collections are not \
-      read from the command line yet.",
+      array of words and a count from 0 to its size; repeated numbers, a record of exactly \
+      an array of whole numbers with a range and the same count; a character \
+      (`__character`, one ASCII byte); or a named text type (`type label is text[64__count_i];`, \
+      ASCII, no longer than its capacity). A flag or a choice is only an option, never a \
+      positional field. A number, a word, a character, or a text may be nullable \
+      (`width__count_i_n`): null when not given. Fixed point, floats, outcomes, and \
+      collections are not read from the command line yet (LN-2146).",
     ),
     (
         "L1242",
@@ -4537,9 +4768,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and dashes. Several `long` lines are aliases (`--quiet` and `--silent`). No two \
       options of a command share a name, and none is `--help` or `--version`, which every \
       command with options has, written from its declaration (LN-243). A positional field \
-      has no names. A choice option has no names of its own: each member an option \
-      chooses names it, and is a member of the choice. Long names may be shortened to any \
-      prefix only one option starts with, as GNU's are (LN-241).",
+      has no names. A choice option's members are chosen by options of their own, each \
+      naming it (`ALWAYS__COLOUR_MODE { short \"-a\"; }`), or by the option's own value \
+      when its members have `value` words (L1253). An option with only `obsolete` has no \
+      name: it is read only as `-5`. Long names may be shortened to any prefix only one \
+      option starts with, as GNU's are (LN-241).",
     ),
     (
         "L1243",
@@ -4550,7 +4783,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `default` and a text no longer than its array, or is nullable; repeated words \
       start with none, or with the `default` word when none is given (`default \"-\"`, \
       as `head` reads standard input). A positional number or word with no default and \
-      not nullable must be given. `obsolete` belongs to one whole-number option of a \
+      not nullable must be given; an option like it must say GNU's words for leaving it \
+      out, `missing \"...\"` (L1250). `obsolete` belongs to one whole-number option of a \
       command: `obsolete \"-NUM\"` reads a word `-5` as that option with 5, as GNU's \
       `head -5` does.",
     ),
@@ -4584,6 +4818,106 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       no sizes or range. A procedure with a command parameter that nothing calls is a \
       main procedure: the compiler writes the reading of the command line in its place, \
       and calls it, renamed with `_with_arguments`, with the record filled.",
+    ),
+    (
+        "L1247",
+        "Where a command reads options",
+        "A command reads options anywhere before `--`, as GNU's `getopt_long` does, unless \
+      it says otherwise once: `options before operands;` stops at the first positional \
+      word, so `tr o -d` reads `-d` as a set, as GNU's `tr` does (LN-2121); `options \
+      none;` reads none, so every word, `--help` too, is a positional word, as GNU's \
+      `echo` reads them, and the command declares no option (LN-2124). Every other command \
+      has `--help` and `--version`, even with no option of its own. Elsewhere: getopt's \
+      `+` and Python's `argparse.REMAINDER` stop at the first operand, Go's `flag` always \
+      does, and `clap` has `trailing_var_arg`; Lane writes the choice in the command.",
+    ),
+    (
+        "L1248",
+        "An `unsupported` block",
+        "`unsupported { short \"-z\"; long \"--zero-terminated\"; }` names options GNU's \
+      tool has and this one doesn't build yet (LN-2123). The command knows the names, so a \
+      shortened long name is ambiguous as it is in GNU (`--qui` with `--quiet` and \
+      `--quilt`), and each is refused with \"PROGRAM: option -z is not supported yet\" and \
+      the usage status, never read as an unknown option or a file. The block lists names \
+      only, at least one, and they are not in `--help`.",
+    ),
+    (
+        "L1249",
+        "A hidden field",
+        "`hidden;` leaves a positional field out of `--help`'s usage line, for words a tool \
+      takes and ignores, as GNU's `pwd` ignores its operands with a warning. Only a \
+      positional field is hidden: an option not built yet is named in `unsupported` \
+      instead.",
+    ),
+    (
+        "L1250",
+        "An option that must be given",
+        "`missing \"you must specify a list of bytes, characters, or fields\";` makes an option \
+      one that must be given (LN-1854): leaving it out is a usage error with these words, \
+      GNU's, then the \"Try\" line, checked once every option is read and before the \
+      positional words are counted. Only an option with one value and no default, not \
+      nullable, is required: a number, a word, a character, or a text. A flag, a choice, \
+      and a list may always be left out, and a positional field with no default is already \
+      required (\"missing operand\"). Elsewhere: `clap` has `required = true`, `argparse` \
+      `required=True`, and GNU's `getopt` none, so each tool checks by hand.",
+    ),
+    (
+        "L1252",
+        "A value that may be left off",
+        "`bare VALUE;` lets an option's value be left off, as getopt's optional arguments \
+      (`od -w`, `split --numeric-suffixes`): `-w` alone takes VALUE and `-w8` takes 8; \
+      `--width` alone takes VALUE and `--width=8` takes 8. A value is then never taken from \
+      the next word, so `-w 8` is `-w` and a positional word `8`, as in GNU. `--help` writes \
+      it `-w[N]` or `--width[=N]`. Only an option with a value has one, and it fits the \
+      field: a number in its range, a text no longer than its word, one character, a \
+      member of a choice.",
+    ),
+    (
+        "L1253",
+        "A choice option that takes a value",
+        "A choice option with names of its own takes a value that names a member, as GNU's \
+      `numfmt --to=si` and `ls --format=long`: each member lists the words that choose it, \
+      `SI__SCALE { value \"si\"; }`, and may also have options of its own (`-l` for \
+      `--format=long`), the last one given winning. The value is read as GNU's `argmatch` \
+      reads it: the word itself, else the start of one member's words (`--to=i` starts \
+      `iec` and `iec-i`, so it is ambiguous). Anything else is GNU's usage error \"invalid \
+      argument 'x' for '--to'\" (or \"ambiguous argument\"), then \"Valid arguments are:\" and \
+      the words, a member's words on one line, then the \"Try\" line, as soon as the option \
+      is read. Names on a choice option need a member with a `value`, values need the \
+      option's names, and a value is a word of ASCII letters, digits, and signs that no \
+      other member has (LN-2154).",
+    ),
+    (
+        "L1254",
+        "Options that add a word to a list",
+        "`adds \"x2\" { short \"-x\"; }` on an option that holds a list of words makes `-x` \
+      add the word `x2` to that list, in order with the option's own values, as GNU's \
+      `od -x` is `od -t x2`: `od -x -t c` gives the list `x2`, `c`. Only a list of words \
+      has `adds`, the word fits its word record, and an option (a `short` or a `long`) adds \
+      it. `--help` writes the line as \"same as -t x2\" unless it has a `help` (LN-2155).",
+    ),
+    (
+        "L1255",
+        "An option that chooses a member of another field",
+        "`chooses BYTES__TAIL_UNIT;` on an option sets the command's choice option that \
+      has the member `BYTES__TAIL_UNIT` each time the option is given, so the last of \
+      several such options wins, as GNU's tools read them: `tail -n 5 -c 3` counts bytes \
+      and `tail -c 3 -n 5` lines; `md5sum -t --tag` works and `md5sum --tag -t` is refused. \
+      The member belongs to exactly one choice option of the command, which then needs \
+      no options of its own (`option unit__tail_unit { default LINES__TAIL_UNIT; }`). A \
+      positional field, or a choice option itself, has no `chooses`, and an option \
+      chooses one member (LN-2157).",
+    ),
+    (
+        "L1256",
+        "An outcome option",
+        "An option whose type is an outcome takes exactly one of its members' options, as \
+      GNU's `cut -b | -c | -f`: each member gives one word (`BYTES__CUT_SELECTION gives \
+      list__file_name`) and lists the options that give it, with a `placeholder`; the \
+      option says `missing \"...\"`, GNU's words when none is given, and may say \
+      `conflict \"...\"`, GNU's words when a second is given (else the last one wins). \
+      The program reads the word in the member's `on` branch. `conflict` is only for an \
+      outcome option, which has no default (LN-2146).",
     ),
     (
         "L1259",
@@ -4656,6 +4990,58 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       memory (16 bytes a step natively, R5). A budget worked out while the program runs, \
       or one out of that range, is refused: write a constant, \
       `find_backtracking_basic(PATTERN, 10_000__count_i)`.",
+    ),
+    (
+        "L1225",
+        "A pattern compiler called without one pattern",
+        "`compile_basic`, `compile_extended`, `compile_backtracking_basic` and \
+      `compile_backtracking_extended` compile a pattern known only when the program runs \
+      (LN-1836), and take exactly one: the pattern, as text or bytes. \
+      `compile_extended(argument(1__count_i))` gives a `pattern_result`: \
+      `COMPILED__PATTERN_RESULT` with the `compiled__compiled_pattern` to search with, or \
+      `MALFORMED__PATTERN_RESULT` with why (`error__pattern_error`) and where \
+      (`error_at__index_i`).",
+    ),
+    (
+        "L1226",
+        "A compiled pattern made other than by compiling",
+        "A `compiled_pattern` holds the program the searches run, as it is: `find_compiled` \
+      trusts it to stay inside its own instructions and captures. So only the pattern \
+      compilers make one (`compile_basic` and the others, LN-1836): a record literal of \
+      `compiled_pattern` is refused, and an assignment into one's fields, as \
+      `p__compiled_pattern.groups__count_i := 2__count_i;` is this error. A compiled \
+      pattern may be read (`p__compiled_pattern.groups__count_i`), copied whole, passed, \
+      and stored in a record or an array.",
+    ),
+    (
+        "L1227",
+        "A compiled search without a compiled pattern",
+        "`t.find_compiled(p)`, `t.find_backtracking_compiled(p, BUDGET__COUNT_I)` and \
+      `t.matches_compiled(p)` search with a pattern compiled while the program runs \
+      (LN-1836): `p` is a `compiled_pattern`, from `compile_basic(pattern)` or another \
+      compiler's `COMPILED__PATTERN_RESULT`. A pattern known when compiling is searched by \
+      `find_basic`, `find_extended` and `matches_basic` instead, which check it then.",
+    ),
+    (
+        "L1060",
+        "A compiled pattern with no program the searches can run",
+        "A stop when a search reads a `compiled_pattern` whose program is not one the \
+      pattern compilers make: an instruction count outside 1 to 4096, or an operand that \
+      would reach outside the program or its captures. Only the compilers make a compiled \
+      pattern (L1226), so this stop means a fault in the compiler or the memory under it: \
+      please report it, with the pattern. The VM checks each instruction as it reads the \
+      program.",
+    ),
+    (
+        "L1061",
+        "A back-reference searched without backtracking",
+        "`find_compiled` and `matches_compiled` never backtrack, so they can't match a \
+      back-reference (`\\1`), and stop on a compiled pattern that holds one. \
+      `compile_basic` and `compile_extended` refuse a back-reference \
+      (`BACK_REFERENCE__PATTERN_ERROR`), so their patterns never stop here; a pattern from \
+      `compile_backtracking_basic` or `compile_backtracking_extended` may hold one, which \
+      `p.back_references__flag` tells: search such a pattern with \
+      `find_backtracking_compiled(p, BUDGET__COUNT_I)`, whose budget bounds its time.",
     ),
 ];
 

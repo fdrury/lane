@@ -54,10 +54,12 @@ pub struct Bakery {
     pub limits: Limits,
     pub lints: Lints,
     /// Tasks and interrupt handlers (LN-500, LN-501, LN-507), in bakery
-    /// order, which breaks ties between equal deadlines (LN-506).
+    /// order; two with one deadline are ordered by `above` (LN-1512).
     pub tasks: Vec<Task>,
     /// Shared values and channels (LN-502), in bakery order.
     pub connections: Vec<Connection>,
+    /// Connections between two programs (LN-1360), in bakery order.
+    pub links: Vec<Link>,
 }
 
 impl Bakery {
@@ -145,6 +147,10 @@ pub struct Task {
     pub release: Release,
     /// At most the period or separation; priorities come from it (LN-506).
     pub deadline: Duration,
+    /// The task of the same deadline this one is above (LN-1512):
+    /// `above: throttle_actuator,`. Two tasks with one deadline are an
+    /// error unless `above` orders them.
+    pub above: Option<Written<String>>,
     /// The longest a job may run (LN-510); enforced by the kernel.
     pub budget: Duration,
 }
@@ -190,6 +196,22 @@ pub struct Connection {
     /// A device's register in the program's target file (LN-561): `device
     /// control__timer1_control_device { register: timer1_control, }`.
     pub register: Option<Written<String>>,
+}
+
+/// `link demand { from: ecus::brake::demand__percent_i_shared, to:
+/// ecus::engine::demand__percent_i_shared, latency: 2__milliseconds_i, }`
+/// (LN-1360): a shared value or channel of one program, carried to the
+/// one of the same name in another (`tasks/link.rs`), or `to: outside,`
+/// the world outside the project (LN-2163).
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub name: Written<String>,
+    /// The writing end: a program's path and its connection's name.
+    pub from: Written<String>,
+    /// The reading end, or `outside`.
+    pub to: Written<String>,
+    /// How long after the writer publishes or sends a value it arrives.
+    pub latency: Duration,
 }
 
 /// `project flight_log { version: "1.4.0", lane: "0.0.1", }`.
@@ -359,6 +381,9 @@ pub struct Program {
     /// A program with devices names the target it runs on (LN-560), whose
     /// `chip` says where each register is.
     pub target: Option<Written<String>>,
+    /// A test program may run a program linked to the one it tests beside
+    /// it (LN-2164): `with: ecus::brake,`.
+    pub with: Option<Written<String>>,
     /// The program's other starts, each with a short name (LN-1107):
     /// `main_example: example,` and `test_check: check__verdict,`, in
     /// bakery order. `--main check` runs the one named `check`, and `lane
@@ -681,11 +706,12 @@ impl Reader<'_> {
         self.next();
         let mut parts = vec![w];
         let mut span = first.span;
-        while self.peek().tok == Tok::Colon {
+        // The lexer reads `::` with no space as one token (LN-006); two
+        // colons with a space between them are an error.
+        while matches!(self.peek().tok, Tok::Colon | Tok::PathSep) {
             let a = self.next();
-            let b = self.next();
-            let adjacent =
-                b.tok == Tok::Colon && b.span.line == a.span.line && b.span.col == a.span.col + 1;
+            let adjacent = a.tok == Tok::PathSep;
+            let b = if adjacent { a.clone() } else { self.next() };
             if !adjacent {
                 self.error(
                     a.span,
@@ -741,6 +767,8 @@ impl Reader<'_> {
             // A target file's register names the boundary of its encodings
             // (LN-560), `encoding: timer1_control,`.
             Tok::Keyword(Kw::Encoding) => "encoding".to_string(),
+            // A link's reading end (LN-1360), `to: ecus::engine::...,`.
+            Tok::Keyword(Kw::To) => "to".to_string(),
             Tok::Error => {
                 self.skip_pair();
                 return None;
@@ -782,6 +810,8 @@ impl Reader<'_> {
             return None;
         }
         let v = self.next();
+        // A path's span runs to its last part (LN-1360).
+        let mut end = v.span;
         let value = match &v.tok {
             Tok::Str(s) => Value::Text(s.clone()),
             Tok::Int(s) => match s.replace('_', "").parse::<u64>() {
@@ -805,22 +835,16 @@ impl Reader<'_> {
             Tok::Ident(s) => {
                 // A program's path, `program: ecus::brake,` (LN-1261).
                 let mut name = s.to_ascii_lowercase();
-                while self.peek().tok == Tok::Colon {
-                    let a = self.peek().clone();
-                    let b = self.toks.get(self.pos + 1).cloned();
-                    let adjacent = b.as_ref().is_some_and(|b| {
-                        b.tok == Tok::Colon
-                            && b.span.line == a.span.line
-                            && b.span.col == a.span.col + 1
-                    });
-                    let part = self.toks.get(self.pos + 2).and_then(|t| match &t.tok {
+                while self.peek().tok == Tok::PathSep {
+                    let part = self.toks.get(self.pos + 1).and_then(|t| match &t.tok {
                         Tok::Ident(p) => Some(p.to_ascii_lowercase()),
                         _ => None,
                     });
-                    let (true, Some(part)) = (adjacent, part) else {
+                    let Some(part) = part else {
                         break;
                     };
-                    self.pos += 3;
+                    end = self.toks[self.pos + 1].span;
+                    self.pos += 2;
                     name = format!("{name}::{part}");
                 }
                 Value::Name(name)
@@ -854,7 +878,7 @@ impl Reader<'_> {
         };
         let value = Written {
             value,
-            span: v.span,
+            span: v.span.to(end),
         };
         let comma = self.peek().clone();
         if comma.tok == Tok::Comma {
@@ -1019,6 +1043,7 @@ const KINDS: &[Kind] = &[
             key("main", Want::Name),
             key("clock", Want::Name),
             key("tests", Want::Name),
+            key("with", Want::Name),
             key("target", Want::Name),
             key(START, Want::Start),
             key(TEST, Want::Start),
@@ -1066,6 +1091,7 @@ const KINDS: &[Kind] = &[
             key("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     Kind {
@@ -1080,6 +1106,7 @@ const KINDS: &[Kind] = &[
             required("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     // The health step (LN-508, section 4.4 of the proposal): an event
@@ -1099,6 +1126,7 @@ const KINDS: &[Kind] = &[
             required("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     Kind {
@@ -1119,6 +1147,18 @@ const KINDS: &[Kind] = &[
             required("program", Want::Name),
             required("capacity", Want::Number(1, CHANNEL_MAX)),
             key("outside", Want::Flag),
+        ],
+    },
+    // A connection between two programs (LN-1360): both ends and the
+    // medium; `tasks/link.rs`.
+    Kind {
+        name: "link",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("from", Want::Name),
+            required("to", Want::Name),
+            required("latency", Want::Duration(1)),
         ],
     },
     // A memory-mapped register, wired to the step parameter of the same
@@ -1189,7 +1229,7 @@ fn unit_in_key<'a>(kind: &Kind, written: &'a str) -> Option<(&'static str, &'a s
 /// Kinds that are not blocks, and why.
 fn not_a_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "profile" => "there are two profiles only, development and proven, chosen by `--proven`; the target is chosen by `--target` from the `target` blocks (LN-524)",
+        "profile" => "there are two profiles only, development and proven, chosen by `--checks none`; the target is chosen by `--target` from the `target` blocks (LN-524)",
         "partition" | "schedule" | "table" => "partitions and time tables come after fixed priorities, with the same steps (LN-505)",
         "health" => "the health step, told of overruns and of a channel's first drop (LN-504, LN-508), is not built yet",
         "variant" | "workspace" | "double" => "variants, test doubles, and workspaces come later (R34)",
@@ -1400,7 +1440,7 @@ impl Checker {
                     Some(why) => why.to_string(),
                     None => match nearest(&b.kind.value, KINDS.iter().map(|k| k.name)) {
                         Some(n) => format!("did you mean `{n}`?"),
-                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, health, shared, channel, and device".to_string(),
+                        None => "the kinds are project, dependency, format, target, program, limits, lints, task, interrupt, health, shared, channel, link, and device".to_string(),
                     },
                 };
                 self.form(
@@ -1548,12 +1588,16 @@ impl Checker {
                             None => "a cost names an IR opcode, as `lane ir` writes it: `cost_div: 40,`".to_string(),
                         }
                     }
-                    _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, ties in bakery order, every interrupt above every task (LN-506)".to_string(),
+                    _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, every interrupt above every task (LN-506); of two with one deadline, `above: other_task,` says which comes first (LN-1512)".to_string(),
                     _ if p.key.value == "core" => "one core first: multicore, each task on a fixed core, comes after (LN-505)".to_string(),
                     // A connection written by another program of the
                     // project (one ECU's value sent to another): a decision
                     // (LN-1360), not built.
-                    _ if matches!(kind.name, "shared" | "channel") && matches!(p.key.value.as_str(), "from" | "to") => "a connection between two programs of the project is not built yet (LN-1360): each program's connection belongs to it alone, and one the world outside writes is marked `outside: true,`".to_string(),
+                    _ if matches!(kind.name, "shared" | "channel") && matches!(p.key.value.as_str(), "from" | "to") => "a connection between two programs is a `link` block of its own, naming both ends (LN-1360): `link demand {`, then `    from: ecus::brake::demand__percent_i_shared,`, `    to: ecus::engine::demand__percent_i_shared,`, and `    latency: 2__milliseconds_i,`".to_string(),
+                    // The medium's other fields wait for buses (LN-035).
+                    _ if kind.name == "link" && p.key.value == "frame" => "which frame of which bus carries a link is not built yet (LN-2162): buses and their frames come with registers (LN-035)".to_string(),
+                    _ if kind.name == "link" && p.key.value == "loss" => "how a link loses values, and how a test makes it, is not built yet (LN-2165)".to_string(),
+                    _ if kind.name == "link" && matches!(p.key.value.as_str(), "stale" | "stale_after" | "fresh" | "fresh_within" | "timeout" | "age") => "how a reader learns that a linked value stopped arriving is not built yet (LN-2167)".to_string(),
                     _ if p.key.value.starts_with("period") => {
                         "a periodic task's period is `every`: `every: 5__milliseconds_i,`".to_string()
                     }
@@ -1872,12 +1916,26 @@ impl Checker {
                     clock,
                     tests,
                     target: v.text("target"),
+                    with: v.text("with"),
                     starts,
                 });
             }
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
             "health" => self.health(b, &v),
             "shared" | "channel" | "device" => self.connection(kind.name, b, &v),
+            "link" => {
+                let (Some(from), Some(to), Some(latency)) =
+                    (v.text("from"), v.text("to"), v.duration("latency"))
+                else {
+                    return;
+                };
+                self.bakery.links.push(Link {
+                    name: name.expect("named"),
+                    from,
+                    to,
+                    latency,
+                });
+            }
             "limits" => {
                 let d = Limits::default();
                 self.bakery.limits = Limits {
@@ -2059,6 +2117,7 @@ impl Checker {
             release,
             deadline,
             budget,
+            above: v.text("above"),
         });
     }
 
@@ -2103,6 +2162,7 @@ impl Checker {
             },
             deadline,
             budget,
+            above: v.text("above"),
         });
     }
 
@@ -2305,6 +2365,61 @@ impl Checker {
         for (span, message, help) in later {
             self.form(span, message, help);
         }
+        // LN-1360: the links, and the program a test runs beside the one
+        // it tests (LN-2164).
+        let found = crate::tasks::link::check_bakery(&self.bakery);
+        self.diags.extend(found);
+        let mut with: Vec<(Span, String, String, &'static str)> = Vec::new();
+        for p in &self.bakery.programs {
+            let Some(w) = &p.with else { continue };
+            let Some(t) = &p.tests else {
+                with.push((
+                    w.span,
+                    format!("`{}` runs `{}` with nothing: it tests no program", p.shown(), w.value),
+                    "only a test program runs a program beside the one it tests: `tests: ecus::engine,` and `with: ecus::brake,` (LN-2164)".to_string(),
+                    "L0883",
+                ));
+                continue;
+            };
+            let problem = match self.bakery.program(&w.value) {
+                None => Some(format!(
+                    "`{}` runs with `{}`, and no `program` block is named so",
+                    p.shown(),
+                    w.value
+                )),
+                Some(q) if q.clock.is_none() => Some(format!(
+                    "`{}` runs with `{}`, which has no tasks",
+                    p.shown(),
+                    w.value
+                )),
+                Some(_) if w.value == t.value => Some(format!(
+                    "`{}` tests `{}` and runs with it too",
+                    p.shown(),
+                    w.value
+                )),
+                Some(_) if !crate::tasks::link::joins(&self.bakery, &t.value, &w.value) => {
+                    Some(format!(
+                        "`{}` runs `{}` with `{}`, and no link joins them",
+                        p.shown(),
+                        w.value,
+                        t.value
+                    ))
+                }
+                Some(_) => None,
+            };
+            if let Some(message) = problem {
+                with.push((
+                    w.span,
+                    message,
+                    "a test program runs beside the program it tests another program with tasks that a `link` joins to it, so the values between them cross the link (LN-2164)".to_string(),
+                    "L1363",
+                ));
+            }
+        }
+        for (span, message, help, code) in with {
+            self.diags
+                .push(Diagnostic::error(code, span, message).with_help(help));
+        }
     }
 
     /// A format's options, and whether they suit each other (LN-236).
@@ -2486,6 +2601,13 @@ fn example(kind: &str, key: &str) -> String {
         (_, "on") => "on: faults__fault_event_channel,",
         (_, "capacity") => "capacity: 8,",
         (_, "outside") => "outside: true,",
+        ("link", "from") => "from: ecus::brake::demand__percent_i_shared, (the writing program's path and its connection)",
+        ("link", "to") => "to: ecus::engine::demand__percent_i_shared, (the reading program's, or `outside`)",
+        (_, "latency") => "latency: 2__milliseconds_i,",
+        (_, "with") => "with: ecus::brake, (a program linked to the one it tests, LN-2164)",
+        (_, "above") => {
+            "above: throttle_actuator, (the task of the same deadline this one is above, LN-1512)"
+        }
         (_, "cycles_per") => "cycles_per__microseconds: 100,",
         (_, "cost") => "cost_div: 40,",
         (_, "clock") => "clock: release_microseconds,",
