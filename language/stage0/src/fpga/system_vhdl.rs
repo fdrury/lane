@@ -8,7 +8,7 @@
 use std::fmt::Write;
 
 use super::graph::{self, Kind};
-use super::system::{event_names, state_name, Conn, Step, SystemDesign};
+use super::system::{event_names, sends_of, state_name, Conn, Step, SystemDesign};
 use super::vhdl::{bits, cast, id, port_ty, Ty};
 use super::Port;
 
@@ -749,21 +749,15 @@ impl SystemDesign {
             ));
         }
         for s in &self.steps {
-            let mut sends: Vec<(u32, usize)> = s
-                .design
-                .machine
-                .events
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.send && e.conn as usize == k)
-                .map(|(j, e)| (e.slot, j))
-                .collect();
-            sends.sort();
-            for (_, j) in sends {
-                let e = &s.design.machine.events[j];
+            for slot in sends_of(s, k) {
                 pushes.push((
-                    id(&format!("{}__event{j}__flag", s.task)),
-                    vec![(id(&format!("{}__event{j}", s.task)), port_ty(e.kind))],
+                    id(&format!("{}__event{}__flag", s.task, slot[0])),
+                    slot.iter()
+                        .map(|&j| {
+                            let e = &s.design.machine.events[j];
+                            (id(&format!("{}__event{j}", s.task)), port_ty(e.kind))
+                        })
+                        .collect(),
                 ));
             }
         }

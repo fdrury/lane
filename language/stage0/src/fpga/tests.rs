@@ -1838,6 +1838,12 @@ fn a_clock_target_gives_a_design_with_no_loop_a_clock() {
     let v = d.verilog();
     assert!(d.sequential(), "{v}");
     assert!(v.contains("the splits give it a clock"), "{v}");
+    let t = d.timing.last().unwrap();
+    assert!(
+        t.contains("so the estimate meets it")
+            || t.contains("a part split off the cycle `start__flag` is set"),
+        "{t}"
+    );
     assert!(d.depth().0 < plain.depth().0, "{v}");
     let mut vecs = Vec::new();
     for (x, y) in [(0, 0), (255, 255), (143, 0), (142, 9), (100, 255)] {
@@ -2383,6 +2389,7 @@ fn system_on_hardware(
             "a step's check failed at {t}"
         );
     }
+    let lines = fold_records(sd, &lines);
     // The VHDL, simulated by GHDL on the same schedule, must give the
     // same lines and end with the same flags.
     if let Some((vlines, flags)) = system_in_vhdl(name, sd, outside, end, cycles_per_tick) {
@@ -2573,7 +2580,54 @@ fn system_in_vhdl(
             _ => {}
         }
     }
-    Some((lines, out_flags))
+    Some((fold_records(sd, &lines), out_flags))
+}
+
+/// The lines of a record shared value's fields, seen together, as the
+/// VM writes the record: `pos__spot_shared := spot { x__count_i := 1,
+/// y__count_i := 2 }`.
+fn fold_records(sd: &system::SystemDesign, lines: &str) -> String {
+    let parsed: Vec<(String, String, String)> = lines
+        .lines()
+        .map(|l| {
+            let (head, value) = l.split_once(" := ").unwrap();
+            let (at, name) = head.split_once(": ").unwrap();
+            (at.to_string(), name.to_string(), value.to_string())
+        })
+        .collect();
+    let mut out = String::new();
+    for (at, name, value) in &parsed {
+        let group = sd
+            .records
+            .iter()
+            .find(|r| r.conns.iter().any(|&i| sd.conns[i].name == *name));
+        let Some(r) = group else {
+            out.push_str(&format!("{at}: {name} := {value}\n"));
+            continue;
+        };
+        if sd.conns[r.conns[0]].name != *name {
+            continue;
+        }
+        let parts: Vec<String> = r
+            .conns
+            .iter()
+            .zip(&r.fields)
+            .map(|(&i, f)| {
+                let v = parsed
+                    .iter()
+                    .find(|(a, n, _)| a == at && *n == sd.conns[i].name)
+                    .map_or("?", |p| p.2.as_str());
+                format!("{f} := {v}")
+            })
+            .collect();
+        out.push_str(&format!(
+            "{at}: {} := {} {{ {} }}\n",
+            r.name,
+            r.ty,
+            parts.join(", ")
+        ));
+    }
+    out
 }
 
 /// The VM's lines for the watched shared values, in order.
@@ -2927,6 +2981,196 @@ fn a_task_keeps_a_record_as_its_state() {
         (550, "raw__count_i_shared", 90),
     ];
     if let Some((hw, _)) = system_on_hardware("record-task", &sd, &outside, 800, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const SPOT: &str = "record spot {
+    x__count_i range 0 .. 99__count_i;
+    y__count_i range -50__count_i .. 50__count_i;
+}
+";
+
+const RECORD_SHARED_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared spot__spot_shared {
+    program: sys,
+    initial: HOME__SPOT,
+}
+
+shared echoed__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task mover {
+    program: sys,
+    step: moved,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task echo {
+    program: sys,
+    step: echoed,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const RECORD_SHARED: &str = "constant HOME__SPOT := spot {
+    x__count_i := 1__count_i,
+    y__count_i := -2__count_i,
+};
+
+procedure moved(raw__count_i_shared range 0 .. 255__count_i,
+        echoed__count_i_shared range 0 .. 3__count_i,
+        spot__spot_shared) {
+    constant RAW__COUNT_I := latest(raw__count_i_shared);
+    variable next__spot := HOME__SPOT;
+    next__spot.x__count_i := RAW__COUNT_I rem 100__count_i;
+    next__spot.y__count_i := (RAW__COUNT_I rem 50__count_i) - latest(echoed__count_i_shared);
+    publish(spot__spot_shared, next__spot);
+    return;
+} end moved;
+
+procedure echoed(spot__spot_shared,
+        echoed__count_i_shared range 0 .. 3__count_i) {
+    constant NOW__SPOT := latest(spot__spot_shared);
+    publish(echoed__count_i_shared, NOW__SPOT.x__count_i rem 4__count_i);
+    return;
+} end echoed;
+";
+
+const RECORD_SHARED_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 600__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        spot__spot_shared,
+        echoed__count_i_shared range 0 .. 3__count_i) {
+    watch(spot__spot_shared);
+    watch(echoed__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(150__release_microseconds_i);
+    publish(raw__count_i_shared, 123__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_shared_value_holds_a_record_a_register_a_field() {
+    let dir = task_project(
+        "record-shared",
+        RECORD_SHARED_BAKERY,
+        RECORD_SHARED,
+        RECORD_SHARED_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{SPOT}")).unwrap();
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    assert!(
+        vm.contains(
+            "100 microseconds: spot__spot_shared := spot { x__count_i := 5, y__count_i := 5 }\n"
+        ),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("spot__spot_shared__y__count_i"), "{v}");
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 123),
+    ];
+    if let Some((hw, _)) = system_on_hardware("record-shared", &sd, &outside, 600, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const RECORD_CHANNEL_BAKERY: &str = "channel spots__spot_channel {
+    program: sys,
+    capacity: 2,
+}
+
+shared sum__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+    above: consumer,
+}
+
+task consumer {
+    program: sys,
+    step: consumed__count_i,
+    initial: 0,
+    on: spots__spot_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const RECORD_CHANNEL: &str = "procedure produced__count_i(n__count_i range 0 .. 9__count_i,
+        spots__spot_channel,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 9__count_i {
+    variable item__spot := spot {
+        x__count_i := n__count_i,
+        y__count_i := 0__count_i - n__count_i,
+    };
+    send(spots__spot_channel, item__spot);
+    start context_extra if ((n__count_i rem 3__count_i) == 0) or (latest(sum__count_i_shared) > 990__count_i) {
+        item__spot.y__count_i := 7__count_i;
+        send(spots__spot_channel, item__spot);
+        leave context_extra;
+    } end context_extra;
+    return (n__count_i + 1__count_i) rem 10__count_i;
+} end produced__count_i;
+
+procedure consumed__count_i(total__count_i range 0 .. 999__count_i,
+        item__spot,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 999__count_i {
+    constant T__COUNT_I := (total__count_i + item__spot.x__count_i + (item__spot.y__count_i + 50__count_i)) rem 1_000__count_i;
+    publish(sum__count_i_shared, T__COUNT_I);
+    return T__COUNT_I;
+} end consumed__count_i;
+";
+
+#[test]
+fn a_channel_carries_a_record_a_register_a_field() {
+    let dir = task_project(
+        "record-channel",
+        RECORD_CHANNEL_BAKERY,
+        RECORD_CHANNEL,
+        CHANNEL_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{SPOT}")).unwrap();
+    let out = scenario_on_vm(&dir);
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("spots__spot_channel__q1_f1"), "{v}");
+    if let Some((hw, _)) = system_on_hardware("record-channel", &sd, &[], 300, 4) {
         assert_eq!(hw, vm);
     }
 }

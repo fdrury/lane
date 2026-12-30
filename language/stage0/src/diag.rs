@@ -4332,13 +4332,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       clock. It builds periodic tasks, event tasks on a channel, interrupts \
       raised by `<task>__raise__flag`, and a health step told of early \
       interrupts, overruns and first drops; each connection with one writer, a step \
-      whose item and connections hold single values (the health step's \
-      `task_fault` a value a field), whose state is a single value or a record \
-      of them (a register a field), which may hold a block RAM, and a deadline \
-      no longer than the period. Refused for now: a device register, a \
-      connection two tasks write (`items__count_i_channel` sent on by \
-      `producer` and `producer_too`), an array as a step's state, and a record \
-      or array as another step's item.\n\
+      whose state, items and shared values are single values or records of \
+      them (a register a field, as the health step's `task_fault` is), which \
+      may hold a block RAM, and a deadline no longer than the period. Refused \
+      for now: a device register, a channel two tasks send on \
+      (`items__count_i_channel` sent on by `producer` and `producer_too`), an \
+      array as a step's state, a shared value or an item, and a record from \
+      outside.\n\
       Fix: give each connection one writer task, or build the program for a \
       processor. Compared: Vitis HLS's dataflow regions connect processes by \
       FIFOs with one writer and one reader each, as Kahn process networks do; \

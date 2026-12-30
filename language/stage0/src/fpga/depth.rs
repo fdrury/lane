@@ -191,6 +191,10 @@ pub fn place(state: &Option<String>, sequential: bool) -> String {
                 .and_then(|l| l.parse::<u32>().ok());
             match line {
                 Some(l) => format!("the loop at line {l} ({s})"),
+                // A cycle a clock target split off the first.
+                None if s.starts_with("STATE_START_SPLIT") => {
+                    format!("a part split off the cycle `start__flag` is set ({s})")
+                }
                 None => s.clone(),
             }
         }
