@@ -14498,7 +14498,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (LN-2180). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); a search with an end (LN-2084); and `nl -b p`, another agent's tool
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (ca4bc24, LN-2180). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); a search with an end (LN-2084); and `nl -b p`, another agent's tool
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -15209,7 +15209,7 @@ procedure's size and its nesting, and the run-time compiler checked once
 per program, not once per call.
 
 #### LN-2089: What `sed` refuses, and what it would take
-- Status: open
+- Status: open (built: a7926ab)
 - Source: building LN-1838 (5), 2026-12-30
 - Rules: LN-1838, LN-2081
 
@@ -15229,7 +15229,7 @@ order of use in scripts: blocks and `n`, the hold space, `y`, branches,
 as GNU's does.
 
 #### LN-2180: A program can't remove a file
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a), ca4bc24)
 - Source: building `csplit`, 2026-12-30
 - Rules: LN-1838
 
