@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1943 | 104 | 21 | 66 | 219 | 7 | 1 | 2 | 420 |
+| Language design | 001-1944 | 105 | 21 | 66 | 219 | 7 | 1 | 2 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -83,7 +83,7 @@ sits in the section where it was registered, whatever its ID):
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| **Total** | | **354** | **89** | **117** | **522** | **9** | **1** | **4** | **1096** |
+| **Total** | | **355** | **89** | **117** | **522** | **9** | **1** | **4** | **1097** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4750,6 +4750,20 @@ beyond what a local holds).
 native code did it in 128 bits (8 × 10^21), but the VM converted a 64-bit
 value in 64 bits and stopped with L1009, so the engines disagreed. No
 test converted a 64-bit value straight into 128 bits; one does now.
+
+#### LN-1944: The stage 1 lexer drops the name of a fraction number such as `1__count_r`
+- Status: open
+- Source: the lexer difftest while building LN-1753, 2026-12-29 (main c4eb080 gives the same result)
+- Rules: LN-066, LN-1128
+
+`bash language/stage1/difftest.sh` reports
+`language/stage1/tests/named-literals.lane` different on both engines:
+stage 0 lexes `1__count_r` (line 9) as `int 1 count_r`, but the stage 1
+lexer gives `int 1` with no name. Bounded fractions (LN-066, 7a19847)
+taught stage 0's lexer that a `_r` name is a fraction number that keeps
+its name. The stage 1 lexer (`language/stage1/lexer.lane`) was not taught
+the same, and the file is not in the difftest's known differences. Fix: the
+stage 1 number scanner treats `_r` the same way stage 0 does.
 
 #### LN-1746: A 128-bit fixed-point product must fit 128 bits before it is rescaled
 - Status: fixed (8250b96): a fixed-point product converted where it is stored is one operation, `(a * b * num + add) / den` exact inside (five words) and rounded once, so only the result must fit, at 64 bits and 128, on the VM (`semantics::product_convert`) and natively (one `imul` and the inline conversion when the product fits 64 bits, else the routine `product_convert`) (decided by the owner, 2026-12-29: (b))
