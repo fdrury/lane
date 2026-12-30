@@ -338,7 +338,7 @@ and its text (a number without `_`, a text's value with other bytes as
 8:63-8:64 symbol ;
 ```
 
-Results: all 376 files match on both engines, with no known
+Results: all 491 files match on both engines, with no known
 differences. The largest file, `numfmt.lane` (135 KB, 13,975
 tokens), lexes in 0.05 s natively and 0.4 s on the VM, compile included;
 262,144 tokens take 0.2 s natively and 7 s on the VM. The whole test
@@ -412,8 +412,8 @@ chain that takes in a same-operator chain in parentheses on its left
 view's end only as `end last` or `end bounded`, since stage 0 keeps its
 length instead (LN-2092).
 
-Results: all 376 files match natively: the repository's 181, programs
-and lexer tests, and 195 small files in `tests/syntax/`, most with one
+Results: all 491 files match natively: the repository's 181, programs
+and lexer tests, and 310 small files in `tests/syntax/`, most with one
 syntax error each. One difference is known, and no file has it: in
 `((-x__metre_f / y).round_down())` stage 1 doesn't see the float behind
 the `-`, so it reports L0718 where stage 0 lists a tree (LN-2094). The
@@ -520,9 +520,9 @@ calibrated on milestone 1; their spread is about 40 percent either way.
 | # | Milestone | Its test | Hours | Tokens |
 |--:|-----------|----------|------:|-------:|
 | 0 | Stage 0 hooks, in Rust: `lane tokens` (LN-1120); `lane syntax` (LN-2091), IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 3 | 8M |
-| 1 | **Lexer** (built) | 376 of 376 files identical, VM and native | 1.5 | 3M |
+| 1 | **Lexer** (built) | 491 of 491 files identical, VM and native | 1.5 | 3M |
 | 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
-| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 376 of 376, native | 7 | 25M |
+| 2 | **Parser into node arrays** (built) | `lane syntax` equal on every file: 491 of 491, native | 7 | 25M |
 | 3 | Files and project: bakery keys of the subset, recipes, liners, `use local` | the items each program loads equal | 4 | 10M |
 | 4 | Names, scopes, contexts, flow, purity, definite assignment | `lane check --format json` equal on the subset corpus | 10 | 25M |
 | 5 | Types and units of the subset | the same, with type and unit errors | 6 | 15M |

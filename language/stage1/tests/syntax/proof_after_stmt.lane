@@ -1,0 +1,9 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure main(void) {
+    start loop_x if a {
+        x__count_i := 1;
+        -- decreases n__count_i;
+        restart loop_x;
+    } end loop_x;
+} end main;

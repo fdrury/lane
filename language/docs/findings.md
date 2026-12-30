@@ -14914,17 +14914,19 @@ keep the rule.
 - Source: building the stage 1 parser, 2026-12-30
 - Rules: LN-1120; L0120, L0121
 
-On 195 small files, most with one error each
+On 310 small files, most with one error each
 (`language/stage1/tests/syntax/`), and every file in the repository,
 stage 1 lists the same first error as stage 0, code, line, and column,
 misspelt jumps (`restrat loop_x;`, LN-1645), statements that only call
 a built-in method (L0612, L0822), old rounding names (L0718), and
 unnamed dimensions (`grid__count_i[3][4]`, L0633) included. Not
 built: stage 0's limits on nesting (L0120, more than 256 levels of
-brackets, calls, and blocks) and on an expression's operators (L0121).
-Stage 1 has its own limits instead (4,096 routine frames, 262,144
-nodes), each reported by name. To match, each frame would carry stage
-0's two heights, as its `reach` counts them. Proposed: build it with
+brackets, calls, and blocks) and on an expression's operators (L0121):
+300 nested parentheses are L0120 in stage 0 and a tree in stage 1, and
+`a + a + ...` with 10,005 operands is L0121 in stage 0 and a tree in
+stage 1. Stage 1 has its own limits instead (4,096 routine frames,
+262,144 nodes), each reported by name. To match, each frame would carry
+stage 0's two heights, as its `reach` counts them. Proposed: build it with
 milestone 1b's error tests, or leave the limits to each compiler and
 keep them out of the comparison.
 

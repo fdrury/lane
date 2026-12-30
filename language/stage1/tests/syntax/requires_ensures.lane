@@ -1,0 +1,8 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+function f__count_i(a__count_i range 0 .. 9__count_i) range 0 .. 9__count_i
+    -- requires a__count_i > 0;
+    -- ensures result > 0;
+{
+    return a__count_i;
+} end f__count_i;
