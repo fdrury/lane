@@ -349,7 +349,7 @@ It took about 1.5 agent hours and 3M tokens, with this plan.
 | What it is compared with | `lane ir`, line by line | `lane build`, byte for byte | — |
 | Stands alone | not until milestone 9: stage 0's back end builds the IR | yes | no: needs a C compiler |
 | Certification | the IR is already the reviewed seam (13.11) | the templates are ported and reviewed again | a C compiler joins the trusted chain |
-| Stage 0 work needed | none: built (LN-1129), `lane build --ir`, `lane run --ir`, `lane ir --keep-checks` | none | none |
+| Stage 0 work needed | none: built (LN-1129), `lane build --ir`, `lane run --ir`, `lane ir --checks all` | none | none |
 
 **(c) C is rejected by R52, Lane stands alone.** Three reasons, in plain
 words. A C compiler would sit between Lane and the machine, so it would
@@ -374,9 +374,9 @@ any program, and the first self-compile (milestone 8) comes about 20
 agent hours sooner. Stage 0 has the two changes it needs (LN-1129):
 it reads the IR text back (`lane run --ir file.ir`, `lane build --ir
 file.ir`, the same executable as the source's), and `lane ir
---keep-checks` writes the IR with every run-time check kept, so stage
+--checks all` writes the IR with every run-time check kept, so stage
 1's IR matches before stage 1 has a range prover. The reader takes only
-the text `lane ir` writes, byte for byte, so `lane ir --keep-checks` is
+the text `lane ir` writes, byte for byte, so `lane ir --checks all` is
 stage 1's oracle line by line. Then milestone 9 ports the back end,
 checked by byte-identical executables.
 
@@ -426,7 +426,7 @@ calibrated on milestone 1; their spread is about 40 percent either way.
 
 | # | Milestone | Its test | Hours | Tokens |
 |--:|-----------|----------|------:|-------:|
-| 0 | Stage 0 hooks, in Rust: `lane tokens`, `lane syntax` (LN-1120); IR text read back and `--keep-checks` are built (LN-1129) | stage 0's own tests | 4 | 10M |
+| 0 | Stage 0 hooks, in Rust: `lane tokens`, `lane syntax` (LN-1120); IR text read back and `--checks all` are built (LN-1129) | stage 0's own tests | 4 | 10M |
 | 1 | **Lexer** (built) | 166 of 167 files identical, VM and native | 1.5 | 3M |
 | 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
 | 2 | Parser into node arrays | `lane syntax` equal on every file | 6 | 15M |
