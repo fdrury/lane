@@ -1042,6 +1042,7 @@ impl Lowerer<'_> {
             result_dims: None,
             result_names: Vec::new(),
             generated: None,
+            contract_fns: Vec::new(),
         });
         Some(ex(
             ExprKind::Call {

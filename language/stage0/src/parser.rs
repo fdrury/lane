@@ -2325,6 +2325,7 @@ impl<'a> Parser<'a> {
                 result_dims: None,
                 result_names: Vec::new(),
                 generated: None,
+                contract_fns: Vec::new(),
             });
         }
         let body = self.block()?;
@@ -2348,6 +2349,7 @@ impl<'a> Parser<'a> {
             result_dims: None,
             result_names: Vec::new(),
             generated: None,
+            contract_fns: Vec::new(),
         })
     }
 

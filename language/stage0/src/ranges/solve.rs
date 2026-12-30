@@ -92,6 +92,9 @@ struct Tr<'a, 'p, 'g> {
     index: HashMap<String, Atom>,
     /// Each call atom: its function and its arguments' values.
     calls: Vec<(Atom, String, Vec<Option<Lin>>)>,
+    /// Each element atom: its array's text and its positions' values
+    /// (LN-861).
+    elements: Vec<(Atom, String, Vec<Option<Lin>>)>,
     /// What the atoms bring: intervals, definitions, `-- ensures`.
     side: Vec<(Formula, String)>,
     instances: u32,
@@ -110,6 +113,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             ivs: Vec::new(),
             index: HashMap::new(),
             calls: Vec::new(),
+            elements: Vec::new(),
             side: Vec::new(),
             instances: 0,
         }
@@ -426,6 +430,20 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             self.calls.push((a, callee.norm.clone(), lins.clone()));
             self.instantiate(&callee.norm, &args, &lins, env, a);
         }
+        let element: Option<(Option<String>, &'a [Expr])> = match &e.kind {
+            ExprKind::Index { base, indices } => Some((self.name_key(base, env), indices)),
+            ExprKind::Element { base, indices } if matches!(base.kind, ExprKind::Name(_)) => {
+                Some((self.key(base, env, 0), indices))
+            }
+            _ => None,
+        };
+        if let Some((Some(array), indices)) = element {
+            let lins = indices
+                .iter()
+                .map(|x| self.tr(x, env, Kind::Whole, 0))
+                .collect();
+            self.elements.push((a, array, lins));
+        }
         Some(Lin::atom(a))
     }
 
@@ -575,8 +593,8 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 let a = self.tr(lhs, env, kind, d + 1);
                 let b = self.tr(rhs, env, kind, d + 1);
                 match (a, b) {
-                    (Some(a), Some(b)) if a.terms.is_empty() => b.scaled(a.k),
-                    (Some(a), Some(b)) if b.terms.is_empty() => a.scaled(b.k),
+                    (Some(a), Some(b)) if a.terms.is_empty() => b.scaled(a.k.to_i128()?),
+                    (Some(a), Some(b)) if b.terms.is_empty() => a.scaled(b.k.to_i128()?),
                     _ => self.atom(e, env, kind),
                 }
             }
@@ -680,16 +698,17 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         d: u32,
     ) -> Option<Lin> {
         let k = self.tr(rhs, env, Kind::Whole, d + 1)?;
-        if !k.terms.is_empty() || k.k <= 0 {
+        if !k.terms.is_empty() || k.k.signum() <= 0 {
             return None;
         }
-        let k = k.k;
+        let k = k.k.to_i128()?;
         let a = self.tr(lhs, env, Kind::Whole, d + 1)?;
         // At least 0: by the atoms' intervals.
-        let mut lo = a.k;
+        let mut lo = a.k.to_i128()?;
         for (t, c) in &a.terms {
+            let c = c.to_i128()?;
             let iv = self.ivs[*t as usize]?;
-            let b = if *c > 0 { iv.lo } else { iv.hi };
+            let b = if c > 0 { iv.lo } else { iv.hi };
             if b.abs() >= INF {
                 return None;
             }
@@ -977,6 +996,8 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 return Some((Formula::Or(parts), why));
             }
             (Subject::Var(v), Bound::Def(e)) => return self.def(*v, e),
+            // Read with the elements it bears on (`stores`).
+            (Subject::Rel, Bound::Store(..)) => return None,
             (Subject::Var(v), _) if self.fa.term_var(*v) => Term::Var(*v),
             (Subject::Restarts(c), _) => Term::Restarts(*c),
             _ => return None,
@@ -1006,6 +1027,56 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             k => format!(" - {}", -k),
         };
         Some((form, format!("`{name} {word} {}{off}`", super::shown(b))))
+    }
+}
+
+impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
+    /// The read-over-write rules of the store `f` is, if it is one, for
+    /// each element atom of its array named so far: the element is the
+    /// value stored where every position is the store's, and the element
+    /// before the store (a new atom, of which nothing else is known)
+    /// where one differs. Sound because the store is the last into the
+    /// array while the fact holds (the ranges end it at the next store,
+    /// and at a store into anything its position or value reads).
+    fn stores(&mut self, f: &'a Fact<'p>) -> Option<Vec<(Formula, String)>> {
+        let (Subject::Rel, Bound::Store(target, value, _)) = (&f.subject, &f.bound) else {
+            return None;
+        };
+        let ExprKind::Index { base, indices } = &target.kind else {
+            return None;
+        };
+        let here = Env::default();
+        let array = self.name_key(base, &here)?;
+        let at: Vec<Lin> = indices
+            .iter()
+            .map(|x| self.tr(x, &here, Kind::Whole, 0))
+            .collect::<Option<_>>()?;
+        let v = self.value(value, &here)?;
+        let why = format!(
+            "`{}` was just stored at `{}`",
+            super::shown(value),
+            super::shown(target)
+        );
+        let mut out = Vec::new();
+        let reads: Vec<(Atom, Vec<Option<Lin>>)> = self
+            .elements
+            .iter()
+            .filter(|(_, a, xs)| *a == array && xs.len() == at.len())
+            .map(|(r, _, xs)| (*r, xs.clone()))
+            .collect();
+        for (r, xs) in reads {
+            let Some(xs) = xs.into_iter().collect::<Option<Vec<Lin>>>() else {
+                continue;
+            };
+            let old = format!("{}@before", self.keys[r as usize]);
+            let Some(old) = self.keyed(old, None) else {
+                continue;
+            };
+            if let Some(rule) = decide::read_over_write(r, &xs, &at, &v, old) {
+                out.push((rule, why.clone()));
+            }
+        }
+        Some(out)
     }
 }
 
@@ -1060,6 +1131,15 @@ impl<'p> Fa<'p, '_> {
         for f in facts {
             if let Some(x) = t.fact(f) {
                 forms.push(x);
+            }
+        }
+        // McCarthy's read-over-write rules (LN-861): each element of an
+        // array the last store into it (a fact, while nothing it reads is
+        // stored again) bears on, at the same position the value stored,
+        // elsewhere the element before the store.
+        for f in facts {
+            if let Some(x) = t.stores(f) {
+                forms.extend(x);
             }
         }
         // Ackermann's clause for each pair of calls of one function.
@@ -1127,10 +1207,15 @@ fn certificate(keys: &[String], hyps: &[Hyp], proof: &Proof) -> (String, String)
                     used(c, out);
                 }
             }
+            Proof::Branch { cases, .. } => {
+                for c in cases {
+                    used(c, out);
+                }
+            }
             Proof::Leaf { steps, last } => {
                 let mut src = |s: &Src| match s {
                     Src::Hyp(i) | Src::Case(i, _) => out.push(*i),
-                    Src::Step(_) => {}
+                    Src::Branch(..) | Src::Step(_) => {}
                 };
                 src(last);
                 for s in steps {
@@ -1158,14 +1243,19 @@ fn certificate(keys: &[String], hyps: &[Hyp], proof: &Proof) -> (String, String)
                 hyp: f(*hyp),
                 cases: cases.iter().map(|c| remap(c, f)).collect(),
             },
+            Proof::Branch { id, lin, cases } => Proof::Branch {
+                id: *id,
+                lin: lin.clone(),
+                cases: cases.iter().map(|c| remap(c, f)).collect(),
+            },
             Proof::Leaf { steps, last } => Proof::Leaf {
                 steps: steps
                     .iter()
                     .map(|s| match s {
-                        decide::Step::Sum(parts) => {
-                            decide::Step::Sum(parts.iter().map(|(s, m)| (src(*s), *m)).collect())
-                        }
-                        decide::Step::Cut(s, d) => decide::Step::Cut(src(*s), *d),
+                        decide::Step::Sum(parts) => decide::Step::Sum(
+                            parts.iter().map(|(s, m)| (src(*s), m.clone())).collect(),
+                        ),
+                        decide::Step::Cut(s, d) => decide::Step::Cut(src(*s), d.clone()),
                     })
                     .collect(),
                 last: src(*last),
