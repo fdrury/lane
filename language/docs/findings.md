@@ -1143,7 +1143,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: devices, and watching some kinds of value), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
+- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -15676,14 +15676,19 @@ timer to 5 ms, then 10 ms, never waking between.
 - Rules: LN-511, LN-1360, LN-2164, LN-561
 
 A test program Oven can't run is refused with L1400, which names the
-reason; the VM runs it. Not built: (1) device registers (LN-561), which
-the VM simulates; (2) `watch` of a connection that carries a record, a
-float, fixed point shown as a decimal, or a bit pattern (whole numbers,
-flags, and members of a choice are written); (3) a connection that
-carries an array or text, and a step whose state is one; (4) a value
-larger than 256 bytes carried by a link. Two programs run together
-(`with:`, LN-2164) and the values links carry between them (LN-1360)
-are built (LN-2247), so the brake-by-wire example runs natively too.
+reason; the VM runs it. Not built: (1) a device register wider than 8
+bytes (the VM's are 1, 2, 4 or 8); (2) `watch` of a connection that
+carries a record, a float, fixed point shown as a decimal, or a bit
+pattern (whole numbers, flags, members of a choice, and device
+registers are written); (3) a connection that carries an array or text,
+and a step whose state is one; (4) a value larger than 256 bytes carried
+by a link. Built since: two programs run together (`with:`, LN-2164)
+and the values links carry between them (LN-1360, LN-2247), so the
+brake-by-wire example runs natively too; and device registers (LN-561),
+simulated as the VM does: each a word of memory starting at its reset
+value, `read_device` one read of its bytes, `write_device` one write,
+watched as hexadecimal with "(the device)" after a write by the
+scenario.
 Every scenario the stage 0 tests run on the VM is built and compared
 (`native/kernel/tests.rs`), and each refusal is printed as a note.
 

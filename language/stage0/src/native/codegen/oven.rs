@@ -249,6 +249,12 @@ impl<'p> Cg<'p> {
         let ir = self.ir;
         let mut conn_sc = Vec::new();
         for (i, c) in tables.conns.iter().enumerate() {
+            // A device register's word (LN-561), its bytes least
+            // significant first.
+            if c.device.is_some() {
+                conn_sc.push(Sc::Int);
+                continue;
+            }
             let item = if Some(i) == tables.health {
                 Type::Record("task_fault".into())
             } else {
@@ -417,6 +423,7 @@ impl<'p> Cg<'p> {
                 let sc = self.oven().conn_sc[i];
                 Shape::Obj(self.nullable(sc))
             }
+            "read_device" => Shape::Array,
             _ => Shape::Scalar,
         }))
     }
@@ -552,10 +559,12 @@ impl<'p> Cg<'p> {
                 };
                 self.a.call(label);
             }
+            "write_device" => self.oven_write_device(args, span)?,
             "watch" => {
                 self.oven_scenario_only(name, span);
                 let i = self.oven_conn(args[0])?;
-                if !self.oven_shown(self.oven().conn_sc[i]) {
+                let device = self.oven().tables.conns[i].device.is_some();
+                if !device && !self.oven_shown(self.oven().conn_sc[i]) {
                     return Err(refuse(
                         span,
                         format!(
@@ -623,6 +632,133 @@ impl<'p> Cg<'p> {
             }
         }
         Ok(true)
+    }
+
+    /// `read_device(d)`'s type (LN-561): its register's bytes.
+    pub(super) fn oven_read_ty(&mut self, e: X) -> CR<Option<Ty>> {
+        if self.kernel.is_none() {
+            return Ok(None);
+        }
+        let i = self.oven_conn(self.arg(e, 0))?;
+        let Some((bytes, _)) = self.oven().tables.conns[i].device else {
+            return Err(refuse(self.sp(e), "`read_device` reads a device register"));
+        };
+        Ok(Some(Ty::A(Sc::Bits(8), vec![Dim::Fixed(bytes as u64)])))
+    }
+
+    /// `read_device(d)` (LN-561): one read of the register's whole word,
+    /// its bytes least significant first, kept where the array is.
+    pub(super) fn oven_read_device(&mut self, e: X) -> CR<Option<ArrRef>> {
+        let Some(Ty::A(elem, _)) = self.oven_read_ty(e)? else {
+            return Ok(None);
+        };
+        let i = self.oven_conn(self.arg(e, 0))?;
+        let bytes = self.oven().tables.conns[i].device.map_or(8, |d| d.0);
+        let o = self.oven();
+        let (word, read) = (o.value(i), Loc::Sym(o.taken, o.taken_off[i]));
+        self.a.load(W64, Rax, word);
+        self.a.store(W64, read.mem(0), Rax);
+        Ok(Some(ArrRef {
+            base: ABase::At(read),
+            elem,
+            dims: vec![DimV::K(bytes as u64)],
+            steps: None,
+            text: None,
+        }))
+    }
+
+    /// `write_device(d, bytes)` (LN-561): the register's whole word set
+    /// from the bytes, least significant first; watched, its new value in
+    /// hexadecimal, "(the device)" after it when the scenario wrote it.
+    fn oven_write_device(&mut self, args: &[X], span: Span) -> CR<()> {
+        let i = self.oven_conn(args[0])?;
+        let Some((bytes, _)) = self.oven().tables.conns[i].device else {
+            return Err(refuse(span, "`write_device` writes a device register"));
+        };
+        let r = self.arr(args[1])?;
+        if r.elem.size() != 1 || r.dims.len() != 1 {
+            return Err(refuse(span, "a register is written its bytes"));
+        }
+        let word = self.oven().value(i);
+        match r.dims[0] {
+            DimV::K(n) if n == bytes as u64 => {}
+            DimV::K(n) => {
+                return Err(refuse(
+                    span,
+                    format!("a register of {bytes} byte(s) is written {n} byte(s)"),
+                ))
+            }
+            d => {
+                let ok = self.a.new_label();
+                self.dim(Rax, d);
+                self.a.cmp_ri(W64, Rax, bytes as i32);
+                self.a.jcc(Cond::E, ok);
+                self.k_fail(
+                    "L1010",
+                    &format!("a register of {bytes} byte(s) is written another number of bytes"),
+                );
+                self.a.bind(ok);
+            }
+        }
+        self.a.store_imm(W64, word, 0);
+        self.addr_of(Rsi, r.base);
+        self.a.lea(Rdi, word);
+        self.k_copy(bytes);
+        let skip = self.a.new_label();
+        let watched = self.oven().cw(CW_WATCHED, i);
+        self.a.load(W64, Rax, watched);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, skip);
+        let (g, trace, digits) = (self.oven().g, self.oven().trace, self.oven().digits);
+        let name = self.oven().tables.conns[i].name.clone();
+        self.k_stamp(trace, Mem::Symbol(g, NOW));
+        self.k_text(trace, &format!("{name} := "));
+        // As `devices::target::hex` writes it: 0x, then the digits, an
+        // underscore before each group of four from the right.
+        let n = 2 * bytes as usize;
+        let table = self.string(b"0123456789ABCDEF");
+        let mut text = b"0x".to_vec();
+        let mut places = Vec::new();
+        for k in 0..n {
+            if k > 0 && (n - k) % 4 == 0 {
+                text.push(b'_');
+            }
+            places.push(text.len());
+            text.push(b'0');
+        }
+        for (pos, ch) in text.iter().enumerate() {
+            if !places.contains(&pos) {
+                self.a.mov_ri(W32, Rax, *ch as i32);
+                self.a.store8(Mem::Symbol(digits, pos as i32), Rax);
+            }
+        }
+        self.a.lea(R10, Mem::Symbol(table, 0));
+        for (k, &pos) in places.iter().enumerate() {
+            self.a.load(W64, Rdx, word);
+            let shift = 4 * (n - 1 - k);
+            if shift > 0 {
+                self.a.shift_ri(Shift::Shr, W64, Rdx, shift as u8);
+            }
+            self.a.alu_ri(Alu::And, W64, Rdx, 0xF);
+            self.a.load_u8(Rax, Mem::Index(R10, Rdx, 1, 0));
+            self.a.store8(Mem::Symbol(digits, pos as i32), Rax);
+        }
+        self.a.lea(Rcx, Mem::Symbol(trace, 0));
+        self.a.lea(Rdx, Mem::Symbol(digits, 0));
+        self.imm(R8, text.len() as i64);
+        let put = self.oven().put;
+        self.a.call(put);
+        let (job, end) = (self.a.new_label(), self.a.new_label());
+        self.a.load(W64, Rax, Mem::Symbol(g, IN_JOB));
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::Ne, job);
+        self.k_text(trace, " (the device)\n");
+        self.a.jmp(end);
+        self.a.bind(job);
+        self.k_text(trace, "\n");
+        self.a.bind(end);
+        self.a.bind(skip);
+        Ok(())
     }
 
     /// Whether Oven writes values of `sc` (a watched connection's).
@@ -1174,6 +1310,13 @@ impl<'p> Cg<'p> {
                     let o = self.oven();
                     let (sc, loc) = (o.conn_sc[i], Loc::Sym(o.values, o.value_off[i]));
                     self.k_initial(&init, sc, loc)?;
+                }
+            }
+            for i in 0..m {
+                if let Some((_, reset)) = self.oven().tables.conns[i].device {
+                    let at = self.oven().value(i);
+                    self.imm(Rax, reset as i64);
+                    self.a.store(W64, at, Rax);
                 }
             }
             for k in 0..n {

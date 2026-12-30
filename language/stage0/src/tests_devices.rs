@@ -126,8 +126,8 @@ fn run(l: &Loaded) -> Result<String, String> {
         .system
         .as_ref()
         .unwrap_or_else(|| panic!("{:#?}", l.diags));
-    // LN-511: Oven, the native kernel, writes what the VM does (devices
-    // are not simulated by Oven yet, LN-2243: skipped, with a note).
+    // LN-511: Oven, the native kernel, writes what the VM does, its
+    // device registers simulated as the VM's are.
     crate::native::kernel::tests::agree(l, "scenario");
     let mut out = Vec::new();
     let process = crate::process::Process::new(

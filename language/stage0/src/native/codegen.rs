@@ -2984,6 +2984,12 @@ impl<'p> Cg<'p> {
             Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
                 Ok(Ty::A(Sc::Bits(8), vec![Dim::Dynamic]))
             }
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "read_device" => {
+                match self.oven_read_ty(e)? {
+                    Some(t) => Ok(t),
+                    None => Err(not()),
+                }
+            }
             Op::CallBuiltin(..) => Err(unsupported(
                 self.sp(e),
                 "`read_file` can only be assigned to a character array natively",
@@ -3078,6 +3084,12 @@ impl<'p> Cg<'p> {
             Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
                 let args = self.argv(e);
                 self.io_argument(&args, e)
+            }
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "read_device" => {
+                match self.oven_read_device(e)? {
+                    Some(r) => Ok(r),
+                    None => Err(unsupported(span, "not an array")),
+                }
             }
             Op::CallBuiltin(..) => Err(unsupported(
                 span,

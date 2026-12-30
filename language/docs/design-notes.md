@@ -4311,9 +4311,11 @@ listed at the end.
   one executable, each with its own Oven, and one `run_until` drives
   every program's instants in the VM's order, the values links carry
   passed on between them after each half of an instant (LN-2247): the
-  brake-by-wire example prints the same natively. What Oven doesn't run
-  yet is refused with L1400 (LN-2243): device registers, and watching a
-  record, a float, a decimal or a bit pattern.
+  brake-by-wire example prints the same natively. Device registers are
+  simulated as on the VM: a word starting at its reset value, read and
+  written whole. What Oven doesn't run yet is refused with L1400
+  (LN-2243): watching a record, a float, a decimal or a bit pattern, and
+  a connection that carries an array or text.
   - **Tables from the bakery, as data** (`native/kernel`): the task
     table (kind, period, offset, deadline, budget, separation, the
     channel that releases it, its member of `task_part`), the priority

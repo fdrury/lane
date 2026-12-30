@@ -88,6 +88,9 @@ pub struct ConnRow {
     pub initial: Option<Initial>,
     /// A channel's member of `task_part`.
     pub part: Option<usize>,
+    /// A device register's width in bytes and its value at reset
+    /// (LN-561).
+    pub device: Option<(u32, u64)>,
 }
 
 /// The kernel's tables, from the system the bakery and the program make
@@ -113,9 +116,13 @@ pub struct Tables {
 pub fn unsupported(system: &System) -> Option<String> {
     let programs = std::iter::once(system).chain(system.partners.iter().map(|p| &p.system));
     for s in programs {
-        if let Some(c) = s.conns.iter().find(|c| c.device.is_some()) {
+        if let Some(c) = s
+            .conns
+            .iter()
+            .find(|c| c.device.as_ref().is_some_and(|d| d.bytes > 8))
+        {
             return Some(format!(
-                "`{}` is a device register (LN-561), which Oven doesn't simulate yet (LN-2243)",
+                "`{}` is a device register wider than 8 bytes, which Oven doesn't simulate (LN-2243)",
                 c.name
             ));
         }
@@ -167,6 +174,7 @@ impl Tables {
                 },
                 initial: c.initial.clone(),
                 part: c.part,
+                device: c.device.as_ref().map(|d| (d.bytes, d.reset)),
             })
             .collect();
         Tables {
