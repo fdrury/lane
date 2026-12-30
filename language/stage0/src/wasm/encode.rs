@@ -396,6 +396,9 @@ impl Code {
     pub fn f64_load(&mut self, off: u32) {
         self.mem(0x2b, 3, off);
     }
+    pub fn i32_load16_u(&mut self, off: u32) {
+        self.mem(0x2f, 1, off);
+    }
     pub fn i32_load8_u(&mut self, off: u32) {
         self.mem(0x2d, 0, off);
     }
@@ -525,6 +528,7 @@ impl Code {
         i32_wrap_i64 = 0xa7;
         i64_extend_i32_s = 0xac;
         i64_extend_i32_u = 0xad;
+        i64_trunc_f64_s = 0xb0;
         f32_convert_i64_s = 0xb4;
         f32_demote_f64 = 0xb6;
         f64_convert_i64_s = 0xb9;

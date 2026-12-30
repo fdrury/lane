@@ -731,6 +731,72 @@ fn records_agree_with_the_vm() {
     finish(tally, "wasm, records");
 }
 
+/// Floats (R59, LN-620): the VM's own float tests, random values through
+/// every operation at both widths, conversions, square roots, and each
+/// check that stops a float, to the bit (each result shown exactly).
+#[test]
+fn floats_agree_with_the_vm() {
+    use crate::tests_floats as f;
+    let formats = crate::tests::exact_format();
+    let single = vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: f::SINGLE_UNITS.into(),
+    }];
+    let mut programs: Vec<(String, Vec<crate::Recipe>, String)> = Vec::new();
+    let (src, _) = f::random_float_program();
+    programs.push(("random".into(), Vec::new(), src));
+    let (recipes, src, _) = f::float_conversions();
+    programs.push(("conversions".into(), recipes, src));
+    let (recipes, src, _) = f::square_roots();
+    programs.push(("square_roots".into(), recipes, src));
+    let (recipes, src, _) = f::random_float32_program();
+    programs.push(("random32".into(), recipes, src));
+    let big = format!(
+        "constant BIG__COUNT_F := 100{}.0__count_f;\n\n",
+        "_000".repeat(102)
+    );
+    for (k, body) in [
+        "    variable x__count_f := BIG__COUNT_F * BIG__COUNT_F;\n",
+        "    variable x__count_f := BIG__COUNT_F / 0.0f;\n",
+        "    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := BIG__COUNT_F.round_nearest_even();\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = format!("{big}procedure main(void) {{\n{body}    return;\n}} end main;\n");
+        programs.push((format!("stop{k}"), Vec::new(), src));
+    }
+    let large = "constant LARGE__VOLTS_F := 3.0e+38__volts_f;
+constant TWO__VOLTS_F := 2.0__volts_f;
+constant HUGE__METRES_F := 1.0e+39__metres_f;
+constant MINUS__SQUARE_VOLTS_F := -2.0__square_volts_f;
+
+";
+    for (k, body) in [
+        "    variable p__square_volts_f := LARGE__VOLTS_F * TWO__VOLTS_F;\n",
+        "    variable v__volts_f := TWO__VOLTS_F / -0.0f;\n",
+        "    variable f__feet_f := HUGE__METRES_F.round_nearest_even();\n",
+        "    variable m__millivolts_f := LARGE__VOLTS_F;\n",
+        "    variable v__volts_f := square_root(MINUS__SQUARE_VOLTS_F);\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = format!("{large}procedure main(void) {{\n{body}    return;\n}} end main;\n");
+        programs.push((format!("stop32_{k}"), single.clone(), src));
+    }
+    let cases: Vec<Case> = programs
+        .iter()
+        .map(|(name, recipes, src)| {
+            recipe_case(name, src, recipes, &formats, "main").expect("it checks")
+        })
+        .collect();
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    assert!(tally.refused.is_empty(), "{:?}", tally.refused);
+    finish(tally, "wasm, floats");
+}
+
 /// Bounded recursion (R5): WebAssembly's own call stack gives each call
 /// its locals, and the development build's checks of depth and measures
 /// stop as the VM does.
@@ -761,15 +827,12 @@ fn recursion_agrees_with_the_vm() {
 #[test]
 fn what_isnt_compiled_is_refused_and_explained() {
     let src = "procedure main(void) {
-    variable x__metres_f := 1.5__metres_f;
-    write_output(\"{x__metres_f:exact}\\n\");
+    variable q__count_i_queue[4__count_i] range 0 .. 9__count_i := {};
+    q__count_i_queue := q__count_i_queue.add(1__count_i);
     return;
 } end main;
 ";
-    let recipes = [crate::Recipe {
-        file: "units.recipe".into(),
-        source: "unit metres;\n".into(),
-    }];
+    let recipes: [crate::Recipe; 0] = [];
     let (program, diags) = crate::front_end_formats(src, &recipes, &crate::tests::exact_format());
     let errors: Vec<_> = diags
         .iter()
@@ -778,7 +841,7 @@ fn what_isnt_compiled_is_refused_and_explained() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
     let files = vec![("program.lane".to_string(), src.to_string())];
-    let d = super::build(&program, "main", files).expect_err("floats are refused");
+    let d = super::build(&program, "main", files).expect_err("collections are refused");
     assert_eq!(d.code, "L1320");
     assert!(
         d.message

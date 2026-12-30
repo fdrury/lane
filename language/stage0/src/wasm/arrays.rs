@@ -108,8 +108,8 @@ pub fn header_bytes(rank: usize) -> u32 {
 /// Bytes per element of a scalar type, as natively.
 pub fn elem_size(t: &Type) -> Option<u32> {
     match t {
-        Type::Whole | Type::Bits(64) | Type::Bits(0) => Some(8),
-        Type::Choice(_) | Type::Bits(32) => Some(4),
+        Type::Whole | Type::Bits(64) | Type::Bits(0) | Type::Float => Some(8),
+        Type::Choice(_) | Type::Bits(32) | Type::Float32 => Some(4),
         Type::Bits(16) => Some(2),
         Type::Character | Type::Flag | Type::Byte | Type::Bits(8) => Some(1),
         Type::Record(r) => super::records::layout(r).map(|l| l.size),
@@ -206,8 +206,11 @@ impl FnGen<'_, '_> {
     /// Push the element at the address on the stack (a record's address
     /// is its value).
     pub(super) fn load_elem(&mut self, elem: &Type) {
-        if let Type::Record(_) = elem {
-            return;
+        match elem {
+            Type::Record(_) => return,
+            Type::Float => return self.code.f64_load(0),
+            Type::Float32 => return self.code.f32_load(0),
+            _ => {}
         }
         match elem_size(elem) {
             Some(8) => self.code.i64_load(0),
@@ -226,6 +229,11 @@ impl FnGen<'_, '_> {
                 .i32_const(elem_size(elem).expect("laid out") as i32);
             self.code.memory_copy();
             return;
+        }
+        match elem {
+            Type::Float => return self.code.f64_store(0),
+            Type::Float32 => return self.code.f32_store(0),
+            _ => {}
         }
         match elem_size(elem) {
             Some(8) => self.code.i64_store(0),

@@ -97,6 +97,8 @@ pub fn val_of(t: &Type) -> Option<Val> {
             Some(Val::I64)
         }
         Type::Flag => Some(Val::I32),
+        Type::Float => Some(Val::F64),
+        Type::Float32 => Some(Val::F32),
         _ => None,
     }
 }
@@ -177,6 +179,8 @@ pub struct Gen<'a> {
     /// running calls, and one i64 global for each of the innermost
     /// call's measures, made when first needed.
     cycles: HashMap<u32, (u32, Vec<u32>)>,
+    /// The routines that show numbers in holes, once a hole needs them.
+    show: Option<super::show::Show>,
 }
 
 impl<'a> Gen<'a> {
@@ -220,7 +224,25 @@ impl<'a> Gen<'a> {
             members,
             choice_names: HashMap::new(),
             cycles: HashMap::new(),
+            show: None,
         }
+    }
+
+    /// The routines that show numbers (`show.rs`), added when first
+    /// needed, with their scratch area.
+    pub fn show(&mut self) -> super::show::Show {
+        if let Some(s) = self.show {
+            return s;
+        }
+        self.statics.align(8);
+        let base = self.statics.addr();
+        let len = self.statics.image.len();
+        self.statics
+            .image
+            .resize(len + super::show::SCRATCH as usize, 0);
+        let s = super::show::emit(&mut self.m, &self.rt, base);
+        self.show = Some(s);
+        s
     }
 
     /// Was the check of `kind` at instruction `at` proved never to fail
@@ -422,7 +444,27 @@ impl<'a> Gen<'a> {
         let end = self.statics.addr();
         self.m.pages = end.div_ceil(65536).max(1);
         let image = std::mem::take(&mut self.statics.image);
-        self.m.data(STATIC_BASE, image);
+        // Memory starts zeroed: only the stretches with something in them
+        // are data (a run of 16 zeros or more splits a segment), so a
+        // large array costs the module nothing.
+        let mut k = 0;
+        while k < image.len() {
+            if image[k] == 0 {
+                k += 1;
+                continue;
+            }
+            let start = k;
+            let mut end = k;
+            while k < image.len() && k - end < 16 {
+                if image[k] != 0 {
+                    end = k + 1;
+                }
+                k += 1;
+            }
+            self.m
+                .data(STATIC_BASE + start as u32, image[start..end].to_vec());
+            k = end;
+        }
         Ok(self.m.finish())
     }
 }
@@ -1280,7 +1322,9 @@ impl<'g, 'a> FnGen<'g, 'a> {
             (Form::Null, Form::Pair(v)) => {
                 match v {
                     Val::I32 => self.code.i32_const(0),
-                    _ => self.code.i64_const(0),
+                    Val::F64 => self.code.f64_const(0.0),
+                    Val::F32 => self.code.f32_const(0.0),
+                    Val::I64 => self.code.i64_const(0),
                 }
                 self.code.i32_const(0);
             }
@@ -1381,6 +1425,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::Binary(op) => self.binary(*op, at)?,
             Op::Negate => {
                 let t = self.operand_ty(at, 0);
+                if let Some(v) = super::floats::width(t) {
+                    self.float_negate(v);
+                    return Ok(());
+                }
                 if *t != Type::Whole {
                     return Err(unsupported(span, format!("`-` of {}", describe(t))));
                 }
@@ -1542,6 +1590,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Value::Char(c) => self.code.i64_const(i64::from(*c)),
             Value::Bits { value, .. } => self.code.i64_const(*value as i64),
             Value::Choice { index, .. } => self.code.i64_const(i64::from(*index)),
+            Value::Float(x) => self.code.f64_const(*x),
+            Value::Float32(x) => self.code.f32_const(*x),
             Value::Array(items) => self.const_object(items, at)?,
             // Made in the form it is taken in (`adapt`).
             Value::Null => {}
@@ -1592,6 +1642,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
         let rt = self.operand_ty(at, 1).clone();
         match (&lt, &rt) {
             (Type::Whole, Type::Whole) => self.whole_binary(op, at),
+            (Type::Float, Type::Float) => self.float_binary(op, Val::F64, at),
+            (Type::Float32, Type::Float32) => self.float_binary(op, Val::F32, at),
             (Type::Flag, Type::Flag) => {
                 match op {
                     BinOp::Eq => self.code.i32_eq(),
@@ -1999,7 +2051,11 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// scaling up (`den` 1) or down (`num` 1), with no offset.
     fn convert(&mut self, id: u32, at: u32) -> G<()> {
         let span = self.span(at);
-        let (num, add, den, rounding, _, _, width) = self.ir().conversions[id as usize].clone();
+        let (num, add, den, rounding, ref from, ref to, width) =
+            self.ir().conversions[id as usize].clone();
+        if let Some(v) = super::floats::width(self.operand_ty(at, 0)) {
+            return self.float_convert(v, id, at);
+        }
         if width.is_some() || *self.ty(at) != Type::Whole {
             return Err(unsupported(span, "conversions of floats"));
         }
@@ -2018,7 +2074,11 @@ impl<'g, 'a> FnGen<'g, 'a> {
             self.code.local_get(a);
             self.code.i64_const(num);
             self.code.call(self.g.rt.mul_overflows);
-            let d = crate::value::rt("L1009", span, "arithmetic overflow");
+            let d = crate::value::rt(
+                "L1009",
+                span,
+                format!("arithmetic overflow converting {from} to {to}"),
+            );
             self.stop_if(&d, &[]);
             self.code.local_get(a);
             self.code.i64_const(num);
@@ -2050,10 +2110,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
         }
         let ir = self.ir();
         let (texts, _, dens) = ir.holes[id as usize].clone();
-        let plans = &ir.hole_plans[id as usize];
-        if plans.iter().any(|p| p.is_some()) || dens.iter().any(|&d| d != 0) {
-            return Err(unsupported(span, "holes with a format or of fixed point"));
-        }
+        let plans = ir.hole_plans[id as usize].clone();
         // The holes' values, popped into locals (the last is on top).
         let ops = self.ops[(at - self.start) as usize].clone();
         let mut locals = Vec::new();
@@ -2070,6 +2127,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             self.code.local_set(l);
         }
         let mut next = locals.iter();
+        let mut hole = 0;
         for t in &texts {
             match t {
                 Some(s) => {
@@ -2083,7 +2141,15 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 }
                 None => {
                     let &(l, o) = next.next().expect("a value per hole");
-                    self.out_value(l, plain(ir.ty(o)), ir.spans[o as usize])?;
+                    let plan = plans.get(hole).and_then(|p| p.as_ref());
+                    let den = dens.get(hole).copied().unwrap_or(0);
+                    hole += 1;
+                    let (t, span) = (plain(ir.ty(o)), ir.spans[o as usize]);
+                    match plan {
+                        Some(plan) => self.out_formatted(l, t, plan, span)?,
+                        None if den != 0 => self.out_fixed(l, t, den, span)?,
+                        None => self.out_value(l, t, span)?,
+                    }
                 }
             }
         }
@@ -2094,6 +2160,15 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// (`collections::holes_value`, `Value::display`).
     fn out_value(&mut self, l: u32, t: &Type, span: Span) -> G<()> {
         match t {
+            Type::Float | Type::Float32 => {
+                let s = self.g.show();
+                self.code.local_get(l);
+                if *t == Type::Float32 {
+                    self.code.f64_promote_f32();
+                }
+                self.code.call(s.float_raw);
+                self.code.call(s.plain);
+            }
             Type::Whole => {
                 self.code.local_get(l);
                 self.code.call(self.g.rt.out_i64);
@@ -2155,6 +2230,59 @@ impl<'g, 'a> FnGen<'g, 'a> {
         Ok(())
     }
 
+    /// A fixed-point value in a hole with no format (`fixed::show`): its
+    /// exact decimal, with the places its delta 1/`den` needs.
+    fn out_fixed(&mut self, l: u32, t: &Type, den: u64, span: Span) -> G<()> {
+        if *t != Type::Whole || den > u64::MAX / 10 {
+            return Err(unsupported(span, "holes of this fixed-point value"));
+        }
+        let s = self.g.show();
+        self.code.local_get(l);
+        self.code.i64_const(den as i64);
+        self.code.i32_const(crate::fixed::places(den) as i32);
+        self.code.call(s.fixed_raw);
+        self.code.call(s.plain);
+        Ok(())
+    }
+
+    /// A value in a hole with a bakery format (`formats::show`).
+    fn out_formatted(
+        &mut self,
+        l: u32,
+        t: &Type,
+        plan: &crate::formats::Plan,
+        span: Span,
+    ) -> G<()> {
+        use crate::formats::Shown;
+        let s = self.g.show();
+        let shown = match t {
+            Type::Whole if plan.convert.is_none() => {
+                self.code.local_get(l);
+                self.code.i32_const(plan.base as i32);
+                self.code.call(s.whole_raw);
+                Shown::Whole
+            }
+            Type::Float | Type::Float32 => {
+                self.code.local_get(l);
+                if *t == Type::Float32 {
+                    self.code.f64_promote_f32();
+                }
+                self.code.call(s.float_raw);
+                Shown::Float
+            }
+            _ => {
+                return Err(unsupported(
+                    span,
+                    format!("holes with a format of {}", describe(t)),
+                ))
+            }
+        };
+        let spec = self.g.statics.bytes(&plan.spec(shown).bytes());
+        self.code.i32_const(spec as i32);
+        self.code.call(s.apply);
+        Ok(())
+    }
+
     fn builtin(&mut self, b: B, argc: u8, at: u32) -> G<()> {
         let span = self.span(at);
         match b {
@@ -2170,6 +2298,14 @@ impl<'g, 'a> FnGen<'g, 'a> {
                             Op::Holes(_) => {}
                             _ if super::arrays::shape_of(t).is_some() => {
                                 self.write_object(is_error);
+                            }
+                            _ if matches!(t, Type::Float | Type::Float32) && !is_error => {
+                                let s = self.g.show();
+                                if *t == Type::Float32 {
+                                    self.code.f64_promote_f32();
+                                }
+                                self.code.call(s.float_raw);
+                                self.code.call(s.plain);
                             }
                             _ if *t == Type::Whole => {
                                 let f = if is_error {
@@ -2248,6 +2384,28 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 Ok(())
             }
             B::CharacterCode => Ok(()),
+            B::ToFloat | B::ToFloat32 if *self.operand_ty(at, 0) == Type::Whole => {
+                self.whole_to_float(if b == B::ToFloat { Val::F64 } else { Val::F32 });
+                Ok(())
+            }
+            B::SquareRoot if super::floats::width(self.operand_ty(at, 0)).is_some() => {
+                let v = super::floats::width(self.operand_ty(at, 0)).expect("a float");
+                self.float_square_root(v, at);
+                Ok(())
+            }
+            B::Compare
+                if super::floats::width(self.operand_ty(at, 0)).is_some()
+                    && self.operand_ty(at, 0) == self.operand_ty(at, 1) =>
+            {
+                let v = super::floats::width(self.operand_ty(at, 0)).expect("a float");
+                self.float_compare(v);
+                Ok(())
+            }
+            B::ToWhole(rounding) if super::floats::width(self.operand_ty(at, 0)).is_some() => {
+                let v = super::floats::width(self.operand_ty(at, 0)).expect("a float");
+                self.float_to_whole(v, rounding, at);
+                Ok(())
+            }
             B::ToCount => match self.operand_ty(at, 0) {
                 Type::Whole | Type::Byte => Ok(()),
                 Type::Bits(w) if *w < 64 && *w != 0 => Ok(()),

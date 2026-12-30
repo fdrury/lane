@@ -14836,13 +14836,14 @@ checked against a host's stated limit: nothing does that yet.
 - Source: building the WebAssembly back end, 2026-12-30
 - Rules: R59, R84, R92, R95, LN-1403
 
-Refused with L1320, never compiled wrong: floats (`_f`) and fixed point
-beyond storing it (`_q` range checks, holes); fractions (`_r`); 128-bit
-whole numbers; holes with a format, and text with holes kept as a value;
-views, transposes, collections and named text types; the process
-built-ins (`read_file`, arguments, standard input); nullable records,
-text and arrays; tasks. `src/wasm/README.md` lists what is compiled. On
-the corpus `wasm/tests.rs` runs, these are what refuses the most
-programs: of 300 random programs from the generator, float constants,
-128-bit constants, views, record fields with views and fixed-point
-holes, in that order.
+Refused with L1320, never compiled wrong: fixed point beyond storing
+and showing it (`_q` range checks, `to_float` of it and back, products);
+fractions (`_r`); 128-bit whole numbers; unit conversions with an offset
+or a fraction; holes with a format of a converted number or of text, and
+text with holes kept as a value; views, transposes, `fill_like`,
+collections and named text types; the process built-ins (`read_file`,
+arguments, standard input); nullable records, text and arrays, and
+results that are nullable; tasks. `src/wasm/README.md` lists what is
+compiled. Of 286 random programs from the generator that check, these
+refuse the most: 128-bit constants (65), views (36), `fill_like` (23),
+`to_float` of fixed point (21) and fixed-point products (16).

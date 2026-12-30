@@ -21,9 +21,11 @@
 mod arrays;
 mod cfg;
 mod encode;
+mod floats;
 mod gen;
 mod records;
 mod runtime;
+mod show;
 #[cfg(test)]
 pub(crate) mod tests;
 

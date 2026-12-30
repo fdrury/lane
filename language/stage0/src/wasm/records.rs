@@ -179,7 +179,10 @@ fn unit_type(ir: &Ir, unit: &str) -> Option<Type> {
         "bits64" => Type::Bits(64),
         "byte" => Type::Byte,
         u if u.ends_with("_i") || u.ends_with("_q") => Type::Whole,
-        _ => return None,
+        u => match ir.widths.of_unit(u)? {
+            crate::floats::Width::B64 => Type::Float,
+            crate::floats::Width::B32 => Type::Float32,
+        },
     })
 }
 

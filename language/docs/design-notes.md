@@ -6511,7 +6511,7 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   relooper falls back to a dispatch variable, and Go's port to a jump
   table of resumable blocks; neither is needed here.
 - **Values.** Whole numbers, characters, choices and bit patterns are
-  `i64`, a flag `i32`. A nullable scalar is two values, the value and a
+  `i64`, a flag `i32`, a float `f64` and a binary32 float `f32`. A nullable scalar is two values, the value and a
   presence flag, as Rust passes an `Option` (LN-2032). An array, text or
   record is the address of its object.
 - **Memory is laid out when compiling** (R5): no allocator, no heap, and
@@ -6529,8 +6529,15 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
 - **Waiting on the owner**, built as the first option meanwhile: the
   target's name (LN-2030), nullable scalars as two values (LN-2032),
   objects in routines that recurse (LN-2033).
-- **Not built yet** (LN-2035): floats, fixed point beyond storing it,
-  fractions, 128-bit whole numbers, holes with a format, views,
+- **Floats** are WebAssembly's own IEEE 754 instructions, which round
+  as the VM's Rust arithmetic does, bit for bit; the checks for an
+  infinite result, a zero divisor and a negative root are made where
+  the VM makes them. A float in a hole is its exact decimal, and a
+  bakery format rounds those digits as `formats::apply` does, by small
+  routines the module carries only when a hole needs them (no C
+  library, unlike Clang's `printf`).
+- **Not built yet** (LN-2035): fixed point beyond storing and showing
+  it, fractions, 128-bit whole numbers, some formats, views,
   collections, named text types, the process built-ins (files,
   arguments, standard input), and a bakery `target` block for the
   target (LN-2031).
