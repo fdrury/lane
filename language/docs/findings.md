@@ -4891,7 +4891,7 @@ about such values, but nothing wrong. To do: 256-bit intervals in the
 checker too.
 
 #### LN-1579: The timing analysis counts a 128-bit operation as a 64-bit one
-- Status: fixed (COMMIT1): an instruction whose result is a 128-bit number costs its opcode's cycles 128 times for a product, a quotient, `rem`, `mod` or a conversion (one step per bit of its routine), and twice for a sum, a difference or a negation (12.3); `timing::tests::a_128_bit_product_costs_its_routine`
+- Status: fixed (6672f2a): an instruction whose result is a 128-bit number costs its opcode's cycles 128 times for a product, a quotient, `rem`, `mod` or a conversion (one step per bit of its routine), and twice for a sum, a difference or a negation (12.3); `timing::tests::a_128_bit_product_costs_its_routine`
 - Source: building LN-1403, 2026-12-02
 - Rules: 12.3; LN-1403
 
@@ -4902,7 +4902,7 @@ computes in 128 bits gets an estimate below its real time. To do: cost
 the 128-bit routines (or refuse 128-bit arithmetic in a task's step).
 
 #### LN-1580: A row of a constant array, passed with its dimensions named, isn't built natively
-- Status: fixed (COMMIT1): the constant is a view held by a constant (LN-1103), and the lowering's search for parameters that take views with steps (`ir::analysis::strided_params`) followed parameters and for-each items, not constants holding views; now a constant whose value may be a view with steps of its own counts too, so its rows and columns are passed with their steps (`native::differential::rows_of_a_held_view_pass_with_their_steps`, on Windows and Linux). Seed 1793 fails this way on main (3a57a8a) and not on other commits because a seed names another program wherever the generator or the checker differs (LN-2302), not from nondeterminism
+- Status: fixed (6672f2a): the constant is a view held by a constant (LN-1103), and the lowering's search for parameters that take views with steps (`ir::analysis::strided_params`) followed parameters and for-each items, not constants holding views; now a constant whose value may be a view with steps of its own counts too, so its rows and columns are passed with their steps (`native::differential::rows_of_a_held_view_pass_with_their_steps`, on Windows and Linux). Seed 1793 fails this way on main (3a57a8a) and not on other commits because a seed names another program wherever the generator or the checker differs (LN-2302), not from nondeterminism
 - Source: fuzzing while building LN-1403 (seed 1793 of seeds 1000 to 4999), 2026-12-02
 - Rules: R84, R56
 
@@ -4916,7 +4916,7 @@ compiler too, so not from 128-bit numbers. To do: find the cause, and
 keep the program as a test.
 
 #### LN-1581: Seeds from 1000 on leave failures the checker refuses
-- Status: duplicate of LN-1693 (the same L0625 and L0724 rejections by the generator; fixed there, COMMIT1)
+- Status: duplicate of LN-1693 (the same L0625 and L0724 rejections by the generator; fixed there, 6672f2a)
 - Source: fuzzing while building LN-1403, 2026-12-02
 - Rules: LN-1505
 
@@ -12055,7 +12055,7 @@ so a test can try both ends, as a bus's jitter needs. A real bus is
 never instant. Recommended: (a), with (c) later.
 
 #### LN-2171: A regex test's 60-second bound fails on a loaded machine
-- Status: fixed (COMMIT1), as recommended (a): the matcher counts its steps on each thread when testing (`regex::run::steps`), and this test, `tests_patterns`'s twin and `regex::tests::a_pathological_pattern_runs_in_linear_time` (which compared two times, and failed on main under load) bound the count by `2 * k * (n + 1)` for a program of `k` instructions on `n` characters, and the last checks that ten times the text takes at most ten times the steps; no test of the patterns reads a clock (LN-2301; other waits, LN-2303 and LN-2304)
+- Status: fixed (6672f2a), as recommended (a): the matcher counts its steps on each thread when testing (`regex::run::steps`), and this test, `tests_patterns`'s twin and `regex::tests::a_pathological_pattern_runs_in_linear_time` (which compared two times, and failed on main under load) bound the count by `2 * k * (n + 1)` for a program of `k` instructions on `n` characters, and the last checks that ten times the text takes at most ten times the steps; no test of the patterns reads a clock (LN-2301; other waits, LN-2303 and LN-2304)
 - Source: links build, 2026-12-30 (the full suite, with several builds running at once)
 - Rules: LN-1837
 
@@ -13869,7 +13869,7 @@ help from the program's names, or one that says "another reading" in
 words.
 
 #### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
-- Status: fixed (COMMIT1): the generator works out what the checker folds (literals, module constants, capacities, and local constants that fold themselves) with the engines' arithmetic, keeps a local constant only if its value folds within 64 bits with no zero divisor, gives a folded expression its one value as its interval, and bounds a quotient from the corners of its operands and `rem` and `mod` by the dividend where it is smaller than the divisor; a number written in a hole is a node of the tree, so the repair reaches an argument there (LN-2300). `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` passes with no exemptions: 0 rejected, every engine agreeing, 1,924 programs run natively on Windows and on Linux (12.2 says what the generator guarantees). Of the earlier causes: seeds 675 and 1398 (L0625) were local constants of capacities and constants the generator didn't know were folded; 892, 1589 and 1745 (L0724) were quotients whose intervals the generator over-widened, in holes the repair couldn't reach. LN-1839, LN-1888 and LN-1581 are duplicates of this entry
+- Status: fixed (6672f2a): the generator works out what the checker folds (literals, module constants, capacities, and local constants that fold themselves) with the engines' arithmetic, keeps a local constant only if its value folds within 64 bits with no zero divisor, gives a folded expression its one value as its interval, and bounds a quotient from the corners of its operands and `rem` and `mod` by the dividend where it is smaller than the divisor; a number written in a hole is a node of the tree, so the repair reaches an argument there (LN-2300). `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` passes with no exemptions: 0 rejected, every engine agreeing, 1,924 programs run natively on Windows and on Linux (12.2 says what the generator guarantees). Of the earlier causes: seeds 675 and 1398 (L0625) were local constants of capacities and constants the generator didn't know were folded; 892, 1589 and 1745 (L0724) were quotients whose intervals the generator over-widened, in holes the repair couldn't reach. LN-1839, LN-1888 and LN-1581 are duplicates of this entry
 - Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
 - Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
 
@@ -14267,7 +14267,7 @@ checked, and nothing uses them. Expected: the program's memory, and DMA
 buffers (R62, 11.3a), placed in the regions that allow them.
 
 #### LN-1888: The 2000-seed fuzz run fails: the generator writes programs the checker rejects
-- Status: duplicate of LN-1693 (the same nine seeds, found again while building device registers; fixed there, COMMIT1)
+- Status: duplicate of LN-1693 (the same nine seeds, found again while building device registers; fixed there, 6672f2a)
 - Source: device registers build, 2026-12-25; `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`
 - Rules: L0724, L0625
 
@@ -14795,7 +14795,7 @@ case-insensitive matching (`grep -i`); (5) `sed`'s replacement text,
 `&` and `\1` to `\9`, from the groups; (6) GNU's extensions (LN-1833).
 
 #### LN-1839: The fuzz run of 2000 seeds writes programs the checker refuses
-- Status: duplicate of LN-1693 (the same generator rejections, found again while building LN-476; seed 1793's L0728 no longer occurs after e7e2083; fixed there, COMMIT1)
+- Status: duplicate of LN-1693 (the same generator rejections, found again while building LN-476; seed 1793's L0728 no longer occurs after e7e2083; fixed there, 6672f2a)
 - Source: building LN-476, 2026-12-26
 - Rules: LN-980
 
@@ -16170,7 +16170,7 @@ digits; Lane's product needs a delta, so one is taken. Recommended: (a).
 ## Test and fuzz hygiene build, 2026-12-30
 
 #### LN-2300: A repair can't reach an argument inside a `write_output` hole
-- Status: fixed (COMMIT1)
+- Status: fixed (6672f2a)
 - Source: test and fuzz hygiene build, 2026-12-30 (seeds 892, 1589 and 1745 of LN-1693)
 - Rules: L0724, LN-1240; LN-1693
 
@@ -16182,7 +16182,7 @@ Fixed: a hole of one value is a node of the tree (`E::Hole`), so the
 repair and the reducer reach inside it.
 
 #### LN-2301: A second regex test bounds its pattern search by wall time
-- Status: fixed (COMMIT1)
+- Status: fixed (6672f2a)
 - Source: test and fuzz hygiene build, 2026-12-30; LN-2171
 - Rules: LN-2171
 
@@ -16209,7 +16209,7 @@ program that fails is saved with its seed in `target/lane-fuzz/`, and a
 finding keeps its reduced program, so nothing depends on the number.
 
 #### LN-2303: Tests' backstops against a hang are short enough to fail under load
-- Status: fixed (COMMIT1)
+- Status: fixed (6672f2a)
 - Source: test and fuzz hygiene build, 2026-12-30; LN-2171
 - Rules: LN-2171
 
@@ -16223,7 +16223,7 @@ would have passed. Fixed: 600, 600 and 300 seconds, still finite so a
 real hang fails.
 
 #### LN-2304: The reducer's test gives the reduction 15 seconds
-- Status: fixed (COMMIT1)
+- Status: fixed (6672f2a)
 - Source: test and fuzz hygiene build, 2026-12-30; LN-2171
 - Rules: LN-2171
 
@@ -16234,7 +16234,7 @@ ends by itself when no candidate is smaller, so the time is only a
 backstop: now 600 seconds.
 
 #### LN-2305: A seed that ends the process leaves no program behind
-- Status: fixed (COMMIT1)
+- Status: fixed (6672f2a)
 - Source: test and fuzz hygiene build, 2026-12-30 (seed 6633, LN-2306)
 - Rules: LN-324
 
