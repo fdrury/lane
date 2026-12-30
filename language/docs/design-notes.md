@@ -6536,7 +6536,8 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
 - **Waiting on the owner**, built as the first option meanwhile: the
   target's name (LN-2030), nullable scalars as two values (LN-2032),
   objects in routines that recurse (LN-2033), 128-bit numbers in memory
-  (LN-2036), nullable arrays, text and records (LN-2038).
+  (LN-2036), nullable arrays, text and records (LN-2038), file errors
+  (LN-2039), views of parameters (LN-2040).
 - **Floats** are WebAssembly's own IEEE 754 instructions, which round
   as the VM's Rust arithmetic does, bit for bit; the checks for an
   infinite result, a zero divisor and a negative root are made where
@@ -6558,11 +6559,17 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   native code reads a view in place when nothing writes the array; a
   Rust or Zig slice is a pointer and a length, and a view of several
   dimensions would need strides in every later read.
+- **Files** are read from the folder WASI hands the module, each byte
+  checked as it is read, so the VM's stops are kept; a file that can't
+  be opened is reported in WASI's words (LN-2039).
+- **Text** methods are small routines carried when needed; a view of
+  text is text; a named text type is text of its capacity. A view of a
+  parameter of unknown length has room for the most any call passes,
+  worked out over the whole program (LN-2040).
 - **Not built yet** (LN-2035): fractions, conversions of 128-bit
-  numbers, module-level nullable objects, some formats, views of text,
-  collections, named text types, the process built-ins (files,
-  arguments, standard input), and a bakery `target` block for the
-  target (LN-2031).
+  numbers, module-level nullable objects, some formats, collections,
+  arrays of text, arguments and standard input, and a bakery `target`
+  block for the target (LN-2031).
 
 ---
 

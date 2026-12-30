@@ -904,3 +904,261 @@ fn what_isnt_compiled_is_refused_and_explained() {
         assert!(text.contains("WebAssembly"), "{text}");
     }
 }
+
+/// Text views, the text methods, files and named text types (LN-2039,
+/// LN-2040): each agrees with the VM, its stops too.
+#[test]
+fn text_and_files_agree_with_the_vm() {
+    let mut cases = Vec::new();
+    for (name, src) in [("text_methods", TEXT_METHODS), ("text_views", TEXT_VIEWS)] {
+        cases.extend(source_case(name, src, "main"));
+    }
+    for (k, body) in TEXT_VIEW_STOPS.iter().enumerate() {
+        let src = format!(
+            "function n__count_i(void) range 0 .. 99__count_i {{\n    return 30__count_i;\n}} end n__count_i;\n\nprocedure main(void) {{\n    variable line__text[40__count_i] := \"move 12 to 345, then 6\";\n    {body}\n    return;\n}} end main;\n"
+        );
+        cases.extend(source_case(&format!("text_view_stop{k}"), &src, "main"));
+    }
+    let words = vec![crate::Recipe {
+        file: "words.recipe".into(),
+        source: WORDS.into(),
+    }];
+    let formats = crate::tests::exact_format();
+    let quiet = NAMED_TEXT.replace("room__count_i(\"q\")", "room__count_i(\"quiet\")");
+    for (name, src) in [
+        ("named_text", NAMED_TEXT.to_string()),
+        ("named_text_stop", quiet),
+    ] {
+        cases.extend(recipe_case(name, &src, &words, &formats, "main"));
+    }
+    let input = b"first line\nsecond line\n".to_vec();
+    let files = |extra: &[u8]| {
+        let mut input = input.clone();
+        input.extend_from_slice(extra);
+        vec![
+            ("input.txt".to_string(), input),
+            ("other.txt".to_string(), b"other\n".to_vec()),
+        ]
+    };
+    for (name, src, extra) in [
+        ("files", FILES.to_string(), &b""[..]),
+        (
+            "files_too_long",
+            FILES.replace("64__count_i", "8__count_i"),
+            &b""[..],
+        ),
+        ("files_not_ascii", FILES.to_string(), &b"caf\xc3\xa9\n"[..]),
+    ] {
+        let (program, diags) = crate::front_end_formats(&src, &[], &formats);
+        let render = |d: &Diagnostic| crate::diag::render_human(d, "program.lane", &src);
+        let program_files = vec![("program.lane".to_string(), src.clone())];
+        cases.extend(case(
+            name,
+            program,
+            diags,
+            program_files,
+            files(extra),
+            "main",
+            &render,
+        ));
+    }
+    assert_eq!(cases.len(), 11, "every program checks");
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    assert!(tally.refused.is_empty(), "{:?}", tally.refused);
+    finish(tally, "wasm, text and files");
+}
+
+/// A file that isn't there stops the program as on the VM (L1008, exit
+/// status 70); the words are WASI's, and the name is as written, since
+/// the module sees only its own folder (LN-2039).
+#[test]
+fn a_missing_file_stops_the_program() {
+    let src = FILES.replace("\"other.txt\"", "\"missing.txt\"");
+    let (program, _) = crate::front_end_formats(&src, &[], &crate::tests::exact_format());
+    let files = vec![("program.lane".to_string(), src.clone())];
+    let module = super::build(&program, "main", files).expect("it builds");
+    let job = Job {
+        name: "program".into(),
+        module,
+        files: vec![("input.txt".to_string(), b"one\n".to_vec())],
+        args: Vec::new(),
+    };
+    let Some(runs) = run_batch(&[job]) else {
+        return;
+    };
+    assert_eq!(runs[0].exit, 70, "{:?}", runs[0]);
+    assert_eq!(runs[0].stdout, "4 4\none\n");
+    assert!(
+        runs[0].stderr.contains(
+            "error[L1008]: cannot read `missing.txt`: No such file or directory (WASI error 44)"
+        ),
+        "{}",
+        runs[0].stderr
+    );
+}
+
+const TEXT_METHODS: &str = r#"procedure show_at(at__index_i_n range 0 .. 100__index_i) {
+    start context_show on at__index_i_n {
+        null {
+            write_output("none\n");
+            leave context_show;
+        }
+        not null {
+            constant AT__COUNT_I := at__index_i_n - first;
+            write_output("at {AT__COUNT_I}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_at;
+
+procedure show_number(n__count_i_n range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i) {
+    start context_show on n__count_i_n {
+        null {
+            write_output("no number\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__count_i_n}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_number;
+
+procedure main(void) {
+    variable line__text[40__count_i] := "move 12 to 345, then 6";
+    variable dash__text[1__count_i] := "-";
+    variable c__character := ",";
+    variable empty__text[4__count_i] := "";
+    show_at(line__text.find("to"));
+    show_at(line__text.find(" "));
+    show_at(line__text.find_last(" "));
+    show_at(line__text.find("x"));
+    show_at(line__text.find(""));
+    show_at(line__text.find_last(""));
+    show_at(line__text.find("move 12 to 345, then 6!"));
+    show_at(line__text.find(c__character));
+    show_at(line__text.find_last("6"));
+    show_at(empty__text.find(""));
+    show_at(empty__text.find("a"));
+    start context_starts if line__text.starts_with("move") {
+        write_output("starts\n");
+        leave context_starts;
+    } end context_starts;
+    start context_not if not line__text.starts_with("mover") {
+        write_output("not mover\n");
+        leave context_not;
+    } end context_not;
+    start context_empty if empty__text.starts_with("") {
+        write_output("empty starts\n");
+        leave context_empty;
+    } end context_empty;
+    show_number("12 to".parse_integer());
+    show_number("-345".parse_integer());
+    show_number("+7x".parse_integer());
+    show_number(dash__text.parse_integer());
+    show_number(empty__text.parse_integer());
+    show_number("abc".parse_integer());
+    show_number("9223372036854775807".parse_integer());
+    show_number("-9223372036854775808".parse_integer());
+    show_number("9223372036854775808".parse_integer());
+    show_number("-9223372036854775809".parse_integer());
+    show_number("123456789012345678901".parse_integer());
+    show_number(line__text[first + 5__count_i .. last].parse_integer());
+    return;
+} end main;
+"#;
+
+const TEXT_VIEWS: &str = r#"procedure main(void) {
+    variable line__text[40__count_i] := "move 12 to 345, then 6";
+    constant WORD__TEXT := line__text[first + 5__count_i .. first + 6__count_i];
+    write_output("{WORD__TEXT}|{line__text[first + 11__count_i .. last]}|\n");
+    line__text[first .. first + 3__count_i] := "MOVE";
+    write_output("{line__text}\n");
+    return;
+} end main;
+"#;
+
+const TEXT_VIEW_STOPS: &[&str] = &[
+    r#"write_output("{line__text[first + n__count_i() .. last]}\n");"#,
+    r#"line__text[first .. first + n__count_i()] := "MOVE";"#,
+    r#"write_output("{line__text[first + 2__count_i .. first + n__count_i()]}\n");"#,
+    r#"line__text[first .. first + 2__count_i] := "MOVE";"#,
+];
+
+const WORDS: &str = r#"type word is text[4__count_i];
+
+record pair {
+    left__word;
+    right__word_n;
+    count__count_i range 0 .. 99__count_i;
+}
+"#;
+
+const NAMED_TEXT: &str = r#"function room__count_i(w__word) range 0 .. 99__count_i {
+    return (w__word.capacity() * 10__count_i) + w__word.used();
+} end room__count_i;
+
+function pair_of__pair(text__text[]) {
+    constant SPACE__INDEX_I_N := text__text.find(" ");
+    start context_split on SPACE__INDEX_I_N {
+        null {
+            return pair {
+                left__word := text__text,
+                right__word_n := null,
+                count__count_i := 1__count_i,
+            };
+        }
+        not null {
+            return pair {
+                left__word := text__text[first .. SPACE__INDEX_I_N - 1__count_i],
+                right__word_n := text__text[SPACE__INDEX_I_N + 1__count_i .. last],
+                count__count_i := 2__count_i,
+            };
+        }
+    } end context_split;
+} end pair_of__pair;
+
+procedure show(p__pair) {
+    start context_show on p__pair.right__word_n {
+        null {
+            write_output("{p__pair.left__word} alone\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{p__pair.left__word} and {p__pair.right__word_n}, {p__pair.count__count_i}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show;
+
+procedure main(void) {
+    variable p__pair := pair_of__pair("ab cd");
+    variable short__text[2__count_i] := "xy";
+    constant A__COUNT_I := room__count_i(short__text);
+    constant B__COUNT_I := room__count_i("q");
+    show(p__pair);
+    show(pair_of__pair("solo"));
+    write_output("{A__COUNT_I} {B__COUNT_I}\n");
+    p__pair.right__word_n := null;
+    show(p__pair);
+    p__pair.right__word_n := "zz";
+    show(p__pair);
+    show(pair_of__pair("toolong word"));
+    return;
+} end main;
+"#;
+
+const FILES: &str = r#"procedure main(void) {
+    variable input__text[64__count_i] := read_file("input.txt");
+    constant LENGTH__COUNT_I := file_length("input.txt");
+    constant USED__COUNT_I := input__text.used();
+    write_output("{USED__COUNT_I} {LENGTH__COUNT_I}\n{input__text}");
+    input__text := read_file("other.txt");
+    write_output("{input__text}");
+    return;
+} end main;
+"#;

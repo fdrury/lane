@@ -66,7 +66,9 @@ second lowering, with its own chance of disagreeing.
 | `floats.rs` | Floats: arithmetic and its checks, roundings to whole numbers, conversions |
 | `show.rs` | Numbers in holes: a float's exact decimal, fixed point, 128-bit numbers, bakery formats |
 | `wide.rs` | 128-bit whole numbers, and conversions worked out in 128 bits |
-| `views.rs` | Views of arrays (R84) and rows of arrays, made and assigned to |
+| `views.rs` | Views of arrays and text (R84) and rows of arrays, made and assigned to |
+| `text.rs` | The text methods (`find`, `parse_integer`, ...), and fitting text to a named text type |
+| `files.rs` | `read_file` and `file_length` under WASI |
 | `runtime.rs` | The routines every module carries: buffered output, numbers, stops |
 | `tests.rs` | The differential tests |
 
@@ -206,6 +208,34 @@ reads a view in place where nothing writes the array, and a Rust slice
 is a pointer and a length; a copy costs the elements' bytes but needs no
 strides in every later read.
 
+A view of text reads its characters in use as an array of characters
+(the count in use sits where an array's length does), and is text. A
+view of a parameter whose length is known only when running is copied
+into room for the most any call passes it, worked out over the whole
+program (LN-2040).
+
+### Text methods and named text types
+
+`starts_with`, `find`, `find_last` and `parse_integer` are two small
+routines the module carries once a method needs them; they read text
+and character arrays alike, as the VM does, and a character where text
+is wanted is a text of one. A named text type (`type city_name is
+text[16__count_i];`, R95) is text of that capacity: a value given one
+is copied into a text of it, a parameter of one at the routine's start,
+and text too long stops with the VM's message, at the call for a
+parameter (the call running is known from `call_site`). A nullable
+field that is text, an array or a record is a presence byte then the
+object, in the record (LN-2038).
+
+### Files
+
+`read_file` and `file_length` open the file in the folder WASI hands
+the module, and read it in pieces, checking each byte is ASCII, so each
+stop is the VM's (LN-2039). Only a module that reads a file imports
+`path_open`, `fd_read` and `fd_close`. The text is read into a buffer
+the size of the place it is stored in. A file that can't be opened
+gives WASI's words for why, with the name as written.
+
 ### Text with holes as a value
 
 Text with holes written straight out (`write_output("n={n}")`) is
@@ -243,8 +273,11 @@ converted where they are stored; unit conversions with an offset or a
 fraction; views, made and assigned to, and rows of arrays as values;
 `{ all := ... }` and lists stored into a place of known lengths;
 for-each over an array of rows; nullable arrays, text and records as
-variables, parameters and results; a character passed for text;
-`to_fixed` of a float; `compare` of whole numbers;
+variables, parameters, results and fields; a character passed for text;
+`to_fixed` of a float; `compare` of whole numbers; views of text, and
+of parameters of unknown length; the text methods `starts_with`,
+`find`, `find_last` and `parse_integer`; named text types;
+`read_file` and `file_length` of a name known when compiling;
 `write_output`, `write_error`, `minimum`, `maximum`, `absolute_value`,
 `character_code`, `to_count`, `to_bits`, `to_byte`.
 
@@ -255,9 +288,11 @@ Each is refused with L1320:
 - fractions (`_r`), conversions of 128-bit numbers and 128-bit
   products, and holes of 128-bit numbers with a format;
 - holes with a format of a converted number or of text;
-- views of text and views whose base's size is known only when
-  running, transposes, collections, named text types (R95);
-- reading files, arguments and standard input (the process built-ins);
-- module-level nullable records, text and arrays, nullable fields that
-  are objects, and arrays of nullable values;
+- views whose base's size is known only when running and isn't a
+  parameter every call bounds (LN-2040), transposes, collections, arrays
+  of text and of named text types;
+- a file name made when running, arguments and standard input (the
+  process built-ins), and the outcome built-ins (`read_chunk`, ...);
+- module-level nullable records, text and arrays, and arrays of
+  nullable values;
 - tasks and connections.

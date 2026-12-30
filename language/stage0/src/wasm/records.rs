@@ -36,6 +36,9 @@ pub enum Kind {
     Nullable(Type),
     /// An array, a text, or a record, in place.
     Object(Shape),
+    /// A nullable array, text or record (LN-2038): a presence byte, then
+    /// the object, in place, from offset 8.
+    NullObject(Shape),
 }
 
 impl Kind {
@@ -44,6 +47,7 @@ impl Kind {
             Kind::Scalar(t) => elem_size(t).expect("a scalar"),
             Kind::Nullable(t) => 2 * elem_size(t).expect("a scalar"),
             Kind::Object(s) => s.bytes().expect("a known size") as u32,
+            Kind::NullObject(s) => 8 + s.bytes().expect("a known size") as u32,
         }
     }
 
@@ -51,7 +55,7 @@ impl Kind {
         match self {
             Kind::Scalar(t) | Kind::Nullable(t) => elem_size(t).expect("a scalar"),
             Kind::Object(Shape::Record(r)) => layout(r).map_or(8, |l| l.align),
-            Kind::Object(_) => 8,
+            Kind::Object(_) | Kind::NullObject(_) => 8,
         }
     }
 
@@ -181,8 +185,9 @@ fn unit_type(ir: &Ir, unit: &str) -> Option<Type> {
     if ir.choices.iter().any(|(n, _)| n.norm == unit) {
         return Some(Type::Choice(unit.into()));
     }
-    if ir.text_types.iter().any(|(n, _)| n.norm == unit) {
-        return None;
+    // A named text type (R95): text of its length.
+    if let Some((_, n)) = ir.text_types.iter().find(|(n, _)| n.norm == unit) {
+        return Some(Type::Text(Dim::Fixed(u64::from(*n))));
     }
     if crate::names::collection(unit).is_some() || crate::names::connection(unit).is_some() {
         return None;
@@ -217,16 +222,24 @@ fn field_kind(
     if dims.iter().any(|d| d.is_none()) {
         return Err("sizes known only when running".into());
     }
+    let dims_given = dims;
     let dims: Vec<u64> = dims.iter().map(|d| d.unwrap()).collect();
     match t {
-        Type::Text(_) => match dims.as_slice() {
+        Type::Text(d) => match dims.as_slice() {
             [cap] => Ok(Kind::Object(Shape::Text(Some(*cap as u32)))),
+            [] => match d {
+                Dim::Fixed(n) => Ok(Kind::Object(Shape::Text(Some(n as u32)))),
+                Dim::Dynamic => Err("text of unknown capacity".into()),
+            },
             _ => Err("arrays of text".into()),
         },
         Type::Nullable(inner) if dims.is_empty() && elem_size(&inner).is_some() => {
             Ok(Kind::Nullable(*inner))
         }
-        Type::Nullable(_) => Err("nullable records, text or arrays".into()),
+        Type::Nullable(inner) => match field_kind(ir, *inner, dims_given, within)? {
+            Kind::Object(s) => Ok(Kind::NullObject(s)),
+            _ => Err("nullable records, text or arrays".into()),
+        },
         Type::Wide => {
             let r: Rc<str> = Rc::from(WIDE);
             if dims.is_empty() {
@@ -289,8 +302,10 @@ pub fn write_headers(image: &mut [u8], at: usize, shape: &Shape) {
         Shape::Record(r) => {
             if let Some(l) = layout(r) {
                 for f in &l.fields {
-                    if let Kind::Object(s) = &f.kind {
-                        write_headers(image, at + f.offset as usize, s);
+                    match &f.kind {
+                        Kind::Object(s) => write_headers(image, at + f.offset as usize, s),
+                        Kind::NullObject(s) => write_headers(image, at + f.offset as usize + 8, s),
+                        _ => {}
                     }
                 }
             }
@@ -334,6 +349,24 @@ impl FnGen<'_, '_> {
                 }
                 (PStep::Field(f, pos), Kind::Object(Shape::Record(r))) => {
                     self.field(r, f, *pos, at)?.kind
+                }
+                // Past a nullable field the checker has proved present.
+                (step, Kind::NullObject(s)) => {
+                    let inner = Kind::Object(s.clone());
+                    match (step, &inner) {
+                        (PStep::Field(f, pos), Kind::Object(Shape::Record(r))) => {
+                            self.field(r, f, *pos, at)?.kind
+                        }
+                        (
+                            PStep::Index(n),
+                            Kind::Object(shape @ (Shape::Array(..) | Shape::Text(_))),
+                        ) if *n == shape.rank() => match shape {
+                            Shape::Text(_) => Kind::Scalar(Type::Character),
+                            Shape::Array(e, _) => Kind::of_elem(e),
+                            Shape::Record(_) => unreachable!(),
+                        },
+                        _ => return Err(unsupported(span, "this path")),
+                    }
                 }
                 _ => return Err(unsupported(span, "this path")),
             };
@@ -392,6 +425,15 @@ impl FnGen<'_, '_> {
         };
         let mut k = 0;
         for step in &steps {
+            // Past a nullable field the checker has proved present: its
+            // object.
+            if let Kind::NullObject(s) = kind.clone() {
+                self.code.local_get(cur);
+                self.code.i32_const(8);
+                self.code.i32_add();
+                self.code.local_set(cur);
+                kind = Kind::Object(s);
+            }
             match step {
                 PStep::Index(n) => {
                     let Kind::Object(shape) = kind.clone() else {
@@ -442,6 +484,12 @@ impl FnGen<'_, '_> {
                 self.code.i32_load8_u(elem_size(t).expect("a scalar"));
             }
             Kind::Object(_) => {}
+            Kind::NullObject(_) => {
+                self.code.i32_const(8);
+                self.code.i32_add();
+                self.code.local_get(cur);
+                self.code.i32_load8_u(0);
+            }
         }
         Ok(())
     }
@@ -494,6 +542,13 @@ impl FnGen<'_, '_> {
                 self.code.local_set(v);
                 vec![v]
             }
+            Kind::NullObject(_) => {
+                let p = self.temp(Val::I32, key + 1);
+                let v = self.temp(Val::I32, key);
+                self.code.local_set(p);
+                self.code.local_set(v);
+                vec![v, p]
+            }
         }
     }
 
@@ -519,6 +574,29 @@ impl FnGen<'_, '_> {
                 self.code.local_get(cur);
                 self.code.local_set(d);
                 self.copy_object(d, shape, value[0], src_ty, None, false, at)?;
+            }
+            Kind::NullObject(shape) => {
+                // The presence, and a present value's copy.
+                self.code.local_get(cur);
+                self.code.local_get(value[1]);
+                self.code.i32_store8(0);
+                self.code.local_get(value[1]);
+                self.code.if_();
+                let d = self.temp(Val::I32, 44);
+                self.code.local_get(cur);
+                self.code.i32_const(8);
+                self.code.i32_add();
+                self.code.local_set(d);
+                self.copy_object(
+                    d,
+                    shape,
+                    value[0],
+                    super::gen::plain(src_ty),
+                    None,
+                    false,
+                    at,
+                )?;
+                self.code.end();
             }
         }
         Ok(())

@@ -14839,18 +14839,21 @@ checked against a host's stated limit: nothing does that yet.
 Refused with L1320, never compiled wrong: fractions (`_r`);
 conversions of 128-bit numbers, 128-bit products, and holes of 128-bit
 numbers with a format; holes with a format of a converted number or of
-text, and nullable holes with a format; views of text, and views whose
-base's size is known only when running; transposes, collections and
-named text types; the process built-ins (`read_file`, arguments,
-standard input); module-level nullable records, text and arrays,
-nullable fields that are objects, and arrays of nullable values; tasks.
+text, and nullable holes with a format; views whose base's size is
+known only when running and isn't a parameter every call bounds
+(LN-2040); transposes, collections, and arrays of text or of a named
+text type; a file name made when running, arguments, standard input and
+the outcome built-ins; module-level nullable records, text and arrays,
+and arrays of nullable values; tasks.
 `src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
 fixed point's range checks, `to_float` and `to_fixed`, fixed-point
 products, conversions with an offset or a fraction, views, rows of
 arrays, for-each over rows, `fill_like` and `fit_like`, `compare` of
-whole numbers, nullable records, text and arrays in routines (LN-2038),
-and text with holes kept as a value were refused at first and are built
-now (see the commits that change this entry).
+whole numbers, nullable records, text and arrays in routines and
+fields (LN-2038), text with holes kept as a value, views of text, the
+text methods, named text types, and `read_file` and `file_length`
+(LN-2039) were refused at first and are built now (see the commits
+that change this entry).
 
 #### LN-2036: A 128-bit whole number in WebAssembly is 16 bytes in memory
 - Status: decision needed (built as (a))
@@ -14874,7 +14877,7 @@ type. Recommended: (a) now; (b) if 128-bit numbers in recursive
 routines matter.
 
 #### LN-2037: WebAssembly copied a list of literal bit patterns at the wrong element size
-- Status: fixed (commit to follow)
+- Status: fixed in 5417bde
 - Source: building the WebAssembly back end, 2026-12-30 (Advent of Code 2015 day 4's MD5 gave another digest than `lane run`)
 - Rules: R63, R113
 
@@ -14909,6 +14912,52 @@ the address alone says it, as Rust keeps `Option<&T>` and
 `Option<Box<T>>` in one pointer; one value fewer, but a nullable object
 would be the only nullable value without a presence of its own, so
 every test of presence needs a second case. (c) As native code keeps it
-in memory, the object then a presence byte. Recommended: (a). Not yet
-built: module-level values of these types, and such results in a
-routine that recurses (LN-2033).
+in memory, the object then a presence byte. Recommended: (a). A field
+of a record of such a type is (c)'s layout, since it lives in the
+record: a presence byte, then the object from offset 8. Not yet built:
+module-level values of these types, and such results in a routine that
+recurses (LN-2033).
+
+#### LN-2039: WebAssembly reads files from its own folder, and says why it can't in WASI's words
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R24, LN-195, LN-232
+
+`read_file("input_day01.txt")` and `file_length` open the file in the
+folder WASI hands the module (its first preopened folder, which
+`tools/wasm/run_wasi.py` makes the module's own folder), as `lane run`
+opens it in the program's folder. The file is read in pieces, each byte
+checked to be ASCII, so a file longer than its text still stops with
+the VM's count ("text of 23 characters doesn't fit in a text of 8"), and
+a byte that isn't ASCII with the VM's message. Only a file name known
+when compiling is built. The VM's message for a file it can't open
+names the whole path and the host's words for the error ("cannot read
+`C:\work\missing.txt`: The system cannot find the file specified. (os
+error 2)"); a module sees neither. Options: (a) as built: the name as
+written and WASI's error, "cannot read `missing.txt`: No such file or
+directory (WASI error 44)", the same code (L1008) and exit status (70).
+(b) Ask the host for the full path and its words through an import of
+our own: exact, but the module would no longer run on any WASI host.
+Compared: Rust's `std::fs` on `wasm32-wasip1` and Go's `wasip1` report
+WASI's error numbers the same way; Zig returns them as error values.
+Recommended: (a).
+
+#### LN-2040: A view of a parameter of unknown length is copied into room for the most any call passes
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, R84, LN-058, LN-1103
+
+A view is a copy (LN-1103), so it needs room laid out when compiling;
+a parameter `text__text[]` has no length then. Options: (a) as built:
+the room is the most any call passes, worked out over the whole
+program: an argument of known length gives it, a parameter passed on
+gives its own room, and a view of one gives the room of what it views,
+followed until nothing changes; a call whose argument has no such
+bound leaves the parameter's views refused (L1320). (b) Read a view in
+place where nothing writes the array while it is used, as native code
+does, which needs the same aliasing proof (LN-1103). (c) A stack in
+linear memory for views, as Clang and Rust keep a shadow stack: any
+length, but memory sized at run time, which R5 rules out. Compared: Ada
+sizes such objects from the actual parameter at elaboration, as (a)
+does once for the whole program. Recommended: (a) now, (b) when the
+native proof is shared.

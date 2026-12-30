@@ -205,6 +205,14 @@ pub struct Gen<'a> {
     pub fixed_float: [Option<u32>; 2],
     /// `floats::to_fixed`'s routine.
     pub to_fixed: Option<u32>,
+    /// The WASI functions for files, when the program reads one.
+    pub file_imports: Option<super::files::FileImports>,
+    /// `files::read_file_rt`'s routine and the piece it measures with.
+    pub read_file: Option<(u32, u32)>,
+    /// The text methods' routines (`text.rs`).
+    pub text: Option<super::text::TextRt>,
+    /// `views::param_rooms`, worked out when first needed.
+    rooms: Option<HashMap<(usize, u32), u64>>,
 }
 
 impl<'a> Gen<'a> {
@@ -218,6 +226,7 @@ impl<'a> Gen<'a> {
             &[Val::I32],
         );
         let proc_exit = m.import("wasi_snapshot_preview1", "proc_exit", &[Val::I32], &[]);
+        let file_imports = super::files::FileImports::import(&mut m, ir);
         let rt = Rt::emit(&mut m, fd_write, proc_exit);
         let call_line = m.global(Val::I32, 0);
         let call_site = m.global(Val::I32, 0);
@@ -253,7 +262,21 @@ impl<'a> Gen<'a> {
             wide: None,
             fixed_float: [None; 2],
             to_fixed: None,
+            file_imports,
+            read_file: None,
+            text: None,
+            rooms: None,
         }
+    }
+
+    /// The most elements parameter `k` of routine `f` is given, where
+    /// every call's argument has a length known when compiling.
+    pub fn param_room(&mut self, f: usize, k: u32) -> Option<u64> {
+        let ir = self.ir;
+        self.rooms
+            .get_or_insert_with(|| super::views::param_rooms(ir))
+            .get(&(f, k))
+            .copied()
     }
 
     /// The routines that show numbers (`show.rs`), added when first
@@ -575,7 +598,7 @@ pub struct FnGen<'g, 'a> {
     /// The types on the stack where each block starts.
     entry_types: HashMap<u32, Vec<Option<Val>>>,
     /// Which instruction takes each instruction's value.
-    consumer: HashMap<u32, u32>,
+    pub(super) consumer: HashMap<u32, u32>,
     /// Each instruction's operands (`ir::Program::operands`).
     ops: Vec<Vec<u32>>,
     /// The local holding the line of the call that entered this routine.
@@ -876,6 +899,37 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 .consumer
                 .get(&at)
                 .is_some_and(|&c| matches!(self.ir().code[c as usize], Op::Call(..)));
+            let to_text_method = self.consumer.get(&at).is_some_and(|&c| {
+                use crate::builtins::Method as M;
+                matches!(
+                    self.ir().code[c as usize],
+                    Op::MethodAt(_, M::StartsWith | M::Find | M::FindLast, _)
+                        | Op::MethodTop(M::StartsWith | M::Find | M::FindLast | M::ParseInteger, _)
+                )
+            });
+            let to_named_text = self.consumer.get(&at).is_some_and(|&c| {
+                matches!(
+                    self.ir().code[c as usize],
+                    Op::Fit(crate::ir::DeclInfo {
+                        text: Some((0, _)),
+                        sizes: 0,
+                        as_text: false,
+                        ..
+                    }) | Op::Fit(crate::ir::DeclInfo {
+                        text: None,
+                        sizes: 1,
+                        as_text: true,
+                        ..
+                    })
+                )
+            });
+            if *given == Type::Character
+                && (to_text_method || to_named_text)
+                && self.ir().effect(at).1
+            {
+                self.retyped.insert(at, TEXT_OF_ONE);
+                continue;
+            }
             if *given == Type::Character && to_call && self.ir().effect(at).1 {
                 // A character passed for text is a text of one (R21).
                 if let Some(Type::Text(_) | Type::Array(..)) = self.place_ty(at).as_ref().map(plain)
@@ -1375,7 +1429,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
     }
 
     /// A slot's declared type.
-    fn slot_type(&self, slot: Slot) -> &'a Type {
+    pub(super) fn slot_type(&self, slot: Slot) -> &'a Type {
         match slot {
             Slot::Local(k) => match self.func {
                 Some(f) => &self.ir().funcs[f].locals[k as usize].ty,
@@ -1524,9 +1578,15 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 None => Form::One,
             },
             Op::RangeCheck(_) => to(ir.ty(c)),
+            // A scalar's fit changes nothing: its value goes on as it came.
+            Op::Fit(_) => match ir.ty(c) {
+                Type::Null => Form::Null,
+                t => to(t),
+            },
             Op::StorePath(slot, path) if k == 0 => {
                 match self.path_kind(super::records::Base::Slot(*slot), *path, c)? {
                     super::records::Kind::Nullable(t) => Form::Pair(val_of(&t).expect("a scalar")),
+                    super::records::Kind::NullObject(_) => Form::Pair(Val::I32),
                     _ => Form::One,
                 }
             }
@@ -1538,6 +1598,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                             Some(super::records::Kind::Nullable(t)) => {
                                 Form::Pair(val_of(&t).expect("a scalar"))
                             }
+                            Some(super::records::Kind::NullObject(_)) => Form::Pair(Val::I32),
                             _ => Form::One,
                         }
                     }
@@ -1570,7 +1631,14 @@ impl<'g, 'a> FnGen<'g, 'a> {
         if matches!(given, Form::Pair(_))
             && !matches!(
                 self.ir().code[at as usize],
-                Op::Load(_) | Op::Call(..) | Op::RangeCheck(_) | Op::LoadPath(..) | Op::PathTop(_)
+                Op::Load(_)
+                    | Op::Call(..)
+                    | Op::RangeCheck(_)
+                    | Op::LoadPath(..)
+                    | Op::PathTop(_)
+                    | Op::MethodAt(..)
+                    | Op::MethodTop(..)
+                    | Op::Fit(_)
             )
         {
             return Err(unsupported(
@@ -1593,6 +1661,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 }
                 self.code.i32_const(0);
             }
+            (Form::Null, Form::Null) => {}
             (Form::Null, _) => return Err(unsupported(self.span(at), "`null` here")),
             _ => {}
         }
@@ -1725,6 +1794,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::ViewStore(slot, path, s) => self.view_store(*slot, *path, *s, at)?,
             Op::DeclareView(slot, copy) => self.declare_view(*slot, *copy, at)?,
             Op::FitLike => self.fit_like(at)?,
+            Op::MethodAt(slot, m, _) => self.text_method(Some(*slot), *m, at)?,
+            Op::MethodTop(m, _) => self.text_method(None, *m, at)?,
             // A character argument was made a text of one by the caller.
             Op::CharAsText(..) => {}
             Op::ProductConvert(id)
@@ -1933,6 +2004,19 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::RangeCheck(id) if *self.ty(at) == Type::Wide => self.wide_range_check(*id, at)?,
             Op::RangeCheck(id) => self.range_check(*id, at)?,
             Op::Convert(id) => self.convert(*id, at)?,
+            Op::Fit(info) if info.sizes == 0 && !info.as_text && info.text.is_some() => {
+                let (depth, n) = info.text.expect("a named text type");
+                self.fit_named_text(depth, n, at)?
+            }
+            Op::FitText(slot, depth, n) => self.fit_text_param(*slot, *depth, *n, at)?,
+            Op::Fit(info)
+                if info.sizes == 1
+                    && info.as_text
+                    && info.text.is_none()
+                    && info.bits.is_none() =>
+            {
+                self.fit_sized_text(at)?
+            }
             Op::Fit(info) => {
                 if info.sizes != 0 || info.as_text || info.text.is_some() {
                     return Err(unsupported(span, "arrays and text values"));
@@ -2733,6 +2817,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             return self.wide_builtin(b, at);
         }
         match b {
+            B::ReadFile | B::FileLength => self.read_file(b, at),
             B::Process(k) => {
                 let name = crate::process::NAMES[k as usize];
                 match name {

@@ -54,6 +54,122 @@ struct Window {
     kept: bool,
 }
 
+/// Text as the views read it: its characters in use, as an array of
+/// characters (the count in use where an array has its length, the
+/// characters where an array has its elements).
+fn chars(cap: Option<u32>) -> Shape {
+    Shape::Array(crate::types::Type::Character, vec![cap.map(u64::from)])
+}
+
+/// The most elements each array or text parameter of unknown length can
+/// be given: the most any call passes it, where every call's argument
+/// has a length known when compiling, or is itself such a parameter
+/// (followed to a fixed point). A view of the parameter is copied into a
+/// buffer of that many elements. Compared: native code reads such a view
+/// in place, and Rust and Zig slices are a pointer and a length; here
+/// every object is laid out when compiling (R5), so the bound is worked
+/// out from the whole program, as Ada's static elaboration does.
+pub fn param_rooms(ir: &crate::ir::Program) -> std::collections::HashMap<(usize, u32), u64> {
+    use std::collections::{HashMap, HashSet};
+    let mut room: HashMap<(usize, u32), u64> = HashMap::new();
+    let mut unbounded: HashSet<(usize, u32)> = HashSet::new();
+    let ranges: Vec<(Option<usize>, u32, u32)> =
+        std::iter::once((None, ir.init_entry, ir.init_end))
+            .chain(
+                ir.funcs
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| (Some(k), f.entry, f.end)),
+            )
+            .collect();
+    let operands: Vec<Vec<Vec<u32>>> = ranges
+        .iter()
+        .map(|&(_, start, end)| ir.operands(start, end))
+        .collect();
+    let elements = |t: &crate::types::Type| -> Option<Option<u64>> {
+        let shape = super::arrays::shape_of(super::gen::plain(t))?;
+        match shape {
+            Shape::Record(_) => None,
+            s => Some(s.fixed().map(|d| d.iter().product())),
+        }
+    };
+    for _ in 0..16 {
+        let mut changed = false;
+        for (r, &(caller, start, _)) in ranges.iter().enumerate() {
+            for (i, ops) in operands[r].iter().enumerate() {
+                let at = start + i as u32;
+                let crate::ir::Op::Call(g, _, _) = ir.code[at as usize] else {
+                    continue;
+                };
+                let g = g as usize;
+                for (k, &o) in ops.iter().enumerate() {
+                    let key = (g, k as u32);
+                    let Some(None) = ir.funcs[g].locals.get(k).and_then(|l| elements(&l.ty)) else {
+                        continue;
+                    };
+                    // A view of a variable or parameter has at most its
+                    // elements.
+                    let given = match elements(ir.ty(o)) {
+                        Some(Some(n)) => Some(n),
+                        _ => match (caller, &ir.code[o as usize]) {
+                            (
+                                Some(c),
+                                crate::ir::Op::Load(crate::ir::Slot::Local(n))
+                                | crate::ir::Op::ViewAt(crate::ir::Slot::Local(n), _),
+                            ) => {
+                                let n = *n;
+                                match ir.funcs[c]
+                                    .locals
+                                    .get(n as usize)
+                                    .and_then(|l| elements(&l.ty))
+                                {
+                                    Some(Some(e)) => Some(e),
+                                    _ if (n as usize) < usize::from(ir.funcs[c].params)
+                                        && !unbounded.contains(&(c, n)) =>
+                                    {
+                                        room.get(&(c, n)).copied().or(Some(0))
+                                    }
+                                    _ => None,
+                                }
+                            }
+                            (
+                                _,
+                                crate::ir::Op::Load(crate::ir::Slot::Global(n))
+                                | crate::ir::Op::ViewAt(crate::ir::Slot::Global(n), _),
+                            ) => ir
+                                .global_names
+                                .get(*n as usize)
+                                .and_then(|g| elements(&g.ty))
+                                .flatten(),
+                            (_, crate::ir::Op::Const(_)) | (_, crate::ir::Op::CharAsText(..)) => {
+                                elements(ir.ty(o)).flatten().or(Some(1))
+                            }
+                            _ => None,
+                        },
+                    };
+                    match given {
+                        Some(n) => {
+                            let e = room.entry(key).or_insert(0);
+                            if n > *e {
+                                *e = n;
+                                changed = true;
+                            }
+                        }
+                        None => {
+                            changed |= unbounded.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    room.retain(|k, n| !unbounded.contains(k) && *n > 0);
+    room
+}
+
 impl FnGen<'_, '_> {
     /// Pop the brackets of view shape `shape` (pushed in order).
     fn pop_cuts(&mut self, shape: u32) -> Vec<Cut> {
@@ -116,7 +232,7 @@ impl FnGen<'_, '_> {
         };
         match shape {
             Shape::Array(..) => Ok((p, shape)),
-            Shape::Text(_) => Err(unsupported(span, "views of text")),
+            Shape::Text(cap) => Ok((p, chars(cap))),
             Shape::Record(_) => Err(unsupported(span, "this view")),
         }
     }
@@ -124,7 +240,22 @@ impl FnGen<'_, '_> {
     fn view_path(&mut self, base: Base, path: u32, at: u32) -> G<(u32, Shape)> {
         let (cur, kind) = self.follow(base, path, at, true)?;
         match kind {
+            Kind::Object(Shape::Text(cap)) => Ok((cur, chars(cap))),
             Kind::Object(shape) => Ok((cur, shape)),
+            // A nullable field the checker has proved present: its object.
+            Kind::NullObject(shape) => {
+                self.code.local_get(cur);
+                self.code.i32_const(8);
+                self.code.i32_add();
+                self.code.local_set(cur);
+                Ok((
+                    cur,
+                    match shape {
+                        Shape::Text(cap) => chars(cap),
+                        s => s,
+                    },
+                ))
+            }
             _ => Err(unsupported(self.span(at), "this view")),
         }
     }
@@ -375,7 +506,16 @@ impl FnGen<'_, '_> {
             return Err(unsupported(span, "this view"));
         }
         let wins = self.windows(p, rank, &cuts, cuts.len(), &[], at);
-        self.copy_out(p, &base, &wins, at)
+        // A parameter of unknown length: the most any call gives it.
+        let room = match (from, self.func) {
+            (From::Slot(Slot::Local(k)), Some(f))
+                if (k as usize) < usize::from(self.ir().funcs[f].params) =>
+            {
+                self.g.param_room(f, k)
+            }
+            _ => None,
+        };
+        self.copy_out(p, &base, &wins, room, at)
     }
 
     /// `LoadIndex` of fewer indices than the array has dimensions: a copy
@@ -400,12 +540,19 @@ impl FnGen<'_, '_> {
         self.code.local_set(p);
         let proofs = self.index_proofs(at);
         let wins = self.windows(p, base.rank(), &cuts, base.rank(), &proofs, at);
-        self.copy_out(p, &base, &wins, at)
+        self.copy_out(p, &base, &wins, None, at)
     }
 
     /// Copy what the windows take of the base in local `p` into a buffer
     /// of the instruction's own, and push its address.
-    fn copy_out(&mut self, p: u32, base: &Shape, wins: &[Window], at: u32) -> G<()> {
+    fn copy_out(
+        &mut self,
+        p: u32,
+        base: &Shape,
+        wins: &[Window],
+        room: Option<u64>,
+        at: u32,
+    ) -> G<()> {
         let span = self.span(at);
         let Shape::Array(elem, _) = base else {
             unreachable!("an array")
@@ -419,6 +566,7 @@ impl FnGen<'_, '_> {
             .fixed()
             .or_else(|| self.shape_at(at).ok().and_then(|s| s.fixed()))
             .map(|d| d.iter().product::<u64>())
+            .or(room)
             .ok_or_else(|| {
                 unsupported(
                     span,
@@ -427,7 +575,17 @@ impl FnGen<'_, '_> {
             })?;
         let mut dims = vec![Some(cap)];
         dims.resize(out_rank, Some(1));
-        let buf = self.static_object(&Shape::Array(elem.clone(), dims), span)?;
+        // A view of text is text, its capacity the room it has.
+        let text = matches!(
+            super::arrays::shape_of(super::gen::plain(self.ty(at))),
+            Some(Shape::Text(_))
+        );
+        let buf = if text {
+            let cap = u32::try_from(cap).map_err(|_| unsupported(span, "text this long"))?;
+            self.static_object(&Shape::Text(Some(cap)), span)?
+        } else {
+            self.static_object(&Shape::Array(elem.clone(), dims), span)?
+        };
         let q = self.temp(Val::I32, 241);
         self.code.i32_const(buf as i32);
         self.code.local_set(q);
@@ -455,7 +613,7 @@ impl FnGen<'_, '_> {
         let v = self.temp(Val::I32, 242);
         self.code.local_set(v);
         if !matches!(base, Shape::Array(..)) {
-            return Err(unsupported(span, "views of text"));
+            return Err(unsupported(span, "this view assigned to"));
         }
         let rank = base.rank();
         if cuts.len() > rank {
