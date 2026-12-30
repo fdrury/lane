@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 mod test_projects;
 
 // The real lexer, compiled into this test. It needs `crate::span` (used
-// as is) and `crate::diag` (a stand-in with the two calls it makes).
+// as is) and `crate::diag` (a stand-in with the calls it makes).
 #[allow(dead_code)]
 #[path = "../src/span.rs"]
 mod span;
@@ -46,6 +46,11 @@ mod diag {
                 span,
                 message: message.into(),
             }
+        }
+
+        /// A keyword not in lower case (L1380, LN-1481).
+        pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+            Diagnostic::error(code, span, message)
         }
 
         pub fn with_help(self, _help: impl Into<String>) -> Self {
@@ -649,6 +654,7 @@ fn terminal(tok: &Tok) -> Option<String> {
         Tok::Bits(_) => "bit_pattern",
         Tok::Assign => ":=",
         Tok::Colon => ":",
+        Tok::PathSep => "::",
         Tok::EqEq => "==",
         Tok::NotEq => "!=",
         Tok::Lt => "<",
@@ -748,6 +754,7 @@ fn token_kinds() -> Vec<Tok> {
             Tok::Float(_) => 43,
             Tok::ProofMark => 44,
             Tok::DotDot => 45,
+            Tok::PathSep => 46,
         }
     }
     let kinds = vec![
@@ -797,6 +804,7 @@ fn token_kinds() -> Vec<Tok> {
         Tok::Float(String::new().into()),
         Tok::ProofMark,
         Tok::DotDot,
+        Tok::PathSep,
     ];
     for (k, t) in kinds.iter().enumerate() {
         assert_eq!(ordinal(t), k, "token_kinds is out of order at {t:?}");
@@ -1325,17 +1333,15 @@ fn terminals_in(source: &str, declarations: bool) -> Result<Vec<(String, u32, u3
     // four-digit one is ungrouped, LN-1402), and so does this.
     let path_digits = |d: &diag::Diagnostic| {
         tokens.iter().enumerate().any(|(k, t)| {
-            let colon_at = |j: usize, col: u32| {
+            let sep_at = |j: usize, col: u32| {
                 tokens.get(j).is_some_and(|c| {
-                    c.tok == Tok::Colon && c.span.line == t.span.line && c.span.col == col
+                    c.tok == Tok::PathSep && c.span.line == t.span.line && c.span.col == col
                 })
             };
             t.span == d.span
                 && matches!(&t.tok, Tok::Int(_))
-                && ((colon_at(k + 1, t.span.end_col) && colon_at(k + 2, t.span.end_col + 1))
-                    || (k >= 2
-                        && colon_at(k - 1, t.span.col.saturating_sub(1))
-                        && colon_at(k - 2, t.span.col.saturating_sub(2))))
+                && (sep_at(k + 1, t.span.end_col)
+                    || (k >= 1 && sep_at(k - 1, t.span.col.saturating_sub(2))))
         })
     };
     let diags: Vec<_> = diags.into_iter().filter(|d| !path_digits(d)).collect();

@@ -59,7 +59,7 @@ frame and static-memory layout, and the encoding.
 | `codegen/debuginfo.rs` | That description: lines from the listing's tags, routines and frames, values and their types |
 | `dwarf_tests.rs` | The DWARF read back by a decoder sharing no code with `dwarf.rs`, the `.debug` file, and the loaded bytes unchanged |
 | `pdb_tests.rs` | The PDB read back by a reader sharing no code with `pdb.rs`, and the executable that names it |
-| `certify.rs` | `--proven` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
+| `certify.rs` | `--checks none` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
 | `elf.rs` | The ELF64 executable writer (static, no interpreter; section headers only with `--debug-info`), and the `.debug` file |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
@@ -94,14 +94,14 @@ The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
 
 ## Proven builds (R115)
 
-`lane build ... --proven [--format json]` compiles as usual, then
+`lane build ... --checks none [--format json]` compiles as usual, then
 refuses to write the executable while any run-time check remains: every
 failure path in the code (`CHK-...` in the listing) and every statement
 that stops each time it runs (`STOP-...`). Each is an error, L0853, with
 its file, line, kind (range, bounds, overflow, division, length, file,
 ...), and why it couldn't be proven: for a range check, the stored
 value's interval against the declared range (`lane ranges`); for the
-others, what stage 0 proves of that kind. `lane check --proven
+others, what stage 0 proves of that kind. `lane check --checks none
 --main <procedure>` reports the same without building. A build with
 none writes the development build's executable, byte for byte (R110).
 
@@ -540,7 +540,7 @@ it only there: MinGW's gdb on Windows, a board's probe).
 Without the flag the executable is what it always was, byte for byte.
 With either, the code and the data are the same bytes at the same
 addresses (`dwarf_tests.rs` and `pdb_tests.rs` check both targets), so
-the listing, `--proven` and R110's promise (a proven build is the
+the listing, `--checks none` and R110's promise (a proven build is the
 development build) hold for the code that runs. A build is the same
 bytes each time, the executable and the debug file: the PDB's GUID and
 signature come from a SHA-256 of both files, never the clock.

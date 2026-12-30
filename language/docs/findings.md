@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 105 | 21 | 66 | 219 | 7 | 1 | 2 | 421 |
+| Language design | 001-1944 | 105 | 21 | 63 | 222 | 7 | 1 | 2 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -71,12 +71,12 @@ sits in the section where it was registered, whatever its ID):
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
-| Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
+| Fixed point | 920-1346 | 9 | 0 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
-| Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
+| Stage 1 | 1120-1417 | 14 | 1 | 1 | 9 | 0 | 0 | 0 | 25 |
 | Concurrency build | 1260-2172 | 16 | 18 | 7 | 8 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 2 | 50 | 0 | 0 | 0 | 63 |
+| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
@@ -87,7 +87,8 @@ sits in the section where it was registered, whatever its ID):
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
 | FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
-| **Total** | | **369** | **127** | **113** | **540** | **9** | **1** | **5** | **1164** |
+| Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
+| **Total** | | **372** | **136** | **107** | **546** | **9** | **1** | **5** | **1176** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -165,7 +166,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression, `other_module::f(x)`, is not built: an import lists each item, and the item is used by its own name
+- Status: fixed (b4881d8, 6f9c7f7, 16bc79d, c99d297, 65e7cec), as decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression is built (65e7cec): `parsing::f(x)`, `common::parsing::LIMIT__COUNT_I`, `parsing::greet();`; the path is the end of one imported module's path (L1381 for none, L1382 for two), and the item is on that `use` line by its name in the file (L1383); it means what the name alone means, so the engines are unchanged; the lexer reads `::` with no space as one symbol, in `use` paths and the bakery too. What a qualified name may reach is LN-2206, holes LN-2207, stage 1 LN-2208
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -4202,7 +4203,7 @@ library in one image need two reviews and can disagree. Recommended:
 
 
 #### LN-1340: Renaming a type with `as`
-- Status: decided (owner, 2026-12-02): (b) a type may be renamed with `as`, and with it every name in the importing file whose unit is the type, mapped back to the type's own name before the program is merged; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): a type a module's `.liner` declares may be renamed with `as` on its `use` line, `{ text_span as span }`, and every name of the importing file whose unit is the type (values, nullable ones, collections' items, keys and values, routines, choice members, and the type's name alone) is written with the new name and mapped back to the type's own name, token by token, before the file is checked and merged (`type_alias.rs`); the `use` line loses the type's `as`, and an item's `as` that differs only by the type; on the VM and natively. A new name with `__`, the same as the old, another type's new name, or a type the file's recipes declare is L1384; a unit is still not renamed (L0260). Messages name the type by its own name (LN-2209); a module's `.liner` names it so too (LN-2210)
 - Source: building LN-668, 2026-11-30
 - Rules: R119, R31; LN-1011, LN-1317, LN-470
 
@@ -4480,7 +4481,7 @@ Options: (a) as built; (b) an `index` number is refused everywhere but
 which keeps R99's rule whole.
 
 #### LN-1400: A named fixed-point number in a product is a `count`
-- Status: decided (owner, 2026-12-02): a named fixed-point number in a product keeps its unit, with a delta from its digits; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): a named fixed-point number in `*` or `/` keeps its unit, at the delta its digits give (`2.5__volts_q` is volts at delta 0.1), stored as that many steps, as a constant of its value would be; the product is rounded once where it is stored, and its unit is checked there; on the VM and natively. Whether zeros after the point count is LN-2211
 - Source: building LN-1144, 2026-11-30
 - Rules: R108; LN-108, LN-1144
 
@@ -10439,7 +10440,7 @@ known to be a float. `to_float(x)` is now a float in its argument's
 unit, so a hole of it takes a float's format.
 
 #### LN-1346: `lane units` doesn't list conversions between fixed point and floats
-- Status: decided (owner, 2026-12-02): (b) `lane units` lists each `to_float` and `to_fixed`; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): `lane units` lists, in source order, each `to_float` (its unit, the delta, binary64 or binary32, and exact while its steps fit 53 or 24 bits when the delta is binary, else rounded once to nearest even) and each `to_fixed` (its method, its destination and the destination's delta), after the unit conversions; read from the program as lowered, where both have names of their own. Whether to work out exactness from the value's range is LN-2204
 - Source: building LN-923, 2026-11-30
 - Rules: R25; LN-923
 
@@ -11117,7 +11118,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decided (owner, 2026-12-02): one option, `--checks needed|all|none`, `needed` the default; `all` always reports a proven check that fires as a bug in `lane`, so there is no separate audit mode; `none` builds only if every check is proven; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): one option, `--checks needed|all|none`, on `lane check`, `run`, `build`, `timing`, `ir` and `fpga`, `needed` the default (`checks_option.rs`). `all` keeps every check, recorded as kept in the IR, and audits: a check the ranges proved that fails is L1090 on the VM, so there is no separate audit mode. `none` is the proven build, refused while a check is unproven (L0853). `--proven`, `--keep-checks` and `--audit-checks` are refused, naming the new spelling (LN-2200); `lane help`, `lane explain`, the card and the design notes (5.2a) use it. Which commands take which values is LN-2201; a native build with `all` reports a proved check's failure by its own code, not L1090 (LN-2202); the debugger's two settings are LN-2203
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -12452,9 +12453,9 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 `!`, `%`, `+=`, `++`, `let`, `fn`, `while` get exact fixes; `&&`, `||` get "unexpected character"; `struct`, `enum`, `import`, `break`, `continue`, `**`, `?:`, `<>`, `for i in 0 .. 10` get generic syntax errors.
 
 #### LN-1481: `True` is accepted silently
-- Status: decided (owner, 2026-12-02): (a) a keyword not in lower case is a warning, as a name's case is; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (a)): a keyword not in lower case is L1380, a warning whose help gives the lower-case word, as a name's case is (L0901, L0902, L0906): `True` is `true`, warned of; a word that isn't a keyword where it stands is a name, and isn't warned of; `lane explain L1380`, R93, design notes 4.2, the card and `lane help` say so. No program, recipe, spec or bakery in the repo had one (the grammar test lexes each, and fails on any lexer diagnostic). Compared: Ada and Pascal accept `True` silently; C, Rust and Python read it as another word. Stage 1's lexer is LN-2205
 - Source: help audit, 2026-11-30
-- Rules: K11, L0901
+- Rules: K11, L0901, L1380
 
 Keywords ignore case, so `True` is `true` with no warning, while a type's case is warned of (L0901). Options: (a) warn on a keyword not in lower case, as names are warned; (b) leave it.
 
@@ -15978,3 +15979,189 @@ record of fixed size (1024 words of 4096 bytes is 4 MB), so these stay on
 `argument(k)`. Options: (a) as now; (b) a positional list that is a view
 of the process's words, with no copy and no limit, as LN-1852 (b)
 proposes. Recommended: (b).
+
+## Decided features build, 2026-12-30
+
+Found while building six features the owner had decided (LN-1481,
+LN-1346, LN-1334, LN-006's module-qualified names, LN-1340 and LN-1400),
+2026-12-30.
+
+#### LN-2200: The options `--checks` replaced are refused, not kept as other spellings
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: R27, R115; LN-1334, LN-1129
+
+As built, `--proven`, `--keep-checks` and `--audit-checks` are usage
+errors (exit 64) whose message gives the new spelling: `lane build
+day01.lane --proven` stops with "`--proven` is now `--checks none`".
+Options: (a) as built: one way to say it, and a script that uses an old
+one fails at once and says what to write; (b) keep the old ones as quiet
+other spellings; (c) accept them with a warning for a while, then
+refuse them. GCC keeps old flags as aliases for years; Cargo warns of a
+deprecated flag and later removes it; Lane has no outside users to break
+yet. Recommended: (a).
+
+#### LN-2201: Which commands take which values of `--checks`
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: R115; LN-1334
+
+As built, `lane build` and `lane fpga` take all three values. `lane
+check` and `lane timing` take all three too, with `all` the same as
+`needed` there, since they build and run nothing. `lane run` and `lane
+ir` take `needed` and `all`; `none` is a usage error saying that a
+proven build is one `lane check --checks none` or `lane build --checks
+none` makes. Options: (a) as built; (b) `lane run --checks none` checks
+the program as a proven build would, refuses it if a check is unproven,
+and otherwise runs it (and `lane ir --checks none` writes the IR a
+proven build lowers, with no code for proof lines); (c) refuse `all` on
+`check` and `timing`, where it changes nothing. Example: `lane run
+day01.lane --checks none` today stops with "`lane run --checks none`: a
+proven build is one ...". Recommended: (a) now, (b) when a proven
+program's IR is worth running on the VM.
+
+#### LN-2202: Natively, `--checks all` doesn't report a proved check that fails as a bug in `lane`
+- Status: open
+- Source: building LN-1334, 2026-12-30
+- Rules: R100, R115, L1090; LN-1334
+
+LN-1334 says `all` reports a proven check that fires as a bug in `lane`
+(L1090). On the VM (`lane run --checks all`, and the debugger's two
+settings, LN-2203) it does: every check is kept, and a failure where the
+ranges proved the check is L1090. Natively (`lane build --checks all`)
+every check is kept too, but a failure reports its own code (L1009,
+L1001, ...), since the IR records each check as kept without its proof.
+To build: record the proof beside a kept check in the IR (`kept
+"proof"`, read back by `ir/read.rs`), and give a native failure at such a
+site L1090's message. Not built here, to keep this build out of native
+code and the IR text, which the ARM, WebAssembly and stage 1 work share.
+
+#### LN-2203: The debugger keeps two settings for what `--checks all` does
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: LN-1334, LN-1595
+
+`lane debug`'s launch takes `keepChecks` and `auditChecks` (LN-1595),
+and the VS Code extension's settings name them. As built, they stay, and
+`lane help` says `--checks all` turns on both. Options: (a) as built;
+(b) one launch setting, `"checks": "needed"` or `"all"`, as the command
+line has, with the two retired. Example: a `launch.json` with `"checks":
+"all"`. Recommended: (b), in the editors' next change.
+
+#### LN-2204: `lane units` says when a `to_float` is exact, not whether this one is
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1346, 2026-12-30
+- Rules: R25; LN-1346, LN-923
+
+As built, a `to_float` of a value with a binary delta is listed as
+"exact while its steps fit 53 bits (24 at binary32), else rounded to
+the nearest binary64, ties to even", and one with a decimal delta as
+"rounded once to the nearest binary64, ties to even (a decimal delta)",
+from the delta alone. Options: (a) as built; (b) work it out from the
+value's range: `range -10.0 .. 10.0 delta 1/256` has at most 5_121
+steps, so its `to_float` is "exact"; (c) both, the condition and the
+verdict. A decimal delta's value can still be exact (0.5 at delta 0.1),
+which (b) would say for a constant. Recommended: (b), once the ranges are
+at hand where `lane units` runs.
+
+#### LN-2205: Stage 1's lexer doesn't warn of a keyword's case
+- Status: open
+- Source: building LN-1481, 2026-12-30
+- Rules: R28, R93; LN-1481
+
+L1380 is in stage 0's lexer only: stage 1's lexer (`language/stage1/`)
+reads `True` as `true` with no warning. Left for the stage 1 work, which
+is being built at the same time.
+
+#### LN-2206: What a module-qualified name may reach
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-006, 2026-12-30
+- Rules: R26, R119; LN-006, LN-668
+
+As built, `parsing::f(x)` is allowed only for an item the file's `use`
+line for `parsing` lists, by its name in the file (its new name after
+`as`); the path is optional, and means nothing the name alone doesn't.
+Options: (a) as built: the item list stays the one way a name enters a
+file, and the path is a reminder of where it comes from; (b) a `use`
+line may name a module with no list, `use local common::parsing;`, and
+then any public item is reached only qualified, `parsing::f(x)`, as
+Rust and Ada do; (c) as (a), but once a file qualifies an item it must
+qualify it everywhere. Example: with `use local common::parsing {
+digit_value__count_i };`, (a) takes both `digit_value__count_i("7")`
+and `parsing::digit_value__count_i("7")`, and refuses
+`parsing::greet()` (L1383). (b) would give R26's "every item listed" an
+exception. Recommended: (a).
+
+#### LN-2207: A hole takes no module path
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-006, 2026-12-30
+- Rules: R21; LN-006, LN-1240
+
+A hole names a value by its name, a call or an element (`{f(x)}`,
+LN-1240), and a hole's first colon outside brackets starts its format's
+name (`{total__count_i:money}`). As built, `{parsing::f(x)}` isn't read
+as a qualified call: the colon is taken as a format's start, and the
+error is about the format. Options: (a) as built: a hole takes the name
+alone; (b) read `::` in a hole as a path, so the first single colon
+starts the format; (c) as (a), with an error of its own that says to
+write the name alone. Example: `write_output("{parsing::DIGIT_LIMIT__COUNT_I}\n");`.
+Recommended: (c) now, (b) if programs want it.
+
+#### LN-2208: Stage 1 doesn't read `::` as one symbol or a qualified name
+- Status: open
+- Source: building LN-006, 2026-12-30
+- Rules: R26; LN-006
+
+Stage 0's lexer now reads `::` written with no space as one symbol, and
+the grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`).
+Stage 1's lexer still reads two colons, and its parser has no qualified
+name. Left for the stage 1 work, which is being built at the same time.
+
+#### LN-2209: Messages about a file that renames a type name the type by its own name
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1340, 2026-12-30
+- Rules: R119; LN-1340
+
+As built, a file that renames a type is mapped back to the type's own
+name before it is checked (LN-1340), so a message about it names the
+type by its own name: after `use local common::shapes { shape as form
+};`, a mistake in `x__form := 3__count_i;` says `x__shape`, while the
+line shown under it says `x__form`. Options: (a) as built: one name for
+one type in every message, the module's; (b) map the names in a
+message back to the file's new names before it is shown; (c) both,
+"`x__form` (`x__shape`)". Rust's messages name a renamed type by its
+path (`a::TextSpan`), not by the `as` name. Recommended: (c), the
+message's own words for the file, and the type's own name beside them.
+
+#### LN-2210: A module's `.liner` names a type its body renames by the type's own name
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1340, 2026-12-30
+- Rules: R43; LN-1340, LN-664
+
+A `.liner` has no `use` lines, so when a module's body renames a type
+it imports (`use local common::shapes { shape as form };`), the
+signatures its `.liner` repeats name the type by its own name
+(`function area__count_i(f__shape);`), while the body writes
+`area__count_i(f__form)`; the two match once the body is mapped back.
+Options: (a) as built; (b) let the `.liner` take its body's renames,
+so both say `f__form`; (c) refuse a rename in a module body whose
+`.liner` names the type. Recommended: (a): a `.liner` is read by
+importers, who see the module's own names.
+
+#### LN-2211: A named fixed-point number's delta counts the zeros written after its point
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1400, 2026-12-30
+- Rules: R108; LN-1400, LN-108
+
+LN-1400 gives a named fixed-point number in a product the delta its
+digits give. As built, every digit written after the point counts:
+`2.5__volts_q` is at delta 0.1 and `2.50__volts_q` at delta 0.01, so
+the product with `i__amperes_q` at delta 0.001 is at delta 0.000_1 or
+0.000_01, and it rounds where it is stored either way. Options: (a) as
+built: the digits say the precision meant, as a measured value's
+trailing zeros do; (b) the coarsest delta that holds the value
+(`2.50` is at delta 0.1); (c) a power of ten is not enough for a value
+such as `0.125`, so take the coarsest binary or decimal delta that holds
+it. Example: `(2.50__volts_q * i__amperes_q).round_nearest_even()`.
+Ada reads a decimal literal as an exact universal value, whatever its
+digits; Lane's product needs a delta, so one is taken. Recommended: (a).

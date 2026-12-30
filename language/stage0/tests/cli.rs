@@ -127,7 +127,7 @@ fn units_are_listed_and_checked() {
     );
 }
 
-/// `--proven` (R115): `lane check` and `lane build` list each
+/// `--checks none` (R115, LN-1334): `lane check` and `lane build` list each
 /// unproven run-time check (L0853) for a person or as JSON, and a build
 /// that has one writes no executable; a development build is unchanged.
 #[test]
@@ -136,7 +136,7 @@ fn proven_builds_refuse_unproven_checks() {
         "proven",
         "procedure main(void) {\n    variable n__count_i range 0 .. 9__count_i;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n} end main;\n",
     );
-    let check = stderr_of(&["check", &p.file(), "--proven", "--main", "main"]);
+    let check = stderr_of(&["check", &p.file(), "--checks", "none", "--main", "main"]);
     assert!(
         check.contains("[L0853]: unproven range check (L1020)"),
         "{check}"
@@ -146,7 +146,8 @@ fn proven_builds_refuse_unproven_checks() {
         .args([
             "check",
             &p.file(),
-            "--proven",
+            "--checks",
+            "none",
             "--main",
             "main",
             "--format",
@@ -166,7 +167,8 @@ fn proven_builds_refuse_unproven_checks() {
             &p.file(),
             "--main",
             "main",
-            "--proven",
+            "--checks",
+            "none",
             "-o",
             &exe_arg,
         ])
@@ -183,8 +185,28 @@ fn proven_builds_refuse_unproven_checks() {
     assert_eq!(out.status.code(), Some(0));
     assert!(exe.exists());
     // Without `--main` there is nothing to certify.
-    let missing = stderr_of(&["check", &p.file(), "--proven"]);
+    let missing = stderr_of(&["check", &p.file(), "--checks", "none"]);
     assert!(missing.contains("write `--main <procedure>`"), "{missing}");
+    // The options `--checks` replaced say what to write now; a value
+    // that isn't one of the three is refused, and `lane run` builds no
+    // proven program (LN-1334).
+    for (old, new) in [
+        ("--proven", "--checks none"),
+        ("--keep-checks", "--checks all"),
+        ("--audit-checks", "--checks all"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+            .args(["build", &p.file(), old])
+            .output()
+            .expect("run lane");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(64), "{err}");
+        assert!(err.contains(&format!("`{old}` is now `{new}`")), "{err}");
+    }
+    let some = stderr_of(&["check", &p.file(), "--checks", "some"]);
+    assert!(some.contains("the values are `needed`"), "{some}");
+    let run_none = stderr_of(&["run", &p.file(), "--checks", "none"]);
+    assert!(run_none.contains("`lane run --checks none`"), "{run_none}");
 }
 
 /// Exit status of `lane <args>`.
@@ -327,7 +349,7 @@ fn ir_text_runs_and_builds_like_its_source() {
     let ran = Command::new(&exe).output().unwrap();
     assert_eq!(ran.stdout, source.stdout);
     assert_eq!(ran.status.code(), Some(0));
-    // `--keep-checks` writes the IR with every check kept; it runs alike.
+    // `--checks all` writes the IR with every check kept; it runs alike.
     let kept = p.0.join("kept.ir");
     let out = Command::new(lane)
         .args([
@@ -335,7 +357,8 @@ fn ir_text_runs_and_builds_like_its_source() {
             &p.file(),
             "--main",
             "main",
-            "--keep-checks",
+            "--checks",
+            "all",
             "-o",
             &kept.to_string_lossy(),
         ])
