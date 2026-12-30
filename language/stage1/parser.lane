@@ -25,6 +25,12 @@ constant PRINT_LIMIT__COUNT_I := 65_536__count_i;
 constant LINE_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 1__count_i;
 constant ERROR_LIMIT__COUNT_I := 9_999__count_i;
 
+// Stage 0's limits on nesting (L0120: brackets, calls, lists, and
+// blocks, a chain of one operator one level) and on an expression's
+// operators (L0121), its MAX_NESTING and MAX_CHAIN (limits.rs).
+constant NESTING_LIMIT__COUNT_I := 256__count_i;
+constant OPERATOR_LIMIT__COUNT_I := 10_000__count_i;
+
 // The positions of the keywords the parser looks for in
 // KEYWORDS__KEYWORD_WORD (lexer.liner).
 constant KW_CONSTANT__COUNT_I := 0;
@@ -91,6 +97,8 @@ constant L0110__COUNT_I := 110__count_i;
 constant L0111__COUNT_I := 111__count_i;
 constant L0115__COUNT_I := 115__count_i;
 constant L0117__COUNT_I := 117__count_i;
+constant L0120__COUNT_I := 120__count_i;
+constant L0121__COUNT_I := 121__count_i;
 constant L0201__COUNT_I := 201__count_i;
 constant L0202__COUNT_I := 202__count_i;
 constant L0207__COUNT_I := 207__count_i;
@@ -479,6 +487,13 @@ constant BLANK__FRAME := frame {
     keep_no_record__flag := false,
     cursor__cursor := START__LEXER_STATE.cursor__cursor,
     piece__text_step := BLANK__TEXT_STEP,
+    entry_nest__count_i := 0,
+    entry_tree__count_i := 0,
+    peak_nest__count_i := 0,
+    peak_tree__count_i := 0,
+    high_nest__count_i := 0,
+    high_tree__count_i := -1__count_i,
+    turns__count_i := 0,
 };
 
 constant BLANK__NODE := node {
@@ -1179,6 +1194,21 @@ function end_line_before__count_i(tokens__token[], at__count_i range 0 .. TOKEN_
     return token_at__token(tokens__token, at__count_i - 1__count_i).end__cursor.line__count_i;
 } end end_line_before__count_i;
 
+// Stage 0's `reach`: which limit a level is past, L0120 or L0121, or 0.
+function beyond__count_i(nest__count_i range 0 .. 2_097_152__count_i, tree__count_i range 0 .. 2_097_152__count_i)
+        range 0 .. ERROR_LIMIT__COUNT_I {
+    return L0120__COUNT_I if nest__count_i > NESTING_LIMIT__COUNT_I;
+    return L0121__COUNT_I if tree__count_i > OPERATOR_LIMIT__COUNT_I;
+    return 0;
+} end beyond__count_i;
+
+// The larger of two heights.
+function larger__count_i(one__count_i range -2_097_152__count_i .. 2_097_152__count_i,
+        other__count_i range -2_097_152__count_i .. 2_097_152__count_i) range -2_097_152__count_i .. 2_097_152__count_i {
+    return one__count_i if one__count_i > other__count_i;
+    return other__count_i;
+} end larger__count_i;
+
 // The node on top of the value stack, or a blank one.
 function top_node__node(nodes__node[], values__count_i[] range 0 .. NODE_LIMIT__COUNT_I, depth__count_i range 0 .. VALUE_LIMIT__COUNT_I) {
     return BLANK__NODE if depth__count_i == 0;
@@ -1200,6 +1230,12 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
     variable failed__count_i range 0 .. ERROR_LIMIT__COUNT_I := 0;
     variable failed_line__count_i range 0 .. LINE_LIMIT__COUNT_I := 0;
     variable failed_column__count_i range 0 .. LINE_LIMIT__COUNT_I := 0;
+    // Stage 0's `depth` and `peak` (its `Height`): how deep the parser
+    // is, and the deepest the part being measured reached.
+    variable level_nest__count_i range 0 .. 1_048_576__count_i := 0;
+    variable level_tree__count_i range 0 .. 1_048_576__count_i := 0;
+    variable peak_nest__count_i range 0 .. 1_048_576__count_i := 0;
+    variable peak_tree__count_i range 0 .. 1_048_576__count_i := 0;
     start loop_parse {
         constant FRAME__FRAME := frames__frame[first + (top__count_i - 1__count_i)];
         constant STEP__COUNT_I := FRAME__FRAME.step__count_i;
@@ -1864,6 +1900,16 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             LIST__ROUTINE {
                 // init_list: `{ all := v }`, `{ a, b, }`, `{ all := v, KEY := w, }`.
                 start context_list if STEP__COUNT_I == 0 {
+                    // One level deeper (stage 0's `nested`).
+                    level_nest__count_i := level_nest__count_i + 1__count_i;
+                    level_tree__count_i := level_tree__count_i + 1__count_i;
+                    peak_nest__count_i := larger__count_i(peak_nest__count_i, level_nest__count_i);
+                    peak_tree__count_i := larger__count_i(peak_tree__count_i, level_tree__count_i);
+                    start context_list_deep if beyond__count_i(level_nest__count_i, level_tree__count_i) > 0 {
+                        error__count_i := beyond__count_i(level_nest__count_i, level_tree__count_i);
+                        error_at__count_i := pos__count_i;
+                        leave context_routine;
+                    } end context_list_deep;
                     work__frame.token__count_i := pos__count_i;
                     work__frame.flag__flag := false;
                     start context_list_all if W1__COUNT_I == KW_ALL__COUNT_I {
@@ -2433,6 +2479,16 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             BLOCK__ROUTINE {
                 // block_inner: `{`, the loop's proof lines, the statements, `}`.
                 start context_block if STEP__COUNT_I == 0 {
+                    // One level deeper (stage 0's `nested`).
+                    level_nest__count_i := level_nest__count_i + 1__count_i;
+                    level_tree__count_i := level_tree__count_i + 1__count_i;
+                    peak_nest__count_i := larger__count_i(peak_nest__count_i, level_nest__count_i);
+                    peak_tree__count_i := larger__count_i(peak_tree__count_i, level_tree__count_i);
+                    start context_block_deep if beyond__count_i(level_nest__count_i, level_tree__count_i) > 0 {
+                        error__count_i := beyond__count_i(level_nest__count_i, level_tree__count_i);
+                        error_at__count_i := pos__count_i;
+                        leave context_routine;
+                    } end context_block_deep;
                     start context_block_open if K0__TOKEN_KIND != LEFT_BRACE__TOKEN_KIND {
                         error__count_i := L0201__COUNT_I;
                         error_at__count_i := pos__count_i;
@@ -3030,6 +3086,21 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             EXPRESSION__ROUTINE {
                 // chain: operands joined by operators, with no precedence (R14).
                 start context_expression if STEP__COUNT_I == 0 {
+                    // `expr` is one level deeper (stage 0's `nested`); then
+                    // the first operand is measured.
+                    level_nest__count_i := level_nest__count_i + 1__count_i;
+                    level_tree__count_i := level_tree__count_i + 1__count_i;
+                    peak_nest__count_i := larger__count_i(peak_nest__count_i, level_nest__count_i);
+                    peak_tree__count_i := larger__count_i(peak_tree__count_i, level_tree__count_i);
+                    start context_expression_deep if beyond__count_i(level_nest__count_i, level_tree__count_i) > 0 {
+                        error__count_i := beyond__count_i(level_nest__count_i, level_tree__count_i);
+                        error_at__count_i := pos__count_i;
+                        leave context_routine;
+                    } end context_expression_deep;
+                    work__frame.peak_nest__count_i := peak_nest__count_i;
+                    work__frame.peak_tree__count_i := peak_tree__count_i;
+                    peak_nest__count_i := level_nest__count_i;
+                    peak_tree__count_i := level_tree__count_i;
                     start context_expression_not if W0__COUNT_I == KW_NOT__COUNT_I {
                         work__frame.segment__count_i := pos__count_i;
                         leave context_expression_not;
@@ -3041,6 +3112,23 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                 } else {
                     constant OP__COUNT_I := operator_at__count_i(tokens__token, pos__count_i);
                     constant FIRST_OP__COUNT_I := operator_at__count_i(tokens__token, work__frame.token__count_i);
+                    constant HEIGHT_NEST__COUNT_I := peak_nest__count_i - level_nest__count_i;
+                    constant HEIGHT_TREE__COUNT_I := peak_tree__count_i - level_tree__count_i;
+                    // The operand just read was measured: of n operands, the
+                    // first sits n - 1 levels down the chain's tree and the
+                    // k-th n - k (stage 0's `chain`).
+                    peak_nest__count_i := larger__count_i(work__frame.peak_nest__count_i, peak_nest__count_i);
+                    peak_tree__count_i := larger__count_i(work__frame.peak_tree__count_i, peak_tree__count_i);
+                    start context_expression_height if work__frame.count__count_i == 0 {
+                        work__frame.high_nest__count_i := HEIGHT_NEST__COUNT_I;
+                        work__frame.high_tree__count_i := HEIGHT_TREE__COUNT_I - 1__count_i;
+                        leave context_expression_height;
+                    } else {
+                        work__frame.high_nest__count_i := larger__count_i(work__frame.high_nest__count_i, HEIGHT_NEST__COUNT_I);
+                        work__frame.high_tree__count_i := larger__count_i(work__frame.high_tree__count_i,
+                                HEIGHT_TREE__COUNT_I - work__frame.count__count_i);
+                        leave context_expression_height;
+                    } end context_expression_height;
                     start context_expression_is if (((W0__COUNT_I == KW_NOT__COUNT_I) and (W1__COUNT_I == KW_NULL__COUNT_I))
                             or (W0__COUNT_I == KW_NULL__COUNT_I)) and (T0__TOKEN.start__cursor.line__count_i == BEFORE_LINE__COUNT_I) {
                         error__count_i := L0814__COUNT_I;
@@ -3072,6 +3160,7 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                             emit_token__count_i := work__frame.operator__count_i;
                             emit_extra__count_i := operator_at__count_i(tokens__token, work__frame.operator__count_i);
                             work__frame.flag__flag := true;
+                            work__frame.turns__count_i := work__frame.turns__count_i + 1__count_i;
                             leave context_expression_run;
                         } end context_expression_run;
                         start context_expression_first if work__frame.count__count_i == 0 {
@@ -3095,6 +3184,17 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                             leave context_expression_operand_not;
                         } end context_expression_operand_not;
                         work__frame.count__count_i := work__frame.count__count_i + 1__count_i;
+                        // A chain too long stops before it grows further.
+                        peak_tree__count_i := larger__count_i(peak_tree__count_i, level_tree__count_i + work__frame.count__count_i);
+                        start context_expression_long if beyond__count_i(level_nest__count_i, level_tree__count_i + work__frame.count__count_i) > 0 {
+                            error__count_i := beyond__count_i(level_nest__count_i, level_tree__count_i + work__frame.count__count_i);
+                            error_at__count_i := pos__count_i + 1__count_i;
+                            leave context_routine;
+                        } end context_expression_long;
+                        work__frame.peak_nest__count_i := peak_nest__count_i;
+                        work__frame.peak_tree__count_i := peak_tree__count_i;
+                        peak_nest__count_i := level_nest__count_i;
+                        peak_tree__count_i := level_tree__count_i;
                         work__frame.operator__count_i := pos__count_i;
                         pos__count_i := pos__count_i + 1__count_i;
                         calling__flag := true;
@@ -3103,6 +3203,19 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     } end context_expression_more;
                     start context_expression_done if OP__COUNT_I == 0 {
                         constant MIXED__FLAG := work__frame.flag__flag;
+                        // The chain's height: its deepest operand's nesting,
+                        // one more for each change between `+` and `-`; and
+                        // its tree, n operands deep.
+                        constant CHAIN_NEST__COUNT_I := level_nest__count_i + work__frame.high_nest__count_i + work__frame.turns__count_i;
+                        constant CHAIN_TREE__COUNT_I := level_tree__count_i + work__frame.high_tree__count_i
+                                + (work__frame.count__count_i + 1__count_i);
+                        peak_nest__count_i := larger__count_i(peak_nest__count_i, CHAIN_NEST__COUNT_I);
+                        peak_tree__count_i := larger__count_i(peak_tree__count_i, CHAIN_TREE__COUNT_I);
+                        start context_expression_high if beyond__count_i(CHAIN_NEST__COUNT_I, CHAIN_TREE__COUNT_I) > 0 {
+                            error__count_i := beyond__count_i(CHAIN_NEST__COUNT_I, CHAIN_TREE__COUNT_I);
+                            error_at__count_i := pos__count_i;
+                            leave context_routine;
+                        } end context_expression_high;
                         start context_expression_check if ((FIRST_OP__COUNT_I == OP_AND__COUNT_I) or (FIRST_OP__COUNT_I == OP_OR__COUNT_I))
                                 and (work__frame.segment__count_i >= 0) and (work__frame.count__count_i > 0) and (not MIXED__FLAG) {
                             error__count_i := L0301__COUNT_I;
@@ -3140,13 +3253,29 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             OPERAND__ROUTINE {
                 // operand: a unary expression, maybe `is null` or `is not null`.
                 start context_operand if STEP__COUNT_I == 0 {
+                    work__frame.peak_nest__count_i := peak_nest__count_i;
+                    work__frame.peak_tree__count_i := peak_tree__count_i;
+                    peak_nest__count_i := level_nest__count_i;
+                    peak_tree__count_i := level_tree__count_i;
                     calling__flag := true;
                     call__routine := UNARY__ROUTINE;
                     work__frame.step__count_i := 1__count_i;
                     leave context_operand;
                 } else {
+                    constant IS_NEST__COUNT_I := peak_nest__count_i + 1__count_i;
+                    constant IS_TREE__COUNT_I := peak_tree__count_i + 1__count_i;
+                    peak_nest__count_i := larger__count_i(work__frame.peak_nest__count_i, peak_nest__count_i);
+                    peak_tree__count_i := larger__count_i(work__frame.peak_tree__count_i, peak_tree__count_i);
                     start context_operand_is if W0__COUNT_I == KW_IS__COUNT_I {
                         variable null_at__count_i range 0 .. TOKEN_ROOM__COUNT_I := pos__count_i + 1__count_i;
+                        // `x is null` is one level above `x`.
+                        peak_nest__count_i := larger__count_i(peak_nest__count_i, IS_NEST__COUNT_I);
+                        peak_tree__count_i := larger__count_i(peak_tree__count_i, IS_TREE__COUNT_I);
+                        start context_operand_deep if beyond__count_i(IS_NEST__COUNT_I, IS_TREE__COUNT_I) > 0 {
+                            error__count_i := beyond__count_i(IS_NEST__COUNT_I, IS_TREE__COUNT_I);
+                            error_at__count_i := pos__count_i + 1__count_i;
+                            leave context_routine;
+                        } end context_operand_deep;
                         emit__node_kind := IS_NULL__NODE_KIND;
                         start context_operand_not if W1__COUNT_I == KW_NOT__COUNT_I {
                             emit__node_kind := IS_NOT_NULL__NODE_KIND;
@@ -3178,6 +3307,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     } else if (K0__TOKEN_KIND == MINUS__TOKEN_KIND) or (W0__COUNT_I == KW_NOT__COUNT_I) {
                         work__frame.token__count_i := pos__count_i;
                         work__frame.flag__flag := K0__TOKEN_KIND == MINUS__TOKEN_KIND;
+                        work__frame.peak_nest__count_i := peak_nest__count_i;
+                        work__frame.peak_tree__count_i := peak_tree__count_i;
+                        peak_nest__count_i := level_nest__count_i;
+                        peak_tree__count_i := level_tree__count_i;
                         pos__count_i := pos__count_i + 1__count_i;
                         calling__flag := true;
                         call__routine := PRIMARY__ROUTINE;
@@ -3189,6 +3322,16 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     } end context_unary_kind;
                     leave context_unary;
                 } else {
+                    // `-x` is one level above `x`.
+                    constant SIGNED_NEST__COUNT_I := peak_nest__count_i + 1__count_i;
+                    constant SIGNED_TREE__COUNT_I := peak_tree__count_i + 1__count_i;
+                    peak_nest__count_i := larger__count_i(larger__count_i(work__frame.peak_nest__count_i, peak_nest__count_i), SIGNED_NEST__COUNT_I);
+                    peak_tree__count_i := larger__count_i(larger__count_i(work__frame.peak_tree__count_i, peak_tree__count_i), SIGNED_TREE__COUNT_I);
+                    start context_unary_deep if beyond__count_i(SIGNED_NEST__COUNT_I, SIGNED_TREE__COUNT_I) > 0 {
+                        error__count_i := beyond__count_i(SIGNED_NEST__COUNT_I, SIGNED_TREE__COUNT_I);
+                        error_at__count_i := pos__count_i;
+                        leave context_routine;
+                    } end context_unary_deep;
                     start context_unary_which if work__frame.flag__flag {
                         emit__node_kind := NEGATE__NODE_KIND;
                         leave context_unary_which;
@@ -3207,6 +3350,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                 // primary_base, then its steps: `[i]`, `[x: i]`, `.f`, `.m(...)`.
                 start context_primary if STEP__COUNT_I == 0 {
                     work__frame.step__count_i := 1__count_i;
+                    work__frame.peak_nest__count_i := peak_nest__count_i;
+                    work__frame.peak_tree__count_i := peak_tree__count_i;
+                    peak_nest__count_i := level_nest__count_i;
+                    peak_tree__count_i := level_tree__count_i;
                     start context_primary_base if W0__COUNT_I == KW_NULL__COUNT_I {
                         emit__node_kind := NULL__NODE_KIND;
                         leave context_primary_base;
@@ -3264,6 +3411,17 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                             work__frame.step__count_i := 3__count_i;
                             leave context_primary_name;
                         } else if named_bracket_at__flag(tokens__token, pos__count_i + 1__count_i) {
+                            // A name, then its first step (stage 0 reads it
+                            // in `primary`'s loop): one level above the name.
+                            work__frame.high_nest__count_i := 1__count_i;
+                            work__frame.high_tree__count_i := 1__count_i;
+                            peak_nest__count_i := larger__count_i(work__frame.peak_nest__count_i, level_nest__count_i + 1__count_i);
+                            peak_tree__count_i := larger__count_i(work__frame.peak_tree__count_i, level_tree__count_i + 1__count_i);
+                            start context_primary_named_deep if beyond__count_i(level_nest__count_i + 1__count_i, level_tree__count_i + 1__count_i) > 0 {
+                                error__count_i := beyond__count_i(level_nest__count_i + 1__count_i, level_tree__count_i + 1__count_i);
+                                error_at__count_i := pos__count_i + 1__count_i;
+                                leave context_routine;
+                            } end context_primary_named_deep;
                             emit__node_kind := NAME__NODE_KIND;
                             word_token__count_i := pos__count_i;
                             place_token__count_i := pos__count_i;
@@ -3272,6 +3430,17 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                             call__routine := NAMED__ROUTINE;
                             leave context_primary_name;
                         } else if K1__TOKEN_KIND == LEFT_BRACKET__TOKEN_KIND {
+                            // A name, then its first step (stage 0 reads it
+                            // in `primary`'s loop): one level above the name.
+                            work__frame.high_nest__count_i := 1__count_i;
+                            work__frame.high_tree__count_i := 1__count_i;
+                            peak_nest__count_i := larger__count_i(work__frame.peak_nest__count_i, level_nest__count_i + 1__count_i);
+                            peak_tree__count_i := larger__count_i(work__frame.peak_tree__count_i, level_tree__count_i + 1__count_i);
+                            start context_primary_element_deep if beyond__count_i(level_nest__count_i + 1__count_i, level_tree__count_i + 1__count_i) > 0 {
+                                error__count_i := beyond__count_i(level_nest__count_i + 1__count_i, level_tree__count_i + 1__count_i);
+                                error_at__count_i := pos__count_i + 1__count_i;
+                                leave context_routine;
+                            } end context_primary_element_deep;
                             pos__count_i := pos__count_i + 1__count_i;
                             calling__flag := true;
                             call__routine := BRACKETS__ROUTINE;
@@ -3327,6 +3496,29 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     work__frame.step__count_i := 1__count_i;
                     leave context_primary;
                 } else {
+                    // Stage 0's `primary`: primary_base was measured, and
+                    // each step (`[i]`, `.f`, `.m()`) is one level above it.
+                    start context_primary_measured if work__frame.high_tree__count_i < 0 {
+                        work__frame.high_nest__count_i := peak_nest__count_i - level_nest__count_i;
+                        work__frame.high_tree__count_i := peak_tree__count_i - level_tree__count_i;
+                        peak_nest__count_i := larger__count_i(work__frame.peak_nest__count_i, peak_nest__count_i);
+                        peak_tree__count_i := larger__count_i(work__frame.peak_tree__count_i, peak_tree__count_i);
+                        leave context_primary_measured;
+                    } end context_primary_measured;
+                    start context_primary_higher if (K0__TOKEN_KIND == LEFT_BRACKET__TOKEN_KIND) or (K0__TOKEN_KIND == DOT__TOKEN_KIND) {
+                        work__frame.high_nest__count_i := work__frame.high_nest__count_i + 1__count_i;
+                        work__frame.high_tree__count_i := work__frame.high_tree__count_i + 1__count_i;
+                        peak_nest__count_i := larger__count_i(peak_nest__count_i, level_nest__count_i + work__frame.high_nest__count_i);
+                        peak_tree__count_i := larger__count_i(peak_tree__count_i, level_tree__count_i + work__frame.high_tree__count_i);
+                        start context_primary_deep if beyond__count_i(level_nest__count_i + work__frame.high_nest__count_i,
+                                level_tree__count_i + work__frame.high_tree__count_i) > 0 {
+                            error__count_i := beyond__count_i(level_nest__count_i + work__frame.high_nest__count_i,
+                                    level_tree__count_i + work__frame.high_tree__count_i);
+                            error_at__count_i := pos__count_i;
+                            leave context_routine;
+                        } end context_primary_deep;
+                        leave context_primary_higher;
+                    } end context_primary_higher;
                     start context_primary_step if named_bracket_at__flag(tokens__token, pos__count_i) {
                         calling__flag := true;
                         call__routine := NAMED__ROUTINE;
@@ -4066,6 +4258,16 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     // syntax.lane after the file's, read as an expression.
                     work__frame.back__count_i := pos__count_i;
                     pos__count_i := next_hole__count_i;
+                    // Stage 0 reads the hole with a parser of its own, from
+                    // level 0, and its height counts for nothing outside.
+                    work__frame.high_nest__count_i := level_nest__count_i;
+                    work__frame.high_tree__count_i := level_tree__count_i;
+                    work__frame.peak_nest__count_i := peak_nest__count_i;
+                    work__frame.peak_tree__count_i := peak_tree__count_i;
+                    level_nest__count_i := 0;
+                    level_tree__count_i := 0;
+                    peak_nest__count_i := 0;
+                    peak_tree__count_i := 0;
                     calling__flag := true;
                     call_mode__count_i := INNER_MODE__COUNT_I;
                     work__frame.step__count_i := 6__count_i;
@@ -4084,6 +4286,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     } end context_text_left;
                     next_hole__count_i := pos__count_i + 1__count_i;
                     pos__count_i := work__frame.back__count_i;
+                    level_nest__count_i := work__frame.high_nest__count_i;
+                    level_tree__count_i := work__frame.high_tree__count_i;
+                    peak_nest__count_i := work__frame.peak_nest__count_i;
+                    peak_tree__count_i := work__frame.peak_tree__count_i;
                     start context_text_format if COLON__COUNT_I < LENGTH__COUNT_I {
                         emit__node_kind := FORMAT__NODE_KIND;
                         children__count_i := 1__count_i;
@@ -4176,10 +4382,18 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                 pos__count_i := synced_item__count_i(tokens__token, pos__count_i + 1__count_i);
                 leave context_unwind_where;
             } end context_unwind_where;
+            level_nest__count_i := frames__frame[first + (top__count_i - 1__count_i)].entry_nest__count_i;
+            level_tree__count_i := frames__frame[first + (top__count_i - 1__count_i)].entry_tree__count_i;
             top__count_i := top__count_i - 1__count_i;
             restart loop_parse;
         } end context_drop_statement;
         start context_frame if finish__flag {
+            start context_shallower if (work__frame.routine__routine == EXPRESSION__ROUTINE)
+                    or (work__frame.routine__routine == BLOCK__ROUTINE) or (work__frame.routine__routine == LIST__ROUTINE) {
+                level_nest__count_i := level_nest__count_i - 1__count_i;
+                level_tree__count_i := level_tree__count_i - 1__count_i;
+                leave context_shallower;
+            } end context_shallower;
             top__count_i := top__count_i - 1__count_i;
             leave context_frame;
         } else {
@@ -4330,6 +4544,8 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                 return TOO_LARGE__SYNTAX_STATUS;
             } end context_deep;
             called__frame.routine__routine := call__routine;
+            called__frame.entry_nest__count_i := level_nest__count_i;
+            called__frame.entry_tree__count_i := level_tree__count_i;
             called__frame.mark__count_i := depth__count_i;
             called__frame.part__count_i := depth__count_i;
             called__frame.other__count_i := call_token__count_i;

@@ -335,8 +335,12 @@ choice routine {
 // started (`part__count_i`); the tokens and counts it remembers (a
 // value hole's routine keeps in `back__count_i` where to go back to
 // after the hole's own tokens); the
-// `no_record` it restores when it returns; and, in a text literal,
-// where it is in the literal's pieces.
+// `no_record` it restores when it returns; in a text literal, where it
+// is in the literal's pieces; and stage 0's heights (its `Height`, for
+// L0120 and L0121): the level when the routine was called, the peak it
+// set aside to measure a part, and the heights it keeps (a chain's
+// deepest operand, how far it leans, and how often its operator
+// changes; a primary's steps).
 record frame {
     routine__routine;
     step__count_i range 0 .. 99__count_i;
@@ -354,6 +358,13 @@ record frame {
     keep_no_record__flag;
     cursor__cursor;
     piece__text_step;
+    entry_nest__count_i range 0 .. 1_048_576__count_i;
+    entry_tree__count_i range 0 .. 1_048_576__count_i;
+    peak_nest__count_i range 0 .. 1_048_576__count_i;
+    peak_tree__count_i range 0 .. 1_048_576__count_i;
+    high_nest__count_i range -1_048_576__count_i .. 1_048_576__count_i;
+    high_tree__count_i range -1_048_576__count_i .. 1_048_576__count_i;
+    turns__count_i range 0 .. 524_288__count_i;
 }
 
 // How the syntax listing ends (syntax.lane): the tree is listed, or the
