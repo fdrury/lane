@@ -13565,6 +13565,19 @@ kept by refusing the long form (L0823), as Fortran keeps one form by
 refusing the short one. A dimension may still not be left out before
 one that is written (L0633): that is where a swapped pair hides.
 
+#### LN-1951: The stage 1 lexer drops the `_r` unit of a named number
+- Status: open
+- Source: the stage 1 difftest while building LN-1656, 2026-12-29 (the same at 4c22e65, before it)
+- Rules: R4; LN-1144
+
+`language/stage1/difftest.sh` matches 176 of 177 files. In
+`tests/named-literals.lane`, line 9, stage 0 lists `1__count_r` as
+`int 1 count_r` and the stage 1 lexer, on the VM and natively, as
+`int 1`: the number's unit is lost when its type suffix is `_r` (a
+fraction, from the bounded fractions build), while `1__count_i_n` keeps
+its unit. Expected: stage 1 reads the `_r` suffix as stage 0's lexer
+does, so the listings match again.
+
 ## Device registers build
 
 Found while building memory-mapped device registers in stage 0
