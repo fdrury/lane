@@ -50,6 +50,8 @@ frame and static-memory layout, and the encoding.
 | `windows.rs` | The Windows part of the runtime: writing, exiting, `read_file`, the entry point (kernel32) |
 | `linux.rs` | The Linux part of the runtime, the same routines with raw `syscall`s |
 | `io_runtime.rs` | Routines of the process built-ins for both systems, emitted only when a program uses them |
+| `kernel/` | Oven, Lane's kernel (LN-511): the tables a program with tasks needs, from the bakery, and its tests against the VM |
+| `codegen/oven.rs` | Oven's routines on x86-64: the concurrency built-ins, the instant, the queues, each task's job |
 | `target.rs` | The targets, and what differs between them |
 | `x86.rs` | The x86-64 encoder; it records where each instruction starts, and its tag |
 | `disasm.rs` | A decoder for the forms the encoder writes, sharing no code with it, for the listing |

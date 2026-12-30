@@ -3698,6 +3698,44 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: link the two programs, fix the other program's errors, or remove `with`.",
     ),
     (
+        "L1400",
+        "A test program that Oven, the native kernel, doesn't run yet",
+        "`lane build` on a test program (LN-1265) compiles its scenario and the program with \
+      tasks it drives into one executable, with Oven, Lane's own kernel, running the tasks \
+      in the scenario's logical time, so the executable writes what `lane run` writes \
+      (LN-511). Oven runs a subset so far (LN-2243): one program at a time (no `with`, no \
+      link), no device registers, connections that carry single values or records, and \
+      `watch` of whole numbers, flags, and members of a choice. The message names what it \
+      doesn't run.\n\
+      Fix: run the test program on the VM, `lane run`, which runs every system.",
+    ),
+    (
+        "L1080",
+        "More publications wait for their deadlines than Oven keeps (run time)",
+        "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \
+      Oven, the native kernel, keeps each publication until then, in a queue of 1,024 \
+      (LN-2245). A step that publishes in a loop, or many tasks whose deadlines overlap, can \
+      fill it; the program stops here rather than lose one.\n\
+      Fix: publish each shared value once per job, its last value, or run the test on the \
+      VM, `lane run`.",
+    ),
+    (
+        "L1081",
+        "One instant's output is more than Oven keeps (run time)",
+        "Oven, the native kernel, writes what became visible, the faults, and what was sent at \
+      each instant in the order the VM does, so it keeps each instant's lines until the \
+      instant's jobs end, 64 KiB of each kind (LN-2245). Watching a busy channel, or many \
+      faults at one instant, can fill it.\n\
+      Fix: watch fewer connections, or run the test on the VM, `lane run`.",
+    ),
+    (
+        "L1082",
+        "More overruns asked for ahead than Oven keeps (run time)",
+        "A scenario's `overrun` makes a task's next job overrun its budget (LN-508); Oven, the \
+      native kernel, keeps up to 256 of these waiting for their jobs (LN-2245).\n\
+      Fix: ask for each overrun shortly before its job, after a `run_until`.",
+    ),
+    (
         "L0864",
         "A file-level variable in a program with tasks",
         "Tasks share data only through shared values and channels (R53), so no two jobs touch \

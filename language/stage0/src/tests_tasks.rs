@@ -81,6 +81,8 @@ fn run_entry(l: &Loaded, entry: &str) -> Result<String, String> {
         .system
         .as_ref()
         .unwrap_or_else(|| panic!("{:#?}", l.diags));
+    // LN-511: Oven, the native kernel, writes what the VM does.
+    crate::native::kernel::tests::agree(l, entry);
     let mut out = Vec::new();
     let process = crate::process::Process::new(
         Vec::new(),

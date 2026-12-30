@@ -1142,7 +1142,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), (c). Built: native code refuses a program with tasks and a job's built-ins (L0701), and the VM runs them; still to build: Lane's own kernel, then AUTOSAR Classic
+- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: two programs together and links, devices), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -15592,3 +15592,139 @@ names would become one; (c) a spelled-out separator
 basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
 Recommended: (a), as names are Lane's meaning, with (b) behind an
 option if a vendor tool refuses them.
+
+## Native kernel build
+
+Oven, Lane's own kernel, on the native back end (LN-511), built
+2026-12-30: a test program's scenario and the program with tasks it
+drives, compiled into one executable that writes what `lane run`
+writes (`src/native/kernel/`, `src/native/codegen/oven.rs`).
+
+#### LN-2240: Where the kernel loop is written: Lane, or generated native code
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-511 (a) says "written in Lane"; proposal 7.1
+- Rules: R15, R52, R53; LN-511
+
+The kernel needs state that lives from one call to the next (each
+connection's value, the channels' rings, the publications waiting for
+their deadlines, each task's next release), a place for a value of any
+connection's type, and a call of the step that a table names. Lane has
+none of the three: no module-level variable (R53, L0864), no value of
+"some connection's type", and no call of a routine chosen while
+running. Options: (a) the tables are data generated from the bakery
+(`native::kernel::Tables`: tasks, priority order, periods, offsets,
+deadlines, budgets, separations, connections, fault texts), and the
+loop is native code generated per program, one routine per task to call
+its step and one per connection to publish, send, and take; (b) the
+loop written in Lane, in a kernel module allowed what other code isn't:
+static state, a "connection" value type, and a call through a table of
+steps, compiled by any back end; (c) the loop generated as Lane source
+per bakery, its state one record passed through a procedure and each
+step called by name in an `on` over the task, with the steps' own
+connection built-ins rewritten to read and write that record. A tiny
+example of (c): `on task { SPEED_INPUT__TASK_PART { new := filtered(old,
+...); } ... }`. Built: (a). Each back end then writes its own loop
+(Thumb-2 would generate the same routines from the same tables), but
+the tables, the order of an instant, and the tests are shared. OSEK and
+AUTOSAR OS do the same split: a generated configuration (task table,
+alarms, priorities) read by a kernel written in C; Ada's Ravenscar
+runtime is the runtime's own Ada with its tables from the compiler.
+Recommended: (a) now; (b) once the language has a kernel profile, since
+it is the one way the kernel is checked by Lane's own tools.
+
+#### LN-2241: Oven's clock is logical first
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30
+- Rules: R110, LN-503, LN-509, LN-1265
+
+A native build of a test program runs in the scenario's logical time,
+as the VM does: time moves only at `run_until(t)`, every job takes no
+time, and `clock_time()` is the release time. So the executable writes
+what `lane run` writes, byte for byte, on any machine, and the kernel's
+core touches no clock, timer, or thread of the host: its only host call
+is the output routine the rest of the program uses. Options: (a) as
+built, logical time only; (b) a host clock too, `clock_time()` reading
+it, so jobs take real time and overruns are real (LN-2242), with the
+results then depending on the machine; (c) both, chosen when building.
+Recommended: (a) as the default, and (c) when the real-time mode is
+built, since only (a) can be compared with the VM.
+
+#### LN-2242: A real-time mode on the host
+- Status: decision needed
+- Source: native kernel build, 2026-12-30; LN-511, LN-508
+- Rules: LN-508, LN-509
+
+Not built. On a host, an operating-system timer could drive the
+releases and measure each job against its budget, as SysTick or a
+general-purpose timer would on a target. Choices to make: (1) the timer:
+(a) one timer set to the next release or deadline, as proposal 7.1 says
+(no tick, as Ravenscar's runtimes do), or (b) a fixed tick, a
+millisecond, as an OSEK counter driving alarms; (2) what stops an
+overrunning job on a host, which can't reset the stack from an
+interrupt as a target can: (a) the job is measured and reported late,
+its results kept (a monitor only), or (b) a watchdog thread ends the
+process; (3) who drives the world outside: (a) the scenario, at real
+times, or (b) nothing, a program with no scenario run until stopped.
+Recommended: (1)(a), (2)(a) as a host can't enforce budgets, (3)(a).
+For example, with (1)(a) a task every 10 ms and one every 5 ms set the
+timer to 5 ms, then 10 ms, never waking between.
+
+#### LN-2243: What Oven doesn't run yet
+- Status: open
+- Source: native kernel build, 2026-12-30
+- Rules: LN-511, LN-1360, LN-2164, LN-561
+
+A test program Oven can't run is refused with L1400, which names the
+reason; the VM runs it. Not built: (1) two programs run together
+(`with:`, LN-2164) and values carried by a link (LN-1360), so the
+brake-by-wire example runs only on the VM; (2) device registers
+(LN-561), which the VM simulates; (3) `watch` of a connection that
+carries a record, a float, fixed point shown as a decimal, or a bit
+pattern (whole numbers, flags, and members of a choice are written);
+(4) a connection that carries an array or text, and a step whose state
+is one; (5) `received` on a shared value (the checker refuses it
+anyway). Every scenario the stage 0 tests run on the VM is built and
+compared (`native/kernel/tests.rs`), and each refusal is printed as a
+note.
+
+#### LN-2244: How Oven dispatches: next event, tick, or table
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; proposal 7.1; LN-505
+- Rules: LN-505, LN-506
+
+Options: (a) next event: after each instant the kernel finds the next
+time anything happens (a release, a deadline that makes a publication
+visible, a stopped job's fault, a waiting interrupt or event once its
+separation passes) and goes there, as a target would set one timer;
+(b) a fixed tick, every task's times a multiple of it, the kernel
+waking each tick to look, as an OSEK counter and its alarms; (c) a time
+table computed over the hyperperiod when building, each slot naming
+the jobs it releases, as a cyclic executive or an ARINC 653 major
+frame. A tiny example: tasks every 5 ms and 10 ms, offset 5 ms, give a
+table of two slots, `0: speed_input, idle_control; 5: speed_input,
+throttle_actuator`. Built: (a): it needs no hyperperiod (which grows
+with every prime in the periods), handles interrupts and event tasks
+that a table can't foresee, and wakes only when something happens.
+(c) is the second scheduling policy LN-505 decided, for partitions;
+it could be generated from the same tables.
+
+#### LN-2245: Oven's queues have fixed sizes
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30
+- Rules: R5, R115
+
+Oven keeps the publications waiting for their deadlines (1,024), the
+overruns a scenario asks for ahead (256), and each instant's output
+(64 KiB for what became visible, the faults, and what was sent) in
+fixed static memory; running out stops the program with L1080, L1082,
+or L1081. Options: (a) as built, fixed sizes; (b) sizes computed from
+the bakery and the steps: a shared value needs at most one waiting
+publication per job that may still be waiting (each job's publications
+wait at most its deadline, which is at most its period), so the queue's
+bound is the number of `publish` calls a step can make times the jobs
+whose deadlines overlap; (c) the LET index switch of proposal 7.1: two
+or three buffers per shared value instead of a queue, a job's last
+publication the one seen. For example, a step that publishes once per
+job, every 10 ms with a 10 ms deadline, needs room for one publication
+of that value. Recommended: (c) for shared values on a target, with
+(b) proving the bound; (a) is enough for tests on a host.
