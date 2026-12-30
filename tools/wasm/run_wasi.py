@@ -15,7 +15,9 @@ runs many modules in one process (the tests use it): each line of
 `jobs.txt` is a module's path, then its arguments, separated by tabs.
 Module `x.wasm` writes its standard output to `x.wasm.out`, its standard
 error to `x.wasm.err` and its exit status to `x.wasm.status`; standard
-input is empty.
+input is empty. A module still running after `LANE_WASM_TIMEOUT` seconds
+(120 by default) is stopped, as a trap (status 134), so a module that
+never ends fails its test instead of holding it up.
 
 Needs wasmtime's Python bindings (`py -3 -m pip install --user wasmtime`);
 without them it exits with status 127 and says so.
@@ -25,7 +27,7 @@ import os
 import sys
 
 
-def run(wasmtime, engine, linker, path, args, files=None):
+def run(wasmtime, engine, linker, path, args, files=None, timeout=None):
     """Run one module; its exit status."""
 
     def log(text):
@@ -41,6 +43,13 @@ def run(wasmtime, engine, linker, path, args, files=None):
         log(f"run_wasi.py: invalid module {path}: {e}")
         return 125
     store = wasmtime.Store(engine)
+    timer = None
+    if timeout is not None:
+        import threading
+
+        store.set_epoch_deadline(1)
+        timer = threading.Timer(timeout, engine.increment_epoch)
+        timer.start()
     wasi = wasmtime.WasiConfig()
     wasi.argv = [os.path.basename(path)] + args
     if files is None:
@@ -62,6 +71,9 @@ def run(wasmtime, engine, linker, path, args, files=None):
     except wasmtime.Trap as e:
         log(f"run_wasi.py: trap: {e}")
         return 134
+    finally:
+        if timer is not None:
+            timer.cancel()
     # Every module ends with `proc_exit`; returning means it didn't.
     log("run_wasi.py: _start returned without proc_exit")
     return 134
@@ -80,10 +92,14 @@ def main(argv):
             file=sys.stderr,
         )
         return 127
-    engine = wasmtime.Engine()
+    batch = argv[1] == "--batch"
+    config = wasmtime.Config()
+    config.epoch_interruption = batch
+    engine = wasmtime.Engine(config)
     linker = wasmtime.Linker(engine)
     linker.define_wasi()
-    if argv[1] == "--batch":
+    if batch:
+        timeout = float(os.environ.get("LANE_WASM_TIMEOUT", "120"))
         with open(argv[2], encoding="utf-8") as jobs:
             for line in jobs:
                 line = line.rstrip("\n")
@@ -92,7 +108,9 @@ def main(argv):
                 path, *args = line.split("\t")
                 out, err = path + ".out", path + ".err"
                 try:
-                    status = run(wasmtime, engine, linker, path, args, (out, err))
+                    status = run(
+                        wasmtime, engine, linker, path, args, (out, err), timeout
+                    )
                 except Exception as e:
                     with open(err, "a", encoding="utf-8") as f:
                         print(f"run_wasi.py: {e}", file=f)

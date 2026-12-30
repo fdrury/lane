@@ -59,6 +59,7 @@ impl Kind {
     pub fn of_elem(elem: &Type) -> Kind {
         match elem {
             Type::Record(r) => Kind::Object(Shape::Record(r.clone())),
+            Type::Wide => Kind::Object(Shape::Record(Rc::from(WIDE))),
             t => Kind::Scalar(t.clone()),
         }
     }
@@ -87,9 +88,24 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+/// The layout name of a 128-bit whole number, held as a record of 16
+/// bytes with no fields (`wide.rs`).
+pub const WIDE: &str = "#wide";
+
 /// Lay out every record type of the program.
 pub fn set_program(ir: &Ir) {
-    LAYOUTS.with(|l| l.borrow_mut().clear());
+    LAYOUTS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.clear();
+        l.insert(
+            WIDE.to_string(),
+            Ok(Rc::new(Layout {
+                size: 16,
+                align: 8,
+                fields: Vec::new(),
+            })),
+        );
+    });
     for r in &ir.record_types {
         let _ = lay_out(ir, &r.name.norm, &mut Vec::new());
     }
@@ -121,11 +137,16 @@ fn lay_out(ir: &Ir, norm: &str, within: &mut Vec<String>) -> Result<Rc<Layout>, 
         let (mut offset, mut align) = (0u32, 1u32);
         for (k, (name, dims)) in decl.fields.iter().enumerate() {
             let what = |why: &str| format!("records with {why} (field `{}`)", name.text);
-            if decl.wide.get(k).copied().unwrap_or(false) {
-                return Err(what("128-bit whole numbers"));
-            }
             let unit = crate::names::unit(&name.norm).ok_or_else(|| what("this field"))?;
             let t = unit_type(ir, unit).ok_or_else(|| what("this kind of field"))?;
+            // A field whose range goes beyond 64 bits (LN-1403).
+            let t = match t {
+                Type::Whole if decl.wide.get(k).copied().unwrap_or(false) => Type::Wide,
+                t if decl.wide.get(k).copied().unwrap_or(false) => {
+                    return Err(what(&format!("128-bit {}", super::gen::describe(&t))))
+                }
+                t => t,
+            };
             let kind = field_kind(ir, t, dims, within).map_err(|w| what(&w))?;
             let a = kind.align();
             offset = offset.div_ceil(a) * a;
@@ -206,6 +227,17 @@ fn field_kind(
             Ok(Kind::Nullable(*inner))
         }
         Type::Nullable(_) => Err("nullable records, text or arrays".into()),
+        Type::Wide => {
+            let r: Rc<str> = Rc::from(WIDE);
+            if dims.is_empty() {
+                Ok(Kind::Object(Shape::Record(r)))
+            } else {
+                Ok(Kind::Object(Shape::Array(
+                    Type::Wide,
+                    dims.into_iter().map(Some).collect(),
+                )))
+            }
+        }
         Type::Record(r) => {
             record(&r, within)?;
             if dims.is_empty() {
@@ -329,7 +361,9 @@ impl FnGen<'_, '_> {
     /// Follow a path: with its indices on the stack (and under them the
     /// base, for `Base::Top`), leave the address of what it ends at in an
     /// i32 local, and its kind.
-    fn follow(&mut self, base: Base, path: u32, at: u32) -> G<(u32, Kind)> {
+    /// `all`: check every index (a view's brackets share the
+    /// instruction's proofs, so none are taken as the path's).
+    pub(super) fn follow(&mut self, base: Base, path: u32, at: u32, all: bool) -> G<(u32, Kind)> {
         let steps = self.ir().paths[path as usize].clone();
         let count: usize = steps
             .iter()
@@ -351,7 +385,11 @@ impl FnGen<'_, '_> {
             Base::Top => {}
         }
         self.code.local_set(cur);
-        let proofs = self.index_proofs(at);
+        let proofs = if all {
+            Vec::new()
+        } else {
+            self.index_proofs(at)
+        };
         let mut k = 0;
         for step in &steps {
             match step {
@@ -394,7 +432,7 @@ impl FnGen<'_, '_> {
 
     /// `LoadPath`/`PathTop`: push what the path ends at.
     pub(super) fn load_path(&mut self, base: Base, path: u32, at: u32) -> G<()> {
-        let (cur, kind) = self.follow(base, path, at)?;
+        let (cur, kind) = self.follow(base, path, at, false)?;
         self.code.local_get(cur);
         match &kind {
             Kind::Scalar(t) => self.load_elem(t),
@@ -430,7 +468,7 @@ impl FnGen<'_, '_> {
         for &l in &idx {
             self.code.local_get(l);
         }
-        let (cur, kind) = self.follow(Base::Slot(slot), path, at)?;
+        let (cur, kind) = self.follow(Base::Slot(slot), path, at, false)?;
         let src_ty = self.ty(self.operand(at, 0)).clone();
         self.put(cur, &kind, &value, &src_ty, at)
     }

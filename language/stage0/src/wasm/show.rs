@@ -35,8 +35,10 @@ const DIGITS_ROOM: u32 = 1104;
 const LIMBS: u32 = DIGITS + DIGITS_ROOM;
 /// 37 limbs: 34 for a float's whole part, and 3 spare for `place`.
 const LIMBS_ROOM: u32 = 37 * 4;
+/// `-` and `.`, for `plain`.
+pub const SIGNS: u32 = LIMBS + LIMBS_ROOM;
 /// The scratch area's size.
-pub const SCRATCH: u32 = LIMBS + LIMBS_ROOM;
+pub const SCRATCH: u32 = SIGNS + 8;
 
 /// The routines, once added.
 #[derive(Clone, Copy)]
@@ -48,10 +50,13 @@ pub struct Show {
     /// `fixed_raw(k: i64, den: i64, places: i32)`: a fixed-point value's
     /// exact decimal (`fixed::show`).
     pub fixed_raw: u32,
+    /// `wide_raw(lo: i64, hi: i64)`: a 128-bit whole number's decimal.
+    pub wide_raw: u32,
     /// `apply(spec: i32)`: the raw digits laid out as the 16 bytes at
     /// `spec` say (`formats::Spec::bytes`), written to standard output.
     pub apply: u32,
-    /// `plain()`: the raw digits written as they are, with `-` and `.`.
+    /// `plain(to_error: i32)`: the raw digits written as they are, with
+    /// `-` and `.`, to standard output or standard error.
     pub plain: u32,
 }
 
@@ -63,12 +68,14 @@ pub fn emit(m: &mut Module, rt: &Rt, base: u32) -> Show {
     let d = b + DIGITS as i32;
     let limbs = b + LIMBS as i32;
     let rev = m.declare(&[I32, I32], &[], "show_reverse");
+    let limbs_dec = m.declare(&[I32], &[I32], "show_limbs_decimal");
+    let wide_raw = m.declare(&[I64, I64], &[], "show_wide_raw");
     let udec = m.declare(&[I64, I32], &[I32], "show_udec");
     let float_raw = m.declare(&[F64], &[], "show_float_raw");
     let whole_raw = m.declare(&[I64, I32], &[], "show_whole_raw");
     let fixed_raw = m.declare(&[I64, I64, I32], &[], "show_fixed_raw");
     let apply = m.declare(&[I32], &[], "show_apply");
-    let plain = m.declare(&[], &[], "show_plain");
+    let plain = m.declare(&[I32], &[], "show_plain");
 
     // Header stores: push the address, the value, then `set(c, field)`.
     let set = |c: &mut Code, field: u32| c.i32_store(field);
@@ -155,6 +162,131 @@ pub fn emit(m: &mut Module, rt: &Rt, base: u32) -> Show {
     c.local_get(2);
     c.end();
     m.define(udec, vec![I32], c.bytes);
+
+    // limbs_dec(count) -> n: the whole number in `count` limbs (least
+    // significant first) as decimal digits at the digits' start, divided
+    // by ten digit by digit. Locals: 1 = n, 2 = i, 3 = cur (i64),
+    // 4 = carry (i64), 5 = any.
+    let mut c = Code::default();
+    c.loop_();
+    {
+        c.i64_const(0);
+        c.local_set(4);
+        c.i32_const(0);
+        c.local_set(5);
+        c.local_get(0);
+        c.local_set(2);
+        c.loop_();
+        {
+            c.local_get(2);
+            c.i32_const(1);
+            c.i32_sub();
+            c.local_set(2);
+            // cur = (carry << 32) | limb[i]
+            c.local_get(4);
+            c.i64_const(32);
+            c.i64_shl();
+            c.i32_const(limbs);
+            c.local_get(2);
+            c.i32_const(4);
+            c.i32_mul();
+            c.i32_add();
+            c.i64_load32_u(0);
+            c.i64_or();
+            c.local_set(3);
+            // limb[i] = cur / 10
+            c.i32_const(limbs);
+            c.local_get(2);
+            c.i32_const(4);
+            c.i32_mul();
+            c.i32_add();
+            c.local_get(3);
+            c.i64_const(10);
+            c.i64_div_u();
+            c.i64_store32(0);
+            // any |= cur >= 10
+            c.local_get(5);
+            c.local_get(3);
+            c.i64_const(10);
+            c.i64_ge_u();
+            c.i32_or();
+            c.local_set(5);
+            c.local_get(3);
+            c.i64_const(10);
+            c.i64_rem_u();
+            c.local_set(4);
+            c.local_get(2);
+            c.br_if(0);
+        }
+        c.end();
+        c.i32_const(d);
+        c.local_get(1);
+        c.i32_add();
+        c.local_get(4);
+        c.i64_const(i64::from(b'0'));
+        c.i64_add();
+        c.i64_store8(0);
+        c.local_get(1);
+        c.i32_const(1);
+        c.i32_add();
+        c.local_set(1);
+        c.local_get(5);
+        c.br_if(0);
+    }
+    c.end();
+    c.i32_const(d);
+    c.local_get(1);
+    c.call(rev);
+    c.local_get(1);
+    c.end();
+    m.define(limbs_dec, vec![I32, I32, I64, I64, I32], c.bytes);
+
+    // wide_raw(lo, hi): sign, then the magnitude's digits over 4 limbs.
+    let mut c = Code::default();
+    c.i32_const(b);
+    c.local_get(1);
+    c.i64_const(0);
+    c.i64_lt_s();
+    set(&mut c, NEG);
+    c.i32_const(b);
+    c.i32_const(0);
+    set(&mut c, POINT);
+    c.i32_const(b);
+    c.i32_const(0);
+    set(&mut c, FRACTION);
+    c.local_get(1);
+    c.i64_const(0);
+    c.i64_lt_s();
+    c.if_();
+    {
+        // 0 - (hi, lo): the borrow out of the low word.
+        c.i64_const(0);
+        c.local_get(1);
+        c.i64_sub();
+        c.local_get(0);
+        c.i64_const(0);
+        c.i64_ne();
+        c.i64_extend_i32_u();
+        c.i64_sub();
+        c.local_set(1);
+        c.i64_const(0);
+        c.local_get(0);
+        c.i64_sub();
+        c.local_set(0);
+    }
+    c.end();
+    c.i32_const(limbs);
+    c.local_get(0);
+    c.i64_store(0);
+    c.i32_const(limbs);
+    c.local_get(1);
+    c.i64_store(8);
+    c.i32_const(b);
+    c.i32_const(4);
+    c.call(limbs_dec);
+    set(&mut c, WHOLE);
+    c.end();
+    m.define(wide_raw, vec![], c.bytes);
 
     // place(m, at) into limbs `first`, `first + 1`, `first + 2`: m (below
     // 2^53) shifted left by `at % 32`. Emitted inline: the stack is empty;
@@ -279,77 +411,9 @@ pub fn emit(m: &mut Module, rt: &Rt, base: u32) -> Show {
         c.local_get(3);
         c.local_set(12);
         place(&mut c, 2, 12);
-        c.i32_const(0);
+        c.i32_const(34);
+        c.call(limbs_dec);
         c.local_set(4);
-        c.loop_();
-        {
-            c.i64_const(0);
-            c.local_set(7);
-            c.i32_const(0);
-            c.local_set(9);
-            c.i32_const(34);
-            c.local_set(5);
-            c.loop_();
-            {
-                c.local_get(5);
-                c.i32_const(1);
-                c.i32_sub();
-                c.local_set(5);
-                // cur = (carry << 32) | limb[i]
-                c.local_get(7);
-                c.i64_const(32);
-                c.i64_shl();
-                c.i32_const(limbs);
-                c.local_get(5);
-                c.i32_const(4);
-                c.i32_mul();
-                c.i32_add();
-                c.i64_load32_u(0);
-                c.i64_or();
-                c.local_set(6);
-                // limb[i] = cur / 10
-                c.i32_const(limbs);
-                c.local_get(5);
-                c.i32_const(4);
-                c.i32_mul();
-                c.i32_add();
-                c.local_get(6);
-                c.i64_const(10);
-                c.i64_div_u();
-                c.i64_store32(0);
-                // any |= cur >= 10
-                c.local_get(9);
-                c.local_get(6);
-                c.i64_const(10);
-                c.i64_ge_u();
-                c.i32_or();
-                c.local_set(9);
-                c.local_get(6);
-                c.i64_const(10);
-                c.i64_rem_u();
-                c.local_set(7);
-                c.local_get(5);
-                c.br_if(0);
-            }
-            c.end();
-            c.i32_const(d);
-            c.local_get(4);
-            c.i32_add();
-            c.local_get(7);
-            c.i64_const(i64::from(b'0'));
-            c.i64_add();
-            c.i64_store8(0);
-            c.local_get(4);
-            c.i32_const(1);
-            c.i32_add();
-            c.local_set(4);
-            c.local_get(9);
-            c.br_if(0);
-        }
-        c.end();
-        c.i32_const(d);
-        c.local_get(4);
-        c.call(rev);
         c.i32_const(b);
         c.local_get(4);
         set(&mut c, WHOLE);
@@ -642,28 +706,47 @@ pub fn emit(m: &mut Module, rt: &Rt, base: u32) -> Show {
     c.end();
     m.define(fixed_raw, vec![I64, I32, I32], c.bytes);
 
-    // plain(): `-`, the whole digits, and `.` and the fraction's.
+    // plain(to_error): `-`, the whole digits, and `.` and the fraction's,
+    // each piece (pointer, length) written by `out` or `err`.
     let mut c = Code::default();
+    // (A block can't take values from outside it: the piece goes through
+    // locals 1 and 2.)
+    let piece = |c: &mut Code| {
+        c.local_set(2);
+        c.local_set(1);
+        c.local_get(0);
+        c.if_();
+        c.local_get(1);
+        c.local_get(2);
+        c.call(rt.err);
+        c.else_();
+        c.local_get(1);
+        c.local_get(2);
+        c.call(rt.out);
+        c.end();
+    };
     get(&mut c, NEG);
     c.if_();
-    c.i32_const(i32::from(b'-'));
-    c.call(rt.out_byte);
+    c.i32_const(b + SIGNS as i32);
+    c.i32_const(1);
+    piece(&mut c);
     c.end();
     c.i32_const(d);
     get(&mut c, WHOLE);
-    c.call(rt.out);
+    piece(&mut c);
     get(&mut c, POINT);
     c.if_();
-    c.i32_const(i32::from(b'.'));
-    c.call(rt.out_byte);
+    c.i32_const(b + SIGNS as i32 + 1);
+    c.i32_const(1);
+    piece(&mut c);
     c.i32_const(d);
     get(&mut c, WHOLE);
     c.i32_add();
     get(&mut c, FRACTION);
-    c.call(rt.out);
+    piece(&mut c);
     c.end();
     c.end();
-    m.define(plain, vec![], c.bytes);
+    m.define(plain, vec![I32, I32], c.bytes);
 
     // apply(spec): `formats::apply` on the raw digits. Locals:
     const NEGL: u32 = 1;
@@ -1185,6 +1268,7 @@ pub fn emit(m: &mut Module, rt: &Rt, base: u32) -> Show {
         float_raw,
         whole_raw,
         fixed_raw,
+        wide_raw,
         apply,
         plain,
     }

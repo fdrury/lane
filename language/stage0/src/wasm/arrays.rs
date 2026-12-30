@@ -113,6 +113,7 @@ pub fn elem_size(t: &Type) -> Option<u32> {
         Type::Bits(16) => Some(2),
         Type::Character | Type::Flag | Type::Byte | Type::Bits(8) => Some(1),
         Type::Record(r) => super::records::layout(r).map(|l| l.size),
+        Type::Wide => Some(16),
         _ => None,
     }
 }
@@ -150,6 +151,8 @@ pub fn shape_of(t: &Type) -> Option<Shape> {
             super::records::layout(r)?;
             Some(Shape::Record(r.clone()))
         }
+        // 16 bytes, as a record of its own (`wide.rs`).
+        Type::Wide => Some(Shape::Record(std::rc::Rc::from(super::records::WIDE))),
         _ => None,
     }
 }
@@ -177,7 +180,8 @@ impl FnGen<'_, '_> {
             Slot::Local(k) => self.func.map(|f| &self.ir().funcs[f].locals[k as usize])?,
             Slot::Global(k) => &self.ir().global_names[k as usize],
         };
-        let shape = shape_of(&info.ty)?;
+        // A nullable object's, when it is known present (`load`).
+        let shape = shape_of(super::gen::plain(&info.ty))?;
         Some(match shape {
             Shape::Text(None) => {
                 let cap = info.dims.first().copied().flatten();
@@ -207,7 +211,7 @@ impl FnGen<'_, '_> {
     /// is its value).
     pub(super) fn load_elem(&mut self, elem: &Type) {
         match elem {
-            Type::Record(_) => return,
+            Type::Record(_) | Type::Wide => return,
             Type::Float => return self.code.f64_load(0),
             Type::Float32 => return self.code.f32_load(0),
             _ => {}
@@ -224,7 +228,7 @@ impl FnGen<'_, '_> {
     /// Store the value on the stack at the address under it (a record is
     /// copied).
     pub(super) fn store_elem(&mut self, elem: &Type) {
-        if let Type::Record(_) = elem {
+        if let Type::Record(_) | Type::Wide = elem {
             self.code
                 .i32_const(elem_size(elem).expect("laid out") as i32);
             self.code.memory_copy();
@@ -252,7 +256,7 @@ impl FnGen<'_, '_> {
 
     /// Check index `i` (an i64 local) against dimension `k` of the object
     /// in local `p` (L1001, `value::outside`), unless proved.
-    fn bounds(&mut self, p: u32, i: u32, k: usize, rank: usize, at: u32, proved: bool) {
+    pub(super) fn bounds(&mut self, p: u32, i: u32, k: usize, rank: usize, at: u32, proved: bool) {
         if proved {
             return;
         }
@@ -380,6 +384,9 @@ impl FnGen<'_, '_> {
 
     pub(super) fn load_index(&mut self, slot: Slot, n: u8, at: u32) -> G<()> {
         let shape = self.slot_shape_or(slot, at)?;
+        if usize::from(n) < shape.rank() {
+            return self.load_row(slot, n, at);
+        }
         let elem = shape
             .elem()
             .ok_or_else(|| unsupported(self.span(at), "indexing a record"))?;
@@ -561,9 +568,19 @@ impl FnGen<'_, '_> {
             }
         }
         let fill = self.operand(at, n);
-        let elem = self.ty(fill).clone();
+        // A literal pattern fills elements of the size the place gives
+        // (`retype`).
+        let elem = match (self.ty(at), self.ty(fill)) {
+            (Type::Array(e, _), f)
+                if super::gen::val_of(e) == Some(Val::I64)
+                    && super::gen::val_of(f) == Some(Val::I64) =>
+            {
+                (**e).clone()
+            }
+            (_, f) => f.clone(),
+        };
         let Some(v) = super::gen::val_of(&elem).or_else(|| match &elem {
-            Type::Record(_) => super::gen::held(&elem),
+            Type::Record(_) | Type::Wide => super::gen::held(&elem),
             _ => None,
         }) else {
             return Err(unsupported(span, format!("arrays of {}", describe(&elem))));
@@ -580,6 +597,106 @@ impl FnGen<'_, '_> {
         Ok(())
     }
 
+    /// `FillLike` (R113): `{ all := v }` stored where the place's sizes
+    /// are known, an array of them with every element `v`
+    /// (`value::filled_like`). The place's value is dropped.
+    pub(super) fn fill_like(&mut self, at: u32) -> G<()> {
+        let span = self.span(at);
+        let place = self.ty(self.operand(at, 0)).clone();
+        let fill = super::gen::plain(self.ty(self.operand(at, 1))).clone();
+        let shape = match shape_of(&place) {
+            Some(Shape::Array(elem, dims))
+                if dims.iter().all(|d| d.is_some_and(|n| n > 0)) && elem == fill =>
+            {
+                Shape::Array(elem, dims)
+            }
+            _ => {
+                return Err(unsupported(
+                    span,
+                    format!("`{{ all := ... }}` stored in {}", describe(&place)),
+                ))
+            }
+        };
+        let Shape::Array(elem, _) = &shape else {
+            unreachable!("an array")
+        };
+        if elem != &fill {
+            return Err(unsupported(span, "`{ all := ... }` of another type"));
+        }
+        let Some(v) = super::gen::held(elem) else {
+            return Err(unsupported(span, format!("arrays of {}", describe(elem))));
+        };
+        let addr = self.static_object(&shape, span)?;
+        let value = self.temp(v, 41);
+        self.code.local_set(value);
+        self.code.drop();
+        self.fill_object(addr, &shape, value);
+        self.code.i32_const(addr as i32);
+        Ok(())
+    }
+
+    /// `FitLike`: the list, after the VM's check that it has the place's
+    /// lengths (`value::fitted_like`), dimension by dimension, deeper
+    /// only where there are rows.
+    pub(super) fn fit_like(&mut self, at: u32) -> G<()> {
+        let span = self.span(at);
+        let place = self.ty(self.operand(at, 0)).clone();
+        let list = self.ty(self.operand(at, 1)).clone();
+        let (t_shape, l_shape) = match (shape_of(&place), shape_of(&list)) {
+            (Some(t @ Shape::Array(..)), Some(l @ Shape::Array(..)))
+                if t.rank() == l.rank()
+                    && t.elem() == l.elem()
+                    && !matches!(t.elem(), Some(Type::Bits(_) | Type::Character)) =>
+            {
+                (t, l)
+            }
+            _ => {
+                return Err(unsupported(
+                    span,
+                    format!("a list stored in {}", describe(&place)),
+                ))
+            }
+        };
+        debug_assert_eq!(t_shape.header(), l_shape.header());
+        let l = self.temp(Val::I32, 42);
+        let t = self.temp(Val::I32, 43);
+        let go = self.temp(Val::I32, 44);
+        let got = self.temp(Val::I64, 45);
+        let want = self.temp(Val::I64, 46);
+        self.code.local_set(l);
+        self.code.local_set(t);
+        self.code.i32_const(1);
+        self.code.local_set(go);
+        let msg = crate::value::rt(
+            "L1011",
+            span,
+            "\u{1}d0\u{1} items can't fill an array of \u{1}d1\u{1}",
+        );
+        for j in 0..t_shape.rank() as u32 {
+            self.code.local_get(l);
+            self.code.i64_load32_u(4 * j);
+            self.code.local_set(got);
+            self.code.local_get(t);
+            self.code.i64_load32_u(4 * j);
+            self.code.local_set(want);
+            self.code.local_get(go);
+            self.code.if_();
+            self.code.local_get(got);
+            self.code.local_get(want);
+            self.code.i64_ne();
+            self.stop_if(&msg, &[got, want]);
+            self.code.end();
+            self.code.local_get(go);
+            self.code.local_get(want);
+            self.code.i64_const(0);
+            self.code.i64_ne();
+            self.code.i32_and();
+            self.code.local_set(go);
+        }
+        self.code.local_get(l);
+        Ok(())
+    }
+
     /// Store the scalar in local `value` in every element of the object at
     /// `addr` (its lengths known).
     fn fill_object(&mut self, addr: u32, shape: &Shape, value: u32) {
@@ -590,7 +707,7 @@ impl FnGen<'_, '_> {
             return;
         };
         let elem = elem.clone();
-        if size == 1 && !matches!(elem, Type::Record(_)) {
+        if size == 1 && !matches!(elem, Type::Record(_) | Type::Wide) {
             // memory.fill with the byte.
             self.code.i32_const(data as i32);
             self.code.local_get(value);
@@ -632,7 +749,7 @@ impl FnGen<'_, '_> {
         let declare = info.is_some();
         let sized = info.is_some_and(|i| i.sizes == 1);
         let value_at = self.operand(at, usize::from(sized));
-        let src_ty = self.ty(value_at).clone();
+        let src_ty = super::gen::plain(self.ty(value_at)).clone();
         let src = self.temp(Val::I32, 43);
         let d = self.temp(Val::I32, 44);
         if src_ty == Type::Character {
@@ -765,7 +882,9 @@ impl FnGen<'_, '_> {
                 let bytes = dest.bytes();
                 let header = dest.header();
                 match (bytes, shape_of(src_ty)) {
-                    (Some(b), Some(s)) if s.header() == header => {
+                    (Some(b), Some(s))
+                        if s.header() == header && s.elem_size() == dest.elem_size() =>
+                    {
                         self.code.local_get(d);
                         self.code.i32_const(header as i32);
                         self.code.i32_add();
@@ -802,9 +921,6 @@ impl FnGen<'_, '_> {
         let span = self.span(at);
         let o = self.operand(at, 0);
         let shape = self.shape_at(o)?;
-        if shape.rank() != 1 {
-            return Err(unsupported(span, "for-each over an array of rows"));
-        }
         if copy {
             let bytes = shape
                 .bytes()
@@ -839,6 +955,9 @@ impl FnGen<'_, '_> {
             .elem()
             .ok_or_else(|| unsupported(self.span(at), "for-each over a record"))?;
         let c = self.slot_local(Slot::Local(counter), at)?;
+        if shape.rank() > 1 {
+            return self.each_row(&shape, items, c, item, at);
+        }
         self.load(Slot::Local(items), at)?;
         self.code.local_get(c);
         self.code.i32_wrap_i64();
@@ -848,6 +967,49 @@ impl FnGen<'_, '_> {
         self.code.i32_const(shape.header() as i32);
         self.code.i32_add();
         self.load_elem(&elem);
+        self.store(Slot::Local(item), at)
+    }
+
+    /// `EachItem` over an array of rows: a copy of row `c` (an i64
+    /// local) in a buffer of the instruction's own, its lengths the
+    /// array's later ones.
+    fn each_row(&mut self, shape: &Shape, items: u32, c: u32, item: u32, at: u32) -> G<()> {
+        let span = self.span(at);
+        self.no_objects_here(at, "for-each over an array of rows")?;
+        let Shape::Array(elem, dims) = shape else {
+            return Err(unsupported(span, "for-each over this array"));
+        };
+        let row = Shape::Array(elem.clone(), dims[1..].to_vec());
+        let rank = shape.rank();
+        let buf = self.static_object(&row, span)?;
+        let p = self.temp(Val::I32, 40);
+        let n = self.temp(Val::I64, 47);
+        self.load(Slot::Local(items), at)?;
+        self.code.local_set(p);
+        // The row's lengths, and its bytes.
+        self.code.i64_const(i64::from(shape.elem_size()));
+        for j in 1..rank {
+            self.code.i32_const(buf as i32);
+            self.code.local_get(p);
+            self.code.i32_load(4 * j as u32);
+            self.code.i32_store(4 * (j as u32 - 1));
+            self.len_of(p, j);
+            self.code.i64_mul();
+        }
+        self.code.local_set(n);
+        self.code.i32_const((buf + row.header()) as i32);
+        self.code.local_get(p);
+        self.code.i32_const(shape.header() as i32);
+        self.code.i32_add();
+        self.code.local_get(c);
+        self.code.local_get(n);
+        self.code.i64_mul();
+        self.code.i32_wrap_i64();
+        self.code.i32_add();
+        self.code.local_get(n);
+        self.code.i32_wrap_i64();
+        self.code.memory_copy();
+        self.code.i32_const(buf as i32);
         self.store(Slot::Local(item), at)
     }
 

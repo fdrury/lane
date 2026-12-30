@@ -293,3 +293,221 @@ impl FnGen<'_, '_> {
         Ok(())
     }
 }
+
+impl super::gen::Gen<'_> {
+    /// `floats::fixed_to_float` (or `fixed_to_float32`, `narrow`) of a
+    /// 64-bit stored number `k` and the N of its delta: a routine
+    /// `(k, n) -> float`, added when first needed. It is
+    /// `nearest_quotient` step by step: the quotient of the magnitudes,
+    /// doubled with the remainder's next bit until it has two bits more
+    /// than the width's, then rounded once to nearest even, the
+    /// remainder breaking a tie. 64 bits are enough: the remainder is
+    /// below N, so twice it fits, and the quotient never passes 2^63.
+    pub fn fixed_to_float(&mut self, narrow: bool) -> u32 {
+        if let Some(f) = self.fixed_float[usize::from(narrow)] {
+            return f;
+        }
+        use Val::{F32, F64, I32, I64};
+        let (out, p, bias, frac) = if narrow {
+            (F32, 24, 127, 23)
+        } else {
+            (F64, 53, 1023, 52)
+        };
+        let f = self.m.declare(
+            &[I64, I64],
+            &[out],
+            if narrow {
+                "fixed_to_float32"
+            } else {
+                "fixed_to_float"
+            },
+        );
+        // Locals: 0 = k, 1 = n, 2 = negative (i32), 3 = magnitude of k,
+        // 4 = magnitude of n, 5 = m, 6 = rest, 7 = e, 8 = shift,
+        // 9 = dropped, 10 = half, 11 = the float's magnitude.
+        let mut c = super::encode::Code::default();
+        let bits = |c: &mut super::encode::Code| {
+            c.local_get(5);
+            c.i64_clz();
+            c.i64_const(64);
+            c.i64_sub();
+            c.i64_const(-1);
+            c.i64_mul();
+        };
+        c.local_get(0);
+        c.i64_eqz();
+        c.if_();
+        if narrow {
+            c.f32_const(0.0);
+        } else {
+            c.f64_const(0.0);
+        }
+        c.return_();
+        c.end();
+        c.local_get(0);
+        c.i64_const(0);
+        c.i64_lt_s();
+        c.local_get(1);
+        c.i64_const(0);
+        c.i64_lt_s();
+        c.i32_ne();
+        c.local_set(2);
+        for (from, to) in [(0, 3), (1, 4)] {
+            c.i64_const(0);
+            c.local_get(from);
+            c.i64_sub();
+            c.local_get(from);
+            c.local_get(from);
+            c.i64_const(0);
+            c.i64_lt_s();
+            c.select();
+            c.local_set(to);
+        }
+        c.local_get(3);
+        c.local_get(4);
+        c.i64_div_u();
+        c.local_set(5);
+        c.local_get(3);
+        c.local_get(4);
+        c.i64_rem_u();
+        c.local_set(6);
+        // while bits(m) < p + 2: one more bit of the quotient.
+        c.block();
+        c.loop_();
+        bits(&mut c);
+        c.i64_const(p + 2);
+        c.i64_ge_s();
+        c.br_if(1);
+        c.local_get(6);
+        c.i64_const(1);
+        c.i64_shl();
+        c.local_set(6);
+        c.local_get(5);
+        c.i64_const(1);
+        c.i64_shl();
+        c.local_get(6);
+        c.local_get(4);
+        c.i64_ge_u();
+        c.i64_extend_i32_u();
+        c.i64_or();
+        c.local_set(5);
+        c.local_get(6);
+        c.local_get(4);
+        c.i64_ge_u();
+        c.if_();
+        c.local_get(6);
+        c.local_get(4);
+        c.i64_sub();
+        c.local_set(6);
+        c.end();
+        c.local_get(7);
+        c.i64_const(1);
+        c.i64_sub();
+        c.local_set(7);
+        c.br(0);
+        c.end();
+        c.end();
+        // shift = bits(m) - p; dropped, half; m >>= shift; e += shift.
+        bits(&mut c);
+        c.i64_const(p);
+        c.i64_sub();
+        c.local_set(8);
+        c.local_get(5);
+        c.i64_const(1);
+        c.local_get(8);
+        c.i64_shl();
+        c.i64_const(1);
+        c.i64_sub();
+        c.i64_and();
+        c.local_set(9);
+        c.i64_const(1);
+        c.local_get(8);
+        c.i64_const(1);
+        c.i64_sub();
+        c.i64_shl();
+        c.local_set(10);
+        c.local_get(5);
+        c.local_get(8);
+        c.i64_shr_u();
+        c.local_set(5);
+        c.local_get(7);
+        c.local_get(8);
+        c.i64_add();
+        c.local_set(7);
+        // Round up past half, or at half with anything left over or m odd.
+        c.local_get(9);
+        c.local_get(10);
+        c.i64_gt_u();
+        c.local_get(9);
+        c.local_get(10);
+        c.i64_eq();
+        c.local_get(6);
+        c.i64_const(0);
+        c.i64_ne();
+        c.local_get(5);
+        c.i64_const(1);
+        c.i64_and();
+        c.i32_wrap_i64();
+        c.i32_or();
+        c.i32_and();
+        c.i32_or();
+        c.if_();
+        c.local_get(5);
+        c.i64_const(1);
+        c.i64_add();
+        c.local_set(5);
+        bits(&mut c);
+        c.i64_const(p);
+        c.i64_gt_s();
+        c.if_();
+        c.local_get(5);
+        c.i64_const(1);
+        c.i64_shr_u();
+        c.local_set(5);
+        c.local_get(7);
+        c.i64_const(1);
+        c.i64_add();
+        c.local_set(7);
+        c.end();
+        c.end();
+        // m * 2^e, both exact; then the sign.
+        c.local_get(5);
+        if narrow {
+            c.f32_convert_i64_u();
+            c.local_get(7);
+            c.i64_const(bias);
+            c.i64_add();
+            c.i64_const(frac);
+            c.i64_shl();
+            c.i32_wrap_i64();
+            c.f32_reinterpret_i32();
+            c.f32_mul();
+            c.local_set(11);
+            c.local_get(11);
+            c.f32_neg();
+            c.local_get(11);
+            c.local_get(2);
+            c.select();
+        } else {
+            c.f64_convert_i64_u();
+            c.local_get(7);
+            c.i64_const(bias);
+            c.i64_add();
+            c.i64_const(frac);
+            c.i64_shl();
+            c.f64_reinterpret_i64();
+            c.f64_mul();
+            c.local_set(11);
+            c.local_get(11);
+            c.f64_neg();
+            c.local_get(11);
+            c.local_get(2);
+            c.select();
+        }
+        c.end();
+        let locals = vec![I32, I64, I64, I64, I64, I64, I64, I64, I64, out];
+        self.m.define(f, locals, c.bytes);
+        self.fixed_float[usize::from(narrow)] = Some(f);
+        f
+    }
+}

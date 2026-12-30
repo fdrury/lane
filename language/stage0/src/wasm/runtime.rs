@@ -69,6 +69,10 @@ pub struct Rt {
     pub exit: u32,
     /// The number of bytes in the output buffer (an i32 global).
     pub out_len: u32,
+    /// Where `out` and `out_byte` write (an i32 global): standard output
+    /// when 0, else the text object at that address, appended to (text
+    /// with holes kept as a value, `gen::holes`).
+    pub sink: u32,
 }
 
 impl Rt {
@@ -77,6 +81,33 @@ impl Rt {
     pub fn emit(m: &mut Module, fd_write: u32, proc_exit: u32) -> Rt {
         use Val::*;
         let out_len = m.global(I32, 0);
+        let sink = m.global(I32, 0);
+        // Append (pointer, length in local `len`) to the text at `sink`:
+        // its capacity was worked out to hold every character, so more
+        // never comes (a trap if it did, never a wrong text).
+        let to_sink = |c: &mut Code, len: &dyn Fn(&mut Code), bytes: &dyn Fn(&mut Code)| {
+            c.global_get(sink);
+            c.if_();
+            c.global_get(sink);
+            c.i32_load(0);
+            len(c);
+            c.i32_add();
+            c.global_get(sink);
+            c.i32_load(4);
+            c.i32_gt_u();
+            c.if_();
+            c.unreachable();
+            c.end();
+            bytes(c);
+            c.global_get(sink);
+            c.global_get(sink);
+            c.i32_load(0);
+            len(c);
+            c.i32_add();
+            c.i32_store(0);
+            c.return_();
+            c.end();
+        };
         let write_all = m.declare(&[I32, I32, I32], &[], "rt_write_all");
         let flush = m.declare(&[], &[], "rt_flush");
         let out = m.declare(&[I32, I32], &[], "rt_out");
@@ -151,6 +182,17 @@ impl Rt {
 
         // out(ptr, len)
         let mut c = Code::default();
+        to_sink(&mut c, &|c| c.local_get(1), &|c| {
+            c.global_get(sink);
+            c.i32_const(8);
+            c.i32_add();
+            c.global_get(sink);
+            c.i32_load(0);
+            c.i32_add();
+            c.local_get(0);
+            c.local_get(1);
+            c.memory_copy();
+        });
         c.global_get(out_len);
         c.local_get(1);
         c.i32_add();
@@ -184,6 +226,16 @@ impl Rt {
 
         // out_byte(b)
         let mut c = Code::default();
+        to_sink(&mut c, &|c| c.i32_const(1), &|c| {
+            c.global_get(sink);
+            c.i32_const(8);
+            c.i32_add();
+            c.global_get(sink);
+            c.i32_load(0);
+            c.i32_add();
+            c.local_get(0);
+            c.i32_store8(0);
+        });
         c.global_get(out_len);
         c.i32_const(OUT_CAP);
         c.i32_ge_u();
@@ -524,6 +576,7 @@ impl Rt {
             divide,
             exit,
             out_len,
+            sink,
         }
     }
 }

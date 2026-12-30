@@ -496,6 +496,7 @@ impl Code {
         i32_xor = 0x73;
         i32_shl = 0x74;
         i32_shr_u = 0x76;
+        i64_clz = 0x79;
         i64_add = 0x7c;
         i64_sub = 0x7d;
         i64_mul = 0x7e;
@@ -530,11 +531,14 @@ impl Code {
         i64_extend_i32_u = 0xad;
         i64_trunc_f64_s = 0xb0;
         f32_convert_i64_s = 0xb4;
+        f32_convert_i64_u = 0xb5;
         f32_demote_f64 = 0xb6;
         f64_convert_i64_s = 0xb9;
+        f64_convert_i64_u = 0xba;
         f64_promote_f32 = 0xbb;
         i64_reinterpret_f64 = 0xbd;
         f64_reinterpret_i64 = 0xbf;
+        f32_reinterpret_i32 = 0xbe;
     }
 }
 

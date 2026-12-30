@@ -6513,7 +6513,14 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
 - **Values.** Whole numbers, characters, choices and bit patterns are
   `i64`, a flag `i32`, a float `f64` and a binary32 float `f32`. A nullable scalar is two values, the value and a
   presence flag, as Rust passes an `Option` (LN-2032). An array, text or
-  record is the address of its object.
+  record is the address of its object; a nullable one is that address
+  and a presence flag, and a variable of the type has its own object, so
+  storing into it copies (LN-2038). Compared: Rust's `Option<&T>` uses a
+  null address instead of a flag; a copy keeps Lane's rule that a stored
+  value doesn't change with what it came from.
+- **Text with holes kept as a value** is made by the code that writes
+  it out, with the output pointed for the moment at a text object of
+  the instruction's own, sized from the text's longest form.
 - **Memory is laid out when compiling** (R5): no allocator, no heap, and
   memory can't grow. Each variable that holds an array, text or record
   has its object in static memory, and so does each instruction that
@@ -6528,7 +6535,8 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   engine's stack isn't sized from the program (LN-2034).
 - **Waiting on the owner**, built as the first option meanwhile: the
   target's name (LN-2030), nullable scalars as two values (LN-2032),
-  objects in routines that recurse (LN-2033).
+  objects in routines that recurse (LN-2033), 128-bit numbers in memory
+  (LN-2036), nullable arrays, text and records (LN-2038).
 - **Floats** are WebAssembly's own IEEE 754 instructions, which round
   as the VM's Rust arithmetic does, bit for bit; the checks for an
   infinite result, a zero divisor and a negative root are made where
@@ -6536,8 +6544,22 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   bakery format rounds those digits as `formats::apply` does, by small
   routines the module carries only when a hole needs them (no C
   library, unlike Clang's `printf`).
-- **Not built yet** (LN-2035): fixed point beyond storing and showing
-  it, fractions, 128-bit whole numbers, some formats, views,
+- **128-bit whole numbers** (LN-1403) are 16 bytes in memory, as
+  natively (LN-2036): sums and comparisons inline in two `i64`s,
+  products and quotients by routines the module carries when it needs
+  them, as Clang calls compiler-rt's `__multi3` and `__divti3`. Unit
+  conversions with an offset or a fraction, and fixed-point products
+  converted where they are stored (LN-1746), are worked out exactly in
+  128 bits by the same routines. `to_fixed` of a float is a small
+  routine that rounds as the VM does and reports overflow.
+- **Views** (R84) are copies, each into a buffer of its own with room
+  for every element of what it views, so a view reads as any array and
+  keeps the elements it was made with, as on the VM (LN-1103). Compared:
+  native code reads a view in place when nothing writes the array; a
+  Rust or Zig slice is a pointer and a length, and a view of several
+  dimensions would need strides in every later read.
+- **Not built yet** (LN-2035): fractions, conversions of 128-bit
+  numbers, module-level nullable objects, some formats, views of text,
   collections, named text types, the process built-ins (files,
   arguments, standard input), and a bakery `target` block for the
   target (LN-2031).

@@ -14836,14 +14836,79 @@ checked against a host's stated limit: nothing does that yet.
 - Source: building the WebAssembly back end, 2026-12-30
 - Rules: R59, R84, R92, R95, LN-1403
 
-Refused with L1320, never compiled wrong: fixed point beyond storing
-and showing it (`_q` range checks, `to_float` of it and back, products);
-fractions (`_r`); 128-bit whole numbers; unit conversions with an offset
-or a fraction; holes with a format of a converted number or of text, and
-text with holes kept as a value; views, transposes, `fill_like`,
-collections and named text types; the process built-ins (`read_file`,
-arguments, standard input); nullable records, text and arrays, and
-results that are nullable; tasks. `src/wasm/README.md` lists what is
-compiled. Of 286 random programs from the generator that check, these
-refuse the most: 128-bit constants (65), views (36), `fill_like` (23),
-`to_float` of fixed point (21) and fixed-point products (16).
+Refused with L1320, never compiled wrong: fractions (`_r`);
+conversions of 128-bit numbers, 128-bit products, and holes of 128-bit
+numbers with a format; holes with a format of a converted number or of
+text, and nullable holes with a format; views of text, and views whose
+base's size is known only when running; transposes, collections and
+named text types; the process built-ins (`read_file`, arguments,
+standard input); module-level nullable records, text and arrays,
+nullable fields that are objects, and arrays of nullable values; tasks.
+`src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
+fixed point's range checks, `to_float` and `to_fixed`, fixed-point
+products, conversions with an offset or a fraction, views, rows of
+arrays, for-each over rows, `fill_like` and `fit_like`, `compare` of
+whole numbers, nullable records, text and arrays in routines (LN-2038),
+and text with holes kept as a value were refused at first and are built
+now (see the commits that change this entry).
+
+#### LN-2036: A 128-bit whole number in WebAssembly is 16 bytes in memory
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: LN-1403
+
+A whole number whose range passes 64 bits needs two `i64`s. Options:
+(a) as built: 16 bytes in static memory, low word then high word, as
+native code holds it; the value is the address, so it is stored,
+copied, passed, returned and kept in arrays and records by the code
+that does those for records, and each instruction that computes one has
+its own 16 bytes (so, like other objects, not in a routine that
+recurses, LN-2033). (b) Two `i64` values on WebAssembly's stack, in two
+locals, two parameters, or a two-value result, as LN-2032 does for a
+nullable scalar and as Clang passes `__int128` arguments: no memory and
+no limit in recursion, but every instruction that moves a value has a
+second case, and arrays and records still need (a)'s layout. Compared:
+Rust and Clang return `i128` through a pointer to the caller's memory
+on WebAssembly, and Zig the same; AssemblyScript and Go have no 128-bit
+type. Recommended: (a) now; (b) if 128-bit numbers in recursive
+routines matter.
+
+#### LN-2037: WebAssembly copied a list of literal bit patterns at the wrong element size
+- Status: fixed (commit to follow)
+- Source: building the WebAssembly back end, 2026-12-30 (Advent of Code 2015 day 4's MD5 gave another digest than `lane run`)
+- Rules: R63, R113
+
+A list or fill of literal bit patterns, `{ all := 0x0000_0000 }` or
+`START__BITS32 := { 0x6745_2301, ... }`, is typed in the IR as patterns
+of no width yet, 8 bytes an element, while the variable it initializes
+holds 32-bit patterns, 4 bytes an element. The back end built the list
+at 8 bytes an element and copied the variable's size of bytes from it,
+so the second element read back as 0 and the third as the second. It
+was a wrong result, not a refusal: the copy checked the two headers
+but not the element sizes. Now a list or fill is built at the size of
+the place it is stored in, passed to or returned to, and a copy between
+arrays of different element sizes is refused (L1320) rather than made.
+Found when MD5 compiled for the first time; the differential tests now
+cover it (day 4's `check_md5`).
+
+#### LN-2038: A nullable array, text or record in WebAssembly is an address and a presence
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R82, R91, LN-2032
+
+A routine that gives a record or nothing (`problem_9__right_triangle_n`,
+`present_of__present_n`) needs "no value" beside an object. Options:
+(a) as built: two `i32`s, the object's address and a presence, as a
+nullable scalar is its value and a presence (LN-2032), so the same
+locals, parameters, two-value results and `is null` tests serve both; a
+variable of the type has its own object, and a present value stored in
+it is copied there, so it never changes when what it came from does; a
+call's result is copied out at once, as for a record that can't be
+null. (b) One `i32`, 0 for null: every object is above address 0, so
+the address alone says it, as Rust keeps `Option<&T>` and
+`Option<Box<T>>` in one pointer; one value fewer, but a nullable object
+would be the only nullable value without a presence of its own, so
+every test of presence needs a second case. (c) As native code keeps it
+in memory, the object then a presence byte. Recommended: (a). Not yet
+built: module-level values of these types, and such results in a
+routine that recurses (LN-2033).

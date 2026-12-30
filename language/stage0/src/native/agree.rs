@@ -85,6 +85,8 @@ pub(crate) fn vm_and_native(
     // Built before the VM runs, so the build sees the program the VM gets.
     let built =
         checked.then(|| super::codegen::build_files_for(&program, entry, files, Target::host()));
+    // With `LANE_WASM_DIFF=1`, as WebAssembly too (`wasm/tests.rs`).
+    let wasm = (checked && crate::wasm::tests::everywhere()).then(|| program.clone());
     let mut out = Vec::new();
     let process = Process::real(Vec::new());
     let r = crate::run_process(program, diags, entry, dir.to_path_buf(), &mut out, process);
@@ -101,6 +103,10 @@ pub(crate) fn vm_and_native(
             exit: i32::from(crate::diag::exit::of_failure(errors)),
         },
     };
+    if let Some(p) = &wasm {
+        let vm = (vm.stdout.as_str(), vm.stderr.as_str(), vm.exit);
+        crate::wasm::tests::also("run_in", p, entry, ir_files.clone(), &[], vm, render);
+    }
     match &built {
         // Stopped before running (a check error, or no such start): there
         // is nothing to build.

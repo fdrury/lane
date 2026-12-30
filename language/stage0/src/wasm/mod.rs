@@ -28,6 +28,8 @@ mod runtime;
 mod show;
 #[cfg(test)]
 pub(crate) mod tests;
+mod views;
+mod wide;
 
 use std::process::ExitCode;
 

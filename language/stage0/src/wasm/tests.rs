@@ -720,6 +720,7 @@ fn records_agree_with_the_vm() {
     programs.push(("methods".into(), t::methods_program().0));
     programs.push(("choices".into(), t::choices_program().0));
     programs.push(("nullables".into(), t::nullables_program().0));
+    programs.push(("nullable_records".into(), NULLABLE_RECORDS.into()));
     let types = t::types();
     let formats = t::exact_format();
     let cases: Vec<Case> = programs
@@ -730,6 +731,55 @@ fn records_agree_with_the_vm() {
     compare(cases, &mut tally);
     finish(tally, "wasm, records");
 }
+
+/// Nullable records (LN-2038): made, returned, stored, kept while the
+/// value they came from changes, and read where known present.
+const NULLABLE_RECORDS: &str =
+    "function faster__wheel_state_n(w__wheel_state, limit__count_i range 0 .. 100__count_i) {
+    return null if w__wheel_state.speed__count_i > limit__count_i;
+    return wheel_state {
+        speed__count_i := w__wheel_state.speed__count_i + 1__count_i,
+        slip__count_i := w__wheel_state.slip__count_i,
+        brake__flag := not w__wheel_state.brake__flag,
+    };
+} end faster__wheel_state_n;
+
+procedure show(w__wheel_state_n) {
+    start context_show on w__wheel_state_n {
+        null {
+            write_output(\"none\\n\");
+            leave context_show;
+        }
+        not null {
+            write_output(\"{w__wheel_state_n.speed__count_i} {w__wheel_state_n.slip__count_i}\\n\");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show;
+
+procedure main(void) {
+    variable w__wheel_state := wheel_state {
+        speed__count_i := 1__count_i,
+        slip__count_i := 0,
+        brake__flag := false,
+    };
+    variable kept__wheel_state_n := null;
+    variable last__wheel_state_n := null;
+    show(kept__wheel_state_n);
+    kept__wheel_state_n := w__wheel_state;
+    start loop_speed if loop_speed.restarts() < 6__count_i {
+        last__wheel_state_n := faster__wheel_state_n(w__wheel_state, 3__count_i);
+        show(last__wheel_state_n);
+        w__wheel_state.speed__count_i := w__wheel_state.speed__count_i + 1__count_i;
+        restart loop_speed;
+    } end loop_speed;
+    show(kept__wheel_state_n);
+    show(faster__wheel_state_n(w__wheel_state, 100__count_i));
+    show(faster__wheel_state_n(w__wheel_state, 0));
+    return;
+} end main;
+";
 
 /// Floats (R59, LN-620): the VM's own float tests, random values through
 /// every operation at both widths, conversions, square roots, and each

@@ -64,7 +64,9 @@ second lowering, with its own chance of disagreeing.
 | `arrays.rs` | Arrays and text: objects in static memory, indexing, copying, lengths |
 | `records.rs` | Records: their layout, and paths into them (`a[i].b.c[j]`) |
 | `floats.rs` | Floats: arithmetic and its checks, roundings to whole numbers, conversions |
-| `show.rs` | Numbers in holes: a float's exact decimal, fixed point, bakery formats |
+| `show.rs` | Numbers in holes: a float's exact decimal, fixed point, 128-bit numbers, bakery formats |
+| `wide.rs` | 128-bit whole numbers, and conversions worked out in 128 bits |
+| `views.rs` | Views of arrays (R84) and rows of arrays, made and assigned to |
 | `runtime.rs` | The routines every module carries: buffered output, numbers, stops |
 | `tests.rs` | The differential tests |
 
@@ -96,11 +98,16 @@ type, and put back where the next block starts.
 | float (`_f`), binary32 float (`unit volts float 32;`) | `f64`, `f32` |
 | nullable scalar (`_i_n`, `__flag_n`, `__state_n`) | the value, then an `i32` presence (1 present, 0 null) |
 | array, text, record | `i32`: the address of its object in static memory |
+| nullable array, text or record (`_pair_n`) | its address, then an `i32` presence |
 
 A nullable scalar is two WebAssembly values, as Rust passes an `Option`
 in two registers: no memory is involved. Where the checker has proved a
 nullable value present (R82), only the value is kept; where it is
-stored, passed, returned or tested (`is null`, `on`), both are.
+stored, passed, returned or tested (`is null`, `on`), both are. A
+nullable array, text or record is the same pair with an address for the
+value (LN-2038); a variable of the type has its own object, and a
+present value stored in it is copied there, so it never changes when
+what it came from does.
 
 Every overflow, division, bounds, range, shift and contract check the IR
 keeps is a compare and a branch to a stop: standard output is flushed,
@@ -169,6 +176,45 @@ floats with Ryu or Grisu tables and Clang's with the C library; neither
 is in a Lane module, which carries only these few routines, and only
 when a hole needs them.
 
+### 128-bit whole numbers
+
+A whole number whose range passes 64 bits (LN-1403) is held in memory,
+16 bytes, its low word then its high word, as natively: an object of
+its own, which the code for records stores, copies, passes and keeps in
+arrays and records. Each instruction that computes one has its own 16
+bytes. Sums, differences, negations and comparisons are inline, in two
+`i64`s with a carry; products and quotients call routines the module
+carries only when it needs them, as Clang calls compiler-rt's `__multi3`
+and `__divti3`, with Lane's checks (L1009, L1002) and the five roundings.
+A 64-bit value meeting a 128-bit one is widened; a 128-bit value stored
+in a 64-bit place is narrowed after its range check. Unit conversions
+with an offset or a fraction, and fixed-point products converted where
+they are stored (LN-1746), are worked out exactly in 128 bits by the
+same routines, then narrowed.
+
+### Views
+
+A view (`a[first + 1 .. first + 3]`, `grid[y: first + 2]`) is made as a
+copy, into a buffer of the instruction's own that has room for every
+element of what it views; its lengths go into the buffer's header when
+it is made, so it reads as any array does. That is what the VM does: a
+view keeps the elements it was made with (LN-1103). A constant holding a
+view holds the buffer. A view assigned to copies the value's rows into
+the array, after the VM's checks of its lengths. Every bracket is
+checked as the VM checks it, with its message. Compared: native code
+reads a view in place where nothing writes the array, and a Rust slice
+is a pointer and a length; a copy costs the elements' bytes but needs no
+strides in every later read.
+
+### Text with holes as a value
+
+Text with holes written straight out (`write_output("n={n}")`) is
+written part by part. Kept as a value (`label__text := "n={n}";`,
+passed, or written to standard error), it is made by the same code
+into a text object of the instruction's own, sized by the text's
+longest form: while it is made, the runtime's `out` and `out_byte`
+append to that object instead of the output buffer (`Rt::sink`).
+
 ### Output
 
 Standard output is buffered in memory and written with `fd_write` when
@@ -188,22 +234,30 @@ number; arrays of any rank and text, with bounds checks, `.capacity()`,
 calls, including results that are arrays, text or records; bounded
 recursion; module-level values; floats at both widths, with their
 checks, roundings, conversions and `square_root`, `compare`, `to_float`;
-text holes written out (`write_output("{x}")`) of numbers, floats,
-fixed point, characters, flags, bit patterns, choices and text, and of
-whole numbers and floats with a bakery format; `write_output`,
-`write_error`, `minimum`, `maximum`, `absolute_value`, `character_code`,
-`to_count`, `to_bits`, `to_byte`.
+text with holes, written out or kept as a value, of numbers, floats,
+fixed point, characters, flags, bit patterns, choices, text, and null,
+and of whole numbers and floats with a bakery format; 128-bit whole numbers,
+with every operator, `minimum`, `maximum`, `absolute_value` and range
+checks; fixed point's range checks, `to_float` of it, and products
+converted where they are stored; unit conversions with an offset or a
+fraction; views, made and assigned to, and rows of arrays as values;
+`{ all := ... }` and lists stored into a place of known lengths;
+for-each over an array of rows; nullable arrays, text and records as
+variables, parameters and results; a character passed for text;
+`to_fixed` of a float; `compare` of whole numbers;
+`write_output`, `write_error`, `minimum`, `maximum`, `absolute_value`,
+`character_code`, `to_count`, `to_bits`, `to_byte`.
 
 ## What isn't yet
 
 Each is refused with L1320:
 
-- fixed point beyond storing it and showing it (range checks, its
-  conversions to and from floats, products), fractions (`_r`), 128-bit
-  whole numbers, and conversions with an offset or a fraction;
-- holes with a format of a converted number or of text, and text with
-  holes kept as a value;
-- views (R84), transposes, collections, named text types (R95);
+- fractions (`_r`), conversions of 128-bit numbers and 128-bit
+  products, and holes of 128-bit numbers with a format;
+- holes with a format of a converted number or of text;
+- views of text and views whose base's size is known only when
+  running, transposes, collections, named text types (R95);
 - reading files, arguments and standard input (the process built-ins);
-- nullable records, text and arrays, and arrays of nullable values;
+- module-level nullable records, text and arrays, nullable fields that
+  are objects, and arrays of nullable values;
 - tasks and connections.

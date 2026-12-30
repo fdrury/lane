@@ -55,13 +55,25 @@ pub fn held(t: &Type) -> Option<Val> {
 /// registers. A null value is 0 with presence 0.
 pub fn nullable_val(t: &Type) -> Option<Val> {
     match t {
-        Type::Nullable(inner) => val_of(inner),
+        Type::Nullable(inner) => val_of(inner).or_else(|| result_shape(inner).map(|_| Val::I32)),
+        _ => None,
+    }
+}
+
+/// A nullable array, text or record (`best__pair_n`): its address and
+/// presence, as a nullable scalar is its value and presence (LN-2038).
+pub fn nullable_object(t: &Type) -> Option<super::arrays::Shape> {
+    match t {
+        Type::Nullable(inner) if val_of(inner).is_none() => result_shape(inner),
         _ => None,
     }
 }
 
 /// The type a value has once it is known present: a nullable value's
 /// inner type, any other type itself.
+/// A text of one character, what a character passed for text becomes.
+const TEXT_OF_ONE: &Type = &Type::Text(crate::types::Dim::Fixed(1));
+
 pub fn plain(t: &Type) -> &Type {
     match t {
         Type::Nullable(inner) => inner,
@@ -118,11 +130,15 @@ pub fn describe(t: &Type) -> String {
 }
 
 /// One part of a stop's message: text, or a number filled in when it
-/// fails, from a local (a whole number, or a position from `first`).
+/// fails, from a local: a whole number (`\u{1}d0\u{1}`), a position from
+/// `first` (`p`), a 128-bit whole number at an address (`w`), or a
+/// fixed-point value at a delta 1/N (`q`, N from `Gen::fixed_den`).
 enum Seg {
     Text(u32, u32),
     Dec,
     Pos,
+    Wide,
+    Fixed(u64),
 }
 
 /// Static memory: literals and messages, laid out when compiling.
@@ -181,6 +197,14 @@ pub struct Gen<'a> {
     cycles: HashMap<u32, (u32, Vec<u32>)>,
     /// The routines that show numbers in holes, once a hole needs them.
     show: Option<super::show::Show>,
+    /// The N of the delta 1/N of a stop's fixed-point value (`Seg::Fixed`).
+    pub fixed_den: u64,
+    /// The 128-bit routines, once needed (`wide.rs`).
+    pub wide: Option<super::wide::WideRt>,
+    /// `floats::fixed_to_float`'s routines, binary64 then binary32.
+    pub fixed_float: [Option<u32>; 2],
+    /// `floats::to_fixed`'s routine.
+    pub to_fixed: Option<u32>,
 }
 
 impl<'a> Gen<'a> {
@@ -225,6 +249,10 @@ impl<'a> Gen<'a> {
             choice_names: HashMap::new(),
             cycles: HashMap::new(),
             show: None,
+            fixed_den: 0,
+            wide: None,
+            fixed_float: [None; 2],
+            to_fixed: None,
         }
     }
 
@@ -240,6 +268,9 @@ impl<'a> Gen<'a> {
         self.statics
             .image
             .resize(len + super::show::SCRATCH as usize, 0);
+        let signs = len + super::show::SIGNS as usize;
+        self.statics.image[signs] = b'-';
+        self.statics.image[signs + 1] = b'.';
         let s = super::show::emit(&mut self.m, &self.rt, base);
         self.show = Some(s);
         s
@@ -247,7 +278,7 @@ impl<'a> Gen<'a> {
 
     /// Was the check of `kind` at instruction `at` proved never to fail
     /// (R100)? Then it is left out, as natively.
-    fn proved(&self, at: u32, kind: CheckKind) -> bool {
+    pub(super) fn proved(&self, at: u32, kind: CheckKind) -> bool {
         let Some(&first) = self.sites.get(&at) else {
             return false;
         };
@@ -277,7 +308,12 @@ impl<'a> Gen<'a> {
             } else {
                 let (kind, k) = part.split_at(1);
                 let k: usize = k.parse().expect("placeholder number");
-                let seg = if kind == "p" { Seg::Pos } else { Seg::Dec };
+                let seg = match kind {
+                    "p" => Seg::Pos,
+                    "w" => Seg::Wide,
+                    "q" => Seg::Fixed(self.fixed_den),
+                    _ => Seg::Dec,
+                };
                 out.push((seg, locals.get(k).copied()));
             }
         }
@@ -339,6 +375,8 @@ impl<'a> Gen<'a> {
         for (k, g) in ir.global_names.iter().enumerate() {
             if let Some(v) = val_of(&g.ty) {
                 self.globals[k] = Some(GPlace::Global(self.m.global(v, 0)));
+            } else if nullable_object(&g.ty).is_some() {
+                // Not yet: refused where it is used.
             } else if let Some(v) = nullable_val(&g.ty) {
                 let value = self.m.global(v, 0);
                 let present = self.m.global(Val::I32, 0);
@@ -372,7 +410,9 @@ impl<'a> Gen<'a> {
             let results = if info.gives {
                 match val_of(&info.ty) {
                     Some(v) => vec![v],
-                    None if nullable_val(&info.ty).is_some() => {
+                    None if nullable_val(&info.ty).is_some()
+                        && (nullable_object(&info.ty).is_none() || info.cycle.is_none()) =>
+                    {
                         vec![nullable_val(&info.ty).unwrap(), Val::I32]
                     }
                     // An array, text or record: the address of a copy
@@ -544,6 +584,19 @@ pub struct FnGen<'g, 'a> {
     /// measures of the call that called it, and a flag (i32 local) set
     /// once its `RecursionEnter` has run.
     recursion: Option<(u32, Vec<u32>, u32)>,
+    /// Values held another way than their IR type says, once given: a
+    /// 64-bit whole number widened where 128 bits are stored, a 128-bit
+    /// one narrowed where 64 (`adapt`).
+    /// An array list of 64-bit elements stored where 128-bit ones are
+    /// held is built with 128-bit elements from the start.
+    retyped: HashMap<u32, &'a Type>,
+    /// Each nullable array, text or record variable's own object.
+    null_objects: HashMap<u32, (u32, super::arrays::Shape)>,
+    /// The instruction being compiled, which sees its own IR type.
+    current: u32,
+    /// The span an instruction's checks name, where it isn't its own: a
+    /// view's path is checked at the path (`views[id]`).
+    span_of: Option<(u32, Span)>,
 }
 
 impl<'g, 'a> FnGen<'g, 'a> {
@@ -579,6 +632,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
             ctx: Vec::new(),
             cfg: None,
             entry_types: HashMap::new(),
+            retyped: HashMap::new(),
+            null_objects: HashMap::new(),
+            span_of: None,
+            current: u32::MAX,
             consumer: HashMap::new(),
             ops: Vec::new(),
             saved_line: None,
@@ -603,7 +660,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 Op::Declare(Slot::Local(k), _)
                 | Op::Store(Slot::Local(k))
                 | Op::Set(Slot::Local(k))
-                | Op::StoreIndex(Slot::Local(k), _) => {
+                | Op::StoreIndex(Slot::Local(k), _)
+                | Op::OnValue(k) => {
                     written.insert(k);
                 }
                 _ => {}
@@ -628,6 +686,21 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 f.slots.push(Some(l));
                 let p = f.new_local(Val::I32);
                 f.presence.insert(k as u32, p);
+                if let Some(shape) = nullable_object(&s.ty) {
+                    if written.contains(&(k as u32)) {
+                        if f.recursion.is_some() {
+                            return Err(unsupported(
+                                s.name.span,
+                                "nullable arrays, text and records in a routine that recurses",
+                            ));
+                        }
+                        // Its own object, which a present value is copied
+                        // into (`store`).
+                        if let Some(addr) = f.g.object(&shape) {
+                            f.null_objects.insert(k as u32, (addr, shape));
+                        }
+                    }
+                }
             } else {
                 match held(&s.ty) {
                     Some(v) => {
@@ -667,6 +740,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             f.code.local_set(l);
             f.saved_line = Some(l);
         }
+        f.retype();
         f.types()?;
         let cfg = Cfg::build(start, end, |at| f.exit_of(at)).map_err(|at| {
             Diagnostic::error(
@@ -713,11 +787,138 @@ impl<'g, 'a> FnGen<'g, 'a> {
     }
 
     pub(super) fn span(&self, at: u32) -> Span {
-        self.ir().spans[at as usize]
+        match self.span_of {
+            Some((a, s)) if a == at => s,
+            _ => self.ir().spans[at as usize],
+        }
     }
 
     pub(super) fn ty(&self, at: u32) -> &'a Type {
-        self.ir().ty(at)
+        match self.retyped.get(&at) {
+            Some(t) if at != self.current || matches!(t, Type::Array(..)) => t,
+            _ => self.ir().ty(at),
+        }
+    }
+
+    /// The type of the place the instruction that takes `at`'s value
+    /// stores it in, where it is stored as it is: a variable, a parameter,
+    /// a result, a field, an element.
+    fn place_ty(&self, at: u32) -> Option<Type> {
+        let ir = self.ir();
+        let &c = self.consumer.get(&at)?;
+        let k = self.ops[(c - self.start) as usize]
+            .iter()
+            .position(|&o| o == at)?;
+        let slot_ty = |slot: Slot| -> Option<Type> {
+            match slot {
+                Slot::Local(n) => self.func.map(|f| ir.funcs[f].locals[n as usize].ty.clone()),
+                Slot::Global(n) => Some(ir.global_names[n as usize].ty.clone()),
+            }
+        };
+        let n_ops = self.ops[(c - self.start) as usize].len();
+        match &ir.code[c as usize] {
+            Op::Store(s) | Op::Set(s) if k == 0 => slot_ty(*s),
+            Op::Declare(s, info) if k + 1 == n_ops && info.sizes == 0 => slot_ty(*s),
+            Op::Call(f, ..) => Some(ir.funcs[*f as usize].locals[k].ty.clone()),
+            Op::ReturnValue => self.func.map(|f| ir.funcs[f].ty.clone()),
+            Op::StoreIndex(s, _) if k + 1 == n_ops => {
+                slot_ty(*s).and_then(|t| super::arrays::shape_of(&t)?.elem())
+            }
+            Op::MakeList(_) => super::arrays::shape_of(self.ty(c))?.elem(),
+            Op::StorePath(slot, path) if k == 0 => {
+                match self
+                    .path_kind(super::records::Base::Slot(*slot), *path, c)
+                    .ok()?
+                {
+                    super::records::Kind::Scalar(t) => Some(t),
+                    super::records::Kind::Object(super::arrays::Shape::Record(r))
+                        if &*r == super::records::WIDE =>
+                    {
+                        Some(Type::Wide)
+                    }
+                    _ => None,
+                }
+            }
+            Op::MakeRecord(_, layout) => {
+                let field = ir.layouts[*layout as usize][k];
+                match super::arrays::shape_of(ir.ty(c)) {
+                    Some(super::arrays::Shape::Record(r)) => {
+                        match super::records::layout(&r)?.fields[field].kind.clone() {
+                            super::records::Kind::Scalar(t) => Some(t),
+                            super::records::Kind::Object(super::arrays::Shape::Record(r))
+                                if &*r == super::records::WIDE =>
+                            {
+                                Some(Type::Wide)
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Which values are held another way than their IR type says
+    /// (`retyped`): a 64-bit whole number stored where 128 bits are held
+    /// is widened, a 128-bit one stored where 64 are (its range checked)
+    /// is narrowed to its low word.
+    fn retype(&mut self) {
+        // Backwards, so a list is retyped before its elements.
+        for at in (self.start..self.end).rev() {
+            let given = plain(self.ir().ty(at));
+            let list = matches!(
+                &self.ir().code[at as usize],
+                Op::MakeList(_) | Op::MakeFill(_)
+            );
+            let to_call = self
+                .consumer
+                .get(&at)
+                .is_some_and(|&c| matches!(self.ir().code[c as usize], Op::Call(..)));
+            if *given == Type::Character && to_call && self.ir().effect(at).1 {
+                // A character passed for text is a text of one (R21).
+                if let Some(Type::Text(_) | Type::Array(..)) = self.place_ty(at).as_ref().map(plain)
+                {
+                    self.retyped.insert(at, TEXT_OF_ONE);
+                }
+                continue;
+            }
+            if !(matches!(given, Type::Whole | Type::Wide) || list) || !self.ir().effect(at).1 {
+                continue;
+            }
+            match (given, self.place_ty(at).as_ref().map(plain)) {
+                (Type::Whole, Some(Type::Wide)) => {
+                    self.retyped.insert(at, &Type::Wide);
+                }
+                (Type::Wide, Some(Type::Whole)) => {
+                    self.retyped.insert(at, &Type::Whole);
+                }
+                (Type::Array(e, dims), Some(Type::Array(want, _)))
+                    if **e == Type::Whole
+                        && **want == Type::Wide
+                        && matches!(&self.ir().code[at as usize], Op::MakeList(_)) =>
+                {
+                    let wide: &'a Type =
+                        Box::leak(Box::new(Type::Array(Box::new(Type::Wide), dims.clone())));
+                    self.retyped.insert(at, wide);
+                }
+                // A list of literals (`0x6745_2301` is a pattern of no
+                // width yet) stored where the elements have a size of
+                // their own: built at that size.
+                (Type::Array(e, dims), Some(Type::Array(want, _)))
+                    if list
+                        && e != want
+                        && val_of(e) == Some(Val::I64)
+                        && val_of(want) == Some(Val::I64) =>
+                {
+                    let sized: &'a Type =
+                        Box::leak(Box::new(Type::Array(want.clone(), dims.clone())));
+                    self.retyped.insert(at, sized);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The machine type of the value instruction `at` gives.
@@ -766,7 +967,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 // A value no block boundary sees may be of any type; one
                 // that crosses must be held in one value (checked where
                 // spilled).
-                here.push(held(ir.ty(at)));
+                here.push(held(self.ty(at)));
             }
             stack = match op {
                 Op::Jump(_)
@@ -993,6 +1194,26 @@ impl<'g, 'a> FnGen<'g, 'a> {
                         .local_get(local.expect("a value for each position"));
                     self.code.call(self.g.rt.err_pos);
                 }
+                Seg::Wide => {
+                    let s = self.g.show();
+                    let l = local.expect("a value for each number");
+                    self.code.local_get(l);
+                    self.code.i64_load(0);
+                    self.code.local_get(l);
+                    self.code.i64_load(8);
+                    self.code.call(s.wide_raw);
+                    self.code.i32_const(1);
+                    self.code.call(s.plain);
+                }
+                Seg::Fixed(den) => {
+                    let s = self.g.show();
+                    self.code.local_get(local.expect("a value for each number"));
+                    self.code.i64_const(den as i64);
+                    self.code.i32_const(crate::fixed::places(den) as i32);
+                    self.code.call(s.fixed_raw);
+                    self.code.i32_const(1);
+                    self.code.call(s.plain);
+                }
             }
         }
         self.code.i32_const(CHECK_FAILED);
@@ -1153,12 +1374,31 @@ impl<'g, 'a> FnGen<'g, 'a> {
         }
     }
 
+    /// A slot's declared type.
+    fn slot_type(&self, slot: Slot) -> &'a Type {
+        match slot {
+            Slot::Local(k) => match self.func {
+                Some(f) => &self.ir().funcs[f].locals[k as usize].ty,
+                None => &Type::Unknown,
+            },
+            Slot::Global(k) => &self.ir().global_names[k as usize].ty,
+        }
+    }
+
+    /// Push a slot's value: a nullable one's presence too, except a
+    /// nullable object's, whose address alone is what reading inside it
+    /// needs (it is known present there, R82); `Op::Load` takes both.
     pub(super) fn load(&mut self, slot: Slot, at: u32) -> G<()> {
+        let pair = nullable_object(self.slot_type(slot)).is_none();
+        self.load_with(slot, at, pair)
+    }
+
+    fn load_with(&mut self, slot: Slot, at: u32, pair: bool) -> G<()> {
         match slot {
             Slot::Local(k) => {
                 let l = self.slot_local(slot, at)?;
                 self.code.local_get(l);
-                if let Some(&p) = self.presence.get(&k) {
+                if let (Some(&p), true) = (self.presence.get(&k), pair) {
                     self.code.local_get(p);
                 }
             }
@@ -1183,6 +1423,29 @@ impl<'g, 'a> FnGen<'g, 'a> {
 
     pub(super) fn store(&mut self, slot: Slot, at: u32) -> G<()> {
         match slot {
+            Slot::Local(k) if self.null_objects.contains_key(&k) => {
+                // A present value is copied into the variable's object.
+                let (addr, shape) = self.null_objects[&k].clone();
+                let l = self.slot_local(slot, at)?;
+                let p = self.presence[&k];
+                let src = self.temp(Val::I32, 55);
+                self.code.local_set(p);
+                self.code.local_set(src);
+                self.code.i32_const(0);
+                self.code.local_set(l);
+                self.code.local_get(p);
+                self.code.if_();
+                self.code.i32_const(addr as i32);
+                self.code.local_get(src);
+                self.code.i32_const(shape.bytes().expect("laid out") as i32);
+                self.code.memory_copy();
+                self.code.i32_const(addr as i32);
+                self.code.local_set(l);
+                self.code.end();
+            }
+            Slot::Local(_) if nullable_object(self.slot_type(slot)).is_some() => {
+                return Err(unsupported(self.span(at), "this nullable value"));
+            }
             Slot::Local(k) => {
                 let l = self.slot_local(slot, at)?;
                 if let Some(&p) = self.presence.get(&k) {
@@ -1285,6 +1548,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 Form::Pair(v) => Form::Pair(v),
                 _ => Form::Pair(Val::I64),
             },
+            // A hole shows `null` for a null number or character (LN-1531).
+            Op::Holes(_) => self.given_form(at),
             Op::Pop => match self.given_form(at) {
                 Form::Null => Form::Pair(Val::I32),
                 f => f,
@@ -1336,8 +1601,38 @@ impl<'g, 'a> FnGen<'g, 'a> {
 
     /// An instruction, then its value put in the form its taker wants.
     fn op_adapted(&mut self, at: u32) -> G<()> {
-        self.op(at)?;
+        self.current = at;
+        let done = self.op(at);
+        self.current = u32::MAX;
+        done?;
         if self.ir().effect(at).1 {
+            match (plain(self.ir().ty(at)), self.retyped.get(&at).copied()) {
+                (Type::Whole, Some(Type::Wide)) => {
+                    if nullable_val(self.ir().ty(at)).is_some() {
+                        return Err(unsupported(
+                            self.span(at),
+                            "nullable values stored where 128 bits are held",
+                        ));
+                    }
+                    self.widen(at)?;
+                }
+                (Type::Wide, Some(Type::Whole)) => self.code.i64_load(0),
+                (Type::Character, Some(Type::Text(_))) => {
+                    self.no_objects_here(at, "a character passed for text")?;
+                    let span = self.span(at);
+                    let one = self.static_object(&super::arrays::Shape::Text(Some(1)), span)?;
+                    let c = self.temp(Val::I64, 45);
+                    self.code.local_set(c);
+                    self.code.i32_const((one + 8) as i32);
+                    self.code.local_get(c);
+                    self.code.i64_store8(0);
+                    self.code.i32_const(one as i32);
+                    self.code.i32_const(1);
+                    self.code.i32_store(0);
+                    self.code.i32_const(one as i32);
+                }
+                _ => {}
+            }
             self.adapt(at)?;
         }
         Ok(())
@@ -1379,7 +1674,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::Const(k) => self.constant(&ir.consts[*k as usize].clone(), at)?,
             Op::Load(slot) => {
                 self.val(at)?;
-                self.load(*slot, at)?
+                self.load_with(*slot, at, true)?
             }
             Op::Store(slot) | Op::Set(slot) => {
                 if self.is_object_slot(*slot) {
@@ -1413,6 +1708,36 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.no_objects_here(at, "arrays made while running")?;
                 self.make_fill(*n, at)?
             }
+            Op::ViewAt(slot, s) => self.view(super::views::From::Slot(*slot), *s, at)?,
+            Op::ViewTop(s) => self.view(super::views::From::Top, *s, at)?,
+            Op::ViewPath(slot, id, s) => {
+                self.span_of = Some((at, ir.views[*id as usize].1));
+                let done = self.view(super::views::From::Path(*slot, *id), *s, at);
+                self.span_of = None;
+                done?
+            }
+            Op::ViewPathTop(id, s) => {
+                self.span_of = Some((at, ir.views[*id as usize].1));
+                let done = self.view(super::views::From::PathTop(*id), *s, at);
+                self.span_of = None;
+                done?
+            }
+            Op::ViewStore(slot, path, s) => self.view_store(*slot, *path, *s, at)?,
+            Op::DeclareView(slot, copy) => self.declare_view(*slot, *copy, at)?,
+            Op::FitLike => self.fit_like(at)?,
+            // A character argument was made a text of one by the caller.
+            Op::CharAsText(..) => {}
+            Op::ProductConvert(id)
+                if *self.ty(at) == Type::Whole
+                    && *self.operand_ty(at, 0) == Type::Whole
+                    && *self.operand_ty(at, 1) == Type::Whole =>
+            {
+                self.convert_in_128(*id, true, at)?
+            }
+            Op::FillLike => {
+                self.no_objects_here(at, "arrays made while running")?;
+                self.fill_like(at)?
+            }
             Op::EachStart(slot, copy) => {
                 if *copy {
                     self.no_objects_here(at, "for-each over a copy")?;
@@ -1423,6 +1748,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::EachItem(items, c, item) => self.each_item(*items, *c, *item, at)?,
             Op::CheckParamLen(slot, depth) => self.check_param_len(*slot, *depth, at)?,
             Op::Binary(op) => self.binary(*op, at)?,
+            Op::Negate if *self.ty(at) == Type::Wide => self.wide_negate(at)?,
             Op::Negate => {
                 let t = self.operand_ty(at, 0);
                 if let Some(v) = super::floats::width(t) {
@@ -1498,6 +1824,26 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     self.code.i32_const(bytes as i32);
                     self.code.memory_copy();
                     self.code.i32_const(buf as i32);
+                } else if let Some(shape) = nullable_object(&ir.funcs[*f as usize].ty) {
+                    // The same, when there is one.
+                    self.no_objects_here(at, "calls that give arrays, text or records")?;
+                    let bytes = shape.bytes().expect("known");
+                    let buf = self.static_object(&shape, span)?;
+                    let (src, p) = (self.temp(Val::I32, 52), self.temp(Val::I32, 56));
+                    self.code.local_set(p);
+                    self.code.local_set(src);
+                    self.code.local_get(p);
+                    self.code.if_();
+                    self.code.i32_const(buf as i32);
+                    self.code.local_get(src);
+                    self.code.i32_const(bytes as i32);
+                    self.code.memory_copy();
+                    self.code.end();
+                    self.code.i32_const(buf as i32);
+                    self.code.i32_const(0);
+                    self.code.local_get(p);
+                    self.code.select();
+                    self.code.local_get(p);
                 }
             }
             Op::CallBuiltin(b, argc) => self.builtin(*b, *argc, at)?,
@@ -1520,6 +1866,25 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     let src_ty = self.ty(self.operand(at, 0)).clone();
                     self.copy_object(d, &shape, src, &src_ty, None, false, at)?;
                     self.code.local_get(d);
+                } else if let Some(shape) = self.func.and_then(|f| nullable_object(&ir.funcs[f].ty))
+                {
+                    let (src, p) = (self.temp(Val::I32, 53), self.temp(Val::I32, 57));
+                    self.code.local_set(p);
+                    self.code.local_set(src);
+                    let d = self.temp(Val::I32, 54);
+                    let addr = self.static_object(&shape, span)?;
+                    self.code.i32_const(addr as i32);
+                    self.code.local_set(d);
+                    let src_ty = plain(self.ty(self.operand(at, 0))).clone();
+                    self.code.local_get(p);
+                    self.code.if_();
+                    self.copy_object(d, &shape, src, &src_ty, None, false, at)?;
+                    self.code.end();
+                    self.code.local_get(d);
+                    self.code.i32_const(0);
+                    self.code.local_get(p);
+                    self.code.select();
+                    self.code.local_get(p);
                 }
                 self.leave_cycle();
                 self.code.return_();
@@ -1559,8 +1924,13 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.code.i64_add();
                 self.code.local_set(l);
             }
+            // The value of an object is copied, as a store's is.
+            Op::OnValue(slot) if self.is_object_slot(Slot::Local(*slot)) => {
+                self.store_object(Slot::Local(*slot), None, at)?
+            }
             Op::OnValue(slot) => self.store(Slot::Local(*slot), at)?,
             Op::Holes(id) => self.holes(*id, at)?,
+            Op::RangeCheck(id) if *self.ty(at) == Type::Wide => self.wide_range_check(*id, at)?,
             Op::RangeCheck(id) => self.range_check(*id, at)?,
             Op::Convert(id) => self.convert(*id, at)?,
             Op::Fit(info) => {
@@ -1584,6 +1954,12 @@ impl<'g, 'a> FnGen<'g, 'a> {
     }
 
     fn constant(&mut self, v: &Value, at: u32) -> G<()> {
+        if let (Value::Int(n), Type::Wide) = (v, self.ty(at)) {
+            // A 64-bit literal typed 128 bits (LN-1403).
+            let p = self.g.statics.bytes(&i128::from(*n).to_le_bytes());
+            self.code.i32_const(p as i32);
+            return Ok(());
+        }
         match v {
             Value::Int(n) => self.code.i64_const(*n),
             Value::Bool(b) => self.code.i32_const(i32::from(*b)),
@@ -1591,6 +1967,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Value::Bits { value, .. } => self.code.i64_const(*value as i64),
             Value::Choice { index, .. } => self.code.i64_const(i64::from(*index)),
             Value::Float(x) => self.code.f64_const(*x),
+            Value::Wide(v) => {
+                let p = self.g.statics.bytes(&v.to_le_bytes());
+                self.code.i32_const(p as i32);
+            }
             Value::Float32(x) => self.code.f32_const(*x),
             Value::Array(items) => self.const_object(items, at)?,
             // Made in the form it is taken in (`adapt`).
@@ -1640,6 +2020,9 @@ impl<'g, 'a> FnGen<'g, 'a> {
         let span = self.span(at);
         let lt = self.operand_ty(at, 0).clone();
         let rt = self.operand_ty(at, 1).clone();
+        if *self.ty(at) == Type::Wide || lt == Type::Wide || rt == Type::Wide {
+            return self.wide_binary(op, at);
+        }
         match (&lt, &rt) {
             (Type::Whole, Type::Whole) => self.whole_binary(op, at),
             (Type::Float, Type::Float) => self.float_binary(op, Val::F64, at),
@@ -2007,8 +2390,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
     fn range_check_value(&mut self, id: u32, at: u32) -> G<()> {
         let span = self.span(at);
         let (low, high, dest, _, den) = self.ir().ranges[id as usize].clone();
-        if den != 0 {
-            return Err(unsupported(span, "range checks of fixed-point values"));
+        if den > u64::MAX / 10 {
+            return Err(unsupported(span, "range checks at this fixed-point delta"));
         }
         if *plain(self.ty(at)) != Type::Whole {
             return Err(unsupported(span, describe(self.ty(at))));
@@ -2035,11 +2418,22 @@ impl<'g, 'a> FnGen<'g, 'a> {
             any = true;
         }
         if any {
+            // A fixed-point value and its bounds show as decimals (LN-108).
+            let (value, low, high) = if den > 0 {
+                (
+                    "\u{1}q0\u{1}",
+                    crate::fixed::show(low, den),
+                    crate::fixed::show(high, den),
+                )
+            } else {
+                ("\u{1}d0\u{1}", low.to_string(), high.to_string())
+            };
             let d = crate::value::rt(
                 "L1020",
                 span,
-                format!("\u{1}d0\u{1} is outside the range {low} to {high} of {dest}"),
+                format!("{value} is outside the range {low} to {high} of {dest}"),
             );
+            self.g.fixed_den = den;
             self.stop_if(&d, &[v]);
         }
         self.code.local_get(v);
@@ -2056,14 +2450,14 @@ impl<'g, 'a> FnGen<'g, 'a> {
         if let Some(v) = super::floats::width(self.operand_ty(at, 0)) {
             return self.float_convert(v, id, at);
         }
+        if *self.ty(at) == Type::Wide || *self.operand_ty(at, 0) == Type::Wide {
+            return Err(unsupported(span, "conversions of 128-bit whole numbers"));
+        }
         if width.is_some() || *self.ty(at) != Type::Whole {
             return Err(unsupported(span, "conversions of floats"));
         }
         if add != 0 || (num != 1 && den != 1) {
-            return Err(unsupported(
-                span,
-                "unit conversions with an offset or a fraction",
-            ));
+            return self.convert_in_128(id, false, at);
         }
         if num == 1 && den == 1 {
             return Ok(());
@@ -2096,24 +2490,25 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// Text with holes written straight out (LN-253): part by part.
     fn holes(&mut self, id: u32, at: u32) -> G<()> {
         let span = self.span(at);
-        let Some(&c) = self.consumer.get(&at) else {
-            return Err(unsupported(span, "text with holes other than written out"));
-        };
-        if !self.streamed(at) {
-            return Err(unsupported(span, "text with holes other than written out"));
-        }
-        if self.to_error(c) {
-            return Err(unsupported(
-                span,
-                "text with holes written to standard error",
-            ));
-        }
         let ir = self.ir();
-        let (texts, _, dens) = ir.holes[id as usize].clone();
+        let (texts, cap, dens) = ir.holes[id as usize].clone();
+        // Written straight out, or made as a text: the same writes, into
+        // a text object of the instruction's own (`runtime::Rt::sink`).
+        let streamed =
+            self.streamed(at) && !self.consumer.get(&at).is_some_and(|&c| self.to_error(c));
+        let mut buf = None;
+        if !streamed {
+            self.no_objects_here(at, "text with holes kept as a value")?;
+            let cap = cap
+                .and_then(|c| u32::try_from(c).ok())
+                .ok_or_else(|| unsupported(span, "text with holes of no stated length"))?;
+            buf = Some(self.static_object(&super::arrays::Shape::Text(Some(cap)), span)?);
+        }
         let plans = ir.hole_plans[id as usize].clone();
         // The holes' values, popped into locals (the last is on top).
         let ops = self.ops[(at - self.start) as usize].clone();
         let mut locals = Vec::new();
+        let mut presence = HashMap::new();
         for (k, &o) in ops.iter().enumerate() {
             let v = held(plain(ir.ty(o))).ok_or_else(|| {
                 unsupported(
@@ -2122,9 +2517,22 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 )
             })?;
             locals.push((self.temp(v, 10 + k as u32), o));
+            if let Form::Pair(_) = self.given_form(o) {
+                presence.insert(o, self.temp(Val::I32, 100 + k as u32));
+            }
         }
-        for &(l, _) in locals.iter().rev() {
+        for &(l, o) in locals.iter().rev() {
+            if let Some(&p) = presence.get(&o) {
+                self.code.local_set(p);
+            }
             self.code.local_set(l);
+        }
+        if let Some(b) = buf {
+            self.code.i32_const(b as i32);
+            self.code.i32_const(0);
+            self.code.i32_store(0);
+            self.code.i32_const(b as i32);
+            self.code.global_set(self.g.rt.sink);
         }
         let mut next = locals.iter();
         let mut hole = 0;
@@ -2145,13 +2553,37 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     let den = dens.get(hole).copied().unwrap_or(0);
                     hole += 1;
                     let (t, span) = (plain(ir.ty(o)), ir.spans[o as usize]);
+                    let present = presence.get(&o).copied();
+                    if let Some(p) = present {
+                        if plan.is_some() || den != 0 {
+                            return Err(unsupported(
+                                span,
+                                "holes of nullable values with a format",
+                            ));
+                        }
+                        self.code.local_get(p);
+                        self.code.if_();
+                    }
                     match plan {
                         Some(plan) => self.out_formatted(l, t, plan, span)?,
                         None if den != 0 => self.out_fixed(l, t, den, span)?,
                         None => self.out_value(l, t, span)?,
                     }
+                    if present.is_some() {
+                        self.code.else_();
+                        let n = self.g.statics.bytes(b"null");
+                        self.code.i32_const(n as i32);
+                        self.code.i32_const(4);
+                        self.code.call(self.g.rt.out);
+                        self.code.end();
+                    }
                 }
             }
+        }
+        if let Some(b) = buf {
+            self.code.i32_const(0);
+            self.code.global_set(self.g.rt.sink);
+            self.code.i32_const(b as i32);
         }
         Ok(())
     }
@@ -2160,6 +2592,16 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// (`collections::holes_value`, `Value::display`).
     fn out_value(&mut self, l: u32, t: &Type, span: Span) -> G<()> {
         match t {
+            Type::Wide => {
+                let s = self.g.show();
+                self.code.local_get(l);
+                self.code.i64_load(0);
+                self.code.local_get(l);
+                self.code.i64_load(8);
+                self.code.call(s.wide_raw);
+                self.code.i32_const(0);
+                self.code.call(s.plain);
+            }
             Type::Float | Type::Float32 => {
                 let s = self.g.show();
                 self.code.local_get(l);
@@ -2167,6 +2609,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     self.code.f64_promote_f32();
                 }
                 self.code.call(s.float_raw);
+                self.code.i32_const(0);
                 self.code.call(s.plain);
             }
             Type::Whole => {
@@ -2241,6 +2684,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
         self.code.i64_const(den as i64);
         self.code.i32_const(crate::fixed::places(den) as i32);
         self.code.call(s.fixed_raw);
+        self.code.i32_const(0);
         self.code.call(s.plain);
         Ok(())
     }
@@ -2285,6 +2729,9 @@ impl<'g, 'a> FnGen<'g, 'a> {
 
     fn builtin(&mut self, b: B, argc: u8, at: u32) -> G<()> {
         let span = self.span(at);
+        if *self.ty(at) == Type::Wide {
+            return self.wide_builtin(b, at);
+        }
         match b {
             B::Process(k) => {
                 let name = crate::process::NAMES[k as usize];
@@ -2295,7 +2742,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                         let t = self.ir().ty(o);
                         match &self.ir().code[o as usize] {
                             // Streamed by the holes themselves.
-                            Op::Holes(_) => {}
+                            Op::Holes(_) if !is_error => {}
                             _ if super::arrays::shape_of(t).is_some() => {
                                 self.write_object(is_error);
                             }
@@ -2305,6 +2752,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                                     self.code.f64_promote_f32();
                                 }
                                 self.code.call(s.float_raw);
+                                self.code.i32_const(0);
                                 self.code.call(s.plain);
                             }
                             _ if *t == Type::Whole => {
@@ -2388,9 +2836,53 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.whole_to_float(if b == B::ToFloat { Val::F64 } else { Val::F32 });
                 Ok(())
             }
+            B::FloatToFixed(rounding)
+                if super::floats::width(self.operand_ty(at, 0)).is_some()
+                    && *self.operand_ty(at, 1) == Type::Whole =>
+            {
+                if *self.operand_ty(at, 0) == Type::Float32 {
+                    let n = self.temp(Val::I64, 0);
+                    self.code.local_set(n);
+                    self.code.f64_promote_f32();
+                    self.code.local_get(n);
+                }
+                self.code.i32_const(runtime::rounding_code(rounding));
+                let f = self.g.to_fixed();
+                self.code.call(f);
+                let d = crate::value::rt("L1009", span, "arithmetic overflow");
+                self.stop_if(&d, &[]);
+                let w = self.g.wide_rt();
+                self.code.global_get(w.lo);
+                Ok(())
+            }
+            B::FixedToFloat | B::FixedToFloat32 if *self.operand_ty(at, 0) == Type::Whole => {
+                let f = self.g.fixed_to_float(b == B::FixedToFloat32);
+                self.code.call(f);
+                Ok(())
+            }
             B::SquareRoot if super::floats::width(self.operand_ty(at, 0)).is_some() => {
                 let v = super::floats::width(self.operand_ty(at, 0)).expect("a float");
                 self.float_square_root(v, at);
+                Ok(())
+            }
+            B::Compare
+                if *self.operand_ty(at, 0) == Type::Whole
+                    && *self.operand_ty(at, 1) == Type::Whole =>
+            {
+                // `operators::compare`: 0 above, 1 overlapping, 2 below.
+                let (a, b) = (self.temp(Val::I64, 0), self.temp(Val::I64, 1));
+                self.code.local_set(b);
+                self.code.local_set(a);
+                self.code.i32_const(1);
+                self.code.local_get(a);
+                self.code.local_get(b);
+                self.code.i64_lt_s();
+                self.code.i32_add();
+                self.code.local_get(a);
+                self.code.local_get(b);
+                self.code.i64_gt_s();
+                self.code.i32_sub();
+                self.code.i64_extend_i32_u();
                 Ok(())
             }
             B::Compare
