@@ -155,8 +155,20 @@ using `umull`, and division uses `udiv` when both values fit 32 bits and
 a shift-and-subtract loop otherwise, with every rounding the VM has.
 Comparisons are `cmp` and `sbcs` on the pair. Bit patterns of 8 to 64
 bits, with shifts and rotations of any count, as `operators::shifted`
-defines them. 128-bit whole numbers, fractions and unit conversions that
-divide are refused. binary32 floats (a unit with `float 32` in its
+defines them. A unit conversion is `(x * num + add) / den`, exact in
+128 bits and rounded once as written (`semantics::convert`): a product
+alone checks through `lane_mul64`, and one that divides goes through
+`lane_convert64` (a 64 by 64 multiply with `umull` and `umlal`, the
+offset, then a 128-bit shift-and-subtract division and the rounding),
+with L1009 when the result doesn't fit 64 bits. A fixed-point value
+(`_q`) is its stored whole number; a hole shows its exact decimal
+through `lane_out_fixed`, as `fixed::show` does, and a range check that
+fails shows the value and bounds the same way. A fixed-point product
+stored at a coarser delta is rounded once (`product convert`, LN-1746)
+through `lane_product64`, which shares `lane_convert64`'s division: the
+product of two 64-bit values is below 2^126. A product whose factor
+isn't 1 or -1 (its 192-bit middle) is refused, as are 128-bit whole
+numbers and fractions. binary32 floats (a unit with `float 32` in its
 recipe) run on the FPU (FPv4-SP): `vadd`, `vsub`, `vmul`, `vdiv`,
 `vsqrt` and `vcmp` on `s0` and `s1`, with the bits moved to and from
 core registers by `vmov`. A divisor of zero is L1002, a non-finite
@@ -166,6 +178,17 @@ whole number are the runtime's `lane_f32_whole`, which works on the
 bits (no FPU rounding mode is changed), and a hole shows the exact
 decimal through `lane_out_f32`, as `floats::show`. binary64 is refused
 with L1304: the FPU does binary32 only (LN-2004).
+
+**Nullable values and views.** A nullable scalar or record (`_n`) is
+its value, then a presence byte in the next double word: 16 bytes for
+a scalar, and the record's size plus 8 for a record. `null` is all
+zeros, `is null` and `on null` read the presence byte, and a hole
+shows `null` or the value, as the VM writes it. A view (R84) is the
+address of its first element and each dimension's length, in the
+frame: index brackets, then at most one range, then whole dimensions,
+so the elements are next to each other. Its bounds checks are the VM's
+(L1001, with the same messages). A view whose elements aren't next to
+each other, and a checked range over an array parameter, are refused.
 
 **Calls.** AAPCS for scalars: each one (a whole number, flag,
 character, choice or bit pattern) is a double word, in an even register

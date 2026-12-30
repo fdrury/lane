@@ -5602,7 +5602,11 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   from the call graph (L1301 when it doesn't fit), where a recursion
   cycle counts its depth plus one of its largest frame. Whole numbers
   are 64 bits in register pairs, with the VM's checks; calls follow
-  AAPCS for scalars (LN-2007, LN-2008). binary32 floats run on the FPU
+  AAPCS for scalars (LN-2007, LN-2008). Unit conversions, including
+  those that divide, are exact in 128 bits and rounded once; fixed-point
+  values show their exact decimal. Nullable scalars and records carry a
+  presence byte, and views of elements next to each other are an
+  address and lengths. binary32 floats run on the FPU
   (FPv4-SP), with the VM's checks and its exact decimal in holes.
   Output and the exit status go through Arm semihosting, for
   debugging only, and a stop reports the VM's exact
