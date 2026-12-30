@@ -13058,7 +13058,7 @@ on, and its help shows both groupings, as GCC's note does, rather than
 guessing one.
 
 #### LN-1656: One bracket per dimension
-- Status: decided (owner, 2026-12-25): (b) one bracket per dimension, names kept, `grid[y: first + i][x: first + j]`, declared `[y: 3][x: 3]`; not built
+- Status: fixed (83fc67d, 7156536): as decided, (b): each dimension has its own bracket with its name, declared `variable grid__count_i[y: 3__count_i][x: 3__count_i]`, indexed `grid[y: first + i][x: first + j]`, a parameter `grid__count_i[y:][x:]`, a mapping `f(grid[y is row][x is column])` and a renaming view `other[row is x][col is y]` one bracket each; a row is `grid[y: first + i]`, since whole dimensions after the last one written are left out (LN-1950), and a whole one written at the end, `[x: all]`, is L0823 with the short form, keeping R84's and LN-254's one way to write each view; a dimension left out before one written is still L0633, whose help writes it `all` and which is now read as that `all`, so nothing cascades; order is still L0636; the comma form, in a declaration, a parameter or an index, is the new L0221, once per bracket, read as if each `,` were `][`, its help the new form; every message that shows a named index (L0633, L0636, L0827, L0639, the units checker's) writes one bracket per dimension (`dims::one_each`), as does the fuzzer; the parser's three readers (`sizes`, `parameter_names`, `named_bracket`) take the brackets one after another, and the dims pass, the checker and the engines see the same `Named` parts as before; every tracked program, module, test program and doc example migrated by `language/stage0/tools/migrate_syntax.py dimension-brackets` (the dated records keep their code); R56, R84, 10.1, 10.4, grammar (`Sizes`, `SizeBracket`, `ParameterShape`, `Bracket`; `NamedItem` removed), the card (with an L0221 row), `lane help`, `lane explain` (L0221 new; L0633, L0638 and L0823 reworded; every example migrated) and STARTER.md rewritten; the editors colour `:` per bracket as before, so their grammars needed no change
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("for 2-D arrays, I'd like multiple square brackets instead of single square brackets and a comma")
 - Rules: R84, R99, L0633; LN-074, LN-254
 
@@ -13542,6 +13542,28 @@ the copy is; (b) also `same as` a local; (c) a result's size by
 `-- ensures result.capacity() == xs.capacity()`. Recommended: (a) and
 (c), which day 16's growing text and day 8's screen need; (b) adds
 little, as a local's size is a constant already.
+
+#### LN-1950: Whole dimensions at the end of an index are left out
+- Status: fixed (83fc67d, 7156536): an index or view of a named array writes its dimensions up to the last one it fixes or narrows; those after it are whole and left out, so `grid[y: first + i]` is a row of `grid[y: 3][x: 3]`; a whole dimension written at the end (`grid[y: first + i][x: all]`) is L0823, whose help gives the short form; a dimension left out before one that is written (`grid[x: first + j]`) is still L0633 with `[y: all][x: first + j]` as its help; a renaming view keeps the dimensions it leaves out under their own names
+- Source: building LN-1656, 2026-12-29
+- Rules: R56, R84, L0633, L0823; LN-254, LN-1656
+
+LN-1656's decision gives a row as `grid[y: first + i]`, but R56 said
+every index names every dimension, so a row was
+`grid[y: first + i, x: all]`, and LN-254 had already refused a last
+`[all]` on a one-dimensional array as saying nothing. Options: (a) a
+row writes every dimension, `grid[y: first + i][x: all]`; (b) whole
+dimensions after the last one written are left out, and writing one
+there is an error, so each view is written one way; (c) both forms
+accepted. Compared: C and Java write a row as `a[i]` by leaving the
+later brackets off; NumPy's `a[i]` is a row and `a[i, :]` the same
+row, both accepted; Fortran requires `a(i, :)` and has no short form;
+Rust's ndarray writes `a.row(i)` or `a.slice(s![i, ..])`. Chosen: (b),
+the decision's own example, C's reading of a short index and NumPy's
+rule for what is left out, with LN-254's "one way to write each view"
+kept by refusing the long form (L0823), as Fortran keeps one form by
+refusing the short one. A dimension may still not be left out before
+one that is written (L0633): that is where a swapped pair hides.
 
 ## Device registers build
 
