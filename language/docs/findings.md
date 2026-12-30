@@ -78,7 +78,7 @@ sits in the section where it was registered, whatever its ID):
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
-| Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
+| Device registers build | 1870-1888 | 6 | 10 | 0 | 2 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 4 | 5 | 0 | 1 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 1 | 6 | 0 | 2 | 0 | 0 | 1 | 10 |
@@ -88,7 +88,8 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| **Total** | | **372** | **136** | **107** | **546** | **9** | **1** | **5** | **1176** |
+| Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
+| **Total** | | **374** | **141** | **107** | **548** | **9** | **1** | **5** | **1185** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
