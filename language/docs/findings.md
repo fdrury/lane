@@ -14498,7 +14498,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c: `-G -E -F -e -x -v -n -c -l -L -q -s -h -H`, back-references, binary files); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) for `grep -i`; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -14906,3 +14906,34 @@ an interval with no least count (`\{,2\}`) or above 255 (GNU's limit is
 and a back-reference search over 1048576 steps. Each is a documented
 limit in `compare.sh`. Expected: LN-1833's answer decides the first
 ones; the others are static limits.
+
+#### LN-2081: A declared command's usage error lacks a tool's own usage line
+- Status: open
+- Source: building `grep`, 2026-12-30
+- Rules: LN-198, LN-1854
+
+GNU's `grep` writes "Usage: grep [OPTION]... PATTERNS [FILE]..." between
+"grep: invalid option -- 'Q'" and "Try 'grep --help' ...", for an
+unknown option, an unknown long option, and an option missing its
+value. A declared command writes only the first and the last, so the
+three cases in `compare.sh` are documented limits. Expected: a
+command's `usage` line, written after the error where the tool's GNU
+original writes it (LN-1854's `write_usage_error` covers the program's
+own usage errors, not these).
+
+#### LN-2082: Several compiled patterns take a static slot each
+- Status: decision needed (built as (a), 21c5e0c)
+- Source: building `grep`, 2026-12-30
+- Rules: R5; LN-2074
+
+`grep -e A -e B` or a pattern with newlines is several patterns; GNU
+joins them into one automaton. Each `compiled_pattern` is 128 KiB, so
+`grep` holds 8 in an array of `pattern_result`s (1 MiB), and a ninth
+is a documented limit. Options: (a) as built: a fixed number of
+patterns, each compiled alone; (b) the run-time compilers take a list
+of patterns and give one program, the alternatives of all of them,
+within the one capacity (as GNU's `grep` does), with each pattern's
+groups kept apart; (c) a capacity declared at the variable (LN-1836's
+(b)), so small patterns take less. Recommended: (b) when `grep -f` is
+built: a file of a hundred short patterns fits one program of 4096
+instructions, never a hundred slots.
