@@ -1239,7 +1239,7 @@ impl Fact<'_> {
             (Bound::Def(a), Bound::Def(b)) => std::ptr::eq(*a, *b),
             (Bound::Moved(a), Bound::Moved(b)) => Rc::ptr_eq(a, b),
             (Bound::OneOf(a, x, _), Bound::OneOf(b, y, _)) => std::ptr::eq(*a, *b) && x == y,
-            (Bound::Store(a, _, _), Bound::Store(b, _, _)) => std::ptr::eq(*a, *b),
+            (Bound::Store(a, ..), Bound::Store(b, ..)) => std::ptr::eq(*a, *b),
             _ => false,
         };
         bound && self.subject == other.subject && self.rel == other.rel && self.stale == other.stale
@@ -1284,11 +1284,13 @@ enum Bound<'p> {
     /// `e`; read only by the decision procedure.
     Moved(Rc<relations::Relation>),
     /// The element store `a[i] := v` just made (subject `Subject::Rel`;
-    /// the target, the value, and the variables they read, the array
-    /// among them): until any of those is stored again, `a` is the array
-    /// before it with `v` at `i`. Read only by the decision procedure, as
-    /// McCarthy's read-over-write rules (LN-861).
-    Store(&'p Expr, &'p Expr, Rc<[usize]>),
+    /// the target, the value, the variables they read, the array among
+    /// them, and the store into the same array before it, if its fact
+    /// still held): until any of those variables but the array is stored,
+    /// `a` is the array before it with `v` at `i`, and so on down the
+    /// chain. Read only by the decision procedure, as McCarthy's
+    /// read-over-write rules (LN-861, LN-2272).
+    Store(&'p Expr, &'p Expr, Rc<[usize]>, Option<Rc<Fact<'p>>>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -2045,8 +2047,18 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// for the decision procedure (LN-861), when every name the position
     /// and the value read is a local or a constant and neither reads the
     /// array itself (whose value the store changes): it ends when any of
-    /// them, or the array, is stored.
-    fn store_fact(&self, v: usize, target: &'p Expr, value: &'p Expr, out: &mut Vec<Fact<'p>>) {
+    /// them is stored, or the array other than by an element store whose
+    /// fact this one becomes the next link of. `before`, the store into the
+    /// array before this one while its fact held, stays in the chain (up
+    /// to 8 links, a count, R110), its variables with it (LN-2272).
+    fn store_fact(
+        &self,
+        v: usize,
+        target: &'p Expr,
+        value: &'p Expr,
+        before: Option<Fact<'p>>,
+        out: &mut Vec<Fact<'p>>,
+    ) {
         let ExprKind::Index { indices, .. } = &target.kind else {
             return;
         };
@@ -2065,12 +2077,27 @@ impl<'p, 'g> Fa<'p, 'g> {
         if !known {
             return;
         }
+        let mut chain = before;
+        let mut links = 0;
+        let mut link = chain.as_ref();
+        while let Some(Fact {
+            bound: Bound::Store(_, _, old, next),
+            ..
+        }) = link
+        {
+            links += 1;
+            vars.extend(old.iter().copied());
+            link = next.as_deref();
+        }
+        if links >= 8 {
+            chain = None;
+        }
         vars.sort_unstable();
         vars.dedup();
         out.push(Fact {
             subject: Subject::Rel,
             rel: Rel::Le,
-            bound: Bound::Store(target, value, vars.into()),
+            bound: Bound::Store(target, value, vars.into(), chain.map(Rc::new)),
             stale: false,
         });
     }
@@ -2191,9 +2218,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
             Subject::Rel => match &f.bound {
                 Bound::Lin(r) | Bound::Moved(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
-                Bound::Cond(_, _, vars) | Bound::OneOf(_, _, vars) | Bound::Store(_, _, vars) => {
-                    vars.iter().any(|&w| stored(w))
-                }
+                Bound::Cond(_, _, vars)
+                | Bound::OneOf(_, _, vars)
+                | Bound::Store(_, _, vars, _) => vars.iter().any(|&w| stored(w)),
                 _ => false,
             },
         });
@@ -2521,13 +2548,21 @@ impl<'p, 'g> Fa<'p, 'g> {
                     } else {
                         Vec::new()
                     };
+                    // The store into the array before this one, while its
+                    // fact holds: the chain the new one extends.
+                    let before = facts
+                        .iter()
+                        .find(
+                            |f| matches!(&f.bound, Bound::Store(t, ..) if self.root(t) == Some(v)),
+                        )
+                        .cloned();
                     self.kill(v, facts);
                     if matches!(target.kind, ExprKind::Name(_)) {
                         self.value_facts(v, value, facts);
                         self.def_facts(v, value, facts);
                     }
                     if matches!(target.kind, ExprKind::Index { .. }) {
-                        self.store_fact(v, target, value, facts);
+                        self.store_fact(v, target, value, before, facts);
                     }
                     facts.extend(moved);
                 }

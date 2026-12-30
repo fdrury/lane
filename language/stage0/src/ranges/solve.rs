@@ -1034,46 +1034,80 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
     /// The read-over-write rules of the store `f` is, if it is one, for
     /// each element atom of its array named so far: the element is the
     /// value stored where every position is the store's, and the element
-    /// before the store (a new atom, of which nothing else is known)
-    /// where one differs. Sound because the store is the last into the
-    /// array while the fact holds (the ranges end it at the next store,
-    /// and at a store into anything its position or value reads).
+    /// before the store (a new atom) where one differs; that one, in turn,
+    /// is read over the store before it in the chain (LN-2272), and the
+    /// last is an atom of which nothing else is known. Sound because each
+    /// link is a store into the array with nothing stored into it between
+    /// (any other store into the array ends the chain), and nothing its
+    /// position or value reads stored since (the ranges end it then).
     fn stores(&mut self, f: &'a Fact<'p>) -> Option<Vec<(Formula, String)>> {
-        let (Subject::Rel, Bound::Store(target, value, _)) = (&f.subject, &f.bound) else {
+        let (Subject::Rel, Bound::Store(target, ..)) = (&f.subject, &f.bound) else {
             return None;
         };
-        let ExprKind::Index { base, indices } = &target.kind else {
+        let ExprKind::Index { base, .. } = &target.kind else {
             return None;
         };
         let here = Env::default();
         let array = self.name_key(base, &here)?;
-        let at: Vec<Lin> = indices
-            .iter()
-            .map(|x| self.tr(x, &here, Kind::Whole, 0))
-            .collect::<Option<_>>()?;
-        let v = self.value(value, &here)?;
-        let why = format!(
-            "`{}` was just stored at `{}`",
-            super::shown(value),
-            super::shown(target)
-        );
+        // The chain, the last store first: each store's positions, value,
+        // and why.
+        let mut chain: Vec<(Vec<Lin>, Lin, String)> = Vec::new();
+        let mut link = Some(f);
+        while let Some(Fact {
+            bound: Bound::Store(target, value, _, next),
+            ..
+        }) = link
+        {
+            let ExprKind::Index { indices, .. } = &target.kind else {
+                break;
+            };
+            let at: Option<Vec<Lin>> = indices
+                .iter()
+                .map(|x| self.tr(x, &here, Kind::Whole, 0))
+                .collect();
+            let (Some(at), Some(v)) = (at, self.value(value, &here)) else {
+                break;
+            };
+            let why = format!(
+                "`{}` was stored at `{}`{}",
+                super::shown(value),
+                super::shown(target),
+                if chain.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {} store(s) before the last", chain.len())
+                }
+            );
+            chain.push((at, v, why));
+            link = next.as_deref();
+        }
         let mut out = Vec::new();
         let reads: Vec<(Atom, Vec<Option<Lin>>)> = self
             .elements
             .iter()
-            .filter(|(_, a, xs)| *a == array && xs.len() == at.len())
+            .filter(|(_, a, _)| *a == array)
             .map(|(r, _, xs)| (*r, xs.clone()))
             .collect();
         for (r, xs) in reads {
             let Some(xs) = xs.into_iter().collect::<Option<Vec<Lin>>>() else {
                 continue;
             };
-            let old = format!("{}@before", self.keys[r as usize]);
-            let Some(old) = self.keyed(old, None) else {
-                continue;
-            };
-            if let Some(rule) = decide::read_over_write(r, &xs, &at, &v, old) {
-                out.push((rule, why.clone()));
+            // The element after each store, then before it: a new atom,
+            // which the store before that one bears on in turn.
+            let mut now = r;
+            for (depth, (at, v, why)) in chain.iter().enumerate() {
+                if at.len() != xs.len() {
+                    break;
+                }
+                let old = format!("{}@before{}", self.keys[r as usize], depth + 1);
+                let Some(old) = self.keyed(old, None) else {
+                    break;
+                };
+                match decide::read_over_write(now, &xs, at, v, old) {
+                    Some(rule) => out.push((rule, why.clone())),
+                    None => break,
+                }
+                now = old;
             }
         }
         Some(out)

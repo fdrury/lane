@@ -437,7 +437,7 @@ fn an_element_just_stored_is_read_over_the_write() {
     let cert = crate::proofcheck::write(&ir, &text, "main", &program.ranges.contracts, &|_| {
         "main.lane".to_string()
     });
-    assert!(cert.contains("was just stored at"), "{cert}");
+    assert!(cert.contains("was stored at"), "{cert}");
     let c = crate::proofcheck::read(&cert).unwrap();
     let v = crate::proofcheck::check(&ir, &text, &c).unwrap();
     assert!(v.decided > 0 && v.replayed == v.decided, "{v:?}\n{cert}");
@@ -454,12 +454,30 @@ fn an_element_just_stored_is_read_over_the_write() {
         "first + j__count_i",
     );
     assert_eq!(codes(&other), vec!["L0909"]);
-    // A store after it ends the fact (only the last store is kept).
+    // A store after it, at a position that may be the same: not shown.
     let later = stored(
         "    a__count_i[first + k__count_i] := FIVE__COUNT_I;\n    a__count_i[first + j__count_i] := 3__count_i;",
         "first + k__count_i",
     );
     assert_eq!(codes(&later), vec!["L0909"]);
+    // Known to be another position: read across both stores (LN-2272).
+    let across = stored(
+        "    a__count_i[first + k__count_i] := FIVE__COUNT_I;\n    a__count_i[first + j__count_i] := 3__count_i;\n    return if j__count_i == k__count_i;",
+        "first + k__count_i",
+    );
+    assert_eq!(codes(&across), Vec::<&str>::new());
+    // A whole store into the array between ends the chain.
+    let whole = stored(
+        "    a__count_i[first + k__count_i] := FIVE__COUNT_I;\n    a__count_i := { all := 0 };\n    a__count_i[first + j__count_i] := 3__count_i;\n    return if j__count_i == k__count_i;",
+        "first + k__count_i",
+    );
+    assert_eq!(codes(&whole), vec!["L0909"]);
+    // A store into what the first position reads ends it too.
+    let moved = stored(
+        "    variable m__count_i range 0 .. 3__count_i := k__count_i;\n    a__count_i[first + m__count_i] := FIVE__COUNT_I;\n    a__count_i[first + j__count_i] := 3__count_i;\n    m__count_i := j__count_i;\n    return if j__count_i == k__count_i;",
+        "first + k__count_i",
+    );
+    assert_eq!(codes(&moved), vec!["L0909"]);
     // A position that reads the array itself isn't kept as a fact.
     let own = stored(
         "    a__count_i[first + a__count_i[first]] := FIVE__COUNT_I;",
