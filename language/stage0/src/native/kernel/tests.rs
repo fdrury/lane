@@ -535,7 +535,10 @@ procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i,
     let l = load(&dir.join("ecus").join("logger_test.lane"));
     let out = agree(&l, "scenario");
     assert!(out.contains("samples__count_i_channel <- 0"), "{out}");
-    assert!(out.contains("was full and dropped its oldest item"), "{out}");
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
     assert!(out.contains("last__count_i_shared := "), "{out}");
     assert!(!out.contains("logger saw 0\n7000"), "{out}");
     assert!(build(&l, "scenario", Target::host()).is_ok());
