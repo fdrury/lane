@@ -5,14 +5,16 @@
 //! given one implementation's meaning. The parser keeps a frame per open
 //! group instead of recursing.
 
-use super::{ErrorKind, Flavour, PatternError, GROUPS, REPEAT_MAX};
+use super::{ErrorKind, Flavour, PatternError, Reason, GROUPS, REPEAT_MAX};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Node {
     Empty,
     Char(u8),
     Any,
-    Set(u128),
+    /// A bracket expression: bit `c` of the 128 for a 7-bit character, and
+    /// whether a byte from 128 up matches (a negated one, as `[^a]`).
+    Set(u128, bool),
     Start,
     End,
     /// Group `n` (1 to 9) around its contents.
@@ -32,10 +34,10 @@ pub(super) struct Tree {
     pub backref_at: Option<usize>,
 }
 
-fn syntax(at: usize, message: impl Into<String>) -> PatternError {
+fn syntax(at: usize, reason: Reason, message: impl Into<String>) -> PatternError {
     PatternError {
         at,
-        kind: ErrorKind::Syntax(message.into()),
+        kind: ErrorKind::Syntax(reason, message.into()),
     }
 }
 
@@ -140,7 +142,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                 Last::Atom => {}
                 Last::Repeated => {
                     return Err(syntax(
-                        at,
+                        at, Reason::BadRepetition,
                         format!(
                             "`{shown}` follows another repetition, which POSIX leaves undefined: put the repeated part in a group first"
                         ),
@@ -148,13 +150,13 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                 }
                 Last::Anchor | Last::StartAnchor => {
                     return Err(syntax(
-                        at,
+                        at, Reason::BadRepetition,
                         format!("`{shown}` follows an anchor, which can't be repeated"),
                     ))
                 }
                 Last::Nothing => {
                     return Err(syntax(
-                        at,
+                        at, Reason::BadRepetition,
                         format!(
                             "`{shown}` has nothing before it to repeat{}",
                             if basic {
@@ -176,7 +178,8 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
         match c {
             b'[' => {
                 let (set, next) = bracket(p, i)?;
-                push_atom(&mut stack[top], Node::Set(set));
+                let negated = p.get(i + 1) == Some(&b'^');
+                push_atom(&mut stack[top], Node::Set(set, negated));
                 i = next;
             }
             b'.' => {
@@ -211,7 +214,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                 let f = &mut stack[top];
                 if f.items.is_empty() {
                     return Err(syntax(
-                        at,
+                        at, Reason::EmptyAlternative,
                         "an alternative is empty, which POSIX leaves undefined: write what it matches",
                     ));
                 }
@@ -223,7 +226,11 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
             }
             b'\\' => {
                 let Some(&e) = p.get(i + 1) else {
-                    return Err(syntax(at, "a pattern can't end with `\\`"));
+                    return Err(syntax(
+                        at,
+                        Reason::TrailingBackslash,
+                        "a pattern can't end with `\\`",
+                    ));
                 };
                 match e {
                     b'(' if basic => {
@@ -233,6 +240,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                         if stack.len() == 1 {
                             return Err(syntax(
                                 at,
+                                Reason::UnopenedGroup,
                                 "`\\)` closes no group: it has no `\\(` before it",
                             ));
                         }
@@ -241,6 +249,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                     b'}' if basic => {
                         return Err(syntax(
                             at,
+                            Reason::UnmatchedBrace,
                             "`\\}` closes no interval: it has no `\\{` before it",
                         ));
                     }
@@ -249,6 +258,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                         if !closed[usize::from(n)] {
                             return Err(syntax(
                                 at,
+                                Reason::BadBackReference,
                                 format!(
                                     "`\\{n}` refers to group {n}, which isn't closed before it"
                                 ),
@@ -280,14 +290,14 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
                                 flavour.name()
                             )
                         };
-                        return Err(syntax(at, what));
+                        return Err(syntax(at, Reason::BadEscape, what));
                     }
                 }
                 i += 2;
             }
             _ => {
                 if c >= 128 {
-                    return Err(syntax(at, "a pattern is 7-bit ASCII"));
+                    return Err(syntax(at, Reason::NotAscii, "a pattern is 7-bit ASCII"));
                 }
                 push_atom(&mut stack[top], Node::Char(c));
                 i += 1;
@@ -300,6 +310,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
         let close = if basic { "\\)" } else { ")" };
         return Err(syntax(
             f.open_at,
+            Reason::UnclosedGroup,
             format!("this `{open}` is never closed: a `{close}` is missing"),
         ));
     }
@@ -307,6 +318,7 @@ pub(super) fn parse(p: &[u8], flavour: Flavour) -> Result<Tree, PatternError> {
     if !basic && !f.branches.is_empty() && f.items.is_empty() {
         return Err(syntax(
             f.branch_at,
+            Reason::EmptyAlternative,
             "an alternative is empty, which POSIX leaves undefined: write what it matches",
         ));
     }
@@ -343,6 +355,7 @@ fn open_group(
     if groups == GROUPS {
         return Err(syntax(
             at,
+            Reason::TooManyGroups,
             format!(
                 "a pattern holds at most {GROUPS} groups, and this is group {}",
                 groups + 1
@@ -364,6 +377,7 @@ fn close_group(
     if !basic && !f.branches.is_empty() && f.items.is_empty() {
         return Err(syntax(
             at,
+            Reason::EmptyAlternative,
             "an alternative is empty, which POSIX leaves undefined: write what it matches",
         ));
     }
@@ -397,6 +411,7 @@ fn interval(
     let Some(min) = number(&mut i) else {
         return Err(syntax(
             at,
+            Reason::BadInterval,
             format!(
                 "`{shown}` starts an interval, `{shown}m,n{close}`, and a number must follow it{}",
                 if basic {
@@ -421,6 +436,7 @@ fn interval(
     if !closes {
         return Err(syntax(
             at,
+            Reason::UnmatchedBrace,
             format!("this interval is never closed: `{close}` must follow its numbers"),
         ));
     }
@@ -429,6 +445,7 @@ fn interval(
         if v > REPEAT_MAX {
             return Err(syntax(
                 at,
+                Reason::BadInterval,
                 format!("an interval repeats at most {REPEAT_MAX} times, and this one says {v}"),
             ));
         }
@@ -437,6 +454,7 @@ fn interval(
         if max < min {
             return Err(syntax(
                 at,
+                Reason::BadInterval,
                 format!("this interval's least count, {min}, is above its most, {max}"),
             ));
         }
@@ -479,7 +497,13 @@ enum Element {
 
 /// A bracket expression from its `[`: its set and where it ends.
 fn bracket(p: &[u8], open: usize) -> Result<(u128, usize), PatternError> {
-    let unclosed = || syntax(open, "this `[` is never closed: a `]` is missing");
+    let unclosed = || {
+        syntax(
+            open,
+            Reason::UnclosedBracket,
+            "this `[` is never closed: a `]` is missing",
+        )
+    };
     let mut i = open + 1;
     let negate = p.get(i) == Some(&b'^');
     if negate {
@@ -498,7 +522,7 @@ fn bracket(p: &[u8], open: usize) -> Result<(u128, usize), PatternError> {
         }
         if c == b'-' && after_range && p.get(i + 1) != Some(&b']') {
             return Err(syntax(
-                i,
+                i, Reason::BadRange,
                 "`-` follows a range, which POSIX leaves undefined: put `-` first or last for the character",
             ));
         }
@@ -512,18 +536,19 @@ fn bracket(p: &[u8], open: usize) -> Result<(u128, usize), PatternError> {
                 set |= s;
             }
             if p.get(i) == Some(&b'-') && p.get(i + 1).is_some_and(|&n| n != b']') {
-                return Err(syntax(at, "a class can't start a range"));
+                return Err(syntax(at, Reason::BadRange, "a class can't start a range"));
             }
             continue;
         };
         if p.get(i) == Some(&b'-') && p.get(i + 1).is_some_and(|&n| n != b']') {
             let (end, next) = element(p, i + 1, open)?;
             let Element::Char(hi) = end else {
-                return Err(syntax(i + 1, "a class can't end a range"));
+                return Err(syntax(i + 1, Reason::BadRange, "a class can't end a range"));
             };
             if hi < lo {
                 return Err(syntax(
                     at,
+                    Reason::BadRange,
                     format!(
                         "the range `{}-{}` runs backwards: its end comes before its start",
                         lo as char, hi as char
@@ -549,7 +574,7 @@ fn bracket(p: &[u8], open: usize) -> Result<(u128, usize), PatternError> {
 fn element(p: &[u8], i: usize, open: usize) -> Result<(Element, usize), PatternError> {
     let c = p[i];
     if c >= 128 {
-        return Err(syntax(i, "a pattern is 7-bit ASCII"));
+        return Err(syntax(i, Reason::NotAscii, "a pattern is 7-bit ASCII"));
     }
     if c == b'[' {
         if let Some(&kind @ (b':' | b'=' | b'.')) = p.get(i + 1) {
@@ -559,6 +584,7 @@ fn element(p: &[u8], i: usize, open: usize) -> Result<(Element, usize), PatternE
                 .ok_or_else(|| {
                     syntax(
                         i,
+                        Reason::UnclosedBracket,
                         format!(
                             "this `[{}` is never closed: `{}]` is missing",
                             kind as char, kind as char
@@ -570,16 +596,19 @@ fn element(p: &[u8], i: usize, open: usize) -> Result<(Element, usize), PatternE
             return match kind {
                 b':' => class(name).map(|s| (Element::Set(s), next)).ok_or_else(|| {
                     syntax(
-                        i,
+                        i, Reason::BadClass,
                         format!(
                             "`[:{}:]` is not a class: the classes are alpha, digit, alnum, upper, lower, space, blank, punct, print, graph, cntrl, and xdigit",
                             String::from_utf8_lossy(name)
                         ),
                     )
                 }),
+                _ if name.len() == 1 && name[0] >= 128 => {
+                    Err(syntax(body, Reason::NotAscii, "a pattern is 7-bit ASCII"))
+                }
                 _ if name.len() == 1 => Ok((Element::Char(name[0]), next)),
                 _ => Err(syntax(
-                    i,
+                    i, Reason::BadCollating,
                     format!(
                         "`[{k}{}{k}]` names {} characters: in the C locale it holds exactly one",
                         String::from_utf8_lossy(name),

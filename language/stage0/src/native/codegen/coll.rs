@@ -436,7 +436,12 @@ impl<'p> Cg<'p> {
     /// What a language method gives: a flag, or a nullable value.
     pub(super) fn lang_shape(&mut self, m: Method, receiver: Recv) -> CR<Shape> {
         Ok(match m {
-            Method::StartsWith | Method::Contains | Method::Dropped => Shape::Scalar,
+            Method::StartsWith
+            | Method::Contains
+            | Method::Dropped
+            | Method::MatchesBasic
+            | Method::MatchesExtended
+            | Method::MatchesCompiled => Shape::Scalar,
             Method::Find | Method::FindLast | Method::ParseInteger | Method::IndexOf => {
                 Shape::Obj(self.nullable(Sc::Int))
             }
@@ -456,7 +461,9 @@ impl<'p> Cg<'p> {
             Method::FindBasic
             | Method::FindExtended
             | Method::FindBacktrackingBasic
-            | Method::FindBacktrackingExtended => Shape::Obj(self.pattern_shape(m)?),
+            | Method::FindBacktrackingExtended
+            | Method::FindCompiled
+            | Method::FindBacktrackingCompiled => Shape::Obj(self.pattern_shape(m)?),
         })
     }
 
@@ -506,10 +513,15 @@ impl<'p> Cg<'p> {
             Method::FindBasic
             | Method::FindExtended
             | Method::FindBacktrackingBasic
-            | Method::FindBacktrackingExtended => {
+            | Method::FindBacktrackingExtended
+            | Method::FindCompiled
+            | Method::FindBacktrackingCompiled => {
                 self.pattern_find(m, receiver, &args, dest, span)?;
             }
             Method::StartsWith
+            | Method::MatchesBasic
+            | Method::MatchesExtended
+            | Method::MatchesCompiled
             | Method::Contains
             | Method::Add
             | Method::WithoutFirst
@@ -543,6 +555,10 @@ impl<'p> Cg<'p> {
             Method::Contains => {
                 let c = self.recv_coll(receiver, span)?;
                 self.contains(&c, args[0], span)?;
+                Ok(Val::of(Sc::Bool))
+            }
+            Method::MatchesBasic | Method::MatchesExtended | Method::MatchesCompiled => {
+                self.pattern_matches(m, receiver, &args, span)?;
                 Ok(Val::of(Sc::Bool))
             }
             Method::Add | Method::WithoutFirst | Method::WithoutLast => Err(unsupported(

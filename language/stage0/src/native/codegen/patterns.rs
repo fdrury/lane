@@ -9,7 +9,118 @@
 use super::*;
 use crate::regex::{self, INSTRUCTIONS_MAX};
 
+/// Where a search's program is: a pattern known when compiling, encoded
+/// in read-only data, or a compiled pattern's (LN-1836), its address kept
+/// in a temporary.
+#[derive(Clone, Copy)]
+enum Code {
+    Data(Symbol),
+    At(Loc),
+}
+
 impl<'p> Cg<'p> {
+    /// The text or bytes a pattern searches, into the slots `p` (address)
+    /// and `n` (length): `recv_text`, and bytes too for a compiled pattern
+    /// (a command line's words, LN-246).
+    fn pattern_subject(&mut self, m: Method, receiver: Recv, span: Span) -> CR<(Loc, Loc)> {
+        if m.compiled().is_none() {
+            return self.recv_text(receiver, false, span);
+        }
+        let r = match receiver {
+            Recv::Slot(slot) => match self.var(slot)?.var {
+                Var::Array(r) => Some(r),
+                _ => None,
+            },
+            Recv::Val(x) if self.is_array(x)? => Some(self.arr(x)?),
+            Recv::Val(_) => None,
+        };
+        let Some(r) = r.filter(|r| r.elem == Sc::Bits(8) && r.dims.len() == 1) else {
+            return self.recv_text(receiver, false, span);
+        };
+        self.needs_rows(&r, span, "a pattern search")?;
+        let (p, n) = (self.temp(), self.temp());
+        self.addr_of(Rcx, r.base);
+        self.a.store(W64, p.mem(0), Rcx);
+        self.dim(Rdx, r.dims[0]);
+        self.a.store(W64, n.mem(0), Rdx);
+        Ok((p, n))
+    }
+
+    /// A search's program, and where the captures of a match are: a
+    /// constant pattern compiled now, or a compiled pattern's program,
+    /// which `find_compiled` and `matches_compiled` refuse when it holds a
+    /// back-reference (L1061).
+    fn pattern_code(&mut self, m: Method, args: &[X], span: Span) -> CR<(Code, Symbol)> {
+        if let Some(backtracking) = m.compiled() {
+            let caps = self.regex.note(
+                &mut self.img,
+                INSTRUCTIONS_MAX,
+                INSTRUCTIONS_MAX,
+                backtracking,
+            );
+            let o = self.obj(args[0])?;
+            let (program, elem) = self.pattern_field(o.sc, "program__byte");
+            if elem.size() != 1 {
+                return Err(unsupported(span, "a compiled pattern's program is bytes"));
+            }
+            let at = self.temp();
+            self.addr_of(Rax, o.base);
+            if !backtracking {
+                let (flag, _) = self.pattern_field(o.sc, "back_references__flag");
+                self.a.load_u8(Rcx, Mem::Base(Rax, flag));
+                self.a.test_rr(W32, Rcx, Rcx);
+                let message = regex::engine::back_reference_message(m);
+                let stop = self.fail_stub("L1061", span, &message, vec![]);
+                self.a.jcc(Cond::Ne, stop);
+            }
+            self.a.alu_ri(Alu::Add, W64, Rax, program);
+            self.a.store(W64, at.mem(0), Rax);
+            return Ok((Code::At(at), caps));
+        }
+        let (flavour, backtracking) = m.pattern().expect("a pattern method");
+        let text = self
+            .const_text(args[0])
+            .ok_or_else(|| unsupported(span, "a pattern must be known when compiling (L1223)"))?;
+        let program = regex::compile(&text, flavour, backtracking, INSTRUCTIONS_MAX)
+            .map_err(|e| unsupported(span, e.message()))?;
+        let caps = self.regex.note(
+            &mut self.img,
+            program.insts.len(),
+            program.loops,
+            backtracking,
+        );
+        let code = self.img.rdata(&program.encode(), 16);
+        Ok((Code::Data(code), caps))
+    }
+
+    /// The program's address into rcx.
+    fn load_code(&mut self, code: Code) {
+        match code {
+            Code::Data(s) => self.a.lea(Rcx, Mem::Symbol(s, 0)),
+            Code::At(at) => self.a.load(W64, Rcx, at.mem(0)),
+        }
+    }
+
+    /// `t.matches_basic(p)`, `t.matches_extended(p)` and
+    /// `t.matches_compiled(p)` (LN-1837): the Pike machine, stopping at the
+    /// first match found; the flag in rax.
+    pub(super) fn pattern_matches(
+        &mut self,
+        m: Method,
+        receiver: Recv,
+        args: &[X],
+        span: Span,
+    ) -> CR<()> {
+        let (tp, tn) = self.pattern_subject(m, receiver, span)?;
+        let (code, _) = self.pattern_code(m, args, span)?;
+        self.load_code(code);
+        self.a.load(W64, Rdx, tp.mem(0));
+        self.a.load(W64, R8, tn.mem(0));
+        self.a.mov_ri(W32, R9, 1);
+        self.a.call(self.regex.pike);
+        Ok(())
+    }
+
     /// The record (or nullable record) a pattern method gives.
     pub(super) fn pattern_shape(&mut self, m: Method) -> CR<Sc> {
         let t = crate::typed::pattern_result(m).unwrap_or("pattern_match");
@@ -59,29 +170,22 @@ impl<'p> Cg<'p> {
         dest: ABase,
         span: Span,
     ) -> CR<()> {
-        let (flavour, backtracking) = m.pattern().expect("a pattern method");
-        let text = self
-            .const_text(args[0])
-            .ok_or_else(|| unsupported(span, "a pattern must be known when compiling (L1223)"))?;
-        let program = regex::compile(&text, flavour, backtracking, INSTRUCTIONS_MAX)
-            .map_err(|e| unsupported(span, e.message()))?;
-        let caps = self.regex.note(
-            &mut self.img,
-            program.insts.len(),
-            program.loops,
-            backtracking,
-        );
-        let code = self.img.rdata(&program.encode(), 16);
-        // The receiver, then the budget, as the VM evaluates them.
-        let (tp, tn) = self.recv_text(receiver, false, span)?;
+        let backtracking = m
+            .compiled()
+            .unwrap_or_else(|| m.pattern().is_some_and(|p| p.1));
+        // The receiver, the pattern, then the budget, as the VM evaluates
+        // them.
+        let (tp, tn) = self.pattern_subject(m, receiver, span)?;
+        let (code, caps) = self.pattern_code(m, args, span)?;
         let budget = if backtracking {
             Some(self.int_operand(args[1])?)
         } else {
             None
         };
-        self.a.lea(Rcx, Mem::Symbol(code, 0));
+        self.load_code(code);
         self.a.load(W64, Rdx, tp.mem(0));
         self.a.load(W64, R8, tn.mem(0));
+        self.a.alu_rr(Alu::Xor, W32, R9, R9);
         let match_sc = self
             .record_type("pattern_match", span)?
             .ok_or_else(|| unsupported(span, "`pattern_match` is not a record"))?;

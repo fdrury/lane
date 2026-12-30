@@ -606,6 +606,12 @@ procedure io__flights_status(void) {
   `.groups__pattern_span_n[9]`); the pattern is a literal or constant, checked when compiling
   (L1220); a back-reference needs `t.find_backtracking_basic(P, 10_000__count_i)`, a
   `backtracked_match` outcome with `BUDGET_SPENT__BACKTRACKED_MATCH` (L1221).
+  `t.matches_basic(P)`, `t.matches_extended(P)` give a flag. A pattern known only when running:
+  `compile_extended(argument(1))` (or `compile_basic`, `compile_backtracking_basic`, ...) gives a
+  `pattern_result` (`COMPILED__PATTERN_RESULT` with `.compiled__compiled_pattern`, or
+  `MALFORMED__PATTERN_RESULT` with `.error__pattern_error` and `.error_at__index_i`); then
+  `t.find_compiled(p)`, `t.matches_compiled(p)`, `t.find_backtracking_compiled(p, BUDGET)`,
+  on text or bytes.
 
 ## 9. Bit encodings
 

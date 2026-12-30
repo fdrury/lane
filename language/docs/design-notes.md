@@ -3819,7 +3819,7 @@ covers the AoC uses in a few lines.
 
 ### 10.6a Patterns (regular expressions, LN-476, implemented in stage 0 and natively)
 
-Four more text helpers search text for a POSIX regular expression:
+Text helpers search text for a POSIX regular expression:
 ```
 constant NUMBER__TEXT := "[0-9]+";
 constant FOUND__PATTERN_MATCH_N := line__text.find_extended(NUMBER__TEXT);
@@ -3927,9 +3927,91 @@ constant TWICE__BACKTRACKED_MATCH :=
   to hand-written scanners. Lane takes POSIX's syntax and semantics and
   RE2's automaton, and asks for backtracking by name, with its budget at
   the call.
-- **Not built yet:** a pattern known only when the program runs, as
-  `grep` needs, compiled into a capacity the program declares (LN-1836);
-  and what `grep`, `sed`, `csplit` and `nl -b p` need besides (LN-1838).
+- **Whether it matches** (LN-1837): `t.matches_basic(P)` and
+  `t.matches_extended(P)` give a flag, checked as `find_basic` is. The
+  search stops at the first match it finds, without working out the
+  longest one or its groups, as `grep` without `-o` needs.
+- **A pattern known only when running** (LN-1836), as `grep` and
+  `expr :` take theirs from the command line, is compiled by a call that
+  can fail:
+  ```
+  constant RESULT__PATTERN_RESULT := compile_extended(argument(1));
+  start context_compiled on RESULT__PATTERN_RESULT {
+      COMPILED__PATTERN_RESULT {
+          constant P__COMPILED_PATTERN := RESULT__PATTERN_RESULT.compiled__compiled_pattern;
+          constant FOUND__PATTERN_MATCH_N := line__text.find_compiled(P__COMPILED_PATTERN);
+          ...
+      }
+      MALFORMED__PATTERN_RESULT {
+          // RESULT__PATTERN_RESULT.error__pattern_error, .error_at__index_i
+          ...
+      }
+  } end context_compiled;
+  ```
+  The four compilers are `compile_basic`, `compile_extended`,
+  `compile_backtracking_basic` and `compile_backtracking_extended`
+  (LN-2070); they take text or bytes (`argument(k)` is bytes, LN-2071). The first two refuse a
+  back-reference (`BACK_REFERENCE__PATTERN_ERROR`), as `find_basic`
+  does (L1221); the backtracking two accept it and set the record's
+  `back_references__flag`. A malformed pattern gives a member of the
+  language's `pattern_error` choice (`BAD_REPETITION`, `BAD_ESCAPE`,
+  `TRAILING_BACKSLASH`, `BAD_BACK_REFERENCE`, `UNCLOSED_BRACKET`,
+  `UNCLOSED_GROUP`, `UNOPENED_GROUP`, `UNMATCHED_BRACE`, `BAD_INTERVAL`,
+  `BAD_RANGE`, `BAD_CLASS`, `BAD_COLLATING`, `EMPTY_ALTERNATIVE`,
+  `NOT_ASCII`, `TOO_MANY_GROUPS`, `BACK_REFERENCE`, `TOO_LARGE`, each
+  ending `__PATTERN_ERROR`, LN-2073) and the position, counted from `first`, of
+  the character where it stops being valid, the same as the caret of
+  L1220 for the same pattern written as a literal. A pattern is refused
+  for the same reasons, at the same place, whether compiled when
+  compiling or when running.
+- **The compiled pattern** is a `compiled_pattern` record of the
+  language's recipe: `groups__count_i` (0 to 9),
+  `back_references__flag`, and `program__byte[131_104]`, the program as
+  the searches read it, in the capacity the language fixes: 4096
+  instructions of 32 bytes after a 32-byte header, the same limit as a
+  pattern known when compiling, so memory stays static (R5), 128 KiB a
+  record (LN-2074). The program is exactly the one the compile-time compiler
+  makes for the same pattern. A program can only come from a compiler: a
+  `compiled_pattern { ... }` literal, or an assignment into one of its
+  fields, is refused (L1226, LN-2072); copying a whole record is fine.
+- **Its searches** are `t.find_compiled(p)` (a `pattern_match_n`, as
+  `find_basic` gives), `t.matches_compiled(p)` (a flag) and
+  `t.find_backtracking_compiled(p, BUDGET__COUNT_I)` (a
+  `backtracked_match`, the budget as for `find_backtracking_basic`).
+  `t` is text, a character or bytes, so `grep` can search a line of any
+  bytes: a byte from 128 up matches `.` and a negated bracket
+  expression (`[^a]`), as in GNU's C locale, never a character or a
+  bracket expression that lists characters (LN-2076). The instruction
+  of a bracket expression says so in its operand, so the VM and native
+  code agree. `p` is a present `compiled_pattern`
+  (L1227). `find_compiled` and `matches_compiled` never backtrack: on a
+  program holding a back-reference they stop (L1061, LN-2075), so a program that
+  may compile one checks `back_references__flag` and searches with
+  `find_backtracking_compiled`. The time is that of a pattern known when
+  compiling of the largest size, 4096 instructions, which `lane timing`
+  counts.
+- **How the run-time compiler is built.** It is Lane code
+  (`regex/compiler.lane`), compiled by stage 0 into a program that calls
+  one of the compilers, so it runs the same on the VM and natively and
+  is checked as any Lane code is (LN-980). It reads the pattern once, a
+  frame per open group, with no tree and no recursion, keeping each jump
+  relative to its own instruction so a repeated part is copied by
+  copying bytes; positions past the capacity are counted but not
+  written, so a pattern is refused as too large exactly when the
+  compile-time compiler refuses it. A test compiles some 1,500 random
+  patterns both ways and compares the bytes. The VM checks a program's
+  bytes again before running it (L1060 if they were changed); natively
+  the search reads the record's bytes where they are.
+- **Compared, when running.** RE2, Rust's `regex` and Go's `regexp`
+  compile at run time too, give an error value (`Regexp::new` returns a
+  `Result`, Go's `Compile` an `error`) and size the program on the heap,
+  with a size limit (RE2's `max_mem`, Rust's `size_limit`); GNU's
+  `regcomp` mallocs the program and gives a `REG_` code, which
+  `regerror` names. Lane's compilers give an outcome as Rust and Go do,
+  with a position as Rust's syntax errors carry (a span), and fix the
+  capacity as RE2's limit does, but in static memory.
+- **Not built yet:** what `grep`, `sed`, `csplit` and `nl -b p` need
+  besides (LN-1838).
 
 ---
 

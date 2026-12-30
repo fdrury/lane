@@ -489,6 +489,8 @@ fn check_parsed_once(
     diags.extend(sizes::infer(&mut program));
     // LN-476: a pattern named by a constant is its literal from here on.
     regex::resolve(&mut program);
+    // LN-1836: a pattern compiled while running is a call of Lane code.
+    diags.extend(regex::library::add(&mut program));
     // LN-502: where connections stand, and how the concurrency built-ins
     // use them.
     diags.extend(tasks::check_source(&program, program.clock.as_deref()));
