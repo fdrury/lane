@@ -1116,7 +1116,8 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    `tests` (the program with tasks a test program drives, whose `main`
    is its scenario, LN-1265), the
    keyword `unit` (a format's unit), the keyword `on` (the channel
-   that releases an event task), or, in a chip's target file, the
+   that releases an event task), the keyword `to` (a link's reading
+   end, LN-1360), or, in a chip's target file, the
    keyword `encoding` (a register's boundary, LN-560). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
@@ -1129,11 +1130,12 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    A program's `target` names the target it runs on, and that target's
    `chip` the chip's target file; a `device` block's `register` names a
    register of it (LN-560, LN-561). *)
-BakeryKey = name | "unit" | "on" | "offset" | "encoding" .
+BakeryKey = name | "unit" | "on" | "offset" | "encoding" | "to" .
 
 (* A value: text, a whole number, a bit pattern, a flag, or a name; a
    program's path where a value names a program (`program: ecus::brake,`,
-   LN-1261). A time, and a starting value other than 0, is a named whole
+   LN-1261), or a program's connection (a link's end, `from:
+   ecus::brake::demand__percent_i_shared,`, LN-1360). A time, and a starting value other than 0, is a named whole
    number (`10__milliseconds_i`, LN-1144). A bit pattern is an address
    or a reset value in a chip's target file (`address: 0x4000_0000,`,
    LN-560); the bakery's own keys take none (L0884). Nothing is

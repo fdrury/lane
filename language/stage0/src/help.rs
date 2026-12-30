@@ -361,7 +361,12 @@ COMMANDS
       `lane timing prog.lane` gives each step's WCET and each task's
       response time; `lane build` refuses them until the kernel is
       built. See `lane explain L0854` to `L0859`, `L0863` to `L0865`,
-      `L0873` to `L0876`, `L1270`, and `L1271`.
+      `L0873` to `L0876`, `L1270`, and `L1271`. A `link` block joins
+      a connection of one program to the one of the same name in
+      another (`from: ecus::brake::demand__percent_i_shared,`, `to:
+      ecus::engine::demand__percent_i_shared,`, `latency:
+      2__milliseconds_i,`), and a test program runs both with `with:
+      ecus::brake,` (`lane explain L1360` to `L1363`).
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)

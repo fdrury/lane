@@ -3649,6 +3649,55 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: name the task of the same deadline that comes next, or remove `above`.",
     ),
     (
+        "L1360",
+        "A link's end that names no connection",
+        "A `link` block joins a shared value or channel of one program with tasks to one of \
+      another (LN-1360), a value one ECU sends another over a bus: `link demand {` with \
+      `from: ecus::brake::demand__percent_i_shared,`, `to: \
+      ecus::engine::demand__percent_i_shared,`, and `latency: 2__milliseconds_i,`, how long \
+      after the writer publishes or sends a value it arrives. Each end is a program's path \
+      and its connection's name, joined by `::`. The program \
+      is a `program` block with a `clock`, and the connection its own `shared` or `channel` \
+      block, which its steps use by name; a device is not linked. `to: outside,` says the \
+      world outside the project reads it (LN-2163); a value the world outside writes is \
+      `outside: true,` in its reader's block, not a link `from: outside`.\n\
+      Fix: name a connection the program's bakery blocks declare.",
+    ),
+    (
+        "L1361",
+        "A link's two ends that disagree",
+        "A link's two ends are one value seen from two programs (LN-1360), so they agree in \
+      everything: they have one name, which says what they carry and whether they are a \
+      shared value or a channel, and the steps of both programs declare one range, the \
+      writer proving each value it sends is in it and the reader relying on it (LN-1263). \
+      The range is checked by compiling the program at the other end too, so `lane check` \
+      of either program finds it.\n\
+      Fix: name both ends alike, and declare one range on every step's parameter in both \
+      programs.",
+    ),
+    (
+        "L1362",
+        "A link that joins what can't be joined",
+        "A link is the one writer of its reading end (LN-502), and the reader of its writing \
+      end. So its reading end is not also the end of another link, nor `outside: true`, \
+      and no step of the reading program writes it (L0856); its writing end is written by \
+      a step (L0857). A link joins two programs: within one, steps share a connection by \
+      its name alone.\n\
+      Fix: remove the second link, the `outside`, or the step's write.",
+    ),
+    (
+        "L1363",
+        "A test program that can't run another program beside the one it tests",
+        "A test program's block may name a second program to run beside the one it tests, \
+      `with: ecus::brake,` (LN-2164): its scenario then drives both in one logical time, \
+      each on a VM of its own, every value crossing its link after the link's latency. The \
+      program named is another program with tasks, joined to the tested one by a `link`, \
+      that checks on its own, and whose clock counts the same unit. It writes its end of \
+      each link, so the scenario writes none of those (without `with`, the scenario plays \
+      that program and writes them, as it writes a value from outside).\n\
+      Fix: link the two programs, fix the other program's errors, or remove `with`.",
+    ),
+    (
         "L0864",
         "A file-level variable in a program with tasks",
         "Tasks share data only through shared values and channels (R53), so no two jobs touch \

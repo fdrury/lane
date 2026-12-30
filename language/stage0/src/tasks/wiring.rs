@@ -34,6 +34,38 @@ pub struct System {
     pub readers: Vec<Vec<usize>>,
     /// The members of `task_part`, sorted (LN-1301).
     pub parts: Vec<String>,
+    /// The programs a test program runs beside this one (LN-2164), joined
+    /// by `tasks::link::join`.
+    pub partners: Vec<Partner>,
+    /// What the links between this program (0) and those (1 on) carry.
+    pub routes: Vec<Route>,
+}
+
+/// A program run beside a tested one (LN-2164): its system and its code.
+#[derive(Clone)]
+pub struct Partner {
+    pub system: System,
+    pub ir: std::rc::Rc<crate::ir::Program>,
+}
+
+impl std::fmt::Debug for Partner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Partner")
+            .field("system", &self.system)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a link carries between two programs run together (LN-1360): from
+/// a connection of one to a connection of another, each a program (0 the
+/// tested one, then each partner from 1) and a connection's index there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub link: String,
+    pub from: (usize, usize),
+    pub to: (usize, usize),
+    /// In the clock's unit: how long after it leaves a value arrives.
+    pub latency: i64,
 }
 
 /// The name of the health step's built-in fault channel (LN-508): no
@@ -84,6 +116,12 @@ pub struct ConnPlan {
     /// A device's register, as the bakery wires it (LN-561): what the VM
     /// simulates.
     pub device: Option<crate::devices::wire::Wired>,
+    /// A link carries it to another program, or outside (LN-1360): the
+    /// link's name. The link is its reader.
+    pub link_out: Option<String>,
+    /// A link carries it from another program (LN-1360): the link's name
+    /// and the program. The link is its writer.
+    pub link_in: Option<(String, String)>,
 }
 
 impl System {
@@ -356,6 +394,9 @@ pub fn check_wiring(
                 .iter()
                 .find(|d| d.name == c.name.value)
                 .cloned(),
+            link_out: super::link::out_of(b, shown, &c.name.value).map(|l| l.name.value.clone()),
+            link_in: super::link::into(b, shown, &c.name.value)
+                .map(|(l, p)| (l.name.value.clone(), p)),
         })
         .collect();
     // The health step's fault channel, after the bakery's (LN-508).
@@ -372,6 +413,8 @@ pub fn check_wiring(
                 range: None,
                 part: None,
                 device: None,
+                link_out: None,
+                link_in: None,
             });
         }
     }
@@ -692,10 +735,38 @@ pub fn check_wiring(
                     .with_help("a connection with `outside: true` has one writer, the world outside (a register, or on the VM a test program's scenario): remove `outside`, or the step's write"),
             );
         }
+        // LN-1360: a link is the one writer of its reading end, and the
+        // reader of its writing end.
+        let (link_in, link_out) = (&conns[i].link_in, &conns[i].link_out);
+        if let (Some((link, from)), Some(&(k, at))) = (link_in, ws.first()) {
+            w.diags.push(
+                Diagnostic::error("L0856", at, format!("`{name}` is sent by `{from}` over the link `{link}`, and `{}` writes it too", task(k)))
+                    .with_help("a connection has one writer (LN-502), and the link is this one's: remove the step's write, or the link"),
+            );
+        }
+        if let (Some(link), true) = (link_out, ws.is_empty()) {
+            w.in_bakery(
+                "L0857",
+                c.name.span,
+                format!("`{name}` is carried by the link `{link}`, and no step writes it"),
+                "a link carries what a step of its program publishes or sends: wire the writer, or remove the link (R100: no dead code)",
+            );
+        }
+        if link_in.is_some() || link_out.is_some() {
+            if link_in.is_some() && rs.is_empty() {
+                w.in_bakery(
+                    "L0857",
+                    c.name.span,
+                    format!("no step uses `{name}`"),
+                    "every connection is read by a step: wire its reader, or remove it and its link (R100: no dead code)",
+                );
+            }
+            continue;
+        }
         if ws.is_empty() && !c.outside && !rs.is_empty() {
             w.diags.push(
                 Diagnostic::error("L0857", rs[0].1, format!("`{}` reads `{name}`, and nothing writes it", task(rs[0].0)))
-                    .with_help(format!("a step publishes or sends to it, or the bakery says it is written from outside the program: `outside: true,` in `{} {name} {{`", c.kind.word())),
+                    .with_help(format!("a step publishes or sends to it, the bakery says it is written from outside the program, `outside: true,` in `{} {name} {{`, or a `link` brings it from another program (LN-1360)", c.kind.word())),
             );
         }
         if rs.is_empty() {
@@ -739,6 +810,8 @@ pub fn check_wiring(
         writers,
         readers,
         parts,
+        partners: Vec::new(),
+        routes: Vec::new(),
     });
     (system, w.diags)
 }
@@ -786,8 +859,10 @@ impl<'a> Wiring<'a> {
             let first = args.first().copied();
             match (callee.norm.as_str(), first.map(|a| &a.kind)) {
                 ("publish" | "send", Some(ExprKind::Name(n))) => {
+                    // A linked value's writer is another program, which
+                    // the scenario plays unless it runs too (LN-2164).
                     let found = conns.iter().find(|c| c.name == n.norm);
-                    if found.is_some_and(|c| !c.outside) {
+                    if found.is_some_and(|c| !c.outside && c.link_in.is_none()) {
                         bad(
                             self,
                             n.span,
@@ -893,6 +968,26 @@ impl<'a> Wiring<'a> {
 
 /// Every call in a block: its arguments (a method call's receiver first)
 /// and what it calls.
+/// The connections a test program's own routines (file 0) publish to or
+/// send on, by name, and where (LN-2164).
+pub fn scenario_writes(program: &Program) -> Vec<(String, Span)> {
+    let mut out = Vec::new();
+    for item in &program.items {
+        let Item::Function(f) = item else { continue };
+        if f.name.span.file != 0 {
+            continue;
+        }
+        visit_calls(&f.body, &mut |(args, callee)| {
+            if let ("publish" | "send", Some(ExprKind::Name(n))) =
+                (callee.norm.as_str(), args.first().map(|a| &a.kind))
+            {
+                out.push((n.norm.clone(), n.span));
+            }
+        });
+    }
+    out
+}
+
 fn visit_calls<'a>(b: &'a Block, out: &mut dyn FnMut((Vec<&'a Expr>, Name))) {
     fn expr<'a>(e: &'a Expr, out: &mut dyn FnMut((Vec<&'a Expr>, Name))) {
         match &e.kind {

@@ -11230,7 +11230,7 @@ each component to its ECU (proposal 3.3 compares AUTOSAR, ARINC 653 and
 Simulink).
 
 #### LN-1262: `outside: true` marks a connection the world outside writes
-- Status: decision needed (built, 7ad1d00)
+- Status: decision needed (built, 7ad1d00); a value another program writes is a `link` (LN-1360), and one only the world outside reads is `to: outside,` in a link (LN-2163)
 - Source: concurrency build, 2026-11-29; proposal section 6 ("no task reads a connection nobody writes"), 7.2
 - Rules: R100; LN-502, LN-035
 
@@ -11843,6 +11843,225 @@ which job arrives first while running. Lane writes no number, keeps the
 order between equals static, and names it as a relation, as a linker
 script or a Make rule states "this before that" without a global
 index. Recommended: (a).
+
+#### LN-2161: A link's two ends have one name
+- Status: decision needed (built as (a), LN-1360)
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R89, R96; LN-1360, LN-1263; L1361
+
+LN-1360 (b) says the compiler checks that a link's two ends agree in
+name, kind, unit, and range. Built: (a) the two ends have one name, so
+kind and unit, which the name says, agree with nothing more to check,
+and the range is compared by compiling the other program (L1361):
+
+```
+link demand {
+    from: ecus::brake::demand__percent_i_shared,
+    to: ecus::engine::demand__percent_i_shared,
+    latency: 2__milliseconds_i,
+}
+```
+
+Options: (a) one name at both ends, as built; (b) each end its own
+program's name, agreeing in kind, unit, and range only, so the engine
+may call it `brake_demand__percent_i_shared`, which reads better in a
+program with several demands but makes a link the one place a value is
+renamed; (c) the `link` block names the value once, `value:
+demand__percent_i_shared,`, and each end only its program, `from:
+ecus::brake,`, which is shorter but hides that each end is a block of
+its program. ARINC 653 joins two ports of any names in its connection
+table, and checks only their sizes; AUTOSAR maps two data elements of
+any names to one signal, checking their types. Lane's names carry the
+type and unit (R89, R96), so one name is the cheapest check that the
+two sides mean one thing. Recommended: (a).
+
+#### LN-2162: Which frame of which bus carries a link
+- Status: decision needed (not built: `frame` is refused, naming this entry)
+- Source: links build, 2026-12-30; LN-1360 (b) ("the medium: frame, latency, loss")
+- Rules: R34; LN-1360, LN-035
+
+The decided form names the medium in the link: frame, latency, and
+loss. Latency is built (LN-2170). A frame needs buses, which come with
+registers and are not designed (LN-035): which bus, which frame
+identifier, where in the frame the value sits, and how it is encoded.
+Options: (a) refuse `frame` until buses are designed, as built; (b) a
+name recorded and shown in a report, `frame: brake_status,`, checked
+against nothing; (c) a `frame` block of its own, `frame brake_status {
+bus: chassis_can, identifier: 0x123, period: 10__milliseconds_i, }`,
+which each link names, with the value's place and encoding from an
+`encoding` in the recipes (R80), as AUTOSAR maps signals into a frame's
+layout and a DBC file describes a CAN frame. Recommended: (c), when
+buses are designed; (a) until then.
+
+#### LN-2163: A value only the world outside reads
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 ("a way for a program to write a value only the outside reads")
+- Rules: R100; LN-1262, LN-035, LN-502; L0857
+
+A connection a step writes and no step reads is L0857, so a program
+couldn't declare a value it sends to an ECU not written in Lane, or to
+anything else outside. Built: (a) a link whose reading end is the world
+outside the project, `to: outside,`:
+
+```
+link brake_status {
+    from: ecus::brake::demand__percent_i_shared,
+    to: outside,
+    latency: 2__milliseconds_i,
+}
+```
+
+Options: (a) `to: outside,` in a link, as built: the medium's fields
+(a frame, LN-2162) then describe the bus frame whatever is at its other
+end, as an AUTOSAR sender's signal is mapped to a frame whether or not
+the receiver is in the system, and as ARINC 653 connects a port to a
+pseudo-partition standing for a device; (b) a flag on the connection,
+`read_outside: true,` beside `outside: true,`, shorter, but the frame
+would then need a place of its own; (c) `outside: true` meaning the
+world outside is the other end whichever way steps use it, which needs
+no new word but says nothing about the direction. An actuator wired to
+a register is a device (LN-561) and needs none of these. Recommended:
+(a).
+
+#### LN-2164: A test program that runs two programs together
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 ("a test program could run both programs together")
+- Rules: R43, R110; LN-1265, LN-1363; L1363
+
+Built: (a) a test program's block names one more program, `with:
+ecus::brake,`, a program with tasks a link joins to the one it tests,
+that checks on its own and whose clock counts the same unit (L1363).
+Its scenario then drives both in one logical time, each on a VM of its
+own: at each instant both apply what became visible or arrived, what
+crossed a link is passed on, both run the jobs released, the tested
+program's first, and what they sent is passed on; the other program's
+output goes to the same output. The scenario writes none of the values
+the other program sends (L1363); without `with`, it plays that program
+and writes them, as it writes a value from outside. As built, the
+scenario feeds, watches, raises, and makes overrun only the tested
+program's parts, so the other program's `outside` inputs keep their
+starting values, and one test program runs one other program. Options:
+(a) `with`, as built; (b) every program linked to the tested one runs
+too, with no key, which can't then test one ECU alone against a
+scripted other; (c) a test block naming every program of the system,
+`system brake_by_wire_test { programs: ..., }`, which needs a list
+(the bakery has none) and a scenario compiled apart from every program.
+Open with (a): a scenario that reaches the other program's parts
+(`raise(ecus::brake::EDGE__TASK_PART)`?), and more than one `with`.
+Simulink tests a top model that references each ECU's model;
+AUTOSAR's virtual integration runs several ECUs' software on one host;
+SCADE Test drives one node at a time. Recommended: (a).
+
+#### LN-2165: How a link loses values
+- Status: decision needed (not built: `loss` is refused, naming this entry)
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R100, R110; LN-1360, LN-036
+
+A bus drops and corrupts frames; the decided form names loss as part
+of the medium. Options: (a) not built, as now: every value arrives;
+(b) `loss: allowed,` says values may be lost, and a test program's
+scenario loses the next one, `lose(DEMAND__LINK);`, so a test shows
+what the reader does with a value that stopped arriving (LN-2167);
+(c) end-to-end protection in the link (a counter and a checksum, as
+AUTOSAR E2E profiles add to a signal), with the reader told of each
+loss as a fault, `LOST__TASK_FAULT_KIND`, to its health step (LN-508).
+ARINC 653's sampling ports report a message's age, not its loss; CAN
+retransmits a corrupted frame, so loss is a deadline missed. (b) is
+small and makes (c) testable. Recommended: (b), then (c) with LN-036.
+
+#### LN-2166: Two programs' clocks
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-2164
+- Rules: R101, R110; LN-509
+
+Two ECUs have two clocks, which start at different times and drift.
+Built: (a) two programs run together share one logical time from 0, so
+their clocks must count one unit (L1363), and neither drifts. Options:
+(a) as built; (b) each program's clock with an offset at start and a
+drift in parts per million, set in the test program, so a test shows a
+value arriving early or late against the reader's releases; (c) clocks
+of different units converted exactly, as every bakery time is (R25),
+which (b) needs anyway. Time-triggered buses (FlexRay, TTEthernet)
+synchronise the clocks, and ARINC 653's modules each keep their own.
+Recommended: (a) now, (b) and (c) when a test needs them.
+
+#### LN-2167: A linked value that stops arriving
+- Status: decision needed (not built)
+- Source: links build, 2026-12-30; LN-1360; proposal section 11 (stale data)
+- Rules: R100, R101; LN-1360, LN-509
+
+A reader of a value from another ECU should know when it stops
+arriving. Today the reading end keeps the last value it got, forever.
+Options: (a) the link says how old a value may be, `fresh_within:
+30__milliseconds_i,`, and a built-in gives a step whether the value is
+fresh, `fresh(demand__percent_i_shared)`, a flag; (b) a built-in gives
+its age, `age(demand__percent_i_shared)`, a difference in the clock's
+unit (R101), and the step compares it with a constant of its own; (c)
+a stale value reads as `null`, the connection carrying a nullable type
+(`demand__percent_i_n_shared`), so a step can't use it without saying
+what to do when it's missing, which suits Lane's rule for missing values
+but needs nullable connections. ARINC 653's `READ_SAMPLING_MESSAGE`
+gives a validity flag computed from the port's refresh period, which is
+(a); AUTOSAR's receivers get a timeout from the COM stack, and an
+initial or last value. Recommended: (a), with (c) worth weighing.
+
+#### LN-2168: `lane debug` shows only the tested program of two
+- Status: open
+- Source: links build, 2026-12-30; LN-2164
+- Rules: LN-1590
+
+A test program run `with` another program runs that program on a VM
+of its own between the tested program's turns. `lane debug` stops and
+steps only in the tested program and its scenario: a breakpoint in the
+other program's steps is never reached, and the variables pane shows
+none of its state. Stepping back restores the other program's state
+with the tested one's, since it is kept in the same run. Expected: the
+debugger shows both programs, and stops in either.
+
+#### LN-2169: `lane timing` says nothing of a link's end-to-end latency
+- Status: open
+- Source: links build, 2026-12-30; LN-1360
+- Rules: LN-510
+
+`lane timing` reports each task's response time against its deadline.
+A value that crosses a link is seen by the reader up to the writer's
+deadline, plus the link's latency, plus the reader's period after it is
+computed. Nothing reports that sum, or checks it against a requirement
+on the chain, as AUTOSAR's timing extensions state event chains with
+end-to-end constraints. Expected: `lane timing` of a program with links
+lists each link's worst age at its reader.
+
+#### LN-2170: A link's latency is written, and is never 0
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R25, R34; LN-503; L0863
+
+Built: (a) `latency` is required, a named whole number of a unit of
+time, at least 1, converted exactly to the clock of each program the
+link joins (L0863). A value arrives that long after the writer's
+publication becomes visible at its deadline, or after an item is sent.
+Since it is never 0, nothing sent at an instant arrives at that
+instant, so the order in which two programs' jobs run at one instant
+never changes what either sees. Options: (a) as built; (b) optional,
+0 by default, with values that cross at one instant passed on before
+the reader's releases; (c) a range, `latency_least` and `latency_most`,
+so a test can try both ends, as a bus's jitter needs. A real bus is
+never instant. Recommended: (a), with (c) later.
+
+#### LN-2171: A regex test's 60-second bound fails on a loaded machine
+- Status: open
+- Source: links build, 2026-12-30 (the full suite, with several builds running at once)
+- Rules: LN-1837
+
+`regex::library_tests::a_compiled_pathological_pattern_runs_in_linear_time`
+checks that a pathological pattern's search ends within 60 seconds of
+wall time. In a full `cargo test --release` while other builds ran on
+the machine, it ran past 60 seconds and failed; run alone, it passes in
+2 seconds. A bound on wall time measures the machine as much as the
+search. Options: (a) count the VM's instructions instead, which is
+exact and the same on every machine; (b) a bound far above any load,
+which then shows only a search that never ends; (c) run it alone, apart
+from the parallel tests. Recommended: (a).
 
 ## Text type build
 

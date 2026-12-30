@@ -54,6 +54,7 @@ use crate::diag::Diagnostic;
 use crate::names::{self, ConnKind};
 use crate::span::Span;
 
+pub mod link;
 mod priority;
 pub mod run;
 pub mod wiring;

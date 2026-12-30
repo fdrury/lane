@@ -1233,3 +1233,289 @@ procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i 
         "{help}"
     );
 }
+
+/// Two ECUs' programs joined by a link (LN-1360): the brake ECU ramps
+/// its demand up, and the engine ECU reads it. The bakery's blocks after
+/// the program blocks are `extra`, with `with` the program the engine's
+/// test program runs beside it (LN-2164), if any.
+fn linked(name: &str, extra: &str, with: &str, engine_test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lane-links-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ecus")).unwrap();
+    let with = if with.is_empty() {
+        String::new()
+    } else {
+        format!("    with: {with},\n")
+    };
+    let bakery = format!(
+        "program ecus::brake {{
+    clock: release_microseconds,
+}}
+
+program ecus::engine {{
+    clock: release_microseconds,
+}}
+
+program ecus::engine_test {{
+    tests: ecus::engine,
+{with}    main: scenario,
+}}
+
+shared demand__percent_i_shared {{
+    program: ecus::brake,
+    initial: 0,
+}}
+
+task ramp {{
+    program: ecus::brake,
+    step: ramped__percent_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}}
+
+shared demand__percent_i_shared {{
+    program: ecus::engine,
+    initial: 0,
+}}
+
+task throttle {{
+    program: ecus::engine,
+    step: throttled,
+    every: 2__milliseconds_i,
+    deadline: 2__milliseconds_i,
+    budget: 10__microseconds_i,
+}}
+{extra}"
+    );
+    std::fs::write(dir.join("lane.bakery"), bakery).unwrap();
+    std::fs::write(dir.join("sys.recipe"), format!("{RECIPE}\nunit percent;\n")).unwrap();
+    std::fs::write(dir.join("ecus").join("brake.lane"), BRAKE).unwrap();
+    std::fs::write(dir.join("ecus").join("engine.lane"), ENGINE).unwrap();
+    std::fs::write(dir.join("ecus").join("engine_test.lane"), engine_test).unwrap();
+    dir
+}
+
+const BRAKE: &str = "constant STEP__PERCENT_I := 10__percent_i;
+constant MOST__PERCENT_I := 100__percent_i;
+
+procedure ramped__percent_i(old__percent_i range 0 .. 100__percent_i,
+        demand__percent_i_shared range 0 .. 100__percent_i) range 0 .. 100__percent_i {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant NEXT__PERCENT_I := minimum(old__percent_i + STEP__PERCENT_I, MOST__PERCENT_I);
+    publish(demand__percent_i_shared, NEXT__PERCENT_I);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: brake sends {NEXT__PERCENT_I}\\n\");
+    return NEXT__PERCENT_I;
+} end ramped__percent_i;
+";
+
+const ENGINE: &str = "procedure throttled(demand__percent_i_shared range 0 .. 100__percent_i) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant DEMAND__PERCENT_I := latest(demand__percent_i_shared);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: engine sees {DEMAND__PERCENT_I}\\n\");
+    return;
+} end throttled;
+";
+
+/// The engine's scenario: it watches the demand that arrives.
+const WATCHED: &str = "constant END__RELEASE_MICROSECONDS_I := 6_000__release_microseconds_i;
+
+procedure scenario(demand__percent_i_shared range 0 .. 100__percent_i) {
+    watch(demand__percent_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+/// The engine's scenario playing the brake ECU: it writes the demand.
+const PLAYED: &str = "constant HALF__PERCENT_I := 50__percent_i;
+constant END__RELEASE_MICROSECONDS_I := 3_000__release_microseconds_i;
+
+procedure scenario(demand__percent_i_shared range 0 .. 100__percent_i) {
+    publish(demand__percent_i_shared, HALF__PERCENT_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+const LINK: &str = "
+link demand {
+    from: ecus::brake::demand__percent_i_shared,
+    to: ecus::engine::demand__percent_i_shared,
+    latency: 500__microseconds_i,
+}
+";
+
+/// Load the file `ecus/<which>.lane` of a project `linked` made.
+fn load_linked(dir: &std::path::Path, which: &str) -> Loaded {
+    let path = dir.join("ecus").join(format!("{which}.lane"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    crate::project::load(&path, &text).unwrap()
+}
+
+/// Each error's code and message, sorted.
+fn messages(l: &Loaded) -> Vec<String> {
+    let mut out: Vec<String> = errors(l)
+        .iter()
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_link_joins_two_programs_and_a_test_runs_both() {
+    // LN-1360: with the link, the brake's demand has a reader and the
+    // engine's a writer, so neither is L0857.
+    let dir = linked("run", LINK, "ecus::brake", WATCHED);
+    for which in ["brake", "engine"] {
+        let l = load_linked(&dir, which);
+        assert!(errors(&l).is_empty(), "{which}: {:#?}", l.diags);
+    }
+    // LN-2164: run together, the brake's job at 0 publishes 10, seen at
+    // its deadline, 1 ms, and on the engine's side half a millisecond
+    // later; the engine's job at 2 ms reads it. At each instant the
+    // tested program's jobs run first, then the other's.
+    let t = load_linked(&dir, "engine_test");
+    let system = t.system.as_ref().unwrap();
+    assert_eq!(system.partners.len(), 1);
+    assert_eq!(system.routes.len(), 1);
+    assert_eq!(system.routes[0].latency, 500);
+    let out = run(&t).unwrap();
+    assert_eq!(
+        out,
+        "0: engine sees 0
+0: brake sends 10
+1000: brake sends 20
+1500 microseconds: demand__percent_i_shared := 10
+2000: engine sees 10
+2000: brake sends 30
+2500 microseconds: demand__percent_i_shared := 20
+3000: brake sends 40
+3500 microseconds: demand__percent_i_shared := 30
+4000: engine sees 30
+4000: brake sends 50
+4500 microseconds: demand__percent_i_shared := 40
+5000: brake sends 60
+5500 microseconds: demand__percent_i_shared := 50
+"
+    );
+    assert_eq!(run(&t).unwrap(), out);
+    // The scenario writes no value the program beside it sends (L1363).
+    let dir = linked("played_with", LINK, "ecus::brake", PLAYED);
+    let t = load_linked(&dir, "engine_test");
+    assert_eq!(
+        messages(&t),
+        ["L1363: `demand__percent_i_shared` is sent by `ecus::brake` over the link `demand`, which runs with this test, so the scenario can't write it"]
+    );
+    // Without `with`, the scenario plays the brake ECU and writes it.
+    let dir = linked("played", LINK, "", PLAYED);
+    let t = load_linked(&dir, "engine_test");
+    assert!(errors(&t).is_empty(), "{:#?}", t.diags);
+    assert!(t.system.as_ref().unwrap().partners.is_empty());
+    assert_eq!(
+        run(&t).unwrap(),
+        "0: engine sees 50\n2000: engine sees 50\n"
+    );
+}
+
+#[test]
+fn a_link_s_ends_agree() {
+    let check = |name: &str, extra: &str, with: &str, which: &str| {
+        let dir = linked(name, extra, with, WATCHED);
+        messages(&load_linked(&dir, which))
+    };
+    // Without a link, each program's own wiring refuses its end (L0857).
+    assert_eq!(
+        check("none", "", "", "brake"),
+        ["L0857: `ramp` writes `demand__percent_i_shared`, and nothing reads it"]
+    );
+    // The ends (L1360).
+    let bad_to = LINK.replace("to: ecus::engine::demand", "to: ecus::engine::wish");
+    assert_eq!(
+        check("no_conn", &bad_to, "", "engine"),
+        ["L1360: `ecus::engine` has no shared value or channel `wish__percent_i_shared`"]
+    );
+    let bare = LINK.replace(
+        "to: ecus::engine::demand__percent_i_shared",
+        "to: demand__percent_i_shared",
+    );
+    assert_eq!(
+        check("bare", &bare, "", "engine"),
+        ["L1360: `to: demand__percent_i_shared` names no program's connection"]
+    );
+    let from_outside = LINK.replace(
+        "from: ecus::brake::demand__percent_i_shared",
+        "from: outside",
+    );
+    assert_eq!(
+        check("from_outside", &from_outside, "", "engine"),
+        ["L1360: the link `demand` comes `from: outside`"]
+    );
+    let no_program = LINK.replace("to: ecus::engine::", "to: ecus::gearbox::");
+    assert_eq!(
+        check("no_program", &no_program, "", "brake"),
+        ["L1360: the link `demand` names `ecus::gearbox`, which is no program with tasks"]
+    );
+    // Two programs, one name, one range (L1361, L1362).
+    let itself = LINK.replace("to: ecus::engine::", "to: ecus::brake::");
+    assert_eq!(
+        check("itself", &itself, "", "brake"),
+        ["L1362: the link `demand` joins `ecus::brake` to itself"]
+    );
+    let renamed = format!(
+        "{}\nshared demand__count_i_shared {{\n    program: ecus::engine,\n    initial: 0,\n}}\n",
+        LINK.replace(
+            "to: ecus::engine::demand__percent_i_shared",
+            "to: ecus::engine::demand__count_i_shared"
+        )
+    );
+    assert_eq!(
+        check("renamed", &renamed, "", "brake"),
+        ["L1361: the link `demand` joins `demand__percent_i_shared` to `demand__count_i_shared`: one carries `__percent_i` and the other `__count_i`"]
+    );
+    let dir = linked("range", LINK, "", WATCHED);
+    std::fs::write(
+        dir.join("ecus").join("engine.lane"),
+        ENGINE.replace(
+            "range 0 .. 100__percent_i) {",
+            "range 0 .. 120__percent_i) {",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        messages(&load_linked(&dir, "brake")),
+        ["L1361: the link `demand` joins `demand__percent_i_shared` with the range 0 to 100 in `ecus::brake` to one with the range 0 to 120 in `ecus::engine`"]
+    );
+    // One writer: the link (L1362).
+    let twice = format!("{LINK}{}", LINK.replace("link demand", "link demand_again"));
+    assert_eq!(
+        check("twice", &twice, "", "engine"),
+        ["L1362: `ecus::engine::demand__percent_i_shared` is the reading end of two links"]
+    );
+    let dir = linked("outside_end", LINK, "", WATCHED);
+    let bakery = std::fs::read_to_string(dir.join("lane.bakery"))
+        .unwrap()
+        .replace(
+            "    program: ecus::engine,\n    initial: 0,\n",
+            "    program: ecus::engine,\n    initial: 0,\n    outside: true,\n",
+        );
+    std::fs::write(dir.join("lane.bakery"), bakery).unwrap();
+    assert_eq!(
+        messages(&load_linked(&dir, "engine")),
+        ["L1362: `demand__percent_i_shared` of `ecus::engine` is an end of the link `demand`, and is marked `outside`"]
+    );
+    // A link's latency converts exactly to the clock (L0863).
+    let inexact = LINK.replace("500__microseconds_i", "1__seconds_i");
+    assert_eq!(check("latency", &inexact, "", "engine").len(), 1);
+    assert!(check("latency", &inexact, "", "engine")[0].starts_with("L0863: "));
+    // `to: outside`: the world outside reads the brake's demand.
+    let out = LINK.replace("to: ecus::engine::demand__percent_i_shared", "to: outside");
+    assert!(check("to_outside", &out, "", "brake").is_empty());
+    // `with` names a linked program with tasks (L1363), on a test program.
+    assert_eq!(
+        check("with_unlinked", "", "ecus::brake", "engine_test"),
+        ["L1363: `ecus::engine_test` runs `ecus::brake` with `ecus::engine`, and no link joins them"]
+    );
+}
