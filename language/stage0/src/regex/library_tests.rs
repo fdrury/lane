@@ -608,3 +608,87 @@ fn matches_gives_whether_the_search_finds_one_on_every_engine() {
     src.push_str("    return;\n} end main;\n");
     assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
 }
+
+/// What the VM reads back from a `compiled_pattern` (L1060): every
+/// program a compiler makes decodes to itself, and bytes changed so a
+/// search could leave the program or its captures are refused.
+#[test]
+fn a_program_decodes_to_itself_and_changed_bytes_are_refused() {
+    use super::{Program, INSTRUCTION_BYTES};
+    for (pattern, flavour) in PATTERNS {
+        for backtracking in [false, true] {
+            if let Ok(p) = compile(
+                pattern.as_bytes(),
+                *flavour,
+                backtracking,
+                super::INSTRUCTIONS_MAX,
+            ) {
+                assert_eq!(Program::decode(&p.encode()).as_ref(), Ok(&p), "{pattern}");
+            }
+        }
+    }
+    let good = compile(
+        b"a\\(b*\\)[^c]",
+        Flavour::Basic,
+        false,
+        super::INSTRUCTIONS_MAX,
+    )
+    .unwrap()
+    .encode();
+    assert!(Program::decode(&good).is_ok());
+    let word = |bytes: &mut Vec<u8>, at: usize, v: u32| {
+        bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    let changed: Vec<(&str, Box<dyn Fn(&mut Vec<u8>)>)> = vec![
+        ("no instructions", Box::new(move |b| word(b, 0, 0))),
+        ("too many groups", Box::new(move |b| word(b, 4, 10))),
+        (
+            "a character past 127",
+            Box::new(move |b| word(b, INSTRUCTION_BYTES + 4, 200)),
+        ),
+        ("an unknown code", Box::new(|b| b[INSTRUCTION_BYTES] = 99)),
+        (
+            "a set's flag past 1",
+            Box::new(move |b| {
+                let set = (1..b.len() / INSTRUCTION_BYTES)
+                    .find(|k| b[k * INSTRUCTION_BYTES] == super::code::SET)
+                    .unwrap();
+                word(b, set * INSTRUCTION_BYTES + 4, 2);
+            }),
+        ),
+        (
+            "a jump outside the program",
+            Box::new(|b| {
+                let at = (1..b.len() / INSTRUCTION_BYTES)
+                    .find(|k| {
+                        matches!(
+                            b[k * INSTRUCTION_BYTES],
+                            super::code::SPLIT | super::code::JUMP
+                        )
+                    })
+                    .unwrap();
+                b[at * INSTRUCTION_BYTES + 4..at * INSTRUCTION_BYTES + 8]
+                    .copy_from_slice(&5000u32.to_le_bytes());
+            }),
+        ),
+        (
+            "a capture slot past the last",
+            Box::new(|b| {
+                let at = (1..b.len() / INSTRUCTION_BYTES)
+                    .find(|k| b[k * INSTRUCTION_BYTES] == super::code::SAVE)
+                    .unwrap();
+                b[at * INSTRUCTION_BYTES + 4..at * INSTRUCTION_BYTES + 8]
+                    .copy_from_slice(&64u32.to_le_bytes());
+            }),
+        ),
+        (
+            "cut short",
+            Box::new(|b| b.truncate(b.len() - INSTRUCTION_BYTES + 2)),
+        ),
+    ];
+    for (why, change) in changed {
+        let mut bytes = good.clone();
+        change(&mut bytes);
+        assert!(Program::decode(&bytes).is_err(), "{why}");
+    }
+}
