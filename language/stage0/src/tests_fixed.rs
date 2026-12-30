@@ -262,8 +262,9 @@ function bumped__metres_q(v__metres_q range -2.0__metres_q .. 2.0__metres_q delt
 ",
     );
     assert_eq!(run(&zero).unwrap_err(), vec!["L1002"]);
-    // The product of the steps (2^50 each) doesn't fit 64 bits, though the
-    // rounded result would: every intermediate fits 64 bits (R86).
+    // The product of the steps (2^50 each) doesn't fit 64 bits, but the
+    // rounded result does: a product converted is one operation, exact
+    // inside, so only the result must fit (LN-1746).
     let big = program(
         "constant BIG__COUNT_Q delta 1/1_048_576 := 1_000_000_000.0__count_q;",
         "    variable x__count_q range ? delta 1/1_048_576 := 0;
@@ -273,7 +274,7 @@ function bumped__metres_q(v__metres_q range -2.0__metres_q .. 2.0__metres_q delt
     write_output(\"{square__count_q}\\n\");
 ",
     );
-    assert_eq!(run(&big).unwrap_err(), vec!["L1009"]);
+    assert_eq!(run(&big), Ok("1000000000000000000.0\n".to_string()));
 }
 
 #[test]

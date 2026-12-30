@@ -1274,12 +1274,29 @@ impl<'a> Vm<'a> {
                     let v = collections::holes_text(&texts, values, *cap, plans, dens);
                     self.stack.push(v);
                 }
-                Op::Convert(id) => {
+                Op::Convert(id) | Op::WideConvert(id) => {
                     let (num, add, den, rounding, from, to, width) =
                         &self.ir.conversions[*id as usize];
                     let v = self.pop();
+                    // Where 128 bits are held, a 64-bit value converts in
+                    // 128 bits (LN-1572, LN-1943), as natively.
+                    let v = match (op, v) {
+                        (Op::WideConvert(_), Value::Int(x)) => Value::Wide(i128::from(x)),
+                        (_, v) => v,
+                    };
                     let v =
                         operators::convert(v, *num, *add, *den, *rounding, *width, from, to, span)?;
+                    self.stack.push(v);
+                }
+                // A fixed-point product converted, one operation exact
+                // inside (LN-1746): only the result must fit, 64 bits or
+                // 128 as the instruction's type is.
+                Op::ProductConvert(id) | Op::WideProductConvert(id) => {
+                    let conversion = &self.ir.conversions[*id as usize];
+                    let r = self.pop();
+                    let l = self.pop();
+                    let wide = matches!(op, Op::WideProductConvert(_));
+                    let v = operators::product_convert(l, r, conversion, wide, span)?;
                     self.stack.push(v);
                 }
                 Op::RangeCheck(id) => {
@@ -1570,6 +1587,8 @@ fn quickened(code: &[Op], widths: &[u8]) -> Rc<[Op]> {
         .map(|(at, op)| match (op, widths.get(at) == Some(&WIDE)) {
             (Op::Binary(b), true) => Op::WideBinary(*b),
             (Op::Negate, true) => Op::WideNegate,
+            (Op::ProductConvert(id), true) => Op::WideProductConvert(*id),
+            (Op::Convert(id), true) => Op::WideConvert(*id),
             (Op::CallBuiltin(b, argc), true) => Op::WideBuiltin(*b, *argc),
             (op, _) => op.clone(),
         })

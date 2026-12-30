@@ -5580,6 +5580,12 @@ fn runnable(factor: Ratio, offset: Ratio) -> Option<(i64, i64, i64)> {
     ))
 }
 
+/// Is a conversion's unit text (`from`, `to`) one with a fixed-point delta,
+/// as `at_delta` writes it?
+pub fn has_delta(text: &str) -> bool {
+    text.contains(" at delta ")
+}
+
 /// A unit's name with a fixed-point delta (LN-108): `volts at delta 0.01`;
 /// the name alone for a whole number or a float.
 fn at_delta(name: String, den: u64) -> String {

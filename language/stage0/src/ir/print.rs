@@ -783,7 +783,12 @@ fn op_text(ir: &Program, op: &Op) -> String {
         Op::ViewPathTop(v, sh) => format!("view#{v} shape#{sh}"),
         Op::ViewStore(s, p, sh) => format!("{} path#{p} shape#{sh}", slot(*s)),
         Op::Holes(id) => format!("holes#{id}"),
-        Op::Convert(id) => format!("conversion#{id}"),
+        Op::Convert(id)
+        | Op::WideConvert(id)
+        | Op::ProductConvert(id)
+        | Op::WideProductConvert(id) => {
+            format!("conversion#{id}")
+        }
         Op::RangeCheck(id) => format!("range#{id}"),
         Op::CounterReset(c, t) => format!("L{c} -> {t}"),
         Op::CounterStep(c) | Op::OnValue(c) => format!("L{c}"),
@@ -914,7 +919,7 @@ fn note(ir: &Program, op: &Op) -> String {
                 .collect();
             quote(&text)
         }
-        Op::Convert(id) => ir.conversions.get(*id as usize).map_or(
+        Op::Convert(id) | Op::ProductConvert(id) => ir.conversions.get(*id as usize).map_or(
             String::new(),
             |(num, add, den, rounding, from, to, width)| {
                 let width = width.map_or(String::new(), |w| format!(" to {}", w.text()));

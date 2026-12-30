@@ -691,9 +691,10 @@ pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         | Op::ViewPath(..)
         | Op::ViewPathTop(..)
         | Op::ViewStore(..) => CheckKind::Index,
-        Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul) | Op::Negate | Op::Convert(_) => {
-            CheckKind::Overflow
-        }
+        Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul)
+        | Op::Negate
+        | Op::Convert(_)
+        | Op::ProductConvert(_) => CheckKind::Overflow,
         Op::Binary(BinOp::Div(_) | BinOp::Rem | BinOp::Mod) => CheckKind::Division,
         Op::Binary(
             BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight,
@@ -2159,7 +2160,15 @@ impl Compiler<'_> {
                 to,
                 width,
             } => {
-                self.expr(value);
+                // A fixed-point product converted: one operation (LN-1746).
+                let fused = crate::fixed::fused_product(e);
+                match fused {
+                    Some((lhs, rhs)) => {
+                        self.expr(lhs);
+                        self.expr(rhs);
+                    }
+                    None => self.expr(value),
+                }
                 self.ir.conversions.push((
                     *num,
                     *add,
@@ -2170,7 +2179,11 @@ impl Compiler<'_> {
                     *width,
                 ));
                 let id = (self.ir.conversions.len() - 1) as u32;
-                self.emit(Op::Convert(id), e.span);
+                if fused.is_some() {
+                    self.emit(Op::ProductConvert(id), e.span);
+                } else {
+                    self.emit(Op::Convert(id), e.span);
+                }
             }
             ExprKind::RangeCheck {
                 value,

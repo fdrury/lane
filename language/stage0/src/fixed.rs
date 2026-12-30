@@ -43,6 +43,35 @@ pub const MAX_DEN: u64 = 1_000_000_000_000_000_000;
 /// over every delta.
 pub const SHOWN_MAX: usize = 82;
 
+/// A fixed-point product converted to where it is stored, `(a__volts_q *
+/// b__count_q).round_nearest_even()`: one operation (LN-1746), `(a * b *
+/// num + add) / den` exact inside, rounded once, so only its result must
+/// fit (64 or 128 bits, as the conversion is typed), as Ada's fixed-point
+/// product is a `universal_fixed` converted once. Its two operands, if
+/// `e` is one: the conversion of a product whose unit has a delta. Only
+/// the product straight inside the conversion: in `(a * b + c * d)` each
+/// product is an intermediate, which fits its width (R86).
+pub fn fused_product(e: &Expr) -> Option<(&Expr, &Expr)> {
+    let ExprKind::Convert {
+        value,
+        from,
+        width: None,
+        ..
+    } = &e.kind
+    else {
+        return None;
+    };
+    let ExprKind::Binary {
+        op: BinOp::Mul,
+        lhs,
+        rhs,
+    } = &value.kind
+    else {
+        return None;
+    };
+    crate::units::has_delta(from).then_some((&**lhs, &**rhs))
+}
+
 /// Does a unit hold fixed-point numbers (`volts_q`, or `volts_q_n` if
 /// nullable, R70)?
 pub fn is_fixed_unit(unit: &str) -> bool {

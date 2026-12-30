@@ -1338,6 +1338,7 @@ impl<'t> Reader<'t> {
             }
             "holes" => Op::Holes(c.entry("holes")?),
             "convert" => Op::Convert(c.entry("conversion")?),
+            "product_convert" => Op::ProductConvert(c.entry("conversion")?),
             "range_check" => Op::RangeCheck(c.entry("range")?),
             "counter_reset" => {
                 let k = c.local()?;
@@ -2095,7 +2096,10 @@ fn check_refs(ir: &Program, header: &Header, lines: &[usize]) -> Result<(), Fail
                 within("shape", *sh, ir.shapes.len())
             }
             Op::Holes(id) => within("holes", *id, ir.holes.len()),
-            Op::Convert(id) => within("conversion", *id, ir.conversions.len()),
+            Op::Convert(id)
+            | Op::WideConvert(id)
+            | Op::ProductConvert(id)
+            | Op::WideProductConvert(id) => within("conversion", *id, ir.conversions.len()),
             Op::RangeCheck(id) => within("range", *id, ir.ranges.len()),
             Op::CounterReset(k, _) | Op::CounterStep(k) | Op::OnValue(k) => local(*k),
             Op::EachStart(k, _) => local(*k),

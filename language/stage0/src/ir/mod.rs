@@ -179,6 +179,8 @@ pub enum Op {
     /// printed, read, or compiled.
     WideBinary(BinOp),
     WideNegate,
+    WideConvert(u32),
+    WideProductConvert(u32),
     WideBuiltin(Builtin, u8),
     Return,
     ReturnValue,
@@ -246,6 +248,11 @@ pub enum Op {
     Holes(u32),
     /// Pop a number; push it converted by `conversions[id]` (R25).
     Convert(u32),
+    /// Pop two numbers; push their product converted by
+    /// `conversions[id]`, one operation exact inside (a fixed-point
+    /// product, LN-1746, `semantics::product_convert`): only the result
+    /// must fit, 64 bits or 128 as the instruction's type is.
+    ProductConvert(u32),
     /// Pop a value; push it back after checking it against the range
     /// `ranges[id]` (R22, L1020).
     RangeCheck(u32),
@@ -647,6 +654,7 @@ impl Program {
             | Op::Negate
             | Op::WideNegate
             | Op::Convert(_)
+            | Op::WideConvert(_)
             | Op::RangeCheck(_) => (1, true),
             Op::First => (0, true),
             Op::Last => (1, true),
@@ -663,7 +671,10 @@ impl Program {
             Op::StoreIndex(_, n) => (*n as usize + 1, false),
             Op::LengthOf(_, n, _) => (*n as usize, true),
             Op::LengthTop(_) | Op::LengthDim(_) | Op::Transpose(_) => (1, true),
-            Op::Binary(_) | Op::WideBinary(_) => (2, true),
+            Op::Binary(_)
+            | Op::WideBinary(_)
+            | Op::ProductConvert(_)
+            | Op::WideProductConvert(_) => (2, true),
             Op::LogicStart(..) => (0, false),
             Op::LogicEnd(_) => (2, true),
             Op::Jump(_) => (0, false),
@@ -971,7 +982,8 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => "view",
         Op::ViewStore(..) => "store_view",
         Op::Holes(_) => "holes",
-        Op::Convert(_) => "convert",
+        Op::Convert(_) | Op::WideConvert(_) => "convert",
+        Op::ProductConvert(_) | Op::WideProductConvert(_) => "product_convert",
         Op::RangeCheck(_) => "range_check",
         Op::CounterReset(..) => "counter_reset",
         Op::CounterStep(_) => "counter_step",

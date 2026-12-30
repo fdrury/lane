@@ -276,12 +276,21 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
         m[0].starts_with("L0723: the range of `n__count_i` can't be calculated: `n__count_i * GROWTH__COUNT_I` (line 6) can make it grow"),
         "{m:?}"
     );
-    // A value from outside has no bound until it is validated.
+    // A value from outside may be any 64-bit number until it is
+    // validated: the square of one passes 64 bits, so the local holds 128
+    // (LN-1753), and the cube of one passes 128 bits, which is L0723.
     let outside = main_with("    variable n__count_i_n range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_i_n {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_i_n * n__count_i_n;\n            leave context_m;\n        }\n    } end context_m;\n    write_output(\"{m__count_i}\\n\");\n");
-    let m = messages(&outside);
+    assert_eq!(messages(&outside), Vec::<String>::new());
+    assert_eq!(run(&outside), Ok("144\n".to_string()));
+    let cube = outside.replace(
+        "m__count_i := n__count_i_n * n__count_i_n;",
+        "m__count_i := (n__count_i_n * n__count_i_n) * n__count_i_n;",
+    );
+    let m = messages(&cube);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
-        m[0].ends_with("`n__count_i_n * n__count_i_n` (line 9) has no bound"),
+        m[0].starts_with("L0723: the calculated range of `m__count_i`, -784637716923335095479473677900958302012794430558004314112 to ")
+            && m[0].ends_with(", is wider than 128 bits"),
         "{m:?}"
     );
 }

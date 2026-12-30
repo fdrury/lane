@@ -1599,7 +1599,7 @@ impl<'a> Ctx<'a> {
                     self.fault(out, &st, t, pc, what);
                     return Ok(());
                 }
-                Op::Convert(id) => {
+                Op::Convert(id) | Op::ProductConvert(id) => {
                     let (num, add, den, rounding, ref from, _, width) =
                         prog.conversions[id as usize];
                     if width.is_some() {
@@ -1611,6 +1611,14 @@ impl<'a> Ctx<'a> {
                     }
                     let _ = from;
                     let x = self.pop_s(&mut st, pc)?;
+                    // A fixed-point product converted (LN-1746): one
+                    // operation, exact inside, so the product has no check.
+                    let x = if matches!(prog.code[pc as usize], Op::ProductConvert(_)) {
+                        let l = self.pop_s(&mut st, pc)?;
+                        self.g.mul(l, x)
+                    } else {
+                        x
+                    };
                     let n = self.g.num(i128::from(num));
                     let a = self.g.num(i128::from(add));
                     let d = self.g.num(i128::from(den));

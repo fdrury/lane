@@ -202,6 +202,7 @@ pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
 
 /// One parsed source file: its syntax tree, the lines holding comments
 /// (for L0210), and its syntax errors.
+#[derive(Clone)]
 pub struct Parsed {
     pub program: ast::Program,
     pub comment_lines: Vec<u32>,
@@ -315,12 +316,75 @@ pub fn check_parsed_with(
 
 /// `check_parsed_with`, with the formats of the bakery of the file's own
 /// project, which its holes name (LN-484, LN-526).
+///
+/// A `range ?` local whose calculated range passes 64 bits holds 128
+/// (LN-1753), and the calculations stored into it are done in 128
+/// (LN-1572): its width decides their types, and the ranges, which come
+/// after the types, decide its width. So the ranges name such locals
+/// (`ranges::Report::widen`), and the program is checked again from the
+/// start with them held in 128 bits, until no more are found.
 pub fn check_parsed_in(
+    mut parsed: Parsed,
+    recipes: &[Recipe],
+    imported: Vec<ast::Imported>,
+    limits: &limits::Limits,
+    formats: &[bakery::Format],
+) -> (ast::Program, Vec<Diagnostic>) {
+    let again = has_calculated(&mut parsed.program).then(|| (parsed.clone(), imported.clone()));
+    let mut wide = std::collections::HashSet::new();
+    let (mut program, mut diags) =
+        check_parsed_once(parsed, recipes, imported, limits, formats, &wide);
+    let Some((parsed, imported)) = again else {
+        return (program, diags);
+    };
+    // Each round finds at least one more, or stops; a few rounds settle
+    // any program (a local found wide makes those computed from it wide
+    // in the same round, LN-1570).
+    for _ in 0..4 {
+        let before = wide.len();
+        wide.extend(program.ranges.widen.iter().copied());
+        if wide.len() == before {
+            break;
+        }
+        (program, diags) = check_parsed_once(
+            parsed.clone(),
+            recipes,
+            imported.clone(),
+            limits,
+            formats,
+            &wide,
+        );
+    }
+    (program, diags)
+}
+
+/// Does the program declare a `range ?` local (LN-1753)?
+fn has_calculated(program: &mut ast::Program) -> bool {
+    struct Find(bool);
+    impl walk::VisitMut for Find {
+        fn stmt(&mut self, s: &mut ast::Stmt) {
+            if let ast::StmtKind::Decl(d) = &s.kind {
+                self.0 |= matches!(d.range, Some(ast::RangeSpec::Calculated { .. }));
+            }
+            if !self.0 {
+                walk::walk_stmt(self, s);
+            }
+        }
+    }
+    let mut f = Find(false);
+    walk::walk_items(&mut f, &mut program.items);
+    f.0
+}
+
+/// `check_parsed_in`, once, with the `range ?` locals found to hold 128
+/// bits so far (LN-1753).
+fn check_parsed_once(
     parsed: Parsed,
     recipes: &[Recipe],
     imported: Vec<ast::Imported>,
     limits: &limits::Limits,
     formats: &[bakery::Format],
+    wide: &std::collections::HashSet<span::Span>,
 ) -> (ast::Program, Vec<Diagnostic>) {
     let Parsed {
         program: mut parsed_program,
@@ -376,6 +440,7 @@ pub fn check_parsed_in(
     let unparsed = parse_diags.iter().any(|d| d.severity == Severity::Error);
     diags.extend(parse_diags);
     let mut program = std::mem::take(&mut parsed_program);
+    program.wide_calculated.clone_from(wide);
     items.append(&mut program.items);
     program.items = items;
     program.imported = imported;

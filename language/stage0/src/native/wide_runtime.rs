@@ -1,7 +1,8 @@
 //! Runtime routines for 128-bit whole numbers (LN-1403), written with
 //! the encoder: multiplication and division with their overflow, every
 //! rounding of a quotient, `rem` and `mod`, a unit conversion exact in 256
-//! bits (LN-1574), the nearest float (LN-1575), decimal text (a
+//! bits (LN-1574), a fixed-point product converted, exact in 320 bits
+//! (LN-1746), the nearest float (LN-1575), decimal text (a
 //! fixed-point value's too, LN-1573), and parsing. Each works on numbers
 //! in memory, a value's low word then its high word (two's complement, as
 //! `i128` is held on x86-64), so the generated code passes addresses; a
@@ -66,6 +67,11 @@ pub struct WideRuntime {
     /// &result) -> rax = 0, or 1 when the result doesn't fit 128 bits`: a
     /// unit conversion `(x * num + add) / den`, exact inside (LN-1574).
     pub convert: Label,
+    /// `product_convert(rcx = &a, rdx = &[num, add, den, division_code],
+    /// r8 = &result, r9 = &b) -> rax = 0, or 1 when the result doesn't
+    /// fit 128 bits`: a fixed-point product converted, `(a * b * num +
+    /// add) / den`, exact inside (LN-1746, `semantics::product_convert`).
+    pub product_convert: Label,
     /// `fmt_fixed(rcx = &a, rdx = destination, r8 = N of the delta 1/N,
     /// r10 = its places) -> rax = one past the last character`: a 128-bit
     /// fixed-point value's exact decimal, written forwards, as
@@ -85,6 +91,7 @@ impl WideRuntime {
             parse: a.new_label(),
             float: a.new_label(),
             convert: a.new_label(),
+            product_convert: a.new_label(),
             fmt_fixed: a.new_label(),
             text: None,
         }
@@ -108,6 +115,7 @@ impl WideRuntime {
             (self.parse, "wide_parse"),
             (self.float, "wide_float"),
             (self.convert, "wide_convert"),
+            (self.product_convert, "wide_product_convert"),
             (self.fmt_fixed, "wide_fmt_fixed"),
         ] {
             a.name_label(label, name);
@@ -125,6 +133,7 @@ impl WideRuntime {
         self.emit_parse(a);
         self.emit_float(a);
         self.emit_convert(a);
+        self.emit_product_convert(a);
         self.emit_fmt_fixed(a);
     }
 
@@ -354,6 +363,185 @@ impl WideRuntime {
         a.ret();
         a.bind(overflow);
         a.mov_ri(W32, Rax, 1);
+        a.ret();
+    }
+
+    /// As `semantics::product_convert`: the operands' magnitudes, their
+    /// product in four words (four `mul`s), times the factor's magnitude
+    /// in five; `add` added or taken away on the magnitude, which may
+    /// change its sign; then five `div`s by `den`, a word at a time from
+    /// the top; the quotient rounded on its magnitude by the remainder,
+    /// and signed. It must fit 128 bits: below 2^127, or at most 2^127
+    /// when negative. The sign and the two addresses wait on the stack.
+    fn emit_product_convert(&self, a: &mut Asm) {
+        let l = |a: &mut Asm| a.new_label();
+        let (nonzero, opposite, big, added, away, rounded) = (l(a), l(a), l(a), l(a), l(a), l(a));
+        let (toward_negative, toward_positive, nearest, negative, store, overflow) =
+            (l(a), l(a), l(a), l(a), l(a), l(a));
+        a.bind(self.product_convert);
+        a.push(R8);
+        a.push(Rdx);
+        a.load(W64, R8, Mem::Base(Rcx, 0));
+        a.load(W64, R10, Mem::Base(Rcx, 8));
+        a.load(W64, R11, Mem::Base(R9, 0));
+        a.load(W64, Rcx, Mem::Base(R9, 8));
+        // The sign's top bit: a's, b's and the factor's together.
+        a.mov_rr(W64, Rbx, R10);
+        a.alu_rr(Alu::Xor, W64, Rbx, Rcx);
+        a.load(W64, Rax, Mem::Base(Rdx, 0));
+        a.alu_rr(Alu::Xor, W64, Rbx, Rax);
+        a.push(Rbx);
+        // [rsp] the sign, [rsp + 8] the factors, [rsp + 16] the result.
+        Self::magnitude(a, R8, R10);
+        Self::magnitude(a, R11, Rcx);
+        // |a| * |b| in rbx:r9:rdi:rsi.
+        a.mov_rr(W64, Rax, R8);
+        a.mul(W64, R11);
+        a.mov_rr(W64, Rsi, Rax);
+        a.mov_rr(W64, Rdi, Rdx);
+        a.mov_rr(W64, Rax, R8);
+        a.mul(W64, Rcx);
+        a.alu_rr(Alu::Add, W64, Rdi, Rax);
+        a.alu_ri(Alu::Adc, W64, Rdx, 0);
+        a.mov_rr(W64, R9, Rdx);
+        a.alu_rr(Alu::Xor, W32, Rbx, Rbx);
+        a.mov_rr(W64, Rax, R10);
+        a.mul(W64, R11);
+        a.alu_rr(Alu::Add, W64, Rdi, Rax);
+        a.alu_rr(Alu::Adc, W64, R9, Rdx);
+        a.alu_ri(Alu::Adc, W64, Rbx, 0);
+        a.mov_rr(W64, Rax, R10);
+        a.mul(W64, Rcx);
+        a.alu_rr(Alu::Add, W64, R9, Rax);
+        a.alu_rr(Alu::Adc, W64, Rbx, Rdx);
+        // Times |num|: r10:rbx:r9:rdi:rsi.
+        a.load(W64, Rcx, Mem::Base(Rsp, 8));
+        a.load(W64, R11, Mem::Base(Rcx, 0));
+        Self::magnitude64(a, R11);
+        a.mov_rr(W64, Rax, Rsi);
+        a.mul(W64, R11);
+        a.mov_rr(W64, Rsi, Rax);
+        a.mov_rr(W64, R8, Rdx);
+        for word in [Rdi, R9, Rbx] {
+            a.mov_rr(W64, Rax, word);
+            a.mul(W64, R11);
+            a.alu_rr(Alu::Add, W64, Rax, R8);
+            a.alu_ri(Alu::Adc, W64, Rdx, 0);
+            a.mov_rr(W64, word, Rax);
+            a.mov_rr(W64, R8, Rdx);
+        }
+        a.mov_rr(W64, R10, R8);
+        // r11's top bit: the sign; a product of 0 has none.
+        a.load(W64, R11, Mem::Base(Rsp, 0));
+        a.mov_rr(W64, Rax, Rsi);
+        for word in [Rdi, R9, Rbx, R10] {
+            a.alu_rr(Alu::Or, W64, Rax, word);
+        }
+        a.jcc(Cond::Ne, nonzero);
+        a.alu_rr(Alu::Xor, W32, R11, R11);
+        a.bind(nonzero);
+        // Plus `add`: its magnitude in rax.
+        a.load(W64, R8, Mem::Base(Rcx, 8));
+        a.test_rr(W64, R8, R8);
+        a.jcc(Cond::E, added);
+        a.mov_rr(W64, Rax, R8);
+        Self::magnitude64(a, Rax);
+        a.alu_rr(Alu::Xor, W64, R8, R11);
+        a.jcc(Cond::S, opposite);
+        a.alu_rr(Alu::Add, W64, Rsi, Rax);
+        for word in [Rdi, R9, Rbx, R10] {
+            a.alu_ri(Alu::Adc, W64, word, 0);
+        }
+        a.jmp(added);
+        // The other sign: the smaller magnitude from the larger.
+        a.bind(opposite);
+        for word in [Rdi, R9, Rbx, R10] {
+            a.test_rr(W64, word, word);
+            a.jcc(Cond::Ne, big);
+        }
+        a.cmp_rr(W64, Rsi, Rax);
+        a.jcc(Cond::Ae, big);
+        a.alu_rr(Alu::Sub, W64, Rax, Rsi);
+        a.mov_rr(W64, Rsi, Rax);
+        a.not(W64, R11);
+        a.jmp(added);
+        a.bind(big);
+        a.alu_rr(Alu::Sub, W64, Rsi, Rax);
+        for word in [Rdi, R9, Rbx, R10] {
+            a.alu_ri(Alu::Sbb, W64, word, 0);
+        }
+        a.bind(added);
+        // Divided by `den`, a word at a time: each remainder is below
+        // `den`, so each quotient word fits.
+        a.load(W64, R8, Mem::Base(Rsp, 8));
+        a.load(W64, Rcx, Mem::Base(R8, 16));
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        for word in [R10, Rbx, R9, Rdi, Rsi] {
+            a.mov_rr(W64, Rax, word);
+            a.div(W64, Rcx);
+            a.mov_rr(W64, word, Rax);
+        }
+        a.alu_rr(Alu::Or, W64, R10, Rbx);
+        a.alu_rr(Alu::Or, W64, R10, R9);
+        a.jcc(Cond::Ne, overflow);
+        // Rounded by the remainder (rdx), as the division code says.
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::E, rounded);
+        a.load(W64, Rax, Mem::Base(R8, 24));
+        a.cmp_ri(W32, Rax, 3);
+        a.jcc(Cond::E, away);
+        a.cmp_ri(W32, Rax, 1);
+        a.jcc(Cond::E, toward_negative);
+        a.cmp_ri(W32, Rax, 2);
+        a.jcc(Cond::E, toward_positive);
+        a.cmp_ri(W32, Rax, 4);
+        a.jcc(Cond::E, nearest);
+        a.jmp(rounded);
+        a.bind(toward_negative);
+        a.test_rr(W64, R11, R11);
+        a.jcc(Cond::S, away);
+        a.jmp(rounded);
+        a.bind(toward_positive);
+        a.test_rr(W64, R11, R11);
+        a.jcc(Cond::Ns, away);
+        a.jmp(rounded);
+        // The remainder against what is left of `den`: a tie goes to the
+        // even quotient.
+        a.bind(nearest);
+        a.mov_rr(W64, Rax, Rcx);
+        a.alu_rr(Alu::Sub, W64, Rax, Rdx);
+        a.cmp_rr(W64, Rdx, Rax);
+        a.jcc(Cond::B, rounded);
+        a.jcc(Cond::A, away);
+        a.test_ri(W32, Rsi, 1);
+        a.jcc(Cond::E, rounded);
+        a.bind(away);
+        a.alu_ri(Alu::Add, W64, Rsi, 1);
+        a.alu_ri(Alu::Adc, W64, Rdi, 0);
+        a.jcc(Cond::B, overflow);
+        a.bind(rounded);
+        a.test_rr(W64, R11, R11);
+        a.jcc(Cond::S, negative);
+        a.test_rr(W64, Rdi, Rdi);
+        a.jcc(Cond::S, overflow);
+        a.jmp(store);
+        a.bind(negative);
+        a.mov_rr(W64, Rax, Rsi);
+        a.alu_rr(Alu::Or, W64, Rax, Rdi);
+        a.jcc(Cond::E, store);
+        Self::negate(a, Rsi, Rdi);
+        a.test_rr(W64, Rdi, Rdi);
+        a.jcc(Cond::Ns, overflow);
+        a.bind(store);
+        a.load(W64, R8, Mem::Base(Rsp, 16));
+        a.store(W64, Mem::Base(R8, 0), Rsi);
+        a.store(W64, Mem::Base(R8, 8), Rdi);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.alu_ri(Alu::Add, W64, Rsp, 24);
+        a.ret();
+        a.bind(overflow);
+        a.mov_ri(W32, Rax, 1);
+        a.alu_ri(Alu::Add, W64, Rsp, 24);
         a.ret();
     }
 

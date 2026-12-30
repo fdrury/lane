@@ -41,7 +41,12 @@
 //! every store of `i` in the context adds at least 1 and every `restart`
 //! comes after one (the decreasing mirror image too). The range is then the
 //! stored values' hull plus the passes times each store's step. Anything
-//! else is L0723, naming the variable, the store, and the fix.
+//! else is L0723, naming the variable, the store, and the fix. A 64-bit
+//! local whose range can't be calculated, or passes 64 bits, is
+//! calculated again with every calculation exact (`speculate_wide`): one
+//! whose range then fits 128 bits holds 128 (LN-1753, `Report::widen`),
+//! and the program is checked again with it so; a range beyond what a
+//! local can hold (64 bits, or 128) is L0723.
 //!
 //! **Run-time checks.** Every store into a ranged whole number (a variable,
 //! an array element, a field, a parameter, a result, a collection item) is
@@ -731,7 +736,7 @@ pub enum Why {
     UnboundedInput,
     /// Computed from another `?` that couldn't be calculated.
     Depends,
-    /// Calculated, but wider than 64 bits.
+    /// Calculated, but wider than 128 bits (LN-1753).
     TooWide,
 }
 
@@ -742,7 +747,7 @@ impl Why {
             Why::Growth => "grows by other than `+` or `-` (such as `x * 10`)",
             Why::UnboundedInput => "stores a value with no bound (such as an array parameter's length)",
             Why::Depends => "is computed from a value with no bound (another `?` that couldn't be calculated, or a constant with no bound)",
-            Why::TooWide => "calculated, but wider than 64 bits",
+            Why::TooWide => "calculated, but wider than 128 bits",
         }
     }
 }
@@ -772,6 +777,10 @@ pub struct Report {
     /// Each `-- requires` at each call, and each `-- ensures`, shown by
     /// the ranges or not (LN-206).
     pub contracts: Vec<ContractEntry>,
+    /// The 64-bit `range ?` locals (their names' spans) whose calculated
+    /// range passes 64 bits and fits 128 (LN-1753): the program is
+    /// checked again with them held in 128 bits (`ast::Program::wide_calculated`).
+    pub widen: Vec<Span>,
 }
 
 /// Which contract a `ContractEntry` is about.
@@ -1455,6 +1464,15 @@ struct Fa<'p, 'g> {
     /// Reading conditions for L0728: an array parameter's sizes are what
     /// the routine states, not what its callers pass.
     modular: std::cell::Cell<bool>,
+    /// Working out which 64-bit `range ?` locals need 128 bits (LN-1753):
+    /// arithmetic is exact, as it is once they hold 128 bits and the
+    /// calculations stored into them are done in 128 (LN-1572).
+    exact: std::cell::Cell<bool>,
+    /// The 64-bit `range ?` locals (their names' spans) whose calculated
+    /// range passes 64 bits and fits 128: they hold 128 bits (LN-1753).
+    widen: Vec<Span>,
+    /// The range calculated for each local found too wide, for its message.
+    too_wide_ranges: HashMap<usize, Iv>,
 }
 
 /// The names a routine assigns (`x := ...`, `x[i] := ...`, `x.f := ...`).
@@ -1530,6 +1548,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             changed_texts: HashSet::new(),
             conds: Vec::new(),
             modular: std::cell::Cell::new(false),
+            exact: std::cell::Cell::new(false),
+            widen: Vec::new(),
+            too_wide_ranges: HashMap::new(),
         }
     }
 
@@ -1763,7 +1784,15 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::IsNull { value: base, .. }
             | ExprKind::Last { length: base }
             | ExprKind::Convert { value: base, .. }
-            | ExprKind::RangeCheck { value: base, .. } => self.scan(base, facts),
+            | ExprKind::RangeCheck { value: base, .. } => match crate::fixed::fused_product(e) {
+                // A fixed-point product converted is one operation
+                // (LN-1746): the product has no check of its own.
+                Some((lhs, rhs)) => {
+                    self.scan(lhs, facts);
+                    self.scan(rhs, facts);
+                }
+                None => self.scan(base, facts),
+            },
             ExprKind::Binary { .. } => unreachable!("`scan` reads a chain"),
             ExprKind::Element { base, indices } => {
                 self.scan(base, facts);
@@ -3949,7 +3978,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// bits (LN-1403). A 128-bit expression keeps its bounds exactly.
     fn eval(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
         let iv = self.eval_exact(e, facts)?;
-        if crate::typed::holds_wide(self.table.ty(e)) {
+        if self.exact.get() || crate::typed::holds_wide(self.table.ty(e)) {
             return Some(iv);
         }
         let limit = Big::pow2(100);
@@ -3963,6 +3992,16 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
         };
         Some(Iv::new(cut(iv.lo), cut(iv.hi)))
+    }
+
+    /// The value conversion `e` converts: `value`'s interval, or for a
+    /// fixed-point product converted (LN-1746) the product's exact one,
+    /// since it is one operation, exact inside.
+    fn convert_operand(&self, e: &Expr, value: &Expr, facts: &[Fact]) -> Option<Iv> {
+        match crate::fixed::fused_product(e) {
+            Some((lhs, rhs)) => Some(self.eval(lhs, facts)?.mul(self.eval(rhs, facts)?)),
+            None => self.eval(value, facts),
+        }
     }
 
     fn eval_exact(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
@@ -4088,7 +4127,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 rounding,
                 ..
             } => {
-                let v = self.eval(value, facts)?;
+                let v = self.convert_operand(e, value, facts)?;
                 let conv = |x: Big| -> Big {
                     if x.abs() >= INF {
                         return x.signum() * INF;
@@ -4504,8 +4543,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                     Ok(_) => (Why::Growth, self.vars[v].sites.last().copied(), None),
                 };
                 self.fail(v, site, why, ctx);
-            } else if !r.fits64() && !self.vars[v].wide {
-                // A 64-bit local's; a 128-bit one's always fits (LN-1403).
+            } else if !(if self.vars[v].wide || self.exact.get() {
+                r.fits128()
+            } else {
+                r.fits64()
+            }) {
+                // Beyond what it holds: 64 bits, or 128 (LN-1403, LN-1753).
                 let last = self.vars[v].sites.last().copied();
                 self.fail(v, last, Why::TooWide, None);
             }
@@ -4738,6 +4781,10 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     fn fail(&mut self, v: usize, s: Option<usize>, why: Why, culprit: Option<usize>) {
+        let calculated = self.r[v];
+        if let (Why::TooWide, Some(iv)) = (why, calculated) {
+            self.too_wide_ranges.insert(v, iv);
+        }
         self.r[v] = Some(Iv::full());
         self.frozen[v] = true;
         if self.failures.iter().any(|(w, _)| *w == v) {
@@ -4809,13 +4856,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     "declare a range, `variable {name} range LOW .. HIGH := ...;`; the value is then checked where it is stored (the length of an array parameter isn't known when compiling, and a value from outside, such as `parse_integer()`, can be any 64-bit number)"
                 ),
             ),
-            (Why::TooWide, _) => (
-                format!(
-                    "the calculated range of `{name}`, {}, is wider than 64 bits",
-                    self.r[v].map_or("?".into(), |x| x.show())
-                ),
-                format!("declare a narrower range: `variable {name} range LOW .. HIGH := ...;`"),
-            ),
+            (Why::TooWide, _) => too_wide(&name, calculated, var.wide || self.exact.get()),
             (_, None) => (
                 format!("the range of `{name}` (line {decl_line}) can't be calculated"),
                 format!("declare a range: `variable {name} range LOW .. HIGH := ...;`"),
@@ -4824,6 +4865,82 @@ impl<'p, 'g> Fa<'p, 'g> {
         if !self.quiet {
             self.diags
                 .push(Diagnostic::error("L0723", var.name.span, msg).with_help(help));
+        }
+    }
+
+    /// The 64-bit `range ?` locals whose range couldn't be calculated, or
+    /// passes 64 bits, calculated again with every calculation exact, as
+    /// it is once a local holds 128 bits and what is stored into it is
+    /// done in 128 (LN-1753, LN-1572, LN-1745). One whose range then
+    /// passes 64 bits and fits 128 holds 128 bits (`widen`: the program is
+    /// checked again with it so); one whose range is then calculated but
+    /// passes 128 bits is said to. The ranges are put back after.
+    fn speculate_wide(&mut self) {
+        let failed: Vec<usize> = self
+            .failures
+            .iter()
+            .map(|(v, _)| *v)
+            .filter(|&v| {
+                let var = &self.vars[v];
+                matches!(var.kind, VarKind::Calc) && !var.is_const && !var.wide
+            })
+            .collect();
+        if failed.is_empty() {
+            return;
+        }
+        let saved = (
+            self.r.clone(),
+            self.frozen.clone(),
+            self.notes.clone(),
+            std::mem::take(&mut self.failures),
+            self.diags.len(),
+            self.quiet,
+        );
+        self.quiet = true;
+        self.exact.set(true);
+        self.ub_cache.borrow_mut().clear();
+        for v in self.calc_vars() {
+            self.r[v] = None;
+        }
+        self.solve();
+        let mut beyond = Vec::new();
+        for &v in &failed {
+            let why = self.failures.iter().find(|(w, _)| *w == v).map(|f| f.1);
+            match (why, self.r[v]) {
+                (None, Some(r)) if !r.fits64() => self.widen.push(self.vars[v].name.span),
+                (Some(Why::TooWide), _) => {
+                    if let Some(iv) = self.too_wide_ranges.get(&v) {
+                        beyond.push((v, *iv));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.exact.set(false);
+        let (r, frozen, notes, failures, n, quiet) = saved;
+        self.r = r;
+        self.frozen = frozen;
+        self.notes = notes;
+        self.failures = failures;
+        self.diags.truncate(n);
+        self.quiet = quiet;
+        self.ub_cache.borrow_mut().clear();
+        // Calculated exactly, but beyond 128 bits: said so, rather than
+        // that it couldn't be calculated at 64.
+        for (v, iv) in beyond {
+            let name = self.vars[v].name.clone();
+            let (msg, help) = too_wide(&name.text, Some(iv), true);
+            if let Some(d) = self
+                .diags
+                .iter_mut()
+                .find(|d| d.code == "L0723" && d.span == name.span)
+            {
+                d.message = msg;
+                d.help = Some(help);
+            }
+            if let Some(f) = self.failures.iter_mut().find(|(w, _)| *w == v) {
+                f.1 = Why::TooWide;
+            }
         }
     }
 
@@ -5721,7 +5838,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
                 }
                 ExprKind::Convert { value, .. } => {
-                    let verdict = match (self.eval(value, facts), self.eval(e, facts)) {
+                    let verdict = match (self.convert_operand(e, value, facts), self.eval(e, facts))
+                    {
                         (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts, wide),
                         _ => Err(self.unknown_why(value, facts)),
                     };
@@ -7006,6 +7124,8 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         );
         fa.function(f);
         fa.solve();
+        fa.speculate_wide();
+        report.widen.append(&mut fa.widen);
         let before = report.unbounded.len();
         fa.decide(&mut plan, &mut report);
         if g.measures.contains_key(&f.name.norm) {
@@ -7356,6 +7476,23 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
         g.param_lens = out;
         g.param_rels = out_rels;
         g.param_congs = out_congs;
+    }
+}
+
+/// L0723's message and help for a `range ?` local whose calculated range
+/// is wider than it can hold: 64 bits, or 128 (`wide`, LN-1753).
+fn too_wide(name: &str, calculated: Option<Iv>, wide: bool) -> (String, String) {
+    let range = calculated.map_or("?".into(), |x| x.show());
+    if wide {
+        (
+            format!("the calculated range of `{name}`, {range}, is wider than 128 bits"),
+            format!("declare a narrower range, `variable {name} range LOW .. HIGH := ...;`, checked where it is stored, or work it out in smaller steps"),
+        )
+    } else {
+        (
+            format!("the calculated range of `{name}`, {range}, is wider than 64 bits"),
+            format!("declare a narrower range: `variable {name} range LOW .. HIGH := ...;`"),
+        )
     }
 }
 

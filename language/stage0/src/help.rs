@@ -508,7 +508,9 @@ RANGES OF WHOLE NUMBERS
   That works when every store is bounded: a running total needs a loop
   whose number of passes is known (a for-each over an array,
   `if loop_x.restarts() < N`, or a counter `if i__count_i < LIMIT`
-  stepped on every pass). Otherwise Lane says which store is unbounded
+  stepped on every pass). A calculated range beyond 64 bits makes the
+  local 128 bits, and what is stored in it is worked out in 128 (one
+  beyond 128 bits is L0723). Otherwise Lane says which store is unbounded
   (L0723), and you declare the range. Constants need none. Until the
   prover exists, every store the compiler can't prove in range is checked
   while the program runs (L1020); one it can prove has no check at all.

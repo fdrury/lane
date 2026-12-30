@@ -323,6 +323,105 @@ pub fn convert(x: i64, num: i64, add: i64, den: i64, rounding: Rounding) -> Resu
     narrow(rounding.divide(p, i128::from(den)))
 }
 
+/// A fixed-point product converted to where it is stored, one operation
+/// (LN-1746, `fixed::fused_product`): `(a * b * num + add) / den`, exact
+/// inside (the product of two 128-bit numbers times a 64-bit factor is
+/// below 2^318 in size, held in five 64-bit words), rounded once as
+/// written. The result if it fits 128 bits; a 64-bit one must also fit
+/// 64 (`narrow`). Natively the routine `product_convert` of
+/// `wide_runtime.rs` does the same. `den` is positive.
+pub fn product_convert(
+    a: i128,
+    b: i128,
+    num: i64,
+    add: i64,
+    den: i64,
+    rounding: Rounding,
+) -> Result<i128, Fault> {
+    if den <= 0 {
+        return Err(Fault::DivideByZero);
+    }
+    let mut negative = (a < 0) != (b < 0);
+    negative ^= num < 0;
+    let (x, y) = (a.unsigned_abs(), b.unsigned_abs());
+    let (xs, ys) = ([x as u64, (x >> 64) as u64], [y as u64, (y >> 64) as u64]);
+    // |a| * |b| in four words, then times |num| in five.
+    let mut p = [0u64; 5];
+    for (i, &xw) in xs.iter().enumerate() {
+        let mut carry = 0u128;
+        for (j, &yw) in ys.iter().enumerate() {
+            let t = u128::from(xw) * u128::from(yw) + u128::from(p[i + j]) + carry;
+            p[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        p[i + 2] = carry as u64;
+    }
+    let n = u128::from(num.unsigned_abs());
+    let mut carry = 0u128;
+    for w in p.iter_mut() {
+        let t = u128::from(*w) * n + carry;
+        *w = t as u64;
+        carry = t >> 64;
+    }
+    let zero = p.iter().all(|&w| w == 0);
+    // Plus `add`: the same sign (or a product of 0) adds magnitudes, the
+    // other subtracts the smaller from the larger.
+    let m = add.unsigned_abs();
+    if (add != 0 && (add < 0) == negative) || zero {
+        negative = add < 0 || (add == 0 && negative && !zero);
+        let mut carry = m;
+        for w in p.iter_mut() {
+            let (v, c) = w.overflowing_add(carry);
+            *w = v;
+            carry = u64::from(c);
+        }
+    } else if add != 0 {
+        if p[1..].iter().any(|&w| w != 0) || p[0] >= m {
+            let mut borrow = m;
+            for w in p.iter_mut() {
+                let (v, c) = w.overflowing_sub(borrow);
+                *w = v;
+                borrow = u64::from(c);
+            }
+        } else {
+            p[0] = m - p[0];
+            negative = !negative;
+        }
+    }
+    // Divided by `den`, a word at a time from the top.
+    let d = den.unsigned_abs();
+    let mut q = [0u64; 5];
+    let mut r = 0u128;
+    for k in (0..5).rev() {
+        let cur = (r << 64) | u128::from(p[k]);
+        q[k] = (cur / u128::from(d)) as u64;
+        r = cur % u128::from(d);
+    }
+    if q[2..].iter().any(|&w| w != 0) {
+        return Err(Fault::Overflow);
+    }
+    let r = r as u64;
+    let q = (u128::from(q[1]) << 64) | u128::from(q[0]);
+    let away = r != 0
+        && match rounding {
+            Rounding::Exact | Rounding::TowardZero => false,
+            Rounding::AwayFromZero => true,
+            Rounding::TowardNegative => negative,
+            Rounding::TowardPositive => !negative,
+            Rounding::NearestEven => match r.cmp(&(d - r)) {
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Equal => q % 2 != 0,
+            },
+        };
+    let q = q.checked_add(u128::from(away)).ok_or(Fault::Overflow)?;
+    if negative {
+        0i128.checked_sub_unsigned(q).ok_or(Fault::Overflow)
+    } else {
+        i128::try_from(q).map_err(|_| Fault::Overflow)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +447,173 @@ mod tests {
         assert_eq!(absolute(MIN), Err(Fault::Overflow));
         assert_eq!(negative_literal("9_223_372_036_854_775_808"), Some(MIN));
         assert_eq!(literal("9223372036854775808"), None);
+    }
+
+    /// LN-1746: a fixed-point product converted is exact inside, in five
+    /// words, and only its result must fit 128 bits; the expected values
+    /// are Python's, with exact fractions. With one operand 1 it is the
+    /// 128-bit conversion, and with 64-bit operands it agrees with the
+    /// ranges' 256-bit arithmetic, on many values.
+    #[test]
+    fn a_fixed_point_product_converted_is_exact_inside() {
+        use Rounding::*;
+        let (min, max, m63) = (i128::MIN, i128::MAX, i64::MAX);
+        let a = 42391158275216203514294433201;
+        let b = -7730993719707444524137094407;
+        let d = 9_000_000_000_000_000_001;
+        let t = 2i128.pow(61) * (2i128.pow(39) + 1);
+        let cases: [(i128, i128, i64, i64, i64, Rounding, Option<i128>); 15] = [
+            (
+                a,
+                b,
+                4,
+                -9,
+                d,
+                TowardNegative,
+                Some(-145655901509698104663667819206316710695),
+            ),
+            (
+                a,
+                b,
+                4,
+                -9,
+                d,
+                TowardPositive,
+                Some(-145655901509698104663667819206316710694),
+            ),
+            (
+                a,
+                b,
+                4,
+                -9,
+                d,
+                TowardZero,
+                Some(-145655901509698104663667819206316710694),
+            ),
+            (
+                a,
+                b,
+                4,
+                -9,
+                d,
+                AwayFromZero,
+                Some(-145655901509698104663667819206316710695),
+            ),
+            (
+                a,
+                b,
+                4,
+                -9,
+                d,
+                NearestEven,
+                Some(-145655901509698104663667819206316710694),
+            ),
+            (min, i128::from(m63), 1, 0, m63, TowardZero, Some(min)),
+            (max, i128::from(m63), 1, 0, m63, NearestEven, Some(max)),
+            (min, -i128::from(m63), 1, 0, m63, TowardZero, None),
+            (
+                a,
+                -b,
+                -3,
+                1,
+                8_999_999_999_999_999_999,
+                NearestEven,
+                Some(-109241926132273578522026847989687217134),
+            ),
+            (
+                1267650600228229401496703205377,
+                134217728,
+                1,
+                1 << 62,
+                1 << 62,
+                NearestEven,
+                Some(36893488147419103233),
+            ),
+            (
+                -1267650600228229401496703205377,
+                134217728,
+                1,
+                1 << 62,
+                m63,
+                TowardNegative,
+                Some(-18446744073709551618),
+            ),
+            (
+                t,
+                1073741825,
+                1,
+                0,
+                1 << 62,
+                NearestEven,
+                Some(295147905454767603712),
+            ),
+            (
+                t,
+                1073741827,
+                1,
+                0,
+                1 << 62,
+                NearestEven,
+                Some(295147906004523417602),
+            ),
+            (
+                -t,
+                1073741827,
+                1,
+                0,
+                1 << 62,
+                AwayFromZero,
+                Some(-295147906004523417602),
+            ),
+            (max, 2, 1, 0, 1, TowardZero, None),
+        ];
+        for (a, b, num, add, den, r, want) in cases {
+            assert_eq!(
+                product_convert(a, b, num, add, den, r).ok(),
+                want,
+                "{a} * {b} * {num} + {add} / {den} {r:?}"
+            );
+        }
+        // A pseudo-random walk over 64-bit operands, factors and roundings.
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let roundings = [
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+            NearestEven,
+        ];
+        for _ in 0..20_000 {
+            let (a, b) = (
+                next() as i64 >> (next() % 64),
+                next() as i64 >> (next() % 64),
+            );
+            let num = (next() as i64 >> (next() % 64)).max(i64::MIN + 1);
+            let add = next() as i64 >> (next() % 64);
+            let den = ((next() >> (next() % 64)) as i64 & i64::MAX).max(1);
+            let r = roundings[(next() % 5) as usize];
+            let exact = crate::ranges::Big::from(a)
+                * crate::ranges::Big::from(b)
+                * crate::ranges::Big::from(num)
+                + crate::ranges::Big::from(add);
+            let want =
+                crate::ranges::Big::divide(exact, crate::ranges::Big::from(den), r).to_i128();
+            let got = product_convert(i128::from(a), i128::from(b), num, add, den, r).ok();
+            assert_eq!(got, want, "{a} * {b} * {num} + {add} / {den} {r:?}");
+            // One operand 1: the 128-bit conversion.
+            let p = i128::from(a) * i128::from(b);
+            assert_eq!(
+                product_convert(p, 1, num, add, den, r),
+                wide::convert(p, num, add, den, r),
+                "{p} * {num} + {add} / {den} {r:?}"
+            );
+        }
     }
 
     #[test]

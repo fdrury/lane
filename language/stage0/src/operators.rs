@@ -416,6 +416,42 @@ pub(crate) fn convert(
         .map_err(fail)
 }
 
+/// A fixed-point product converted to where it is stored, one operation
+/// (LN-1746): `(l * r * num + add) / den`, exact inside, rounded once
+/// (`semantics::product_convert`); the result must fit 128 bits if `wide`
+/// (the instruction's type), else 64. Values that aren't whole numbers
+/// are refused as `*` refuses them.
+pub(crate) fn product_convert(
+    l: Value,
+    r: Value,
+    conversion: &crate::ir::Conversion,
+    wide: bool,
+    span: Span,
+) -> R<Value> {
+    let (num, add, den, rounding, from, to, _) = conversion;
+    let whole = |v: &Value| match v {
+        Value::Int(x) => Some(i128::from(*x)),
+        Value::Wide(x) => Some(*x),
+        _ => None,
+    };
+    let (Some(a), Some(b)) = (whole(&l), whole(&r)) else {
+        let p = binary(BinOp::Mul, l, r, span)?;
+        return convert(p, *num, *add, *den, *rounding, None, from, to, span);
+    };
+    let fail = |f: crate::semantics::Fault| {
+        rt(
+            f.code(),
+            span,
+            format!("{} converting {from} to {to}", f.message()),
+        )
+    };
+    let v = crate::semantics::product_convert(a, b, *num, *add, *den, *rounding).map_err(fail)?;
+    if wide {
+        return Ok(Value::Wide(v));
+    }
+    crate::semantics::narrow(v).map(Value::Int).map_err(fail)
+}
+
 /// Every binary operator except the short-circuiting `and`/`or` on
 /// conditions.
 pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {

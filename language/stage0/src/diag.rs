@@ -1672,9 +1672,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       bounded: a for-each over an array or collection of known size, `start loop_x if \
       loop_x.restarts() < N`, or a counter on the start line (`if i__count_i < \
       LIMIT__COUNT_I`, with `i__count_i` stepped by at least 1 before every `restart`). \
-      Then the range is the stored values plus the passes times the step. Otherwise declare \
-      a range (`range LOW .. HIGH`), which is checked where the value is stored, or bound \
-      the loop. The message names the store that makes the range unbounded.",
+      Then the range is the stored values plus the passes times the step. A range that \
+      passes 64 bits makes the local a 128-bit one, and what is stored in it is calculated \
+      in 128 bits (`variable p__count_i range ? := a__count_i * b__count_i;` takes any \
+      product of two 64-bit numbers, LN-1753); a range calculated beyond 128 bits is this \
+      error. Otherwise declare a range (`range LOW .. HIGH`), which is checked where the \
+      value is stored, or bound the loop. The message names the store that makes the range \
+      unbounded, or the range calculated.",
     ),
     (
         "L0724",
@@ -1812,7 +1816,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       natively alike (LN-350). Only `MIN / -1`, `-MIN`, and \
       `absolute_value(MIN)` overflow a quotient, a negation, or an absolute value; `rem` and \
       `mod` always fit. A unit conversion is one operation: only its rounded result must \
-      fit. Where the operands' ranges prove a result fits, native code has no check \
+      fit; so is a fixed-point product converted where it is stored, `(a__volts_q * \
+      b__count_q).round_nearest_even()`, whose product may pass the width (LN-1746). Where the operands' ranges prove a result fits, native code has no check \
       (design notes 5.2a); `lane ranges` lists each overflow check with its proof or why \
       it couldn't be proved. Narrow the ranges of the operands, or compute in smaller \
       steps.\n\

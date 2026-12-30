@@ -2327,6 +2327,10 @@ impl Loader<'_> {
         // can't fail (R100) go with its items.
         for (_, m) in &modules {
             program.ranges.absorb(&m.program.ranges);
+            // Its `range ?` locals held in 128 bits (LN-1753).
+            program
+                .wide_calculated
+                .extend(m.program.wide_calculated.iter().copied());
             // An expression `lane debug` put in a module's routine
             // (LN-1720): its unit and delta, as the module's check found.
             if m.program.evaluated.is_some() {

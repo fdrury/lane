@@ -206,6 +206,7 @@ impl<'p> Cg<'p> {
                 }
             }
             Op::Convert(id) => self.wide_convert(e, id),
+            Op::ProductConvert(id) => self.wide_product_convert(e, id),
             ref other => Err(unsupported(
                 span,
                 format!(
@@ -649,6 +650,129 @@ impl<'p> Cg<'p> {
         // The presence byte after the value.
         self.addr_of(Rcx, dest);
         self.a.store8(Mem::Base(Rcx, 16), Rax);
+    }
+
+    /// The factors of `conversions[id]` and its division code, in
+    /// read-only memory, as the routines `convert` and `product_convert`
+    /// read them.
+    fn conversion_factors(&mut self, id: u32) -> ObjRef {
+        let (num, add, den, rounding, ..) = self.ir.conversions[id as usize].clone();
+        let mut params = Vec::with_capacity(32);
+        let code = i64::from(division_code(BinOp::Div(rounding)));
+        for word in [num, add, den, code] {
+            params.extend_from_slice(&word.to_le_bytes());
+        }
+        let sym = self.img.rdata(&params, 8);
+        let w = self.wide_sc();
+        ObjRef {
+            base: ABase::At(Loc::Sym(sym, 0)),
+            sc: w,
+        }
+    }
+
+    /// The routine `product_convert` on `l` and `r` into `dst`, with the
+    /// stub for its overflow, if not proved away.
+    fn call_product_convert(
+        &mut self,
+        (l, r): (&ObjRef, &ObjRef),
+        id: u32,
+        dst: ABase,
+        overflow: Option<Label>,
+    ) {
+        let factors = self.conversion_factors(id);
+        self.wide_routine_args(l, &factors, dst);
+        self.addr_of(R9, r.base);
+        self.a.call(self.wide.product_convert);
+        if let Some(o) = overflow {
+            self.a.test_rr(W32, Rax, Rax);
+            self.a.jcc(Cond::Ne, o);
+        }
+    }
+
+    /// The stub for an overflow of conversion `e`, unless the ranges
+    /// prove its result fits.
+    fn conversion_overflow(&mut self, e: X, id: u32) -> Option<Label> {
+        let span = self.sp(e);
+        let (.., from, to, _) = &self.ir.conversions[id as usize];
+        let message = format!("arithmetic overflow converting {from} to {to}");
+        (!self.proved_at(e, CheckKind::Overflow, "L1009 overflow"))
+            .then(|| self.fail_stub("L1009", span, &message, vec![]))
+    }
+
+    /// A fixed-point product converted (LN-1746) where 64 bits are held:
+    /// one operation, exact inside, as `semantics::product_convert`. The
+    /// product by one `imul` and the conversion inline (`convert`) when
+    /// the product fits 64 bits, which gives the same result; otherwise
+    /// both operands widened and the routine `product_convert`, whose
+    /// result must fit 64 bits.
+    pub(super) fn product_convert(&mut self, e: X, id: u32) -> CR<Val> {
+        let span = self.sp(e);
+        let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
+        let operand = |cg: &mut Self, x: X| -> CR<Loc> {
+            let v = cg.expr(x)?;
+            if v.sc != Sc::Int {
+                return Err(unsupported(
+                    span,
+                    format!("a {} is no whole number", v.sc.describe()),
+                ));
+            }
+            let t = cg.temp();
+            cg.a.store(W64, t.mem(0), Rax);
+            Ok(t)
+        };
+        let l = operand(self, lhs)?;
+        let r = operand(self, rhs)?;
+        let overflow = self.conversion_overflow(e, id);
+        let (slow, done) = (self.a.new_label(), self.a.new_label());
+        self.a.load(W64, Rax, l.mem(0));
+        self.a.load(W64, Rcx, r.mem(0));
+        self.a.imul_rr(W64, Rax, Rcx);
+        self.a.jcc(Cond::O, slow);
+        let (num, add, den, rounding, ..) = self.ir.conversions[id as usize].clone();
+        self.convert_with((num, add, den, rounding), overflow);
+        self.a.jmp(done);
+        self.a.bind(slow);
+        let old = self.tag_item(Ins::Convert);
+        let w = self.wide_sc();
+        let widened = |cg: &mut Self, t: Loc| -> CR<ObjRef> {
+            let o = ABase::At(cg.temp_obj(w, span)?);
+            cg.a.load(W64, Rax, t.mem(0));
+            cg.widen_rax(o);
+            Ok(ObjRef { base: o, sc: w })
+        };
+        let lw = widened(self, l)?;
+        let rw = widened(self, r)?;
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        self.call_product_convert((&lw, &rw), id, dst, overflow);
+        // Its result within 64 bits: the high word the low word's sign.
+        self.addr_of(Rcx, dst);
+        self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+        self.a.load(W64, Rdx, Mem::Base(Rcx, 8));
+        if let Some(o) = overflow {
+            self.a.mov_rr(W64, R8, Rax);
+            self.a.shift_ri(Shift::Sar, W64, R8, 63);
+            self.a.cmp_rr(W64, R8, Rdx);
+            self.a.jcc(Cond::Ne, o);
+        }
+        self.untag(old);
+        self.a.bind(done);
+        Ok(Val::of(Sc::Int))
+    }
+
+    /// A fixed-point product converted (LN-1746) where 128 bits are held:
+    /// the routine `product_convert`, exact inside in 320 bits; only its
+    /// result must fit 128 bits.
+    fn wide_product_convert(&mut self, e: X, id: u32) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let l = self.wide_obj(self.arg(e, 0))?;
+        let r = self.wide_obj(self.arg(e, 1))?;
+        let w = self.wide_sc();
+        let overflow = self.conversion_overflow(e, id);
+        let old = self.tag_item(Ins::Convert);
+        let dst = ABase::At(self.temp_obj(w, span)?);
+        self.call_product_convert((&l, &r), id, dst, overflow);
+        self.untag(old);
+        Ok(ObjRef { base: dst, sc: w })
     }
 
     /// A unit conversion (R25) of a 128-bit number: `(x * num + add) /

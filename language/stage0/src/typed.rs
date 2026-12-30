@@ -206,8 +206,9 @@ pub fn analyse(program: &mut Program) -> Table {
     number_program(program, &mut next);
     // A `range ?` local holds 128 bits once a 128-bit value is stored in
     // it (LN-1403, LN-1570): typed again until no more of them are found,
-    // each walk finding at least one more, or none.
-    let mut wide: std::collections::HashSet<Span> = std::collections::HashSet::new();
+    // each walk finding at least one more, or none. So does one whose
+    // calculated range passes 64 bits (LN-1753), found by the ranges.
+    let mut wide = program.wide_calculated.clone();
     loop {
         let mut t = Typer::new(next as usize);
         t.widths = crate::floats::Widths::of(&program.items);

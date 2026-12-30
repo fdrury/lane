@@ -532,6 +532,74 @@ procedure main(void) {
 }
 
 #[test]
+fn a_range_question_mark_local_whose_range_passes_64_bits_holds_128() {
+    // LN-1753: the calculated range of `p__count_i` passes 64 bits, so it
+    // holds 128 and the product stored into it is done in 128 bits
+    // (LN-1572), as is a running total of products in a bounded loop and
+    // a local computed from either (LN-1570); on both engines.
+    let src = "constant MAX__COUNT_I := 9_223_372_036_854_775_807__count_i;
+
+procedure main(void) {
+    variable a__count_i range 0 .. MAX__COUNT_I := MAX__COUNT_I;
+    variable b__count_i range 0 .. MAX__COUNT_I := MAX__COUNT_I - 2__count_i;
+    variable xs__count_i[2__count_i] range 0 .. MAX__COUNT_I := { all := MAX__COUNT_I };
+    variable p__count_i range ? := a__count_i * b__count_i;
+    variable q__count_i range ? := p__count_i + 1__count_i;
+    variable total__count_i range ? := 0;
+    variable i__count_i range 0 .. 2__count_i := 0;
+    start loop_sum if i__count_i < 2__count_i {
+        total__count_i := total__count_i + (xs__count_i[first + i__count_i] * xs__count_i[first + i__count_i]);
+        i__count_i := i__count_i + 1__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    write_output(\"{p__count_i} {q__count_i} {total__count_i}\\n\");
+    return;
+}
+";
+    assert!(diags(src).is_empty(), "{:#?}", diags(src));
+    let m = i128::from(i64::MAX);
+    assert_eq!(
+        run(src),
+        Ok(format!(
+            "{} {} {}\n",
+            m * (m - 2),
+            m * (m - 2) + 1,
+            2 * m * m
+        ))
+    );
+    // A range calculated beyond 128 bits is still L0723, and says so, as
+    // for `q__count_i`, computed from it.
+    let beyond = src.replace(
+        "variable p__count_i range ? := a__count_i * b__count_i;",
+        "variable p__count_i range ? := (a__count_i * b__count_i) * a__count_i;",
+    );
+    let d = diags(&beyond);
+    assert_eq!(codes(&beyond), vec!["L0723", "L0723"], "{d:#?}");
+    assert!(d[1]
+        .message
+        .starts_with("the calculated range of `q__count_i`, 1 to "));
+    assert!(
+        d[0].message
+            .starts_with("the calculated range of `p__count_i`, 0 to ")
+            && d[0].message.ends_with(", is wider than 128 bits"),
+        "{}",
+        d[0].message
+    );
+    // Stored into a declared 64-bit range, it is checked there (L1020),
+    // as any 128-bit value is; where only 64 bits will do, it is L0866.
+    let narrowed = src.replace(
+        "    write_output(",
+        "    i__count_i := q__count_i;\n    write_output(",
+    );
+    assert_eq!(run(&narrowed), Err(vec!["L1020"]));
+    let index = src.replace(
+        "    write_output(",
+        "    xs__count_i[first + p__count_i] := 1__count_i;\n    write_output(",
+    );
+    assert_eq!(codes(&index), vec!["L0866"]);
+}
+
+#[test]
 fn to_float_of_a_128_bit_number_rounds_once_to_nearest_even() {
     // LN-1575: `to_float` takes a 128-bit number, rounded once to the
     // nearest float, ties to even, as Rust's `as f64` rounds an `i128`;
@@ -782,13 +850,33 @@ fn a_128_bit_unit_conversion_is_exact_inside() {
         run_in(&recipe, src, "main", ".".into()),
         Ok("100000000000000000051000000000000000000 100000000000000000051000000000000000001 100000000000000000051000000000000000000 100000000000000000051000000000000000001 100000000000000000051000000000000000000\n-100000000000000000053000000000000000002 -100000000000000000053000000000000000001 -100000000000000000053000000000000000001 -100000000000000000053000000000000000002 -100000000000000000053000000000000000002\n164041994750656167979002624671916010498 164041994750656167979002624671916010499 164041994750656167979002624671916010498 164041994750656167979002624671916010499 164041994750656167979002624671916010499\n-167322834645669291338582677165354330732 -167322834645669291338582677165354330731 -167322834645669291338582677165354330731 -167322834645669291338582677165354330732 -167322834645669291338582677165354330732\n170000000000000000000000000000000000273 170000000000000000000000000000000000274 170000000000000000000000000000000000273 170000000000000000000000000000000000274 170000000000000000000000000000000000273\n-169999999999999999999999999999999999728 -169999999999999999999999999999999999727 -169999999999999999999999999999999999727 -169999999999999999999999999999999999728 -169999999999999999999999999999999999728\n".to_string())
     );
-    // A quotient past 128 bits still stops (L1009), on both engines.
+    // A quotient past 128 bits still stops (L1009), on both engines,
+    // stored into a declared range; a `range ?` local it is stored into
+    // has a calculated range past 128 bits, which is L0723 (LN-1940).
     let far = src.replace(
         "-51_000_000_000_000_000_000_000_000_000_000_000_007",
         "-51_862_068_965_517_241_379_310_344_827_586_206_897",
     );
     assert_eq!(
-        run_in(&recipe, &far, "main", ".".into()),
+        crate::front_end_with(&far, &recipe)
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        vec!["L0723"; 5]
+    );
+    let mut declared = far.replace(
+        "variable a3__metres_i range ? :=",
+        "variable a3__metres_i range -60_000_000_000_000_000_000_000_000_000_000_000_000__metres_i .. 0 :=",
+    );
+    for k in 0..5 {
+        declared = declared.replace(
+            &format!("variable b3{k}__feet_i range ? := 0;"),
+            &format!("variable b3{k}__feet_i range -170_141_183_460_469_231_731_687_303_715_884_105_728__feet_i .. 170_141_183_460_469_231_731_687_303_715_884_105_727__feet_i := 0;"),
+        );
+    }
+    assert_eq!(
+        run_in(&recipe, &declared, "main", ".".into()),
         Err(vec!["L1009"])
     );
 }
@@ -901,5 +989,121 @@ procedure main(void) {{
     assert_eq!(
         run(&src),
         Ok("85070591730234615847396907784232501249 1 0 11 9223372036854775807 9223372036854775807\n85070591730234615865843651857942052864 1 0 11 -9223372036854775808 -9223372036854775808\n-85070591730234615856620279821087277056 -1 -1 110 -9223372036854775808 9223372036854775807\n55340232221128654848 6148914691236517205 1 0 3 18446744073709551616\n18446744073709551609 18446744073709551609 0 110 -18446744073709551609 -1\n7000000000000000000000000000000 142857142857142857142857142857 1 0 7 1000000000000000000000000000000\n-7000000000000000000000000000007 -142857142857142857142857142857 -2 110 -1000000000000000000000000000001 7\n-7000000000000000000000000000007 0 7 0 -1000000000000000000000000000001 7\n-85 -3 -2 110 -17 5\n-85 -3 2 0 -5 17\n-9223372036854775808 -9223372036854775808 0 110 -9223372036854775808 1\n".to_string())
+    );
+}
+
+/// LN-1746: a fixed-point product converted to where it is stored is one
+/// operation, `(a * b * num + add) / den` exact inside and rounded once,
+/// so only the rounded result must fit: at 64 bits (the product of the
+/// stored numbers may pass 64 bits) and at 128 (it may pass 128). Every
+/// rounding, ties both ways, both signs, a product within 64 bits (one
+/// `imul` natively) and beyond (the routine), on both engines; the
+/// expected values are Python's `fractions`, rounded each way by hand.
+#[test]
+fn a_fixed_point_product_and_its_rescaling_are_one_operation() {
+    let program = |range: &str, dest: &str, calls: &str| {
+        format!(
+            "procedure show(a__count_q range -{range}.0__count_q .. {range}.0__count_q delta 0.001, b__count_q range -{range}.0__count_q .. {range}.0__count_q delta 0.001) {{
+    variable p0__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_toward_negative();
+    variable p1__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_toward_positive();
+    variable p2__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_toward_zero();
+    variable p3__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_away_from_zero();
+    variable p4__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_nearest_even();
+    write_output(\"{{p0__count_q}} {{p1__count_q}} {{p2__count_q}} {{p3__count_q}} {{p4__count_q}}\\n\");
+    return;
+}}
+
+procedure main(void) {{
+{calls}    return;
+}}
+"
+        )
+    };
+    // 64 bits: stored numbers below 2^42, a product of them up to 2^84,
+    // the result at delta 0.5 within 64 bits.
+    let narrow = |calls: &str| program("3_000_000_000", "4_500_000_000_000_000_000.0", calls);
+    let src = narrow(
+        "    show(2_000_000_000.123__count_q, -1_999_999_999.877__count_q);
+    show(2_000_000_000.5__count_q, 1_999_999_999.5__count_q);
+    show(-2_000_000_000.5__count_q, 1_999_999_999.5__count_q);
+    show(0.5__count_q, 0.5__count_q);
+    show(1.5__count_q, 0.5__count_q);
+    show(-1.5__count_q, 0.5__count_q);
+    show(2_000_000_000.123__count_q, 0.007__count_q);
+",
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(
+        run(&src),
+        Ok("-4000000000000000000.0 -3999999999999999999.5 -3999999999999999999.5 -4000000000000000000.0 -4000000000000000000.0
+3999999999999999999.5 4000000000000000000.0 3999999999999999999.5 4000000000000000000.0 4000000000000000000.0
+-4000000000000000000.0 -3999999999999999999.5 -3999999999999999999.5 -4000000000000000000.0 -4000000000000000000.0
+0.0 0.5 0.0 0.5 0.0
+0.5 1.0 0.5 1.0 1.0
+-1.0 -0.5 -0.5 -1.0 -1.0
+14000000.0 14000000.5 14000000.0 14000000.5 14000000.0
+"
+        .to_string())
+    );
+    // A result beyond 64 bits still stops (L1009), on both engines.
+    let beyond = narrow("    show(3_000_000_000.0__count_q, 3_000_000_000.0__count_q);\n");
+    assert_eq!(run(&beyond), Err(vec!["L1009"]));
+    // 128 bits: stored numbers below 2^70, a product of them up to 2^140,
+    // the result at delta 0.5 within 128 bits (its bounds written whole:
+    // as decimals their digits would pass 128 bits, LN-1941).
+    let wide = |calls: &str| {
+        program(
+            "10_000_000_000_000_000_000",
+            "85_000_000_000_000_000_000_000_000_000_000_000_000",
+            calls,
+        )
+        .replace("delta 0.001", "delta 0.01")
+    };
+    let src = wide(
+        "    show(9_500_000_000_000_000_000.37__count_q, -8_500_000_000_000_000_000.29__count_q);
+    show(9_500_000_000_000_000_000.5__count_q, 8_500_000_000_000_000_000.5__count_q);
+    show(-9_500_000_000_000_000_000.5__count_q, 8_500_000_000_000_000_000.5__count_q);
+    show(9_500_000_000_000_000_000.37__count_q, 0.03__count_q);
+",
+    );
+    assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
+    assert_eq!(
+        run(&src),
+        Ok("-80750000000000000005900000000000000000.5 -80750000000000000005900000000000000000.0 -80750000000000000005900000000000000000.0 -80750000000000000005900000000000000000.5 -80750000000000000005900000000000000000.0
+80750000000000000009000000000000000000.0 80750000000000000009000000000000000000.5 80750000000000000009000000000000000000.0 80750000000000000009000000000000000000.5 80750000000000000009000000000000000000.0
+-80750000000000000009000000000000000000.5 -80750000000000000009000000000000000000.0 -80750000000000000009000000000000000000.0 -80750000000000000009000000000000000000.5 -80750000000000000009000000000000000000.0
+285000000000000000.0 285000000000000000.5 285000000000000000.0 285000000000000000.5 285000000000000000.0
+"
+        .to_string())
+    );
+    let beyond = wide(
+        "    show(9_900_000_000_000_000_000.0__count_q, 9_900_000_000_000_000_000.0__count_q);\n",
+    );
+    assert_eq!(run(&beyond), Err(vec!["L1009"]));
+}
+
+/// LN-1943: a 64-bit value converted where 128 bits are held converts in
+/// 128 bits on the VM as natively (it stopped with L1009 on the VM, and
+/// gave the product natively), alone or inside a calculation (LN-1572).
+#[test]
+fn a_64_bit_value_converted_into_128_bits_converts_in_128_bits() {
+    let recipe = vec![Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\nunit kilometres equals 1_000 * metres;\n".into(),
+    }];
+    let src = "procedure main(void) {
+    variable k__kilometres_i range 0 .. 9_000_000_000_000_000_000__kilometres_i := 8_000_000_000_000_000_000__kilometres_i;
+    variable m__metres_i range 0 .. 90_000_000_000_000_000_000_000__metres_i := k__kilometres_i;
+    write_output(\"{m__metres_i}\\n\");
+    m__metres_i := k__kilometres_i + 1__kilometres_i;
+    write_output(\"{m__metres_i}\\n\");
+    return;
+}
+";
+    let d = crate::front_end_with(src, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        run_in(&recipe, src, "main", ".".into()),
+        Ok("8000000000000000000000\n8000000000000000001000\n".to_string())
     );
 }

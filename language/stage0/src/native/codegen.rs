@@ -3198,7 +3198,12 @@ impl<'p> Cg<'p> {
         if self.wide_at(e)
             && matches!(
                 self.op(e),
-                Op::Const(_) | Op::Binary(_) | Op::Negate | Op::CallBuiltin(..) | Op::Convert(_)
+                Op::Const(_)
+                    | Op::Binary(_)
+                    | Op::Negate
+                    | Op::CallBuiltin(..)
+                    | Op::Convert(_)
+                    | Op::ProductConvert(_)
             )
         {
             return self.wide_value(e);
@@ -4155,6 +4160,7 @@ impl<'p> Cg<'p> {
             return Ok(self.narrow_into_rax(&o));
         }
         match *self.op(e) {
+            Op::ProductConvert(id) => self.product_convert(e, id),
             Op::Convert(id) => {
                 let v = self.expr(self.arg(e, 0))?;
                 if matches!(v.sc, Sc::Float | Sc::Float32) {
@@ -4859,13 +4865,7 @@ impl<'p> Cg<'p> {
         self.untag(old);
     }
 
-    fn convert(
-        &mut self,
-        (num, add, den, rounding): (i64, i64, i64, Rounding),
-        from: &str,
-        to: &str,
-        x: X,
-    ) {
+    fn convert(&mut self, factors: (i64, i64, i64, Rounding), from: &str, to: &str, x: X) {
         let span = self.sp(x);
         let overflow = (!self.proved_at(x, CheckKind::Overflow, "L1009 overflow")).then(|| {
             self.fail_stub(
@@ -4875,6 +4875,16 @@ impl<'p> Cg<'p> {
                 vec![],
             )
         });
+        self.convert_with(factors, overflow);
+    }
+
+    /// `convert`, with the stub for its overflow already made (or `None`,
+    /// proved away).
+    fn convert_with(
+        &mut self,
+        (num, add, den, rounding): (i64, i64, i64, Rounding),
+        overflow: Option<Label>,
+    ) {
         let (magnitude, keep, up, negative, done) = (
             self.a.new_label(),
             self.a.new_label(),
