@@ -1837,8 +1837,15 @@ fn system_on_hardware(
     sim.clock();
     sim.set("reset__flag", 1, 0);
     for t in 0..end {
+        // A flag (an interrupt's `raise`) is set for the tick's cycle.
+        let mut pulses = Vec::new();
         for (at, conn, value) in outside {
             if *at == t {
+                if conn.ends_with("__flag") {
+                    sim.set(conn, 1, *value);
+                    pulses.push(*conn);
+                    continue;
+                }
                 let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
                 sim.set(conn, port_width(c.kind).0, *value);
             }
@@ -1846,6 +1853,9 @@ fn system_on_hardware(
         sim.set("tick__flag", 1, 1);
         sim.clock();
         sim.set("tick__flag", 1, 0);
+        for p in pulses {
+            sim.set(p, 1, 0);
+        }
         for c in sd.conns.iter().filter(|c| !c.channel && !c.outside) {
             if sim.get(&format!("{}__new__flag", c.name), 1, false) == 1 {
                 let (w, signed) = port_width(c.kind);
@@ -2089,12 +2099,14 @@ fn a_channel_is_a_fifo_that_drops_its_oldest_item() {
     if let Some((hw, sim)) = system_on_hardware("channel", &sd, &[], 300, 16) {
         assert_eq!(hw, vm);
         assert_eq!(sim.get("consumer__overran__flag", 1, false), 0);
+        assert_eq!(sim.get("consumer__late__flag", 1, false), 0);
     }
     // With a tick every 2 cycles, a job of up to 10 passes runs past its
     // budget of 5 ticks: it is stopped, and what it would publish never
     // becomes visible.
     if let Some((hw, sim)) = system_on_hardware("channel-late", &sd, &[], 300, 2) {
         assert_eq!(sim.get("consumer__overran__flag", 1, false), 1);
+        assert_eq!(sim.get("consumer__late__flag", 1, false), 1);
         assert_ne!(hw, vm);
     }
 }
@@ -2228,6 +2240,133 @@ fn the_health_step_is_told_of_a_first_drop() {
         "{v}"
     );
     if let Some((hw, _)) = system_on_hardware("health", &sd, &[], 100, 6) {
+        assert_eq!(hw, vm);
+    }
+}
+
+#[test]
+fn the_header_estimates_the_logic_depth() {
+    // nextpnr on an iCE40 UP5K: 12.8 MHz for Euclid with a combinational
+    // divider, 50.3 MHz with the serial one; the estimate must say so.
+    let serial = Options {
+        serial_divider: true,
+        ..Options::default()
+    };
+    let comb = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let ser = design_with(UNROLLED, None, "gcd__count_i", &serial).unwrap();
+    let (a, at) = comb.depth();
+    let (b, _) = ser.depth();
+    // The estimate is coarse: it halves, where the clock quadruples.
+    assert!(b * 3 < a * 2, "combinational {a}, serial {b}");
+    assert!(at.is_some(), "{at:?}");
+    let v = comb.verilog();
+    assert!(
+        v.contains(&format!(
+            "// Logic depth, estimated: {a} level(s) at most, in STATE_"
+        )),
+        "{v}"
+    );
+    let flat = design(UNROLLED, None, "weighted__count_i").unwrap();
+    assert!(flat.verilog().contains("// Logic depth, estimated: "));
+}
+
+const INTERRUPT_BAKERY: &str = "channel edges__count_i_channel {
+    program: sys,
+    capacity: 8,
+}
+
+shared total__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+interrupt edge {
+    program: sys,
+    step: counted,
+    vector: exti3,
+    separation: 50__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 2__microseconds_i,
+}
+
+task logger {
+    program: sys,
+    step: logged__count_i,
+    initial: 0,
+    on: edges__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const INTERRUPT: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure counted(edges__count_i_channel range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) {
+    send(edges__count_i_channel, minimum(latest(total__count_i_shared) + 1__count_i, MOST__COUNT_I));
+    return;
+} end counted;
+
+procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant NEW__COUNT_I := minimum(old__count_i + edge__count_i, MOST__COUNT_I);
+    publish(total__count_i_shared, NEW__COUNT_I);
+    return NEW__COUNT_I;
+} end logged__count_i;
+";
+
+const INTERRUPT_SCENARIO: &str =
+    "constant FIRST__RELEASE_MICROSECONDS_I := 10__release_microseconds_i;
+constant SECOND__RELEASE_MICROSECONDS_I := 20__release_microseconds_i;
+constant THIRD__RELEASE_MICROSECONDS_I := 30__release_microseconds_i;
+constant FOURTH__RELEASE_MICROSECONDS_I := 150__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 300__release_microseconds_i;
+
+procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
+    watch(total__count_i_shared);
+    run_until(FIRST__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(SECOND__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(THIRD__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(FOURTH__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn an_interrupt_is_raised_by_its_flag_and_keeps_its_separation() {
+    let dir = task_project("interrupt", INTERRUPT_BAKERY, INTERRUPT, INTERRUPT_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Raised at 10, it runs at once; raised at 20 and again at 30, inside
+    // its separation, the two are handled once, at 60.
+    assert!(
+        out.contains("was raised again while one was waiting"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    assert!(
+        vm.starts_with("20 microseconds: total__count_i_shared := 1\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("70 microseconds: total__count_i_shared := 3\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("input wire edge__raise__flag"), "{v}");
+    let raises = [
+        (10, "edge__raise__flag", 1),
+        (20, "edge__raise__flag", 1),
+        (30, "edge__raise__flag", 1),
+        (150, "edge__raise__flag", 1),
+    ];
+    if let Some((hw, _)) = system_on_hardware("interrupt", &sd, &raises, 300, 4) {
         assert_eq!(hw, vm);
     }
 }

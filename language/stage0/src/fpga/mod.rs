@@ -26,6 +26,7 @@ use crate::ir::Program;
 use crate::span::Span;
 use crate::types::Type;
 
+mod depth;
 mod exec;
 pub mod graph;
 mod system;
@@ -159,6 +160,12 @@ impl Design {
     /// The run-time checks the hardware keeps, in words.
     pub fn checks(&self) -> &[String] {
         &self.machine.checks
+    }
+
+    /// The estimated logic depth of the deepest clock cycle, and the
+    /// state it runs in (LN-2059).
+    pub fn depth(&self) -> (u32, Option<String>) {
+        depth::deepest(&self.machine)
     }
 
     pub fn verilog(&self) -> String {

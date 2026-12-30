@@ -23,7 +23,9 @@
 //!   delivered at once, and a full FIFO drops its oldest item (LN-504).
 //! - **Budgets.** A job still running when its budget's ticks run out is
 //!   stopped (its module reset): its task keeps its old state, nothing it
-//!   published becomes visible, and `<task>__overran__flag` is set.
+//!   published becomes visible, and `<task>__overran__flag` is set. A
+//!   job still running when the next tick comes sets `<task>__late__flag`:
+//!   from then on the circuit may differ from the VM (LN-2058).
 //! - **Checks.** A step's kept check failing sets `fault__flag` and stops
 //!   the system, as a failed check stops a Lane program.
 //!
@@ -71,6 +73,8 @@ pub struct Step {
     pub priority: usize,
     /// Its member of `task_part` (LN-1301).
     pub part: usize,
+    /// An interrupt: released by `<task>__raise__flag`.
+    pub interrupt: bool,
     /// The state's starting value, when the step has one: the module's
     /// first input, and its result.
     pub state: Option<i128>,
@@ -140,15 +144,6 @@ pub fn synthesize_system(
         .map(|c| c.range.map(|(lo, hi)| Kind::Num(lo, hi)))
         .collect();
     for t in &system.tasks {
-        if t.interrupt {
-            return Err(refuse(
-                Span::default(),
-                format!(
-                    "`{}` is an interrupt, which the FPGA target doesn't build yet",
-                    t.name
-                ),
-            ));
-        }
         let Some(&index) = prog.func_index.get(&t.step.to_ascii_lowercase()) else {
             continue;
         };
@@ -269,6 +264,7 @@ pub fn synthesize_system(
             budget: t.budget,
             priority: t.priority,
             part: t.part,
+            interrupt: t.interrupt,
             state,
             item: t.on.is_some(),
         });
@@ -503,6 +499,10 @@ impl SystemDesign {
                     "on `{}`, at least {} tick(s) apart",
                     self.conns[c].name, s.separation
                 ),
+                _ if s.interrupt => format!(
+                    "an interrupt, by `{}__raise__flag`, at least {} tick(s) apart",
+                    s.task, s.separation
+                ),
                 _ => "never".to_string(),
             };
             let _ = writeln!(
@@ -539,8 +539,12 @@ impl SystemDesign {
                 (true, false) => {}
             }
         }
+        for s in self.steps.iter().filter(|s| s.interrupt) {
+            ports.push(format!("    input wire {}__raise__flag", s.task));
+        }
         for s in &self.steps {
             ports.push(format!("    output reg {}__overran__flag", s.task));
+            ports.push(format!("    output reg {}__late__flag", s.task));
         }
         ports.push("    output reg fault__flag".to_string());
         let _ = writeln!(v, "module {n} (\n{}\n);", ports.join(",\n"));
@@ -667,6 +671,14 @@ impl SystemDesign {
         let _ = writeln!(v, "    reg {t}__kill;");
         if s.every.is_some() {
             let _ = writeln!(v, "    reg {t}__released;");
+        } else {
+            let bits = counter_bits(s.separation);
+            let _ = writeln!(v, "    reg [{}:0] {t}__spacing_left;", bits - 1);
+            let _ = writeln!(v, "    reg {t}__ran;");
+        }
+        if s.interrupt {
+            let _ = writeln!(v, "    reg {t}__raised;");
+            let _ = writeln!(v, "    reg {t}__early;");
         }
         if s.state.is_some() {
             let p = &d.inputs[0];
@@ -788,8 +800,6 @@ impl SystemDesign {
             (None, Some(c)) => {
                 let cn = &self.conns[c].name;
                 let bits = counter_bits(s.separation);
-                let _ = writeln!(v, "    reg [{}:0] {t}__spacing_left;", bits - 1);
-                let _ = writeln!(v, "    reg {t}__ran;");
                 // A writer of the channel above this task in priority runs
                 // first at an instant, as on the VM (LN-506): this task
                 // waits while one is released and not done.
@@ -804,6 +814,13 @@ impl SystemDesign {
                     if writes && w.priority < s.priority {
                         if w.every.is_some() {
                             let _ = write!(first, " && !{}__released", w.task);
+                        }
+                        if w.interrupt {
+                            let _ = write!(
+                                first,
+                                " && !({0}__raised && {0}__spacing_left == 0 && !{0}__ran)",
+                                w.task
+                            );
                         }
                         let _ = write!(first, " && !{}__busy", w.task);
                     }
@@ -832,6 +849,49 @@ impl SystemDesign {
                 let _ = writeln!(v, "        end");
                 let _ = writeln!(v, "    end");
             }
+            _ if s.interrupt => {
+                // Raised by its flag; raised again while one waits, the
+                // two are handled once, and the health step is told
+                // (LN-1267).
+                let bits = counter_bits(s.separation);
+                let _ = writeln!(
+                    v,
+                    "    assign {t}__start = {t}__raised && {t}__spacing_left == 0 && !{t}__ran && !{t}__busy && !tick__flag && !fault__flag;"
+                );
+                let _ = writeln!(v, "    always @(posedge clock) begin");
+                let _ = writeln!(v, "        {t}__early <= 1'b0;");
+                let _ = writeln!(v, "        if (reset__flag) begin");
+                let _ = writeln!(v, "            {t}__raised <= 1'b0;");
+                let _ = writeln!(v, "            {t}__spacing_left <= {bits}'d0;");
+                let _ = writeln!(v, "            {t}__ran <= 1'b0;");
+                let _ = writeln!(v, "        end else begin");
+                let _ = writeln!(v, "            if ({t}__raise__flag) begin");
+                let _ = writeln!(
+                    v,
+                    "                if ({t}__raised && !{t}__start) {t}__early <= 1'b1;"
+                );
+                let _ = writeln!(v, "                {t}__raised <= 1'b1;");
+                let _ = writeln!(
+                    v,
+                    "            end else if ({t}__start) {t}__raised <= 1'b0;"
+                );
+                let _ = writeln!(v, "            if ({t}__start) begin");
+                let _ = writeln!(
+                    v,
+                    "                {t}__spacing_left <= {bits}'d{};",
+                    s.separation
+                );
+                let _ = writeln!(v, "                {t}__ran <= 1'b1;");
+                let _ = writeln!(v, "            end else if (tick__flag) begin");
+                let _ = writeln!(v, "                {t}__ran <= 1'b0;");
+                let _ = writeln!(
+                    v,
+                    "                if ({t}__spacing_left != 0) {t}__spacing_left <= {t}__spacing_left - {bits}'d1;"
+                );
+                let _ = writeln!(v, "            end");
+                let _ = writeln!(v, "        end");
+                let _ = writeln!(v, "    end");
+            }
             _ => {
                 let _ = writeln!(v, "    assign {t}__start = 1'b0;");
             }
@@ -844,6 +904,7 @@ impl SystemDesign {
         let _ = writeln!(v, "            {t}__deadline_left <= {dl_bits}'d0;");
         let _ = writeln!(v, "            {t}__budget_left <= {bud_bits}'d0;");
         let _ = writeln!(v, "            {t}__overran__flag <= 1'b0;");
+        let _ = writeln!(v, "            {t}__late__flag <= 1'b0;");
         if let Some(init) = s.state {
             let w = width_of(d.inputs[0].kind);
             let _ = writeln!(v, "            {t}__state <= {};", literal(w, init));
@@ -883,6 +944,17 @@ impl SystemDesign {
         let _ = writeln!(v, "                    {t}__kill <= 1'b1;");
         let _ = writeln!(v, "                    {t}__overran__flag <= 1'b1;");
         let _ = writeln!(v, "                end");
+        // A job still running, or not yet started, when the next tick
+        // comes: the circuit may differ from the VM (LN-2058).
+        let waiting = if s.every.is_some() {
+            format!(" || {t}__released")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            v,
+            "                if (({t}__busy && !{t}__done){waiting}) {t}__late__flag <= 1'b1;"
+        );
         let _ = writeln!(v, "            end");
         if s.state.is_some() {
             let _ = writeln!(
@@ -991,6 +1063,16 @@ impl SystemDesign {
             }
         }
         if self.health == Some(k) {
+            for s in self.steps.iter().filter(|s| s.interrupt) {
+                pushes.push((
+                    format!("{}__early", s.task),
+                    vec![
+                        "2'd2".to_string(),
+                        s.part.to_string(),
+                        "instant".to_string(),
+                    ],
+                ));
+            }
             for s in &self.steps {
                 pushes.push((
                     format!("{}__kill", s.task),

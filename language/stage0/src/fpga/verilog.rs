@@ -475,6 +475,16 @@ pub fn write(d: &Design) -> String {
             "// Divider of one bit a cycle (asked with --divider serial): {s}."
         );
     }
+    let (levels, at) = d.depth();
+    let _ = writeln!(
+        v,
+        "// Logic depth, estimated: {levels} level(s) at most, {} (a guide to the clock; nextpnr's report is the real one).",
+        match at {
+            Some(state) => format!("in {state}"),
+            None if seq => "in the cycle `start__flag` is set".to_string(),
+            None => "from the inputs to the result".to_string(),
+        }
+    );
     if has_fault {
         let _ = writeln!(
             v,
