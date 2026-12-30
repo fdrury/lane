@@ -4767,23 +4767,38 @@ source (LN-510); they are in the bakery, in the same units.
   while it persists, and saved with its seed in `target/lane-fuzz/`.
   A program the checker rejects is reduced and saved the same way: a
   generator bug, fixed in the generator, or a checker false rejection,
-  a finding. The checker's intervals are sharper than the generator's
-  in places, so a store it finds always outside its range (L0724) is
-  clamped (`minimum(maximum(e, LO), HI)`), and a view it finds always
-  past its array (L0726) takes the first element of each dimension it
-  indexes and one of each it keeps; both are counted, not reported.
+  a finding. What the generator guarantees (LN-1693): it tracks each
+  whole-number expression's interval with tight bounds for sums, differences, products, negations,
+  `minimum`, `maximum` and `absolute_value`, and for a quotient from the
+  corners of its operands (on each side of 0 when the divisor may be
+  either sign), and works out, with the engines' own arithmetic
+  (`semantics`), every expression the checker folds: literals, module
+  constants, capacities, and local constants that fold themselves. So a
+  constant's value is never constant arithmetic past 64 bits or a
+  division by 0 (L0625), a folded expression's interval is its one
+  value, and an argument or a store is never wholly outside its range by
+  intervals the generator can see. The checker's intervals are still
+  sharper in places (after stores, in loops), so a store or an argument
+  it finds always outside its range (L0724), including one in a
+  `write_output` hole, is clamped (`minimum(maximum(e, LO), HI)`), and
+  a view it finds always past its array (L0726) takes the first element
+  of each dimension it indexes and one of each it keeps; both are
+  counted, not reported. A seed fixes the generator's choices, not the
+  program: another commit's generator or checker makes another program
+  from it (LN-2302), so a failure is kept as the program saved with it.
   `cargo test` runs 200 seeds; `LANE_FUZZ_SEEDS=10000` (and
   `LANE_FUZZ_START`) runs more. Every disagreement fails the run: none
   is counted as known (the last three, LN-410, LN-430, and LN-433, are
   fixed). The oracle isn't independent where the engines share code
-  (certification.md 5). On 2,000 seeds (about 184,000 lines, 83 seconds with 8 threads), every
-  program checks cleanly (686 stores or views repaired in 518 programs),
-  52% run to their end and the rest stop at a run-time check (L1020 402,
-  L1002 311, L1001 134, L1009 71, L1017 25, L1015 8), the audit finds no
-  soundness failure, and no engine disagrees: 1,956 programs run natively
-  on Windows and on Linux. 44 aren't built natively (L0701): a nullable
-  proven present (LN-408, 39), and a for-each over a view its body
-  changes (5).
+  (certification.md 5). On 2,000 seeds (about 282,000 lines; 39 minutes
+  with 8 threads on a machine running other builds), every program
+  checks cleanly (1,674 stores or views repaired in 690 programs) but
+  76, which keep a failure the checker finds certain (L0726, L0727,
+  LN-1505) and aren't compared; of the 1,924 that run, 54% run to their end and the
+  rest stop at a run-time check (L1020 398, L1002 272, L1009 149, L1001
+  27, L1017 18, L1015 8, L1040 6); the audit finds no soundness failure,
+  and no engine disagrees: all 1,924 build and run natively on Windows
+  and on Linux.
 - **Test doubles** substitute alternative bodies at the `.liner`
   boundary through a test variant in the bakery. The kind is declared
   and enforced:
@@ -4809,7 +4824,10 @@ function on the shared IR (13.11), for one simple core:
   word a whole number. An instruction whose work grows with what it
   touches (a list, a fill, a collection's method, a text's search, a
   record's fields, a text's holes) costs once per item, by the sizes the
-  types give (LN-1305).
+  types give (LN-1305). A 128-bit number's sum, difference or negation
+  costs twice its opcode's cycles (two words), and its
+  product, quotient, `rem`, `mod` or conversion 128 times, one step per
+  bit of the routine it calls (LN-1579).
 - **The target gives the model** (LN-510, LN-1306): a bakery `target`
   block says how fast its core is, `cycles_per__microseconds: 100,` (a
   unit of time the recipes declare), and changes any opcode's cycles,

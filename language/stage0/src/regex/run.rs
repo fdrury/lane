@@ -4,6 +4,33 @@
 
 use super::{Captures, Inst, Program, SLOTS};
 
+// How many steps the searches that never backtrack have run on this
+// thread, for the tests that a search's work grows only linearly
+// (LN-2171): a count, unlike a time, is the same on a loaded machine.
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_step() {
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn count_step() {}
+
+/// The steps the searches that never backtrack have run on this thread:
+/// an instruction explored without reading, or a waiting thread tried
+/// against a character. Each happens at most once per instruction per
+/// position, so a search of `n` characters by a program of `k`
+/// instructions takes at most `2 * k * (n + 1)` steps.
+#[cfg(test)]
+pub(crate) fn steps() -> u64 {
+    STEPS.with(std::cell::Cell::get)
+}
+
 /// A backtracking search ran out of its budget of steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spent;
@@ -79,6 +106,7 @@ fn add(
             continue;
         }
         mark[pc as usize] = pos + 1;
+        count_step();
         match p.insts[pc as usize] {
             Inst::Jump(x) => stack.push(Frame::Explore(x)),
             Inst::Split(x, y) => {
@@ -151,6 +179,7 @@ pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Cap
             break;
         }
         for k in 0..now.pcs.len() {
+            count_step();
             let (pc, caps) = (now.pcs[k], now.caps[k]);
             if let Some(b) = &best {
                 if caps[0] > b[0] {

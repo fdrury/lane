@@ -327,8 +327,9 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 /// How long a native program may run: every generated program does a
-/// few thousand steps, so this is only a backstop.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// few thousand steps, so this is only a backstop against one that never
+/// ends, far above any wait a loaded machine makes (LN-2303).
+const TIMEOUT: Duration = Duration::from_secs(300);
 
 fn run_with_timeout(cmd: &mut std::process::Command) -> Ran {
     use std::io::Read;

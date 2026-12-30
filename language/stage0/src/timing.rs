@@ -11,7 +11,9 @@
 //! time (LN-510). An instruction whose work grows with what it touches (a
 //! list, a fill, a collection's method, a text's search, a record's
 //! fields, a text's holes) costs its opcode's cycles once per item, by
-//! the sizes the types give; everything else costs its cycles once. It is
+//! the sizes the types give; a 128-bit number's product, quotient or
+//! conversion costs its cycles once per bit, and its other arithmetic
+//! twice (LN-1579); everything else costs its cycles once. It is
 //! a model: a real core's table, and the cost of moving a large value,
 //! come with its target (LN-1305).
 //!
@@ -193,6 +195,10 @@ pub struct Why {
 
 /// A WCET in cycles, or why there is none.
 pub type Cycles = Result<u128, Why>;
+
+/// How many times its opcode's cycles a 128-bit product, quotient or
+/// conversion costs: its routine takes up to one step per bit (LN-1579).
+const WIDE_ROUTINE: u64 = 128;
 
 /// A loop's bound as the analysis used it.
 #[derive(Debug, Clone)]
@@ -838,6 +844,21 @@ impl<'a> Wcet<'a> {
                 .filter(|p| p.is_none())
                 .count() as u64)
                 .max(1),
+            // A 128-bit result (LN-1403, LN-1579): a sum, a difference or
+            // a negation works on its two words; a product,
+            // a quotient, `rem`, `mod` or a conversion calls a routine
+            // (`native/wide_runtime.rs`) of up to one step per bit.
+            Op::Binary(b) if self.ir.ty(at).present() == &Type::Wide => {
+                use crate::ast::BinOp::*;
+                match b {
+                    Mul | Div(_) | Rem | Mod => WIDE_ROUTINE,
+                    _ => 2,
+                }
+            }
+            Op::Negate if self.ir.ty(at).present() == &Type::Wide => 2,
+            Op::Convert(_) | Op::ProductConvert(_) if self.ir.ty(at).present() == &Type::Wide => {
+                WIDE_ROUTINE
+            }
             _ => 1,
         };
         let mut c = u128::from(self.costs.of(ir::opcode(op))) * u128::from(scale);
@@ -922,6 +943,30 @@ mod tests {
         ] {
             assert!(is_opcode(crate::ir::opcode(&op)), "{op:?}");
         }
+    }
+
+    #[test]
+    fn a_128_bit_product_costs_its_routine() {
+        // The same product in 64 bits and in 128 (LN-1579).
+        let w = wcets(
+            "constant TEN__COUNT_I := 10__count_i;
+
+function narrow__count_i(x__count_i range 0 .. 1_000__count_i) range 0 .. 10_000__count_i {
+    return x__count_i * TEN__COUNT_I;
+} end narrow__count_i;
+
+function wide__count_i(x__count_i range 0 .. 10_000_000_000_000_000_000__count_i) range 0 .. 100_000_000_000_000_000_000__count_i {
+    return x__count_i * TEN__COUNT_I;
+} end wide__count_i;
+",
+        );
+        let narrow = w["narrow__count_i"].clone().unwrap();
+        let wide = w["wide__count_i"].clone().unwrap();
+        let mul = u128::from(Costs::defaults().of("mul"));
+        assert!(
+            wide >= narrow + mul * (u128::from(WIDE_ROUTINE) - 1),
+            "{wide} {narrow}"
+        );
     }
 
     #[test]

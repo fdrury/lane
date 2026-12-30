@@ -83,7 +83,9 @@ fn session(exe: &Path, commands: &[&str]) -> Option<String> {
     let mut child = c.spawn().ok()?;
     let start = Instant::now();
     while child.try_wait().ok()?.is_none() {
-        if start.elapsed() > Duration::from_secs(120) {
+        // Only a backstop for a session that never ends: far above any
+        // wait a loaded machine makes (LN-2303).
+        if start.elapsed() > Duration::from_secs(600) {
             let _ = child.kill();
             break;
         }

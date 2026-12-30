@@ -5280,3 +5280,34 @@ fn patterns_match_the_vm() {
     let (src, expected) = crate::tests_patterns::cases_program();
     ok("patterns", &src, "main", &[], &expected);
 }
+
+/// A row and a column of a constant holding a view of a grid, read in
+/// place, passed to an array parameter (LN-1580): the row's steps are the
+/// view's, natively as on the VM.
+#[test]
+fn rows_of_a_held_view_pass_with_their_steps() {
+    let src = "constant FOUR__COUNT_I := 4__count_i;
+constant FIVE__COUNT_I := 5__count_i;
+constant EIGHT__COUNT_I := 8__count_i;
+constant TEN__COUNT_I := 10__count_i;
+
+function ends__count_i(xs__count_i[] range 0 .. 99__count_i) range 0 .. 9_999__count_i {
+    return (xs__count_i[first] * TEN__COUNT_I) + xs__count_i[last];
+} end ends__count_i;
+
+function corners__count_i(g__count_i[row:][col:] range 0 .. 99__count_i) range 0 .. 9_999_999__count_i {
+    constant H__COUNT_I := g__count_i[row: first + 1__count_i .. last][col: first + 1__count_i .. last];
+    return (ends__count_i(H__COUNT_I[row: first]) * TEN__COUNT_I * TEN__COUNT_I) + ends__count_i(H__COUNT_I[row: all][col: last]);
+} end corners__count_i;
+
+procedure main(void) {
+    variable grid__count_i[row: 3__count_i][col: 3__count_i] range 0 .. 99__count_i := { all := 0 };
+    grid__count_i[row: first + 1__count_i][col: first + 1__count_i] := FOUR__COUNT_I;
+    grid__count_i[row: first + 1__count_i][col: last] := FIVE__COUNT_I;
+    grid__count_i[row: last][col: last] := EIGHT__COUNT_I;
+    write_output(\"{corners__count_i(grid__count_i)}\\n\");
+    return;
+} end main;
+";
+    ok("held_view_rows", src, "main", &[], "4558\n");
+}

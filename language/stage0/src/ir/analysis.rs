@@ -252,7 +252,8 @@ pub(super) fn calls_procedure(stmts: &[Stmt], is_procedure: &dyn Fn(&str) -> boo
 
 /// For each function, which parameters may be passed a view with steps of
 /// its own: a view with a bracket after its first range, or a parameter,
-/// for-each item, or row of one that may be such a view. Calls are
+/// for-each item, constant holding a view, or row of one that may be such
+/// a view. Calls are
 /// followed until nothing changes.
 pub(super) fn strided_params(program: &Program) -> HashMap<String, Vec<bool>> {
     let funcs: Vec<&Function> = program
@@ -310,6 +311,15 @@ impl VisitMut for Collect<'_> {
         if let StmtKind::Context { each: Some(fe), .. } = &s.kind {
             if maybe_strided(&fe.array, self.vars) {
                 self.vars.insert(fe.item.norm.clone());
+            }
+        }
+        // A constant holding a view (LN-1103) that may have steps of its
+        // own: its rows and the constant itself may be passed on (LN-1580).
+        if let StmtKind::Decl(d) = &s.kind {
+            if let Some(Init::Expr(e)) = &d.init {
+                if maybe_strided(e, self.vars) {
+                    self.vars.insert(d.name.norm.clone());
+                }
             }
         }
         walk::walk_stmt(self, s);
