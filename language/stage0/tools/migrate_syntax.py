@@ -25,7 +25,9 @@ continuations, raw strings), and a literal that is a `format!`-style
 macro's format string is read with `{{`, `}}` and `{placeholder}`, so
 the Lane program inside it is what is migrated. Running it twice changes
 nothing: a routine already followed by `end` is left alone, and a bracket
-with no comma is already in the new form.
+with no comma is already in the new form. (The repository's few examples
+of the old forms, which show what L0220 and L0221 report, would be
+rewritten by a second run over it; run it on your own files.)
 
 Usage, from anywhere:
   python3 language/stage0/tools/migrate_syntax.py routine-ends [--check] FILE...

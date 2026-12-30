@@ -38,7 +38,7 @@ procedure colours__colours_status(void) {
     };
     variable line__text[80__count_i] := GREETING__TEXT;
     variable todo__count_i_queue[64__count_i] range 0 .. 99__count_i := {};
-    variable grid__character[x: 4__count_i, y: 3__count_i] := { all := "." };
+    variable grid__character[x: 4__count_i][y: 3__count_i] := { all := "." };
     variable status__colours_status := OK__COLOURS_STATUS;
     start loop_walk for symbol__character in line__text {
         max_seen__count_i := maximum(max_seen__count_i, digit_value__count_i(symbol__character));
@@ -57,7 +57,7 @@ procedure colours__colours_status(void) {
     found__flag_n := null;
     write_output("{max_seen__count_i} of {MAX__COUNT_I}, {{braces}}\n");
     write_output("{front__wheel_state.turns__count_i} turns\n");
-    write_output("{grid__character[x: first + 1__count_i, y: last]} here\n");
+    write_output("{grid__character[x: first + 1__count_i][y: last]} here\n");
     write_output("{digit_value__count_i(SEVEN__CHARACTER)}\n");
     write_output("{HALF__COUNT_F:column}\n");
     return status__colours_status;
