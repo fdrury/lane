@@ -1596,7 +1596,7 @@ and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
 Recommended: (a), which the coreutils need.
 
 #### LN-242: Arguments of different shapes
-- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); outcome options, `bare`, and lists of numbers are not built (LN-1854)
+- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); `bare` and lists of numbers built (7fe660a); outcome options are not built (LN-1854, LN-2146)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
 - Rules: R57, R80, R82, R38
 
@@ -1608,7 +1608,7 @@ from the left (`seq`); (b) declared alternative shapes. Recommended:
 (a).
 
 #### LN-243: Help, version, and usage errors
-- Status: fixed in part (a38546c): help, version and usage errors generated from the `command` declaration, with a free-text notes block, as decided (owner, 2026-11-26); `write_usage_error` is not built (LN-1854); `--version`'s form is LN-1858
+- Status: fixed (a38546c): help, version and usage errors generated from the `command` declaration, with a free-text notes block, as decided (owner, 2026-11-26); `write_usage_error` built (7fe660a); `--version`'s form is LN-1858
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.5, 4.8; related LN-185
 - Rules: R100
 
@@ -14004,18 +14004,18 @@ counts these as expected rejections.
 ## Declared commands build
 
 #### LN-1850: `argument_count()` and `argument(k)` are still there
-- Status: open, in part: 8 of the 36 coreutils tools that read their words with `argument(k)` now declare their command (`head`, `tee`, and in the migration of 2026-12-30 `pwd`, `sum`, `tac`, `dirname`, `basename`, `cat`; last commit 3ec8f52). The other 28 still read them, LN-2120; the built-ins stay until they are gone
+- Status: open, in part: 31 of the 36 coreutils tools that read their words with `argument(k)` now declare their command, and 9 of LN-2147's 10 (last: ef4f0d4). Left: `unexpand`, `printf`, `test`, `[`, `expr`, and `b2sum` (LN-2120); `join`, `fmt`, `pr`, `tail`, and `od` still call `argument` for a word's position (LN-2157). The built-ins stay until they are gone
 - Source: building LN-198, 2026-12-25
 - Rules: R45, R72; LN-163, LN-198
 
 LN-163 removes the two built-ins once `command` exists. `command` now
-exists, but they stay for now, for two reasons. Most coreutils tools
-(all but `head` and `tee`) still read their words with them. And the
-main procedure a command writes reads the words through them too. What
-is left: convert the other tools (a raw tool such as `echo` declares one
-positional list and no options, LN-1862), give the written code a
-built-in of its own that a program can't call, then make
-`argument_count()` and `argument(k)` an error that names `command`.
+exists, but they stay for now, for three reasons. Six coreutils tools
+still read their words with them (LN-2120), five declared tools still
+call `argument` for where a word stands (LN-2157), and the main
+procedure a command writes reads the words through them too. What is
+left: those tools, a built-in of the written code's own that a program
+can't call (LN-2153), then making `argument_count()` and `argument(k)`
+an error that names `command`.
 
 #### LN-1851: A command's own procedure has no static locals
 - Status: open
@@ -14082,7 +14082,7 @@ The changes from the proposal's section 4.2, to fit today's Lane:
   `--help` (LN-243).
 
 #### LN-1854: What isn't built of LN-242 and LN-243
-- Status: open, in part: all but two built (HASH1); fixed point and outcome options are left, LN-2146
+- Status: open, in part: all but two built (7fe660a); also value words, `adds`, and `chooses` (ebadcc0, 7090bf3); fixed point and outcome options are left, LN-2146
 - Source: building LN-198, 2026-12-25
 - Rules: R57, R82; LN-242, LN-243
 
@@ -14096,7 +14096,9 @@ characters and named text types as values (LN-2145); an option repeated
 into a list of numbers; an option that must be given, `missing "..."`
 (LN-2144); `bare`, a value that may be left off (`--color`, `-w`,
 LN-2143); and `write_usage_error(message)`, for a usage error the program
-finds itself (LN-2148). Not built yet:
+finds itself (LN-2148). Beyond the list: a choice option whose value names
+a member (LN-2154), options that add a word to a list (LN-2155), and
+options that choose a member of another field (LN-2157). Not built yet:
 - outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`);
 - fixed point (`_q`) as a value.
 Each is refused when written, with L1241, never ignored (LN-2146).
@@ -14748,46 +14750,29 @@ Found while converting coreutils to declared commands (LN-198, LN-1850),
 2026-12-30. Each tool is compared with GNU before and after; a tool with
 a case it can't keep is left on `argument(k)`.
 
-#### LN-2120: 28 coreutils tools still read their words with `argument(k)`
-- Status: open
+#### LN-2120: Coreutils tools that still read their words with `argument(k)`
+- Status: open, in part: 31 of the 36 declared (b82140c to ef4f0d4); 5 left, below
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-163, LN-198, LN-1850, LN-1854
 
-Declared so far: `head` and `tee` (dc58ea2), and `pwd`, `sum`, `tac`,
-`dirname`, `basename`, `cat` (this migration). The 28 still on
-`argument(k)`, and why each stays as it is:
-- `tr`, `echo`: options are read only before the first word (`tr o -d`,
-  `echo a -n`), which a declared command doesn't do: LN-2121.
-- `comm`: a second, different `--output-delimiter` is an error: LN-2122.
-- `uniq`: GNU's `--c` is ambiguous, and the names it isn't built with are
-  not declared: LN-2123.
-- `wc`: its files are kept by position and read after counting: LN-2127.
-- `yes`: a word of 9000 bytes, longer than a declared word: LN-2126.
-- `fold`, `fmt`, `tail`: a digit inside a cluster (`-sb3`, `-s7`, `-3c`)
-  is GNU's old `-N` number; a declared `obsolete` is a whole word
-  (LN-1861), so these aren't declared yet: LN-2125.
-- `factor`: `-12` is an option, which LN-1861 (a) reads as a number
-  (the case `factor -12` changes).
-- `cksum`: has no options built, and `-x` must be an invalid option; with
-  no options declared, a command reads `-x` as a file (LN-1862).
-- `tsort`: its own `--help=x` handling; with no options declared, a word
-  `--help=x` is read as a file.
-- `seq`, `printf`, `test`, `[`: each parses its words in its own way (the
-  negative numbers of `seq`, the formats of `printf`, the grammar of
-  `test`); left alone, as the brief says.
+Of the 36 tools LN-1850 counts, 31 now declare their command lines:
+`head` and `tee` (dc58ea2); `pwd`, `sum`, `tac`, `dirname`, `basename`,
+`cat` (the migration of 2026-12-30); and on this branch `cksum`, `tsort`,
+`yes`, `echo`, `comm`, `uniq`, `tr`, `fold`, `paste`, `cut`, `expand`,
+`wc`, `join`, `split`, `sort`, `nl`, `pr`, `fmt`, `factor`, `seq`, `od`,
+`tail`, and `numfmt` (b82140c to ef4f0d4). The five still on
+`argument(k)`, and why:
+- `printf`, `test`, `[`: any number of words of any length (`test_deep`
+  has 16,391), which a fixed-size list can't hold: LN-2159.
+- `unexpand`: `-t` and the older `-N` add stops to one list in order,
+  only `-t` implies `-a`, and GNU carries digits across words (`-1 -2` is
+  12): LN-2157.
 - `expr`: not touched (another agent owns it).
-- `cut`, `join`, `paste`, `expand`, `unexpand`, `nl`, `od`, `sort`,
-  `split`, `pr`, `numfmt`: an option takes a value that LN-1854 doesn't
-  build (a character as in `join -t CHAR` and `paste -d LIST`, a list of
-  numbers as in `expand -t LIST`, a named value as in `numfmt --from=si`,
-  a letter with a regex as in `nl -b p REGEX`, a bare value as in
-  `split --numeric-suffixes`), or it is an outcome option (`cut -b` with
-  `-c`/`-f`), each listed in LN-1854.
-Once the removal is possible, LN-1850 closes; the list shrinks as the
-decisions below are made.
+Of LN-2147's ten, `b2sum` is left. Once the removal is possible, LN-1850
+closes.
 
 #### LN-2121: `tr` and `echo` read options only before their first word
-- Status: decision needed (built as (b), HASH1: `options before operands;`, LN-2140)
+- Status: decision needed (built as (b), 7fe660a: `options before operands;`, LN-2140)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: R45, LN-198, LN-1854
 
@@ -14803,7 +14788,7 @@ cases. Recommended: (b): one clause, which covers exactly the tools that
 stop early.
 
 #### LN-2122: a repeated word option that must match, as `comm`'s delimiter
-- Status: decision needed
+- Status: decision needed (built as (b), c902f02: `--output-delimiter` is a small list of words, and comm.lane compares them)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1854
 
@@ -14817,7 +14802,7 @@ option was given, so the program checks it, as it checks anything else;
 program keeps its own message, and the command needs no new rule.
 
 #### LN-2123: A declared command knows only the names it declares
-- Status: decision needed (built as (a), HASH1: an `unsupported` block, LN-2142)
+- Status: decision needed (built as (a), 7fe660a: an `unsupported` block, LN-2142)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1854, LN-1859
 
@@ -14835,7 +14820,7 @@ generated parser knows the name, is ambiguous as GNU is, and writes the
 message; (b) keep such tools on `argument(k)`. Recommended: (a).
 
 #### LN-2124: A command with no options still writes `--help` hints
-- Status: fixed (HASH1: (b) every command has `--help`, LN-2141; (c) `hidden;`)
+- Status: fixed (7fe660a: (b) every command has `--help`, LN-2141; (c) `hidden;`)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: R100; LN-198, LN-1862
 
@@ -14853,7 +14838,7 @@ hint is true and `dirname --help` matches GNU's (this changes
 the first, and (c) for `pwd`.
 
 #### LN-2125: A digit inside a cluster is an old-style number
-- Status: fixed (HASH1: a digit in a cluster starts the `obsolete` number)
+- Status: fixed (7fe660a: a digit in a cluster starts the `obsolete` number)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1861, LN-241
 
@@ -14868,7 +14853,7 @@ as GNU's `getopt` reads it. Recommended: (b), when the three are
 converted.
 
 #### LN-2126: A declared word is at most 4096 bytes, and `yes` needs longer
-- Status: decision needed
+- Status: decision needed (built as (c), 264f58f: `yes` declares its own word of 16,384 bytes)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1852, LN-1859
 
@@ -14883,7 +14868,7 @@ larger record for the declared words. Recommended: (b), which LN-1852
 already recommends.
 
 #### LN-2127: `wc` keeps its files by position, and the list is too big to pass
-- Status: open
+- Status: decision needed (built as (c), dde5418: wc reads each file by its name)
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: R37, LN-1852
 
@@ -14902,7 +14887,7 @@ Found while building the rest of LN-1854 and the choices of LN-2121 to
 LN-2125, and converting the coreutils tools they unblock, 2026-12-30.
 
 #### LN-2140: Where a command reads options is one clause, `options`
-- Status: decision needed (built as (a), HASH1)
+- Status: decision needed (built as (a), 7fe660a)
 - Source: building LN-2121 and LN-2124, 2026-12-30
 - Rules: R1, R45; LN-1860, LN-2121, LN-2124
 
@@ -14926,7 +14911,7 @@ the first operand. Recommended: (a): each way reads as one sentence, and
 none is implicit.
 
 #### LN-2141: Every command now has `--help` and `--version`
-- Status: fixed (HASH1)
+- Status: fixed (7fe660a)
 - Source: building LN-2124, 2026-12-30
 - Rules: R100; LN-1862, LN-2124
 
@@ -14942,7 +14927,7 @@ missing operand` alone). A positional field may be `hidden;`, LN-2124
 (c), left out of the usage line.
 
 #### LN-2142: GNU's options not built yet are `unsupported`, by name
-- Status: decision needed (built as (a), HASH1)
+- Status: decision needed (built as (a), 7fe660a)
 - Source: building LN-2123, 2026-12-30
 - Rules: R100; LN-2123
 
@@ -14965,7 +14950,7 @@ and `argparse` have hidden arguments (`hide = true`, `help=SUPPRESS`)
 that the program then refuses itself. Recommended: (a).
 
 #### LN-2143: `bare`: a value that may be left off
-- Status: decision needed (built as (a), HASH1)
+- Status: decision needed (built as (a), 7fe660a)
 - Source: building LN-1854, 2026-12-30
 - Rules: R82; LN-243, LN-1854
 
@@ -14982,7 +14967,7 @@ bare takes the next word when it isn't an option, as `argparse`'s
 (a). Recommended: (a).
 
 #### LN-2144: An option that must be given says its words, `missing`
-- Status: decision needed (built as (a), HASH1)
+- Status: decision needed (built as (a), 7fe660a)
 - Source: building LN-1854, 2026-12-30
 - Rules: R82, R100; LN-1854, L1243
 
@@ -15006,7 +14991,7 @@ message; GNU's tools check by hand. Recommended: (a): the words are the
 tool's own, and nothing is required by accident.
 
 #### LN-2145: A character or a named text from the command line is ASCII
-- Status: decision needed (built as (a), HASH1)
+- Status: decision needed (built as (a), 7fe660a)
 - Source: building LN-1854, 2026-12-30
 - Rules: R100; LN-170, LN-1854
 
@@ -15034,7 +15019,7 @@ L1241 when written. `cut` can be declared without them: three nullable
 words, and its own checks through `write_usage_error`, in GNU's order.
 
 #### LN-2147: Ten more tools read `argument(k)` through common code
-- Status: open
+- Status: open, in part: 9 of the 10 declared (55461dc, 53ed612, 3b0e733); `b2sum` checks `-l` as GNU does, as it reads it, before a later bad option, which a declared command can't
 - Source: converting coreutils to declared commands, 2026-12-30
 - Rules: LN-1850, LN-2120
 
@@ -15058,3 +15043,226 @@ main procedure's name before `__`. A file with two main procedures that
 take commands, under different names, gets the first name in both.
 Expected: each main procedure's own name, once the process gives the
 program its name (LN-163).
+
+#### LN-2149: The written parser's names could clash with a program's
+- Status: fixed (ebadcc0)
+- Source: converting `split`, 2026-12-30
+- Rules: R28, R97; LN-198
+
+The code a command writes had parameters and locals with plain names,
+`letters__text`, `word__byte`, `program__text`, `message__text`, and
+more. Names ignore case and may not shadow a global (L0607), so `split`'s
+constant `LETTERS__TEXT` was refused at its main procedure, a line that
+names neither. Fixed: every name the parser and its routines declare
+starts with `command_`, as their routines' names already did, so a
+program's own names never meet them. A test declares the old names as
+constants.
+
+#### LN-2150: A command with an error left `write_usage_error` undeclared
+- Status: fixed (ebadcc0)
+- Source: converting `pr`, 2026-12-30
+- Rules: LN-2148
+
+When a command's declaration had an error (L1242 for a bad name), no
+main procedure was written for it, and neither was `write_usage_error`.
+So each call in the program added a second error, L0605
+"`write_usage_error` is not declared", that hid the first. Fixed: the
+routine is written whenever a main procedure takes a command, so the
+declaration's own error is the only one.
+
+#### LN-2151: A control character in a default or `bare` value broke the parser
+- Status: fixed (ebadcc0)
+- Source: converting `pr`, 2026-12-30
+- Rules: LN-211, LN-2143
+
+`bare "\e";` (or a default holding a tab other than `\t`) was written
+into the parser's code as the raw byte, which the lexer refuses, so the
+build stopped with L1259, an internal error. Fixed: the parser writes
+every escape the lexer reads (`\r`, `\a`, `\b`, `\e`, `\f`, `\v`, as
+well as `\n`, `\t`, `\\`, and `\"`). Left: a recipe's text has no escape
+for the byte 0, so `bare "\0";` can't be written; `pr` writes its own
+value instead.
+
+#### LN-2152: The command grammar had an LL(1) conflict
+- Status: fixed (ebadcc0)
+- Source: the grammar test, 2026-12-30
+- Rules: R1; LN-2142
+
+7fe660a added `unsupported { short "-z"; }` to grammar.md as a second
+alternative that starts with `{`, beside `notes { "..."; }`, so the
+grammar was no longer LL(1), and `tests/grammar.rs` failed (it wasn't run
+before that commit). Fixed: one alternative, `"{" { text_literal ";" |
+name text_literal ";" } "}"`; the checker tells a `notes` line from an
+`unsupported` name, as it tells the other clauses apart.
+
+#### LN-2153: A word longer than 65,536 bytes stops every declared tool
+- Status: open
+- Source: converting `tr`, `seq`, and `printf`, 2026-12-30
+- Rules: R45; LN-1850, LN-1859
+
+The written parser reads each word with `argument(k)`, which stops with
+L1011 for a word longer than 65,536 bytes. So `tr`, `seq`, and every
+other declared tool now stop with a run-time error where GNU takes the
+word, and where a declared word that is too long gets a usage error
+("argument longer than 4096 bytes for -d") only up to that size.
+Options: (a) as now; (b) a built-in only the written parser can call that
+gives a word's length, so any longer word is the usage error (LN-1850
+already wants the parser to have built-ins of its own); (c) raise
+`argument`'s limit. Recommended: (b).
+
+#### LN-2154: A choice option may take a value that names a member
+- Status: decision needed (built as (a), ebadcc0)
+- Source: converting `numfmt`, 2026-12-30
+- Rules: LN-1854, LN-241
+
+`numfmt --to=si`, `--from`, `--round`, and `--invalid` take a word from a
+fixed list, read by GNU's `argmatch`: the word itself, else the start of
+one entry (`--to=iec-` is `iec-i`; `--to=i` is ambiguous). GNU checks it
+as the option is read, so `numfmt --to=x --bogus 1` reports `--to`, not
+`--bogus` (case `numfmt_order`); a word the program checks after parsing
+can't. As built, (a): a choice option with names of its own, whose
+members list the words that name them:
+
+    option to__scale {
+        long "--to";
+        placeholder "UNIT";
+        default NONE__SCALE;
+        NONE__SCALE { value "none"; }
+        SI__SCALE { value "si"; short "-k"; }
+    }
+
+A member may also have options of its own, as `ls -l` is
+`--format=long`; the last one given wins. A bad word is GNU's report,
+"invalid argument 'x' for '--to'" or "ambiguous argument", "Valid
+arguments are:" and the words, a member's words on one line, and the Try
+line. Misuse is L1253. Options: (a) as built; (b) a word option and a
+check in the program, as before (loses `numfmt_order`); (c) a separate
+`values { "si" SI__SCALE; }` block. Compared: `argparse` has
+`choices=[...]`, checked as read ("invalid choice"); `clap` has
+`value_parser` and `ValueEnum`; Go's `flag` and GNAT's `Command_Line`
+leave it to the program. Recommended: (a): the words sit with the
+member they choose, as a member's options do.
+
+#### LN-2155: Options that add a word of their own to a list, `adds`
+- Status: decision needed (built as (a), ebadcc0)
+- Source: converting `od`, 2026-12-30
+- Rules: LN-1854
+
+GNU's `od -x` is `od -t x2`, and the formats are written in the order
+given, letters and `-t` together (`od -x -c` differs from `od -c -x`).
+Separate flags and a list lose that order. As built, (a): on a list of
+words, `adds "x2" { short "-x"; }` makes `-x` add `x2` to the list, in
+order with the option's own values; `--help` writes "same as -t x2"
+unless the block has a `help`. Misuse is L1254. Options: (a) as built;
+(b) each letter a member of a choice with its word, which keeps only the
+last; (c) leave `od` on `argument(k)`. Compared: `argparse`'s
+`action="append_const"` with a shared `dest` is exactly this; `clap` and
+Go's `flag` leave it to the program. Recommended: (a).
+
+#### LN-2156: An option with only `obsolete` has no name
+- Status: fixed (ebadcc0)
+- Source: converting `split` and `fmt`, 2026-12-30
+- Rules: LN-1861
+
+GNU's `split -3` and `fmt -72` are older forms of `-l 3` and `-w 72`
+that GNU treats apart from the option (`fmt -s7` is refused, `-w` is
+not). Each needed an option of its own, and an option needed a name, so
+both tools named it `-0`, which `--help` then listed. Fixed: an option
+with `obsolete` and no `short` or `long` is read only as `-5`, and
+`--help` writes it as GNU does, `-WIDTH` (its placeholder).
+
+#### LN-2157: The order of two different options, and `argument(k)` in declared tools
+- Status: decision needed (built as (b), 7090bf3; `join`, `fmt`, and `pr` still read words, (c) not built)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1850, LN-2120
+
+A record keeps each option's last value, not which of two options came
+last. Where GNU cares, a tool couldn't be declared, or read the words
+again:
+- `tail`: `-n 5 -c 3` counts bytes, `-c 3 -n 5` lines (declared with (b),
+  b39d47e; it still reads `argument(0)` for the older `+3` and `-3c`
+  forms, which count only as the first word).
+- `md5sum` and the other digests: `-t --tag` works, `--tag -t` is an
+  error (with (b), 3b0e733, they no longer read the words again).
+- `unexpand`: `-t` and the older `-N` add stops to one list in order, and
+  only `-t` implies `-a`; GNU also carries digits across words (`-1 -2`
+  is 12), so it is not converted.
+- `od`: GNU's error names `-w` or `--width` as given; od.lane looks.
+- `join`: GNU's "missing operand after 'X'" names the last word, which
+  can be an option; join.lane reads it with `argument`.
+- `fmt`: the older `-WIDTH` counts only as the first word; fmt.lane
+  checks `argument(0)`.
+- `pr`: a `+FIRST_PAGE` operand counts only before `--`; pr.lane looks for
+  the `--`.
+Options: (a) as now; (b) an option that also chooses a member of
+another choice field when given (`--tag` choosing `BINARY__SUM_MODE`,
+`-c` choosing `BYTES__TAIL_UNIT`), so the last one given wins; (c) a
+field that holds the position of an option's last word. As built, (b):
+
+    option unit__tail_unit { default LINES__TAIL_UNIT; }
+    option lines__tail_words { short "-n"; chooses LINES__TAIL_UNIT; }
+    option bytes__tail_words { short "-c"; chooses BYTES__TAIL_UNIT; }
+
+The member belongs to one choice option of the command, which then needs
+no options of its own; misuse is L1255. Compared: `getopt_long` callers
+set two variables in one `case`; `argparse` needs a custom `Action`;
+`clap` has `overrides_with`, which forgets the other value. Recommended:
+(b) for the first three; the rest need the words' positions, (c).
+
+#### LN-2158: What changed in the converted tools where no compare case looks
+- Status: open
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1859, LN-2120
+
+Every case of `tests/compare.sh` still matches GNU. What changed where no
+case looks, tool by tool:
+- All: `--help` and `--version` now work; a word is at most its record's
+  size (4096 bytes for a file name), and a list at most its count (1024
+  files), each past that a usage error; the parser reports an unknown
+  option before any value the program checks, so with two errors the one
+  reported can differ from GNU's (`sort -k0 -x` reports `-x`).
+- `echo`: at most 1024 words of 4096 bytes. `yes`: at most 256 words,
+  each at most 16,384 bytes. `paste -s`: at most 1024 files (was 4096).
+- `tr`: a set longer than 65,536 bytes stops with L1011 (LN-2153).
+- `fold`: `-w0 -w5` is taken (GNU too), and a width out of range lacks
+  GNU's ": Numerical result out of range".
+- `cut`: `-f1 -f1 -f1` says "--fields given more than 2 times", not GNU's
+  "only one list may be specified".
+- `nl`: only the last `-b`, `-h`, `-f`, `-w`, or `-n` is checked, so
+  `nl -b x -b a` runs where GNU stops.
+- `split`: `-3a5` is refused ("option -a after digits is not supported
+  yet"); `-3d -x` gives decimal suffixes, GNU hex.
+- `join`: `-2 2 -j 1` says "incompatible join fields 0, 1", GNU "1, 0".
+- `sort`, `nl`, `factor`: declare `-0` as `unsupported` so that `-5` is
+  an invalid option as in GNU, not an operand (LN-1861); `-0` itself now
+  says "not supported yet".
+- `seq`: `-.5` is "invalid option -- '.'" (GNU takes it; Lane has no
+  decimals yet, LN-182).
+- `wc`: more than 1024 files is an error (the rest were ignored before).
+- `od`: each letter's word starts with a newline (`"\nx2"`), so od.lane
+  can tell a letter from `-t`; so `-t $'\nx2'` is taken as `-x`. Several
+  faults on one line: unknown options first, then `-A`, `-w`, `-t`.
+- `numfmt`: `--padding`, `--field`, `--from-unit`, and the other values
+  but the four choices are checked after the line is read, so
+  `--from-unit=x --bogus` reports `--bogus`; only the last `--padding` is
+  checked; `---debug` is unrecognized (a declared long name has two
+  dashes).
+- `tail`: `-f`, `-F`, `-s`, `-z` say "option -f is not supported yet";
+  the hidden `---disable-inotify` is unknown; `--help` lists `-NUM`,
+  `-l`, `-b`.
+Options: (a) keep these, each listed in the tool's README row; (b) fix
+each in the tool or the command. Recommended: (b) for `nl` (a list
+checks every value) and `join` (the message), (a) for the rest.
+
+#### LN-2159: `printf`, `test`, and `[` need words without a size
+- Status: open
+- Source: converting `printf`, `test`, and `[`, 2026-12-30
+- Rules: LN-1852, LN-2126
+
+These take every word as it is (`options none;` would read them), but
+any number of words of any length: `test_deep` gives 16,391 words, and
+`printf_long_argument` a word of 65,536 bytes. A declared list is a
+record of fixed size (1024 words of 4096 bytes is 4 MB), so these stay on
+`argument(k)`. Options: (a) as now; (b) a positional list that is a view
+of the process's words, with no copy and no limit, as LN-1852 (b)
+proposes. Recommended: (b).
