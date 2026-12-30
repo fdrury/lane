@@ -484,12 +484,10 @@ pub fn synthesize(
     if let Some(mhz) = options.clock_mhz {
         let budget = clock_budget(mhz, &options.part);
         let crit = depth::critical(&machine);
-        if crit.levels > budget
-            && crit.division
-            && !options.serial_divider
-            && !machine.states.is_empty()
-        {
-            // The deepest path is a divider: one bit a cycle instead.
+        if crit.levels > budget && crit.division && !options.serial_divider {
+            // The deepest path is a divider: one bit a cycle instead. A
+            // design with no loop gets a clock, `start__flag` and
+            // `done__flag`, as an HLS tool gives a function latency.
             let serial = Options {
                 serial_divider: true,
                 ..options.clone()
@@ -501,12 +499,19 @@ pub fn synthesize(
                     .to_string(),
             );
         }
-        if !machine.states.is_empty() {
-            let splits = pipeline::meet(&mut machine, budget);
-            if splits > 0 {
-                timing.push(format!(
-                    "{splits} cycle(s) split in two with registers between, each such pass a cycle longer"
-                ));
+        // A design with no loop that misses the target becomes one that
+        // takes a cycle a split, with `start__flag` and `done__flag`.
+        let was_comb = machine.states.is_empty();
+        let splits = pipeline::meet(&mut machine, budget);
+        if splits > 0 {
+            timing.push(format!(
+                "{splits} cycle(s) split in two with registers between, each such pass a cycle longer"
+            ));
+            if was_comb {
+                timing.push(
+                    "the design has no loop, so the splits give it a clock, `start__flag` and `done__flag`"
+                        .to_string(),
+                );
             }
         }
         timing.push(clock_verdict(&machine, mhz, &options.part));

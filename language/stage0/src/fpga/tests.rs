@@ -1789,19 +1789,70 @@ fn a_clock_target_makes_a_deep_divider_serial_and_names_what_misses() {
         &clocked(40.0),
         &vecs,
     );
-    // A design with no loop keeps its timing: the miss is reported,
-    // with where it is and what takes it.
+    // A design with no loop gets a clock for its serial divider; a
+    // miss names where it is and what takes it.
     let src = "function ratio__count_i(a__count_i range 0 .. 60_000__count_i, b__count_i range 1__count_i .. 250__count_i)
         range 0 .. 60_000__count_i {
     return (a__count_i / b__count_i).round_toward_zero();
 } end ratio__count_i;
 ";
+    let plain = design(src, None, "ratio__count_i").unwrap();
+    assert!(!plain.sequential());
     let d = design_with(src, None, "ratio__count_i", &clocked(50.0)).unwrap();
-    assert!(!d.sequential());
+    assert!(d.sequential());
+    let v = d.verilog();
+    assert!(v.contains("one bit a cycle (as `--divider serial`)"), "{v}");
+    let mut vecs = Vec::new();
+    for (a, b) in [(0, 1), (60_000, 1), (59_999, 250), (1_234, 7)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general(
+        "clock_ratio",
+        src,
+        None,
+        "ratio__count_i",
+        &clocked(50.0),
+        &vecs,
+    );
+    let d = design_with(src, None, "ratio__count_i", &clocked(500.0)).unwrap();
     let t = d.timing.last().unwrap();
     assert!(t.contains("so the estimate misses it"), "{t}");
-    assert!(t.contains("the whole design, which has no loop"), "{t}");
-    assert!(t.contains("a division of a"), "{t}");
+}
+
+#[test]
+fn a_clock_target_gives_a_design_with_no_loop_a_clock() {
+    // About a dozen levels: a product, a sum, a comparison and a
+    // subtraction; 60 MHz on an iCE40 UP5K allows 2.
+    let src = "function graded__count_i(x__count_i range 0 .. 255__count_i, y__count_i range 0 .. 255__count_i)
+        range 0 .. 2_000__count_i {
+    constant SUM__COUNT_I := (x__count_i * 7__count_i) + y__count_i;
+    start context_big if SUM__COUNT_I > 1_000__count_i {
+        return SUM__COUNT_I - 1_000__count_i;
+    } end context_big;
+    return SUM__COUNT_I;
+} end graded__count_i;
+";
+    let plain = design(src, None, "graded__count_i").unwrap();
+    assert!(!plain.sequential());
+    let d = design_with(src, None, "graded__count_i", &clocked(60.0)).unwrap();
+    let v = d.verilog();
+    assert!(d.sequential(), "{v}");
+    assert!(v.contains("the splits give it a clock"), "{v}");
+    assert!(d.depth().0 < plain.depth().0, "{v}");
+    let mut vecs = Vec::new();
+    for (x, y) in [(0, 0), (255, 255), (143, 0), (142, 9), (100, 255)] {
+        vecs.push(vec![Arg::N(x), Arg::N(y)]);
+    }
+    if let Some(c) = compare_general(
+        "clock_comb",
+        src,
+        None,
+        "graded__count_i",
+        &clocked(60.0),
+        &vecs,
+    ) {
+        assert!(c[0] >= 2, "{c:?}");
+    }
 }
 
 #[test]
