@@ -1519,3 +1519,30 @@ fn a_link_s_ends_agree() {
         ["L1363: `ecus::engine_test` runs `ecus::brake` with `ecus::engine`, and no link joins them"]
     );
 }
+
+/// The brake-by-wire example (LN-1360, LN-2164): two ECUs' programs,
+/// joined by links, each checking on its own, run together by the pedal
+/// ECU's test program as `brake_by_wire.expected` says.
+#[test]
+fn the_brake_by_wire_example_runs_as_expected() {
+    let dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/examples/brake-by-wire");
+    if !dir.is_dir() {
+        return;
+    }
+    for which in ["pedal", "brakes"] {
+        let l = load_linked(&dir, which);
+        assert!(l.diags.is_empty(), "{which}: {:#?}", l.diags);
+    }
+    let t = load_linked(&dir, "pedal_test");
+    assert!(t.diags.is_empty(), "{:#?}", t.diags);
+    assert_eq!(t.tests.as_deref(), Some("ecus::pedal"));
+    let system = t.system.as_ref().unwrap();
+    assert_eq!(system.partners[0].system.program, "ecus::brakes");
+    // Two links between the two programs; the third goes outside.
+    assert_eq!(system.routes.len(), 2);
+    let expected = std::fs::read_to_string(dir.join("brake_by_wire.expected"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert_eq!(run_entry(&t, "braked").unwrap(), expected);
+}

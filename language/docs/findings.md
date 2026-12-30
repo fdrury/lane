@@ -12063,6 +12063,19 @@ exact and the same on every machine; (b) a bound far above any load,
 which then shows only a search that never ends; (c) run it alone, apart
 from the parallel tests. Recommended: (a).
 
+#### LN-2172: A failed check in the program run beside is shown in the tested program's files
+- Status: open
+- Source: links build, 2026-12-30; LN-2164
+- Rules: R100; LN-2164
+
+A test program run `with` another program runs that program's steps
+on a VM of its own, compiled on its own, so a run-time error in them
+(a failed check, L1001 and the like) carries a place in that program's
+files. The run reports it as any error of the run, against the files
+of the test program and the program it tests, so the line shown is
+the right line number of the wrong file. Expected: the error names the
+other program's file, as `lane run` of that program would.
+
 ## Text type build
 
 Found while building text as its own type, with `.capacity()` and
