@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1753 | 103 | 20 | 68 | 215 | 7 | 1 | 2 | 416 |
+| Language design | 001-1943 | 104 | 21 | 66 | 219 | 7 | 1 | 2 | 420 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -83,7 +83,7 @@ sits in the section where it was registered, whatever its ID):
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1900 | 2 | 9 | 0 | 0 | 0 | 0 | 0 | 11 |
-| **Total** | | **352** | **89** | **119** | **517** | **9** | **1** | **4** | **1091** |
+| **Total** | | **353** | **90** | **117** | **521** | **9** | **1** | **4** | **1095** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4653,7 +4653,7 @@ where only the operands' types decide, but a surprise beside (c)'s
 rule). Recommended: (a).
 
 #### LN-1753: A `range ?` local holding a 64-bit product beyond 64 bits is L0723
-- Status: decided (owner, 2026-12-29): (b), a `range ?` local whose calculated range passes 64 bits becomes 128 bits, and the arithmetic stored into it widens as LN-1572 does
+- Status: fixed (8250b96): a `range ?` local whose calculated range passes 64 bits and fits 128 holds 128 bits, and the whole calculation stored into it is done in 128 (LN-1572, LN-1745), on both engines; one calculated beyond 128 bits is L0723 (decided by the owner, 2026-12-29: (b))
 - Source: building LN-1573, 2026-12-25
 - Rules: R86, R98; LN-1570, LN-1572
 
@@ -4666,7 +4666,17 @@ and the local is L0723 ("wider than 64 bits"), while a declared 128-bit
 range would take it exactly. Options: (a) as now: declare the range;
 (b) a `range ?` local whose calculated range passes 64 bits becomes 128
 bits, and the arithmetic stored into it widens as LN-1572 does.
-Recommended: (b), which completes LN-1570 and LN-1572 together.
+Recommended: (b), which completes LN-1570 and LN-1572 together. Built
+(b): the types come before the ranges, so the ranges calculate a 64-bit
+`range ?` local that fails again with every calculation exact and name
+those whose range fits 128 bits (`Report::widen`), and the program is
+checked again from the start with them held in 128 bits
+(`check_parsed_in`); `p__count_i` above holds the exact product of any
+two 64-bit numbers, a running total of such products in a bounded loop
+works too, and a local computed from one takes 128 bits (LN-1570).
+Stored into a declared 64-bit range it is checked there (L1020), and
+where only 64 bits will do (an index) it is L0866, as any 128-bit value.
+A range calculated beyond 128 bits is L0723, naming the range (LN-1940).
 
 #### LN-1573: A fixed-point value stays within 64 bits
 - Status: fixed (a3da725): a fixed-point range beyond 64 bits of steps is held in 128 bits on both engines: stored, summed, compared, rescaled (a conversion, exact in 256 bits, LN-1574), shown, made a float and range-checked (decided by the owner, 2026-12-25: (b))
@@ -4684,8 +4694,65 @@ until a program needs it. Built (b): `variable total__metres_q range
 `617283945061728394506.25` on both engines; a product or quotient
 rescales exactly (LN-1746).
 
+#### LN-1940: A 128-bit `range ?` local whose calculated range passes 128 bits
+- Status: decision needed (built as (a))
+- Source: building LN-1753, 2026-12-29
+- Rules: R86, R98; LN-1570, LN-1753
+
+A 64-bit `range ?` local whose calculated range passes 64 bits was
+L0723; one held in 128 bits (LN-1570) had no such limit: with `a` and
+`b` declared 128 bits wide, `variable p__count_i range ? := a__count_i *
+b__count_i;` compiled, and stopped at run time (L1009) when a product
+passed 128 bits. Built: (a) one rule at both widths, so a range
+calculated beyond 128 bits is L0723 ("the calculated range of
+`p__count_i`, 0 to ..., is wider than 128 bits"), and a program that
+compiled before may now need a declared range there (its stores are then
+checked, L1020, and the arithmetic stops past 128 bits, L1009). Options:
+(a) as built; (b) as before for a 128-bit local: no limit on its range,
+a value past 128 bits stops when the program runs. Ada declares every
+object's range; SPARK proves no overflow when compiling. Recommended:
+(a), one rule for both widths, found when compiling.
+
+#### LN-1941: A fixed-point bound written as a decimal whose digits pass 128 bits is "not a number"
+- Status: open
+- Source: building LN-1746, 2026-12-29
+- Rules: R70, R108; LN-108, LN-1573
+
+`range -85_000_000_000_000_000_000_000_000_000_000_000_000.0__count_q ..
+85_000_000_000_000_000_000_000_000_000_000_000_000.0__count_q delta 0.5`
+is L0305 ("it isn't a number") and L0722, though 8.5 × 10^37 at delta
+0.5 is 1.7 × 10^38 steps, within 128 bits: `fixed::exact` reads the
+decimal's digits with its fraction (`850...0` over 10) as one 128-bit
+number, which overflows. Written whole (`85_000_..._000__count_q`) it
+works. Fix: read the whole and fractional parts apart, so any bound whose
+steps fit 128 bits is read, and say a number too large is too large.
+
+#### LN-1942: L0723's "wider than 64 bits" showed the range as "-unbounded to unbounded"
+- Status: fixed (8250b96): the range calculated is shown, taken before the local is marked unbounded
+- Source: building LN-1753, 2026-12-29
+- Rules: R98
+
+`variable p__count_i range ? := a__count_i * b__count_i;` with a product
+below 2^100 said "the calculated range of `p__count_i`, -unbounded to
+unbounded, is wider than 64 bits": the message was written after the
+failure had made the range unbounded. It shows the range calculated now
+(with LN-1753 such a local holds 128 bits; the message is for a range
+beyond what a local holds).
+
+#### LN-1943: A 64-bit value converted into a 128-bit name stopped on the VM but not natively
+- Status: fixed (8250b96): the VM converts a 64-bit value in 128 bits where the conversion's type is 128 bits (`WideConvert`, as `WideBinary`), as native code does
+- Source: building LN-1746, 2026-12-29
+- Rules: R25, R86; LN-1572, LN-1574
+
+`variable m__metres_i range 0 ..
+90_000_000_000_000_000_000_000__metres_i := k__kilometres_i;` with `k`
+64 bits wide and 8 × 10^18: LN-1572 types the conversion 128 bits, and
+native code did it in 128 bits (8 × 10^21), but the VM converted a 64-bit
+value in 64 bits and stopped with L1009, so the engines disagreed. No
+test converted a 64-bit value straight into 128 bits; one does now.
+
 #### LN-1746: A 128-bit fixed-point product must fit 128 bits before it is rescaled
-- Status: decided (owner, 2026-12-29): (b), the product and its rescaling fused, exact inside, so only the rounded result must fit; at 64 bits too, for consistency
+- Status: fixed (8250b96): a fixed-point product converted where it is stored is one operation, `(a * b * num + add) / den` exact inside (five words) and rounded once, so only the result must fit, at 64 bits and 128, on the VM (`semantics::product_convert`) and natively (one `imul` and the inline conversion when the product fits 64 bits, else the routine `product_convert`) (decided by the owner, 2026-12-29: (b))
 - Source: building LN-1573, 2026-12-25
 - Rules: R86, R70; LN-108, LN-1573, LN-1574
 
@@ -4698,7 +4765,14 @@ the same rule as 64-bit fixed point; (b) the product and its rescaling
 fused, exact in 384 bits, so only the rounded result must fit, as Ada's
 fixed-point multiply gives a `universal_fixed` converted once (and GCC's
 `_Fract` arithmetic widens internally). Recommended: (a); (b) changes
-the 64-bit rule too, for consistency.
+the 64-bit rule too, for consistency. Built (b): a new instruction,
+`product_convert`, takes the two stored numbers and the conversion; only
+the product straight inside the conversion is fused (in `(a * b) + (c *
+d)` each product is an intermediate that fits its width). At delta
+0.001, `(a__count_q * b__count_q).round_nearest_even()` of
+2_000_000_000.5 and 1_999_999_999.5 into delta 0.5 gives
+4000000000000000000.0 (it stopped with L1009); every rounding agrees
+with exact fractions, at 64 bits and 128, on both engines.
 
 #### LN-1574: A 128-bit unit conversion's product must fit 128 bits
 - Status: fixed (f7e2c89): a 128-bit conversion `(x * num + add) / den` is exact inside, its product in 256 bits, rounded once; only the result must fit 128 bits, on the VM (`semantics::wide::convert`) and natively (`wide_runtime.rs`, `convert`) (decided by the owner, 2026-12-25: (b))
