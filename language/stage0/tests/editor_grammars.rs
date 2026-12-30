@@ -413,7 +413,7 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "end loop_walk;",
-        "end=keyword.control loop_=entity.name.tag.context.prefix walk=entity.name.tag.context \
+        "end=keyword.control loop_=support.class.component.context.prefix walk=support.class.component.context \
          ;=punctuation.terminator.statement",
     ),
     // A value whose description is `loop` is no context (LN-1518).

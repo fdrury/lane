@@ -554,7 +554,7 @@ procedure main(void) {
     } end loop_sum;
     write_output(\"{p__count_i} {q__count_i} {total__count_i}\\n\");
     return;
-}
+} end main;
 ";
     assert!(diags(src).is_empty(), "{:#?}", diags(src));
     let m = i128::from(i64::MAX);
@@ -1011,11 +1011,11 @@ fn a_fixed_point_product_and_its_rescaling_are_one_operation() {
     variable p4__count_q range -{dest}__count_q .. {dest}__count_q delta 0.5 := (a__count_q * b__count_q).round_nearest_even();
     write_output(\"{{p0__count_q}} {{p1__count_q}} {{p2__count_q}} {{p3__count_q}} {{p4__count_q}}\\n\");
     return;
-}}
+}} end show;
 
 procedure main(void) {{
 {calls}    return;
-}}
+}} end main;
 "
         )
     };
@@ -1098,7 +1098,7 @@ fn a_64_bit_value_converted_into_128_bits_converts_in_128_bits() {
     m__metres_i := k__kilometres_i + 1__kilometres_i;
     write_output(\"{m__metres_i}\\n\");
     return;
-}
+} end main;
 ";
     let d = crate::front_end_with(src, &recipe).1;
     assert!(d.is_empty(), "{d:#?}");
