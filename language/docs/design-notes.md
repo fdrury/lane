@@ -4762,10 +4762,11 @@ loop bounds to such tools instead).
   5. PowerPC
   6. RISC-V
 
-  WebAssembly is a target too: its structured control flow matches
-  contexts, and it would enable a browser playground. FPGA logic is a
-  target by direct synthesis: `lane fpga` writes Verilog for a pure
-  function, straight from the IR (13.12, LN-890).
+  WebAssembly is a target too, `wasi-wasm32` in stage 0: `lane build
+  --target wasi-wasm32` writes a module for WASI preview 1 that runs
+  under wasmtime and in a browser (13.13). FPGA logic is a target by
+  direct synthesis: `lane fpga` writes Verilog for a pure function,
+  straight from the IR (13.12, LN-890).
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
   Stage 2 must reproduce Stage 1's output byte for byte. Diverse
   double-compiling addresses "trusting trust". The plan, its subset,
@@ -6483,6 +6484,56 @@ range's.
 - **Not built yet** (LN-1805): unrolling constant-count loops, block RAM
   for large arrays, array ports, records, VHDL output, and tasks as
   parallel processes with channels as FIFOs (11.1).
+
+### 13.13 The WebAssembly target (implemented in stage 0)
+
+`lane build <file.lane> --target wasi-wasm32 [--main <procedure>] [-o
+out.wasm]` writes a WebAssembly module, in the binary format, written
+directly as the native back end writes executables (R15, R52): no
+toolchain, no crate. The module imports WASI preview 1 (`fd_write`,
+`proc_exit`) and exports `_start` and its memory, so `wasmtime
+hello.wasm` runs it, and so does a browser with a small WASI shim.
+`language/stage0/src/wasm/README.md` has the details.
+
+- **The same behaviour as `lane run`.** A module writes the same output
+  and the same coded run-time errors, rendered as `lane run` renders
+  them, and exits 70 when a check fails. What the back end can't compile
+  yet is refused whole (L1320), never compiled wrong. The tests run each
+  program on the VM and under wasmtime, and compare: their own
+  programs, the shared stage 0 programs, bounded recursion, the
+  showcases, and 300 seeds of the random-program generator.
+- **From the IR**, as native code: the same instructions, the same
+  checks kept or left out (R100). WebAssembly has no jumps, so the IR's
+  jumps become nested `block`s and `loop`s by Ramsey's method ("Beyond
+  Relooper", 2022): a loop at each target of a backward jump, a block
+  before each place two paths meet. Lane code is reducible by
+  construction; anything else is refused (L1321). Compared: Emscripten's
+  relooper falls back to a dispatch variable, and Go's port to a jump
+  table of resumable blocks; neither is needed here.
+- **Values.** Whole numbers, characters, choices and bit patterns are
+  `i64`, a flag `i32`. A nullable scalar is two values, the value and a
+  presence flag, as Rust passes an `Option` (LN-2032). An array, text or
+  record is the address of its object.
+- **Memory is laid out when compiling** (R5): no allocator, no heap, and
+  memory can't grow. Each variable that holds an array, text or record
+  has its object in static memory, and so does each instruction that
+  makes one. A routine that doesn't recurse has one frame at a time, so
+  its objects can be static, as the main procedure's are natively
+  (LN-1125). Compared: Clang and Rust keep a shadow stack in linear
+  memory and a heap from `malloc`; AssemblyScript has a garbage
+  collector; Zig's `wasm32-wasi` uses an allocator the program passes.
+- **Recursion** (R5) uses WebAssembly's own call stack for scalars, and
+  checks each cycle's depth and measures as the VM does. A routine that
+  recurses can't yet hold an object of its own (LN-2033), and the
+  engine's stack isn't sized from the program (LN-2034).
+- **Waiting on the owner**, built as the first option meanwhile: the
+  target's name (LN-2030), nullable scalars as two values (LN-2032),
+  objects in routines that recurse (LN-2033).
+- **Not built yet** (LN-2035): floats, fixed point beyond storing it,
+  fractions, 128-bit whole numbers, holes with a format, views,
+  collections, named text types, the process built-ins (files,
+  arguments, standard input), and a bakery `target` block for the
+  target (LN-2031).
 
 ---
 

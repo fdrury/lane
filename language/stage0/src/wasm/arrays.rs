@@ -37,8 +37,11 @@ use crate::value::Value;
 pub enum Shape {
     /// Text of a capacity (`None`: known only when running).
     Text(Option<u32>),
-    /// An array of scalars: the element type and each dimension's length.
+    /// An array of scalars or records: the element type and each
+    /// dimension's length.
     Array(Type, Vec<Option<u64>>),
+    /// A record, by its type's lowercased name (`records.rs`).
+    Record(std::rc::Rc<str>),
 }
 
 impl Shape {
@@ -46,6 +49,7 @@ impl Shape {
         match self {
             Shape::Text(_) => 1,
             Shape::Array(_, dims) => dims.len(),
+            Shape::Record(_) => 0,
         }
     }
 
@@ -53,12 +57,25 @@ impl Shape {
     pub fn elem_size(&self) -> u32 {
         match self {
             Shape::Text(_) => 1,
-            Shape::Array(e, _) => elem_size(e).expect("a scalar element"),
+            Shape::Array(e, _) => elem_size(e).expect("a laid-out element"),
+            Shape::Record(_) => 0,
+        }
+    }
+
+    /// The type of an element: a text's characters, an array's elements.
+    pub fn elem(&self) -> Option<Type> {
+        match self {
+            Shape::Text(_) => Some(Type::Character),
+            Shape::Array(e, _) => Some(e.clone()),
+            Shape::Record(_) => None,
         }
     }
 
     pub fn header(&self) -> u32 {
-        header_bytes(self.rank())
+        match self {
+            Shape::Record(_) => 0,
+            _ => header_bytes(self.rank()),
+        }
     }
 
     /// Every length, when all are known.
@@ -66,11 +83,15 @@ impl Shape {
         match self {
             Shape::Text(c) => c.map(|c| vec![u64::from(c)]),
             Shape::Array(_, dims) => dims.iter().copied().collect(),
+            Shape::Record(_) => Some(Vec::new()),
         }
     }
 
     /// The bytes an object of this shape takes, when its lengths are known.
     pub fn bytes(&self) -> Option<u64> {
+        if let Shape::Record(r) = self {
+            return super::records::layout(r).map(|l| u64::from(l.size));
+        }
         let dims = self.fixed()?;
         let mut n = u64::from(self.elem_size());
         for d in dims {
@@ -91,8 +112,23 @@ pub fn elem_size(t: &Type) -> Option<u32> {
         Type::Choice(_) | Type::Bits(32) => Some(4),
         Type::Bits(16) => Some(2),
         Type::Character | Type::Flag | Type::Byte | Type::Bits(8) => Some(1),
+        Type::Record(r) => super::records::layout(r).map(|l| l.size),
         _ => None,
     }
+}
+
+/// Lay out an object of a shape whose lengths are all known in static
+/// memory: its address, its headers (and those of the objects inside it)
+/// written.
+pub fn lay_out(s: &mut super::gen::Statics, shape: &Shape) -> Option<u32> {
+    shape.fixed()?;
+    let bytes = shape.bytes().filter(|&b| b < 0x4000_0000)?;
+    s.align(8);
+    let at = s.addr();
+    let base = s.image.len();
+    s.image.resize(base + bytes as usize, 0);
+    super::records::write_headers(&mut s.image, base, shape);
+    Some(at)
 }
 
 /// The shape of an array or text type, if the back end keeps it.
@@ -110,6 +146,10 @@ pub fn shape_of(t: &Type) -> Option<Shape> {
                 dims.iter().map(fixed).collect(),
             ))
         }
+        Type::Record(r) => {
+            super::records::layout(r)?;
+            Some(Shape::Record(r.clone()))
+        }
         _ => None,
     }
 }
@@ -118,31 +158,10 @@ impl FnGen<'_, '_> {
     /// Lay out an object of a shape whose lengths are all known: its
     /// address, its header written.
     pub(super) fn static_object(&mut self, shape: &Shape, span: Span) -> G<u32> {
-        let dims = shape
+        shape
             .fixed()
             .ok_or_else(|| unsupported(span, "arrays whose size is known only when running"))?;
-        let bytes = shape
-            .bytes()
-            .filter(|&b| b < 0x4000_0000)
-            .ok_or_else(|| unsupported(span, "an array this large"))?;
-        let s = &mut self.g.statics;
-        s.align(8);
-        let at = s.addr();
-        let mut header = vec![0u8; shape.header() as usize];
-        match shape {
-            Shape::Text(_) => {
-                header[4..8].copy_from_slice(&(dims[0] as u32).to_le_bytes());
-            }
-            Shape::Array(..) => {
-                for (k, d) in dims.iter().enumerate() {
-                    header[4 * k..4 * k + 4].copy_from_slice(&(*d as u32).to_le_bytes());
-                }
-            }
-        }
-        s.image.extend_from_slice(&header);
-        s.image
-            .resize(s.image.len() + (bytes as usize - header.len()), 0);
-        Ok(at)
+        lay_out(&mut self.g.statics, shape).ok_or_else(|| unsupported(span, "an array this large"))
     }
 
     /// The shape of an IR value, or L1320.
@@ -184,8 +203,12 @@ impl FnGen<'_, '_> {
         })
     }
 
-    /// Push the element at the address on the stack.
+    /// Push the element at the address on the stack (a record's address
+    /// is its value).
     pub(super) fn load_elem(&mut self, elem: &Type) {
+        if let Type::Record(_) = elem {
+            return;
+        }
         match elem_size(elem) {
             Some(8) => self.code.i64_load(0),
             Some(4) => self.code.i64_load32_u(0),
@@ -195,8 +218,15 @@ impl FnGen<'_, '_> {
         }
     }
 
-    /// Store the value on the stack at the address under it.
+    /// Store the value on the stack at the address under it (a record is
+    /// copied).
     pub(super) fn store_elem(&mut self, elem: &Type) {
+        if let Type::Record(_) = elem {
+            self.code
+                .i32_const(elem_size(elem).expect("laid out") as i32);
+            self.code.memory_copy();
+            return;
+        }
         match elem_size(elem) {
             Some(8) => self.code.i64_store(0),
             Some(4) => self.code.i64_store32(0),
@@ -247,7 +277,7 @@ impl FnGen<'_, '_> {
 
     /// The decisions on the bounds checks of `at`'s indices, in order:
     /// `true` where proved (R100).
-    fn index_proofs(&self, at: u32) -> Vec<bool> {
+    pub(super) fn index_proofs(&self, at: u32) -> Vec<bool> {
         let Some(&first) = self.g.sites.get(&at) else {
             return Vec::new();
         };
@@ -262,8 +292,7 @@ impl FnGen<'_, '_> {
     /// With `n` indices on the stack (the last on top) into the object in
     /// local `p`: check each, then push the element's address (i32).
     fn element_address(&mut self, p: u32, shape: &Shape, n: usize, at: u32) -> G<()> {
-        let rank = shape.rank();
-        if n != rank {
+        if n != shape.rank() {
             return Err(unsupported(
                 self.span(at),
                 "a row of an array as a value of its own",
@@ -273,6 +302,27 @@ impl FnGen<'_, '_> {
         let idx: Vec<u32> = (0..n).map(|k| self.temp(Val::I64, 30 + k as u32)).collect();
         for &l in idx.iter().rev() {
             self.code.local_set(l);
+        }
+        self.element_address_of(p, shape, &idx, &proofs, at)
+    }
+
+    /// The element's address (i32) in the object in local `p`, its
+    /// indices in the i64 locals `idx`, each checked unless `proofs` says
+    /// it is proved.
+    pub(super) fn element_address_of(
+        &mut self,
+        p: u32,
+        shape: &Shape,
+        idx: &[u32],
+        proofs: &[bool],
+        at: u32,
+    ) -> G<()> {
+        let rank = shape.rank();
+        if idx.len() != rank || rank == 0 {
+            return Err(unsupported(
+                self.span(at),
+                "a row of an array as a value of its own",
+            ));
         }
         for (k, &l) in idx.iter().enumerate() {
             let proved = proofs.get(k).copied().unwrap_or(false);
@@ -322,10 +372,9 @@ impl FnGen<'_, '_> {
 
     pub(super) fn load_index(&mut self, slot: Slot, n: u8, at: u32) -> G<()> {
         let shape = self.slot_shape_or(slot, at)?;
-        let elem = match &shape {
-            Shape::Text(_) => Type::Character,
-            Shape::Array(e, _) => e.clone(),
-        };
+        let elem = shape
+            .elem()
+            .ok_or_else(|| unsupported(self.span(at), "indexing a record"))?;
         let p = self.slot_object(slot, at)?;
         self.element_address(p, &shape, n as usize, at)?;
         self.load_elem(&elem);
@@ -334,11 +383,10 @@ impl FnGen<'_, '_> {
 
     pub(super) fn store_index(&mut self, slot: Slot, n: u8, at: u32) -> G<()> {
         let shape = self.slot_shape_or(slot, at)?;
-        let elem = match &shape {
-            Shape::Text(_) => Type::Character,
-            Shape::Array(e, _) => e.clone(),
-        };
-        let v = self.temp(super::gen::val_of(&elem).expect("scalar"), 41);
+        let elem = shape
+            .elem()
+            .ok_or_else(|| unsupported(self.span(at), "indexing a record"))?;
+        let v = self.temp(super::gen::held(&elem).expect("laid out"), 41);
         self.code.local_set(v);
         let p = self.slot_object(slot, at)?;
         self.element_address(p, &shape, n as usize, at)?;
@@ -443,12 +491,15 @@ impl FnGen<'_, '_> {
         let Shape::Array(elem, dims) = &shape else {
             return Err(unsupported(span, "this list"));
         };
-        if dims.len() != 1 || super::gen::val_of(elem).is_none() {
+        if dims.len() != 1
+            || super::gen::held(elem).is_none()
+            || shape_of(elem).is_some_and(|s| !matches!(s, Shape::Record(_)))
+        {
             return Err(unsupported(span, "lists of arrays"));
         }
         let shape = Shape::Array(elem.clone(), vec![Some(u64::from(n))]);
         let addr = self.static_object(&shape, span)?;
-        let v = super::gen::val_of(elem).expect("scalar");
+        let v = super::gen::held(elem).expect("laid out");
         let size = shape.elem_size();
         // The last item is on top: store from the end.
         for k in (0..n).rev() {
@@ -503,7 +554,10 @@ impl FnGen<'_, '_> {
         }
         let fill = self.operand(at, n);
         let elem = self.ty(fill).clone();
-        let Some(v) = super::gen::val_of(&elem) else {
+        let Some(v) = super::gen::val_of(&elem).or_else(|| match &elem {
+            Type::Record(_) => super::gen::held(&elem),
+            _ => None,
+        }) else {
             return Err(unsupported(span, format!("arrays of {}", describe(&elem))));
         };
         let shape = Shape::Array(elem.clone(), dims);
@@ -528,7 +582,7 @@ impl FnGen<'_, '_> {
             return;
         };
         let elem = elem.clone();
-        if size == 1 {
+        if size == 1 && !matches!(elem, Type::Record(_)) {
             // memory.fill with the byte.
             self.code.i32_const(data as i32);
             self.code.local_get(value);
@@ -595,6 +649,36 @@ impl FnGen<'_, '_> {
         }
         self.load(slot, at)?;
         self.code.local_set(d);
+        let size = sized.then_some(size);
+        self.copy_object(d, &dest, src, &src_ty, size, declare, at)
+    }
+
+    /// Copy the object in local `src` (of type `src_ty`) into the object of
+    /// shape `dest` in local `d`, with the VM's checks: a declaration's
+    /// size (`size`, an i64 local), text that doesn't fit, an array of
+    /// another length (`declare`: the checker has seen to that).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_object(
+        &mut self,
+        d: u32,
+        dest: &Shape,
+        src: u32,
+        src_ty: &Type,
+        size: Option<u32>,
+        declare: bool,
+        at: u32,
+    ) -> G<()> {
+        let span = self.span(at);
+        let sized = size.is_some();
+        let size = size.unwrap_or(0);
+        if let Shape::Record(_) = dest {
+            let bytes = dest.bytes().expect("laid out");
+            self.code.local_get(d);
+            self.code.local_get(src);
+            self.code.i32_const(bytes as i32);
+            self.code.memory_copy();
+            return Ok(());
+        }
         let n = self.temp(Val::I64, 47);
         self.code.local_get(src);
         self.code.i64_load32_u(0);
@@ -672,7 +756,7 @@ impl FnGen<'_, '_> {
                 // The rows' lengths agree by type; copy every element.
                 let bytes = dest.bytes();
                 let header = dest.header();
-                match (bytes, shape_of(&src_ty)) {
+                match (bytes, shape_of(src_ty)) {
                     (Some(b), Some(s)) if s.header() == header => {
                         self.code.local_get(d);
                         self.code.i32_const(header as i32);
@@ -686,6 +770,7 @@ impl FnGen<'_, '_> {
                     _ => return Err(unsupported(span, "storing an array of a different shape")),
                 }
             }
+            Shape::Record(_) => unreachable!("copied above"),
         }
         Ok(())
     }
@@ -742,10 +827,9 @@ impl FnGen<'_, '_> {
     /// `EachItem(items, counter, item)`.
     pub(super) fn each_item(&mut self, items: u32, counter: u32, item: u32, at: u32) -> G<()> {
         let shape = self.slot_shape_or(Slot::Local(items), at)?;
-        let elem = match &shape {
-            Shape::Text(_) => Type::Character,
-            Shape::Array(e, _) => e.clone(),
-        };
+        let elem = shape
+            .elem()
+            .ok_or_else(|| unsupported(self.span(at), "for-each over a record"))?;
         let c = self.slot_local(Slot::Local(counter), at)?;
         self.load(Slot::Local(items), at)?;
         self.code.local_get(c);

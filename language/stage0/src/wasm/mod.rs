@@ -15,12 +15,14 @@
 //! | `cfg.rs` | Basic blocks, dominators, loop headers and merge points: the IR's jumps as structured control flow |
 //! | `gen.rs` | The IR to WebAssembly, instruction by instruction, with every run-time check |
 //! | `arrays.rs` | Arrays and text: objects in static memory, indexing, copying, lengths |
+//! | `records.rs` | Records: their layout, and paths into them (`a[i].b.c[j]`) |
 //! | `runtime.rs` | The routines every module carries: buffered output, numbers, stops |
 
 mod arrays;
 mod cfg;
 mod encode;
 mod gen;
+mod records;
 mod runtime;
 #[cfg(test)]
 pub(crate) mod tests;

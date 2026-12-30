@@ -105,7 +105,7 @@ pub fn describe(t: &Type) -> String {
     match t {
         Type::Wide => "128-bit whole numbers".into(),
         Type::Float | Type::Float32 => "floats".into(),
-        Type::Record(r) => format!("records (`{r}`)"),
+        Type::Record(r) => super::records::refusal(r).unwrap_or_else(|| format!("records (`{r}`)")),
         Type::Nullable(_) => "nullable values".into(),
         Type::Array(..) => "arrays".into(),
         Type::Text(_) => "text values (other than literals and holes written out)".into(),
@@ -181,6 +181,7 @@ pub struct Gen<'a> {
 
 impl<'a> Gen<'a> {
     pub fn new(ir: &'a Ir, files: Vec<(String, String)>) -> Gen<'a> {
+        super::records::set_program(ir);
         let mut m = Module::default();
         let fd_write = m.import(
             "wasi_snapshot_preview1",
@@ -263,26 +264,7 @@ impl<'a> Gen<'a> {
 
     /// Lay out an object of a known shape in static memory: its address.
     pub fn object(&mut self, shape: &super::arrays::Shape) -> Option<u32> {
-        let dims = shape.fixed()?;
-        let bytes = shape.bytes().filter(|&b| b < 0x4000_0000)?;
-        let s = &mut self.statics;
-        s.align(8);
-        let at = s.addr();
-        let mut header = vec![0u8; shape.header() as usize];
-        match shape {
-            super::arrays::Shape::Text(_) => {
-                header[4..8].copy_from_slice(&(dims[0] as u32).to_le_bytes());
-            }
-            super::arrays::Shape::Array(..) => {
-                for (k, d) in dims.iter().enumerate() {
-                    header[4 * k..4 * k + 4].copy_from_slice(&(*d as u32).to_le_bytes());
-                }
-            }
-        }
-        s.image.extend_from_slice(&header);
-        s.image
-            .resize(s.image.len() + (bytes as usize - header.len()), 0);
-        Some(at)
+        super::arrays::lay_out(&mut self.statics, shape)
     }
 
     /// The choice's member names, as (pointer, length) pairs of i32.
@@ -371,6 +353,11 @@ impl<'a> Gen<'a> {
                     None if nullable_val(&info.ty).is_some() => {
                         vec![nullable_val(&info.ty).unwrap(), Val::I32]
                     }
+                    // An array, text or record: the address of a copy
+                    // (`ReturnValue`, `Call`).
+                    None if result_shape(&info.ty).is_some() && info.cycle.is_none() => {
+                        vec![Val::I32]
+                    }
                     None => {
                         return Err(unsupported(
                             info.span,
@@ -438,6 +425,13 @@ impl<'a> Gen<'a> {
         self.m.data(STATIC_BASE, image);
         Ok(self.m.finish())
     }
+}
+
+/// The shape of a routine's result that is an object, its lengths known.
+pub fn result_shape(t: &Type) -> Option<super::arrays::Shape> {
+    let s = super::arrays::shape_of(t)?;
+    s.bytes()?;
+    Some(s)
 }
 
 /// The shape of a module-level value's object.
@@ -1225,6 +1219,26 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 None => Form::One,
             },
             Op::RangeCheck(_) => to(ir.ty(c)),
+            Op::StorePath(slot, path) if k == 0 => {
+                match self.path_kind(super::records::Base::Slot(*slot), *path, c)? {
+                    super::records::Kind::Nullable(t) => Form::Pair(val_of(&t).expect("a scalar")),
+                    _ => Form::One,
+                }
+            }
+            Op::MakeRecord(_, layout) => {
+                let field = ir.layouts[*layout as usize][k];
+                match super::arrays::shape_of(ir.ty(c)) {
+                    Some(super::arrays::Shape::Record(r)) => {
+                        match super::records::layout(&r).map(|l| l.fields[field].kind.clone()) {
+                            Some(super::records::Kind::Nullable(t)) => {
+                                Form::Pair(val_of(&t).expect("a scalar"))
+                            }
+                            _ => Form::One,
+                        }
+                    }
+                    _ => Form::One,
+                }
+            }
             Op::IsNull(_) => match self.given_form(at) {
                 Form::Pair(v) => Form::Pair(v),
                 _ => Form::Pair(Val::I64),
@@ -1249,7 +1263,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
         if matches!(given, Form::Pair(_))
             && !matches!(
                 self.ir().code[at as usize],
-                Op::Load(_) | Op::Call(..) | Op::RangeCheck(_)
+                Op::Load(_) | Op::Call(..) | Op::RangeCheck(_) | Op::LoadPath(..) | Op::PathTop(_)
             )
         {
             return Err(unsupported(
@@ -1423,6 +1437,20 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.code.i32_const(at as i32);
                 self.code.global_set(self.g.call_site);
                 self.code.call(index);
+                if let Some(shape) = result_shape(&ir.funcs[*f as usize].ty) {
+                    // The callee's result object is its own: copy it out
+                    // at once, into this call's (`g(f(1), f(2))`).
+                    self.no_objects_here(at, "calls that give arrays, text or records")?;
+                    let bytes = shape.bytes().expect("known");
+                    let buf = self.static_object(&shape, span)?;
+                    let src = self.temp(Val::I32, 52);
+                    self.code.local_set(src);
+                    self.code.i32_const(buf as i32);
+                    self.code.local_get(src);
+                    self.code.i32_const(bytes as i32);
+                    self.code.memory_copy();
+                    self.code.i32_const(buf as i32);
+                }
             }
             Op::CallBuiltin(b, argc) => self.builtin(*b, *argc, at)?,
             Op::Return => {
@@ -1433,9 +1461,30 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 self.code.return_();
             }
             Op::ReturnValue => {
+                if let Some(shape) = self.func.and_then(|f| result_shape(&ir.funcs[f].ty)) {
+                    // Into the routine's result object, as a store would.
+                    let src = self.temp(Val::I32, 53);
+                    self.code.local_set(src);
+                    let d = self.temp(Val::I32, 54);
+                    let addr = self.static_object(&shape, span)?;
+                    self.code.i32_const(addr as i32);
+                    self.code.local_set(d);
+                    let src_ty = self.ty(self.operand(at, 0)).clone();
+                    self.copy_object(d, &shape, src, &src_ty, None, false, at)?;
+                    self.code.local_get(d);
+                }
                 self.leave_cycle();
                 self.code.return_();
             }
+            Op::MakeRecord(_, layout) => {
+                self.no_objects_here(at, "records made while running")?;
+                self.make_record(*layout, at)?
+            }
+            Op::LoadPath(slot, path) => {
+                self.load_path(super::records::Base::Slot(*slot), *path, at)?
+            }
+            Op::PathTop(path) => self.load_path(super::records::Base::Top, *path, at)?,
+            Op::StorePath(slot, path) => self.store_path(*slot, *path, at)?,
             Op::RecursionEnter(c, first) => self.enter_cycle(*c, *first, at)?,
             Op::Check(id) => {
                 self.code.i32_eqz();

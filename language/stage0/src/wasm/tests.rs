@@ -707,6 +707,30 @@ fn fuzz_seeds_agree_with_the_vm() {
     finish(tally, "wasm, fuzz seeds");
 }
 
+/// Records, choices, nullable values, `on` and methods: the shared test
+/// programs, with the test recipe of records (`tests::TYPES`).
+#[test]
+fn records_agree_with_the_vm() {
+    use crate::tests as t;
+    let mut programs: Vec<(String, String)> = t::record_programs()
+        .into_iter()
+        .enumerate()
+        .map(|(k, (src, _))| (format!("records{k}"), src))
+        .collect();
+    programs.push(("methods".into(), t::methods_program().0));
+    programs.push(("choices".into(), t::choices_program().0));
+    programs.push(("nullables".into(), t::nullables_program().0));
+    let types = t::types();
+    let formats = t::exact_format();
+    let cases: Vec<Case> = programs
+        .iter()
+        .map(|(name, src)| recipe_case(name, src, &types, &formats, "main").expect("it checks"))
+        .collect();
+    let mut tally = Tally::default();
+    compare(cases, &mut tally);
+    finish(tally, "wasm, records");
+}
+
 /// Bounded recursion (R5): WebAssembly's own call stack gives each call
 /// its locals, and the development build's checks of depth and measures
 /// stop as the VM does.

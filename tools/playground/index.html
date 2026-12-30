@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lane playground</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --gap: 0.75rem; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: var(--gap); max-width: 70rem; margin-inline: auto; }
+  h1 { font-size: 1.25rem; margin: 0 0 var(--gap); }
+  textarea, pre { font: 14px/1.4 ui-monospace, Consolas, monospace; }
+  textarea { width: 100%; box-sizing: border-box; height: 22rem; padding: 0.5rem; tab-size: 4; }
+  .bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: var(--gap) 0; }
+  .bar label { display: flex; gap: 0.35rem; align-items: center; }
+  .bar input { width: 9rem; font: inherit; }
+  button { font: inherit; padding: 0.3rem 0.9rem; cursor: pointer; }
+  pre { margin: 0; padding: 0.5rem; min-height: 2rem; white-space: pre-wrap; border: 1px solid #8884; border-radius: 4px; }
+  .err { color: #b3261e; }
+  @media (prefers-color-scheme: dark) { .err { color: #f2b8b5; } }
+  #status { color: #666; }
+  h2 { font-size: 1rem; margin: var(--gap) 0 0.35rem; }
+</style>
+</head>
+<body>
+<h1>Lane playground</h1>
+<p>Stage 0, compiled to WebAssembly, runs in this page: <b>Run</b> runs the
+program on Lane's VM (<code>lane run</code>); <b>Build and run</b> compiles it
+with <code>lane build --target wasi-wasm32</code> and runs the module it
+writes. Nothing leaves the page.</p>
+<textarea id="source" spellcheck="false">procedure main(void) {
+    variable total__count_i range 0 .. 1_000__count_i := 0;
+    start loop_sum if loop_sum.restarts() &lt; 10__count_i {
+        total__count_i := total__count_i + loop_sum.restarts();
+        restart loop_sum;
+    } end loop_sum;
+    write_output("total {total__count_i}\n");
+    return;
+} end main;
+</textarea>
+<div class="bar">
+  <label>main procedure <input id="main" value="main"></label>
+  <button id="run" disabled>Run</button>
+  <button id="build" disabled>Build and run</button>
+  <button id="check" disabled>Check</button>
+  <span id="status">loading lane.wasm…</span>
+</div>
+<h2>Output</h2>
+<pre id="stdout"></pre>
+<h2>Errors</h2>
+<pre id="stderr" class="err"></pre>
+<script type="module">
+import { run } from './wasi.js';
+
+const $ = (id) => document.getElementById(id);
+const status = (s) => { $('status').textContent = s; };
+let lane = null;
+
+try {
+  lane = await WebAssembly.compileStreaming(fetch('lane.wasm'));
+  status('ready');
+  for (const b of ['run', 'build', 'check']) $(b).disabled = false;
+} catch (e) {
+  status(`lane.wasm didn't load (${e.message}): see README.md here to build it`);
+}
+
+function files() {
+  return new Map([['program.lane', new TextEncoder().encode($('source').value)]]);
+}
+
+function show(r, what) {
+  $('stdout').textContent = r.stdout;
+  $('stderr').textContent = r.stderr;
+  status(`${what}: exit status ${r.code}`);
+}
+
+async function busy(what, f) {
+  status(`${what}…`);
+  $('stdout').textContent = '';
+  $('stderr').textContent = '';
+  await new Promise((r) => setTimeout(r, 0));
+  try {
+    await f();
+  } catch (e) {
+    status(`${what} failed: ${e.message}`);
+  }
+}
+
+const main = () => $('main').value.trim() || 'main';
+
+$('run').onclick = () => busy('lane run', async () => {
+  show(await run(lane, ['lane', 'run', 'program.lane', '--main', main()], files()), 'lane run');
+});
+
+$('check').onclick = () => busy('lane check', async () => {
+  show(await run(lane, ['lane', 'check', 'program.lane'], files()), 'lane check');
+});
+
+$('build').onclick = () => busy('lane build', async () => {
+  const fs = files();
+  const built = await run(lane, ['lane', 'build', 'program.lane', '--main', main(), '--target', 'wasi-wasm32'], fs);
+  if (built.code !== 0 || !fs.has('program.wasm')) {
+    show(built, 'lane build');
+    return;
+  }
+  const module = await WebAssembly.compile(fs.get('program.wasm'));
+  const r = await run(module, ['program.wasm'], new Map());
+  show(r, `the module (${fs.get('program.wasm').length} bytes)`);
+});
+</script>
+</body>
+</html>

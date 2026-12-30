@@ -1216,12 +1216,22 @@ fn usage() -> ExitCode {
 /// Stage 0 has no dependencies, so it reserves a fixed stack instead. The
 /// self-hosted compiler has no recursion (R5): its passes read a chain in
 /// a loop, with explicit work stacks the limits bound.
+#[cfg_attr(target_os = "wasi", allow(dead_code))]
 const COMPILER_STACK: usize = if cfg!(debug_assertions) {
     256 << 20
 } else {
     64 << 20
 };
 
+/// Under WASI (`wasm32-wasip1`, the playground) there are no threads: the
+/// stack is the module's own, sized when linking
+/// (`tools/playground/README.md`).
+#[cfg(target_os = "wasi")]
+fn main() -> ExitCode {
+    command()
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn main() -> ExitCode {
     let worker = std::thread::Builder::new()
         .name("lane".into())
