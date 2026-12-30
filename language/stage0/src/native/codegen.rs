@@ -1304,7 +1304,8 @@ fn build_ir_with<'p>(
         },
         "a routine's code is in the middle of another's"
     );
-    let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
+    let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count()
+        + cg.kernel.as_ref().map_or(0, |k| k.partner_functions());
     let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
         Diagnostic::error(
             "L0701",

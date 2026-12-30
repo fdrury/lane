@@ -15781,7 +15781,6 @@ stops the run with L1083. The partner's module-level values are given
 once at the start (the VM gives them again at each `run_until`, which
 is the same while module-level values are constants, R53).
 `--listing` and `--debug-info` describe the partner's code as if its
-positions were in the tested program's files: the partner's source
-files aren't passed to the build; and the count of functions `lane
-build` prints counts the tested program's alone. Those two parts are
-open.
+positions were in the tested program's files, and a run-time error in
+the partner's code is reported without its source line: the partner's
+source files aren't passed to the build. That part is open.

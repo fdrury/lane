@@ -152,6 +152,16 @@ pub(super) struct Oven {
     init: Label,
     /// The programs run beside this one, once compiled.
     partners: Vec<Oven>,
+    /// How many of this program's routines were compiled, once they are
+    /// (a partner's: the tested program's are the code generator's).
+    functions: usize,
+}
+
+impl Oven {
+    /// The routines compiled for the programs run beside this one.
+    pub(super) fn partner_functions(&self) -> usize {
+        self.partners.iter().map(|p| p.functions).sum()
+    }
 }
 
 /// What the code generator knows of one program, swapped out while it
@@ -378,6 +388,7 @@ impl<'p> Cg<'p> {
             start: self.a.new_label(),
             init: self.a.new_label(),
             partners: Vec::new(),
+            functions: 0,
             tables,
         };
         self.kernel = Some(oven);
@@ -1462,7 +1473,12 @@ impl<'p> Cg<'p> {
         self.swap_program(&mut prog);
         self.kernel = Some(main);
         let stack = r?;
-        if let Some(partner) = partner {
+        if let Some(mut partner) = partner {
+            partner.functions = prog
+                .funcs
+                .iter()
+                .filter(|f| f.status == Status::Done)
+                .count();
             self.kernel
                 .as_mut()
                 .expect("the tested program's Oven")
