@@ -5038,6 +5038,47 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `p.back_references__flag` tells: search such a pattern with \
       `find_backtracking_compiled(p, BUDGET__COUNT_I)`, whose budget bounds its time.",
     ),
+    (
+        "L1300",
+        "Not built for the Cortex-M target yet",
+        "`lane build --target cortex-m4` compiles a program to Thumb-2 for a bare-metal \
+      Cortex-M4 (LN-1879), from the same IR `lane run` runs. It builds a subset that grows: \
+      whole numbers, flags, characters, bit patterns and choices; contexts, `on`, calls \
+      and the checks the IR keeps; arrays and records of those, text, and text with holes \
+      written by `write_output`. The rest, such as collections, views, nullable values, \
+      floats, fixed-point holes, recursion and tasks, is refused with this error naming \
+      what isn't built, never compiled wrongly (LN-2000). `lane run` still runs the \
+      program, and `lane build` for an x86-64 target covers more.",
+    ),
+    (
+        "L1301",
+        "A program too large for the Cortex-M target's memory",
+        "A Cortex-M program has no heap and no operating system: its code and read-only \
+      data go in flash, and its static memory and its stack in RAM, sized when it is \
+      built. The stack is the deepest chain of calls' frames, which the compiler adds up, \
+      since nothing recurses. The flash and RAM are the chip's target file's regions \
+      (the first not writable, and the first writable, LN-1887), or 1 MiB at address 0 \
+      and 128 KiB at 0x2000_0000 for `--target cortex-m4`. Keep less in each routine's \
+      locals, or name a chip with more memory (LN-2001).",
+    ),
+    (
+        "L1302",
+        "A target that isn't a Cortex-M4",
+        "`lane build --target <name>` builds Thumb-2 for a bakery `target` block whose \
+      `chip` names a target file (LN-560) whose `chip` block says `core: \"cortex-m4\"` \
+      (or `cortex-m4f`). This error says which part of that chain is missing: no such \
+      target block, no `chip` key, a target file that can't be read, or another core. \
+      Other Cortex-M cores are not built yet (LN-2002); `--target cortex-m4` builds for \
+      the default memory map with no chip named.",
+    ),
+    (
+        "L1304",
+        "A binary64 float on the Cortex-M4",
+        "The Cortex-M4's floating-point unit (FPv4-SP) computes binary32 floats only. A \
+      float's unit is binary64 unless its recipe says `float 32` (LN-620), and binary64 \
+      would need a software library, which isn't built (LN-2004). Give the unit `float \
+      32` in its recipe to compute its floats in hardware on the Cortex-M4.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).
