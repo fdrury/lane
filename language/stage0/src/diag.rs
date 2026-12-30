@@ -4500,13 +4500,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A recipe declares the command line a program takes as a `command` (LN-198): \
       `command head_command {`, then its clauses, then `}`. Its clauses are `summary` \
       and a text (a line of `--help`, as often as needed), `usage_status` and the member \
-      of the main procedure's status that a usage error ends with, `notes` and a block of \
-      texts (lines written after the options in `--help`), and its fields: `option` or \
+      of the main procedure's status that a usage error ends with, `options` and where \
+      options are read (L1247), `notes` and a block of texts (lines written after the \
+      options in `--help`), `unsupported` and a block of names (L1248), and its fields: `option` or \
       `positional`, then a field's line as a record writes it (`lines__count_i range 0 \
       .. 999__count_i`), then a block of the field's clauses. A field's clauses are \
       `short` and `long` (its names, `short \"-n\"`, `long \"--lines\"`), `placeholder` \
       (the value's name in `--help`), `default`, `invalid` (GNU's words for a value that \
-      doesn't read or fit), `obsolete` (GNU's older `-5`), and `help`; a choice option \
+      doesn't read or fit), `obsolete` (GNU's older `-5`), `missing` (L1250), `bare` \
+      (L1252), `hidden` (L1249), and `help`; a choice option \
       lists the members its options choose, each with its own names and help. Each \
       clause ends with a semicolon. The command declares a record of its own name, \
       which no other type may have, and two commands don't share a name. Elsewhere: \
@@ -4524,10 +4526,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       range (at most 18 digits); a word, a record of exactly a byte array and a count \
       from 0 to the array's size (`record file_name` with `bytes__byte` and \
       `size__count_i`), as a read's data is; or repeated words, a record of exactly an \
-      array of words and a count from 0 to its size. A flag or a choice is only an option, \
-      never a positional field. A number or a word may be nullable (`width__count_i_n`): \
-      null when not given. Fixed point, floats, text, outcomes, and collections are not \
-      read from the command line yet.",
+      array of words and a count from 0 to its size; repeated numbers, a record of exactly \
+      an array of whole numbers with a range and the same count; a character \
+      (`__character`, one ASCII byte); or a named text type (`type label is text[64__count_i];`, \
+      ASCII, no longer than its capacity). A flag or a choice is only an option, never a \
+      positional field. A number, a word, a character, or a text may be nullable \
+      (`width__count_i_n`): null when not given. Fixed point, floats, outcomes, and \
+      collections are not read from the command line yet (LN-2146).",
     ),
     (
         "L1242",
@@ -4550,7 +4555,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `default` and a text no longer than its array, or is nullable; repeated words \
       start with none, or with the `default` word when none is given (`default \"-\"`, \
       as `head` reads standard input). A positional number or word with no default and \
-      not nullable must be given. `obsolete` belongs to one whole-number option of a \
+      not nullable must be given; an option like it must say GNU's words for leaving it \
+      out, `missing \"...\"` (L1250). `obsolete` belongs to one whole-number option of a \
       command: `obsolete \"-NUM\"` reads a word `-5` as that option with 5, as GNU's \
       `head -5` does.",
     ),
@@ -4584,6 +4590,58 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       no sizes or range. A procedure with a command parameter that nothing calls is a \
       main procedure: the compiler writes the reading of the command line in its place, \
       and calls it, renamed with `_with_arguments`, with the record filled.",
+    ),
+    (
+        "L1247",
+        "Where a command reads options",
+        "A command reads options anywhere before `--`, as GNU's `getopt_long` does, unless \
+      it says otherwise once: `options before operands;` stops at the first positional \
+      word, so `tr o -d` reads `-d` as a set, as GNU's `tr` does (LN-2121); `options \
+      none;` reads none, so every word, `--help` too, is a positional word, as GNU's \
+      `echo` reads them, and the command declares no option (LN-2124). Every other command \
+      has `--help` and `--version`, even with no option of its own. Elsewhere: getopt's \
+      `+` and Python's `argparse.REMAINDER` stop at the first operand, Go's `flag` always \
+      does, and `clap` has `trailing_var_arg`; Lane writes the choice in the command.",
+    ),
+    (
+        "L1248",
+        "An `unsupported` block",
+        "`unsupported { short \"-z\"; long \"--zero-terminated\"; }` names options GNU's \
+      tool has and this one doesn't build yet (LN-2123). The command knows the names, so a \
+      shortened long name is ambiguous as it is in GNU (`--qui` with `--quiet` and \
+      `--quilt`), and each is refused with \"PROGRAM: option -z is not supported yet\" and \
+      the usage status, never read as an unknown option or a file. The block lists names \
+      only, at least one, and they are not in `--help`.",
+    ),
+    (
+        "L1249",
+        "A hidden field",
+        "`hidden;` leaves a positional field out of `--help`'s usage line, for words a tool \
+      takes and ignores, as GNU's `pwd` ignores its operands with a warning. Only a \
+      positional field is hidden: an option not built yet is named in `unsupported` \
+      instead.",
+    ),
+    (
+        "L1250",
+        "An option that must be given",
+        "`missing \"you must specify a list of bytes, characters, or fields\";` makes an option \
+      one that must be given (LN-1854): leaving it out is a usage error with these words, \
+      GNU's, then the \"Try\" line, checked once every option is read and before the \
+      positional words are counted. Only an option with one value and no default, not \
+      nullable, is required: a number, a word, a character, or a text. A flag, a choice, \
+      and a list may always be left out, and a positional field with no default is already \
+      required (\"missing operand\"). Elsewhere: `clap` has `required = true`, `argparse` \
+      `required=True`, and GNU's `getopt` none, so each tool checks by hand.",
+    ),
+    (
+        "L1252",
+        "A value that may be left off",
+        "`bare VALUE;` lets an option's value be left off, as getopt's optional arguments \
+      (`od -w`, `split --numeric-suffixes`): `-w` alone takes VALUE and `-w8` takes 8; \
+      `--width` alone takes VALUE and `--width=8` takes 8. A value is then never taken from \
+      the next word, so `-w 8` is `-w` and a positional word `8`, as in GNU. `--help` writes \
+      it `-w[N]` or `--width[=N]`. Only an option with a value has one, and it fits the \
+      field: a number in its range, a text no longer than its word, one character.",
     ),
     (
         "L1259",

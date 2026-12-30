@@ -14,6 +14,21 @@ function command_name_end__count_i(word__byte[]) range 0 .. 65_536__count_i {
     return word__byte.capacity();
 } end command_name_end__count_i;
 
+// Whether every byte of the word is ASCII, as text read from the command
+// line is.
+function command_ascii__flag(word__byte[]) {
+    start loop_scan for byte__byte in word__byte {
+        return false if to_count(byte__byte) > 127__count_i;
+        restart loop_scan;
+    } end loop_scan;
+    return true;
+} end command_ascii__flag;
+
+// The code of the word's first byte, which the caller knows is there.
+function command_first_code__count_i(word__byte[]) range 0 .. 255__count_i {
+    return to_count(word__byte[first]);
+} end command_first_code__count_i;
+
 // Whether the byte is a decimal digit.
 function command_digit__flag(byte__byte) {
     return (to_count(byte__byte) >= character_code("0")) and (to_count(byte__byte) <= character_code("9"));
@@ -288,3 +303,42 @@ procedure command_write_extra(program__text[], word__byte[]) {
     command_write_try(program__text);
     return;
 } end command_write_extra;
+
+// "PROGRAM: MESSAGE", with no second line: a usage error of a command
+// that has no `--help` (`options none;`), so no line points to it.
+procedure command_write_usage_only(program__text[], message__text[]) {
+    write_error(program__text);
+    write_error(": ");
+    write_error(message__text);
+    write_error("\n");
+    return;
+} end command_write_usage_only;
+
+// "PROGRAM: extra operand 'x'", with no second line (`options none;`).
+procedure command_write_extra_only(program__text[], word__byte[]) {
+    write_error(program__text);
+    write_error(": extra operand ");
+    command_write_quoted(word__byte);
+    write_error("\n");
+    return;
+} end command_write_extra_only;
+
+// "PROGRAM: option -z is not supported yet": a GNU option the command
+// names in `unsupported` (LN-2123).
+procedure command_write_unsupported_letter(program__text[], letter__byte) {
+    write_error(program__text);
+    write_error(": option -");
+    write_error(letter__byte);
+    write_error(" is not supported yet\n");
+    return;
+} end command_write_unsupported_letter;
+
+// "PROGRAM: option '--zero-terminated' is not supported yet", the whole
+// name, however much of it was written (LN-2123).
+procedure command_write_unsupported_long(program__text[], names__text[], option__count_i range 0 .. 255__count_i) {
+    write_error(program__text);
+    write_error(": option '--");
+    command_write_long_name(names__text, option__count_i);
+    write_error("' is not supported yet\n");
+    return;
+} end command_write_unsupported_long;

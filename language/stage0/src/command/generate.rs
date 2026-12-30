@@ -13,7 +13,7 @@
 //! same words again, skipping the options, and stores each positional word
 //! in its field.
 
-use super::{Checked, Default, Kind, ListRecord, WordRecord};
+use super::{Checked, Default, Kind, ListRecord, NumberList, Options, WordRecord};
 use crate::ast::Function;
 
 /// One thing an option does: set a field, choose a member, or write help
@@ -22,6 +22,8 @@ use crate::ast::Function;
 enum Act {
     Field(usize),
     Member(usize, String),
+    /// A GNU option that isn't built yet: refused when given (LN-2123).
+    Unsupported,
     Help,
     Version,
 }
@@ -32,6 +34,8 @@ struct Action {
     shorts: Vec<char>,
     longs: Vec<String>,
     takes: bool,
+    /// Whether its value may be left off (`bare`).
+    optional: bool,
 }
 
 /// A whole number written as Lane writes it (R105): four digits or more
@@ -93,6 +97,7 @@ fn actions(c: &Checked) -> Vec<Action> {
                         shorts: m.names.shorts.iter().map(|(s, _)| *s).collect(),
                         longs: m.names.longs.iter().map(|(l, _)| l.clone()).collect(),
                         takes: false,
+                        optional: false,
                     });
                 }
             }
@@ -101,23 +106,70 @@ fn actions(c: &Checked) -> Vec<Action> {
                 shorts: f.names.shorts.iter().map(|(s, _)| *s).collect(),
                 longs: f.names.longs.iter().map(|(l, _)| l.clone()).collect(),
                 takes: kind.takes_value(),
+                optional: f.bare.is_some(),
             }),
         }
     }
-    if !out.is_empty() {
+    for (names, _) in &c.command.unsupported {
+        out.push(Action {
+            act: Act::Unsupported,
+            shorts: names.shorts.iter().map(|(s, _)| *s).collect(),
+            longs: names.longs.iter().map(|(l, _)| l.clone()).collect(),
+            takes: false,
+            optional: false,
+        });
+    }
+    // Every command reads `--help` and `--version`, unless it reads no
+    // options at all (LN-2124).
+    if c.command.options != Options::None {
         out.push(Action {
             act: Act::Help,
             shorts: Vec::new(),
             longs: vec!["help".into()],
             takes: false,
+            optional: false,
         });
         out.push(Action {
             act: Act::Version,
             shorts: Vec::new(),
             longs: vec!["version".into()],
             takes: false,
+            optional: false,
         });
     }
+    out
+}
+
+/// The routine that writes a usage error with no word to quote: with
+/// GNU's "Try '... --help'" line, or without it for a command that has no
+/// `--help` (`options none;`).
+fn usage_writer(c: &Checked) -> &'static str {
+    if c.command.options == Options::None {
+        "command_write_usage_only"
+    } else {
+        "command_write_usage"
+    }
+}
+
+/// `write_usage_error(message)`, for a usage error the program finds
+/// itself: "PROGRAM: MESSAGE", then GNU's "Try" line when the command has
+/// `--help` (LN-1854).
+pub fn usage_error_routine(program: &str, help: bool) -> String {
+    let mut out = String::from(
+        "// Writes a usage error the program finds itself, as GNU's tools do.\nprocedure write_usage_error(message__text[]) {\n",
+    );
+    out.push_str(&format!(
+        "    write_error({});\n",
+        literal(&format!("{program}: "))
+    ));
+    out.push_str("    write_error(message__text);\n    write_error(\"\\n\");\n");
+    if help {
+        out.push_str(&format!(
+            "    write_error({});\n",
+            literal(&format!("Try '{program} --help' for more information.\n"))
+        ));
+    }
+    out.push_str("    return;\n} end write_usage_error;\n");
     out
 }
 
@@ -158,15 +210,13 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
         if !f.positional {
             continue;
         }
+        if f.hidden.is_some() {
+            continue;
+        }
         let p = placeholder(c, k);
         match &c.kinds[k] {
-            Kind::Words(_) => usage.push_str(&format!(" [{p}]...")),
-            Kind::Whole {
-                nullable: false, ..
-            }
-            | Kind::Word(_, false)
-                if f.default.is_none() =>
-            {
+            Kind::Words(_) | Kind::Numbers(_) => usage.push_str(&format!(" [{p}]...")),
+            kind if kind.single() && !kind.nullable() && f.default.is_none() => {
                 usage.push_str(&format!(" {p}"))
             }
             _ => usage.push_str(&format!(" [{p}]")),
@@ -209,6 +259,7 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
                         .find(|x| &x.name.text == m)
                         .and_then(|x| x.names.help.clone()),
                 ),
+                Act::Unsupported => continue,
                 Act::Help => (None, Some("display this help and exit".into())),
                 Act::Version => (None, Some("output version information and exit".into())),
             };
@@ -221,10 +272,12 @@ pub fn help_lines(c: &Checked, program: &str) -> Vec<String> {
                 format!("  {}", names.join(", "))
             };
             if let Some(v) = value {
-                if a.longs.is_empty() {
-                    left.push_str(&format!(" {v}"));
-                } else {
-                    left.push_str(&format!("={v}"));
+                match (a.longs.is_empty(), a.optional) {
+                    (true, false) => left.push_str(&format!(" {v}")),
+                    (false, false) => left.push_str(&format!("={v}")),
+                    // GNU's `-w[BYTES]` and `--width[=BYTES]`.
+                    (true, true) => left.push_str(&format!("[{v}]")),
+                    (false, true) => left.push_str(&format!("[={v}]")),
                 }
             }
             let line = match help {
@@ -286,6 +339,24 @@ function command_text_word_of_{r}__{r}(word__text[]) {{
     )
 }
 
+/// The text of a named text type made from a word's bytes, which the
+/// caller has checked are ASCII and no more than its capacity.
+fn text_routine(name: &str) -> String {
+    let n = name.to_ascii_lowercase();
+    format!(
+        "function command_text_of_{n}__{n}(word__byte[]) {{
+    variable made__{n} := \"\";
+    start loop_copy for byte__byte in word__byte {{
+        constant SYMBOL__CHARACTER := character_from_code(to_count(byte__byte));
+        made__{n} := \"{{made__{n}}}{{SYMBOL__CHARACTER}}\";
+        restart loop_copy;
+    }} end loop_copy;
+    return made__{n};
+}} end command_text_of_{n}__{n};
+"
+    )
+}
+
 /// An empty word record, as a literal.
 fn empty_word(w: &WordRecord) -> String {
     format!(
@@ -338,6 +409,91 @@ fn initial(c: &Checked, k: usize) -> String {
             count = l.count,
             empty = empty_word(&l.word)
         ),
+        Kind::Numbers(l) => format!(
+            "{r} {{ {items} := {{ all := {low} }}, {count} := 0, }}",
+            r = l.record,
+            items = l.items,
+            count = l.count,
+            low = number(if l.low <= 0 && l.high >= 0 { 0 } else { l.low }, &l.unit)
+        ),
+        Kind::Character(nullable) => match (&f.default, nullable) {
+            (_, true) => "null".into(),
+            (Some(Default::Text(s, _)), _) => literal(s),
+            _ => "\" \"".into(),
+        },
+        Kind::Text { nullable, .. } => match (&f.default, nullable) {
+            (_, true) => "null".into(),
+            (Some(Default::Text(s, _)), _) => literal(s),
+            _ => "\"\"".into(),
+        },
+    }
+}
+
+/// Reads a whole number from `word` into `assign` (`{}` stands for the
+/// value), or reports it and ends with the usage status.
+#[allow(clippy::too_many_arguments)]
+fn store_number(
+    w: &mut Writer,
+    tag: &str,
+    word: &str,
+    message: &str,
+    low: i128,
+    high: i128,
+    unit: &str,
+    assign: &dyn Fn(&str) -> String,
+    usage: &str,
+) {
+    let value = format!("COMMAND_VALUE_{}__COUNT_I_N", tag.to_ascii_uppercase());
+    w.line(&format!("start context_command_whole_{tag} {{"));
+    w.line(&format!(
+        "constant {value} := command_number__count_i_n({word});"
+    ));
+    w.line(&format!("start context_command_read_{tag} on {value} {{"));
+    w.line("null {");
+    w.line(&format!(
+        "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
+        literal(message)
+    ));
+    w.line(&format!("return {usage};"));
+    w.line("}");
+    w.line("not null {");
+    w.line(&format!(
+        "start context_command_range_{tag} if ({value} < {}) or ({value} > {}) {{",
+        number(low, "count_i"),
+        number(high, "count_i")
+    ));
+    w.line(&format!(
+        "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
+        literal(message)
+    ));
+    w.line(&format!("return {usage};"));
+    w.line(&format!("}} end context_command_range_{tag};"));
+    if unit == "count_i" {
+        w.line(&assign(&value));
+    } else {
+        w.line(&assign(&format!("{value} * 1__{unit}")));
+    }
+    w.line(&format!("leave context_command_read_{tag};"));
+    w.line("}");
+    w.line(&format!("}} end context_command_read_{tag};"));
+    w.line(&format!("leave context_command_whole_{tag};"));
+    w.line(&format!("}} end context_command_whole_{tag};"));
+}
+
+/// The literal of a bare value, as the field's kind holds it.
+fn bare_value(c: &Checked, k: usize, d: &Default) -> String {
+    match (&c.kinds[k], d) {
+        (Kind::Whole { unit, .. }, Default::Number(v, _))
+        | (Kind::Numbers(NumberList { unit, .. }), Default::Number(v, _)) => number(*v, unit),
+        (Kind::Word(w, _), Default::Text(s, _))
+        | (Kind::Words(ListRecord { word: w, .. }), Default::Text(s, _)) => format!(
+            "command_text_word_of_{r}__{r}({})",
+            literal(s),
+            r = w.record
+        ),
+        (_, Default::Text(s, _)) => literal(s),
+        (_, Default::Number(v, _)) => grouped(*v),
+        (_, Default::Member(m)) => m.text.clone(),
     }
 }
 
@@ -367,7 +523,8 @@ fn store(
             number(record.capacity, "count_i")
         ));
         w.line(&format!(
-            "command_write_usage(COMMAND_PROGRAM__TEXT, {});",
+            "{}(COMMAND_PROGRAM__TEXT, {});",
+            usage_writer(c),
             literal(&format!(
                 "argument longer than {} bytes for {}",
                 record.capacity,
@@ -383,41 +540,78 @@ fn store(
         Kind::Whole {
             unit, low, high, ..
         } => {
-            let value = format!("COMMAND_VALUE_{}__COUNT_I_N", tag.to_ascii_uppercase());
-            w.line(&format!("start context_command_whole_{tag} {{"));
+            let assign = |v: &str| format!("{field} := {v};");
+            store_number(w, tag, word, &message, *low, *high, unit, &assign, usage);
+        }
+        Kind::Numbers(l) => {
             w.line(&format!(
-                "constant {value} := command_number__count_i_n({word});"
+                "start context_command_full_{tag} if {field}.{} >= {} {{",
+                l.count,
+                number(l.capacity, "count_i")
             ));
-            w.line(&format!("start context_command_read_{tag} on {value} {{"));
-            w.line("null {");
-            w.line(&format!(
-                "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
-                literal(&message)
-            ));
-            w.line(&format!("return {usage};"));
-            w.line("}");
-            w.line("not null {");
-            w.line(&format!(
-                "start context_command_range_{tag} if ({value} < {}) or ({value} > {}) {{",
-                number(*low, "count_i"),
-                number(*high, "count_i")
-            ));
-            w.line(&format!(
-                "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
-                literal(&message)
-            ));
-            w.line(&format!("return {usage};"));
-            w.line(&format!("}} end context_command_range_{tag};"));
-            if unit == "count_i" {
-                w.line(&format!("{field} := {value};"));
+            let what = if f.positional {
+                format!("more than {} {} arguments", l.capacity, placeholder(c, k))
             } else {
-                w.line(&format!("{field} := {value} * 1__{unit};"));
-            }
-            w.line(&format!("leave context_command_read_{tag};"));
-            w.line("}");
-            w.line(&format!("}} end context_command_read_{tag};"));
-            w.line(&format!("leave context_command_whole_{tag};"));
-            w.line(&format!("}} end context_command_whole_{tag};"));
+                format!("{} given more than {} times", shown(c, k), l.capacity)
+            };
+            w.line(&format!(
+                "{}(COMMAND_PROGRAM__TEXT, {});",
+                usage_writer(c),
+                literal(&what)
+            ));
+            w.line(&format!("return {usage};"));
+            w.line(&format!("}} end context_command_full_{tag};"));
+            let items = l.items.clone();
+            let count = l.count.clone();
+            let assign = |v: &str| {
+                format!(
+                    "{field}.{items}[first + {field}.{count}] := {v};\n{field}.{count} := {field}.{count} + 1__count_i;"
+                )
+            };
+            store_number(
+                w, tag, word, &message, l.low, l.high, &l.unit, &assign, usage,
+            );
+        }
+        Kind::Character(_) => {
+            w.line(&format!(
+                "start context_command_character_{tag} if (({length}) != 1__count_i) or (not command_ascii__flag({word})) {{"
+            ));
+            w.line(&format!(
+                "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
+                literal(&message)
+            ));
+            w.line(&format!("return {usage};"));
+            w.line(&format!("}} end context_command_character_{tag};"));
+            w.line(&format!(
+                "{field} := character_from_code(command_first_code__count_i({word}));"
+            ));
+        }
+        Kind::Text { name, capacity, .. } => {
+            w.line(&format!(
+                "start context_command_long_{tag} if ({length}) > {} {{",
+                number(*capacity, "count_i")
+            ));
+            w.line(&format!(
+                "{}(COMMAND_PROGRAM__TEXT, {});",
+                usage_writer(c),
+                literal(&format!(
+                    "argument longer than {capacity} characters for {}",
+                    shown(c, k)
+                ))
+            ));
+            w.line(&format!("return {usage};"));
+            w.line(&format!("}} end context_command_long_{tag};"));
+            w.line(&format!(
+                "start context_command_ascii_{tag} if not command_ascii__flag({word}) {{"
+            ));
+            w.line(&format!(
+                "command_write_invalid_value(COMMAND_PROGRAM__TEXT, {}, {word});",
+                literal(&message)
+            ));
+            w.line(&format!("return {usage};"));
+            w.line(&format!("}} end context_command_ascii_{tag};"));
+            let n = name.to_ascii_lowercase();
+            w.line(&format!("{field} := command_text_of_{n}__{n}({word});"));
         }
         Kind::Word(record, _) => {
             too_long(w, record);
@@ -443,7 +637,8 @@ fn store(
                 format!("{} given more than {capacity} times", shown(c, k))
             };
             w.line(&format!(
-                "command_write_usage(COMMAND_PROGRAM__TEXT, {});",
+                "{}(COMMAND_PROGRAM__TEXT, {});",
+                usage_writer(c),
                 literal(&what)
             ));
             w.line(&format!("return {usage};"));
@@ -474,7 +669,28 @@ pub fn main_procedure(
     let record = &cmd.name.text;
     let target = format!("arguments__{}", record.to_ascii_lowercase());
     let acts = actions(c);
-    let raw = acts.is_empty();
+    let raw = cmd.options == Options::None;
+    let usage_write = usage_writer(c);
+    let extra_write = if raw {
+        "command_write_extra_only"
+    } else {
+        "command_write_extra"
+    };
+    let unsupported: String = acts
+        .iter()
+        .map(|a| {
+            if matches!(a.act, Act::Unsupported) {
+                '1'
+            } else {
+                '0'
+            }
+        })
+        .collect();
+    let any_unsupported = unsupported.contains('1');
+    let obsolete_action = acts.iter().position(|a| match a.act {
+        Act::Field(k) => cmd.fields[k].obsolete.is_some(),
+        _ => false,
+    });
     let mut w = Writer {
         text: String::new(),
     };
@@ -492,6 +708,15 @@ pub fn main_procedure(
     }
     for r in &words {
         w.text.push_str(&word_routines(r));
+    }
+    let mut texts: Vec<String> = Vec::new();
+    for kind in &c.kinds {
+        if let Kind::Text { name, .. } = kind {
+            if !texts.contains(name) {
+                texts.push(name.clone());
+                w.text.push_str(&text_routine(name));
+            }
+        }
     }
     w.line(&format!("procedure {name}(void) {{"));
     w.line(&format!(
@@ -538,12 +763,22 @@ pub fn main_procedure(
         }
         let takes: String = acts
             .iter()
-            .map(|a| if a.takes { '1' } else { '0' })
+            .map(|a| match (a.takes, a.optional) {
+                (false, _) => '0',
+                (true, false) => '1',
+                (true, true) => '2',
+            })
             .collect();
         w.line(&format!(
             "constant COMMAND_TAKES__TEXT := {};",
             literal(&takes)
         ));
+        if any_unsupported {
+            w.line(&format!(
+                "constant COMMAND_UNSUPPORTED__TEXT := {};",
+                literal(&unsupported)
+            ));
+        }
     }
     // The record, with each field's starting value.
     w.line(&format!("variable {target} := {record} {{"));
@@ -555,35 +790,17 @@ pub fn main_procedure(
     let positional: Vec<usize> = (0..cmd.fields.len())
         .filter(|k| cmd.fields[*k].positional)
         .collect();
-    let required = positional
-        .iter()
-        .filter(|k| {
-            let fd = &cmd.fields[**k];
-            fd.default.is_none()
-                && matches!(
-                    c.kinds[**k],
-                    Kind::Whole {
-                        nullable: false,
-                        ..
-                    } | Kind::Word(_, false)
-                )
-        })
-        .count();
+    let must =
+        |k: usize| cmd.fields[k].default.is_none() && c.kinds[k].single() && !c.kinds[k].nullable();
+    let required = positional.iter().filter(|k| must(**k)).count();
     let optional: Vec<usize> = positional
         .iter()
         .copied()
-        .filter(|k| {
-            let fd = &cmd.fields[*k];
-            !matches!(c.kinds[*k], Kind::Words(_))
-                && !(fd.default.is_none()
-                    && matches!(
-                        c.kinds[*k],
-                        Kind::Whole {
-                            nullable: false,
-                            ..
-                        } | Kind::Word(_, false)
-                    ))
-        })
+        .filter(|k| c.kinds[*k].single() && !must(*k))
+        .collect();
+    // Options that must be given (`missing`).
+    let demanded: Vec<usize> = (0..cmd.fields.len())
+        .filter(|k| !cmd.fields[*k].positional && cmd.fields[*k].missing.is_some())
         .collect();
     let obsolete = cmd.fields.iter().any(|fd| fd.obsolete.is_some());
     let negative = !obsolete && !shorts.chars().any(|s| s.is_ascii_digit());
@@ -601,6 +818,9 @@ pub fn main_procedure(
     for k in &optional {
         w.line(&format!("variable command_fill_{k}__flag := false;"));
     }
+    for k in &demanded {
+        w.line(&format!("variable command_given_{k}__flag := false;"));
+    }
     w.line("start loop_command_passes if command_pass__count_i < 3__count_i {");
     w.line("-- decreases 3__count_i - command_pass__count_i;");
     w.line("start loop_command_words if command_k__count_i < COMMAND_COUNT__COUNT_I {");
@@ -608,6 +828,8 @@ pub fn main_procedure(
     w.line("variable command_action__count_i range -1__count_i .. 255__count_i := -1__count_i;");
     w.line("variable command_at__count_i range 0 .. 2_147_483_647__count_i := command_k__count_i;");
     w.line("variable command_from__count_i range 0 .. 65_536__count_i := 0;");
+    // Whether an option whose value may be left off (`bare`) was.
+    w.line("variable command_bare__flag := false;");
     // In a cluster of option letters.
     w.line("start context_command_word if command_j__count_i > 0 {");
     if short_actions.is_empty() {
@@ -617,10 +839,33 @@ pub fn main_procedure(
     } else {
         w.line("constant COMMAND_LETTER__BYTE := argument(command_k__count_i)[first + command_j__count_i];");
         w.line("constant COMMAND_SHORT__COUNT_I := command_short_action__count_i(COMMAND_LETTER__BYTE, COMMAND_SHORT_LETTERS__TEXT, COMMAND_SHORT_ACTIONS__TEXT);");
+        if let Some(a) = obsolete_action {
+            // A digit in a cluster that no option is named by starts the
+            // older form's number, which takes the rest of the word, as
+            // GNU's `fold -s12` is `-s -12` (LN-2125).
+            w.line("start context_command_digit if (COMMAND_SHORT__COUNT_I < 0) and command_digit__flag(COMMAND_LETTER__BYTE) {");
+            w.line(&format!(
+                "command_action__count_i := {};",
+                number(a as i128, "count_i")
+            ));
+            w.line("command_from__count_i := command_j__count_i;");
+            w.line("command_j__count_i := 0;");
+            w.line("command_k__count_i := command_k__count_i + 1__count_i;");
+            w.line("leave context_command_word;");
+            w.line("} end context_command_digit;");
+        }
         w.line("start context_command_known if COMMAND_SHORT__COUNT_I < 0 {");
         w.line("command_write_invalid_option(COMMAND_PROGRAM__TEXT, COMMAND_LETTER__BYTE);");
         w.line(&format!("return {usage};"));
         w.line("} end context_command_known;");
+        if any_unsupported {
+            w.line("start context_command_unsupported if COMMAND_UNSUPPORTED__TEXT[first + COMMAND_SHORT__COUNT_I] == \"1\" {");
+            w.line(
+                "command_write_unsupported_letter(COMMAND_PROGRAM__TEXT, COMMAND_LETTER__BYTE);",
+            );
+            w.line(&format!("return {usage};"));
+            w.line("} end context_command_unsupported;");
+        }
         w.line("command_action__count_i := COMMAND_SHORT__COUNT_I;");
         w.line("start context_command_value if COMMAND_TAKES__TEXT[first + COMMAND_SHORT__COUNT_I] == \"0\" {");
         w.line("command_j__count_i := command_j__count_i + 1__count_i;");
@@ -632,6 +877,12 @@ pub fn main_procedure(
         w.line("leave context_command_value;");
         w.line("} else if (command_j__count_i + 1__count_i) < argument(command_k__count_i).capacity() {");
         w.line("command_from__count_i := command_j__count_i + 1__count_i;");
+        w.line("command_j__count_i := 0;");
+        w.line("command_k__count_i := command_k__count_i + 1__count_i;");
+        w.line("leave context_command_value;");
+        // A value that may be left off is never the next word.
+        w.line("} else if COMMAND_TAKES__TEXT[first + COMMAND_SHORT__COUNT_I] == \"2\" {");
+        w.line("command_bare__flag := true;");
         w.line("command_j__count_i := 0;");
         w.line("command_k__count_i := command_k__count_i + 1__count_i;");
         w.line("leave context_command_value;");
@@ -653,17 +904,34 @@ pub fn main_procedure(
     ));
     w.line("start context_command_kind if COMMAND_KIND__COUNT_I == 0 {");
     // A positional word: counted, then stored.
+    if cmd.options == Options::BeforeOperands {
+        // The first positional word ends the options, as `--` does
+        // (LN-2121).
+        w.line("command_ended__flag := true;");
+    }
     w.line("start context_command_positional if command_pass__count_i == 1__count_i {");
     w.line("command_found__count_i := command_found__count_i + 1__count_i;");
     w.line("leave context_command_positional;");
     w.line("} end context_command_positional;");
     w.line("start context_command_store if command_pass__count_i == 2__count_i {");
     if positional.is_empty() {
-        w.line("command_write_extra(COMMAND_PROGRAM__TEXT, argument(command_k__count_i));");
+        w.line(&format!(
+            "{extra_write}(COMMAND_PROGRAM__TEXT, argument(command_k__count_i));"
+        ));
         w.line(&format!("return {usage};"));
     } else {
-        w.line("start loop_command_slot if command_slot__count_i < 1_000__count_i {");
-        w.line("-- decreases 1_000__count_i - command_slot__count_i;");
+        // A loop when a field may be skipped, else a context (L0307).
+        let loops = positional.iter().any(|k| {
+            optional.contains(k) || matches!(c.kinds[*k], Kind::Words(_) | Kind::Numbers(_))
+        });
+        let slot = if loops {
+            w.line("start loop_command_slot if command_slot__count_i < 1_000__count_i {");
+            w.line("-- decreases 1_000__count_i - command_slot__count_i;");
+            "loop_command_slot"
+        } else {
+            w.line("start context_command_slot {");
+            "context_command_slot"
+        };
         for (n, k) in positional.iter().enumerate() {
             let tag = format!("p{k}");
             w.line(&format!(
@@ -675,16 +943,16 @@ pub fn main_procedure(
                     "start context_command_skip_{k} if not command_fill_{k}__flag {{"
                 ));
                 w.line("command_slot__count_i := command_slot__count_i + 1__count_i;");
-                w.line("restart loop_command_slot;");
+                w.line(&format!("restart {slot};"));
                 w.line(&format!("}} end context_command_skip_{k};"));
             }
-            let is_list = matches!(c.kinds[*k], Kind::Words(_));
+            let is_list = matches!(c.kinds[*k], Kind::Words(_) | Kind::Numbers(_));
             if is_list {
                 w.line(&format!(
                 "start context_command_done_{k} if command_listed__count_i >= command_spare__count_i {{"
             ));
                 w.line("command_slot__count_i := command_slot__count_i + 1__count_i;");
-                w.line("restart loop_command_slot;");
+                w.line(&format!("restart {slot};"));
                 w.line(&format!("}} end context_command_done_{k};"));
             }
             store(
@@ -702,12 +970,14 @@ pub fn main_procedure(
             } else {
                 w.line("command_slot__count_i := command_slot__count_i + 1__count_i;");
             }
-            w.line("leave loop_command_slot;");
+            w.line(&format!("leave {slot};"));
             w.line(&format!("}} end context_command_slot_{k};"));
         }
-        w.line("command_write_extra(COMMAND_PROGRAM__TEXT, argument(command_k__count_i));");
+        w.line(&format!(
+            "{extra_write}(COMMAND_PROGRAM__TEXT, argument(command_k__count_i));"
+        ));
         w.line(&format!("return {usage};"));
-        w.line("} end loop_command_slot;");
+        w.line(&format!("}} end {slot};"));
         w.line("leave context_command_store;");
     }
     w.line("} end context_command_store;");
@@ -721,10 +991,6 @@ pub fn main_procedure(
     w.line("command_k__count_i := command_k__count_i + 1__count_i;");
     w.line("restart loop_command_words;");
     w.line("} else if COMMAND_KIND__COUNT_I == 4__count_i {");
-    let obsolete_action = acts.iter().position(|a| match a.act {
-        Act::Field(k) => cmd.fields[k].obsolete.is_some(),
-        _ => false,
-    });
     match obsolete_action {
         Some(a) => w.line(&format!(
             "command_action__count_i := {};",
@@ -750,6 +1016,12 @@ pub fn main_procedure(
         w.line(&format!("return {usage};"));
         w.line("} else {");
         w.line("command_action__count_i := command_action_at__count_i(COMMAND_LONG_ACTIONS__TEXT, COMMAND_LONG__COUNT_I);");
+        if any_unsupported {
+            w.line("start context_command_unsupported_long if COMMAND_UNSUPPORTED__TEXT[first + command_action__count_i] == \"1\" {");
+            w.line("command_write_unsupported_long(COMMAND_PROGRAM__TEXT, COMMAND_LONG_NAMES__TEXT, COMMAND_LONG__COUNT_I);");
+            w.line(&format!("return {usage};"));
+            w.line("} end context_command_unsupported_long;");
+        }
         w.line("start context_command_long_value if COMMAND_TAKES__TEXT[first + command_action__count_i] == \"0\" {");
         w.line("start context_command_no_value if COMMAND_END__COUNT_I < argument(command_k__count_i).capacity() {");
         w.line("command_write_long_problem(COMMAND_PROGRAM__TEXT, COMMAND_LONG_NAMES__TEXT, COMMAND_LONG__COUNT_I, \"doesn't allow an argument\");");
@@ -759,6 +1031,10 @@ pub fn main_procedure(
         w.line("leave context_command_long_value;");
         w.line("} else if COMMAND_END__COUNT_I < argument(command_k__count_i).capacity() {");
         w.line("command_from__count_i := COMMAND_END__COUNT_I + 1__count_i;");
+        w.line("command_k__count_i := command_k__count_i + 1__count_i;");
+        w.line("leave context_command_long_value;");
+        w.line("} else if COMMAND_TAKES__TEXT[first + command_action__count_i] == \"2\" {");
+        w.line("command_bare__flag := true;");
         w.line("command_k__count_i := command_k__count_i + 1__count_i;");
         w.line("leave context_command_long_value;");
         w.line("} else if (command_k__count_i + 1__count_i) < COMMAND_COUNT__COUNT_I {");
@@ -789,19 +1065,69 @@ pub fn main_procedure(
             number(a as i128, "count_i")
         ));
         match &act.act {
-            Act::Field(k) => store(
-                &mut w,
-                c,
-                *k,
-                &target,
-                &view,
-                &length,
-                usage,
-                &format!("a{a}"),
-            ),
+            Act::Field(k) => {
+                if demanded.contains(k) {
+                    w.line(&format!("command_given_{k}__flag := true;"));
+                }
+                if let Some(b) = &cmd.fields[*k].bare {
+                    let field = format!("{target}.{}", cmd.fields[*k].name.text);
+                    w.line(&format!(
+                        "start context_command_bare_{a} if command_bare__flag {{"
+                    ));
+                    let value = bare_value(c, *k, b);
+                    match &c.kinds[*k] {
+                        Kind::Words(ListRecord {
+                            items,
+                            count,
+                            capacity,
+                            ..
+                        })
+                        | Kind::Numbers(NumberList {
+                            items,
+                            count,
+                            capacity,
+                            ..
+                        }) => {
+                            w.line(&format!(
+                                "start context_command_bare_full_{a} if {field}.{count} >= {} {{",
+                                number(*capacity, "count_i")
+                            ));
+                            w.line(&format!(
+                                "{}(COMMAND_PROGRAM__TEXT, {});",
+                                usage_writer(c),
+                                literal(&format!(
+                                    "{} given more than {capacity} times",
+                                    shown(c, *k)
+                                ))
+                            ));
+                            w.line(&format!("return {usage};"));
+                            w.line(&format!("}} end context_command_bare_full_{a};"));
+                            w.line(&format!(
+                                "{field}.{items}[first + {field}.{count}] := {value};"
+                            ));
+                            w.line(&format!("{field}.{count} := {field}.{count} + 1__count_i;"));
+                        }
+                        _ => w.line(&format!("{field} := {value};")),
+                    }
+                    w.line(&format!("leave context_command_act_{a};"));
+                    w.line(&format!("}} end context_command_bare_{a};"));
+                }
+                store(
+                    &mut w,
+                    c,
+                    *k,
+                    &target,
+                    &view,
+                    &length,
+                    usage,
+                    &format!("a{a}"),
+                )
+            }
             Act::Member(k, m) => {
                 w.line(&format!("{target}.{} := {m};", cmd.fields[*k].name.text));
             }
+            // Refused where its name is read.
+            Act::Unsupported => {}
             Act::Help => {
                 for line in help_lines(c, program) {
                     w.line(&format!("write_output({});", literal(&format!("{line}\n"))));
@@ -825,11 +1151,25 @@ pub fn main_procedure(
     w.line("} end loop_command_words;");
     // Between the passes: which positional fields the words fill.
     w.line("start context_command_between if command_pass__count_i == 1__count_i {");
+    for k in &demanded {
+        let (message, _) = cmd.fields[*k].missing.clone().unwrap_or_default();
+        w.line(&format!(
+            "start context_command_given_{k} if not command_given_{k}__flag {{"
+        ));
+        w.line(&format!(
+            "{usage_write}(COMMAND_PROGRAM__TEXT, {});",
+            literal(&message)
+        ));
+        w.line(&format!("return {usage};"));
+        w.line(&format!("}} end context_command_given_{k};"));
+    }
     w.line(&format!(
         "start context_command_missing if command_found__count_i < {} {{",
         number(required as i128, "count_i")
     ));
-    w.line("command_write_usage(COMMAND_PROGRAM__TEXT, \"missing operand\");");
+    w.line(&format!(
+        "{usage_write}(COMMAND_PROGRAM__TEXT, \"missing operand\");"
+    ));
     w.line(&format!("return {usage};"));
     w.line("} end context_command_missing;");
     w.line(&format!(
