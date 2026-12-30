@@ -5,7 +5,7 @@ of each name dimmed, TODO marked in comments, a context's body, jump and
 end written for you, continued lines indented as R117 says, names offered
 in a text's holes, `lane check` on save, and a debugger. Install it as
 `editors/README.md` says (copy this folder; nothing to build). This is
-version 0.5.0.
+version 0.5.1.
 
 ## Colours
 
@@ -40,9 +40,13 @@ in a red close to their error colour, so `procedure`, `constant` and
 `storage.modifier.declaration.lane` (blue in Dark 2026, Light 2026, Dark+
 and Light+), control and proof-line words `keyword.control.lane` and
 `keyword.control.contract.lane` (purple), and the anchors `all`, `first`
-and `last` `constant.language.anchor.lane` (blue, as `true`). Light+
-still shows context names in its dark red, the colour it gives HTML tags
-(LN-1680). `test/colours.js` checks this.
+and `last` `constant.language.anchor.lane` (blue, as `true`). Context
+names are `support.class.component.context.lane`, the scope of a JSX
+component's name: green in Dark 2026 and Light 2026, and in Dark+ and
+Light+ the colour of types and unit parts, as those two themes have no
+colour left that Lane does not already use (`entity.name.tag`, which they
+were, is Light+'s dark red for HTML tags, LN-1680). `test/colours.js`
+checks all this: no code red and context names never plain, in all four.
 
 Only `()` and `[]` take VS Code's bracket-pair colours; a context's braces
 carry its name instead (LN-1671).
