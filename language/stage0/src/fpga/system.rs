@@ -51,6 +51,11 @@ pub struct Conn {
     /// Written from outside the program: an input port.
     pub outside: bool,
     pub initial: i128,
+    /// A channel's item, a value a field: one for a single value, three
+    /// for the health step's `task_fault`.
+    pub leaves: Vec<Kind>,
+    /// A channel's member of `task_part` (LN-1301).
+    pub part: Option<usize>,
 }
 
 /// A task: its step's module and its release.
@@ -64,6 +69,8 @@ pub struct Step {
     pub budget: i64,
     /// 0 is the highest (LN-506).
     pub priority: usize,
+    /// Its member of `task_part` (LN-1301).
+    pub part: usize,
     /// The state's starting value, when the step has one: the module's
     /// first input, and its result.
     pub state: Option<i128>,
@@ -79,6 +86,8 @@ pub struct SystemDesign {
     pub base: String,
     pub conns: Vec<Conn>,
     pub steps: Vec<Step>,
+    /// The health step's fault channel (LN-508).
+    pub health: Option<usize>,
 }
 
 fn refuse(span: Span, message: String) -> Refusal {
@@ -123,12 +132,6 @@ pub fn synthesize_system(
     file: &str,
     options: &Options,
 ) -> Result<SystemDesign, Refusal> {
-    if system.health.is_some() {
-        return Err(refuse(
-            Span::default(),
-            "a health step (`health monitor`) is not built on the FPGA target yet".to_string(),
-        ));
-    }
     // Each connection's interval: its declared range, or its type as the
     // first step that names it gives it.
     let mut kinds: Vec<Option<Kind>> = system
@@ -179,6 +182,17 @@ pub fn synthesize_system(
                 ),
             ));
         }
+        // The health step's channel carries `task_fault`: its kind (a
+        // member of `task_fault_kind`), its source (of `task_part`), and
+        // when.
+        let fault = [
+            Kind::Num(0, 2),
+            Kind::Num(0, (system.parts.len() as i128 - 1).max(0)),
+            Kind::Num(0, i128::from(i64::MAX)),
+        ];
+        if system.health == Some(k) {
+            kinds[k] = Some(fault[0]);
+        }
         let Some(kind) = kinds[k] else {
             return Err(refuse(
                 Span::default(),
@@ -193,12 +207,19 @@ pub fn synthesize_system(
             None => 0,
         };
         conns.push(Conn {
-            name: c.name.clone(),
+            // `#health__task_fault_channel` is no Verilog name.
+            name: c.name.replace('#', ""),
             kind,
             channel: c.kind == ConnKind::Channel,
             capacity: c.capacity.max(1) as usize,
             outside: c.outside,
             initial,
+            leaves: if system.health == Some(k) {
+                fault.to_vec()
+            } else {
+                vec![kind]
+            },
+            part: c.part,
         });
     }
     let conn_ins: Vec<ConnIn> = conns
@@ -247,6 +268,7 @@ pub fn synthesize_system(
             deadline: t.deadline,
             budget: t.budget,
             priority: t.priority,
+            part: t.part,
             state,
             item: t.on.is_some(),
         });
@@ -262,6 +284,7 @@ pub fn synthesize_system(
         base: system.base.clone(),
         conns,
         steps,
+        health: system.health,
     })
 }
 
@@ -317,7 +340,15 @@ fn synthesize_step(
             false,
             0,
         )?;
-        if !matches!(p, exec::ParamIn::Scalar(..)) {
+        // A channel's item may be a record of single values (the health
+        // step's `task_fault`): an input a field.
+        let item = task.on.is_some() && k == task.initial.is_some() as usize;
+        let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
+        let fields = match &p {
+            exec::ParamIn::Record(_, fs) if item => fs.iter().all(single),
+            q => single(q),
+        };
+        if !fields {
             return Err(refuse(
                 slot.name.span,
                 format!(
@@ -602,8 +633,9 @@ impl SystemDesign {
         if s.state.is_some() && index == 0 {
             return format!("{t}__state");
         }
-        if s.item && index == k {
-            return format!("{}__q0", self.conns[s.on.unwrap()].name);
+        let c = s.on.map(|c| &self.conns[c]);
+        if let Some(c) = c.filter(|c| s.item && index >= k && index < k + c.leaves.len()) {
+            return Self::q(c, "q", 0, index - k);
         }
         if p.name == "release_time" {
             "instant".to_string()
@@ -896,31 +928,49 @@ impl SystemDesign {
         }
     }
 
-    /// A channel's FIFO: `capacity` registers, the oldest first. In one
-    /// cycle its reader may take the oldest item, then each send is put
-    /// in order, a full FIFO dropping its oldest item first (LN-504).
+    /// A FIFO register's name: item `i`'s leaf `j` (a record item, such
+    /// as the health step's `task_fault`, is a register a field).
+    fn q(c: &Conn, what: &str, i: usize, j: usize) -> String {
+        if c.leaves.len() == 1 {
+            format!("{}__{what}{i}", c.name)
+        } else {
+            format!("{}__{what}{i}_f{j}", c.name)
+        }
+    }
+
     fn fifo_regs(c: &Conn, v: &mut String) {
         let n = &c.name;
-        let r = range_of(c.kind);
         let cb = graph::unsigned_width(c.capacity as i128);
         for i in 0..c.capacity {
-            let _ = writeln!(v, "    reg {r}{n}__q{i};");
-            let _ = writeln!(v, "    reg {r}{n}__n{i};");
+            for (j, kind) in c.leaves.iter().enumerate() {
+                let r = range_of(*kind);
+                let _ = writeln!(v, "    reg {r}{};", Self::q(c, "q", i, j));
+                let _ = writeln!(v, "    reg {r}{};", Self::q(c, "n", i, j));
+            }
         }
         let _ = writeln!(v, "    reg [{}:0] {n}__count;", cb - 1);
         let _ = writeln!(v, "    reg [{}:0] {n}__ncount;", cb - 1);
+        // A drop this cycle, whether one came before, and the first, told
+        // to the health step a cycle later (LN-504, LN-508).
+        let _ = writeln!(v, "    reg {n}__ndrop;");
+        let _ = writeln!(v, "    reg {n}__dropped;");
+        let _ = writeln!(v, "    reg {n}__drop_first;");
     }
 
+    /// A channel's FIFO: `capacity` registers, the oldest first. In one
+    /// cycle its reader may take the oldest item, then each send is put
+    /// in order, a full FIFO dropping its oldest item first (LN-504).
+    /// The health step's channel takes the faults: a job stopped at its
+    /// budget, then a channel's first drop.
     fn fifo(&self, k: usize, c: &Conn, v: &mut String) {
         let n = &c.name;
         let cap = c.capacity;
-        let w = width_of(c.kind);
         let cb = graph::unsigned_width(cap as i128);
         let _ = writeln!(v, "    // Channel `{n}`: a FIFO of {cap} item(s).");
         // The pushes, in order: from outside, then the writer's sends.
-        let mut pushes: Vec<(String, String)> = Vec::new();
+        let mut pushes: Vec<(String, Vec<String>)> = Vec::new();
         if c.outside {
-            pushes.push((format!("{n}__push__flag"), format!("{n}__data")));
+            pushes.push((format!("{n}__push__flag"), vec![format!("{n}__data")]));
         }
         for s in &self.steps {
             let mut sends: Vec<(u32, usize)> = s
@@ -936,25 +986,65 @@ impl SystemDesign {
             for (_, j) in sends {
                 pushes.push((
                     format!("{}__event{j}__flag", s.task),
-                    format!("{}__event{j}", s.task),
+                    vec![format!("{}__event{j}", s.task)],
                 ));
             }
         }
+        if self.health == Some(k) {
+            for s in &self.steps {
+                pushes.push((
+                    format!("{}__kill", s.task),
+                    vec![
+                        "2'd0".to_string(),
+                        s.part.to_string(),
+                        "instant".to_string(),
+                    ],
+                ));
+            }
+            for (j, other) in self.conns.iter().enumerate() {
+                if other.channel && self.health != Some(j) {
+                    pushes.push((
+                        format!("{}__drop_first", other.name),
+                        vec![
+                            "2'd1".to_string(),
+                            other.part.unwrap_or(0).to_string(),
+                            "instant".to_string(),
+                        ],
+                    ));
+                }
+            }
+        }
         let reader = self.steps.iter().find(|s| s.on == Some(k));
+        let leaves = c.leaves.len();
         let shift = |v: &mut String| {
             for i in 0..cap {
-                if i + 1 < cap {
-                    let _ = writeln!(v, "            {n}__n{i} = {n}__n{};", i + 1);
-                } else {
-                    let _ = writeln!(v, "            {n}__n{i} = {w}'d0;");
+                for j in 0..leaves {
+                    if i + 1 < cap {
+                        let _ = writeln!(
+                            v,
+                            "            {} = {};",
+                            Self::q(c, "n", i, j),
+                            Self::q(c, "n", i + 1, j)
+                        );
+                    } else {
+                        let _ = writeln!(v, "            {} = 0;", Self::q(c, "n", i, j));
+                    }
                 }
             }
         };
         let _ = writeln!(v, "    always @(*) begin");
         for i in 0..cap {
-            let _ = writeln!(v, "        {n}__n{i} = {n}__q{i};");
+            for j in 0..leaves {
+                let _ = writeln!(
+                    v,
+                    "        {} = {};",
+                    Self::q(c, "n", i, j),
+                    Self::q(c, "q", i, j)
+                );
+            }
         }
         let _ = writeln!(v, "        {n}__ncount = {n}__count;");
+        let _ = writeln!(v, "        {n}__ndrop = 1'b0;");
         if let Some(rd) = reader {
             let _ = writeln!(v, "        if ({}__start) begin", rd.task);
             shift(v);
@@ -966,10 +1056,15 @@ impl SystemDesign {
             let _ = writeln!(v, "            if ({n}__ncount == {cb}'d{cap}) begin");
             shift(v);
             let _ = writeln!(v, "            {n}__ncount = {n}__ncount - {cb}'d1;");
+            let _ = writeln!(v, "            {n}__ndrop = 1'b1;");
             let _ = writeln!(v, "            end");
             let _ = writeln!(v, "            case ({n}__ncount)");
             for i in 0..cap {
-                let _ = writeln!(v, "                {cb}'d{i}: {n}__n{i} = {data};");
+                let _ = write!(v, "                {cb}'d{i}: begin");
+                for (j, d) in data.iter().enumerate() {
+                    let _ = write!(v, " {} = {d};", Self::q(c, "n", i, j));
+                }
+                let _ = writeln!(v, " end");
             }
             let _ = writeln!(v, "                default: begin end");
             let _ = writeln!(v, "            endcase");
@@ -980,13 +1075,29 @@ impl SystemDesign {
         let _ = writeln!(v, "    always @(posedge clock) begin");
         let _ = writeln!(v, "        if (reset__flag) begin");
         let _ = writeln!(v, "            {n}__count <= {cb}'d0;");
+        let _ = writeln!(v, "            {n}__dropped <= 1'b0;");
+        let _ = writeln!(v, "            {n}__drop_first <= 1'b0;");
         for i in 0..cap {
-            let _ = writeln!(v, "            {n}__q{i} <= {w}'d0;");
+            for j in 0..leaves {
+                let _ = writeln!(v, "            {} <= 0;", Self::q(c, "q", i, j));
+            }
         }
         let _ = writeln!(v, "        end else begin");
         let _ = writeln!(v, "            {n}__count <= {n}__ncount;");
+        let _ = writeln!(
+            v,
+            "            {n}__drop_first <= {n}__ndrop && !{n}__dropped;"
+        );
+        let _ = writeln!(v, "            if ({n}__ndrop) {n}__dropped <= 1'b1;");
         for i in 0..cap {
-            let _ = writeln!(v, "            {n}__q{i} <= {n}__n{i};");
+            for j in 0..leaves {
+                let _ = writeln!(
+                    v,
+                    "            {} <= {};",
+                    Self::q(c, "q", i, j),
+                    Self::q(c, "n", i, j)
+                );
+            }
         }
         let _ = writeln!(v, "        end");
         let _ = writeln!(v, "    end");

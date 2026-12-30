@@ -1822,7 +1822,7 @@ fn system_on_hardware(
     outside: &[(i64, &str, i128)],
     end: i64,
     cycles_per_tick: usize,
-) -> Option<String> {
+) -> Option<(String, Sim)> {
     let v = sd.verilog();
     let script = format!(
         "read_verilog design.v; hierarchy -check -top {top}; synth -flatten -noabc -top {top}; dffunmap; opt_clean; write_blif design.blif",
@@ -1862,7 +1862,7 @@ fn system_on_hardware(
             "a step's check failed at {t}"
         );
     }
-    Some(lines)
+    Some((lines, sim))
 }
 
 /// The VM's lines for the watched shared values, in order.
@@ -1997,7 +1997,7 @@ fn two_tasks_run_as_processes_and_match_the_vm() {
         (250, "raw__rpm_i_shared", 900),
         (650, "raw__rpm_i_shared", 700),
     ];
-    if let Some(hw) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
+    if let Some((hw, _)) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
         assert_eq!(hw, vm);
     }
 }
@@ -2086,8 +2086,16 @@ fn a_channel_is_a_fifo_that_drops_its_oldest_item() {
     );
     // The consumer loops: a state machine of its own.
     assert!(sd.steps[1].design.sequential());
-    if let Some(hw) = system_on_hardware("channel", &sd, &[], 300, 16) {
+    if let Some((hw, sim)) = system_on_hardware("channel", &sd, &[], 300, 16) {
         assert_eq!(hw, vm);
+        assert_eq!(sim.get("consumer__overran__flag", 1, false), 0);
+    }
+    // With a tick every 2 cycles, a job of up to 10 passes runs past its
+    // budget of 5 ticks: it is stopped, and what it would publish never
+    // becomes visible.
+    if let Some((hw, sim)) = system_on_hardware("channel-late", &sd, &[], 300, 2) {
+        assert_eq!(sim.get("consumer__overran__flag", 1, false), 1);
+        assert_ne!(hw, vm);
     }
 }
 
@@ -2113,5 +2121,113 @@ task consumer {",
             assert!(r.message.contains("2 tasks"), "{}", r.message);
         }
         Ok(_) => panic!("two writers of one channel were built"),
+    }
+}
+
+const HEALTH_BAKERY: &str = "channel items__count_i_channel {
+    program: sys,
+    capacity: 1,
+}
+
+shared told__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task consumer {
+    program: sys,
+    step: consumed,
+    on: items__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: handled__count_i,
+    initial: 0,
+    capacity: 4,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const HEALTH: &str = "procedure produced(items__count_i_channel range 0 .. 100__count_i,
+        told__count_i_shared range 0 .. 100__count_i) {
+    constant TOLD__COUNT_I := latest(told__count_i_shared);
+    send(items__count_i_channel, TOLD__COUNT_I);
+    send(items__count_i_channel, minimum(TOLD__COUNT_I + 1__count_i, 100__count_i));
+    return;
+} end produced;
+
+procedure consumed(item__count_i range 0 .. 100__count_i) {
+    return;
+} end consumed;
+
+procedure handled__count_i(old__count_i range 0 .. 100__count_i, fault__task_fault,
+        told__count_i_shared range 0 .. 100__count_i) range 0 .. 100__count_i {
+    variable new__count_i range 0 .. 100__count_i := minimum(old__count_i + 1__count_i, 100__count_i);
+    start context_source on fault__task_fault.source__task_part {
+        ITEMS__TASK_PART {
+            new__count_i := minimum(new__count_i + 10__count_i, 100__count_i);
+            leave context_source;
+        }
+        CONSUMER__TASK_PART {
+            leave context_source;
+        }
+        MONITOR__TASK_PART {
+            leave context_source;
+        }
+        PRODUCER__TASK_PART {
+            leave context_source;
+        }
+    } end context_source;
+    publish(told__count_i_shared, new__count_i);
+    return new__count_i;
+} end handled__count_i;
+";
+
+const HEALTH_SCENARIO: &str = "constant END__RELEASE_MICROSECONDS_I := 100__release_microseconds_i;
+
+procedure scenario(told__count_i_shared range 0 .. 100__count_i) {
+    watch(told__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn the_health_step_is_told_of_a_first_drop() {
+    let dir = task_project("health", HEALTH_BAKERY, HEALTH, HEALTH_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Two items sent to a channel of one at 0: the first drop goes to
+    // the health step as a `task_fault`, which publishes 11, seen at 10.
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    assert!(
+        vm.starts_with("10 microseconds: told__count_i_shared := 11\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(
+        v.contains("// Channel `health__task_fault_channel`: a FIFO of 4 item(s)."),
+        "{v}"
+    );
+    if let Some((hw, _)) = system_on_hardware("health", &sd, &[], 100, 6) {
+        assert_eq!(hw, vm);
     }
 }
