@@ -29,7 +29,10 @@ use crate::types::Type;
 mod depth;
 mod exec;
 pub mod graph;
+mod pipeline;
+pub mod report;
 mod system;
+mod system_vhdl;
 mod verilog;
 mod vhdl;
 
@@ -60,7 +63,6 @@ impl Refusal {
             "L1207" => "start the array from a fill, `{ all := 0 }`, and copy into it an element at a time; or keep it in registers with a higher `--ram-from`",
             "L1208" => "unroll only a loop whose count is known when compiling, or leave it a state machine",
             "L1209" => "see `lane explain L1209` for the tasks the FPGA target builds today",
-            "L1210" => "build the task system as Verilog (leave out `--vhdl`), or build one function as VHDL with `--top`",
             _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
@@ -114,6 +116,10 @@ pub struct Options {
     /// Each division by a value not known when compiling is a divider of
     /// one bit a cycle.
     pub serial_divider: bool,
+    /// The clock target, in MHz (`--clock 50MHz`, LN-2061).
+    pub clock_mhz: Option<f64>,
+    /// The part a clock target is estimated for (`--part`).
+    pub part: report::Part,
 }
 
 impl Default for Options {
@@ -122,6 +128,8 @@ impl Default for Options {
             ram_from: 64,
             unroll: Vec::new(),
             serial_divider: false,
+            clock_mhz: None,
+            part: report::PARTS[0],
         }
     }
 }
@@ -145,9 +153,16 @@ pub struct Design {
     pub ram_from: usize,
     /// A task's step: the system's connections' names, by index.
     pub conn_names: Vec<String>,
+    /// What a clock target did and found, in words (for the header).
+    pub timing: Vec<String>,
 }
 
 impl Design {
+    /// The states besides idle.
+    pub fn states_count(&self) -> usize {
+        self.machine.states.len()
+    }
+
     /// Whether the design is a state machine (it has a loop).
     pub fn sequential(&self) -> bool {
         !self.machine.states.is_empty()
@@ -168,6 +183,19 @@ impl Design {
     /// state it runs in (LN-2059).
     pub fn depth(&self) -> (u32, Option<String>) {
         depth::deepest(&self.machine)
+    }
+
+    /// The depth estimate in words, for the header and the report.
+    pub fn estimate(&self) -> String {
+        let (levels, at) = self.depth();
+        format!(
+            "Logic depth, estimated: {levels} level(s) at most, {} (a guide to the clock; nextpnr's report is the real one).",
+            match at {
+                Some(state) => format!("in {state}"),
+                None if self.sequential() => "in the cycle `start__flag` is set".to_string(),
+                None => "from the inputs to the result".to_string(),
+            }
+        )
     }
 
     pub fn verilog(&self) -> String {
@@ -450,8 +478,39 @@ pub fn synthesize(
     // Every type the reachable code computes with must be one the target
     // holds: a float anywhere is refused where it is.
     check_types(prog, index, false)?;
-    let mut ctx = exec::Ctx::new(prog, index, params, options);
-    let machine = ctx.machine()?;
+    let mut ctx = exec::Ctx::new(prog, index, params.clone(), options);
+    let mut machine = ctx.machine()?;
+    let mut timing = Vec::new();
+    if let Some(mhz) = options.clock_mhz {
+        let budget = clock_budget(mhz, &options.part);
+        let crit = depth::critical(&machine);
+        if crit.levels > budget
+            && crit.division
+            && !options.serial_divider
+            && !machine.states.is_empty()
+        {
+            // The deepest path is a divider: one bit a cycle instead.
+            let serial = Options {
+                serial_divider: true,
+                ..options.clone()
+            };
+            let mut ctx = exec::Ctx::new(prog, index, params, &serial);
+            machine = ctx.machine()?;
+            timing.push(
+                "the divisions are one bit a cycle (as `--divider serial`), the deepest path being a divider"
+                    .to_string(),
+            );
+        }
+        if !machine.states.is_empty() {
+            let splits = pipeline::meet(&mut machine, budget);
+            if splits > 0 {
+                timing.push(format!(
+                    "{splits} cycle(s) split in two with registers between, each such pass a cycle longer"
+                ));
+            }
+        }
+        timing.push(clock_verdict(&machine, mhz, &options.part));
+    }
     if machine.graph.too_wide {
         return Err(Refusal {
             code: "L1204",
@@ -529,7 +588,55 @@ pub fn synthesize(
         machine,
         ram_from: options.ram_from,
         conn_names: Vec::new(),
+        timing,
     })
+}
+
+/// The levels a clock period allows on a part, by the estimate's delay a
+/// level.
+pub fn clock_budget(mhz: f64, part: &report::Part) -> u32 {
+    let ns = 1000.0 / mhz - part.overhead_ns;
+    (ns / part.ns_per_level).floor().max(1.0) as u32
+}
+
+/// Whether the estimate meets a clock target, and if not, where the
+/// deepest path is and what takes most of it.
+pub fn clock_verdict(m: &exec::Machine, mhz: f64, part: &report::Part) -> String {
+    let budget = clock_budget(mhz, part);
+    let crit = depth::critical(m);
+    let est = 1000.0 / (part.overhead_ns + f64::from(crit.levels) * part.ns_per_level);
+    let mut t = format!(
+        "Clock target {mhz} MHz on {}: {budget} level(s) allowed at about {} ns a cycle and {} ns a level; the deepest cycle is {} level(s), about {est:.1} MHz, ",
+        part.name, part.overhead_ns, part.ns_per_level, crit.levels
+    );
+    if crit.levels <= budget {
+        t.push_str("so the estimate meets it.");
+        return t;
+    }
+    t.push_str(&format!(
+        "so the estimate misses it: the deepest path is in {}",
+        depth::place(&crit.state)
+    ));
+    if let Some((what, k)) = &crit.main {
+        t.push_str(&format!(", and {k} of its levels are {what}"));
+    }
+    let others: Vec<String> = crit
+        .through
+        .iter()
+        .filter(|(w, _)| crit.main.as_ref().is_none_or(|(mw, _)| mw != w))
+        .map(|(w, n)| {
+            if *n == 1 {
+                w.clone()
+            } else {
+                format!("{w} ({n} of them)")
+            }
+        })
+        .collect();
+    if !others.is_empty() {
+        t.push_str(&format!(", through {}", others.join(", ")));
+    }
+    t.push('.');
+    t
 }
 
 /// R115: a proven build has no run-time check left in the hardware
@@ -582,18 +689,10 @@ fn check_types(prog: &Program, top: u32, tasks: bool) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// L1210: `--vhdl` on a program's task system, which is written as
-/// Verilog only for now.
-fn system_as_vhdl() -> Refusal {
-    Refusal {
-        code: "L1210",
-        span: Span::default(),
-        message: "`--vhdl` builds one function (`--top`): a task system is built as Verilog only, for now".to_string(),
-    }
-}
-
 fn usage() -> ExitCode {
-    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--vhdl] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
+    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--vhdl] [--report] [--clock <50MHz>] [--part <part>] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
+    let names: Vec<&str> = report::PARTS.iter().map(|p| p.name).collect();
+    eprintln!("parts: {}", names.join(", "));
     ExitCode::from(diag::exit::USAGE)
 }
 
@@ -606,6 +705,8 @@ pub fn command(args: &[String]) -> ExitCode {
     let mut target = None;
     let mut proven = false;
     let mut vhdl = false;
+    let mut want_report = false;
+    let mut parts: Vec<report::Part> = Vec::new();
     let mut options = Options::default();
     let mut k = 0;
     while k < args.len() {
@@ -620,6 +721,20 @@ pub fn command(args: &[String]) -> ExitCode {
             ("--divider", Some(d)) if d == "combinational" => options.serial_divider = false,
             ("-o", Some(o)) => output = Some(o.clone()),
             ("--target", Some(t)) => target = Some(t.clone()),
+            ("--clock", Some(c)) => match report::parse_clock(c) {
+                Some(mhz) => options.clock_mhz = Some(mhz),
+                None => {
+                    eprintln!("error: `--clock {c}` is not a clock rate: write `--clock 50MHz`, `--clock 500kHz` or `--clock 20ns`");
+                    return usage();
+                }
+            },
+            ("--part", Some(p)) => match report::part(p) {
+                Some(p) => parts.push(p),
+                None => {
+                    eprintln!("error: `--part {p}` is not a part lane knows");
+                    return usage();
+                }
+            },
             ("--proven", _) => {
                 proven = true;
                 k += 1;
@@ -627,6 +742,11 @@ pub fn command(args: &[String]) -> ExitCode {
             }
             ("--vhdl", _) => {
                 vhdl = true;
+                k += 1;
+                continue;
+            }
+            ("--report", _) => {
+                want_report = true;
                 k += 1;
                 continue;
             }
@@ -647,6 +767,12 @@ pub fn command(args: &[String]) -> ExitCode {
     let Some(file) = file else {
         return usage();
     };
+    if let Some(p) = parts.first() {
+        options.part = *p;
+    }
+    if parts.is_empty() {
+        parts = vec![report::PARTS[0], report::PARTS[2]];
+    }
     let source = match std::fs::read_to_string(&file) {
         Ok(s) => s,
         Err(e) => {
@@ -681,10 +807,6 @@ pub fn command(args: &[String]) -> ExitCode {
             eprintln!("lane fpga needs `--top <function>`: the function to synthesize (or a program whose bakery block has tasks)");
             return usage();
         };
-        if vhdl {
-            eprint!("{}", loaded.sources.render(&system_as_vhdl().diagnostic()));
-            return ExitCode::from(diag::exit::COMPILE);
-        }
         let design = match system::synthesize_system(&program, &lowered, system, &file, &options) {
             Ok(d) => d,
             Err(r) => {
@@ -692,7 +814,22 @@ pub fn command(args: &[String]) -> ExitCode {
                 return ExitCode::from(diag::exit::COMPILE);
             }
         };
-        return write_out(output, design.verilog());
+        let verilog = design.verilog();
+        if want_report {
+            let estimates: Vec<String> = design
+                .steps
+                .iter()
+                .map(|s| format!("{}: {}", s.task, s.design.estimate()))
+                .collect();
+            print_report(
+                &verilog,
+                &design.name,
+                &parts,
+                &estimates.join("\n  "),
+                options.clock_mhz,
+            );
+        }
+        return write_out(output, if vhdl { design.vhdl() } else { verilog });
     };
     let design = match synthesize(&program, &lowered, &top, &file, &options) {
         Ok(d) => d,
@@ -707,6 +844,25 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(diag::exit::COMPILE);
         }
     }
+    for t in &design.timing {
+        if t.starts_with("Clock target") && !want_report {
+            eprintln!("{t}");
+        }
+    }
+    if want_report {
+        let mut estimate = design.estimate();
+        for t in &design.timing {
+            estimate.push_str("\n  ");
+            estimate.push_str(t);
+        }
+        print_report(
+            &design.verilog(),
+            &design.top,
+            &parts,
+            &estimate,
+            options.clock_mhz,
+        );
+    }
     write_out(
         output,
         if vhdl {
@@ -715,6 +871,20 @@ pub fn command(args: &[String]) -> ExitCode {
             design.verilog()
         },
     )
+}
+
+/// `--report` (LN-2059): the cells and clock rate for each part, from
+/// Yosys and nextpnr when they are installed, and the estimate. Written
+/// to standard error, as standard output may hold the design.
+fn print_report(
+    verilog: &str,
+    top: &str,
+    parts: &[report::Part],
+    estimate: &str,
+    clock: Option<f64>,
+) {
+    let runs = report::run(verilog, top, parts, clock);
+    eprint!("{}", report::text(top, runs.as_deref(), estimate, clock));
 }
 
 /// Writes the Verilog to `output`, or to standard output.

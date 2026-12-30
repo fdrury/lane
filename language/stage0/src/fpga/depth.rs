@@ -17,7 +17,7 @@ use super::graph::{Op, N};
 
 /// The levels of each node, from its operands' (every node comes after
 /// its operands).
-fn levels(m: &Machine) -> Vec<u32> {
+pub fn levels(m: &Machine) -> Vec<u32> {
     let g = &m.graph;
     let mut d = vec![0u32; g.nodes.len()];
     for (k, node) in g.nodes.iter().enumerate() {
@@ -46,7 +46,7 @@ fn levels(m: &Machine) -> Vec<u32> {
 }
 
 /// What a cycle computes that a register or an output takes.
-fn ends(s: &Seg) -> Vec<N> {
+pub fn ends(s: &Seg) -> Vec<N> {
     let mut out: Vec<N> = s.next.iter().map(|(c, _)| *c).collect();
     out.extend(s.updates.iter().map(|(_, n)| *n));
     out.extend([s.done, s.fault]);
@@ -75,4 +75,123 @@ pub fn deepest(m: &Machine) -> (u32, Option<String>) {
         }
     }
     best
+}
+
+/// A cycle's levels: its deepest end.
+pub fn seg_depth(d: &[u32], s: &Seg) -> u32 {
+    ends(s).iter().map(|n| d[*n as usize]).max().unwrap_or(0)
+}
+
+/// An operation in words, for the path a clock target misses on.
+fn what(m: &Machine, n: N) -> Option<String> {
+    let g = &m.graph;
+    let w = |n: N| g.kind(n).width();
+    Some(match g.op(n) {
+        Op::Quot(a, b) | Op::Rem(a, b) => {
+            format!("a division of a {}-bit value by a {}-bit value", w(a), w(b))
+        }
+        Op::Mul(a, b) => format!("a {}-by-{}-bit multiplication", w(a), w(b)),
+        Op::Add(a, b) | Op::Sub(a, b) => {
+            format!("a {}-bit addition or subtraction", w(a).max(w(b)))
+        }
+        Op::Cmp(_, a, b) => format!("a {}-bit comparison", w(a).max(w(b))),
+        Op::Mux(..) => "a multiplexer".to_string(),
+        Op::And(..) | Op::Or(..) | Op::Xor(..) => "a gate".to_string(),
+        Op::BitAnd(..) | Op::BitOr(..) | Op::BitXor(..) => "a bitwise gate".to_string(),
+        _ => return None,
+    })
+}
+
+/// The deepest cycle's path, for a clock target: its levels, its state,
+/// the operation that takes most of it, and whether that operation is a
+/// division.
+pub struct Critical {
+    pub levels: u32,
+    pub state: Option<String>,
+    /// The operation taking the most levels, and how many.
+    pub main: Option<(String, u32)>,
+    pub division: bool,
+    /// The operations on the path, in words, with how many of each.
+    pub through: Vec<(String, u32)>,
+}
+
+pub fn critical(m: &Machine) -> Critical {
+    let d = levels(m);
+    let g = &m.graph;
+    let (levels, state) = deepest(m);
+    let seg = match &state {
+        Some(name) => &m.states.iter().find(|(n, _)| n == name).unwrap().1,
+        None => &m.entry,
+    };
+    let mut at = ends(seg)
+        .into_iter()
+        .max_by_key(|n| d[*n as usize])
+        .unwrap_or(0);
+    let mut main: Option<(N, u32)> = None;
+    let mut through: Vec<(String, u32)> = Vec::new();
+    loop {
+        let ops: Vec<N> = match g.op(at) {
+            Op::Add(a, b)
+            | Op::Sub(a, b)
+            | Op::Mul(a, b)
+            | Op::Quot(a, b)
+            | Op::Rem(a, b)
+            | Op::Cmp(_, a, b)
+            | Op::And(a, b)
+            | Op::Or(a, b)
+            | Op::Xor(a, b)
+            | Op::BitAnd(a, b)
+            | Op::BitOr(a, b)
+            | Op::BitXor(a, b) => vec![a, b],
+            Op::Mux(c, a, b) => vec![c, a, b],
+            Op::Shr(a, _)
+            | Op::Low(a, _)
+            | Op::Not(a)
+            | Op::Narrow(a)
+            | Op::BitNot(a, _)
+            | Op::Shl(a, _, _)
+            | Op::Wrap(a, _) => vec![a],
+            _ => vec![],
+        };
+        let Some(&next) = ops.iter().max_by_key(|n| d[**n as usize]) else {
+            break;
+        };
+        let step = d[at as usize] - d[next as usize];
+        if step > 0 {
+            if main.is_none_or(|(_, k)| step > k) {
+                main = Some((at, step));
+            }
+            if let Some(w) = what(m, at) {
+                match through.iter_mut().find(|(t, _)| *t == w) {
+                    Some(e) => e.1 += 1,
+                    None => through.push((w, 1)),
+                }
+            }
+        }
+        at = next;
+    }
+    Critical {
+        levels,
+        state,
+        division: main.is_some_and(|(n, _)| matches!(g.op(n), Op::Quot(..) | Op::Rem(..))),
+        main: main.and_then(|(n, k)| what(m, n).map(|w| (w, k))),
+        through,
+    }
+}
+
+/// Where a state is, in words: `the loop at line 31 (STATE_LINE31_AT47)`.
+pub fn place(state: &Option<String>) -> String {
+    match state {
+        None => "the first cycle (or the whole of a design with no loop)".to_string(),
+        Some(s) => {
+            let line = s
+                .split('_')
+                .find_map(|p| p.strip_prefix("LINE"))
+                .and_then(|l| l.parse::<u32>().ok());
+            match line {
+                Some(l) => format!("the loop at line {l} ({s})"),
+                None => s.clone(),
+            }
+        }
+    }
 }

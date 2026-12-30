@@ -226,6 +226,12 @@ impl Graph {
         n
     }
 
+    /// A node as it is, with no folding: for rebuilding a node with new
+    /// operands at its own interval (`pipeline.rs`).
+    pub fn remake(&mut self, op: Op, kind: Kind) -> N {
+        self.make(op, kind)
+    }
+
     pub fn num(&mut self, v: i128) -> N {
         self.make(Op::Const(v), Kind::Num(v, v))
     }

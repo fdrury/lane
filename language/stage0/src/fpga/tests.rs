@@ -1721,6 +1721,110 @@ fn an_unrolled_loop_is_logic_with_no_state() {
     );
 }
 
+fn clocked(mhz: f64) -> Options {
+    Options {
+        clock_mhz: Some(mhz),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_clock_target_splits_the_deepest_cycle_and_keeps_the_answers() {
+    // `weighted` is 13 levels a pass; 100 MHz on an iCE40 UP5K allows 3.
+    let plain = design(UNROLLED, None, "weighted__count_i").unwrap();
+    let d = design_with(UNROLLED, None, "weighted__count_i", &clocked(100.0)).unwrap();
+    assert!(d.states_count() > plain.states_count());
+    let v = d.verilog();
+    assert!(v.contains("split in two with registers between"), "{v}");
+    assert!(v.contains("// Clock target 100 MHz on ice40-up5k"), "{v}");
+    assert!(d.depth().0 < plain.depth().0, "{v}");
+    let vecs: Vec<Vec<Arg>> = [0, 1, 7, 99, 100]
+        .iter()
+        .map(|x| vec![Arg::N(*x)])
+        .collect();
+    let before = compare_general(
+        "clock_plain",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    let after = compare_general(
+        "clock_split",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &clocked(100.0),
+        &vecs,
+    );
+    if let (Some(b), Some(a)) = (before, after) {
+        // The same answers, each pass taking more cycles.
+        assert!(a[0] > b[0], "{b:?} {a:?}");
+    }
+    // A loose target changes nothing.
+    let d = design_with(UNROLLED, None, "weighted__count_i", &clocked(1.0)).unwrap();
+    assert_eq!(d.states_count(), plain.states_count());
+    assert!(
+        d.timing[0].contains("so the estimate meets it"),
+        "{:?}",
+        d.timing
+    );
+}
+
+#[test]
+fn a_clock_target_makes_a_deep_divider_serial_and_names_what_misses() {
+    let d = design_with(UNROLLED, None, "gcd__count_i", &clocked(40.0)).unwrap();
+    let v = d.verilog();
+    assert!(v.contains("one bit a cycle (as `--divider serial`)"), "{v}");
+    let mut vecs = Vec::new();
+    for (a, b) in [(1, 1), (63, 1), (48, 18), (17, 63), (60, 45)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general(
+        "clock_gcd",
+        UNROLLED,
+        None,
+        "gcd__count_i",
+        &clocked(40.0),
+        &vecs,
+    );
+    // A design with no loop keeps its timing: the miss is reported,
+    // with where it is and what takes it.
+    let src = "function ratio__count_i(a__count_i range 0 .. 60_000__count_i, b__count_i range 1__count_i .. 250__count_i)
+        range 0 .. 60_000__count_i {
+    return (a__count_i / b__count_i).round_toward_zero();
+} end ratio__count_i;
+";
+    let d = design_with(src, None, "ratio__count_i", &clocked(50.0)).unwrap();
+    assert!(!d.sequential());
+    let t = d.timing.last().unwrap();
+    assert!(t.contains("so the estimate misses it"), "{t}");
+    assert!(t.contains("the first cycle"), "{t}");
+    assert!(t.contains("a division of a"), "{t}");
+}
+
+#[test]
+fn the_report_gives_cells_and_a_clock_rate_when_the_tools_are_there() {
+    let d = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let parts = [report::PARTS[0]];
+    let Some(runs) = report::run(&d.verilog(), "gcd__count_i", &parts, Some(10.0)) else {
+        return;
+    };
+    let cells = runs[0].cells.clone().expect("cells");
+    assert!(cells.luts > 0 && cells.ffs > 0, "{cells:?}");
+    let text = report::text("gcd__count_i", Some(&runs), &d.estimate(), Some(10.0));
+    assert!(text.contains("ice40-up5k:"), "{text}");
+    assert!(text.contains("Logic depth, estimated"), "{text}");
+    if runs[0].problem.is_none() {
+        assert!(
+            matches!(runs[0].timing, report::Timing::Mhz(m) if m > 1.0),
+            "{text}"
+        );
+        assert!(text.contains("(meets the target)"), "{text}");
+    }
+}
+
 #[test]
 fn a_loop_that_cant_be_unrolled_is_refused_l1208() {
     let unroll = |l: &str| Options {
@@ -2085,8 +2189,6 @@ fn vhdl_keeps_lane_names_as_extended_identifiers() {
         "{text}"
     );
     assert!(text.contains("type state_type is (STATE_IDLE"), "{text}");
-    // A task system is Verilog only, for now.
-    assert_eq!(system_as_vhdl().code, "L1210");
 }
 
 #[test]
@@ -2230,7 +2332,197 @@ fn system_on_hardware(
             "a step's check failed at {t}"
         );
     }
+    // The VHDL, simulated by GHDL on the same schedule, must give the
+    // same lines and end with the same flags.
+    if let Some((vlines, flags)) = system_in_vhdl(name, sd, outside, end, cycles_per_tick) {
+        assert_eq!(
+            vlines,
+            lines,
+            "the VHDL and the gates differ\n{}",
+            sd.vhdl()
+        );
+        for (flag, value) in flags {
+            assert_eq!(
+                value,
+                sim.get(&flag, 1, false),
+                "`{flag}` at the end: the VHDL and the gates differ"
+            );
+        }
+    }
     Some((lines, sim))
+}
+
+/// The task system's VHDL simulated by GHDL as `system_on_hardware`
+/// runs the gates: the watched lines, and each task's overran and late
+/// flags and the fault flag at the end. `None` without GHDL.
+fn system_in_vhdl(
+    name: &str,
+    sd: &system::SystemDesign,
+    outside: &[(i64, &str, i128)],
+    end: i64,
+    cycles_per_tick: usize,
+) -> Option<(String, Vec<(String, i128)>)> {
+    use super::vhdl::id;
+    let design = sd.vhdl();
+    let g = ghdl()?;
+    let mut signals: Vec<(String, String)> = vec![
+        ("clock".to_string(), "std_logic".to_string()),
+        (id("reset__flag"), "std_logic".to_string()),
+        (id("tick__flag"), "std_logic".to_string()),
+    ];
+    let mut flags: Vec<String> = Vec::new();
+    for c in &sd.conns {
+        let ty = vhdl_type(c.kind);
+        match (c.channel, c.outside) {
+            (false, true) => signals.push((id(&c.name), ty)),
+            (false, false) => {
+                signals.push((id(&c.name), ty));
+                signals.push((
+                    id(&format!("{}__new__flag", c.name)),
+                    "std_logic".to_string(),
+                ));
+            }
+            (true, true) => {
+                signals.push((id(&format!("{}__data", c.name)), ty));
+                signals.push((
+                    id(&format!("{}__push__flag", c.name)),
+                    "std_logic".to_string(),
+                ));
+            }
+            (true, false) => {}
+        }
+    }
+    for s in sd.steps.iter().filter(|s| s.interrupt) {
+        signals.push((
+            id(&format!("{}__raise__flag", s.task)),
+            "std_logic".to_string(),
+        ));
+    }
+    for s in &sd.steps {
+        for f in ["overran", "late"] {
+            let n = format!("{}__{f}__flag", s.task);
+            signals.push((id(&n), "std_logic".to_string()));
+            flags.push(n);
+        }
+    }
+    signals.push((id("fault__flag"), "std_logic".to_string()));
+    flags.push("fault__flag".to_string());
+    let mut b = String::new();
+    b.push_str("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\nuse std.textio.all;\n");
+    b.push_str("entity bench is\nend entity;\narchitecture sim of bench is\n");
+    for (n, ty) in &signals {
+        let init = if ty == "std_logic" {
+            "'0'"
+        } else {
+            "(others => '0')"
+        };
+        b.push_str(&format!("    signal {n} : {ty} := {init};\n"));
+    }
+    b.push_str("begin\n");
+    let map: Vec<String> = signals
+        .iter()
+        .map(|(n, _)| format!("        {n} => {n}"))
+        .collect();
+    b.push_str(&format!(
+        "    dut: entity work.{} port map (\n{}\n    );\n",
+        id(&sd.name),
+        map.join(",\n")
+    ));
+    b.push_str("    process\n        variable l : line;\n");
+    b.push_str("        procedure tick is\n        begin\n            wait for 1 ns;\n            clock <= '1';\n            wait for 1 ns;\n            clock <= '0';\n            wait for 1 ns;\n        end procedure;\n    begin\n");
+    b.push_str(&format!(
+        "        {} <= '1';\n        tick;\n        {} <= '0';\n",
+        id("reset__flag"),
+        id("reset__flag")
+    ));
+    b.push_str(&format!("        for t in 0 to {} loop\n", end - 1));
+    for (at, conn, value) in outside {
+        if conn.ends_with("__flag") {
+            b.push_str(&format!(
+                "            if t = {at} then {} <= '{}'; end if;\n",
+                id(conn),
+                value & 1
+            ));
+        } else {
+            let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+            b.push_str(&format!(
+                "            if t = {at} then {} <= {}; end if;\n",
+                id(conn),
+                vhdl_value(c.kind, *value)
+            ));
+        }
+    }
+    b.push_str(&format!(
+        "            {} <= '1';\n            tick;\n            {} <= '0';\n",
+        id("tick__flag"),
+        id("tick__flag")
+    ));
+    for (_, conn, _) in outside.iter().filter(|(_, c, _)| c.ends_with("__flag")) {
+        b.push_str(&format!("            {} <= '0';\n", id(conn)));
+    }
+    for c in sd.conns.iter().filter(|c| !c.channel && !c.outside) {
+        b.push_str(&format!(
+            "            if {} = '1' then write(l, string'(\"N \") & integer'image(t) & string'(\" {} \") & to_string({})); writeline(output, l); end if;\n",
+            id(&format!("{}__new__flag", c.name)),
+            c.name,
+            id(&c.name)
+        ));
+    }
+    if cycles_per_tick > 1 {
+        b.push_str(&format!(
+            "            for k in 2 to {cycles_per_tick} loop tick; end loop;\n"
+        ));
+    }
+    b.push_str("        end loop;\n");
+    for f in &flags {
+        b.push_str(&format!(
+            "        write(l, string'(\"F {f} \") & to_string({})); writeline(output, l);\n",
+            id(f)
+        ));
+    }
+    b.push_str("        wait;\n    end process;\nend architecture;\n");
+    let dir = Dir::new(&format!("vhdl-{name}"));
+    std::fs::write(dir.0.join("design.vhd"), &design).unwrap();
+    std::fs::write(dir.0.join("bench.vhd"), &b).unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&g)
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("ghdl runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "ghdl {args:?} failed on:\n{design}\n{text}"
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["-a", "--std=08", "design.vhd", "bench.vhd"]);
+    let text = run(&["--elab-run", "--std=08", "bench", "--ieee-asserts=disable"]);
+    let mut lines = String::new();
+    let mut out_flags = Vec::new();
+    for l in text.lines() {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        match words.as_slice() {
+            ["N", t, conn, value] => {
+                let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+                let (_, signed) = port_width(c.kind);
+                let mut v: i128 = 0;
+                for ch in value.chars() {
+                    v = (v << 1) | i128::from(ch == '1');
+                }
+                let w = value.len() as u32;
+                if signed && (v >> (w - 1)) & 1 == 1 {
+                    v -= 1i128 << w;
+                }
+                lines.push_str(&format!("{t} {}: {conn} := {v}\n", sd.base));
+            }
+            ["F", flag, value] => out_flags.push((flag.to_string(), i128::from(*value == "1"))),
+            _ => {}
+        }
+    }
+    Some((lines, out_flags))
 }
 
 /// The VM's lines for the watched shared values, in order.

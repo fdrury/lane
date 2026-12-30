@@ -419,6 +419,7 @@ fn synthesize_step(
         machine,
         ram_from: options.ram_from,
         conn_names: conns.iter().map(|c| c.name.clone()).collect(),
+        timing: Vec::new(),
     })
 }
 

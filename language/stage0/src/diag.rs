@@ -4273,16 +4273,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L1210",
-        "VHDL for a task system isn't built yet",
-        "`lane fpga <file> --vhdl --top <function>` writes one function as \
-      VHDL-2008 for an FPGA, the same circuit as the Verilog: a state machine for a loop, \
-      block RAM, arrays and records at the ports. A program's task system \
-      (`lane fpga <file>` with no `--top`) is written as Verilog only, for now: \
-      `lane fpga sensors.lane --vhdl` is refused.\n\
-      Fix: build the task system as Verilog, which most VHDL tools take as \
-      one part of a mixed-language design. \
-      Compared: Clash and SpinalHDL write either language from one design; \
-      Vitis HLS writes both at once.",
+        "Retired: VHDL for a task system wasn't built",
+        "`lane fpga <file> --vhdl` once refused a program's task system, which the FPGA \
+      target wrote as Verilog only. It now writes it as VHDL-2008 too (LN-2062), the \
+      same circuit, so nothing raises L1210.",
     ),
     (
         "L0861",

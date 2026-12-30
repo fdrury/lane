@@ -386,7 +386,8 @@ COMMANDS
                      prove: the IR a compiler with no range prover
                      writes
 
-  fpga <file.lane> [--top <function>] [-o <file.v>] [--vhdl] [--proven] [--keep-checks]
+  fpga <file.lane> [--top <function>] [-o <file.v>] [--vhdl] [--report] [--clock <rate>]
+       [--part <part>] [--proven] [--keep-checks]
       Writes synthesizable Verilog-2005 for one pure function, straight
       from the Lane IR (direct FPGA synthesis, LN-890). Every value is
       held at the width its range gives (`range 0 .. 120` is 7 bits).
@@ -403,8 +404,19 @@ COMMANDS
       channels as FIFOs, and time as `tick__flag`, one clock cycle set
       each unit of the program's clock (L1209).
       -o <file.v>    write it to a file
-      --vhdl         VHDL-2008 instead, for one function (L1210); Lane's
+      --vhdl         VHDL-2008 instead, a function or a task system; Lane's
                      names are extended identifiers, `\speed__metres_i\`
+      --report       the cells and clock rate on each part, from Yosys and
+                     nextpnr when installed (`pip install --user
+                     yowasp-yosys yowasp-nextpnr-ice40 yowasp-nextpnr-ecp5`),
+                     and the logic depth estimate; to standard error
+      --clock <rate> a clock target, `50MHz` or `20ns`: a loop's cycle
+                     deeper than the estimate allows is split in two
+                     with registers between, a deep divider made serial,
+                     and a path that still misses is named
+      --part <part>  ice40-up5k (the default), ice40-hx8k, ecp5-25k or
+                     ecp5-85k: what --clock estimates for and --report
+                     builds (ice40-up5k and ecp5-25k without it)
       --proven       refuse while the hardware keeps a check (L1205)
       --ram-from <n> arrays of n elements or more are block RAM: one
                      read and one write a cycle, a read a cycle late
