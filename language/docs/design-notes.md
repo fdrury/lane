@@ -4186,7 +4186,8 @@ listed at the end.
   comes first, with AUTOSAR Classic as a later target (LN-511), and the
   kernel is not built.
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
-  program's periodic and event tasks as one module: each task a process
+  program's periodic and event tasks and its health step as one module:
+  each task a process
   started by its release, shared values as registers that follow
   logical execution time, channels as FIFOs, budgets as tick counters
   that stop an overrunning job; its tests match the VM's runs.
@@ -6515,10 +6516,15 @@ range's.
     stopped (its module reset), its task keeps its old state, nothing
     it published becomes visible, and `<task>__overran__flag` is set.
     A step's failed check sets `fault__flag` and stops the system.
+  - *The health step* (`health monitor`) is an event task on its fault
+    channel, a FIFO of `task_fault` records, a register a field: a job
+    stopped at its budget is put in, then a channel's first drop, as
+    the VM tells them (LN-508).
   - So the circuit gives the VM's results whenever each job ends within
-    the tick it started in. Refused for now (L1209): interrupts, device
-    registers, a health step, a connection two tasks write, a record or
-    array as a step's state or item, block RAM in a step, and a deadline
+    the tick it started in; nothing reports a job that doesn't yet
+    (LN-2058). Refused for now (L1209): interrupts, device registers, a
+    connection two tasks write, a record or array as a step's state or
+    item (but the health step's), block RAM in a step, and a deadline
     longer than the period (LN-2057).
 - **Refused** with a diagnostic naming what isn't supported: a float,
   text, a collection, an outcome or nullable value (L1200); a procedure
@@ -6537,11 +6543,12 @@ range's.
   combinational and sequential designs, records and arrays at the
   ports, block RAM (a 100-bin histogram, an 80-element parameter, a
   64-element result), unrolled loops, the serial divider with every
-  rounding, and two programs with tasks: a sensor and a controller
-  that share values, and a producer and a consumer on a channel that
-  fills and drops, each run by its test program's scenario on the VM
-  and tick by tick on the circuit, every watched value and the instant
-  it becomes visible matching. Yosys is YoWASP's build (Yosys 0.72 as
+  rounding, and three programs with tasks: a sensor and a controller
+  that share values, a producer and a consumer on a channel that fills
+  and drops, and a health step told of the first drop, each run by its
+  test program's scenario on the VM and tick by tick on the circuit,
+  every watched value and the instant it becomes visible matching; and
+  a job stopped at its budget when the ticks come too fast. Yosys is YoWASP's build (Yosys 0.72 as
   WebAssembly, `pip install --user yowasp-yosys`, no administrator
   rights), found as `$LANE_YOSYS`, on the path, or in Python's user
   scripts folder; without it the tests say so and pass.

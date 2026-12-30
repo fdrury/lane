@@ -61,7 +61,8 @@ states them:
 | Records | Each field its own wire; at the ports, a port per field, `<name>__<field>` | yes |
 | Outcomes | Each field its own wire | no |
 | Tasks (periodic, and on a channel) | Parallel processes, each its own machine, started by its release counted in ticks of `tick__flag`; a budget's overrun stops the job | yes |
-| Interrupts, a health step, device registers | Refused (L1209) | no |
+| A health step | An event task on a FIFO of `task_fault` records, told of overruns and first drops | yes |
+| Interrupts, device registers | Refused (L1209) | no |
 | Channels | FIFOs of their capacity between processes, dropping the oldest item when full | yes |
 | Shared values | Registers written by one process, read by others, visible at the writer's deadline | yes |
 | Floats | Refused (L1200), as decided | refused |
@@ -251,8 +252,8 @@ array port (LN-2050), record port names (LN-2052), which arrays are
 block RAM (LN-2053), how unrolling and the serial divider are asked for
 (LN-2054, LN-2055), and how time reaches a task system (LN-2056).
 
-Not built yet: outcomes and text (LN-1805); interrupts, a health step,
-device registers and the other tasks L1209 refuses (LN-2057); the
+Not built yet: outcomes and text (LN-1805); interrupts, device
+registers and the other tasks L1209 refuses (LN-2057); the
 proof-line comparators a development build keeps (LN-1806); a clock
 target and pipelining (LN-1808); proving the proof lines in `--proven`
 (LN-1809); and the IR carrying a parameter's size and a record field's

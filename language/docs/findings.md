@@ -14885,14 +14885,13 @@ timer to the designer, as (a) does. Recommended: (c).
 
 `lane fpga` with no `--top` builds periodic tasks and event tasks on a
 channel, but refuses (L1209): an interrupt (a handler released by an
-input flag, LN-507); a health step and its fault channel (LN-508),
-whose items are `task_fault` records; a device register (LN-561); a
+input flag, LN-507); a device register (LN-561); a
 connection two tasks write (a channel's writers would need an order
 within a cycle, which the VM gets from priorities); a record or array
 as a step's state or item; block RAM in a step; a deadline longer than
 the period (two publications waiting at once); and `.dropped()` and
 `received` (L1201). Expected: each built as the kernel would do it,
-the health step first.
+interrupts first.
 
 #### LN-2058: A job still running at the next tick isn't reported
 - Status: open
