@@ -15497,7 +15497,7 @@ process runs when its inputs are ready); Bluespec and Clash leave a
 timer to the designer, as (a) does. Recommended: (c).
 
 #### LN-2057: The tasks the FPGA target doesn't build yet
-- Status: open (interrupts built, 6b76fa0; block RAM in a step and a record as a step's state, 07137d3)
+- Status: open (interrupts built, 6b76fa0; block RAM in a step and a record as a step's state, 07137d3; a record as a shared value or a channel's item, 38f3e21)
 - Source: building LN-1805, 2026-12-30
 - Rules: LN-500 to LN-512, LN-890
 
@@ -15508,12 +15508,17 @@ step as on the VM, LN-507). A step may hold a block RAM (a local array
 of 64 elements, its job's loop a few cycles a pass), and its state may
 be a record of single values: a register a field, each starting at its
 field of the `initial:` constant (`initial: START__TREND`), all taking
-the step's results together when a job ends. It refuses (L1209): a
-device register (LN-561); a channel two tasks send on (the sends would
-need an order within a cycle, which the VM gets from running jobs one
-at a time in priority order, and the circuit runs them side by side; a
-shared value has one writer in every build, L0856); an array as a step's state, and a record or array as a
-channel's item (but the health step's); and `.dropped()` and
+the step's results together when a job ends. A shared value may hold a
+record of single values (`spot__spot_shared`): a shared value a field
+(`spot__spot_shared__x__count_i`), all published by one job and seen
+at its deadline together; a channel's item may be such a record too,
+a FIFO register a field, its fields sent and taken together. It
+refuses (L1209): a device register
+(LN-561); a channel two tasks send on (the sends would need an order
+within a cycle, which the VM gets from running jobs one at a time in
+priority order, and the circuit runs them side by side; a shared value
+has one writer in every build, L0856); an array as a step's state, a
+shared value or an item; a record from outside; and `.dropped()` and
 `received` (L1201). A deadline longer than the period, once on this
 list, is refused by the checker in every build (L0863), so the FPGA
 target never sees one. Expected: each built as the kernel would do it,
@@ -15643,7 +15648,10 @@ consumer 293, 76 and 112, against 283, 73 and 112. L1210 is retired.
 search of 2,000 characters and one of 20,000 and asks that the second
 take under 40 times as long plus 50 ms. With five builds and nextpnr
 runs sharing the machine, it failed once in a full `cargo test
---release` and passed when run again alone. Expected: a check that
+--release` and passed when run again alone. Later, with more sessions
+building, `regex::library_tests::a_compiled_pathological_pattern_runs_in_linear_time`
+failed the same way, and `native::lldb_tests::lldb_runs_the_debugger_checks`
+failed in a 20-minute suite; both passed alone. Expected: a check that
 counts steps (the matcher's work) rather than wall time, or a margin
 that holds under load.
 

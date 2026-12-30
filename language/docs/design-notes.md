@@ -6739,10 +6739,12 @@ range's.
     the tick it started in; a job still running, or not yet started,
     when the next tick comes sets `<task>__late__flag` (LN-2058).
     A step may hold a block RAM, and its state may be a record of
-    single values, a register a field.
+    single values, a register a field; a shared value may hold such a
+    record too, a shared value a field (`spot__spot_shared__x__count_i`),
+    seen together; and a channel's item, a FIFO register a field.
     Refused for now (L1209): device registers, a channel two tasks send
-    on, an array as a step's state, and a record or array as a
-    channel's item (but the health step's) (LN-2057). A deadline longer
+    on, an array as a step's state, a shared value or an item, and a
+    record from outside (LN-2057). A deadline longer
     than the period never reaches it: the checker refuses one (L0863).
 - **Logic depth.** The header estimates the deepest clock cycle's
   logic depth, counted on the graph (a gate or multiplexer 1 level, an
