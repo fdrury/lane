@@ -192,7 +192,7 @@ fn positions_in_help_are_anchored_and_named() {
     );
     // LN-1456, LN-1464: brackets of their own, as C writes them; the
     // positions in them aren't reported again.
-    let grid = "    variable g__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable r__count_i range 0 .. 2__count_i := 1__count_i;\n    variable c__count_i range 0 .. 3__count_i := 1__count_i;\n";
+    let grid = "    variable g__count_i[x: 4__count_i][y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable r__count_i range 0 .. 2__count_i := 1__count_i;\n    variable c__count_i range 0 .. 3__count_i := 1__count_i;\n";
     let bad = main_with(&format!(
         "{grid}    write_output(\"{{g__count_i[r__count_i][c__count_i]}}\");\n"
     ));
@@ -200,8 +200,8 @@ fn positions_in_help_are_anchored_and_named() {
     fixes(
         &bad,
         "L0633",
-        "`g__count_i[x: first + c__count_i, y: first + r__count_i]`",
-        &main_with(&format!("{grid}    write_output(\"{{g__count_i[x: first + c__count_i, y: first + r__count_i]}}\");\n")),
+        "`g__count_i[x: first + c__count_i][y: first + r__count_i]`",
+        &main_with(&format!("{grid}    write_output(\"{{g__count_i[x: first + c__count_i][y: first + r__count_i]}}\");\n")),
     );
     let bad = "constant H__COUNT_I := 3__count_i;\nconstant W__COUNT_I := 4__count_i;\nconstant GRID__FLAG[H__COUNT_I][W__COUNT_I] := { all := false };\n";
     let d = diags(bad);
@@ -211,7 +211,7 @@ fn positions_in_help_are_anchored_and_named() {
             .help
             .as_deref()
             .unwrap_or("")
-            .contains("`GRID__FLAG[x: W__COUNT_I, y: H__COUNT_I]`"),
+            .contains("`GRID__FLAG[x: W__COUNT_I][y: H__COUNT_I]`"),
         "{l0633:#?}"
     );
     // LN-1457, LN-1655: a chain of `+` and `-` goes on without parentheses;

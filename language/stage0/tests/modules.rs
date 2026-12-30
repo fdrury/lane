@@ -354,7 +354,7 @@ fn import_cycles_are_named() {
 #[test]
 fn shared_constants_and_named_dimensions_cross_a_boundary() {
     let spec = "constant SIDE__COUNT_I := 2__count_i;
-constant SQUARE__COUNT_I[x: 2__count_i, y: 2__count_i] := {
+constant SQUARE__COUNT_I[x: 2__count_i][y: 2__count_i] := {
     {
         1__count_i,
         2__count_i,
@@ -364,20 +364,20 @@ constant SQUARE__COUNT_I[x: 2__count_i, y: 2__count_i] := {
         4__count_i,
     },
 };
-function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i;
+function corner__count_i(grid__count_i[x:][y:] range 0 .. 9__count_i) range 0 .. 9__count_i;
 ";
-    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i {
-    return grid__count_i[x: last, y: first];
+    let body = "function corner__count_i(grid__count_i[x:][y:] range 0 .. 9__count_i) range 0 .. 9__count_i {
+    return grid__count_i[x: last][y: first];
 } end corner__count_i;
 ";
     let main = "use local common::grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
 
 procedure main(void) {
-    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9__count_i := SQUARE__COUNT_I;
+    variable grid__count_i[x: SIDE__COUNT_I][y: SIDE__COUNT_I] range 0 .. 9__count_i := SQUARE__COUNT_I;
     write_output(\"{SIDE__COUNT_I} \");
     write_output(\"{corner__count_i(grid__count_i)}\");
     write_output(\" \");
-    write_output(\"{SQUARE__COUNT_I[x: first, y: last]}\");
+    write_output(\"{SQUARE__COUNT_I[x: first][y: last]}\");
     write_output(\"\\n\");
     return;
 } end main;
@@ -399,13 +399,13 @@ procedure main(void) {
     // The importer's array names other dimensions.
     let turned = main
         .replace("grid__count_i[x: SIDE", "grid__count_i[y: SIDE")
-        .replace(", y: SIDE__COUNT_I] range", ", x: SIDE__COUNT_I] range");
+        .replace("][y: SIDE__COUNT_I] range", "][x: SIDE__COUNT_I] range");
     let p = files("shared_turned", spec, body, &turned);
     let err = p.check("app");
     assert!(err.contains("[L0637]"), "{err}");
     // The body names its parameter's dimensions differently.
-    let other = body.replace("grid__count_i[x:, y:]", "grid__count_i[a:, b:]");
-    let other = other.replace("[x: last, y: first]", "[a: last, b: first]");
+    let other = body.replace("grid__count_i[x:][y:]", "grid__count_i[a:][b:]");
+    let other = other.replace("[x: last][y: first]", "[a: last][b: first]");
     let p = files("shared_spec_names", spec, &other, main);
     let err = p.check("app");
     assert!(

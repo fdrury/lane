@@ -6781,9 +6781,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                             if p.names.is_empty() {
                                 "[]".repeat(p.dims.len())
                             } else {
-                                let names: Vec<String> =
-                                    p.names.iter().map(|n| format!("{}:", n.text)).collect();
-                                format!("[{}]", names.join(", "))
+                                p.names.iter().map(|n| format!("[{}:]", n.text)).collect()
                             }
                         ),
                         &None,

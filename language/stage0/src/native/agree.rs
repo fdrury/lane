@@ -778,7 +778,7 @@ function low__bits8(b__bits8) {
 
 procedure main(void) {
     variable xs__count_i[5__count_i] range 0 .. 99__count_i := { all := 1__count_i };
-    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable grid__count_i[row: 2__count_i][col: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
     variable n__count_i range 0 .. 5__count_i := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
     start loop_each for x__count_i in xs__count_i[first + 1__count_i .. first + n__count_i] {
@@ -786,15 +786,15 @@ procedure main(void) {
         write_output("{x__count_i}");
         restart loop_each;
     } end loop_each;
-    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i), col: last] {
-        grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
+    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i)][col: last] {
+        grid__count_i[row: last][col: last] := grid__count_i[row: last][col: last] + g__count_i;
         write_output("{g__count_i}");
         restart loop_column;
     } end loop_column;
     write_output(" ");
     write_output("{xs__count_i.sum()}");
     write_output(" ");
-    write_output("{grid__count_i[row: last, col: last]}");
+    write_output("{grid__count_i[row: last][col: last]}");
     write_output(" ");
     write_output("{to_count(ONE__BITS8)}");
     write_output("\n");

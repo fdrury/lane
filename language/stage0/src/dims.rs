@@ -2,19 +2,22 @@
 //! and every index, view, length, and argument says which dimension it
 //! means.
 //!
-//! - **Declarations** name every dimension in one bracket,
-//!   `variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };`, as do record
+//! - **Declarations** name every dimension, one bracket each (LN-1656),
+//!   `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, as do record
 //!   fields and outcome payloads; a parameter leaves the sizes out,
-//!   `grid__flag[x:, y:]`. An array of one dimension names none
+//!   `grid__flag[x:][y:]`. An array of one dimension names none
 //!   (`line__text[80__count_i]`, `row__count_i[]`). The parser checks these forms
-//!   (L0633, L0635, L0638).
-//! - **Indices and views** name every dimension, in declaration order:
-//!   `grid__flag[x: first + 3__count_i, y: first + 5__count_i]` (an element),
-//!   `grid__flag[x: all, y: first + 2__count_i]` (a column),
-//!   `grid__flag[x: first + 2__count_i .. first + 4__count_i, y: all]` (three whole rows). Only
+//!   (L0633, L0635, L0638), and the form before LN-1656, every dimension
+//!   in one bracket with commas, is L0221.
+//! - **Indices and views** name each dimension they write, one bracket
+//!   each, in declaration order, up to the last one written; the rest are
+//!   whole: `grid__flag[x: first + 3__count_i][y: first + 5__count_i]` (an element),
+//!   `grid__flag[x: all][y: first + 2__count_i]` (a column),
+//!   `grid__flag[x: first + 2__count_i .. first + 4__count_i]` (three whole rows). Only
 //!   one order is accepted, so each element is written one way and the
 //!   brackets read as the declaration does; a different order is L0636,
-//!   whose fix-it gives the declared one.
+//!   whose fix-it gives the declared one, and a whole dimension written
+//!   at the end is L0823.
 //! - **Lengths** name the dimension: `grid__flag.x.capacity()`. A later
 //!   dimension's length, and `last` in a later dimension, become a
 //!   `DimLength`, read from the array's sizes without indexing a row
@@ -22,7 +25,7 @@
 //! - **Arguments** name the parameter's dimensions, in its order (L0637),
 //!   and so does a whole array assigned to another, or returned. An
 //!   argument may instead map its own to them in the call, in any order,
-//!   `grid[x is row, y is column]`: a `Transposed`, which turns the array
+//!   `grid[x is row][y is column]`: a `Transposed`, which turns the array
 //!   when the order differs (LN-475; L0639).
 //!
 //! This pass runs first, before every other check: it checks the names
@@ -123,6 +126,21 @@ pub fn names_of(first: &Expr) -> Option<Vec<String>> {
     (k == 0).then_some(all)
 }
 
+/// Parts written one bracket each (LN-1656), `[y: first + i][x: all]`
+/// from `y: first + i` and `x: all`, with the whole dimensions at the end
+/// left out, as they are when written (LN-254): `[y: first + i]`. When
+/// every part is whole, all are kept (that is L0823's own case).
+pub fn one_each(parts: &[String]) -> String {
+    let whole = |p: &String| p.ends_with(": all");
+    let mut keep = parts.len();
+    if !parts.iter().all(whole) {
+        while keep > 1 && whole(&parts[keep - 1]) {
+            keep -= 1;
+        }
+    }
+    parts[..keep].iter().map(|p| format!("[{p}]")).collect()
+}
+
 /// One part of a named index, as written: `x: first + 3__count_i`, `y: all`.
 pub fn show_part(p: &NamedPart) -> String {
     let show = crate::units::show;
@@ -140,7 +158,7 @@ pub fn show_part(p: &NamedPart) -> String {
 }
 
 /// The brackets of an index or view this pass rewrote, shown as written
-/// (`[x: first + 3__count_i, y: all]`), or `None` for any other: each bracket is
+/// (`[x: first + 3__count_i][y: first]`), or `None` for any other: each bracket is
 /// a position, or a view's start and length (`Some(None)` runs to the
 /// end; `[all]` is a start of `first` with no length).
 pub fn show_named(brackets: Vec<(&Expr, Option<Option<&Expr>>)>) -> Option<String> {
@@ -160,7 +178,7 @@ pub fn show_named(brackets: Vec<(&Expr, Option<Option<&Expr>>)>) -> Option<Strin
         };
         parts.push(format!("{name}: {part}"));
     }
-    Some(format!("[{}]", parts.join(", ")))
+    Some(one_each(&parts))
 }
 
 /// Check every named dimension of `program` and rewrite each named index,
@@ -507,7 +525,7 @@ impl Resolver {
                     format!("`{}` is text, and a list makes an array of texts", d.name.text),
                 )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type word is text[{longest}__count_i];`, then `{array}`); a grid of characters is a character array (`{base}__character[row: 2__count_i, column: 3__count_i]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type word is text[{longest}__count_i];`, then `{array}`); a grid of characters is a character array (`{base}__character[row: 2__count_i][column: 3__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -577,7 +595,7 @@ impl Resolver {
                     ),
                     )
                 .with_help(format!(
-                    "an array of texts names a text type in a recipe (`type line is text[80__count_i];`, then `{base}__line[100__count_i]`); a grid of characters is a character array (`{base}__character[row: 5__count_i, column: 5__count_i]`) (LN-231)"
+                    "an array of texts names a text type in a recipe (`type line is text[80__count_i];`, then `{base}__line[100__count_i]`); a grid of characters is a character array (`{base}__character[row: 5__count_i][column: 5__count_i]`) (LN-231)"
                 )),
             );
         }
@@ -708,7 +726,7 @@ impl Resolver {
         };
         self.diags.push(
             Diagnostic::error("L0637", at, format!("{msg} (R56)")).with_help(
-                "the names say which dimension is which, so they must match: for an argument, map them in the call (`f(grid[x is row, y is column])`, LN-475), in any order, which turns the array when the order differs; elsewhere, rename the dimensions of one of them",
+                "the names say which dimension is which, so they must match: for an argument, map them in the call (`f(grid[x is row][y is column])`, LN-475), in any order, which turns the array when the order differs; elsewhere, rename the dimensions of one of them",
             ),
         );
     }
@@ -1048,9 +1066,9 @@ impl Resolver {
                 ),
             )
             .with_help(format!(
-                "write `{}[{}]`, every dimension in one bracket, in declaration order; `all` is a whole dimension",
+                "write `{}{}`, one bracket per dimension, each named, in declaration order; `all` is a whole dimension, left out at the end",
                 show(of),
-                parts.join(", ")
+                one_each(&parts)
             )),
         );
     }
@@ -1069,7 +1087,7 @@ impl Resolver {
         e.kind = dim_length(array, k, dim.text.clone());
     }
 
-    /// `grid__count_i[x is column, y is row]` (LN-475): an argument whose
+    /// `grid__count_i[x is column][y is row]` (LN-475): an argument whose
     /// dimensions take the parameter's names, every one, in any order;
     /// written as `Transposed`, whose order says which dimension of the
     /// array each of the value's is (a transpose when not `0, 1, ...`).
@@ -1173,8 +1191,8 @@ impl Resolver {
         };
     }
 
-    /// `other__count_i[row is x, col is y]`, or `[row: first + 1 .. first + 2,
-    /// col is y]` (LN-596): a view whose kept dimensions are called by new
+    /// `other__count_i[row is x][col is y]`, or `[row: first + 1 .. first + 2]
+    /// [col is y]` (LN-596): a view whose kept dimensions are called by new
     /// names, in the array's own order. Renaming moves no data: it is the
     /// view, as a `Transposed` that keeps the order, so its shape has the
     /// new names. Turning the array (another order) is an argument's alone
@@ -1214,9 +1232,9 @@ impl Resolver {
                     "L0639",
                     span,
                     format!(
-                        "`{}[{}]` would turn the array, which only an argument does, with every dimension mapped; {what} a view renames its dimensions in their order (R56)",
+                        "`{}{}` would turn the array, which only an argument does, with every dimension mapped; {what} a view renames its dimensions in their order (R56)",
                         show(&base),
-                        parts.iter().map(show_part).collect::<Vec<_>>().join(", ")
+                        parts.iter().map(|p| format!("[{}]", show_part(p))).collect::<String>()
                     ),
                 )
                 .with_help(format!(
@@ -1235,7 +1253,18 @@ impl Resolver {
             return;
         }
         let (parts, ok) = match self.order(&base, &names, parts, span) {
-            Ok((parts, _)) => (parts, true),
+            Ok((mut parts, _)) => {
+                // The dimensions after the last one written are whole,
+                // and keep their names (LN-1656).
+                for n in &names[parts.len()..] {
+                    parts.push(NamedPart {
+                        name: n.clone(),
+                        kind: NamedKind::All(span),
+                        span,
+                    });
+                }
+                (parts, true)
+            }
             Err(parts) => (parts, false),
         };
         // The kept dimensions, each by its new name or its own.
@@ -1362,6 +1391,11 @@ impl Resolver {
 
     /// The parts in the array's declaration order, or `Err` with them as
     /// written after reporting what is missing, unknown, or repeated.
+    ///
+    /// The dimensions after the last one written are whole and left out
+    /// (LN-1656, as LN-254 left out a last `[all]`): `grid[y: first + i]`
+    /// is a row, and a whole dimension written at the end,
+    /// `grid[y: first + i][x: all]`, is L0823, read as if left out.
     #[allow(clippy::type_complexity)]
     fn order(
         &mut self,
@@ -1396,11 +1430,19 @@ impl Resolver {
             }
             seen.push(p);
         }
+        // The dimensions after the last one written, left out whole.
+        let written_up_to = names
+            .iter()
+            .rposition(|n| parts.iter().any(|p| p.name.norm == n.norm))
+            .map_or(0, |k| k + 1);
         let missing: Vec<Name> = names
             .iter()
-            .filter(|n| !parts.iter().any(|p| p.name.norm == n.norm))
-            .cloned()
+            .enumerate()
+            .filter(|(k, n)| !parts.iter().any(|p| p.name.norm == n.norm) && *k < written_up_to)
+            .map(|(_, n)| n.clone())
             .collect();
+        // Only names missing: read as the fix-it writes it, each `all`.
+        let only_missing = ok && !missing.is_empty();
         if !missing.is_empty() && ok {
             let full: Vec<String> = names
                 .iter()
@@ -1421,21 +1463,28 @@ impl Resolver {
                     ),
                 )
                 .with_help(format!(
-                    "every dimension is named: `{}[{}]` (`all` is the whole dimension)",
+                    "every dimension up to the last one written is named: `{}{}` (`all` is the whole dimension)",
                     show(base),
-                    full.join(", ")
+                    one_each(&full)
                 )),
             );
             ok = false;
         }
         if !ok {
             // Read as one position per declared dimension, so nothing
-            // cascades: the parts it names (the first of each), and
-            // `first` for each it doesn't.
+            // cascades: the parts it names (the first of each), and for
+            // each it doesn't, `all` when names are only missing (as the
+            // fix-it writes them) or else `first`.
             let filled = names
                 .iter()
+                .take(written_up_to.max(1))
                 .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
                     Some(p) => p.clone(),
+                    None if only_missing => NamedPart {
+                        name: n.clone(),
+                        kind: NamedKind::All(at),
+                        span: at,
+                    },
                     None => NamedPart {
                         name: n.clone(),
                         kind: NamedKind::Index(Expr {
@@ -1465,9 +1514,9 @@ impl Resolver {
                     ),
                 )
                 .with_help(format!(
-                    "write `{}[{}]`: one order, so each element is written one way",
+                    "write `{}{}`: one order, so each element is written one way",
                     show(base),
-                    written.join(", ")
+                    one_each(&written)
                 )),
             );
         }
@@ -1482,6 +1531,36 @@ impl Resolver {
             );
             // Read as the array itself.
             return Err(Vec::new());
+        }
+        let mut parts = parts;
+        if matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
+            // One way to write each view: a whole dimension at the end is
+            // left out (LN-254, LN-1656).
+            let mut kept = parts.clone();
+            while matches!(kept.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
+                kept.pop();
+            }
+            let shown: Vec<String> = kept.iter().map(show_part).collect();
+            let whole: Vec<String> = parts[kept.len()..]
+                .iter()
+                .map(|p| format!("`[{}]`", show_part(p)))
+                .collect();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0823",
+                    parts[kept.len()].span,
+                    format!(
+                        "a whole dimension at the end is left out: {} says nothing (R84)",
+                        whole.join(" and ")
+                    ),
+                )
+                .with_help(format!(
+                    "write `{}{}`: the dimensions after the last one written are whole",
+                    show(base),
+                    one_each(&shown)
+                )),
+            );
+            parts = kept;
         }
         Ok((parts, names.to_vec()))
     }

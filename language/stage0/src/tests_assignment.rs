@@ -111,7 +111,7 @@ procedure main(void) {
         8__count_i,
     };
     variable total__count_i range 0 .. 100__count_i;
-    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9__count_i;
+    variable grid__count_i[x: SIZE__COUNT_I][y: SIZE__COUNT_I] range 0 .. 9__count_i;
     variable plot__plot;
     variable shade__shade;
     variable word__code;
@@ -122,7 +122,7 @@ procedure main(void) {
     variable by_shade__count_i[shade] range 0 .. 9__count_i;
     total__count_i := FIVE__COUNT_I;
     grid__count_i := { all := 0 };
-    grid__count_i[x: last, y: all] := {
+    grid__count_i[x: last] := {
         1__count_i,
         FIVE__COUNT_I,
         NINE__COUNT_I,
@@ -134,7 +134,7 @@ procedure main(void) {
     plot__plot.cells__count_i := {
         NINE__COUNT_I,
         0,
-        grid__count_i[x: last, y: first + 1__count_i],
+        grid__count_i[x: last][y: first + 1__count_i],
     };
     plot__plot.label__text := "zzzz";
     shade__shade := flipped__shade(LIGHT__SHADE);
@@ -147,9 +147,9 @@ procedure main(void) {
         DARK__SHADE := NINE__COUNT_I,
     };
     write_output("{total__count_i}\n");
-    write_output("{grid__count_i[x: first, y: first]}");
+    write_output("{grid__count_i[x: first][y: first]}");
     write_output("\n");
-    write_output("{grid__count_i[x: last, y: first + 1__count_i]}");
+    write_output("{grid__count_i[x: last][y: first + 1__count_i]}");
     write_output("\n");
     write_output("{plot__plot.cells__count_i[last]}");
     write_output("\n");

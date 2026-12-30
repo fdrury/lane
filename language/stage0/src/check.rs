@@ -6779,7 +6779,7 @@ impl Checker {
     }
 
     /// A named index with positions not written from an anchor,
-    /// `grid[y: i, x: j]`: one L0827 for the bracket as written, whose help
+    /// `grid[y: i][x: j]`: one L0827 for the bracket as written, whose help
     /// anchors each (LN-1647). Gives the indices it covers.
     fn named_unanchored(
         &mut self,
@@ -6821,7 +6821,7 @@ impl Checker {
                 .enumerate()
                 .map(|(k, n)| format!("{n}: {}", part(k, fixed)))
                 .collect();
-            format!("{}[{}]", name.text, parts.join(", "))
+            format!("{}{}", name.text, crate::dims::one_each(&parts))
         };
         let span = indices[0].span.to(indices[indices.len() - 1].span);
         self.err_help(

@@ -154,14 +154,13 @@ fn nesting_within_the_limit_runs_on_both_engines() {
 
 #[test]
 fn arrays_have_at_most_8_dimensions() {
-    // Every dimension named (R56): `[a: 2, b: 2, ...]`.
-    let named = |n: usize| {
-        let parts: Vec<String> = "abcdefghi"
+    // Every dimension named, one bracket each (R56): `[a: 2][b: 2]...`.
+    let named = |n: usize| -> String {
+        "abcdefghi"
             .chars()
             .take(n)
-            .map(|c| format!("{c}: 2__count_i"))
-            .collect();
-        format!("[{}]", parts.join(", "))
+            .map(|c| format!("[{c}: 2__count_i]"))
+            .collect()
     };
     let dims = |n: usize| {
         format!(
@@ -191,7 +190,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
+    let src = "constant N__COUNT_I := 4_294_967_296__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I][z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -201,7 +200,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
+    let big = "constant N__COUNT_I := 65_536__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -217,7 +216,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
 
 #[test]
 fn a_single_value_is_not_an_array() {
-    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2__count_i, y: 2__count_i, z: 2__count_i] range 0 .. 9__count_i := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(\"{g__count_i[x: first, y: first, z: first]}\");\n    return;\n} end main;\n";
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2__count_i][y: 2__count_i][z: 2__count_i] range 0 .. 9__count_i := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(\"{g__count_i[x: first][y: first][z: first]}\");\n    return;\n} end main;\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0834");

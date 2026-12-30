@@ -62,7 +62,7 @@ procedure main(void) {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
     };
-    variable grid__character[x: 3__count_i, y: 3__count_i] := {
+    variable grid__character[x: 3__count_i][y: 3__count_i] := {
         "abx",
         "cdy",
         "efz",
@@ -101,7 +101,7 @@ procedure main(void) {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found;
-    start loop_rows for row__character in grid__character[x: first + 1__count_i .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1__count_i)] {
+    start loop_rows for row__character in grid__character[x: first + 1__count_i .. first + PAIR__COUNT_I][y: first .. first + (PAIR__COUNT_I - 1__count_i)] {
         write_output("({row__character})");
         restart loop_rows;
     } end loop_rows;

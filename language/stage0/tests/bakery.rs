@@ -670,7 +670,7 @@ fn limits_come_from_the_bakery() {
     );
     f.write(
         "cube.lane",
-        "procedure main(void) {\n    variable g__count_i[a: 2__count_i, b: 2__count_i, c: 2__count_i] range ? := { all := 0 };\n    write_output(\"{g__count_i.a.capacity()}\");\n    return;\n} end main;\n",
+        "procedure main(void) {\n    variable g__count_i[a: 2__count_i][b: 2__count_i][c: 2__count_i] range ? := { all := 0 };\n    write_output(\"{g__count_i.a.capacity()}\");\n    return;\n} end main;\n",
     );
     let (_, err, _) = f.lane(".", &["check", "cube.lane"]);
     assert!(

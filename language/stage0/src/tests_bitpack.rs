@@ -497,10 +497,10 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     // random programs found it, seed 455).
     let out = run("procedure main(void) {
     constant TAG__BITS8 := 0x80;
-    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 1_023__count_i := { all := 0 };
-    grid__count_i[row: last, col: first + 1__count_i] := 1__count_i;
+    variable grid__count_i[row: 2__count_i][col: 3__count_i] range 0 .. 1_023__count_i := { all := 0 };
+    grid__count_i[row: last][col: first + 1__count_i] := 1__count_i;
     write_output(encoded(mixed {
-        level__count_i := grid__count_i[row: last, col: first + 1__count_i],
+        level__count_i := grid__count_i[row: last][col: first + 1__count_i],
         tag__bits8 := TAG__BITS8,
     }, msb_stream)[last]);
     write_output(\"\\n\");

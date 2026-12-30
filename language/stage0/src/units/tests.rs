@@ -295,7 +295,7 @@ fn stores_need_the_destination_unit() {
         "    variable q__metres_i_set[2__count_i] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.
-        "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    variable g__metres_i[x: 2__count_i, y: 2__count_i] range ? := { all := 0 };\n    g__metres_i[x: first + 1__count_i, y: all] := ts__seconds_i;\n",
+        "    variable ts__seconds_i[2__count_i] range ? := { all := 0 };\n    variable g__metres_i[x: 2__count_i][y: 2__count_i] range ? := { all := 0 };\n    g__metres_i[x: first + 1__count_i] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_i_n range ? := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2__count_i] range ? := {};\n    m__metres_i_to_count_i_map := m__metres_i_to_count_i_map.add(t__seconds_i, 1__count_i);\n",

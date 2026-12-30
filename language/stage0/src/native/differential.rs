@@ -427,7 +427,7 @@ function shout__text(word__text[]) {
 procedure main(void) {
     variable order__count_i[4__count_i] range ? := PRIMES__COUNT_I;
     variable flags__flag[3__count_i] := { all := true };
-    variable grid__character[x: 2__count_i, y: 3__count_i] := { all := "x" };
+    variable grid__character[x: 2__count_i][y: 3__count_i] := { all := "x" };
     variable empty__text[4__count_i] := "";
     variable small__bits8 := HIGH_NIBBLE__BITS8;
     variable wide__bits64 := ALL_ONES__BITS64;
@@ -498,7 +498,7 @@ procedure main(void) {
     } end loop_shown_125;
     write_output("}}");
     write_output("\n");
-    grid__character[x: first + 1__count_i, y: first] := "y";
+    grid__character[x: first + 1__count_i][y: first] := "y";
     write_output("{{");
     start loop_shown_130 for shown_130__character in grid__character {
         start context_shown_132 if loop_shown_130.restarts() > 0 {
@@ -643,7 +643,7 @@ fn kitchen_sink_matches_the_vm() {
 fn bounds_messages_count_from_first_on_every_engine() {
     let program = |at: &str, read: &str| {
         format!(
-            "constant AT__COUNT_I := {at};\nprocedure main(void) {{\n    variable xs__count_i[3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable i__count_i range -9__count_i .. 9__count_i := AT__COUNT_I;\n    constant NONE__COUNT_I := xs__count_i[first .. first + (i__count_i - 4__count_i)];\n    write_output(\"{{{read}}}\\n\");\n    return;\n}} end main;\n"
+            "constant AT__COUNT_I := {at};\nprocedure main(void) {{\n    variable xs__count_i[3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable grid__count_i[x: 2__count_i][y: 3__count_i] range 0 .. 9__count_i := {{ all := 1__count_i }};\n    variable i__count_i range -9__count_i .. 9__count_i := AT__COUNT_I;\n    constant NONE__COUNT_I := xs__count_i[first .. first + (i__count_i - 4__count_i)];\n    write_output(\"{{{read}}}\\n\");\n    return;\n}} end main;\n"
         )
     };
     for (k, (at, read, message)) in [
@@ -659,7 +659,7 @@ fn bounds_messages_count_from_first_on_every_engine() {
         ),
         (
             "3__count_i",
-            "grid__count_i[x: first + 1__count_i, y: first + i__count_i]",
+            "grid__count_i[x: first + 1__count_i][y: first + i__count_i]",
             "first + 3 is past last (first + 2) in dimension 2",
         ),
         (
@@ -719,7 +719,7 @@ procedure main(void) {
     fails("to_bits", to_bits, &[], "L1017", 4);
     let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3__count_i;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(\"{to_count(a__bits32 << n__count_i)}\");\n    return;\n} end main;\n";
     fails("negative_shift", shift, &[], "L1015", 5);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2__count_i, y: 3__count_i] range ? := { all := 0 };\n    variable i__count_i range -9__count_i .. 9__count_i := -1__count_i;\n    write_output(\"{grid__count_i[x: first + 1__count_i, y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n} end main;\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2__count_i][y: 3__count_i] range ? := { all := 0 };\n    variable i__count_i range -9__count_i .. 9__count_i := -1__count_i;\n    write_output(\"{grid__count_i[x: first + 1__count_i][y: first + i__count_i]}\");\n    write_output(\"\\n\");\n    return;\n} end main;\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     // Text compares by its characters in use (`"ab" == "abc"` is false);
     // character arrays compare only at equal lengths (LN-233).
@@ -1221,7 +1221,7 @@ record cell {
     best__count_i_n range -1_000_000_000__count_i .. 1_000_000_000__count_i;
     near__point_n;
     label__text[6__count_i];
-    grid__count_i[x: 2__count_i, y: 3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i;
+    grid__count_i[x: 2__count_i][y: 3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i;
     path__point[2__count_i];
     marks__count_i_n[3__count_i] range -1_000_000_000__count_i .. 1_000_000_000__count_i;
 }
@@ -1507,7 +1507,7 @@ procedure main(void) {
         write_output("\n");
         c__cell.best__count_i_n := BEST__COUNT_I;
         c__cell.near__point_n := c__cell.at__point;
-        c__cell.grid__count_i[x: first + 1__count_i, y: first + GRID_COLUMN__COUNT_I] := GRID_MARK__COUNT_I;
+        c__cell.grid__count_i[x: first + 1__count_i][y: first + GRID_COLUMN__COUNT_I] := GRID_MARK__COUNT_I;
         c__cell.marks__count_i_n[first + 1__count_i] := MARK__COUNT_I;
         c__cell.path__point[first + 1__count_i].y__count_i := PATH_Y__COUNT_I;
         c__cell.label__text := "ab";
@@ -1515,7 +1515,7 @@ procedure main(void) {
         c__cell.seen__flag := not c__cell.seen__flag;
         show_cell(c__cell);
         write_output("{{");
-        start loop_shown_113 for shown_113__count_i in c__cell.grid__count_i[x: first + 1__count_i, y: all] {
+        start loop_shown_113 for shown_113__count_i in c__cell.grid__count_i[x: first + 1__count_i] {
             start context_shown_114 if loop_shown_113.restarts() > 0 {
                 write_output(", ");
                 leave context_shown_114;
@@ -2130,12 +2130,12 @@ fn empty_views_and_later_lasts_match_the_vm() {
         v::EMPTY_VIEWS_OUTPUT,
     );
     let store = v::last_in_a_later_dimension(
-        "    g__count_i[row: first + at__count_i, col: last] := 1__count_i rem zero__count_i;\n",
+        "    g__count_i[row: first + at__count_i][col: last] := 1__count_i rem zero__count_i;\n",
     );
     let o = fails("later_last_store", &store, &[], "L1002", 6);
     assert!(o.stderr.contains("6:56"), "{}", o.stderr);
     let read = v::last_in_a_later_dimension(
-        "    write_output(\"{g__count_i[row: first + at__count_i, col: last]}\");\n",
+        "    write_output(\"{g__count_i[row: first + at__count_i][col: last]}\");\n",
     );
     let o = fails("later_last_read", &read, &[], "L1001", 6);
     assert!(o.stderr.contains("6:20"), "{}", o.stderr);
@@ -2168,7 +2168,7 @@ fn block_views_match_the_vm() {
     ok(
         "block_view_fill",
         &v::view_store(
-            "    grid__count_i[x: all, y: first + 1__count_i] := { all := n__count_i };\n",
+            "    grid__count_i[x: all][y: first + 1__count_i] := { all := n__count_i };\n",
         ),
         "main",
         &[],
@@ -2176,7 +2176,7 @@ fn block_views_match_the_vm() {
     );
     fails(
         "block_view_fill_range",
-        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all, y: first + 1__count_i] := { all := n__count_i };\n"),
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all][y: first + 1__count_i] := { all := n__count_i };\n"),
         &[],
         "L1020",
         9,
@@ -2895,7 +2895,7 @@ function shout__tag(name__tag) {
 } end shout__tag;
 
 procedure main(void) {
-    variable grid__count_i[x: 3__count_i, y: 4__count_i] range ? := { all := 1__count_i };
+    variable grid__count_i[x: 3__count_i][y: 4__count_i] range ? := { all := 1__count_i };
     variable line__text[20__count_i] := "  12 -7 abc 0042";
     variable names__tag[3__count_i] := {
         "a",
@@ -2912,12 +2912,12 @@ procedure main(void) {
     };
     variable counts__tag_to_count_i_map[3__count_i] range ? := {};
     variable word__text[8__count_i] := line__text[first + POSITIVE_AT__COUNT_I .. first + POSITIVE_AT__COUNT_I + (NUMBER_LENGTH__COUNT_I - 1__count_i)];
-    grid__count_i[x: first + 1__count_i, y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
-    grid__count_i[x: first + LAST_ROW__COUNT_I, y: first] := CORNER_MARK__COUNT_I;
-    write_output("{row_total__count_i(grid__count_i[x: first + 1__count_i, y: first + 1__count_i .. first + ROW_TAIL__COUNT_I])}");
+    grid__count_i[x: first + 1__count_i][y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
+    grid__count_i[x: first + LAST_ROW__COUNT_I][y: first] := CORNER_MARK__COUNT_I;
+    write_output("{row_total__count_i(grid__count_i[x: first + 1__count_i][y: first + 1__count_i .. first + ROW_TAIL__COUNT_I])}");
     write_output("\n");
     write_output("{{");
-    start loop_shown_106 for shown_106__count_i in grid__count_i[x: first + 1__count_i .. first + LOWER_ROWS__COUNT_I, y: all] {
+    start loop_shown_106 for shown_106__count_i in grid__count_i[x: first + 1__count_i .. first + LOWER_ROWS__COUNT_I] {
         start context_shown_109 if loop_shown_106.restarts() > 0 {
             write_output(", ");
             leave context_shown_109;
@@ -2936,7 +2936,7 @@ procedure main(void) {
     } end loop_shown_106;
     write_output("}}");
     write_output("\n");
-    start loop_rows for row__count_i in grid__count_i[x: first + 1__count_i .. last, y: all] {
+    start loop_rows for row__count_i in grid__count_i[x: first + 1__count_i .. last] {
         write_output("{row_total__count_i(row__count_i)}");
         write_output("\n");
         restart loop_rows;
@@ -4670,10 +4670,10 @@ fn no_value_refill_and_escapes_match_the_vm() {
     // A refilled row checks its index first, as the VM does.
     let row = "constant SIZE__COUNT_I := 2__count_i;
 procedure main(void) {
-    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9__count_i;
+    variable grid__count_i[x: SIZE__COUNT_I][y: SIZE__COUNT_I] range 0 .. 9__count_i;
     variable at__count_i range 0 .. 9__count_i := SIZE__COUNT_I;
     grid__count_i := { all := 0 };
-    grid__count_i[x: first + at__count_i, y: all] := { all := 1__count_i };
+    grid__count_i[x: first + at__count_i] := { all := 1__count_i };
     return;
 } end main;
 ";
@@ -5263,7 +5263,7 @@ fn named_dimensions_match_the_vm() {
         "{}",
         o.stderr
     );
-    let past = "constant FOUR__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable grid__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable at__count_i range 0 .. 9__count_i := FOUR__COUNT_I;\n    write_output(\"{grid__count_i[x: first + 1__count_i, y: first + at__count_i]}\");\n    return;\n} end main;\n";
+    let past = "constant FOUR__COUNT_I := 4__count_i;\nprocedure main(void) {\n    variable grid__count_i[x: 4__count_i][y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable at__count_i range 0 .. 9__count_i := FOUR__COUNT_I;\n    write_output(\"{grid__count_i[x: first + 1__count_i][y: first + at__count_i]}\");\n    return;\n} end main;\n";
     let o = fails("named_past_end", past, &[], "L1001", 5);
     assert!(
         o.stderr

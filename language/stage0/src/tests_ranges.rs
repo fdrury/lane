@@ -177,13 +177,13 @@ function score__count_i(cells__count_i[] range 0 .. 9__count_i) range 0 .. 1_000
     variable row__count_i range ? := 0;
     variable capped__count_i range ? := 0;
     variable down__count_i range ? := COUNTDOWN__COUNT_I;
-    variable grid__count_i[x: ROWS__COUNT_I, y: 3__count_i] range ? := { all := 1__count_i };
+    variable grid__count_i[x: ROWS__COUNT_I][y: 3__count_i] range ? := { all := 1__count_i };
     start loop_passes if loop_passes.restarts() < PASSES__COUNT_I {
         steps__count_i := steps__count_i + STEP__COUNT_I;
         restart loop_passes;
     } end loop_passes;
     start loop_rows if row__count_i < ROWS__COUNT_I {
-        start loop_cells for cell__count_i in grid__count_i[x: first + row__count_i, y: all] {
+        start loop_cells for cell__count_i in grid__count_i[x: first + row__count_i] {
             lit__count_i := lit__count_i + cell__count_i;
             restart loop_cells;
         } end loop_cells;

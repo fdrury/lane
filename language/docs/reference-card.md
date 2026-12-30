@@ -238,7 +238,7 @@ procedure declarations(void) {
   built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count`, `to_float` is L0866); 64-bit arithmetic stored straight into a 128-bit name is done in 128 bits. Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
-- An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[gear_state]`.
+- An array has a size `[64]`, named dimensions `[x: 10][y: 10]`, or a choice `[gear_state]`.
   Fill it `{ all := v }` or list every item, one per line (`LOG__LOG_LINE`, section 10). An
   array indexed by a choice may start with `all := v,` and list only the members that differ.
   Text has a capacity and the characters in use, all of them data: `line__text[80__count_i] := "";`,
@@ -383,13 +383,13 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.0
 constant NINE__COUNT_I := 9__count_i;
 
 procedure arrays(void) {
-    variable grid__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable grid__count_i[x: 4__count_i][y: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
     variable capped__count_i[4__count_i] range 0 .. 99__count_i := { all := 0 };
     constant COLUMNS__COUNT_I := grid__count_i.x.capacity();
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1__count_i;
-    grid__count_i[x: first + 1__count_i, y: last] := NINE__COUNT_I;
-    capped__count_i := grid__count_i[x: all, y: last];
+    grid__count_i[x: first + 1__count_i][y: last] := NINE__COUNT_I;
+    capped__count_i := grid__count_i[x: all][y: last];
     nines__count_i := grid__count_i.count_of(NINE__COUNT_I);
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
     write_output("{capped__count_i[first + 1__count_i .. last].sum()}\n");
@@ -401,11 +401,12 @@ procedure arrays(void) {
   position held in an `index` value, `x[at__index_i]`, `x[at__index_i + 1__count_i]`, `x[at__index_i .. last]`;
   `x[i]`, `x[0]`, `x[x.capacity() - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
-- Every index of two or more dimensions names them in order: `grid[x: first, y: last]`;
+- Every index of two or more dimensions names them in order, one bracket each: `grid[x: first][y: last]`;
+  whole dimensions at the end are left out, so `grid[x: first]` is a row (LN-1656).
   `grid.x.capacity()` is one dimension's length. A view is a window, read and written in place,
   from its first position to its last, both included (LN-010):
   `t[first + i .. first + i + LENGTH__COUNT_I - 1__count_i]`, `t[first + i .. last]` (to the end), or
-  a row, `grid[x: all, y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
+  a row, `grid[x: all][y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
   declares a range: `row__count_i[] range 0 .. 9__count_i`; never `frame__byte[8__count_i]`, L0413).
   A constant in a block may hold one: `constant LINE__TEXT := t[first + i .. last];`, the view
   as it was when declared, copied only if the block writes `t` later (LN-1103).
@@ -525,7 +526,7 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
   result has a unit in its name, and its call is the whole value of a declaration, an
   assignment, or a `return` (L0630); one that gives nothing is a statement:
   `declarations();`. Drop a result: `null := f(x);`.
-- Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__count_i[x:, y:]`.
+- Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__count_i[x:][y:]`.
   A copy to change takes the parameter's shape, `variable copy__count_i[same as xs__count_i]
   range ? := xs__count_i;`, its storage the most `-- requires xs__count_i.capacity() <=
   MAX__COUNT_I;` states (L0868, L0869); a fixed size needs `== N` there (L0877). Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
@@ -863,6 +864,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 | L0414 | two contexts named `context_read` in one procedure | `context_read_rows`, `context_read_columns` |
 | L0219 | `} end loop_walk` | `} end loop_walk;` |
 | L0220, L0404 | a routine ending in `}`, or `} end other;` | `} end solve;`, its own name |
+| L0221 | `grid[x: first, y: last]`, dimensions in one bracket | `grid[x: first][y: last]`, one bracket each |
 | L0413, L0504 | `frame__byte[8__count_i]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
 | L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |

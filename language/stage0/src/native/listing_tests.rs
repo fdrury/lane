@@ -444,7 +444,7 @@ const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10__count_i;
 constant NEAR__COUNT_I := 3__count_i;
 constant STARTS__COUNT_I := 8__count_i;
 constant COLUMN__COUNT_I := 2__count_i;
-function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
+function lit_in__count_i(block__flag[x:][y:]) range 0 .. 100__count_i {
     variable lit__count_i range 0 .. 100__count_i := 0;
     start loop_rows for row__flag in block__flag {
         start loop_lights for light__flag in row__flag {
@@ -458,17 +458,17 @@ function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
     } end loop_rows;
     return lit__count_i;
 } end lit_in__count_i;
-function corner__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
-    return lit_in__count_i(block__flag[x: first + 1__count_i .. first + NEAR__COUNT_I, y: first .. first + (NEAR__COUNT_I - 1__count_i)]);
+function corner__count_i(block__flag[x:][y:]) range 0 .. 100__count_i {
+    return lit_in__count_i(block__flag[x: first + 1__count_i .. first + NEAR__COUNT_I][y: first .. first + (NEAR__COUNT_I - 1__count_i)]);
 } end corner__count_i;
 procedure main(void) {
-    variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
+    variable grid__flag[x: SIZE__COUNT_I][y: SIZE__COUNT_I] := { all := true };
     start loop_rows if loop_rows.restarts() < STARTS__COUNT_I {
-        write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1__count_i), y: first + 1__count_i .. first + NEAR__COUNT_I])}\");
+        write_output(\"{lit_in__count_i(grid__flag[x: first + loop_rows.restarts() .. first + loop_rows.restarts() + (NEAR__COUNT_I - 1__count_i)][y: first + 1__count_i .. first + NEAR__COUNT_I])}\");
         write_output(\"\\n\");
         restart loop_rows;
     } end loop_rows;
-    write_output(\"{lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I])}\");
+    write_output(\"{lit_on__count_i(grid__flag[x: all][y: first + COLUMN__COUNT_I])}\");
     write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
     return;

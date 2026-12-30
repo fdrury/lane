@@ -343,7 +343,17 @@ impl E {
                         }
                     })
                     .collect();
-                format!("{}[{}]", x.primary(), inner.join(", "))
+                // One bracket per dimension (LN-1656); a whole
+                // dimension at the end is left out (R84).
+                let whole = |s: &String| s.ends_with(": all");
+                let mut keep = inner.len();
+                if !inner.iter().all(whole) {
+                    while keep > 1 && whole(&inner[keep - 1]) {
+                        keep -= 1;
+                    }
+                }
+                let brackets: String = inner[..keep].iter().map(|s| format!("[{s}]")).collect();
+                format!("{}{brackets}", x.primary())
             }
             E::IsNull(x, not) => {
                 if *not {
@@ -1331,7 +1341,7 @@ impl Gen {
         Some((E::raw(text), iv(range.0, range.1)))
     }
 
-    /// An array element `xs[first + i]`, or `grid[row: ..., col: ...]`.
+    /// An array element `xs[first + i]`, or `grid[row: ...][col: ...]`.
     fn element(&mut self, depth: u32) -> Option<(E, Iv)> {
         let arrays: Vec<(String, Vec<Option<u64>>, Iv)> = self
             .vars()
@@ -2545,7 +2555,7 @@ impl Gen {
                     id,
                     kw: "variable",
                     name,
-                    shape: format!("[row: {}, col: {}]", lit(rows as i128), lit(cols as i128)),
+                    shape: format!("[row: {}][col: {}]", lit(rows as i128), lit(cols as i128)),
                     range: int_range_text(range),
                     init: Some(init),
                 }
@@ -4053,7 +4063,7 @@ impl Gen {
         match t {
             Ty::Int(r) | Ty::NInt(r) => format!("{name}{}", int_range_text(*r)),
             Ty::Arr(d, r) if d.len() == 1 => format!("{name}[]{}", int_range_text(*r)),
-            Ty::Arr(_, r) => format!("{name}[row:, col:]{}", int_range_text(*r)),
+            Ty::Arr(_, r) => format!("{name}[row:][col:]{}", int_range_text(*r)),
             _ => name.to_string(),
         }
     }

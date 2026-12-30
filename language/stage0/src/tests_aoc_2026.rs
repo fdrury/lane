@@ -627,7 +627,7 @@ procedure main(void) {
     constant W__COUNT_I := LINE__TEXT.used();
     constant H__COUNT_I := W__COUNT_I * 2__count_i;
     variable row__character[W__COUNT_I] := { all := \" \" };
-    variable grid__character[x: W__COUNT_I, y: H__COUNT_I] := { all := \".\" };
+    variable grid__character[x: W__COUNT_I][y: H__COUNT_I] := { all := \".\" };
     variable q__count_i_queue[H__COUNT_I] range 0 .. 9__count_i := {};
     variable t__text[LINE__TEXT.capacity()] := \"\";
     variable g__character[G__COUNT_I] := { all := \"a\" };
@@ -832,7 +832,7 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
     // LN-1647.
     let src = |index: &str| {
         main_with(&format!(
-            "    variable grid__count_i[y: 3__count_i, x: 3__count_i] range 0 .. 9__count_i := {{ all := 0 }};
+            "    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := {{ all := 0 }};
     constant I__COUNT_I := 1__count_i;
     constant J__COUNT_I := 2__count_i;
     write_output(\"{{grid__count_i[{index}]}}\\n\");
@@ -849,8 +849,8 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
         .help
         .as_deref()
         .unwrap()
-        .contains("`grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
-    let d = diags(&src("y: I__COUNT_I, x: J__COUNT_I"));
+        .contains("`grid__count_i[y: first + I__COUNT_I][x: first + J__COUNT_I]`"));
+    let d = diags(&src("y: I__COUNT_I][x: J__COUNT_I"));
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),
         ["L0827"],
@@ -858,13 +858,13 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
     );
     assert!(d[0]
         .message
-        .starts_with("`grid__count_i[y: I__COUNT_I, x: J__COUNT_I]`"));
+        .starts_with("`grid__count_i[y: I__COUNT_I][x: J__COUNT_I]`"));
     assert!(d[0]
         .help
         .as_deref()
         .unwrap()
-        .starts_with("write `grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
-    let fine = src("y: (last - I__COUNT_I) - 1__count_i, x: first + J__COUNT_I - 1__count_i");
+        .starts_with("write `grid__count_i[y: first + I__COUNT_I][x: first + J__COUNT_I]`"));
+    let fine = src("y: (last - I__COUNT_I) - 1__count_i][x: first + J__COUNT_I - 1__count_i");
     assert!(codes(&fine).is_empty(), "{:#?}", diags(&fine));
 }
 
@@ -998,4 +998,55 @@ fn a_routine_ends_with_its_own_name() {
         d[0].help.as_deref().unwrap().contains("`} end solve;`"),
         "{d:#?}"
     );
+}
+
+/// LN-1656: one bracket per dimension, each named. A row is the first
+/// bracket of an element, a mapping and a renaming go per bracket, and
+/// the comma form before LN-1656 is one L0221, read as if each `,` were
+/// `][`, so nothing else is reported.
+#[test]
+fn each_dimension_has_its_own_bracket() {
+    let fine = "function total__count_i(cells__count_i[row:][column:] range 0 .. 9__count_i) range 0 .. 81__count_i {\n    return cells__count_i.sum();\n} end total__count_i;\nprocedure main(void) {\n    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    grid__count_i[y: first + 1__count_i][x: first + 2__count_i] := 5__count_i;\n    grid__count_i[y: last] := { all := 2__count_i };\n    write_output(\"{grid__count_i[y: first + 1__count_i].sum()} {grid__count_i[y: all][x: last].sum()} {grid__count_i[y: last][x: first .. first + 1__count_i].sum()} {total__count_i(grid__count_i[y is row][x is column])}\\n\");\n    return;\n} end main;\n";
+    assert_eq!(codes(fine), Vec::<&str>::new(), "{:#?}", diags(fine));
+    assert_eq!(run(fine).unwrap(), "7 8 4 16\n");
+
+    let commas = fine
+        .replace(
+            "[y: 3__count_i][x: 3__count_i]",
+            "[y: 3__count_i, x: 3__count_i]",
+        )
+        .replace(
+            "[y: first + 1__count_i][x: first + 2__count_i] :=",
+            "[y: first + 1__count_i, x: first + 2__count_i] :=",
+        )
+        .replace("[row:][column:]", "[row:, column:]");
+    let d = diags(&commas);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0221", "L0221", "L0221"],
+        "{d:#?}"
+    );
+    let helps: Vec<&str> = d.iter().map(|d| d.help.as_deref().unwrap()).collect();
+    assert!(
+        helps[0].starts_with("write `cells__count_i[row:][column:]`"),
+        "{helps:?}"
+    );
+    assert!(
+        helps[1].starts_with("write `grid__count_i[y: 3__count_i][x: 3__count_i]`"),
+        "{helps:?}"
+    );
+    assert!(
+        helps[2].starts_with("write `grid__count_i[y: first + 1__count_i][x: first + 2__count_i]`"),
+        "{helps:?}"
+    );
+
+    // A whole dimension at the end says nothing; one left out before a
+    // dimension written is missing.
+    let trailing = fine.replace(
+        "grid__count_i[y: last] :=",
+        "grid__count_i[y: last][x: all] :=",
+    );
+    assert_eq!(codes(&trailing), ["L0823"]);
+    let middle = fine.replace("grid__count_i[y: all][x: last]", "grid__count_i[x: last]");
+    assert_eq!(codes(&middle), ["L0633"]);
 }

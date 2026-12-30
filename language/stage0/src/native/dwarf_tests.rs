@@ -103,7 +103,7 @@ procedure main(void) {
 const VIEWS: &str = "constant HEIGHT__COUNT_I := 4__count_i;
 constant WIDTH__COUNT_I := 6__count_i;
 
-function total__count_i(block__count_i[x:, y:] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+function total__count_i(block__count_i[x:][y:] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     variable sum__count_i range 0 .. 10_000__count_i := 0;
     start loop_rows for row__count_i in block__count_i {
         start loop_cells for cell__count_i in row__count_i {
@@ -125,19 +125,19 @@ function line_total__count_i(line__count_i[] range 0 .. 100__count_i) range 0 ..
 } end line_total__count_i;
 
 procedure main(void) {
-    variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100__count_i := { all := 0 };
+    variable grid__count_i[x: HEIGHT__COUNT_I][y: WIDTH__COUNT_I] range 0 .. 100__count_i := { all := 0 };
     variable block_sum__count_i range 0 .. 10_000__count_i := 0;
     variable column_sum__count_i range 0 .. 10_000__count_i := 0;
     start loop_y if loop_y.restarts() < HEIGHT__COUNT_I {
         start loop_x if loop_x.restarts() < WIDTH__COUNT_I {
-            grid__count_i[x: first + loop_y.restarts(), y: first + loop_x.restarts()] := (loop_y.restarts() * 10__count_i) + loop_x.restarts();
+            grid__count_i[x: first + loop_y.restarts()][y: first + loop_x.restarts()] := (loop_y.restarts() * 10__count_i) + loop_x.restarts();
             restart loop_x;
         } end loop_x;
         restart loop_y;
     } end loop_y;
-    block_sum__count_i := total__count_i(grid__count_i[x: first + 1__count_i .. first + 2__count_i, y: first + 2__count_i .. first + 4__count_i]);
-    column_sum__count_i := line_total__count_i(grid__count_i[x: all, y: first + 2__count_i]);
-    write_output(\"{block_sum__count_i} {column_sum__count_i} {line_total__count_i(grid__count_i[x: first + 1__count_i, y: all])}\\n\");
+    block_sum__count_i := total__count_i(grid__count_i[x: first + 1__count_i .. first + 2__count_i][y: first + 2__count_i .. first + 4__count_i]);
+    column_sum__count_i := line_total__count_i(grid__count_i[x: all][y: first + 2__count_i]);
+    write_output(\"{block_sum__count_i} {column_sum__count_i} {line_total__count_i(grid__count_i[x: first + 1__count_i])}\\n\");
     return;
 } end main;
 ";

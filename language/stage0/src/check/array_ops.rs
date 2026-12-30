@@ -349,7 +349,7 @@ impl Checker {
                         method.text,
                         crate::units::show(receiver)
                     ),
-                    "reduce an array or a view: `readings__count_i.sum()`, `grid__flag[x: first, y: all].count_of(true)`",
+                    "reduce an array or a view: `readings__count_i.sum()`, `grid__flag[x: first].count_of(true)`",
                 );
             }
             for a in args {

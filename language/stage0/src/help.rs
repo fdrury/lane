@@ -497,8 +497,8 @@ RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_i_n` if it may be missing)
   says which values it can hold, after its name and any sizes:
       variable floor__count_i range -10_000__count_i .. 10_000__count_i := 0;
-      variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };
-      function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000__count_i {
+      variable grid__count_i[x: 10__count_i][y: 10__count_i] range 0 .. 9__count_i := { all := 0 };
+      function lights__count_i(grid__flag[x:][y:]) range 0 .. 1_000_000__count_i {
       procedure visit(x__count_i range 0 .. 511__count_i) {
   Parameters, results, record fields, and file-level variables declare
   their range: they are where values cross from one part of a program to
@@ -681,7 +681,7 @@ TEXT
   `row__character[5__count_i]` is a plain array of characters, all of
   them data: a literal fills it only at its length (`"12345"`, L0244),
   and a hole makes text of it (`"{row__character}"`, L0247). A grid of
-  characters is `keypad__character[row: 3__count_i, column: 3__count_i]`;
+  characters is `keypad__character[row: 3__count_i][column: 3__count_i]`;
   an array of texts names a text type from a recipe (`type line is
   text[80__count_i];`, `lines__line[100__count_i]`).
   `.length` and `.size()` are now `.capacity()` and `.used()` (L0240,
@@ -771,7 +771,7 @@ POSITIONS: ANCHORED INDICES
   right: `x[first + w - 1__count_i]`, also written `x[(first + w) -
   1__count_i]`. A count with another operator is in parentheses:
   `x[first + (y * WIDTH__COUNT_I)]`. Each
-  dimension has its own anchor: `grid[x: first + i, y: first + j]`. A
+  dimension has its own anchor: `grid[x: first + i][y: first + j]`. A
   bare number or name, `x[0]` or `x[i]`, is an error (L0827) that says
   what to write; so is `x[loop_walk.restarts()]`, since a pass
   number is a count, not an anchor.
@@ -783,16 +783,19 @@ POSITIONS: ANCHORED INDICES
   position is from the start.
 
 NAMED DIMENSIONS
-  An array of two or more dimensions names each one, so rows and
-  columns can't be swapped (R56):
-      variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };
-      grid__flag[x: first + 3__count_i, y: first + 5__count_i] := true;
+  An array of two or more dimensions names each one, in a bracket of
+  its own, so rows and columns can't be swapped (R56, LN-1656):
+      variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };
+      grid__flag[x: first + 3__count_i][y: first + 5__count_i] := true;
       grid__flag.x.capacity()                  the length of dimension x
-      function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600__count_i {
-  Every index names every dimension, in the order they are declared
-  (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
-  order); an argument names the same dimensions as its parameter
-  (L0637). A parameter is read-only; a copy to change takes its shape,
+      function lit__count_i(grid__flag[x:][y:]) range 0 .. 19_600__count_i {
+  Every index names its dimensions, in the order they are declared;
+  whole dimensions at the end are left out, so a row is
+  `grid__flag[x: first + 3__count_i]` (L0633 for a missing one before
+  one written, L0634 unknown, L0635 repeated, L0636 out of order, L0823
+  for a whole one written at the end, and L0221 for commas between
+  dimensions, the form before LN-1656); an argument names the same
+  dimensions as its parameter (L0637). A parameter is read-only; a copy to change takes its shape,
   its lengths and dimensions' names (LN-058):
       variable copy__flag[same as grid__flag] := grid__flag;
   in storage of the most the routine's `-- requires` states,
@@ -818,20 +821,20 @@ VIEWS: WINDOWS INTO ARRAYS
   it (both ends included, `.. last` to the end), and `all` keeps it
   whole:
       line__text[first + 6__count_i .. first + 12__count_i]   7 characters from the 7th
-      grid[y: first + i, x: all]              a row
-      grid[y: first + 2__count_i .. first + 4__count_i, x: all]
+      grid[y: first + i]              a row
+      grid[y: first + 2__count_i .. first + 4__count_i]
                                               3 whole rows
-      grid[y: first + 2__count_i .. first + 4__count_i, x: first + 4__count_i .. first + 8__count_i]
+      grid[y: first + 2__count_i .. first + 4__count_i][x: first + 4__count_i .. first + 8__count_i]
                                               a block of 3 rows of 5
-      grid[y: all, x: first + j]              a column
+      grid[y: all][x: first + j]              a column
   A view of `n` from `first + i` ends at `first + i + n -
   1__count_i`; an empty view ends one before it starts.
-  A view is passed to a parameter with the same dimensions (`b[y:, x:]`
+  A view is passed to a parameter with the same dimensions (`b[y:][x:]`
   for a block), looped over with `for` (row by row: each item is a row
   of the view), compared with `==`, copied into an array of its shape
-  (`variable b__count_i[y: 3__count_i, x: 5__count_i] := grid[y: ...,
-  x: ...];`), and assigned to, which writes the array: `grid[y: first +
-  2__count_i .. first + 4__count_i, x: first + 4__count_i .. first +
+  (`variable b__count_i[y: 3__count_i][x: 5__count_i] := grid[y: ...]
+  [x: ...];`), and assigned to, which writes the array: `grid[y: first +
+  2__count_i .. first + 4__count_i][x: first + 4__count_i .. first +
   8__count_i] := { all := 0 };`. A constant in a block
   may hold one, so a view used twice is written once (LN-1103):
       constant LINE__TEXT := input__text[first + at__count_i .. last];
@@ -848,7 +851,7 @@ ARRAY OPERATIONS
   with a single value beside an array and nothing else spread:
       c__count_i := a__count_i + (b__count_i * TWO__COUNT_I);
       hot__flag := temperature__count_i > LIMIT__COUNT_I;
-      grid__count_i := grid__count_i + other__count_i[row is x, col is y];
+      grid__count_i := grid__count_i + other__count_i[row is x][col is y];
   The arrays have one shape: the same dimension names, in order, and
   lengths (L0922, L1011). `==` and `!=` still compare whole arrays. An
   operation stands on the right of `:=`, as an operand, or before a
