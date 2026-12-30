@@ -14778,7 +14778,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (ca4bc24, LN-2180). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); a search with an end (LN-2084); and `nl -b p`, another agent's tool
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (ca4bc24, LN-2180); a search within a span, for `grep -w` (f2ca416, LN-2084). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); and `nl -b p`, another agent's tool
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -15377,7 +15377,7 @@ compiler. Expected: no other "always outside" in code that can't be
 reached.
 
 #### LN-2084: `grep -w` lets `$` match where the line was cut
-- Status: fixed
+- Status: fixed (f2ca416)
 - Source: building `grep -w`, 2026-12-30
 - Rules: LN-1838
 
@@ -15397,7 +15397,7 @@ for an end outside), and `grep -w` tries its shorter match with them;
 two cases in `compare.sh` check it against GNU's.
 
 #### LN-2085: How a search starts from a position
-- Status: decision needed (built as (a), 8eca94b)
+- Status: decision needed (built as (a), 8eca94b; (c)'s end as a further method, `find_compiled_within`, f2ca416)
 - Source: building LN-1838 (1), 2026-12-30
 - Rules: LN-1836, LN-1838
 
@@ -15485,10 +15485,11 @@ addresses (a line number, `$`, `/RE/`, `0,/RE/`, ranges, `!`), `-n`,
 `-e`, `-E`. It refuses, with a message and exit status 1: blocks (`{`
 and `}`), branches (`b t T :`), the hold space (`h H g G x`), `a i c y
 l n D P r w R W e F z`, the `s` flags `w e M`, GNU's address forms
-(`first~step`, `addr,+N`, `addr,~N`, refused as an unknown command), the options `-i -s -z -f -u -l
---posix`, and GNU's case conversions in a replacement (`\U \L \u \l
-\E`). It holds a line of up to 65536 bytes, 64 commands and 8
-patterns. GNU's usage on no script and after an unknown option is the
+(`first~step`, `addr,+N`, `addr,~N`, refused as an unknown command), and
+GNU's case conversions in a replacement (`\U \L \u \l
+\E`). Its command refuses GNU's options `-i -f -s -z -u -l -b --posix
+--debug --sandbox --follow-symlinks` as "not supported yet" (LN-2142).
+It holds a line of up to 65536 bytes, 64 commands and 8 patterns. GNU's usage on no script and after an unknown option is the
 whole help text; `sed` writes its first line (LN-2081). Expected, in
 order of use in scripts: blocks and `n`, the hold space, `y`, branches,
 `a i c`, then `-i`, which writes a file in place. `M` needs LN-1838's
@@ -15516,7 +15517,7 @@ under a temporary name and renamed into place when it is complete
 stream. Recommended: (b) and (c) together, each as a procedure with a
 `file_error` result, when a tool next needs them. GNU's `-b FORMAT`
 (a `printf` format for the number) and `--suppress-matched` are also
-refused for now.
+refused for now, as "not supported yet" (LN-2142).
 
 ## FPGA phase 2 build
 
