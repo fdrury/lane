@@ -543,3 +543,133 @@ procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i,
     assert!(!out.contains("logger saw 0\n7000"), "{out}");
     assert!(build(&l, "scenario", Target::host()).is_ok());
 }
+
+/// The scenario built for `target` with Oven in real time (LN-2248).
+fn build_real_time(l: &Loaded, entry: &str, target: Target) -> Result<Vec<u8>, Diagnostic> {
+    let system = l.system.as_ref().expect("a test program's system");
+    crate::native::codegen::build_tasks_with(
+        &l.program,
+        system,
+        entry,
+        l.sources.file_table(),
+        target,
+        None,
+        true,
+    )
+    .map(|o| o.exe)
+}
+
+/// Real-time mode (LN-2248): each instant waits for its time on the
+/// host's clock, so a job never starts before its release, and the run
+/// takes at least as long as the scenario's time; a job that takes
+/// longer than its budget on the host is written as a fault, its results
+/// kept. Everything else is written as the VM writes it.
+#[test]
+fn real_time_mode_paces_the_instants_and_measures_the_jobs() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared total__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task pacer {
+    program: sys,
+    step: paced__count_i,
+    initial: 0,
+    every: 20__milliseconds_i,
+    deadline: 20__milliseconds_i,
+    budget: 20__milliseconds_i,
+}
+
+task worker {
+    program: sys,
+    step: worked,
+    every: 40__milliseconds_i,
+    offset: 10__milliseconds_i,
+    deadline: 40__milliseconds_i,
+    budget: 1__microseconds_i,
+}
+";
+    let source = "constant MOST__COUNT_I := 1_000__count_i;
+constant ROUNDS__COUNT_I := 200_000__count_i;
+
+procedure paced__count_i(old__count_i range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant TOTAL__COUNT_I := latest(total__count_i_shared);
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
+    constant NOW__RELEASE_MICROSECONDS_I := clock_time();
+    start context_early if NOW__RELEASE_MICROSECONDS_I < RELEASED__RELEASE_MICROSECONDS_I {
+        write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: started before its release\\n\");
+        leave context_early;
+    } end context_early;
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {TOTAL__COUNT_I}\\n\");
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end paced__count_i;
+
+procedure worked(total__count_i_shared range 0 .. 1_000__count_i) {
+    variable sum__count_i range 0 .. 1_000__count_i := 0;
+    start loop_sum if loop_sum.restarts() < ROUNDS__COUNT_I {
+        constant K__COUNT_I := 1__count_i + loop_sum.restarts();
+        sum__count_i := (sum__count_i + K__COUNT_I) mod 1_000__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    publish(total__count_i_shared, sum__count_i);
+    return;
+} end worked;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 100_000__release_microseconds_i;
+
+procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
+    watch(total__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("real-time", bakery, RECIPE, source, test);
+    let vm = on_vm(&l, "scenario");
+    assert!(vm.error.is_none(), "{:?}", vm.error);
+    assert!(vm.stdout.contains("80000: job 4 sees "), "{}", vm.stdout);
+    for target in [Target::host(), Target::LinuxX64] {
+        if target == Target::LinuxX64 && Target::host() == Target::LinuxX64 {
+            continue;
+        }
+        let exe = build_real_time(&l, "scenario", target).unwrap();
+        let started = std::time::Instant::now();
+        let Some(native) = run(&exe, target) else {
+            continue;
+        };
+        let took = started.elapsed();
+        assert!(
+            took >= std::time::Duration::from_millis(100),
+            "{target:?}: {took:?}"
+        );
+        assert_eq!(native.error, None, "{target:?}: {}", native.stdout);
+        assert!(
+            !native.stdout.contains("before its release"),
+            "{}",
+            native.stdout
+        );
+        // The worker's every job is measured past its 1 microsecond.
+        let measured = native
+            .stdout
+            .lines()
+            .filter(|l| l.contains("ns on the host, past its budget of 1 microseconds"))
+            .count();
+        assert_eq!(measured, 3, "{target:?}: {}", native.stdout);
+        let others: Vec<&str> = native
+            .stdout
+            .lines()
+            .filter(|l| !l.contains("on the host"))
+            .collect();
+        let expected: Vec<&str> = vm.stdout.lines().collect();
+        assert_eq!(others, expected, "{target:?}");
+    }
+}

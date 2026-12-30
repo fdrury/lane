@@ -223,6 +223,13 @@ COMMANDS
                                gdb on Windows, a board's probe), never
                                loaded on Linux (on Windows it follows
                                the data, read-only)
+      --real-time              a test program's tasks run by the host's
+                               clock instead of in logical time: each
+                               instant waits for its time, and each job
+                               is measured, one past its budget written
+                               as a fault (its results kept). The clock
+                               counts seconds, milliseconds,
+                               microseconds or nanoseconds (L1401).
       --ir <file.ir>           compile Lane IR text that `lane ir` (or
                                stage 1) wrote, instead of a .lane file:
                                the same executable the source builds,

@@ -37,6 +37,8 @@ use crate::names::ConnKind;
 use crate::native::kernel::{self, Kind, Tables};
 use crate::tasks::run::Fault;
 
+mod clock;
+
 /// Bytes of each text buffer.
 const BUF: i32 = 0x1_0000;
 /// Publications that may wait for their deadline at once.
@@ -67,7 +69,16 @@ const S_ENTRY: i32 = 104;
 const S_DPTR: i32 = 112;
 const S_OB: i32 = 120;
 const S_MIN: i32 = 128;
-const G_WORDS: u32 = 20;
+/// Real-time mode's (LN-2248): the host's clock at the start, its
+/// frequency (Windows), when the running job started, the time waited
+/// for, a `timespec` or counter (two words), and a job's time.
+const RT_START: i32 = 136;
+const RT_FREQ: i32 = 144;
+const RT_BEFORE: i32 = 152;
+const RT_TARGET: i32 = 160;
+const RT_TS: i32 = 168;
+const RT_ELAPSED: i32 = 184;
+const G_WORDS: u32 = 24;
 /// Values crossing a link between two programs, waiting to be passed on
 /// (LN-1360): the side (0 the tested program, then each partner), the
 /// time it left, its connection, and the value.
@@ -155,6 +166,9 @@ pub(super) struct Oven {
     /// How many of this program's routines were compiled, once they are
     /// (a partner's: the tested program's are the code generator's).
     functions: usize,
+    /// Real-time mode (LN-2248): the host's clock, which paces the
+    /// instants and measures each job.
+    clock: Option<clock::Clock>,
 }
 
 impl Oven {
@@ -163,6 +177,10 @@ impl Oven {
         self.partners.iter().map(|p| p.functions).sum()
     }
 }
+
+/// What a program run beside the tested one shares with it (LN-2164):
+/// the outbox and its entries' size, the output routines, and the clock.
+type Shared = (Symbol, i32, Label, Label, Option<clock::Clock>);
 
 /// What the code generator knows of one program, swapped out while it
 /// compiles another program of a test (LN-2164) into the same executable.
@@ -238,11 +256,26 @@ impl<'p> Cg<'p> {
 
     /// Set Oven up for `system`, before any function is compiled: each
     /// connection's type and storage, and the labels the built-ins call.
-    pub(super) fn oven_setup(&mut self, system: &crate::tasks::System) -> CR<()> {
+    pub(super) fn oven_setup(&mut self, system: &crate::tasks::System, real_time: bool) -> CR<()> {
         if let Some(why) = kernel::unsupported(system) {
             return Err(refuse(Span::default(), why));
         }
-        self.oven_setup_side(system, &system.routes, 0, None)
+        self.oven_setup_side(system, &system.routes, 0, None)?;
+        if real_time {
+            let Some(tick) = clock::tick_of(&system.base) else {
+                return Err(CErr::Compile(Diagnostic::error(
+                    "L1401",
+                    Span::default(),
+                    format!(
+                        "`--real-time` needs a clock that counts a unit of time it knows by name, and `{}` counts `{}` (LN-2248)",
+                        system.program, system.base
+                    ),
+                ).with_help("count the clock in seconds, milliseconds, microseconds or nanoseconds: `unit release_microseconds is reading of microseconds;`, or build without `--real-time`, in logical time")));
+            };
+            let c = clock::Clock::new(&mut self.a, tick);
+            self.kernel.as_mut().expect("set up").clock = Some(c);
+        }
+        Ok(())
     }
 
     /// `oven_setup` for program `side` of a test, whose links are
@@ -253,7 +286,7 @@ impl<'p> Cg<'p> {
         system: &crate::tasks::System,
         routes: &[crate::tasks::wiring::Route],
         side: usize,
-        shared: Option<(Symbol, i32, Label, Label)>,
+        shared: Option<Shared>,
     ) -> CR<()> {
         let tables = Tables::of(system);
         let ir = self.ir;
@@ -320,7 +353,7 @@ impl<'p> Cg<'p> {
         let routed: Vec<bool> = (0..tables.conns.len())
             .map(|i| routes.iter().any(|r| r.from == (side, i)))
             .collect();
-        let (outbox, ob_size, put, put_i64) = match shared {
+        let (outbox, ob_size, put, put_i64, clock) = match shared {
             Some(s) => s,
             None => {
                 let size = 32 + OB_VALUE;
@@ -329,6 +362,7 @@ impl<'p> Cg<'p> {
                     size,
                     self.a.new_label(),
                     self.a.new_label(),
+                    None,
                 )
             }
         };
@@ -389,6 +423,7 @@ impl<'p> Cg<'p> {
             init: self.a.new_label(),
             partners: Vec::new(),
             functions: 0,
+            clock,
             tables,
         };
         self.kernel = Some(oven);
@@ -482,6 +517,16 @@ impl<'p> Cg<'p> {
         }
         let span = self.sp(e);
         match name {
+            "clock_time" if self.oven().clock.is_some() => {
+                // Real-time mode (LN-2248): the host's clock, in the
+                // program's unit.
+                let c = self.oven().clock.expect("real time");
+                self.a.call(c.now);
+                self.a.cqo();
+                self.imm(Rcx, c.tick);
+                self.a.idiv(W64, Rcx);
+                Ok(Some(Val::of(Sc::Int)))
+            }
             "release_time" | "clock_time" => {
                 let now = self.oven().g(NOW);
                 self.a.load(W64, Rax, now);
@@ -883,6 +928,38 @@ impl<'p> Cg<'p> {
         self.k_stamp(faults, Mem::Symbol(g, S_AT));
         let text = self.oven().tables.fault_text(kind, part);
         self.k_text(faults, &text);
+        self.k_health(kind, part)
+    }
+
+    /// A fault for task `k`'s job, measured on the host past its budget
+    /// (real-time mode, LN-2248): its line, at its release plus its
+    /// budget, with what it took, and the health step told of an overrun.
+    fn k_measured(&mut self, k: usize) -> CR<()> {
+        let (g, faults) = (self.oven().g, self.oven().faults);
+        let row = self.oven().tables.tasks[k].clone();
+        let budget = self.oven().col(k, kernel::COL_BUDGET);
+        self.a.load(W64, Rax, Mem::Symbol(g, T));
+        self.a.alu_rm(Alu::Add, W64, Rax, budget);
+        self.a.store(W64, Mem::Symbol(g, S_AT), Rax);
+        self.k_stamp(faults, Mem::Symbol(g, S_AT));
+        self.k_text(faults, &format!("fault: `{}` ran ", row.name));
+        self.k_number(faults, Mem::Symbol(g, RT_ELAPSED));
+        let t = &self.oven().tables;
+        let text = format!(
+            " ns on the host, past its budget of {} {} ({}, {})\n",
+            row.budget,
+            t.base,
+            Fault::Overrun.member(),
+            t.parts.get(row.part).map_or("", String::as_str)
+        );
+        self.k_text(faults, &text);
+        self.k_health(Fault::Overrun, row.part)
+    }
+
+    /// Tell the health step, if there is one, of a fault of `kind` from
+    /// `part` at the time in the scratch word `S_AT` (LN-508).
+    fn k_health(&mut self, kind: Fault, part: usize) -> CR<()> {
+        let g = self.oven().g;
         let (Some(h), Some(sc)) = (self.oven().tables.health, self.oven().fault_sc) else {
             return Ok(());
         };
@@ -965,6 +1042,9 @@ impl<'p> Cg<'p> {
             self.a.call(o_put);
             self.k_leave();
         }
+        if let Some(c) = self.oven().clock {
+            self.k_clock(c);
+        }
         let pass_on = self.a.new_label();
         self.k_pass_on(pass_on, system)?;
         self.k_run_until(pass_on, !system.routes.is_empty());
@@ -1040,6 +1120,9 @@ impl<'p> Cg<'p> {
             for (init, start) in others {
                 self.a.call(init);
                 self.a.call(start);
+            }
+            if let Some(c) = self.oven().clock {
+                self.a.call(c.start);
             }
             self.a.call(scenario);
             self.a.store(W64, Mem::Symbol(g, RESULT), Rax);
@@ -1466,7 +1549,13 @@ impl<'p> Cg<'p> {
     ) -> CR<u64> {
         let mut prog = self.program_of(&p.ir);
         let main = self.kernel.take().expect("the tested program's Oven");
-        let shared = (main.outbox, main.ob_size, main.put, main.put_i64);
+        let shared = (
+            main.outbox,
+            main.ob_size,
+            main.put,
+            main.put_i64,
+            main.clock,
+        );
         self.swap_program(&mut prog);
         let r = self.oven_partner_core(system, j, p, shared);
         let partner = self.kernel.take();
@@ -1494,7 +1583,7 @@ impl<'p> Cg<'p> {
         system: &'p crate::tasks::System,
         j: usize,
         p: &'p crate::tasks::wiring::Partner,
-        shared: (Symbol, i32, Label, Label),
+        shared: Shared,
     ) -> CR<u64> {
         self.oven_setup_side(&p.system, &system.routes, j + 1, Some(shared))?;
         let init = self.oven().init;
@@ -1629,6 +1718,12 @@ impl<'p> Cg<'p> {
         for &(sg, ..) in &sides[1..] {
             self.a.store(W64, Mem::Symbol(sg, T), Rax);
         }
+        // Real-time mode (LN-2248): the instant waits for its time.
+        let clock = self.oven().clock;
+        if let Some(c) = clock {
+            self.a.load(W64, Rcx, Mem::Symbol(g, T));
+            self.a.call(c.wait_until);
+        }
         for &(_, due, ..) in &sides {
             self.a.call(due);
         }
@@ -1661,6 +1756,10 @@ impl<'p> Cg<'p> {
         self.a.store(W64, Mem::Symbol(g, T), Rax);
         self.a.jmp(top);
         self.a.bind(done);
+        if let Some(c) = clock {
+            self.a.load(W64, Rcx, Mem::Symbol(g, UNTIL));
+            self.a.call(c.wait_until);
+        }
         self.a.load(W64, Rax, Mem::Symbol(g, UNTIL));
         for &(sg, ..) in &sides {
             self.a.store(W64, Mem::Symbol(sg, T), Rax);
@@ -2040,9 +2139,27 @@ impl<'p> Cg<'p> {
         }
         self.a.load(W64, Rax, Mem::Symbol(g, PEND_N));
         self.a.store(W64, first, Rax);
+        let clock = self.oven().clock;
+        if let Some(c) = clock {
+            self.a.call(c.now);
+            self.a.store(W64, Mem::Symbol(g, RT_BEFORE), Rax);
+        }
         self.a.store_imm(W64, Mem::Symbol(g, IN_JOB), 1);
         self.a.call(thunk);
         self.a.store_imm(W64, Mem::Symbol(g, IN_JOB), 0);
+        if let Some(c) = clock {
+            // Measured on the host (LN-2248): past its budget, a fault;
+            // its results are kept, as a monitor keeps them.
+            let fine = self.a.new_label();
+            self.a.call(c.now);
+            self.a.alu_rm(Alu::Sub, W64, Rax, Mem::Symbol(g, RT_BEFORE));
+            self.a.store(W64, Mem::Symbol(g, RT_ELAPSED), Rax);
+            self.imm(Rcx, row.budget.saturating_mul(c.tick));
+            self.a.cmp_rr(W64, Rax, Rcx);
+            self.a.jcc(Cond::Le, fine);
+            self.k_measured(k)?;
+            self.a.bind(fine);
+        }
         let (kept, done) = (self.a.new_label(), self.a.new_label());
         self.a.load(W64, Rax, stopped);
         self.a.test_rr(W64, Rax, Rax);

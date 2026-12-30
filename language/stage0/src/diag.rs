@@ -3710,6 +3710,24 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: run the test program on the VM, `lane run`, which runs every system.",
     ),
     (
+        "L1401",
+        "Real time needs a clock counting a known unit of time",
+        "`lane build --real-time` runs a test program's tasks by the host's clock (LN-2248), so it \
+      must know how long one unit of the program's clock is: the clock counts seconds, \
+      milliseconds, microseconds or nanoseconds, by those names.\n\
+      Fix: `unit release_microseconds is reading of microseconds;` as the clock, or build \
+      without `--real-time`, in logical time.",
+    ),
+    (
+        "L1402",
+        "Real time builds only a test program",
+        "`lane build --real-time` paces a test program's scenario and the tasks it drives by the \
+      host's clock (LN-2248); a program without tasks, or a program with tasks built on its own, \
+      has no instants to pace.\n\
+      Fix: build the test program whose bakery block names the program in `tests` (LN-1265), \
+      or build without `--real-time`.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \

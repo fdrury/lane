@@ -256,7 +256,7 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info[=embedded]] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--keep-checks] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -274,10 +274,18 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut proven = false;
     let mut json = false;
     let mut debug_info: Option<bool> = None;
+    let mut real_time = false;
     let mut k = 1;
     while k < args.len() {
         if args[k] == "--proven" {
             proven = true;
+            k += 1;
+            continue;
+        }
+        if args[k] == "--real-time" {
+            // A test program's tasks paced by the host's clock, each job
+            // measured against its budget (LN-2248).
+            real_time = true;
             k += 1;
             continue;
         }
@@ -403,16 +411,23 @@ pub fn build_command(args: &[String]) -> ExitCode {
         comp_dir: build_folder(),
         place: debug_place(embedded, &output, target),
     });
+    if real_time && (loaded.tests.is_none() || loaded.system.is_none()) {
+        eprintln!("error[L1402]: `--real-time` builds a test program, whose scenario drives a program with tasks in time (LN-2248), and `{file}` is none
+  = help: build without `--real-time`, or build the test program whose bakery block names a program with tasks in `tests` (LN-1265)");
+        return ExitCode::from(crate::diag::exit::USAGE);
+    }
     // A test program (LN-1265): its scenario drives the program with
-    // tasks it tests, under Oven, Lane's kernel, in logical time (LN-511).
+    // tasks it tests, under Oven, Lane's kernel, in logical time (LN-511),
+    // or with `--real-time` paced by the host's clock (LN-2248).
     let built = match (&loaded.tests, &loaded.system) {
-        (Some(_), Some(system)) => codegen::build_tasks(
+        (Some(_), Some(system)) => codegen::build_tasks_with(
             program,
             system,
             &entry,
             loaded.sources.file_table(),
             target,
             debug.as_ref(),
+            real_time,
         ),
         _ => codegen::build_files_debug(
             program,

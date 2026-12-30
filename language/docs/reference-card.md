@@ -831,7 +831,8 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
   `overrun(FILTER__TASK_PART);` stops the task's next job at its budget, and
   `watch(c);` writes each value `c` takes; only the test program's file calls these
   (L0865). `lane run sensor_test.lane` runs it; `lane build sensor_test.lane` builds it
-  with Oven, Lane's kernel, whose executable writes the same (LN-511).
+  with Oven, Lane's kernel, whose executable writes the same (LN-511), and `--real-time`
+  paces it by the host's clock, a job past its budget written as a fault (LN-2248).
 - Registers (design notes 11.3): `lane import svd chip.svd` writes the chip's target file and
   its records' recipe; the program block says `target: ecu,`, that target `chip:
   "chip.target",`, and a `device control__timer1_control_device {` block wires one

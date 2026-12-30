@@ -86,8 +86,8 @@ sits in the section where it was registered, whatever its ID):
 | Coreutils command migration | 2120-2127 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 8 |
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
 | FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
-| Native kernel build | 2240-2247 | 2 | 6 | 0 | 0 | 0 | 0 | 0 | 8 |
-| **Total** | | **368** | **124** | **113** | **532** | **9** | **1** | **5** | **1152** |
+| Native kernel build | 2240-2248 | 2 | 7 | 0 | 0 | 0 | 0 | 0 | 9 |
+| **Total** | | **368** | **125** | **113** | **532** | **9** | **1** | **5** | **1153** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -15651,12 +15651,12 @@ Recommended: (a) as the default, and (c) when the real-time mode is
 built, since only (a) can be compared with the VM.
 
 #### LN-2242: A real-time mode on the host
-- Status: decision needed
+- Status: decision needed (built in part as (1)(a), (2)(a), (3)(a): LN-2248)
 - Source: native kernel build, 2026-12-30; LN-511, LN-508
 - Rules: LN-508, LN-509
 
-Not built. On a host, an operating-system timer could drive the
-releases and measure each job against its budget, as SysTick or a
+Built in part as `lane build --real-time` (LN-2248). On a host, an
+operating-system timer could drive the releases and measure each job against its budget, as SysTick or a
 general-purpose timer would on a target. Choices to make: (1) the timer:
 (a) one timer set to the next release or deadline, as proposal 7.1 says
 (no tick, as Ravenscar's runtimes do), or (b) a fixed tick, a
@@ -15784,3 +15784,39 @@ is the same while module-level values are constants, R53).
 positions were in the tested program's files, and a run-time error in
 the partner's code is reported without its source line: the partner's
 source files aren't passed to the build. That part is open.
+
+#### LN-2248: Real-time mode on a host: how long one unit of the clock is
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-2242
+- Rules: R25, R101, LN-508, LN-2241
+
+`lane build test.lane --real-time` builds a test program whose
+instants are paced by the host's clock instead of logical time: before
+each instant the kernel waits until the host's monotonic clock, counted
+from the start, reaches it (Windows: `QueryPerformanceCounter`, `Sleep`
+while more than 2 ms remain, then `Sleep(0)`; Linux:
+`clock_gettime(CLOCK_MONOTONIC)` and `nanosleep`); each job is measured,
+and one that took longer than its budget is written as a fault at its
+release plus its budget, such as "10001 microseconds: fault: `worker`
+ran 3130000 ns on the host, past its budget of 1 microseconds
+(OVERRUN__TASK_FAULT_KIND, WORKER__TASK_PART)", and the health step is told of an overrun; the job's results are kept
+(a host can't stop a job as a target's timer can: LN-2242 (2)(a));
+`clock_time()` reads the host's clock. Everything else is written as in
+logical time. These host calls are the clock layer
+(`native/codegen/oven/clock.rs`: start, now, wait until), the one part
+of the kernel that calls the operating system; a target gives the same
+three from a timer. The choice to make: the language has no length for
+a unit of time (`unit microseconds;` is a name), so how does the kernel
+know how long one unit of the clock is? Options: (a) by the unit's
+name: a clock counting `seconds`, `milliseconds`, `microseconds` or
+`nanoseconds` (or the singular) has that length, any other is refused
+with L1401; (b) a declaration that ties a unit to real time in a
+recipe, `unit microseconds is time 1/1_000_000 seconds;`, checked like
+any unit; (c) a build option, `--tick 1us`. A tiny example of (a): with
+`unit release_microseconds is reading of microseconds;` as the clock, a
+task every 10 ms runs every 10,000,000 ns of the host's clock. Built:
+(a), which needs nothing new in the language; (b) is the one a checker
+can rely on, and would also give `lane timing` its unit. `--real-time`
+on anything but a test program is L1402. Its output differs from the
+VM's wherever a measured fault appears, so the differential tests
+compare it with the faults left out (`native/kernel/tests.rs`).

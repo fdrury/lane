@@ -4339,7 +4339,17 @@ listed at the end.
     routine, so a target's back end can generate the same routines and
     drive them from a hardware timer (SysTick on a Cortex-M). Its queues
     are fixed static memory (LN-2245): running out stops the program
-    (L1080 to L1082).
+    (L1080 to L1083).
+  - **Real time on a host** (LN-2242, LN-2248): `lane build test.lane
+    --real-time` paces the same instants by the host's clock: each
+    waits until its time comes (no tick: one wait to the next instant),
+    each job is measured, and one past its budget is written as a fault
+    with the time it took, its results kept, since a host can't stop a
+    job as a target's timer can; `clock_time()` reads the host's clock.
+    The clock counts seconds, milliseconds, microseconds or
+    nanoseconds, known by name (L1401). The host calls are a clock
+    layer of three routines (start, now, wait until), which a target
+    gives from its timer.
   - **How others do it.** OSEK and AUTOSAR OS generate a configuration
     (tasks, priorities, alarms, counters) that a kernel written in C
     reads; Oven's tables are that configuration, and a later AUTOSAR
@@ -4364,7 +4374,7 @@ listed at the end.
 
 Not built yet: budgets enforced on a target, by the kernel's budget
 timer (LN-508); Taster's coverage of the coupling (5.3); Oven on a
-target, and its real-time mode on a host (LN-2242); a time table of
+target; a time table of
 partitions (LN-505); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193

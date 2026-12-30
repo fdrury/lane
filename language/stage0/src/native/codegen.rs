@@ -1034,6 +1034,20 @@ pub fn build_tasks(
     target: Target,
     debug: Option<&DebugOptions>,
 ) -> Result<Output, Diagnostic> {
+    build_tasks_with(program, system, entry, files, target, debug, false)
+}
+
+/// `build_tasks`, in real time when `real_time` (LN-2248): the host's
+/// clock paces the instants and measures each job against its budget.
+pub fn build_tasks_with(
+    program: &Program,
+    system: &crate::tasks::System,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+    real_time: bool,
+) -> Result<Output, Diagnostic> {
     let lowered = ir::lower(program);
     let (f, _) = crate::tasks::run::scenario(program, system, entry)?;
     let codes = if f.result.is_some() {
@@ -1042,7 +1056,15 @@ pub fn build_tasks(
         None
     };
     let start = Ok((f.name.norm.clone(), codes));
-    build_ir_with(&lowered, start, entry, files, target, debug, Some(system))
+    build_ir_with(
+        &lowered,
+        start,
+        entry,
+        files,
+        target,
+        debug,
+        Some((system, real_time)),
+    )
 }
 
 /// `build_ir_debug`, with Oven for `system` when one is given.
@@ -1053,7 +1075,7 @@ fn build_ir_with<'p>(
     files: Vec<(String, String)>,
     target: Target,
     debug: Option<&DebugOptions>,
-    system: Option<&'p crate::tasks::System>,
+    system: Option<(&'p crate::tasks::System, bool)>,
 ) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which only a test
     // program's build has (`build_tasks`).
@@ -1205,8 +1227,8 @@ fn build_ir_with<'p>(
         ));
     }
     cg.entry = Some(entry_index);
-    if let Some(system) = system {
-        unwrap_setup(cg.oven_setup(system))?;
+    if let Some((system, real_time)) = system {
+        unwrap_setup(cg.oven_setup(system, real_time))?;
     }
     let init = cg.a.new_label();
     unwrap(cg.compile_init(init))?;
@@ -1228,7 +1250,7 @@ fn build_ir_with<'p>(
     // Oven (LN-511): the kernel starts the system, runs the scenario,
     // and the steps run inside its `run_until`.
     let entry_label = match (system, cg.init_traps) {
-        (Some(system), false) => {
+        (Some((system, _)), false) => {
             let (main, extra) = match cg.oven_emit(entry_label, system) {
                 Ok(m) => m,
                 Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => return Err(d),
