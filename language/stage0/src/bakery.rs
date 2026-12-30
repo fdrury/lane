@@ -54,7 +54,7 @@ pub struct Bakery {
     pub limits: Limits,
     pub lints: Lints,
     /// Tasks and interrupt handlers (LN-500, LN-501, LN-507), in bakery
-    /// order, which breaks ties between equal deadlines (LN-506).
+    /// order; two with one deadline are ordered by `above` (LN-1512).
     pub tasks: Vec<Task>,
     /// Shared values and channels (LN-502), in bakery order.
     pub connections: Vec<Connection>,
@@ -145,6 +145,10 @@ pub struct Task {
     pub release: Release,
     /// At most the period or separation; priorities come from it (LN-506).
     pub deadline: Duration,
+    /// The task of the same deadline this one is above (LN-1512):
+    /// `above: throttle_actuator,`. Two tasks with one deadline are an
+    /// error unless `above` orders them.
+    pub above: Option<Written<String>>,
     /// The longest a job may run (LN-510); enforced by the kernel.
     pub budget: Duration,
 }
@@ -1066,6 +1070,7 @@ const KINDS: &[Kind] = &[
             key("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     Kind {
@@ -1080,6 +1085,7 @@ const KINDS: &[Kind] = &[
             required("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     // The health step (LN-508, section 4.4 of the proposal): an event
@@ -1099,6 +1105,7 @@ const KINDS: &[Kind] = &[
             required("separation", Want::Duration(1)),
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
+            key("above", Want::Name),
         ],
     },
     Kind {
@@ -1548,7 +1555,7 @@ impl Checker {
                             None => "a cost names an IR opcode, as `lane ir` writes it: `cost_div: 40,`".to_string(),
                         }
                     }
-                    _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, ties in bakery order, every interrupt above every task (LN-506)".to_string(),
+                    _ if p.key.value == "priority" => "there is no priority to write: priorities are computed from deadlines, the shorter deadline first, every interrupt above every task (LN-506); of two with one deadline, `above: other_task,` says which comes first (LN-1512)".to_string(),
                     _ if p.key.value == "core" => "one core first: multicore, each task on a fixed core, comes after (LN-505)".to_string(),
                     // A connection written by another program of the
                     // project (one ECU's value sent to another): a decision
@@ -2059,6 +2066,7 @@ impl Checker {
             release,
             deadline,
             budget,
+            above: v.text("above"),
         });
     }
 
@@ -2103,6 +2111,7 @@ impl Checker {
             },
             deadline,
             budget,
+            above: v.text("above"),
         });
     }
 
@@ -2486,6 +2495,9 @@ fn example(kind: &str, key: &str) -> String {
         (_, "on") => "on: faults__fault_event_channel,",
         (_, "capacity") => "capacity: 8,",
         (_, "outside") => "outside: true,",
+        (_, "above") => {
+            "above: throttle_actuator, (the task of the same deadline this one is above, LN-1512)"
+        }
         (_, "cycles_per") => "cycles_per__microseconds: 100,",
         (_, "cost") => "cost_div: 40,",
         (_, "clock") => "clock: release_microseconds,",

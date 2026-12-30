@@ -1084,7 +1084,7 @@ with the same step code under both. One core first; then multicore with
 each task on a fixed core and no locks between cores. Recommended: (c).
 
 #### LN-506: Priorities
-- Status: fixed (bfaa10a, a9391c1): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, ties in bakery order, interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
+- Status: fixed (bfaa10a, a9391c1): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, two of one deadline ordered in the bakery by `above` (LN-1512, L1270), interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R34
 
@@ -11800,6 +11800,49 @@ scenario built-ins are refused in the tested file (L0865), but a test
 file's ordinary routine is not. Expected: a step's calls resolved in
 the tested program's own names, so a test file can add to it but never
 change what it runs.
+
+#### LN-2160: How the bakery orders two tasks with one deadline
+- Status: decision needed (built as (a), LN-1512)
+- Source: unique priorities build, 2026-12-30; LN-1512 (b)
+- Rules: R34, R100; LN-506, LN-1512; L1270, L1271
+
+LN-1512 (b) makes two tasks of one program with one deadline an error
+unless the bakery orders them, and left the form open. Priorities stay
+computed from deadlines (LN-506), so only a tie is ever written. Built:
+(a) a key in the block of the one that comes first, naming the other:
+
+```
+task idle_control {
+    ...
+    deadline: 10__milliseconds_i,
+    above: throttle_actuator,
+}
+```
+
+Three or more of one deadline are a line, each above the next. `above`
+names a task, interrupt, or health step of the same program, class,
+and deadline, and never makes a loop (L1271); deadlines are compared in
+the clock's unit, so `1__milliseconds_i` and `1_000__microseconds_i`
+tie. A tie left unordered is L1270, whose help writes the `above` keys
+that would order it as the bakery's line order did. Options:
+(a) `above: other_task,`, as built: one relation, read where it is
+written, and adding a task never renumbers the others; (b) a number
+among the tasks of one deadline, `rank: 2,` (1 first), as close to
+OSEK's and Ravenscar's numbers as a computed scheme allows, but two
+blocks must be read together to know the order, and a third task of
+that deadline may renumber the others; (c) an `order` block per
+deadline, `order ten_milliseconds { program: idle_speed, first:
+idle_control, second: throttle_actuator, }`, which shows a whole tie in
+one place but adds a kind of block and keys that are counting words.
+How others state priority: ARINC 653 gives each process a base priority
+number when the partition creates it; OSEK and AUTOSAR give each task
+an `OsTaskPriority` number in the configuration; Ravenscar gives each
+task a `Priority` aspect in the source. All three allow two tasks one
+number and serve them first in, first out, so their order is decided by
+which job arrives first while running. Lane writes no number, keeps the
+order between equals static, and names it as a relation, as a linker
+script or a Make rule states "this before that" without a global
+index. Recommended: (a).
 
 ## Text type build
 

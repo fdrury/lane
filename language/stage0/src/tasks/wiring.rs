@@ -713,12 +713,10 @@ pub fn check_wiring(
         }
     }
     // Priorities: every interrupt above every task, then the shorter
-    // deadline first, ties in bakery order (LN-506).
-    let mut order: Vec<usize> = (0..tasks.len()).collect();
-    order.sort_by_key(|&k| (!tasks[k].interrupt, tasks[k].deadline, k));
-    for (p, k) in order.into_iter().enumerate() {
-        tasks[k].priority = p;
-    }
+    // deadline first, two of one deadline as `above` orders them (LN-506,
+    // LN-1512).
+    let order = super::priority::assign(&blocks, &mut tasks, file, shown);
+    w.diags.extend(order);
     let ok = !w
         .diags
         .iter()

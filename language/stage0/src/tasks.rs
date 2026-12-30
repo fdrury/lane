@@ -36,7 +36,8 @@
 //! one reader (L0856, L0857), what it carries the same everywhere (L0858),
 //! and the times: every one converts exactly to the clock, and each
 //! deadline is within its period or separation, from which priorities are
-//! computed (L0863, LN-506).
+//! computed (L0863, LN-506), two of one deadline as the bakery's `above`
+//! orders them (L1270, L1271, LN-1512, `tasks/priority.rs`).
 //!
 //! How others do it: Ada's Ravenscar profile declares tasks in code and
 //! shares data through protected objects; AUTOSAR OS and ARINC 653 declare
@@ -53,6 +54,7 @@ use crate::diag::Diagnostic;
 use crate::names::{self, ConnKind};
 use crate::span::Span;
 
+mod priority;
 pub mod run;
 pub mod wiring;
 

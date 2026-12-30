@@ -278,6 +278,7 @@ task counter {
     every: 10__milliseconds_i,
     deadline: 10__milliseconds_i,
     budget: 300__microseconds_i,
+    above: reader,
 }
 
 task reader {
@@ -800,6 +801,7 @@ fn lane_timing_checks_budgets_and_deadlines() {
     every: 1__milliseconds_i,
     deadline: 1__milliseconds_i,
     budget: 900__microseconds_i,
+    above: late,
 }
 
 task late {
@@ -1039,4 +1041,195 @@ fn a_tested_file_is_named_as_the_test_programs_own_file_is() {
     let shown = l.sources.render(d);
     assert!(shown.contains(&format!("--> {expected}:2:")), "{shown}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// LN-1512: two tasks of one program with one deadline are an error
+/// (L1270) unless the bakery orders them, `above: other,` in the block of
+/// the one that comes first; an `above` that orders nothing is L1271.
+#[test]
+fn two_tasks_with_one_deadline_are_ordered_by_the_bakery() {
+    // The control task's deadline made the sensor's, 1 ms.
+    let tied = PIPE_BAKERY.replace(
+        "    every: 2__milliseconds_i,\n    deadline: 2__milliseconds_i,",
+        "    every: 2__milliseconds_i,\n    deadline: 1__milliseconds_i,",
+    );
+    let l = load("tie", &tied, PIPE);
+    assert_eq!(codes(&l), ["L1270"], "{:#?}", l.diags);
+    let d = errors(&l)[0];
+    assert_eq!(
+        d.message,
+        "`sensor` and `control` both have the deadline 1__milliseconds_i, and the bakery doesn't say which task comes first"
+    );
+    assert!(d
+        .file
+        .as_deref()
+        .is_some_and(|f| f.ends_with("lane.bakery")));
+    let help = d.help.clone().unwrap_or_default();
+    assert!(
+        help.contains("`above: control,` in `sensor`'s block"),
+        "{help}"
+    );
+    // One deadline in two units is one deadline.
+    let micro = tied.replace(
+        "    every: 2__milliseconds_i,\n    deadline: 1__milliseconds_i,",
+        "    every: 2__milliseconds_i,\n    deadline: 1_000__microseconds_i,",
+    );
+    let l = load("tie_units", &micro, PIPE);
+    assert_eq!(codes(&l), ["L1270"], "{:#?}", l.diags);
+    // Ordered either way, the bakery's line order no longer matters.
+    let above = |task: &str, other: &str| {
+        let end = format!("task {task} {{");
+        let at = tied.find(&end).unwrap();
+        let close = at + tied[at..].find("\n}").unwrap();
+        format!("{}\n    above: {other},{}", &tied[..close], &tied[close..])
+    };
+    let l = load("sensor_first", &above("sensor", "control"), PIPE);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let s = l.system.as_ref().unwrap();
+    assert_eq!((s.tasks[0].priority, s.tasks[1].priority), (0, 1));
+    let l = load("control_first", &above("control", "sensor"), PIPE);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let s = l.system.as_ref().unwrap();
+    assert_eq!((s.tasks[0].priority, s.tasks[1].priority), (1, 0));
+    // L1271: an `above` that orders nothing.
+    let bad = |name: &str, bakery: &str| -> Vec<String> {
+        let l = load(name, bakery, PIPE);
+        let mut out: Vec<String> = errors(&l)
+            .iter()
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .collect();
+        out.sort();
+        out
+    };
+    let untied = |task: &str, other: &str| {
+        let b = above(task, other);
+        b.replace(
+            "    every: 2__milliseconds_i,\n    deadline: 1__milliseconds_i,",
+            "    every: 2__milliseconds_i,\n    deadline: 2__milliseconds_i,",
+        )
+    };
+    assert_eq!(
+        bad("unknown", &above("sensor", "actuator")),
+        [
+            "L1270: `sensor` and `control` both have the deadline 1__milliseconds_i, and the bakery doesn't say which task comes first",
+            "L1271: `sensor` is above `actuator`, which is no task, interrupt, or health step of program `sys`",
+        ]
+    );
+    assert_eq!(
+        bad("itself", &above("sensor", "sensor"))[1],
+        "L1271: `sensor` is above itself"
+    );
+    assert_eq!(
+        bad("untied", &untied("control", "sensor")),
+        ["L1271: `control`'s deadline is 2__milliseconds_i and `sensor`'s 1__milliseconds_i, so their deadlines order them already"]
+    );
+    // A loop orders neither.
+    let both = {
+        let b = above("sensor", "control");
+        let at = b.find("task control {").unwrap();
+        let close = at + b[at..].find("\n}").unwrap();
+        format!("{}\n    above: sensor,{}", &b[..close], &b[close..])
+    };
+    assert_eq!(
+        bad("loop", &both),
+        [
+            "L1270: `sensor` and `control` both have the deadline 1__milliseconds_i, and the bakery doesn't say which task comes first",
+            "L1271: `above` makes a loop: `sensor` is above `control` is above `sensor`",
+        ]
+    );
+}
+
+/// LN-1512: an interrupt and a task are never tied, so `above` between
+/// them is L1271; three tasks of one deadline are a line.
+#[test]
+fn an_interrupt_is_above_every_task_without_above() {
+    let bakery = "channel edges__count_i_channel {
+    program: sys,
+    capacity: 8,
+}
+
+interrupt edge {
+    program: sys,
+    step: counted,
+    vector: exti3,
+    separation: 500__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 2__microseconds_i,
+    above: logger,
+}
+
+task logger {
+    program: sys,
+    step: logged__count_i,
+    initial: 0,
+    on: edges__count_i_channel,
+    separation: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+    let source = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure counted(edges__count_i_channel range 0 .. 1_000__count_i) {
+    send(edges__count_i_channel, 1__count_i);
+    return;
+} end counted;
+
+procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    return minimum(old__count_i + edge__count_i, MOST__COUNT_I);
+} end logged__count_i;
+";
+    let l = load("irq_above", bakery, source);
+    let messages: Vec<String> = errors(&l).iter().map(|d| d.message.clone()).collect();
+    assert_eq!(
+        messages,
+        ["`edge` is an interrupt and `logger` a task, and every interrupt is above every task already"]
+    );
+    // Three of one deadline: a line, each above the next, read in any
+    // order; one left out is L1270, with the whole line as its help.
+    let ticks = |name: &str, above: &str| {
+        format!(
+            "task {name} {{\n    program: sys,\n    step: ticked,\n    every: 100__microseconds_i,\n    deadline: 100__microseconds_i,\n    budget: 1__microseconds_i,\n{above}}}\n"
+        )
+    };
+    let ticked = format!("{source}\nprocedure ticked(void) {{\n    return;\n}} end ticked;\n");
+    let three = |a: &str, b: &str, c: &str| {
+        let plain = bakery.replace("    above: logger,\n", "");
+        format!(
+            "{plain}\n{}\n{}\n{}",
+            ticks("one", a),
+            ticks("two", b),
+            ticks("three", c)
+        )
+    };
+    let l = load(
+        "line",
+        &three("", "    above: one,\n", "    above: logger,\n").replace(
+            "    budget: 10__microseconds_i,\n}",
+            "    budget: 10__microseconds_i,\n    above: two,\n}",
+        ),
+        &ticked,
+    );
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let s = l.system.as_ref().unwrap();
+    let order: Vec<&str> = s
+        .by_priority()
+        .iter()
+        .map(|&k| s.tasks[k].name.as_str())
+        .collect();
+    assert_eq!(order, ["edge", "three", "logger", "two", "one"]);
+    let l = load("line_short", &three("", "    above: one,\n", ""), &ticked);
+    let d = errors(&l);
+    assert_eq!(d.len(), 1, "{:#?}", l.diags);
+    assert_eq!(
+        d[0].message,
+        "`logger`, `one`, `two`, and `three` all have the deadline 100__microseconds_i, and the bakery doesn't say which task comes first"
+    );
+    let help = d[0].help.clone().unwrap_or_default();
+    assert!(
+        help.ends_with(
+            "write `above: two,` in `logger`'s block, and `above: three,` in `one`'s block"
+        ),
+        "{help}"
+    );
 }

@@ -563,7 +563,9 @@ program brake_unit {
   releases (section 3.6).
 - `deadline` is at most the period or separation. `budget` is the
   longest the job may run; the runtime enforces it (section 4.4).
-- There is no priority line. Priorities are computed (section 3.8).
+- There is no priority line. Priorities are computed (section 3.8);
+  of two tasks with one deadline, the bakery says which comes first with
+  `above: other_task,` (LN-1512).
 - **Wiring is by name.** A step's connection parameter has the same
   name as a `shared` or `channel` in the bakery. A step named in two
   systems may be wired differently in each. Two instances of one step
@@ -824,11 +826,13 @@ gives a difference (R101).
 **Scheduling.** Fixed-priority preemptive, as Ravenscar and AUTOSAR OS:
 - **priorities are computed** from deadlines, shorter deadline first
   (deadline-monotonic, the optimal fixed-priority order when deadlines
-  are at most periods). Ties go to the order in the bakery. Every
-  interrupt is above every task. `lane timing` lists the result
+  are at most periods). Every interrupt is above every task. Two of one
+  class with one deadline are an error unless the bakery orders them:
+  `above: throttle_actuator,` in `idle_control`'s block puts
+  `idle_control` first (LN-1512, L1270). `lane timing` lists the result
   (option (a) of LN-506);
 - a ready job preempts a running job of lower priority. Jobs of equal
-  priority don't exist (ties are broken);
+  priority don't exist (every tie is ordered in the bakery);
 - **ceilings are computed** from the wiring. Only a channel with
   several senders needs a lock; its ceiling is the highest priority
   among its senders and receiver. A shared value, and a channel with one

@@ -3620,9 +3620,33 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       R101, LN-509). Each time in a task names its unit in its key (`every: 5__milliseconds_i,`) \
       and converts exactly to the clock's. A deadline is at most the period or separation, \
       and a budget at most the deadline. Priorities are computed from deadlines, the shorter \
-      first, ties in bakery order, every interrupt above every task (LN-506): there is no \
-      priority to write.\n\
+      first, every interrupt above every task (LN-506): there is no priority to write, only \
+      the order of two with one deadline (L1270).\n\
       Fix: write each time in a unit that converts exactly, and keep deadlines within periods.",
+    ),
+    (
+        "L1270",
+        "Two tasks with one deadline, in no order",
+        "Priorities are computed from deadlines, the shorter first, every interrupt above every \
+      task (LN-506). Two tasks, two interrupts, or a task and the health step of one program \
+      with one deadline would have one priority, and which runs first would be an accident: \
+      of the bakery's line order, or, as with ARINC 653, OSEK and Ravenscar, which arrived \
+      first. So the bakery says (LN-1512): `above: throttle_actuator,` in `idle_control`'s \
+      block puts `idle_control` first. Three or more of one deadline are a line, each above \
+      the next. The deadlines are compared in the clock's unit, so `1__milliseconds_i` and \
+      `1_000__microseconds_i` are one deadline.\n\
+      Fix: write `above` in each one's block but the last, naming the next; or give them \
+      different deadlines, if the system means that.",
+    ),
+    (
+        "L1271",
+        "An `above` that orders nothing",
+        "`above: other_task,` orders two tasks of one program with one deadline (LN-1512). It \
+      names another task, interrupt, or health step of the same program, of the same class \
+      (every interrupt is above every task already) and the same deadline (a shorter deadline \
+      is above already), and the tasks it orders form a line, with no loop: `a` above `b` \
+      and `b` above `a` orders neither.\n\
+      Fix: name the task of the same deadline that comes next, or remove `above`.",
     ),
     (
         "L0864",

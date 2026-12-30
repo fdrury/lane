@@ -4163,9 +4163,14 @@ listed at the end.
   `clock_time()` give whole numbers in it, counted from start-up. Every
   time in the bakery is a named number, `every: 10__milliseconds_i,`,
   and converts exactly to the clock (LN-1260, L0314).
-- **Priorities** are computed from deadlines, the shorter first, ties in
-  bakery order, every interrupt above every task (LN-506); a deadline is
-  at most its period or separation (L0863).
+- **Priorities** are computed from deadlines, the shorter first, every
+  interrupt above every task (LN-506); a deadline is at most its period
+  or separation (L0863). Two of one class with one deadline are an error
+  (L1270) unless the bakery orders them (LN-1512, LN-2160):
+  `above: throttle_actuator,` in `idle_control`'s block puts
+  `idle_control` first, and three or more of one deadline are a line,
+  each above the next. `above` names a task of the same program, class,
+  and deadline, with no loop (L1271).
 - **The wiring is checked when compiling** (section 6 of the proposal):
   each step's signature against its block (L0859); each shared value
   with exactly one writer and each channel with exactly one receiver,
@@ -5199,8 +5204,8 @@ for the owner (LN-833).
   The scheduling words (`task`, `interrupt`, `step`, `initial`,
   `every`, `separation`, `deadline`, `budget`, `vector`, `clock`,
   `core`, `health`) are reserved in the bakery and name no block
-  (LN-512); there is no priority to write (LN-506), and `core` waits
-  for multicore.
+  (LN-512); there is no priority to write (LN-506), only `above` for
+  two of one deadline (LN-1512), and `core` waits for multicore.
 
   ```
   program idle_speed {
