@@ -2872,7 +2872,7 @@ A real nesting level (parentheses, blocks) beyond the limit means split the expr
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; still to build: patterns known only when running (LN-1836); the shape questions are LN-1830 to LN-1835
+- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; patterns known only when running built as LN-1836 (0d1e8d9); the shape questions are LN-1830 to LN-1835 and LN-2070 to LN-2076
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
@@ -8657,7 +8657,7 @@ Messages, collation and number formats; blocks `sort`, `comm`, `join`,
 `numfmt`, and messages outside the C locale.
 
 #### LN-180: Regular expressions
-- Status: open; the matcher is built (LN-476, abf3bbd), but `csplit`, `expr :`, `nl -b p` and `tac -r` take their pattern when running, which waits for LN-1836; what `grep` and `sed` need besides is LN-1838
+- Status: open; the matcher is built (LN-476, abf3bbd), and patterns known only when running (LN-1836, 0d1e8d9); `expr :` and `match` use them (a776058); `csplit`, `nl -b p` and `tac -r` can now be built on them; what `grep` and `sed` need besides is LN-1838
 - Source: coreutils blocker
 
 Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
@@ -14463,7 +14463,7 @@ like any other and may be a constant; (b) would add a second way to
 write every text.
 
 #### LN-1836: Patterns known only when the program runs
-- Status: decision needed
+- Status: fixed (0d1e8d9, a776058): built as (a): `compile_basic`, `compile_extended`, `compile_backtracking_basic` and `compile_backtracking_extended` give a `pattern_result` (a `compiled_pattern` of 4096 instructions, or a `pattern_error` member and its position); `find_compiled`, `matches_compiled` and `find_backtracking_compiled` search text or bytes; the compiler is Lane code (`regex/compiler.lane`), on the VM and natively, and gives the compile-time compiler's program byte for byte; L1225 to L1227, L1060 and L1061; `expr :` and `match` use it; the shape questions are LN-2070 to LN-2076
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: R5, R38; LN-476
 
@@ -14486,7 +14486,7 @@ can run (a) at once; native code needs the pattern compiler as a
 runtime routine, or, later, written in Lane. Recommended: (a).
 
 #### LN-1837: A flag without the match
-- Status: open
+- Status: fixed (0d1e8d9): `matches_basic`, `matches_extended` and `matches_compiled` give a flag; the search stops at the first match it finds, on the VM and natively
 - Source: building LN-476, 2026-12-25
 - Rules: LN-476
 
@@ -14741,3 +14741,168 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## Run-time patterns build
+
+Building LN-1836 and LN-1837 (design notes 10.6a) and using them in
+`expr` (LN-180): each question the owner's decisions left open was
+settled the way the existing rules point, built that way as option (a),
+and is listed here for the owner.
+
+#### LN-2070: Which compiler takes a back-reference
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38; LN-476, LN-1834, LN-1836
+
+A search that never backtracks can't run a back-reference, and a
+pattern compiled while running isn't seen when compiling, so where the
+choice is made moves. Options: (a) as built: four compilers,
+`compile_basic` and `compile_extended` refuse a back-reference
+(`BACK_REFERENCE__PATTERN_ERROR`), `compile_backtracking_basic` and
+`compile_backtracking_extended` take it and set the record's
+`back_references__flag`; `find_compiled` on such a program stops (L1061,
+LN-2075), so a program that may compile one checks the flag and calls
+`find_backtracking_compiled(p, BUDGET)`, as `expr` does; (b) two
+compilers that always take one, the flag deciding the search; (c) a
+second record type for a program that may hold one, so the wrong search
+is a compile error. Recommended: (a) now, (c) if a second pattern type
+is wanted: `expr` (`\(.\)\1`) needs back-references, `grep -E` mostly
+doesn't, and (a) keeps the never-backtracking call the short one.
+
+#### LN-2071: How a compiler call picks text or bytes
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R85; LN-246
+
+A command line's words are bytes (`argument(k)`), and a line of text is
+text, so a compiler takes either. The compiler is Lane code, and a Lane
+parameter is one or the other. Options: (a) as built: stage 0 turns the
+call into the text or the bytes version of the Lane compiler by the
+argument's name before checking: a name, an element, a view or a field
+whose unit is `byte`, or `argument(k)`, is bytes (`compile_basic(
+pool__byte[first .. last])`), anything else text; (b) two names,
+`compile_basic_bytes(...)`; (c) the choice made by the argument's type
+after the types are known. Recommended: (c) once the library pass can
+run after typing; (a) gives the same results for every argument a
+program writes today.
+
+#### LN-2072: Who may build a compiled pattern
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R5; LN-1836
+
+`compiled_pattern` holds the program the searches run, so a program
+written by hand could jump outside it. Options: (a) as built: only a
+compiler makes one: a `compiled_pattern { ... }` literal, or an
+assignment into one of its fields
+(`p__compiled_pattern.groups__count_i := 2__count_i;`), is L1226;
+copying a whole record is fine; and the VM checks every operand before
+running (L1060); (b) a private record kind in the language, which Lane
+doesn't have; (c) no guard, the check when running only. Recommended:
+(a): Ada's private types and Rust's private fields do the same job, and
+(a) needs no new kind of type.
+
+#### LN-2073: The names of `pattern_error`'s members
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38; LN-1836
+
+LN-1836 suggested naming the members after POSIX's `REG_` codes, so
+`expr` can print GNU's message. Lane refuses more than POSIX does (GNU's
+`\+`, `a**`, a byte beyond 7-bit ASCII, ten groups), and several of
+POSIX's codes mix causes. Options: (a) as built: 17 members of Lane's
+own, one for each reason L1220 gives, in plain words
+(`UNCLOSED_BRACKET`, `BAD_INTERVAL`, `NOT_ASCII`, `TOO_MANY_GROUPS`,
+...), with `expr` mapping them to GNU's messages; (b) POSIX's names
+(`EBRACK`, `BADBR`, ...) and one more for Lane's own refusals.
+Recommended: (a): each member names one cause, and `expr` shows the
+mapping takes twenty lines.
+
+#### LN-2074: A compiled pattern's capacity
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R5; LN-1836
+
+Options (from LN-1836): (a) as built: the language fixes it at 4096
+instructions, the limit of a pattern known when compiling, so every
+record is 131_104 bytes (128 KiB) and the searches are sized once; (b)
+declared at the variable, `variable p__compiled_pattern[256]`. A
+`pattern_result` is as large, and the compiler's own arrays add about
+400 KiB of stack: `expr` natively takes 704 KiB of stack. Recommended:
+(a), and (b) if a program needs many patterns at once.
+
+#### LN-2075: A search that never backtracks, given a back-reference
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38, R100; LN-1834
+
+`find_compiled` and `matches_compiled` can't run a back-reference.
+Options: (a) as built: a stop, L1061, as an index outside an array is;
+and L1060 on the VM if a program's bytes were changed (L1226 makes that
+impossible in checked code); (b) null, as no match, which would be a
+wrong answer; (c) LN-2070's (c), a compile error. Recommended: (c) if a
+second type is wanted, else (a).
+
+#### LN-2076: A byte from 128 up in bytes searched
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: LN-246, LN-1838
+
+Searching bytes (LN-1838's (2)) meets bytes a pattern can't name. GNU in
+the C locale takes every byte as a character. Options: (a) as built: a
+byte from 128 up matches `.` and a negated bracket expression (`[^a]`,
+`[^[:alpha:]]`), never a character or a bracket expression that lists
+characters, as in GNU's C locale, on the VM and natively; (b) it matches
+only `.`; (c) it matches nothing. Recommended: (a): it gives GNU's
+answers. Before (a), the native search read a byte from 128 up as an
+index into the set and went past the instruction; the VM said no match.
+
+#### LN-2077: An `else if` chain that repeats a condition isn't flagged
+- Status: open
+- Source: building `expr :`, 2026-12-30
+- Rules: R19
+
+A slip while editing `expr` left two arms with the same condition,
+`error__pattern_error == UNCLOSED_GROUP__PATTERN_ERROR`; the second could
+never run, and only the wrong message in a test showed it. GCC's
+`-Wduplicated-cond` and Clippy's `ifs_same_cond` flag the same
+condition twice in one chain. Expected: a warning on an `else if` whose
+condition is the same expression as an earlier arm's, with no store
+between.
+
+#### LN-2078: A library's comments aren't seen by the checks that want one
+- Status: open
+- Source: building LN-1836, 2026-12-30
+- Rules: R19; LN-1836
+
+The checker keeps the comment lines of the main file only, so in Lane
+library code that stage 0 adds (`regex/compiler.lane`) an `else` arm
+that only leaves, with a comment saying why, is still L0210. The
+compiler's arms do something instead. Expected: comment lines kept per
+file, so library code follows the same rules as a program.
+
+#### LN-2079: `expr` stays a hand-read command line
+- Status: decision needed (built as (a), a776058)
+- Source: building `expr :`, 2026-12-30
+- Rules: LN-163, LN-1862
+
+A declared `command` with no options reads every word raw (LN-1862), but
+GNU's `expr` takes `--help`, `--version` and a first `--`, and with any
+option declared a word such as `-5` or `-` would be read as an option.
+Options: (a) as built: `expr` keeps its own reading of the words; (b) a
+command declaration that takes only long options, and only when one is
+the sole word. Recommended: (a): `expr` is the only tool that needs it.
+
+#### LN-2080: What `expr :` still refuses that GNU takes
+- Status: open
+- Source: building `expr :`, 2026-12-30
+- Rules: LN-1833, LN-180
+
+`expr` refuses, with exit status 3 and a message, patterns GNU takes:
+GNU's `\+`, `\?`, `\|` and `\w`; `a**` and `\{1\}` first; a `\}` alone; a
+range from a higher byte to a lower (`[z-a]`, GNU's matches nothing);
+an interval with no least count (`\{,2\}`) or above 255 (GNU's limit is
+32767); more than 9 groups; a byte beyond 7-bit ASCII in the pattern;
+and a back-reference search over 1048576 steps. Each is a documented
+limit in `compare.sh`. Expected: LN-1833's answer decides the first
+ones; the others are static limits.
