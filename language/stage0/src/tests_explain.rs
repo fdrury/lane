@@ -84,7 +84,7 @@ const NOT_CHECKED: &[(&str, &str, &str)] = &[
 const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
     (
         "L0927",
-        "c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. first + (N__COUNT_I - 1__count_i)] + 1__count_i;",
+        "c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. first + N__COUNT_I - 1__count_i] + 1__count_i;",
         "",
         "constant N__COUNT_I := 4__count_i;\n",
         "variable a__count_i[N__COUNT_I] range 0 .. 9__count_i := { all := 0 };\nvariable c__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := 0 };",
@@ -142,7 +142,7 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
         "L0852",
         "constant HASH__TEXT := md5_hex__text(input__text);",
         "",
-        "function md5_hex__text(input__text[]) {\n    return \"0123456789abcdef0123456789abcdef\";\n}\n",
+        "function md5_hex__text(input__text[]) {\n    return \"0123456789abcdef0123456789abcdef\";\n} end md5_hex__text;\n",
         "variable input__text[8__count_i] := \"abc\";",
     ),
     (
@@ -182,10 +182,10 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
     ),
     (
         "help",
-        "c__count_i := a__count_i + (b__count_i * TWO__COUNT_I);\nhot__flag := temperature__count_i > LIMIT__COUNT_I;\ngrid__count_i := grid__count_i + other__count_i[row is x, col is y];",
+        "c__count_i := a__count_i + (b__count_i * TWO__COUNT_I);\nhot__flag := temperature__count_i > LIMIT__COUNT_I;\ngrid__count_i := grid__count_i + other__count_i[row is x][col is y];",
         "",
         "constant TWO__COUNT_I := 2__count_i;\nconstant LIMIT__COUNT_I := 50__count_i;\n",
-        "variable a__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\nvariable b__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\nvariable c__count_i[4__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable temperature__count_i[4__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable hot__flag[4__count_i] := { all := false };\nvariable grid__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable other__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 9__count_i := { all := 0 };",
+        "variable a__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\nvariable b__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };\nvariable c__count_i[4__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable temperature__count_i[4__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable hot__flag[4__count_i] := { all := false };\nvariable grid__count_i[x: 2__count_i][y: 3__count_i] range 0 .. 99__count_i := { all := 0 };\nvariable other__count_i[row: 2__count_i][col: 3__count_i] range 0 .. 9__count_i := { all := 0 };",
     ),
     (
         "help",
@@ -459,7 +459,7 @@ fn program(code: &str, place: Place, text: &str) -> (String, String) {
             s.push_str(l);
             s.push('\n');
         }
-        s.push_str("    return;\n}\n");
+        s.push_str("    return;\n} end main;\n");
         s
     };
     match place {

@@ -45,12 +45,12 @@ constant GREETING__TEXT := "hi there";
 
 function shown__count_i(line__text[]) range 0 .. 100__count_i {
     return line__text.used();
-}
+} end shown__count_i;
 
 procedure tell(line__text[]) {
     write_output("[{line__text}]\n");
     return;
-}
+} end tell;
 
 procedure main(void) {
     variable distance__count_i range 0 .. 40_000__count_i := FAR__COUNT_I;
@@ -62,7 +62,7 @@ procedure main(void) {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
     };
-    variable grid__character[x: 3__count_i, y: 3__count_i] := {
+    variable grid__character[x: 3__count_i][y: 3__count_i] := {
         "abx",
         "cdy",
         "efz",
@@ -101,13 +101,13 @@ procedure main(void) {
         write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found;
-    start loop_rows for row__character in grid__character[x: first + 1__count_i .. first + PAIR__COUNT_I, y: first .. first + (PAIR__COUNT_I - 1__count_i)] {
+    start loop_rows for row__character in grid__character[x: first + 1__count_i .. first + PAIR__COUNT_I][y: first .. first + (PAIR__COUNT_I - 1__count_i)] {
         write_output("({row__character})");
         restart loop_rows;
     } end loop_rows;
     write_output("\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const HOLES_OUTPUT: &str = "Flew 1234 km
@@ -155,7 +155,7 @@ fn a_hole_holds_one_name() {
     }
     // A call, an element, or a field of one goes in a hole as it is
     // (LN-1240), with any expression inside its brackets.
-    let calls = "function f__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return x__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    write_output(\"{f__count_i(a__count_i[first])} {a__count_i[last - 1__count_i]} {f__count_i(a__count_i[first] + 1__count_i)}\\n\");\n    return;\n}\n";
+    let calls = "function f__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return x__count_i;\n} end f__count_i;\nprocedure main(void) {\n    variable a__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    write_output(\"{f__count_i(a__count_i[first])} {a__count_i[last - 1__count_i]} {f__count_i(a__count_i[first] + 1__count_i)}\\n\");\n    return;\n} end main;\n";
     assert!(codes(calls).is_empty(), "{:?}", codes(calls));
     // A brace is written twice, and `{{` alone is a character.
     assert!(codes(&main_with("    write_output(\"{{}}\\n\");\n")).is_empty());
@@ -213,10 +213,10 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         "{record:#?}"
     );
     // A bounded fraction shows as `numerator/denominator` (LN-066).
-    let fraction = diags("procedure show(speed__count_r range 0 .. 9__count_r denominator 10) {\n    write_output(\"{speed__count_r}\");\n    return;\n}\n");
+    let fraction = diags("procedure show(speed__count_r range 0 .. 9__count_r denominator 10) {\n    write_output(\"{speed__count_r}\");\n    return;\n} end show;\n");
     assert!(fraction.is_empty(), "{fraction:#?}");
     // A fixed-point value shows its exact decimal (LN-108).
-    let fixed = diags("procedure show(speed__count_q range 0.0 .. 9.0__count_q delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
+    let fixed = diags("procedure show(speed__count_q range 0.0 .. 9.0__count_q delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n} end show;\n");
     assert!(fixed.is_empty(), "{fixed:#?}");
 }
 
@@ -308,7 +308,7 @@ fn a_literal_with_holes_is_as_long_as_its_longest_text() {
     .is_empty());
     // A text of a length known only when the program runs has no
     // longest length, except where it is written.
-    let d = diags("procedure p(line__text[]) {\n    variable copy__text[8__count_i] := \"{line__text}\";\n    write_output(\"<{line__text}>\\n\");\n    return;\n}\n");
+    let d = diags("procedure p(line__text[]) {\n    variable copy__text[8__count_i] := \"{line__text}\";\n    write_output(\"<{line__text}>\\n\");\n    return;\n} end p;\n");
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0861"]);
     // A literal with holes is never a character.
     let d = diags(&main_with(

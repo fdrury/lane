@@ -2718,7 +2718,7 @@ mod tests {
         super::super::lower(&program)
     }
 
-    const SMALL: &str = "procedure main(void) {\n    variable total__count_i range ? := 1__count_i;\n    total__count_i := total__count_i + 1__count_i;\n    write_output(\"{total__count_i}\\n\");\n    return;\n}\n";
+    const SMALL: &str = "procedure main(void) {\n    variable total__count_i range ? := 1__count_i;\n    total__count_i := total__count_i + 1__count_i;\n    write_output(\"{total__count_i}\\n\");\n    return;\n} end main;\n";
 
     /// Its IR text reads back as itself, and printing it again gives the
     /// same text.

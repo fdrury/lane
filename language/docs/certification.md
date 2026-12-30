@@ -230,7 +230,7 @@ The examples compile and run on stage 0, `xor` on flags included (D2, LN-144).
 ```
 function warn__flag(speed__knots_i, flaps__flag, slats__flag) {
     return (speed__knots_i > LIMIT__KNOTS_I) and (flaps__flag or slats__flag);
-}
+} end warn__flag;
 ```
 The returned expression is a decision (rule 2) with conditions
 A = `speed__knots_i > LIMIT__KNOTS_I`, B = `flaps__flag`,
@@ -278,7 +278,7 @@ function first_big__count_i_n(values__count_i[], limit__count_i) {
         restart loop_scan;
     } end loop_scan;
     return null;
-}
+} end first_big__count_i_n;
 ```
 The guard is a decision with one condition. The for-each is a branch
 point. Two exits. Two tests cover everything: one array with an item

@@ -305,7 +305,7 @@ fn caller(c: &Case, prog: &crate::ir::Program, vectors: &[Vec<i128>]) -> String 
         }
     }
     format!(
-        "{}\nprocedure check_all(void) {{\n{body}{calls}    return;\n}}\n",
+        "{}\nprocedure check_all(void) {{\n{body}{calls}    return;\n}} end check_all;\n",
         c.src
     )
 }
@@ -466,7 +466,7 @@ fn a_function_with_no_loop_is_combinational_at_exact_widths() {
     } else {
         return a__count_i rem b__count_i;
     } end context_k;
-}
+} end mixed__count_i;
 ";
     let d = design(src, None, "mixed__count_i").unwrap();
     assert!(!d.sequential());
@@ -506,7 +506,7 @@ fn signed_ranges_rounding_and_built_ins_agree_with_the_vm() {
     } else {
         return maximum(absolute_value(a__count_i) - minimum(b__count_i, 3__count_i), -a__count_i);
     } end context_m;
-}
+} end rounded__count_i;
 ";
     compare(&Case {
         name: "rounding",
@@ -548,7 +548,7 @@ function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.0
         range -100.0__metres_q .. 1_100.0__metres_q delta 0.01 {
     constant MOVED__METRES_Q delta 0.01 := (v__metres_per_second_q * DT__SECONDS_Q).round_nearest_even();
     return at__metres_q + MOVED__METRES_Q;
-}
+} end stepped__metres_q;
 ";
     let c = Case {
         name: "fixed",
@@ -574,7 +574,7 @@ fn binary_fixed_point_rescales_with_a_shift() {
     let src = "function halved__volts_q(x__volts_q range -8.0__volts_q .. 8.0__volts_q delta 1/256)
         range -8.0__volts_q .. 8.0__volts_q delta 1/16 {
     return x__volts_q.round_nearest_even();
-}
+} end halved__volts_q;
 ";
     let d = design(src, Some(UNITS), "halved__volts_q").unwrap();
     // 1/256 to 1/16 divides by 16: a shift, no divider.
@@ -607,18 +607,18 @@ fn choices_and_calls_become_multiplexers() {
             return 200__count_i;
         }
     } end context_g;
-}
+} end limit__count_i;
 
 function capped__count_i(speed__count_i range 0 .. 250__count_i, g__gear, boost__flag) range 0 .. 250__count_i {
     constant CAP__COUNT_I := limit__count_i(g__gear);
     return speed__count_i if boost__flag and (g__gear == SPORT__GEAR);
     return minimum(speed__count_i, CAP__COUNT_I);
-}
+} end capped__count_i;
 
 function next__gear(g__gear, up__flag) {
     return maximum(g__gear, DRIVE__GEAR) if up__flag;
     return PARK__GEAR;
-}
+} end next__gear;
 ";
     compare(&Case {
         name: "choices",
@@ -651,7 +651,7 @@ fn a_loop_becomes_a_state_machine_with_a_handshake() {
         restart loop_add;
     } end loop_add;
     return total__count_i;
-}
+} end summed__count_i;
 ";
     let d = design(src, None, "summed__count_i").unwrap();
     assert!(d.sequential());
@@ -688,12 +688,12 @@ fn euclid_with_decreases_and_a_called_loop() {
         restart loop_euclid;
     } end loop_euclid;
     return maximum(x__count_i, 1__count_i);
-}
+} end gcd__count_i;
 
 function lcm_part__count_i(a__count_i range 1__count_i .. 63__count_i, b__count_i range 1__count_i .. 63__count_i)
         range 0 .. 3_969__count_i {
     return 1__count_i + ((a__count_i * b__count_i) / gcd__count_i(a__count_i, b__count_i)).round_toward_zero() - 1__count_i;
-}
+} end lcm_part__count_i;
 ";
     compare(&Case {
         name: "gcd",
@@ -732,7 +732,7 @@ function weighted__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 10_000
         restart loop_w;
     } end loop_w;
     return total__count_i;
-}
+} end weighted__count_i;
 
 function histogram__count_i(seed__count_i range 0 .. 15__count_i, pick__count_i range 0 .. 3__count_i)
         range 0 .. 8__count_i {
@@ -744,7 +744,7 @@ function histogram__count_i(seed__count_i range 0 .. 15__count_i, pick__count_i 
         restart loop_fill;
     } end loop_fill;
     return bins__count_i[first + pick__count_i];
-}
+} end histogram__count_i;
 ";
     compare(&Case {
         name: "weighted",
@@ -778,7 +778,7 @@ fn kept_checks_raise_fault_where_the_vm_stops() {
     variable share__count_i range 0 .. 100__count_i := 0;
     share__count_i := (total__count_i / parts__count_i).round_toward_zero();
     return share__count_i;
-}
+} end shared__count_i;
 ";
     let d = design(src, None, "shared__count_i").unwrap();
     // A division by zero and a share above 100 are both possible.
@@ -818,7 +818,7 @@ fn a_fault_in_a_loop_stops_the_machine() {
         restart loop_s;
     } end loop_s;
     return total__count_i;
-}
+} end stepped__count_i;
 ";
     let c = Case {
         name: "loop_fault",
@@ -843,7 +843,7 @@ fn bit_patterns_wrap_shift_and_mask() {
     constant SUM__BITS8 := a__bits8 +% b__bits8;
     constant TURNED__BITS8 := SUM__BITS8 <<% 3__count_i;
     return (TURNED__BITS8 xor (b__bits8 >> 2__count_i)) and (not a__bits8);
-}
+} end mixed__bits8;
 ";
     let c = Case {
         name: "bits",
@@ -875,7 +875,7 @@ fn the_netlist_synthesizes_for_an_fpga() {
         restart loop_add;
     } end loop_add;
     return total__count_i;
-}
+} end summed__count_i;
 ";
     let d = design(src, None, "summed__count_i").unwrap();
     let script = "read_verilog design.v; synth_ice40 -top summed__count_i; tee -o stat.txt stat";
@@ -899,12 +899,12 @@ fn refusal(src: &str, recipe: Option<&str>, top: &str) -> Refusal {
 fn a_float_is_refused_l1200() {
     let src = "function half__volts_f(x__volts_f) {
     return x__volts_f * 0.5__count_f;
-}
+} end half__volts_f;
 
 function rounded__volts_i(x__volts_q range 0.0 .. 10.0__volts_q delta 0.01) range 0 .. 100__volts_i {
     constant F__VOLTS_F := to_float(x__volts_q);
     return F__VOLTS_F.round_nearest_even();
-}
+} end rounded__volts_i;
 ";
     let r = refusal(src, Some(UNITS), "half__volts_f");
     assert_eq!(r.code, "L1200");
@@ -920,7 +920,7 @@ fn text_and_records_are_refused_l1200() {
     let src = "function first_code__count_i(line__text[]) range 0 .. 127__count_i {
     return 0 if line__text.used() == 0;
     return character_code(line__text[first]);
-}
+} end first_code__count_i;
 ";
     let r = refusal(src, None, "first_code__count_i");
     assert_eq!(r.code, "L1200");
@@ -932,7 +932,7 @@ fn a_procedure_is_refused_l1202() {
     let src = "procedure shown(void) {
     write_output(\"x\\n\");
     return;
-}
+} end shown;
 ";
     let r = refusal(src, None, "shown");
     assert_eq!(r.code, "L1202");
@@ -948,7 +948,7 @@ fn recursion_is_refused_l1203() {
 {
     return 0 if n__count_i == 0;
     return depth__count_i(n__count_i - 1__count_i) + 1__count_i;
-}
+} end depth__count_i;
 ";
     let r = refusal(src, None, "depth__count_i");
     assert_eq!(r.code, "L1203");
@@ -961,7 +961,7 @@ fn an_array_parameter_is_refused_l1201() {
 -- requires xs__count_i.capacity() <= 100__count_i;
 {
     return xs__count_i[first];
-}
+} end total__count_i;
 ";
     let r = refusal(src, None, "total__count_i");
     assert_eq!(r.code, "L1201");
@@ -972,7 +972,7 @@ fn a_value_beyond_128_bits_is_refused_l1204() {
     let src = "function huge__count_i(a__count_i range 0 .. 100_000_000_000_000_000_000_000_000_000__count_i)
         range 0 .. 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i {
     return (a__count_i * a__count_i * a__count_i * a__count_i * a__count_i) - (a__count_i * a__count_i * a__count_i * a__count_i * a__count_i);
-}
+} end huge__count_i;
 ";
     let r = refusal(src, None, "huge__count_i");
     assert_eq!(r.code, "L1204", "{}", r.message);
@@ -983,14 +983,14 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
     let ok = "function summed__count_i(a__count_i range 0 .. 99__count_i, b__count_i range 0 .. 99__count_i)
         range 0 .. 198__count_i {
     return a__count_i + b__count_i;
-}
+} end summed__count_i;
 ";
     let d = proven_design(ok, "summed__count_i").unwrap();
     assert!(d.checks().is_empty());
     let src = "function shared__count_i(total__count_i range 0 .. 1_000__count_i, parts__count_i range 0 .. 10__count_i)
         range 0 .. 1_000__count_i {
     return (total__count_i / parts__count_i).round_toward_zero();
-}
+} end shared__count_i;
 ";
     match proven_design(src, "shared__count_i") {
         Err(r) => {

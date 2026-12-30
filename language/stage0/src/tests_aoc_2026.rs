@@ -74,13 +74,13 @@ fn branches(body: &str, result: &str) -> String {
     variable x__count_i_n range 0 .. 9__count_i := a__count_i_n;
     variable total__count_i range 0 .. 18__count_i := 0;
 {body}    return {result};
-}}
+}} end f__count_i;
 procedure main(void) {{
     constant NONE__COUNT_I := f__count_i(null, true);
     constant FIVE__COUNT_I := f__count_i(5__count_i, false);
     write_output(\"{{NONE__COUNT_I}} {{FIVE__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     )
 }
@@ -227,11 +227,11 @@ fn a_maps_lookup_is_checked_as_a_name_is() {
     } end context_read;
     write_output(\"{copy__count_i} \");
     return;
-}
+} end leave_if_missing;
 procedure leave_if_missing_guard(v__count_i_n range 0 .. 99__count_i) {
     write_output(\"{v__count_i_n} \");
     return;
-}
+} end leave_if_missing_guard;
 ";
     assert!(codes(&src).is_empty(), "{:#?}", diags(&src));
     assert_eq!(run(&src).unwrap(), "1 1 29\n");
@@ -287,7 +287,7 @@ fn a_nullable_value_goes_into_a_nullable_place_and_a_map_holds_none() {
     // is never null, which its message says.
     let src = "function pick__count_i_n(a__count_i_n range 0 .. 9__count_i) range 0 .. 9__count_i {
     return a__count_i_n;
-}
+} end pick__count_i_n;
 procedure main(void) {
     variable values__count_i_n[2__count_i] range 0 .. 9__count_i := { all := null };
     variable m__count_i_to_count_i_map[8__count_i] range 0 .. 9__count_i := {};
@@ -299,7 +299,7 @@ procedure main(void) {
     values__count_i_n[first] := b__count_i_n;
     write_output(\"{b__count_i_n}\\n\");
     return;
-}
+} end main;
 ";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     assert_eq!(run(src).unwrap(), "null\n");
@@ -417,7 +417,7 @@ fn two_contexts_named_alike_in_one_routine_are_l0414() {
     assert!(d[0].message.contains("(line 3)"), "{}", d[0].message);
     // In two routines, a name may repeat.
     let two = format!(
-        "{}procedure other(void) {{\n    start context_a {{\n        leave context_a;\n    }} end context_a;\n    return;\n}}\n",
+        "{}procedure other(void) {{\n    start context_a {{\n        leave context_a;\n    }} end context_a;\n    return;\n}} end other;\n",
         main_with("    start context_a {\n        leave context_a;\n    } end context_a;\n")
     );
     assert!(codes(&two).is_empty(), "{:#?}", diags(&two));
@@ -443,7 +443,7 @@ procedure main(void) {
     e__count_i := 80__count_i;
     write_output(\"{a__count_i} {b__count_i} {c__count_i} {d__count_i} {e__count_i}\\n\");
     return;
-}
+} end main;
 ";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     assert_eq!(run(src).unwrap(), "6 5 6 3 80\n");
@@ -452,7 +452,7 @@ procedure main(void) {
     constant USED__COUNT_I := line__text.used();
     variable a__count_i range 0 .. USED__COUNT_I := 0;
     return;
-}
+} end f;
 ";
     let d = diags(late);
     let bound: Vec<&Diagnostic> = d.iter().filter(|d| d.code == "L0722").collect();
@@ -525,17 +525,17 @@ fn an_argument_of_another_kind_than_its_parameter_is_refused_when_checking() {
 constant LETTER__CHARACTER := \"a\";
 function is_zero__flag(symbol__character) {
     return symbol__character == \"0\";
-}
+} end is_zero__flag;
 function twice__count_i(n__count_i range 0 .. 99__count_i) range 0 .. 198__count_i {
     return n__count_i * 2__count_i;
-}
+} end twice__count_i;
 procedure main(void) {
     constant A__FLAG := is_zero__flag(DASH__BYTE);
     constant B__FLAG := is_zero__flag(5__count_i);
     constant C__COUNT_I := twice__count_i(LETTER__CHARACTER);
     constant D__FLAG := LETTER__CHARACTER.is_zero__flag();
     return;
-}
+} end main;
 ";
     assert_eq!(codes(src), vec!["L0835", "L0834", "L0834"]);
 }
@@ -627,14 +627,14 @@ procedure main(void) {
     constant W__COUNT_I := LINE__TEXT.used();
     constant H__COUNT_I := W__COUNT_I * 2__count_i;
     variable row__character[W__COUNT_I] := { all := \" \" };
-    variable grid__character[x: W__COUNT_I, y: H__COUNT_I] := { all := \".\" };
+    variable grid__character[x: W__COUNT_I][y: H__COUNT_I] := { all := \".\" };
     variable q__count_i_queue[H__COUNT_I] range 0 .. 9__count_i := {};
     variable t__text[LINE__TEXT.capacity()] := \"\";
     variable g__character[G__COUNT_I] := { all := \"a\" };
     variable u__text[GLOBAL__TEXT.used()] := \"\";
     write_output(\"{W__COUNT_I} {H__COUNT_I} {row__character}|\\n\");
     return;
-}
+} end main;
 ";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     assert_eq!(run(src).unwrap(), "5 10      |\n");
@@ -645,7 +645,7 @@ procedure main(void) {
     variable row__character[W__COUNT_I] := { all := \" \" };
     variable col__character[INPUT__TEXT.used()] := { all := \" \" };
     return;
-}
+} end main;
 ";
     let d = diags(late);
     assert_eq!(d.len(), 2, "{d:#?}");
@@ -788,7 +788,7 @@ fn a_near_miss_of_a_jump_names_the_keyword() {
         );
         assert_eq!(d[0].help.as_deref(), Some(fix), "{line}");
     }
-    let d = diags("function f__count_i(void) range 0 .. 1__count_i {\n    retrun 1__count_i;\n}\n");
+    let d = diags("function f__count_i(void) range 0 .. 1__count_i {\n    retrun 1__count_i;\n} end f__count_i;\n");
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),
         ["L0201"],
@@ -809,7 +809,7 @@ fn a_measure_naming_a_value_of_its_loop_states_the_scope_rule() {
         restart loop_x;
     } end loop_x;
     return i__count_i;
-}
+} end f__count_i;
 ";
     let d = diags(src);
     assert_eq!(
@@ -832,7 +832,7 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
     // LN-1647.
     let src = |index: &str| {
         main_with(&format!(
-            "    variable grid__count_i[y: 3__count_i, x: 3__count_i] range 0 .. 9__count_i := {{ all := 0 }};
+            "    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := {{ all := 0 }};
     constant I__COUNT_I := 1__count_i;
     constant J__COUNT_I := 2__count_i;
     write_output(\"{{grid__count_i[{index}]}}\\n\");
@@ -849,8 +849,8 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
         .help
         .as_deref()
         .unwrap()
-        .contains("`grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
-    let d = diags(&src("y: I__COUNT_I, x: J__COUNT_I"));
+        .contains("`grid__count_i[y: first + I__COUNT_I][x: first + J__COUNT_I]`"));
+    let d = diags(&src("y: I__COUNT_I][x: J__COUNT_I"));
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),
         ["L0827"],
@@ -858,13 +858,13 @@ fn a_two_dimensional_index_without_names_or_anchors_says_how() {
     );
     assert!(d[0]
         .message
-        .starts_with("`grid__count_i[y: I__COUNT_I, x: J__COUNT_I]`"));
+        .starts_with("`grid__count_i[y: I__COUNT_I][x: J__COUNT_I]`"));
     assert!(d[0]
         .help
         .as_deref()
         .unwrap()
-        .starts_with("write `grid__count_i[y: first + I__COUNT_I, x: first + J__COUNT_I]`"));
-    let fine = src("y: (last - I__COUNT_I) - 1__count_i, x: first + J__COUNT_I - 1__count_i");
+        .starts_with("write `grid__count_i[y: first + I__COUNT_I][x: first + J__COUNT_I]`"));
+    let fine = src("y: (last - I__COUNT_I) - 1__count_i][x: first + J__COUNT_I - 1__count_i");
     assert!(codes(&fine).is_empty(), "{:#?}", diags(&fine));
 }
 
@@ -877,7 +877,7 @@ fn a_self_call_with_an_error_is_not_a_missing_recursion() {
 {
     return 1__count_i if n__count_i == 0;
     return n__count_i * fact(n__count_i - 1__count_i);
-}
+} end fact__count_i;
 ";
     let d = diags(src);
     assert_eq!(
@@ -939,4 +939,114 @@ fn a_constant_read_from_a_file_is_one_error() {
         .as_deref()
         .unwrap()
         .contains("`variable input__text[20_000__count_i] := read_file(\"x.txt\");`"));
+}
+
+/// Every function and procedure ends `} end name;`, its own name, as a
+/// context does (LN-1653): a bare `}` is one L0220 at it, whose help
+/// gives the end; another name is L0404, naming the routine; a missing
+/// `;` is L0219. Each is read as if it were right, so nothing cascades.
+#[test]
+fn a_routine_ends_with_its_own_name() {
+    let fine = "function twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return x__count_i * 2__count_i;\n} end twice__count_i;\nprocedure main(void) {\n    write_output(\"{twice__count_i(4__count_i)}\\n\");\n    return;\n} end main;\n";
+    assert_eq!(codes(fine), Vec::<&str>::new());
+    assert_eq!(run(fine).unwrap(), "8\n");
+
+    let bare = "procedure solve(void) {\n    return;\n}\nprocedure main(void) {\n    solve();\n    return;\n} end main;\n";
+    let d = diags(bare);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0220"],
+        "{d:#?}"
+    );
+    assert_eq!((d[0].span.line, d[0].span.col), (3, 1));
+    assert_eq!(d[0].message, "the procedure `solve` ends with `end solve;`");
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap()
+            .starts_with("write `} end solve;`"),
+        "{d:#?}"
+    );
+
+    let other = "function twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return x__count_i * 2__count_i;\n} end twice;\n";
+    let d = diags(other);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0404"],
+        "{d:#?}"
+    );
+    assert_eq!(
+        d[0].message,
+        "`end twice` does not match `function twice__count_i`"
+    );
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap()
+            .contains("`} end twice__count_i;`"),
+        "{d:#?}"
+    );
+
+    let semi = "procedure solve(void) {\n    return;\n} end solve\nprocedure main(void) {\n    solve();\n    return;\n} end main;\n";
+    let d = diags(semi);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0219"],
+        "{d:#?}"
+    );
+    assert!(
+        d[0].help.as_deref().unwrap().contains("`} end solve;`"),
+        "{d:#?}"
+    );
+}
+
+/// LN-1656: one bracket per dimension, each named. A row is the first
+/// bracket of an element, a mapping and a renaming go per bracket, and
+/// the comma form before LN-1656 is one L0221, read as if each `,` were
+/// `][`, so nothing else is reported.
+#[test]
+fn each_dimension_has_its_own_bracket() {
+    let fine = "function total__count_i(cells__count_i[row:][column:] range 0 .. 9__count_i) range 0 .. 81__count_i {\n    return cells__count_i.sum();\n} end total__count_i;\nprocedure main(void) {\n    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    grid__count_i[y: first + 1__count_i][x: first + 2__count_i] := 5__count_i;\n    grid__count_i[y: last] := { all := 2__count_i };\n    write_output(\"{grid__count_i[y: first + 1__count_i].sum()} {grid__count_i[y: all][x: last].sum()} {grid__count_i[y: last][x: first .. first + 1__count_i].sum()} {total__count_i(grid__count_i[y is row][x is column])}\\n\");\n    return;\n} end main;\n";
+    assert_eq!(codes(fine), Vec::<&str>::new(), "{:#?}", diags(fine));
+    assert_eq!(run(fine).unwrap(), "7 8 4 16\n");
+
+    let commas = fine
+        .replace(
+            "[y: 3__count_i][x: 3__count_i]",
+            "[y: 3__count_i, x: 3__count_i]",
+        )
+        .replace(
+            "[y: first + 1__count_i][x: first + 2__count_i] :=",
+            "[y: first + 1__count_i, x: first + 2__count_i] :=",
+        )
+        .replace("[row:][column:]", "[row:, column:]");
+    let d = diags(&commas);
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0221", "L0221", "L0221"],
+        "{d:#?}"
+    );
+    let helps: Vec<&str> = d.iter().map(|d| d.help.as_deref().unwrap()).collect();
+    assert!(
+        helps[0].starts_with("write `cells__count_i[row:][column:]`"),
+        "{helps:?}"
+    );
+    assert!(
+        helps[1].starts_with("write `grid__count_i[y: 3__count_i][x: 3__count_i]`"),
+        "{helps:?}"
+    );
+    assert!(
+        helps[2].starts_with("write `grid__count_i[y: first + 1__count_i][x: first + 2__count_i]`"),
+        "{helps:?}"
+    );
+
+    // A whole dimension at the end says nothing; one left out before a
+    // dimension written is missing.
+    let trailing = fine.replace(
+        "grid__count_i[y: last] :=",
+        "grid__count_i[y: last][x: all] :=",
+    );
+    assert_eq!(codes(&trailing), ["L0823"]);
+    let middle = fine.replace("grid__count_i[y: all][x: last]", "grid__count_i[x: last]");
+    assert_eq!(codes(&middle), ["L0633"]);
 }

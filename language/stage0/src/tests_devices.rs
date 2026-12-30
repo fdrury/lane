@@ -50,7 +50,7 @@ const TICKED: &str = "procedure ticked__count_i(old__count_i range 0 .. 65_535__
         clear_pending__flag := true,
     });
     return (old__count_i + 1__count_i) mod 65_536__count_i;
-}
+} end ticked__count_i;
 ";
 
 const TICK_BAKERY: &str = "device control__timer1_control_device {
@@ -74,7 +74,7 @@ const RUN_ONLY: &str = "constant END__RELEASE_MICROSECONDS_I := 1_000__release_m
 procedure scenario(void) {
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
 
 /// A project in a folder of its own: the bakery (after the program
@@ -174,14 +174,14 @@ procedure scenario(control__timer1_control_device) {
     raise(TIMER_TICK__TASK_PART);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 
 procedure shown(control__timer1_control_device) {
     constant WRITTEN__TIMER1_CONTROL_SETTING := read_device(control__timer1_control_device);
     return if not WRITTEN__TIMER1_CONTROL_SETTING.clear_pending__flag;
     write_output(\"cleared, prescale {WRITTEN__TIMER1_CONTROL_SETTING.prescale__count_i}\\n\");
     return;
-}
+} end shown;
 ";
     let l = tested("tick", TICK_BAKERY, TICKED, test);
     let out = run(&l).unwrap();
@@ -225,14 +225,14 @@ procedure reloaded__count_i(old__count_i range 0 .. 65_535__count_i,
         value__count_i := (NOW__TIMER1_RELOAD.value__count_i / HALVES__COUNT_I).round_toward_zero(),
     });
     return NOW__TIMER1_RELOAD.value__count_i;
-}
+} end reloaded__count_i;
 ";
     let test = "constant END__RELEASE_MICROSECONDS_I := 3_500__release_microseconds_i;
 
 procedure scenario(void) {
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
     let l = tested("reset", bakery, source, test);
     let out = run(&l).unwrap();
@@ -261,7 +261,7 @@ task drain {
     let source = "procedure drained(data__uart1_data_device) {
     null := read_device(data__uart1_data_device);
     return;
-}
+} end drained;
 ";
     let l = tested("discard", bakery, source, RUN_ONLY);
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
@@ -288,7 +288,7 @@ task counter {
         value__count_i := 0,
     });
     return;
-}
+} end counted;
 ";
     let l = tested("read-only", bakery, source, RUN_ONLY);
     let d = error(&l, "L1264");
@@ -308,7 +308,7 @@ fn a_write_record_names_every_field() {
         clear_pending__flag := true,
     });
     return old__count_i;
-}
+} end ticked__count_i;
 ";
     let l = tested("missing-field", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L0806");
@@ -329,7 +329,7 @@ fn a_write_takes_the_write_record() {
     constant NOW__TIMER1_CONTROL := read_device(control__timer1_control_device);
     write_device(control__timer1_control_device, NOW__TIMER1_CONTROL);
     return old__count_i;
-}
+} end ticked__count_i;
 ";
     let l = tested("wrong-record", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L1264");
@@ -351,7 +351,7 @@ fn a_read_stands_alone() {
         control__timer1_control_device) range 0 .. 65_535__count_i {
     return old__count_i if read_device(control__timer1_control_device).pending__flag;
     return old__count_i;
-}
+} end ticked__count_i;
 ";
     let l = tested("nested-read", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L1264");
@@ -361,7 +361,7 @@ fn a_read_stands_alone() {
         control__timer1_control_device) range 0 .. 65_535__count_i {
     constant NOW__TIMER1_RELOAD := read_device(control__timer1_control_device);
     return old__count_i;
-}
+} end ticked__count_i;
 ";
     let l = tested("read-into", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L1264");
@@ -378,7 +378,7 @@ fn a_device_is_used_only_through_its_built_ins() {
         control__timer1_control_device) range 0 .. 65_535__count_i {
     constant COPY__TIMER1_CONTROL := latest(control__timer1_control_device);
     return old__count_i;
-}
+} end ticked__count_i;
 ";
     let l = tested("latest", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L0855");
@@ -391,11 +391,11 @@ fn a_device_is_used_only_through_its_built_ins() {
         control__timer1_control_device) range 0 .. 65_535__count_i {
     log(control__timer1_control_device);
     return old__count_i;
-}
+} end ticked__count_i;
 
 procedure log(c__count_i) {
     return;
-}
+} end log;
 ";
     let l = tested("not-a-value", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L0854");
@@ -404,11 +404,11 @@ procedure log(c__count_i) {
     let source = "procedure ticked__count_i(old__count_i range 0 .. 65_535__count_i,
         control__timer1_control_device) range 0 .. 65_535__count_i {
     return old__count_i;
-}
+} end ticked__count_i;
 
 function pending__flag(control__timer1_control_device) {
     return false;
-}
+} end pending__flag;
 ";
     let l = tested("function", TICK_BAKERY, source, RUN_ONLY);
     let d = error(&l, "L0854");
@@ -426,7 +426,7 @@ fn a_device_passes_to_a_procedure() {
         control__timer1_control_device) range 0 .. 65_535__count_i {
     cleared(control__timer1_control_device);
     return old__count_i;
-}
+} end ticked__count_i;
 
 procedure cleared(timer__timer1_control_device) {
     constant NOW__TIMER1_CONTROL := read_device(timer__timer1_control_device);
@@ -437,7 +437,7 @@ procedure cleared(timer__timer1_control_device) {
         clear_pending__flag := false,
     });
     return;
-}
+} end cleared;
 ";
     let l = tested("passed", TICK_BAKERY, source, RUN_ONLY);
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
@@ -471,7 +471,7 @@ const LIT: &str = "procedure lit(leds__gpioa_set_clear_device) {
         clear__count_i := 0,
     });
     return;
-}
+} end lit;
 ";
 
 #[test]
@@ -574,7 +574,7 @@ task reloader {
     let source = "procedure reloaded(reload__timer1_reload_device) {
     null := read_device(reload__timer1_reload_device);
     return;
-}
+} end reloaded;
 ";
     let l = tested_on("width", &target, bakery, source, RUN_ONLY);
     let d = error(&l, "L1263");

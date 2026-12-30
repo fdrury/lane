@@ -43,7 +43,7 @@ function line_length__count_i(text__text[]) range 0 .. TEXT_LIMIT__COUNT_I
             return NEWLINE__INDEX_I_N - first;
         }
     } end context_end;
-}
+} end line_length__count_i;
 
 function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) range 0 .. CAP__COUNT_I {
     variable found__count_i range 0 .. CAP__COUNT_I := 0;
@@ -57,7 +57,7 @@ function xs__count_i(line__text[], length__count_i range 0 .. CAP__COUNT_I) rang
         restart loop_scan;
     } end loop_scan;
     return found__count_i;
-}
+} end xs__count_i;
 
 procedure main(void) {
     variable input__text[8__count_i] := \"axbx\\nxx\\n\";
@@ -73,7 +73,7 @@ procedure main(void) {
         restart loop_lines;
     } end loop_lines;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -113,7 +113,7 @@ function rest__count_i(n__count_i range 0 .. MAX__COUNT_I, used__count_i range 0
         leave context_fits;
     } end context_fits;
     return remaining__count_i;
-}
+} end rest__count_i;
 
 procedure main(void) {
     constant SEVEN__COUNT_I := 7__count_i;
@@ -121,7 +121,7 @@ procedure main(void) {
     write_output(\"{rest__count_i(SEVEN__COUNT_I, THREE__COUNT_I)}\");
     write_output(\"{rest__count_i(THREE__COUNT_I, SEVEN__COUNT_I)}\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(src).unwrap(), "40");
     let l = listing(src);
@@ -143,7 +143,7 @@ function down__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__C
         restart loop_down;
     } end loop_down;
     return steps__count_i;
-}
+} end down__count_i;
 
 function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
     variable left__count_i range 0 .. LIMIT__COUNT_I := n__count_i;
@@ -154,14 +154,14 @@ function bits__count_i(n__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__C
         restart loop_bits;
     } end loop_bits;
     return digits__count_i;
-}
+} end bits__count_i;
 
 procedure main(void) {
     constant SIX__COUNT_I := 6__count_i;
     write_output(\"{down__count_i(SIX__COUNT_I)}\");
     write_output(\"{bits__count_i(SIX__COUNT_I)}\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -200,7 +200,7 @@ function travel__count_i(raw__count_i range -32_768__count_i .. 32_767__count_i)
         }
     } end context_raw;
     return kept__count_i;
-}
+} end travel__count_i;
 
 function side__count_i(raw__count_i range -32_768__count_i .. 32_767__count_i) range -1__count_i .. 1__count_i {
     variable kept__count_i range 0 .. 10__count_i;
@@ -215,7 +215,7 @@ function side__count_i(raw__count_i range -32_768__count_i .. 32_767__count_i) r
             return 1__count_i;
         }
     } end context_side;
-}
+} end side__count_i;
 
 procedure main(void) {
     write_output(\"{travel__count_i(MIDDLE__COUNT_I)}\");
@@ -226,7 +226,7 @@ procedure main(void) {
     write_output(\"{side__count_i(SMALL__COUNT_I)}\");
     write_output(\"{side__count_i(ABOVE__COUNT_I)}\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -250,7 +250,7 @@ fn narrowing_is_refused_where_it_cant_work() {
     variable other__metres_i range 0 .. 10__metres_i := 0;
 {body}
     return;
-}}
+}} end main;
 "
         )
     };

@@ -72,22 +72,22 @@ fn v(values: &str, outcome: bool) -> Vector {
 
 const AND: &str = "function both__flag(a__flag, b__flag) {
     return a__flag and b__flag;
-}
+} end both__flag;
 
 procedure tt(void) {
     variable x__flag := both__flag(true, true);
     return;
-}
+} end tt;
 
 procedure ft(void) {
     variable x__flag := both__flag(false, true);
     return;
-}
+} end ft;
 
 procedure tf(void) {
     variable x__flag := both__flag(true, false);
     return;
-}
+} end tf;
 ";
 
 #[test]
@@ -146,27 +146,27 @@ constant SLOW__COUNT_I := 100__count_i;
 
 function warn__flag(speed__count_i range 0 .. 400__count_i, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
-}
+} end warn__flag;
 
 procedure t1(void) {
     variable x__flag := warn__flag(FAST__COUNT_I, true, false);
     return;
-}
+} end t1;
 
 procedure t2(void) {
     variable x__flag := warn__flag(SLOW__COUNT_I, true, true);
     return;
-}
+} end t2;
 
 procedure t3(void) {
     variable x__flag := warn__flag(FAST__COUNT_I, false, false);
     return;
-}
+} end t3;
 
 procedure t4(void) {
     variable x__flag := warn__flag(FAST__COUNT_I, false, true);
     return;
-}
+} end t4;
 ";
 
 /// certification.md 1.8, the first example: four tests, n + 1.
@@ -268,22 +268,22 @@ function band__count_i(speed__count_i range 0 .. 400__count_i) range 0 .. 2__cou
     } else {
         return FAST_BAND__COUNT_I;
     } end context_band;
-}
+} end band__count_i;
 
 procedure slow(void) {
     write_output(\"{band__count_i(CRAWL__COUNT_I)}\");
     return;
-}
+} end slow;
 
 procedure middle(void) {
     write_output(\"{band__count_i(CRUISE__COUNT_I)}\");
     return;
-}
+} end middle;
 
 procedure fast(void) {
     write_output(\"{band__count_i(RACE__COUNT_I)}\");
     return;
-}
+} end fast;
 ";
 
 /// certification.md 1.8: an `else if` chain; speeds 50, 120 and 170.
@@ -327,7 +327,7 @@ function scan__count_i(values__count_i[] range 0 .. 100__count_i, done__flag) ra
         restart loop_scan;
     } end loop_scan;
     return total__count_i;
-}
+} end scan__count_i;
 
 procedure zero(void) {
     variable values__count_i[2__count_i] range 0 .. 100__count_i := {
@@ -337,7 +337,7 @@ procedure zero(void) {
     write_output(\"{scan__count_i(values__count_i, false)}\");
     write_output(\"\\n\");
     return;
-}
+} end zero;
 
 procedure stays(void) {
     variable values__count_i[1__count_i] range 0 .. 100__count_i := {
@@ -346,7 +346,7 @@ procedure stays(void) {
     write_output(\"{scan__count_i(values__count_i, false)}\");
     write_output(\"\\n\");
     return;
-}
+} end stays;
 
 procedure done(void) {
     variable values__count_i[1__count_i] range 0 .. 100__count_i := {
@@ -355,7 +355,7 @@ procedure done(void) {
     write_output(\"{scan__count_i(values__count_i, true)}\");
     write_output(\"\\n\");
     return;
-}
+} end done;
 ";
 
 /// certification.md 1.8: a guard, and a for-each's two outcomes.
@@ -402,22 +402,22 @@ const GEAR: &str = "procedure show(gear__gear_state) {
         }
     } end context_gear;
     return;
-}
+} end show;
 
 procedure up(void) {
     show(UP__GEAR_STATE);
     return;
-}
+} end up;
 
 procedure down(void) {
     show(DOWN__GEAR_STATE);
     return;
-}
+} end down;
 
 procedure transit(void) {
     show(TRANSIT__GEAR_STATE);
     return;
-}
+} end transit;
 ";
 
 /// certification.md 1.8: `on` with a shared branch, and D5.
@@ -473,11 +473,11 @@ function f__flag(a__count_i range 0 .. 9__count_i, b__count_i range 0 .. 9__coun
 -- requires (a__count_i > 0) and (b__count_i > 0);
 {
     return a__count_i == b__count_i;
-}
+} end f__flag;
 
 function same__flag(a__flag, b__flag) {
     return not (a__flag xor b__flag);
-}
+} end same__flag;
 
 procedure main(void) {
     variable low__bits8 := to_bits8(RAW__COUNT_I) and LOW_NIBBLE__BITS8;
@@ -488,7 +488,7 @@ procedure main(void) {
         leave context_x;
     } end context_x;
     return;
-}
+} end main;
 ";
     let (model, hits, files) = taste(src, &["main"]);
     let kinds: Vec<String> = model.decisions.iter().map(|d| d.kind.describe()).collect();
@@ -524,7 +524,7 @@ fn inserted_checks_count_and_fail() {
     k__count_i := k__count_i + 1__count_i;
     write_output(\"{a__count_i[first + k__count_i]}\");
     return;
-}
+} end main;
 ";
     let (model, hits, files) = taste(src, &["main"]);
     let index: Vec<(usize, [u64; 2])> = model

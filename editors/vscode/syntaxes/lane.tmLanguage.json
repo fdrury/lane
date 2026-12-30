@@ -9,6 +9,7 @@
     { "include": "#strings" },
     { "include": "#numbers" },
     { "include": "#type-declaration" },
+    { "include": "#routine-end" },
     { "include": "#keywords" },
     { "include": "#names" },
     { "include": "#operators" },
@@ -153,6 +154,20 @@
       "captures": {
         "1": { "name": "support.class.component.context.prefix.lane" },
         "2": { "name": "support.class.component.context.lane" }
+      }
+    },
+    "routine-end": {
+      "comment": "A function's or procedure's end (LN-1653): `end`, then the routine's name in a routine's colour, as after `function`: `} end solve;`, `} end twice__count_i;`. Before the keywords, so it sees `end` first; a context's end (`end loop_x;`) is left to them and to context-name.",
+      "match": "\\b(end)\\s+(?!(?:context|loop)_[A-Za-z0-9])([A-Za-z][A-Za-z0-9_]*?)(?:(__)([A-Za-z][A-Za-z0-9_]*?)?(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?)?\\b(?=\\s*;)",
+      "captures": {
+        "1": { "name": "keyword.control.lane" },
+        "2": { "name": "entity.name.function.lane" },
+        "3": { "name": "entity.name.type.unit.separator.lane" },
+        "4": { "name": "entity.name.type.unit.lane" },
+        "5": { "name": "entity.name.type.unit.separator.lane" },
+        "6": { "name": "entity.name.type.unit.representation.lane" },
+        "7": { "name": "entity.name.type.unit.separator.lane" },
+        "8": { "name": "storage.modifier.nullable.lane" }
       }
     },
     "constant-with-unit": {

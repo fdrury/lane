@@ -399,6 +399,23 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         "loop_walk",
         "loop_=support.class.component.context.prefix walk=support.class.component.context",
     ),
+    // A routine's end names it in a routine's colour (LN-1653); a
+    // context's end, in the context's.
+    (
+        "end solve;",
+        "end=keyword.control solve=entity.name.function ;=punctuation.terminator.statement",
+    ),
+    (
+        "end twice__count_i;",
+        "end=keyword.control twice=entity.name.function __=entity.name.type.unit.separator \
+         count=entity.name.type.unit _=entity.name.type.unit.separator \
+         i=entity.name.type.unit.representation ;=punctuation.terminator.statement",
+    ),
+    (
+        "end loop_walk;",
+        "end=keyword.control loop_=entity.name.tag.context.prefix walk=entity.name.tag.context \
+         ;=punctuation.terminator.statement",
+    ),
     // A value whose description is `loop` is no context (LN-1518).
     (
         "loop__count_i",

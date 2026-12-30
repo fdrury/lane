@@ -34,14 +34,14 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 
 /// `body` in a procedure `main`.
 fn main_of(body: &str) -> String {
-    format!("procedure main(void) {{\n{body}    return;\n}}\n")
+    format!("procedure main(void) {{\n{body}    return;\n}} end main;\n")
 }
 
 const ARITHMETIC: &str =
     "function half__count_r(x__count_r range -10__count_r .. 10__count_r denominator 100)
         range -5__count_r .. 5__count_r denominator 200 {
     return x__count_r / 2__count_i;
-}
+} end half__count_r;
 
 procedure main(void) {
     constant THIRD__COUNT_R := 1__count_r / 3__count_i;
@@ -89,7 +89,7 @@ procedure main(void) {
         leave context_same;
     } end context_same;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -125,7 +125,7 @@ fn fractions_keep_their_units() {
 fn a_fraction_outside_its_range_stops() {
     let src = "function third__count_r(x__count_i range 0 .. 100__count_i) range 0 .. 1__count_r denominator 300 {
     return x__count_i / 3__count_i;
-}
+} end third__count_r;
 
 procedure main(void) {
     variable t__count_r range 0 .. 1__count_r denominator 300 := 0;
@@ -137,7 +137,7 @@ procedure main(void) {
         restart loop_up;
     } end loop_up;
     return;
-}
+} end main;
 ";
     assert_eq!(run(src), Err(vec!["L1020"]));
     let (out, r) = crate::tests::run_shown(&units(), src, "main", ".".into());
@@ -159,7 +159,7 @@ fn each_error_has_its_code() {
     ))
     .contains(&"L1290"));
     assert!(codes(
-        "constant HALF__COUNT_R := 0.5__count_r;\n\nprocedure main(void) {\n    return;\n}\n"
+        "constant HALF__COUNT_R := 0.5__count_r;\n\nprocedure main(void) {\n    return;\n} end main;\n"
     )
     .contains(&"L1290"));
     // L1291: a denominator that may not fit.

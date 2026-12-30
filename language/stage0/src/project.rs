@@ -2737,10 +2737,10 @@ mod kept_tests {
         .unwrap();
         std::fs::write(
             dir.join("common").join("twice.lane"),
-            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return n__count_i * 2__count_i;\n}\n",
+            "function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return n__count_i * 2__count_i;\n} end twice__count_i;\n",
         )
         .unwrap();
-        let source = "use local common::twice { twice__count_i };\n\nprocedure main(void) {\n    write_output(\"{twice__count_i(4__count_i)}\\n\");\n    return;\n}\n";
+        let source = "use local common::twice { twice__count_i };\n\nprocedure main(void) {\n    write_output(\"{twice__count_i(4__count_i)}\\n\");\n    return;\n} end main;\n";
         let path = dir.join("main.lane");
         std::fs::write(&path, source).unwrap();
         let first = load(&path, source).unwrap();

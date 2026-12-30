@@ -527,13 +527,13 @@ mod tests {
             return 0;
         }
     } end context_got;
-}
+} end first__count_i;
 
 procedure main(void) {
     write_output(\"{first__count_i()}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
         // `read_chunk` acts on the outside world and `standard_input` reads
         // it (LN-015): each is for procedures only.
@@ -551,7 +551,7 @@ procedure main(void) {
             return 1__count_i;
         }
     } end context_got;
-}
+} end got__count_i;
 ";
         assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));
         // A built-in procedure's result is the whole value of a statement
@@ -560,7 +560,7 @@ procedure main(void) {
     write_output(read_chunk(standard_input()) == read_chunk(standard_input()));
     set_exit_status(1__count_i);
     return;
-}
+} end main;
 ";
         assert_eq!(codes(misused), ["L0630", "L0832", "L0630", "L0632"]);
     }
@@ -572,29 +572,29 @@ procedure main(void) {
         // arguments, and no proof line does.
         let reads = "function size__count_i(void) range 0 .. 1_000_000__count_i {
     return file_length(\"input.txt\");
-}
+} end size__count_i;
 
 function text_size__count_i(void) range 0 .. 1_000_000__count_i {
     return read_file(\"input.txt\").capacity();
-}
+} end text_size__count_i;
 
 function given__count_i(void) range 0 .. 1_000_000__count_i {
     return argument_count();
-}
+} end given__count_i;
 
 function first__count_i(void) range 0 .. 65_536__count_i {
     return argument(0).capacity();
-}
+} end first__count_i;
 
 function input__count_i(void) range 0 .. 9_223_372_036_854_775_807__count_i {
     return standard_input();
-}
+} end input__count_i;
 
 procedure guarded(k__count_i range 0 .. 9__count_i)
 -- requires k__count_i < argument_count();
 {
     return;
-}
+} end guarded;
 ";
         let found: Vec<(&str, u32)> = crate::check_source(reads)
             .iter()
@@ -620,7 +620,7 @@ procedure guarded(k__count_i range 0 .. 9__count_i)
         let in_procedure = "procedure first__count_i(void) range 0 .. 65_536__count_i {
     return 0 if argument_count() == 0;
     return argument(0).capacity() + (file_length(\"input.txt\") * 0);
-}
+} end first__count_i;
 ";
         assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));
     }
@@ -638,7 +638,7 @@ procedure guarded(k__count_i range 0 .. 9__count_i)
     c__bits8 := b__byte;
     b__byte := 1__count_i;
     return;
-}
+} end main;
 ";
         let found: Vec<(&str, u32)> = crate::check_source(src)
             .iter()

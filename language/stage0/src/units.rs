@@ -5924,7 +5924,7 @@ pub fn show(e: &Expr) -> String {
         ExprKind::Last { .. } => "last".into(),
         ExprKind::Named { base, parts } => {
             let parts: Vec<String> = parts.iter().map(crate::dims::show_part).collect();
-            format!("{}[{}]", show(base), parts.join(", "))
+            format!("{}{}", show(base), crate::dims::one_each(&parts))
         }
         ExprKind::View {
             base,

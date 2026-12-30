@@ -164,7 +164,7 @@ const SHOW: &str = "procedure show(frame__byte[]) {
     } end loop_bytes;
     write_output(\"\\n\");
     return;
-}
+} end show;
 
 // A nullable direction as its code, to print it.
 function direction_code__count_i(direction__wheel_direction_n) range 0 .. 3__count_i {
@@ -174,7 +174,7 @@ function direction_code__count_i(direction__wheel_direction_n) range 0 .. 3__cou
     return 0 if direction__wheel_direction_n == STANDSTILL__WHEEL_DIRECTION;
     return 1__count_i if direction__wheel_direction_n == FORWARD__WHEEL_DIRECTION;
     return REVERSE_CODE__COUNT_I;
-}
+} end direction_code__count_i;
 ";
 
 /// Runs `main` on the VM and natively, after checking that the program
@@ -205,7 +205,7 @@ fn problems(recipe: &str, main: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-const NOTHING: &str = "procedure main(void) {\n    return;\n}\n";
+const NOTHING: &str = "procedure main(void) {\n    return;\n} end main;\n";
 
 #[test]
 fn an_intel_and_a_motorola_signal_are_where_dbc_puts_them() {
@@ -225,7 +225,7 @@ fn an_intel_and_a_motorola_signal_are_where_dbc_puts_them() {
     show(INTEL__BYTE);
     show(MOTOROLA__BYTE);
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(out, "213 99 0 0 0 0 0 0 \n216 244 0 0 0 0 0 0 \n");
@@ -252,7 +252,7 @@ fn a_motorola_frame_decodes_and_its_scale_is_the_unit() {
     show(encoded(wheel__wheel_speed, body_can));
     show(encoded(wheel__wheel_speed, chassis_can));
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(
@@ -283,7 +283,7 @@ fn signed_signals_round_trip_in_twos_complement() {
     write_output(\"{to_count(BACK__STEERING.checksum__byte)}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(out, "159 237 79 255 165 0 \n9 -300 -1 165\n");
@@ -307,7 +307,7 @@ fn every_value_round_trips_through_both_orders() {
             and (direction_code__count_i(MOTOROLA__WHEEL_SPEED.direction__wheel_direction_n) == 1__count_i)
             and (not INTEL__WHEEL_SPEED.braking__flag)
             and (not MOTOROLA__WHEEL_SPEED.braking__flag);
-}
+} end wheel_round_trips__flag;
 
 function angle_round_trips__flag(angle__count_i range -32_768__count_i .. 32_767__count_i) {
     constant STEERING__STEERING := steering {
@@ -318,7 +318,7 @@ function angle_round_trips__flag(angle__count_i range -32_768__count_i .. 32_767
     };
     constant BACK__STEERING := decoded(encoded(STEERING__STEERING, body_can), body_can);
     return BACK__STEERING.angle__count_i == angle__count_i;
-}
+} end angle_round_trips__flag;
 
 procedure main(void) {
     constant SPEEDS__COUNT_I := 4_096__count_i;
@@ -343,7 +343,7 @@ procedure main(void) {
     } end loop_angle;
     write_output(\"{failures__count_i}\\n\");
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(out, "0\n");
@@ -388,7 +388,7 @@ fn a_register_has_a_bias_a_null_code_and_reserved_bits() {
     } end context_mode;
     show(encoded(read__timer_control, timer_register));
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(out, "3 255 0 128 \n1\n3 0 0 0 \nno mode\n7 255 0 0 \n");
@@ -419,7 +419,7 @@ fn the_mixed_orders_run_each_field_against_its_bytes() {
     write_output(\"{to_count(MSB__MIXED.tag__bits8)}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ")
     .unwrap();
     assert_eq!(out, "16 12 8 \n8 48 16 \n513 513 129 129\n");
@@ -497,15 +497,15 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     // random programs found it, seed 455).
     let out = run("procedure main(void) {
     constant TAG__BITS8 := 0x80;
-    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 1_023__count_i := { all := 0 };
-    grid__count_i[row: last, col: first + 1__count_i] := 1__count_i;
+    variable grid__count_i[row: 2__count_i][col: 3__count_i] range 0 .. 1_023__count_i := { all := 0 };
+    grid__count_i[row: last][col: first + 1__count_i] := 1__count_i;
     write_output(encoded(mixed {
-        level__count_i := grid__count_i[row: last, col: first + 1__count_i],
+        level__count_i := grid__count_i[row: last][col: first + 1__count_i],
         tag__bits8 := TAG__BITS8,
     }, msb_stream)[last]);
     write_output(\"\\n\");
     return;
-}
+} end main;
 ")
     .unwrap();
     // The level 1's bit 0 is byte 1's bit 4 (16) in `msb_stream`; the
@@ -523,7 +523,7 @@ fn a_frame_of_another_length_stops_at_the_call() {
     wheel__wheel_speed := decoded(frame__byte, chassis_can);
     write_output(\"{{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i}}\\n\");
     return;
-}}
+}} end main;
 "
     );
     // The frame's length is a precondition the call can't show (LN-601);
@@ -677,7 +677,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         tag__bits8 := 0x0,
     }, wire));
     return;
-}
+} end main;
 ",
             "no record has an encoding at `wire`",
         ),
@@ -688,7 +688,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
     level__count_i := decoded(frame__byte, lsb_stream);
     write_output(\"{level__count_i}\");
     return;
-}
+} end main;
 ",
             "`decoded` gives the record its destination names, and `level__count_i` names `count_i`, which has no `lsb_stream` encoding",
         ),
@@ -697,7 +697,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
     variable frame__byte[3__count_i] := { all := 0x00 };
     write_output(decoded(frame__byte, lsb_stream).level__count_i);
     return;
-}
+} end main;
 ",
             "`decoded` takes its record's type from where its value goes",
         ),
@@ -705,12 +705,12 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
             "procedure transmit(mixed__mixed_n) {
     show(encoded(mixed__mixed_n, lsb_stream));
     return;
-}
+} end transmit;
 
 procedure main(void) {
     transmit(null);
     return;
-}
+} end main;
 ",
             "`mixed__mixed_n` may be `null`, which has no frame",
         ),
@@ -720,7 +720,7 @@ procedure main(void) {
     variable mixed__mixed;
     mixed__mixed := decoded(frame__byte);
     return;
-}
+} end main;
 ",
             "`decoded` takes the frame and a boundary",
         ),

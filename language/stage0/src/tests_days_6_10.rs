@@ -41,7 +41,7 @@ fn codes(src: &str) -> Vec<&'static str> {
 }
 
 fn main_with(body: &str) -> String {
-    format!("procedure main(void) {{\n{body}    return;\n}}\n")
+    format!("procedure main(void) {{\n{body}    return;\n}} end main;\n")
 }
 
 /// Views to the end of a long text, read in place (finding 17, R84), the
@@ -74,7 +74,7 @@ function line_length__count_i(text__text[]) range 0 .. CAPACITY__COUNT_I {
     return length__count_i if length__count_i == 0;
     return length__count_i - 1__count_i if text__text[first + (length__count_i - 1__count_i)] == "\r";
     return length__count_i;
-}
+} end line_length__count_i;
 
 // The sum of two numbers that may be absent, or -1: the context returns
 // on every path, so after it both are known present.
@@ -85,7 +85,7 @@ function sum_or_none__count_i(a__count_i_n range 0 .. 100__count_i, b__count_i_n
         return -missing__count_i;
     } end context_missing;
     return a__count_i_n + b__count_i_n;
-}
+} end sum_or_none__count_i;
 
 procedure main(void) {
     variable input__text[CAPACITY__COUNT_I] := "";
@@ -202,7 +202,7 @@ procedure main(void) {
     write_output("{sum_or_none__count_i(APPLES__COUNT_I, null)}");
     write_output("\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const VIEWS_ESCAPES_AND_GUARDS_OUTPUT: &str = "ab\ncde\n\tfgh\n3\n9\n13\n9\n13\nfalse\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\nfalse\ntrue\nfalse\n5\n-1\n-1\n";
@@ -223,7 +223,7 @@ function counted__letter_count(count__count_i range 0 .. 100__count_i, letter__c
         count__count_i := count__count_i,
         letter__character := letter__character,
     };
-}
+} end counted__letter_count;
 
 // The first two items of a set, in the same order.
 function top__letter_count_set(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) order (count__count_i descending, letter__character ascending) {
@@ -234,7 +234,7 @@ function top__letter_count_set(tallies__letter_count_set order (count__count_i d
         restart loop_take;
     } end loop_take;
     return best__letter_count_set;
-}
+} end top__letter_count_set;
 
 procedure ends(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) {
     constant FIRST__LETTER_COUNT_N := tallies__letter_count_set.first();
@@ -249,7 +249,7 @@ procedure ends(tallies__letter_count_set order (count__count_i descending, lette
         leave context_shown;
     } end context_shown;
     return;
-}
+} end ends;
 
 procedure main(void) {
     variable common__letter_count_set[26__count_i] order (count__count_i descending, letter__character ascending) := {};
@@ -414,7 +414,7 @@ procedure main(void) {
         leave context_shown_70;
     } end context_shown_70;
     return;
-}
+} end main;
 "#;
 
 pub(crate) const SET_ORDERS_OUTPUT: &str = "{letter_count { count__count_i := 3, letter__character := a }, letter_count { count__count_i := 3, letter__character := b }, letter_count { count__count_i := 2, letter__character := c }, letter_count { count__count_i := 1, letter__character := z }}
@@ -499,7 +499,7 @@ fn a_context_that_always_returns_is_a_guard() {
             "function f__count_i(a__count_i_n range 0 .. 9__count_i, b__count_i_n range 0 .. 9__count_i) range 0 .. 18__count_i {{
     variable seen__count_i range 0 .. 1__count_i := 0;
 {body}    return a__count_i_n + b__count_i_n;
-}}
+}} end f__count_i;
 "
         ))
     };
@@ -530,7 +530,7 @@ fn a_context_that_always_returns_is_a_guard() {
     let nested_codes = codes(&format!(
         "function f__count_i(a__count_i_n range 0 .. 9__count_i, b__count_i_n range 0 .. 9__count_i) range 0 .. 18__count_i {{
     variable seen__count_i range 0 .. 1__count_i := 0;
-{nested}}}
+{nested}}} end f__count_i;
 "
     ));
     // Only that `loop_missing`, which restarts, has no bound and no
@@ -600,7 +600,7 @@ fn a_value_named_like_a_member_is_one_error() {
         }
     } end context_show;
     return;
-}
+} end show;
 ";
     let diags = crate::front_end_with(src, &fixes_types()).1;
     assert_eq!(diags.len(), 1, "{diags:#?}");
@@ -706,14 +706,14 @@ fn set_orders_are_checked() {
         "procedure show(s__letter_count_set) {{
     write_output(\"{{s__letter_count_set.used()}}\");
     return;
-}}
+}} end show;
 procedure show_ordered(s__letter_count_set {ordered}) {{
     write_output(\"{{s__letter_count_set.used()}}\");
     return;
-}}
+}} end show_ordered;
 function same__letter_count_set(s__letter_count_set {ordered}) {{
     return s__letter_count_set;
-}}
+}} end same__letter_count_set;
 {}",
         main_with(&format!(
             "    variable a__letter_count_set[26__count_i] {ordered} := {{}};
@@ -733,7 +733,7 @@ function same__letter_count_set(s__letter_count_set {ordered}) {{
     // of `same`, whose name has no order.
     assert_eq!(types, vec!["L0833", "L0833", "L0833", "L0833"], "{types:?}");
     // `order`, `ascending`, and `descending` are reserved.
-    assert!(!codes("procedure order(void) {\n    return;\n}\n").is_empty());
+    assert!(!codes("procedure order(void) {\n    return;\n} end order;\n").is_empty());
     for word in ["order", "ascending", "descending"] {
         assert!(
             crate::lexer::KEYWORDS

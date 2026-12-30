@@ -1148,7 +1148,7 @@ mod tests {
 
 function scaled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 1_000__count_i {
     return x__count_i * LIMIT__COUNT_I;
-}
+} end scaled__count_i;
 
 procedure main(void) {
     variable xs__count_i[4__count_i] range 0 .. 9__count_i := { all := 0 };
@@ -1156,7 +1156,7 @@ procedure main(void) {
     xs__count_i[first + i__count_i] := LIMIT__COUNT_I - 1__count_i;
     write_output(\"{scaled__count_i(xs__count_i[first + i__count_i])}\");
     return;
-}
+} end main;
 ";
 
     #[test]
@@ -1200,7 +1200,7 @@ procedure main(void) {
         leave context_written_1;
     } end context_written_1;
     return;
-}
+} end main;
 ";
         let (ir, text, cert) = certified(src);
         let v = check(&ir, &text, &read(&cert).unwrap()).unwrap();

@@ -38,7 +38,7 @@ pub(crate) const READING_PROGRAM: &str = "procedure main(void) {
     write_output(\"{hot__fahrenheit_i}\\n\");
     write_output(\"{rise__kelvin_i}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -82,7 +82,10 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
         ),
         ("choice of {\n    A__OF,\n}\n", "of"),
     ] {
-        let d = diags_with(&recipe(source), "procedure main(void) {\n    return;\n}\n");
+        let d = diags_with(
+            &recipe(source),
+            "procedure main(void) {\n    return;\n} end main;\n",
+        );
         assert!(
             d.iter()
                 .any(|d| d.code == "L0201" && d.message.contains(&format!("keyword `{word}`"))),
@@ -92,7 +95,7 @@ fn reading_of_and_offset_are_reserved_in_any_case() {
     // `point` is an ordinary name now.
     let d = diags_with(
         &recipe("record point {\n    x__count_i range 0 .. 9__count_i;\n}\n"),
-        "procedure main(void) {\n    return;\n}\n",
+        "procedure main(void) {\n    return;\n} end main;\n",
     );
     assert!(d.is_empty(), "{d:#?}");
 }
@@ -113,14 +116,14 @@ constant PATTERN__COUNT_I := 4_660__count_i;
 
 function last_letter__character(word__text[]) {
     return word__text[last];
-}
+} end last_letter__character;
 
 function clamp__count_i(x__count_i range -100__count_i .. 100__count_i) range -1__count_i .. 99__count_i
 -- requires x__count_i >= -1__count_i;
 {
     return -1__count_i if x__count_i < 0;
     return x__count_i - 1__count_i;
-}
+} end clamp__count_i;
 
 procedure main(void) {
     variable word__text[LETTERS__COUNT_I] := \"abc\";
@@ -148,7 +151,7 @@ procedure main(void) {
     write_output(word__text[first + 1__count_i .. first + (word__text.used() - 1__count_i)]);
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -191,7 +194,7 @@ fn a_bare_number_is_l0311_with_its_named_form() {
     }
     // A declaration's numbers carry their names too: a range's bounds, a
     // size, a constant's value, and a contract's bound.
-    let f = "constant LIMIT__COUNT_I := 50;\nfunction f__count_i(x__count_i range 0 .. 100) range 0 .. 100__count_i\n-- requires x__count_i < 50;\n{\n    variable z__count_i[4] range ? := { all := 0 };\n    return x__count_i;\n}\n";
+    let f = "constant LIMIT__COUNT_I := 50;\nfunction f__count_i(x__count_i range 0 .. 100) range 0 .. 100__count_i\n-- requires x__count_i < 50;\n{\n    variable z__count_i[4] range ? := { all := 0 };\n    return x__count_i;\n} end f__count_i;\n";
     assert_eq!(codes(f), vec!["L0311"; 4]);
     // A bit pattern has no unit: it is a constant's value, and only 0 and
     // 1 are written in an expression (L0851).
@@ -284,7 +287,7 @@ fn a_named_number_is_one_token_whose_letter_is_its_form() {
             "{line}: {d:#?}"
         );
     }
-    let src = "procedure main(void) {\n    variable v__volts_q range 0 .. 1__volts_q delta 0.01__volts_q := 0;\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable v__volts_q range 0 .. 1__volts_q delta 0.01__volts_q := 0;\n    return;\n} end main;\n";
     assert!(diags_with(&units, src)
         .iter()
         .any(|d| d.code == "L0312" && d.message.contains("is a delta")));
@@ -310,11 +313,11 @@ constant PART__COUNT_I := 3__count_i;
 function padded__text(word__text[]) {
     variable out__text[WIDTH__COUNT_I] := word__text;
     return out__text;
-}
+} end padded__text;
 
 function shouted__text(word__text[]) {
     return padded__text(word__text);
-}
+} end shouted__text;
 
 procedure main(void) {
     constant LOUD__TEXT := shouted__text(\"hi\");
@@ -331,7 +334,7 @@ procedure main(void) {
     write_output(\"{PART__TEXT.capacity()}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -356,7 +359,7 @@ fn a_size_known_only_when_running_is_l0852() {
             "`read_file` gives text whose length is known only when the program runs",
         ),
     ] {
-        let src = format!("constant GREETING__TEXT := \"hello\";\n\nfunction echoed__text(word__text[]) {{\n    return word__text;\n}}\n\nprocedure main(void) {{\n{decl}    return;\n}}\n");
+        let src = format!("constant GREETING__TEXT := \"hello\";\n\nfunction echoed__text(word__text[]) {{\n    return word__text;\n}} end echoed__text;\n\nprocedure main(void) {{\n{decl}    return;\n}} end main;\n");
         let d = diags(&src);
         let e = d.iter().find(|d| d.code == "L0852").expect("L0852");
         assert!(e.message.contains(why), "{}", e.message);
@@ -378,7 +381,7 @@ fn a_size_known_only_when_running_is_l0852() {
 /// says where it may go.
 #[test]
 fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
-    let src = "constant GREETING__TEXT := \"hello\";\nconstant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n\nprocedure main(void) {\n    return;\n}\n";
+    let src = "constant GREETING__TEXT := \"hello\";\nconstant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n\nprocedure main(void) {\n    return;\n} end main;\n";
     let d = diags(src);
     let e = d.iter().find(|d| d.code == "L0852").expect("L0852");
     assert!(
@@ -388,7 +391,7 @@ fn a_view_to_the_end_is_held_in_a_block_and_l0852_at_module_level() {
         "{}",
         e.message
     );
-    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.capacity()}\\n\");\n    return;\n}\n";
+    let src = "constant GREETING__TEXT := \"hello\";\n\nprocedure main(void) {\n    constant TAIL__TEXT := GREETING__TEXT[first + 1__count_i .. last];\n    write_output(\"{TAIL__TEXT} {TAIL__TEXT.capacity()}\\n\");\n    return;\n} end main;\n";
     assert_eq!(
         crate::tests::run_in(&[], src, "main", ".".into()),
         Ok("ello 4\n".to_string())
@@ -405,7 +408,7 @@ constant NAMED__BITS8 := 0xFF__count_i;
 
 procedure take(m__bits8) {
     return;
-}
+} end take;
 
 procedure main(void) {
     variable e__bits8 := 0;
@@ -417,7 +420,7 @@ procedure main(void) {
         leave context_a;
     } end context_a;
     return;
-}
+} end main;
 ";
     let d = diags(src);
     let found: Vec<(&str, u32, String)> = d
@@ -459,7 +462,7 @@ procedure main(void) {
         leave context_a;
     } end context_a;
     return;
-}
+} end main;
 ";
     assert!(diags(fixed).is_empty(), "{:#?}", diags(fixed));
     assert_eq!(

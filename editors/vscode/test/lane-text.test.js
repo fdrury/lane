@@ -6,6 +6,7 @@ const assert = require('assert');
 const {
   unitRanges,
   contextToClose,
+  routineToClose,
   contextEnd,
   parseCheck,
   debugConfiguration,
@@ -82,7 +83,7 @@ function close(text) {
 }
 
 test('a context opened at the end of a block gets its end', () => {
-  assert.deepStrictEqual(close('procedure p(void) {\n    start loop_walk for c__character in t__text {|}\n    return;\n}'), {
+  assert.deepStrictEqual(close('procedure p(void) {\n    start loop_walk for c__character in t__text {|}\n    return;\n} end p;'), {
     name: 'loop_walk',
     indent: '    ',
     jump: null,
@@ -247,12 +248,43 @@ test('holes: inside one or not (LN-1673)', () => {
   assert.strictEqual(at('write_output("a \\" {|}");'), 19);
 });
 
+function closeRoutine(text) {
+  const all = text.replace('{|', '{').split('\n');
+  const i = text.split('\n').findIndex((l) => l.includes('{|'));
+  return routineToClose((k) => all[k], all.length, i, text.split('\n')[i].indexOf('{|'));
+}
+
+test('a routine opened gets its end (LN-1653)', () => {
+  assert.deepStrictEqual(closeRoutine('procedure solve(input__text) {|}'), { name: 'solve', indent: '', jump: null });
+  assert.deepStrictEqual(closeRoutine('function twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {|}'), {
+    name: 'twice__count_i',
+    indent: '',
+    jump: null,
+  });
+  // A long signature and its proof lines.
+  assert.deepStrictEqual(
+    closeRoutine('function half__count_i(x__count_i range 0 .. 9__count_i)\n        range 0 .. 4__count_i\n-- requires x__count_i > 0;\n-- ensures half__count_i <= x__count_i;\n{|}'),
+    { name: 'half__count_i', indent: '', jump: null },
+  );
+  // Before another routine, which isn't this one's end.
+  assert.deepStrictEqual(closeRoutine('procedure a(void) {|}\n\nprocedure b(void) {\n    return;\n} end b;').name, 'a');
+});
+
+test('a routine\'s end is never added twice, nor for other braces', () => {
+  assert.strictEqual(closeRoutine('procedure solve(void) {|}\n    return;\n} end solve;'), null);
+  assert.strictEqual(closeRoutine('procedure solve(void) {|} end solve;'), null);
+  assert.strictEqual(closeRoutine('    start context_x {|}'), null);
+  assert.strictEqual(closeRoutine('    variable here__point := point {|}'), null);
+  assert.strictEqual(closeRoutine('procedure p(void) {\n    start context_x {|}'), null);
+  assert.strictEqual(closeRoutine('// function f__count_i(void) {|}'), null);
+});
+
 test('the names a hole can use (LN-1673)', () => {
   const text = [
     'constant LIMIT__COUNT_I := 10__count_i;',
     'function twice__count_i(x__count_i) {',
     '    return x__count_i * 2__count_i;',
-    '}',
+    '} end twice__count_i;',
     'procedure solve(input__text,',
     '        rows__count_i) {',
     '    variable total__count_i := 0__count_i;',
@@ -261,7 +293,7 @@ test('the names a hole can use (LN-1673)', () => {
     '        write_output("{|}");',
     '        constant LATER__COUNT_I := 2__count_i;',
     '    } end loop_walk;',
-    '}',
+    '} end solve;',
     'constant BELOW__COUNT_I := 3__count_i;',
   ];
   const line = text.findIndex((l) => l.includes('|'));

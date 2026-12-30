@@ -71,7 +71,7 @@ function sign__count_i(x__count_i range -9__count_i .. 9__count_i) range -1__cou
     }
     end context_sign;
     return result__count_i;
-}
+} end sign__count_i;
 
 // The last even item of `xs`, or null: guards before the assignment.
 function last_even__count_i_n(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {
@@ -85,7 +85,7 @@ function last_even__count_i_n(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9_
     }
     end loop_each;
     return found__count_i_n;
-}
+} end last_even__count_i_n;
 
 // The shade of a count, through `on` over a choice: both branches assign.
 function flipped__shade(s__shade) {
@@ -102,7 +102,7 @@ function flipped__shade(s__shade) {
     }
     end context_flip;
     return other__shade;
-}
+} end flipped__shade;
 
 procedure main(void) {
     constant EVENS__COUNT_I[SIZE__COUNT_I] := {
@@ -111,7 +111,7 @@ procedure main(void) {
         8__count_i,
     };
     variable total__count_i range 0 .. 100__count_i;
-    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 .. 9__count_i;
+    variable grid__count_i[x: SIZE__COUNT_I][y: SIZE__COUNT_I] range 0 .. 9__count_i;
     variable plot__plot;
     variable shade__shade;
     variable word__code;
@@ -122,7 +122,7 @@ procedure main(void) {
     variable by_shade__count_i[shade] range 0 .. 9__count_i;
     total__count_i := FIVE__COUNT_I;
     grid__count_i := { all := 0 };
-    grid__count_i[x: last, y: all] := {
+    grid__count_i[x: last] := {
         1__count_i,
         FIVE__COUNT_I,
         NINE__COUNT_I,
@@ -134,7 +134,7 @@ procedure main(void) {
     plot__plot.cells__count_i := {
         NINE__COUNT_I,
         0,
-        grid__count_i[x: last, y: first + 1__count_i],
+        grid__count_i[x: last][y: first + 1__count_i],
     };
     plot__plot.label__text := "zzzz";
     shade__shade := flipped__shade(LIGHT__SHADE);
@@ -147,9 +147,9 @@ procedure main(void) {
         DARK__SHADE := NINE__COUNT_I,
     };
     write_output("{total__count_i}\n");
-    write_output("{grid__count_i[x: first, y: first]}");
+    write_output("{grid__count_i[x: first][y: first]}");
     write_output("\n");
-    write_output("{grid__count_i[x: last, y: first + 1__count_i]}");
+    write_output("{grid__count_i[x: last][y: first + 1__count_i]}");
     write_output("\n");
     write_output("{plot__plot.cells__count_i[last]}");
     write_output("\n");
@@ -205,7 +205,7 @@ procedure main(void) {
     write_output("{character_code(CONTROLS__TEXT[last])}");
     write_output("\n");
     return;
-}
+} end main;
 "#,
     crate::tests::hex_helper!()
 );
@@ -260,7 +260,7 @@ procedure main(void) {
     last__count_f := levels__count_f[last];
     write_output(\"{measured__count_f:exact} {last__count_f:exact}\\n\");
     return;
-}
+} end main;
 ";
     let formats = crate::tests::exact_format();
     assert_eq!(
@@ -275,10 +275,10 @@ fn with_x(body: &str) -> String {
         "constant LIMIT__COUNT_I := 5__count_i;
 function f__count_i(a__count_i range 0 .. 9__count_i, items__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {{
     variable x__count_i range 0 .. 9__count_i;
-{body}}}
+{body}}} end f__count_i;
 procedure main(void) {{
     return;
-}}
+}} end main;
 "
     )
 }
@@ -370,7 +370,7 @@ procedure main(void) {
     xs__count_i[first] := 1__count_i;
     xs__count_i := { all := 0 };
     return;
-}
+} end main;
 ";
     let ds = diags(src);
     assert_eq!(ds.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0628"]);
@@ -393,7 +393,7 @@ fn constants_and_module_level_variables_need_their_value() {
 procedure main(void) {
     constant LIMIT__COUNT_I;
     return;
-}
+} end main;
 ";
     let ds = diags(src);
     let codes: Vec<&str> = ds.iter().map(|d| d.code).collect();
@@ -413,7 +413,7 @@ procedure main(void) {
 fn refills_are_checked_as_declarations_are() {
     let main = |decls: &str, body: &str| {
         format!(
-            "constant SIZE__COUNT_I := 3__count_i;\nprocedure main(void) {{\n{decls}{body}    return;\n}}\n"
+            "constant SIZE__COUNT_I := 3__count_i;\nprocedure main(void) {{\n{decls}{body}    return;\n}} end main;\n"
         )
     };
     let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 .. 9__count_i := { all := 0 };\n";
@@ -538,11 +538,11 @@ fn the_control_escapes_are_one_character_each() {
     } end context_written_5;
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(src).unwrap(), "7\n8\n27\n12\n11\n");
     // `\x` is not an escape (the recommendation in LN-211).
-    let bad = "procedure main(void) {\n    write_output(\"\\x1b\\n\");\n    return;\n}\n";
+    let bad = "procedure main(void) {\n    write_output(\"\\x1b\\n\");\n    return;\n} end main;\n";
     assert_eq!(codes(bad), vec!["L0103"]);
     let help = crate::diag::explain("L0103").unwrap();
     assert!(help.contains("`\\e` (escape, 27)"), "{help}");

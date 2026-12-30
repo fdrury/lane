@@ -276,7 +276,9 @@ mod tests {
                     "    y__volts_q := to_fixed(F__VOLTS_F).{m}();\n    write_output(\"{{y__volts_q}} \");\n"
                 ));
             }
-            src.push_str("    write_output(\"\\n\");\n    return;\n}\n\n");
+            src.push_str(&format!(
+                "    write_output(\"\\n\");\n    return;\n}} end round_trip{d};\n\n"
+            ));
             for k in steps {
                 let f = crate::floats::fixed_to_float(i128::from(k), *den as i64);
                 for r in crate::ast::Rounding::METHODS {
@@ -302,7 +304,8 @@ mod tests {
                 calls.push_str(&format!("    round_trip{d}(X{d}_{k}__VOLTS_Q);\n"));
             }
         }
-        let src = format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}}\n");
+        let src =
+            format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}} end main;\n");
         assert_eq!(super::native_too_with(&recipes, &src), want);
     }
     /// Array operations, reductions, `.each`, and renaming views (LN-590
@@ -370,12 +373,12 @@ function gear_code__count_i(g__gear_state) range 0 .. 9__count_i {
             return 1__count_i;
         }
     } end context_c;
-}
+} end gear_code__count_i;
 
 function present__gear_state(g__gear_state_n) {
     return PARK__GEAR_STATE if g__gear_state_n is null;
     return g__gear_state_n;
-}
+} end present__gear_state;
 
 procedure show(f__frame) {
     variable tally__count_i[gear_state] range 0 .. 9__count_i := { all := 0 };
@@ -427,7 +430,7 @@ procedure show(f__frame) {
     write_output("\n");
     last__gear_state_n := f__frame.gear__gear_state_n;
     return;
-}
+} end show;
 
 procedure guarded(g__gear_state_n) {
     return if g__gear_state_n is null;
@@ -442,7 +445,7 @@ procedure guarded(g__gear_state_n) {
         }
     } end context_g;
     return;
-}
+} end guarded;
 
 procedure main(void) {
     constant FRAMES__FRAME[4__count_i] := {
@@ -481,7 +484,7 @@ procedure main(void) {
         leave context_last;
     } end context_last;
     return;
-}
+} end main;
 "#;
 
     pub(crate) const NULLABLE_CHOICES_OUTPUT: &str = "moving drive same 1
@@ -513,7 +516,7 @@ last park
 
     pub(crate) const ORDERED_CHOICES: &str = r#"function worse__run_status(a__run_status, b__run_status) {
     return maximum(a__run_status, b__run_status);
-}
+} end worse__run_status;
 
 procedure show(s__run_status) {
     start context_s on s__run_status {
@@ -531,7 +534,7 @@ procedure show(s__run_status) {
         }
     } end context_s;
     return;
-}
+} end show;
 
 procedure main(void) {
     variable steps__run_status[4__count_i] := {
@@ -563,7 +566,7 @@ procedure main(void) {
         leave context_order;
     } end context_order;
     return;
-}
+} end main;
 "#;
 
     #[test]
@@ -589,14 +592,14 @@ procedure main(void) {
 
 function total__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 900__count_i {
     return xs__count_i.sum();
-}
+} end total__count_i;
 
 function spot__spot(x__count_i range 0 .. 9__count_i) {
     return spot {
         x__count_i := x__count_i,
         marks__count_i := { all := x__count_i },
     };
-}
+} end spot__spot;
 
 procedure main(void) {
     variable xs__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
@@ -609,7 +612,7 @@ procedure main(void) {
     line__text := "[{total__count_i(xs__count_i[first .. first + k__count_i])}]";
     write_output("{line__text}\n");
     return;
-}
+} end main;
 "#;
         let out = super::native_too_with(&recipes, src);
         assert_eq!(out, "8 1 6 n\n6 1 8\n[2]\n");
@@ -627,7 +630,7 @@ procedure main(void) {
             source: recipe,
         }];
         let diags = |body: &str| {
-            let src = format!("procedure main(void) {{\n    variable g__gear_state := PARK__GEAR_STATE;\n    variable s__run_status := SUCCESS__RUN_STATUS;\n{body}    return;\n}}\n");
+            let src = format!("procedure main(void) {{\n    variable g__gear_state := PARK__GEAR_STATE;\n    variable s__run_status := SUCCESS__RUN_STATUS;\n{body}    return;\n}} end main;\n");
             crate::front_end_with(&src, &recipes).1
         };
         for body in [
@@ -658,7 +661,7 @@ procedure main(void) {
             file: "types.recipe".into(),
             source: "ordered record pair {\n    a__count_i range 0 .. 9__count_i;\n}\n".into(),
         }];
-        let src = "procedure main(void) {\n    return;\n}\n";
+        let src = "procedure main(void) {\n    return;\n} end main;\n";
         let codes: Vec<_> = crate::front_end_with(src, &record)
             .1
             .iter()
@@ -678,7 +681,7 @@ procedure main(void) {
     fn members_only_where_known_present() {
         let codes = |body: &str| -> Vec<&'static str> {
             let src = format!(
-                "procedure main(void) {{\n    variable g__gear_state_n := null;\n{body}    return;\n}}\n"
+                "procedure main(void) {{\n    variable g__gear_state_n := null;\n{body}    return;\n}} end main;\n"
             );
             crate::front_end_with(&src, &gears())
                 .1
@@ -756,7 +759,7 @@ procedure main(void) {
         leave context_letter;
     } end context_letter;
     return;
-}
+} end main;
 "#;
         assert_eq!(super::native_too_with(&recipe, src), "4426\nx\n");
     }
@@ -771,11 +774,11 @@ constant MASK__BITS8 := 0x0F;
 
 function low__bits8(b__bits8) {
     return b__bits8 and MASK__BITS8;
-}
+} end low__bits8;
 
 procedure main(void) {
     variable xs__count_i[5__count_i] range 0 .. 99__count_i := { all := 1__count_i };
-    variable grid__count_i[row: 2__count_i, col: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable grid__count_i[row: 2__count_i][col: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
     variable n__count_i range 0 .. 5__count_i := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
     start loop_each for x__count_i in xs__count_i[first + 1__count_i .. first + n__count_i] {
@@ -783,20 +786,20 @@ procedure main(void) {
         write_output("{x__count_i}");
         restart loop_each;
     } end loop_each;
-    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i), col: last] {
-        grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
+    start loop_column for g__count_i in grid__count_i[row: first .. first + (n__count_i - 1__count_i)][col: last] {
+        grid__count_i[row: last][col: last] := grid__count_i[row: last][col: last] + g__count_i;
         write_output("{g__count_i}");
         restart loop_column;
     } end loop_column;
     write_output(" ");
     write_output("{xs__count_i.sum()}");
     write_output(" ");
-    write_output("{grid__count_i[row: last, col: last]}");
+    write_output("{grid__count_i[row: last][col: last]}");
     write_output(" ");
     write_output("{to_count(ONE__BITS8)}");
     write_output("\n");
     return;
-}
+} end main;
 "#;
         assert_eq!(super::native_too(src), "1111 7 3 1\n");
     }
@@ -807,21 +810,21 @@ procedure main(void) {
     fn bit_literals_take_the_width_they_go_to() {
         let src = r#"function one__bits8(void) {
     return 0x1;
-}
+} end one__bits8;
 
 procedure show(b__bits8) {
     constant FLIPPED__BITS8 := not b__bits8;
     write_output("{to_count(FLIPPED__BITS8)}");
     write_output(" ");
     return;
-}
+} end show;
 
 procedure show_wide(b__bits16) {
     constant FLIPPED__BITS16 := not b__bits16;
     write_output("{to_count(FLIPPED__BITS16)}");
     write_output("\n");
     return;
-}
+} end show_wide;
 
 procedure main(void) {
     variable b__bits8 := 0x0;
@@ -833,7 +836,7 @@ procedure main(void) {
     many__bits16[first] := 0x1;
     show_wide(many__bits16[first]);
     return;
-}
+} end main;
 "#;
         assert_eq!(super::native_too(src), "254 254 254 65534\n");
     }
@@ -852,7 +855,7 @@ variable last__bits8_n := null;
 function low__bits8_n(b__bits8) {
     return null if b__bits8 == NONE__BITS8;
     return b__bits8 and MASK__BITS8;
-}
+} end low__bits8_n;
 
 procedure show_bits(b__bits8_n) {
     start context_m on b__bits8_n {
@@ -871,7 +874,7 @@ procedure show_bits(b__bits8_n) {
         }
     } end context_m;
     return;
-}
+} end show_bits;
 
 procedure main(void) {
     variable mask__bits8_n := null;
@@ -887,7 +890,7 @@ procedure main(void) {
     show_bits(many__bits8_n[first + 1__count_i]);
     show_bits(last__bits8_n);
     return;
-}
+} end main;
 "#;
         assert_eq!(
             super::native_too(src),
@@ -908,7 +911,7 @@ procedure main(void) {
     write_output("{data__byte.capacity()}");
     write_output("\n");
     return;
-}
+} end show;
 
 procedure main(void) {
     show("--");
@@ -916,7 +919,7 @@ procedure main(void) {
     show("");
     write_output("hi\n");
     return;
-}
+} end main;
 "#;
         assert_eq!(super::native_too(src), "45 45 2\n97 98 2\n0\nhi\n");
     }
@@ -935,17 +938,17 @@ constant TWO__COUNT_I := 2__count_i;
 function names__text(sized__flag) {
     return B__TEXT if sized__flag;
     return A__TEXT;
-}
+} end names__text;
 
 function either__text(k__count_i range 0 .. 2__count_i) {
     return C__TEXT if k__count_i == 0;
     return names__text(k__count_i == 1__count_i);
-}
+} end either__text;
 
 function pick__byte(k__count_i range 0 .. 9__count_i) {
     return 0x00 if k__count_i == 0;
     return to_byte(k__count_i);
-}
+} end pick__byte;
 
 procedure main(void) {
     variable small__text[5__count_i] := "";
@@ -963,7 +966,7 @@ procedure main(void) {
     small__text := either__text(TWO__COUNT_I);
     write_output("{small__text}|\n");
     return;
-}
+} end main;
 "#;
         assert_eq!(
             super::native_too(src),

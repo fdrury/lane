@@ -442,19 +442,24 @@ LocalDeclaration = ConstantDeclaration | LocalVariable .
    constant's after its name and sizes, and nothing else does (L0303). *)
 DeclaredName = name [ Sizes ] [ Range ] [ Delta ] [ Order ] .
 
-(* An array's sizes, or a collection's capacity, in one bracket: one
-   size `[64]`, a choice's name `[heading]` (R102), or every dimension
-   named, `[x: 140, y: 140]` (R56). The first dimension's name is read
-   as an expression so the grammar stays LL(1) (LN-392). Checked: it is
-   a plain word, not a value's name or a keyword (L0634); names are
-   unique (L0635); one dimension has no name (L0638); two or more must
-   be named (L0633); a collection has one capacity (L0820). A local of an
+(* An array's sizes, or a collection's capacity: one size `[64]`, a
+   choice's name `[heading]` (R102), or every dimension named, one
+   bracket each, `[x: 140][y: 140]` (R56, LN-1656). A dimension's name
+   is read as an expression so the grammar stays LL(1) (LN-392).
+   Checked: it is a plain word, not a value's name or a keyword
+   (L0634); names are unique (L0635); one dimension has no name
+   (L0638); two or more must each be named (L0633); every dimension in
+   one bracket with commas, the form before LN-1656, is L0221; a
+   collection has one capacity (L0820). A local of an
    array parameter's shape is `[same as xs]` (LN-058), read the same way:
    the expression is the word `same`, then `as` and the parameter's name.
    Checked: in a routine, a parameter of it that is an array, the value
    the parameter itself (L0868), its most stated (L0869). *)
-Sizes = "[" Expression [ ":" Expression { "," name ":" Expression }
-                       | "as" name ] "]" .
+Sizes = SizeBracket { SizeBracket } .
+
+(* One bracket of sizes: a size, a dimension's name and size, or
+   `same as` and a parameter's name. *)
+SizeBracket = "[" Expression [ ":" Expression | "as" name ] "]" .
 
 (* A whole number's range (R22): `range -10 .. 10`, both bounds
    included, or `range ?` for a range the compiler calculates (R98); a
@@ -525,8 +530,11 @@ KeyedItems = { name ":=" Initializer "," } .
 ### 4.2 Functions and procedures
 
 ```ebnf
-(* A function or procedure with its proof lines and body. *)
-Routine = RoutineHeader { RoutineProof } Block .
+(* A function or procedure with its proof lines and body, then `end` and
+   its own name, with a `;`, as a context ends (LN-1653, R39): `} end
+   solve;`. Checked: a body ending in a bare `}` is L0220; another name
+   is L0404; a missing `;` is L0219. *)
+Routine = RoutineHeader { RoutineProof } Block "end" name ";" .
 
 (* A routine's name, parameters, and result range and order. Checked:
    a function's name carries its result's unit (R66, L0405); a
@@ -547,10 +555,11 @@ ParameterList = Parameter { "," Parameter } .
 Parameter = name [ ParameterShape ] [ Range ] [ Delta ] [ Order ] .
 
 (* An array parameter takes any length (R75): `name[]`, or every
-   dimension named with no size, `grid__flag[x:, y:]` (R56). Checked: a
-   size is L0413; one dimension has no name (L0638); several brackets
-   are L0633. *)
-ParameterShape = "[" ( "]" | name ":" { "," name ":" } "]" ) .
+   dimension named with no size, one bracket each, `grid__flag[x:][y:]`
+   (R56, LN-1656). Checked: a size is L0413; one dimension has no name
+   (L0638); several brackets without names are L0633; commas between
+   names are L0221. *)
+ParameterShape = "[" ( "]" | name ":" "]" { "[" name ":" "]" } ) .
 
 (* A proof line after a signature (LN-206), each on its own line: a
    precondition, a postcondition, a recursion's measure and depth
@@ -624,7 +633,7 @@ Return = "return" [ Expression ] [ "if" Expression ] ";" .
 Discard = "null" ":=" Expression ";" .
 
 (* A call of a procedure, `write_output(line__text);`, or an assignment
-   to a place, `grid__flag[x: first, y: last] := true;`. There is no
+   to a place, `grid__flag[x: first][y: last] := true;`. There is no
    statement `x.f(args);` (R85, L0809) and no `x++` or `x += 1` (L0111,
    L0110). Checked: the place is a variable, an element, a field, or a
    view of a variable (R84, R113); a call's result isn't dropped
@@ -858,28 +867,26 @@ Member = ( name | "first" | "last" ) [ Arguments ] .
 
 (* `[all]`, an index `[first + i]`, a view `[first + 6 .. first + 12]`
    (R84, LN-010), from its first position to its last, both included,
-   every dimension named, `[x: first + 3, y: all]` (R56), every
-   dimension mapped to a parameter's names, `[x is row, y is column]`
-   (LN-475), or a view that renames the dimensions it keeps whole,
-   `[row is x, col is y]` or `[row: first, col is y]` (LN-596). The
-   first dimension's name, and a first mapping (whose `is` and name
+   or one named dimension of an array whose dimensions are named, one
+   bracket each, `[x: first + 3][y: first]` (R56, LN-1656): its
+   position, range or `all`, its mapping to a parameter's name,
+   `[x is row][y is column]` (LN-475), or its new name in a view that
+   keeps it whole, `[row is x][col is y]` or `[row: first][col is y]`
+   (LN-596). A dimension's name, and a mapping (whose `is` and name
    `NullTest` reads), are read as an expression (LN-392). Checked: an
    index or view start is anchored (R99, L0827, L0826); the dimension
-   names are the array's, all of them, in order (L0633-L0637); a choice
+   names are the array's, in order, with only whole dimensions left
+   out at the end (L0633-L0637), and a whole one at the end is not
+   written (L0823); commas between named dimensions, the form before
+   LN-1656, are L0221; a choice
    index is a choice value (R102); a mapping in any other order (a
    transpose) stands only as a call's argument with every dimension
    mapped (L0639); a view's end is anchored too (L0827, L0826), and not
    before one before its start (L0232); `for` and a length, the form
    before LN-010, is L0231. *)
 Bracket = "[" ( "all"
-              | Expression ( ":" DimensionPart { "," NamedItem }
-                           | ".." ViewEnd
-                           | { "," NamedItem } ) )
+              | Expression [ ":" DimensionPart | ".." ViewEnd ] )
           "]" .
-
-(* A later dimension of a named bracket: its position, range, or `all`,
-   or its new name, `y is col`, which keeps it whole (LN-475, LN-596). *)
-NamedItem = name ( ":" DimensionPart | "is" name ) .
 
 (* One named dimension's position, range, or `all`. Checked: `first ..
    last` is written `all` (L0823). *)
@@ -1298,9 +1305,10 @@ decides, without changing the language:
   `Sizes` and `Bracket` read the first item as an expression and then
   look for `:`, or for `as` after the word `same` (LN-058); the checker
   requires a plain word before `:` (L0634).
-  Later dimensions start with a name (`NamedItem`), and the token after
-  it decides: `:` a position, range, or `all`, `is` a new name (LN-596). `ParameterShape` needs no
-  factoring: `]` or a name follows `[`.
+  Each dimension has its own bracket (LN-1656), so every bracket is
+  read this way; a mapping or new name, `[y is col]`, is the expression
+  itself (LN-596). `ParameterShape` needs no factoring: `]` or a name
+  follows `[`.
 - **Keyed list items (LN-393).** `{ NORTH__HEADING := EAST__HEADING, }`
   and `{ a__count_i, }` both start `{ name`. `ListBody` reads the first
   item as an expression and then sees `:=` or `,`; after that the list

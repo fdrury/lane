@@ -426,7 +426,7 @@ impl<'a> Parser<'a> {
             ),
             "def" | "fn" | "func" | "fun" | "sub" => (
                 "Lane declares functions with `function` or `procedure`",
-                "function result__unit name(parameter__unit) { ... } or procedure name(void) { ... }",
+                "function name__unit(parameter__unit) { ... } end name__unit; or procedure name(void) { ... } end name;",
             ),
             "var" | "let" | "int" | "bool" | "float" | "double" | "char" | "auto" | "long"
             | "short" | "unsigned" | "signed" | "string" => (
@@ -1720,7 +1720,7 @@ impl<'a> Parser<'a> {
             let span = self.span();
             self.diags.push(
                 Diagnostic::error("L0722", span, "array sizes come before the range").with_help(
-                    "write `variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };`",
+                    "write `variable grid__count_i[x: 10__count_i][y: 10__count_i] range 0 .. 9__count_i := { all := 0 };`",
                 ),
             );
             return Err(());
@@ -2220,9 +2220,9 @@ impl<'a> Parser<'a> {
                             ),
                         )
                         .with_help(format!(
-                            "write `{}[{}]`, with the names its arguments' dimensions have, in their order",
+                            "write `{}{}`, with the names its arguments' dimensions have, in their order",
                             pname.text,
-                            example.join(", ")
+                            example.iter().map(|e| format!("[{e}]")).collect::<String>()
                         )),
                     );
                 } else if named && dims.len() > names.len() && !names.is_empty() {
@@ -2231,16 +2231,15 @@ impl<'a> Parser<'a> {
                         Diagnostic::error(
                             "L0633",
                             span,
-                            "a named array's dimensions are all in one bracket (R56)",
+                            "a named array parameter names the dimension in each bracket (R56)",
                         )
                         .with_help(format!(
-                            "write `{}[{}, ...:]`, naming every dimension",
+                            "write `{}{}[name:]`, naming every dimension",
                             pname.text,
                             names
                                 .iter()
-                                .map(|n| format!("{}:", n.text))
-                                .collect::<Vec<_>>()
-                                .join(", ")
+                                .map(|n| format!("[{}:]", n.text))
+                                .collect::<String>()
                         )),
                     );
                 }
@@ -2329,7 +2328,8 @@ impl<'a> Parser<'a> {
             });
         }
         let body = self.block()?;
-        let span = start.to(body.close);
+        let end = self.routine_end(&name, is_procedure, body.close);
+        let span = start.to(end);
         Ok(Function {
             is_procedure,
             result,
@@ -2679,6 +2679,74 @@ impl<'a> Parser<'a> {
             );
         }
         Ok(end_name)
+    }
+
+    /// `end name;` after a routine's body (LN-1653), as a context ends
+    /// (R39) and as Ada ends a subprogram, `end Solve;`: the name is the
+    /// routine's own. A body ending in a bare `}` is one error, L0220; a
+    /// different name, L0404; a missing `;`, L0219. Each is read as if
+    /// it were right, so nothing cascades. Gives the span of the end's
+    /// last token.
+    fn routine_end(&mut self, name: &Name, is_procedure: bool, close: Span) -> Span {
+        let kind = if is_procedure {
+            "procedure"
+        } else {
+            "function"
+        };
+        if !self.at_kw(Kw::End) {
+            // The lexer reported a bad character already (LN-358).
+            if *self.peek() != Tok::Error {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0220",
+                        close,
+                        format!("the {kind} `{}` ends with `end {};`", name.text, name.text),
+                    )
+                    .with_help(format!(
+                        "write `}} end {};`: a function or procedure ends with its name, as a context does (LN-1653)",
+                        name.text
+                    )),
+                );
+            }
+            return close;
+        }
+        self.bump();
+        let Ok(end_name) = self.name("the routine's name after `end`") else {
+            return self.prev_span();
+        };
+        if end_name.norm != name.norm {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0404",
+                    end_name.span,
+                    format!(
+                        "`end {}` does not match `{kind} {}`",
+                        end_name.text, name.text
+                    ),
+                )
+                .with_help(format!(
+                    "the `}}` before it closes the {kind} `{0}`, so it ends `}} end {0};`",
+                    name.text
+                )),
+            );
+        }
+        if !self.eat(&Tok::Semi) {
+            let at = Span {
+                line: end_name.span.end_line,
+                col: end_name.span.end_col,
+                end_line: end_name.span.end_line,
+                end_col: end_name.span.end_col + 1,
+                file: end_name.span.file,
+            };
+            self.diags.push(
+                Diagnostic::error("L0219", at, format!("`end {}` ends with `;`", end_name.text))
+                    .with_help(format!(
+                        "write `}} end {};`: a {kind}'s end takes a `;`, as a context's does (LN-1515, LN-1653)",
+                        name.text
+                    )),
+            );
+        }
+        self.prev_span()
     }
 
     fn opt_if(&mut self) -> PResult<Option<Expr>> {
@@ -4004,23 +4072,34 @@ impl<'a> Parser<'a> {
 
     /// An array's sizes after its name (R56): none, one bracket `[n]` (an
     /// array of one dimension, which has no name), or every dimension
-    /// named in one bracket, `[x: 140, y: 140]`. The names are empty when
-    /// they are missing or wrong (an error here), so nothing else is
-    /// checked against them.
+    /// named, one bracket each, `[x: 140][y: 140]` (LN-1656). The names
+    /// are empty when they are missing or wrong (an error here), so
+    /// nothing else is checked against them. The form before LN-1656,
+    /// every dimension in one bracket with commas, is L0221, read as if
+    /// each `,` were `][`.
     fn sizes(&mut self, name: &Name) -> PResult<(Vec<Expr>, Vec<Name>)> {
         let mut dims = Vec::new();
         let mut names = Vec::new();
         if self.at_named_bracket() {
-            let open = self.bump().span;
             let mut complete = true;
+            // Each dimension as written, `x: 140`, for L0221's help.
+            let mut written: Vec<String> = Vec::new();
+            let mut comma: Option<Span> = None;
+            let mut after_comma = false;
             loop {
+                if !after_comma && !self.eat(&Tok::LBracket) {
+                    break;
+                }
+                after_comma = false;
                 if matches!(self.peek(), Tok::Ident(_) | Tok::Keyword(_))
                     && *self.peek_at(1) == Tok::Colon
                 {
                     let n = self.dimension_name()?;
                     self.bump();
+                    let size = self.expr()?;
+                    written.push(format!("{}: {}", n.text, self.text_of(size.span)));
                     names.push(n);
-                    dims.push(self.expr()?);
+                    dims.push(size);
                 } else {
                     let size = self.expr()?;
                     self.diags.push(
@@ -4033,42 +4112,30 @@ impl<'a> Parser<'a> {
                             ),
                         )
                         .with_help(format!(
-                            "write `name: {}`, naming what it runs along",
+                            "write `[name: {}]`, naming what it runs along",
                             self.text_of(size.span)
                         )),
                     );
                     complete = false;
+                    written.push(format!("name: {}", self.text_of(size.span)));
                     dims.push(size);
                 }
-                if self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::Comma {
+                    let at = self.bump().span;
+                    comma.get_or_insert(at);
+                    after_comma = true;
                     continue;
                 }
-                self.expect(Tok::RBracket, "`,` or `]`")?;
-                break;
+                self.expect(
+                    Tok::RBracket,
+                    "`]` (each dimension is in its own bracket, `[name: size]`)",
+                )?;
+                if *self.peek() != Tok::LBracket {
+                    break;
+                }
             }
-            while *self.peek() == Tok::LBracket {
-                let at = self.bump().span;
-                let size = self.expr()?;
-                self.expect(Tok::RBracket, "`]`")?;
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0633",
-                        at.to(self.prev_span()),
-                        "a named array's dimensions are all in one bracket (R56)",
-                    )
-                    .with_help(format!(
-                        "write `{}[{}, name: {}]`",
-                        name.text,
-                        self.text_of(open.to(self.prev_span()))
-                            .trim_start_matches('[')
-                            .split(']')
-                            .next()
-                            .unwrap_or(""),
-                        self.text_of(size.span)
-                    )),
-                );
-                complete = false;
-                dims.push(size);
+            if let Some(at) = comma {
+                self.diags.push(one_bracket_each(at, &name.text, &written));
             }
             self.unique_names(&mut names);
             if !complete {
@@ -4102,6 +4169,11 @@ impl<'a> Parser<'a> {
                 dims.push(self.expr()?);
             }
             self.expect(Tok::RBracket, "`]`")?;
+            if self.at_named_bracket() {
+                // `grid[3][x: 4]`: the rest are named, so this one is too.
+                let (more, _) = self.sizes(name)?;
+                dims.extend(more);
+            }
         }
         // A collection has one capacity, which the checker says (L0820).
         if dims.len() > 1 && crate::names::collection_of(&name.norm).is_none() {
@@ -4124,22 +4196,31 @@ impl<'a> Parser<'a> {
                     ),
                 )
                 .with_help(format!(
-                    "write `{}[{}]`, naming each dimension for what it runs along, in one bracket",
+                    "write `{}{}`, naming each dimension for what it runs along, one bracket each",
                     name.text,
-                    sizes.join(", ")
+                    sizes.iter().map(|s| format!("[{s}]")).collect::<String>()
                 )),
             );
         }
         Ok((dims, names))
     }
 
-    /// A parameter's named dimensions, `grid__flag[x:, y:]` (R56): each
-    /// takes any length (R75).
+    /// A parameter's named dimensions, `grid__flag[x:][y:]` (R56,
+    /// LN-1656): each takes any length (R75). The form before LN-1656,
+    /// every dimension in one bracket with commas, is L0221, read as if each `,` were `][`.
     fn parameter_names(&mut self, pname: &Name) -> PResult<(Vec<Option<Expr>>, Vec<Name>)> {
-        self.bump();
         let mut dims = Vec::new();
         let mut names = Vec::new();
+        let mut comma: Option<Span> = None;
+        let mut after_comma = false;
         loop {
+            if !after_comma {
+                if !self.at_named_bracket() {
+                    break;
+                }
+                self.bump();
+            }
+            after_comma = false;
             let n = self.dimension_name()?;
             self.expect(Tok::Colon, "`:` after the dimension's name")?;
             if !matches!(self.peek(), Tok::Comma | Tok::RBracket) {
@@ -4161,11 +4242,20 @@ impl<'a> Parser<'a> {
             }
             names.push(n);
             dims.push(None);
-            if self.eat(&Tok::Comma) {
+            if *self.peek() == Tok::Comma {
+                let at = self.bump().span;
+                comma.get_or_insert(at);
+                after_comma = true;
                 continue;
             }
-            self.expect(Tok::RBracket, "`,` or `]`")?;
-            break;
+            self.expect(
+                Tok::RBracket,
+                "`]` (each dimension is in its own bracket, `[name:]`)",
+            )?;
+        }
+        if let Some(at) = comma {
+            let written: Vec<String> = names.iter().map(|n| format!("{}:", n.text)).collect();
+            self.diags.push(one_bracket_each(at, &pname.text, &written));
         }
         self.unique_names(&mut names);
         if dims.len() == 1 && !names.is_empty() {
@@ -4186,14 +4276,21 @@ impl<'a> Parser<'a> {
         Ok((dims, names))
     }
 
-    /// `base[x: first + 3__count_i, y: all]`: every dimension of an array named in
-    /// one bracket (R56), as written. `dims::resolve` puts it in
-    /// declaration order. Inside a part, `last` is that dimension's last
-    /// position, filled in there.
+    /// `base[x: first + 3__count_i][y: first]`: an array's dimensions,
+    /// one bracket each, every one named (R56, LN-1656), as written.
+    /// `dims::resolve` checks the names and puts them in declaration
+    /// order. Inside a part, `last` is that dimension's last position,
+    /// filled in there. The form before LN-1656, every dimension in one
+    /// bracket with commas, is L0221, read as if each `,` were `][`.
     fn named_bracket(&mut self, base: Expr) -> PResult<Expr> {
-        self.expect(Tok::LBracket, "`[`")?;
         let mut parts = Vec::new();
+        let mut comma: Option<Span> = None;
+        let mut after_comma = false;
         loop {
+            if !after_comma {
+                self.expect(Tok::LBracket, "`[`")?;
+            }
+            after_comma = false;
             let name = self.dimension_name()?;
             if self.eat_kw(Kw::Is) {
                 // `x is row` (LN-475): the dimension under the parameter's
@@ -4205,15 +4302,11 @@ impl<'a> Parser<'a> {
                     kind: NamedKind::Rename(to),
                     span,
                 });
-                if self.eat(&Tok::Comma) {
-                    continue;
-                }
-                self.expect(Tok::RBracket, "`,` or `]`")?;
-                break;
-            }
-            self.expect(Tok::Colon, "`:` after the dimension's name")?;
-            let kind =
-                if self.at_kw(Kw::All) && matches!(self.peek_at(1), Tok::Comma | Tok::RBracket) {
+            } else {
+                self.expect(Tok::Colon, "`:` after the dimension's name")?;
+                let kind = if self.at_kw(Kw::All)
+                    && matches!(self.peek_at(1), Tok::Comma | Tok::RBracket)
+                {
                     NamedKind::All(self.bump().span)
                 } else {
                     let placeholder = Expr {
@@ -4236,27 +4329,52 @@ impl<'a> Parser<'a> {
                         None => NamedKind::Index(index),
                     }
                 };
-            let span = name.span.to(self.prev_span());
-            parts.push(NamedPart { name, kind, span });
-            if self.eat(&Tok::Comma) {
+                let span = name.span.to(self.prev_span());
+                parts.push(NamedPart { name, kind, span });
+            }
+            if *self.peek() == Tok::Comma {
+                let at = self.bump().span;
+                comma.get_or_insert(at);
+                after_comma = true;
                 continue;
             }
             self.expect(
                 Tok::RBracket,
-                "`,` or `]` (each dimension is written `name: position`)",
+                "`]` (each dimension is in its own bracket, `[name: position]`)",
             )?;
-            break;
+            if !self.at_named_bracket() {
+                break;
+            }
+        }
+        if let Some(at) = comma {
+            // Written with commas: the whole dimensions at the end are left
+            // out, as `dims::resolve` would say again (L0823), and the
+            // help writes the brackets so (LN-254).
+            if !parts.iter().all(|p| matches!(p.kind, NamedKind::All(_))) {
+                while matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
+                    parts.pop();
+                }
+            }
+            let written: Vec<String> = parts.iter().map(crate::dims::show_part).collect();
+            self.diags
+                .push(one_bracket_each(at, &crate::units::show(&base), &written));
         }
         let span = base.span.to(self.prev_span());
         if *self.peek() == Tok::LBracket {
-            let at = self.span();
+            // `grid[y: first + i][first + j]`: a bracket without its name.
+            let at = self.bump().span;
+            let index = self.inner_expr()?;
+            self.expect(Tok::RBracket, "`]`")?;
             self.diags.push(
                 Diagnostic::error(
                     "L0633",
-                    at,
-                    "a named array is indexed in one bracket, every dimension named (R56)",
+                    at.to(self.prev_span()),
+                    "a named array names the dimension in each bracket (R56)",
                 )
-                .with_help("write every dimension in the first bracket: `grid[x: first + 3__count_i, y: first + 5__count_i]`"),
+                .with_help(format!(
+                    "write `[name: {}]`, with the name of the dimension it runs along",
+                    self.text_of(index.span)
+                )),
             );
             return Err(());
         }
@@ -5030,6 +5148,21 @@ fn one_unit(place: &str) -> String {
 const DIMENSION_EXAMPLES: [&str; 7] = ["x", "y", "z", "t", "u", "v", "w"];
 
 /// L0638: a one-dimensional array's dimension has no name (R56).
+/// L0221: dimensions written in one bracket with commas, the form before
+/// LN-1656; the help writes them one bracket each, as `parts` gives them
+/// (`x: 140`, `y: first + j`, `x:`).
+fn one_bracket_each(at: Span, array: &str, parts: &[String]) -> Diagnostic {
+    let brackets: String = parts.iter().map(|p| format!("[{p}]")).collect();
+    Diagnostic::error(
+        "L0221",
+        at,
+        "each dimension is written in its own bracket (R56, LN-1656)",
+    )
+    .with_help(format!(
+        "write `{array}{brackets}`: one bracket per dimension, each named"
+    ))
+}
+
 fn one_dimension_named(array: &Name, dim: &Name, size: &Expr, p: &Parser) -> Diagnostic {
     Diagnostic::error(
         "L0638",

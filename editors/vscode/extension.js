@@ -18,6 +18,7 @@ const {
   unitRanges,
   todoRanges,
   contextToClose,
+  routineToClose,
   contextEnd,
   enterIndent,
   holeAt,
@@ -176,7 +177,11 @@ function addContextEnd(event) {
   if (!editor || editor.document !== event.document) return;
   const doc = event.document;
   const at = change.range.start;
-  const found = contextToClose((i) => doc.lineAt(i).text, doc.lineCount, at.line, at.character);
+  const lineAt = (i) => doc.lineAt(i).text;
+  // A context's end (LN-1529), or a function's or procedure's (LN-1653).
+  const found =
+    contextToClose(lineAt, doc.lineCount, at.line, at.character) ||
+    routineToClose(lineAt, doc.lineCount, at.line, at.character);
   if (!found) return;
   const version = doc.version;
   // After this change has been applied everywhere, and only if nothing

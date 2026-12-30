@@ -218,7 +218,7 @@
         "lane.contexts.addEnd": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "When you type the `{` that opens a context (`start loop_walk for c__character in line__text {`), add its body line and its end line, `} end loop_walk;`, with the cursor on the body line, unless the end is already there (LN-1529)."
+          "markdownDescription": "When you type the `{` that opens a context (`start loop_walk for c__character in line__text {`) or a function or procedure (`procedure solve(input__text) {`), add its body line and its end line, `} end loop_walk;` or `} end solve;`, with the cursor on the body line, unless the end is already there (LN-1529, LN-1653)."
         },
         "lane.contexts.addJump": {
           "type": "boolean",

@@ -141,7 +141,7 @@ a real name carries its unit (L0406).
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1_000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
-| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x;`, `start loop_x if c { ... restart loop_x; } end loop_x;` and `start loop_x for item__unit in items__unit { ... } end loop_x;`, so the start line shows whether the block can run again. The end is a statement, and takes a `;` as every statement does, as Ada's `end loop;` (LN-1515). Each context in a function or procedure has its own name, even two that don't nest, so `leave`, `restart` and `end` name one place (LN-1527). | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a missing `;` after the end is L0219; a name used twice in a routine is L0414 (one inside another of its name, L0607); a for-each that never restarts, so reads one item, is L0918, a warning, not given in a file that doesn't parse (LN-1533) |
+| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x;`, `start loop_x if c { ... restart loop_x; } end loop_x;` and `start loop_x for item__unit in items__unit { ... } end loop_x;`, so the start line shows whether the block can run again. The end is a statement, and takes a `;` as every statement does, as Ada's `end loop;` (LN-1515). Every function and procedure ends the same way, with its own name, `procedure solve(void) { ... } end solve;`, as Ada ends `end Solve;`, so every block ends one way and a long routine's end says what it ends (LN-1653); C, Rust and Go end with `}` alone. Each context in a function or procedure has its own name, even two that don't nest, so `leave`, `restart` and `end` name one place (LN-1527). | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a missing `;` after the end is L0219; a routine whose body ends in a bare `}` is L0220, whose help gives `} end name;`, and an end naming another routine or context is L0404; the VS Code extension writes a routine's end, as a context's, when its `{` is typed; a name used twice in a routine is L0414 (one inside another of its name, L0607); a for-each that never restarts, so reads one item, is L0918, a warning, not given in a file that doesn't parse (LN-1533) |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size, or, for a local in a routine, an array parameter's shape, `variable copy__count_i[same as xs__count_i] := xs__count_i;`: the parameter's lengths and dimensions' names, starting as a copy of it, in storage of the most the routine's `-- requires` states (LN-058; L0868, L0869). A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234; `[same as xs]` on every engine and natively, LN-058) |
@@ -158,7 +158,7 @@ a real name carries its unit (L0406).
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, channels, and the health step built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864), with WCET and response times from `lane timing` (12.3); the kernel not yet (LN-500 to LN-512) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive, but an arm whose condition the checker proves always false where it is tested, the arms above it false, never runs, and one proved always true makes the arms below it dead: both are errors (L0728, R100, LN-1488). | Decided; implemented |
-| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };`, indexed `grid__flag[x: first + 3__count_i, y: first + 5__count_i]`, viewed `grid__flag[x: all, y: first + 2__count_i]`, with length `grid__flag.x.capacity()`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
+| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, indexed `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`, viewed `grid__flag[x: all][y: first + 2__count_i]`, with length `grid__flag.x.capacity()`. Each dimension has its own bracket with its name (LN-1656), so a row `grid__flag[x: first + 3__count_i]` reads as the start of an element; the form before LN-1656, every dimension in one bracket with commas, is L0221. Every index and view names its dimensions in declaration order, whole dimensions at the end left out (R84); a parameter names them without sizes, `grid__flag[x:][y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row][y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x][col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.capacity()` is the fixed capacity: an array's length (`array.capacity()`, also on a row, `grid[first].capacity()`, and a named dimension, `grid__flag.x.capacity()`), a text's capacity, a collection's. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.used()` is how much is in use now: a text's characters, a collection's items (R92). An array is always full, so it has no `.used()` (L0242). Both take parentheses (L0215). The spellings before LN-006, `.capacity()` and `.used()`, are L0240 and L0241, whose help writes the new one. | Decided; implemented (LN-006, LN-231) |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals are named numbers ending `_f` (`0.5__count_f`; zero is `0.0f`, LN-1144), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; implemented in stage 0 on every engine and natively (5.1): binary64, and binary32 where a unit's recipe says `float 32` (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
@@ -186,7 +186,7 @@ a real name carries its unit (L0406).
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply;`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array it marks the elements (`signals__count_i_n[729__count_i]`); a collection is never null and holds no null items, so its name never ends in `_n` (L0409, whose help points to an outcome for "a collection, or malformed", LN-1105). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block; the lines after a context know what every path out of it knows, a store of a value that is never null proves its place, and a map's lookup with a plain key is checked as a name is (section 8, LN-1520, LN-1522). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6__count_i .. first + 12__count_i]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6__count_i .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 block, `grid[x: all, y: first + 2__count_i]` a column, `grid[x: first + 1__count_i, y: all]` a row (`x: first .. last` is never written, L0823). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6__count_i for 7__count_i]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6__count_i .. first + 12__count_i]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6__count_i .. last]` (to the end). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2__count_i .. first + 4__count_i][y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 block, `grid[x: all][y: first + 2__count_i]` a column, `grid[x: first + 1__count_i]` a row: whole dimensions at the end are left out, and `grid[x: first + 1__count_i][y: all]` is L0823, as `x: first .. last` is (LN-254, LN-1656). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6__count_i for 7__count_i]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. A whole number whose declared range goes beyond 64 bits is held in 128 bits on every engine (LN-1403), as Ada lets a range choose its type: no new letter or type name. So is a literal or constant beyond 64 bits, an operation with a 128-bit operand, a `range ?` local a 128-bit value is stored in (LN-1570), and a `range ?` local whose calculated range passes 64 bits (LN-1753); every other whole number is held in 64. Every intermediate fits its width or stops with L1009 (`semantics.rs` and `semantics::wide`, the one definition the VM, native code, constant folding, and the ranges share). A 64-bit operand meeting a 128-bit one widens, exactly, and arithmetic on 64-bit numbers whose result goes straight into a 128-bit name (a declaration's value, an assignment, a `return` from a 128-bit function, an argument for a 128-bit parameter) is done in 128 bits, all of it (LN-1572, LN-1745); a 128-bit value narrows only where it is stored into a declared range of 64 bits, which is checked (L1020) or proved, and anywhere else a 64-bit number is needed it is L0866, but for `to_float`, which rounds it once to the nearest float (LN-1575). A fixed-point range beyond 64 bits of steps is held in 128 bits too (LN-1573), and a fixed-point product converted where it is stored is one operation, exact inside, so only its rounded result must fit (LN-1746). Narrower widths following from ranges are the next step. `lane ranges` shows the width each range implies. | Decided; 64 and 128 bits implemented on every engine, and the overflow checks the ranges prove left out natively (5.2a); narrower widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -1294,10 +1294,10 @@ hold, after its name and any array sizes:
 ```
 constant GRID_SIZE__COUNT_I := 512;
 variable floor__count_i range -10_000 .. 10_000 := 0;
-variable grid__count_i[x: 10, y: 10] range 0 .. 9 := { all := 0 };  // each element
+variable grid__count_i[x: 10][y: 10] range 0 .. 9 := { all := 0 };  // each element
 variable q__count_i_queue[64] range 0 .. 99 := {};          // every whole number it holds
 variable total__count_i range ? := 0;                        // calculated
-function lights__count_i(grid__flag[x:, y:]) range 0 .. 1_000_000 {
+function lights__count_i(grid__flag[x:][y:]) range 0 .. 1_000_000 {
 procedure visit(x__count_i range 0 .. GRID_SIZE__COUNT_I - 1) {
 record reindeer { speed__kilometres_per_second_i range 0 .. 999; }
 outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
@@ -2215,7 +2215,7 @@ function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
     return null if frame__engine_frame.oil__kilopascals_i
             == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
-}
+} end oil__kilopascals_i_n;
 ```
 So `decoded` never hides a decision about what a code means, and the
 reserved code is written once, in binary, where the program reads it.
@@ -2400,7 +2400,7 @@ analyse statically. Users write ordinary functions.
       ...
       move_tower(disks__count_i - 1, from__character, via__character, to__character);
       ...
-  }
+  } end move_tower;
   ```
   `-- recursion <= N;` says at most `N` calls of the cycle run below the
   first; `-- decreases e;` gives a whole number at least 0 that every
@@ -2510,19 +2510,26 @@ function ground_speed__knots_q(true_airspeed__knots_q, wind_speed__knots_q)
 -- derives ground_speed__knots_q from (true_airspeed__knots_q, wind_speed__knots_q);
 {
     return true_airspeed__knots_q + wind_speed__knots_q;
-}
+} end ground_speed__knots_q;
 
 procedure report(void) {
     write_output("never exceed the limit\n");
     return;
-}
+} end report;
 
 procedure copied__cat_status(file__count_i range 0 .. 9_223_372_036_854_775_807) {
     variable read__read_result := read_chunk(file__count_i);
     ...
     return FAILED__CAT_STATUS;
-}
+} end copied__cat_status;
 ```
+- **The end** (LN-1653, R39): every function and procedure ends with
+  `end`, its own name, and a `;` after its last `}`, as a context ends
+  `} end context_x;`. A bare `}` is L0220, whose help gives `} end
+  name;`, and another name is L0404, naming the routine the `}` closes.
+  Ada ends a subprogram `end Solve;` and checks the name; C, Rust and Go
+  end every block with `}` alone, so the end of a long body says nothing
+  of what it ends.
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
   `speed__knots_q := ground_speed__knots_q(...)`. A separate result name
@@ -2946,7 +2953,7 @@ front_left__wheel_state := front_left__wheel_state.braked__wheel_state(BRAKE_PRE
 - Access is `record.field` (L0807); fields are assignable, including
   through arrays
   (`wheels__wheel_state[first + 1__count_i].speed__metres_per_second_q` and
-  `trip__route.names__character[city: first + 3__count_i, letter: first]`).
+  `trip__route.names__character[city: first + 3__count_i][letter: first]`).
 - Records are passed, returned (several results from one function),
   stored in arrays, and compared with `==` and `!=` field by field. A
   record or choice goes only where the same type is expected (L0818).
@@ -3057,7 +3064,7 @@ constant LABEL__TEXT := "volts";
 - **Anchored positions (R99).** Every index and every view's start is
   written from an anchor, then optionally counts, each after `+` or `-`:
   - `first`, the first position: `x[first]`, `x[first + i]`,
-    `grid[y: first + i, x: first + j]`;
+    `grid[y: first + i][x: first + j]`;
   - `last`, the last position, the length of what is indexed minus one:
     `x[last]`, `x[last - 1__count_i]`; in text, the last character in use
     (LN-231). The third anchor before LN-231, `x.size()`, is retired:
@@ -3079,7 +3086,7 @@ constant LABEL__TEXT := "volts";
   `x[i]`, and `x[x.capacity() - 1]` are L0827, whose help gives the anchored
   form (`x[first]`, `x[first + i]`, `x[last]`). So there is no 0-or-1
   question, and the reader sees where counting starts. Each dimension
-  has its own anchor; `last` is per dimension (`grid[y: last, x: last - 2__count_i]`),
+  has its own anchor; `last` is per dimension (`grid[y: last][x: last - 2__count_i]`),
   also of a parameter (its length travels with it), a field
   (`car.history__count_i[last]`), and a call's result
   (`digits__count_i()[last]`). In text `last` is the last character in
@@ -3106,7 +3113,7 @@ constant LABEL__TEXT := "volts";
   3 is outside 0..2"; for an empty array or view, "index 0 is outside an
   empty array", as Rust's message gives the length rather than an empty
   range). A lint
-  (L0907) suggests `x[last - (k - 1__count_i)]` for `x[first + (x.capacity() - k)]`.
+  (L0907) suggests `x[last - k + 1__count_i]` for `x[first + x.capacity() - k]`.
   `first` is 0 on every engine; each engine reads `last` as `.capacity() - 1`
   of what it indexes, so in stage 0 a call's result is computed once more
   for its length.
@@ -3135,31 +3142,42 @@ constant LABEL__TEXT := "volts";
   natively).** An array of two or more dimensions names them, so rows
   and columns can't be confused:
   ```
-  variable grid__flag[x: 140, y: 140] := { all := false };
-  grid__flag[x: first + 3, y: first + 5] := true;      // an element
-  grid__flag[x: all, y: first + 2] := { all := false };   // a column
-  grid__flag[x: first + 2, y: all]                      // a row
-  grid__flag[x: first + 2 .. first + 4, y: all]                // three rows
+  variable grid__flag[x: 140][y: 140] := { all := false };
+  grid__flag[x: first + 3][y: first + 5] := true;      // an element
+  grid__flag[x: all][y: first + 2] := { all := false };   // a column
+  grid__flag[x: first + 2]                      // a row
+  grid__flag[x: first + 2 .. first + 4]                // three rows
   grid__flag.x.capacity()                                   // a dimension's length
-  function lit__count_i(grid__flag[x:, y:]) range 0 .. 19_600 {
+  function lit__count_i(grid__flag[x:][y:]) range 0 .. 19_600 {
   ```
-  - **Declarations** name every dimension in one bracket, `name:
-    size`; so do record fields (`cells__count_i[x: 10, y: 10];`),
-    outcome payloads, and text arrays (`names__character[city: 10,
-    letter: 16]`). A dimension's name is a plain word, not a value's
+  - **Declarations** name every dimension, one bracket each, `[name:
+    size]` (LN-1656); so do record fields (`cells__count_i[x: 10][y: 10];`),
+    outcome payloads, and text arrays (`names__character[city: 10][letter: 16]`). A dimension's name is a plain word, not a value's
     name or a keyword (L0634), and is named once (L0635). A
     one-dimensional array names nothing (`line__text[80__count_i]`,
     `row__count_i[]`; a name there is L0638): with one dimension there is
     nothing to confuse, and one spelling is kept. An unnamed or
     positional multi-dimensional declaration (`grid[140][140]`) is
-    L0633, with the named form to write.
-  - **Indices, views, and lengths** name every dimension, each once,
-    in one bracket: a position drops the dimension, `start for length`
-    keeps part of it, and `all` keeps it whole. A missing dimension is
-    L0633 (the fix-it writes it `all`), an unknown one L0634 (the
-    message lists the array's names), a repeated one L0635, and
-    positions in brackets of their own (`grid[i][j]`, a row `grid[i]`)
-    L0633 with the named form. `grid__flag.capacity()` doesn't say which
+    L0633, with the named form to write. Every dimension in one bracket
+    with commas, `grid[x: 140, y: 140]`, the form before LN-1656, is
+    L0221, read as if each `,` were `][`, with the new form as its help.
+  - **Indices, views, and lengths** name their dimensions, each once,
+    one bracket each: a position drops the dimension, a range keeps
+    part of it, and `all` keeps it whole. Whole dimensions at the end
+    are left out, so a row is `grid[y: first + i]`, the first bracket of
+    an element `grid[y: first + i][x: first + j]`; writing one, `[x:
+    all]` last, is L0823 with the short form. A dimension left out
+    before one that is written (`grid[x: first]` of an array declared
+    `[y: ...][x: ...]`) is L0633, whose fix-it writes it `all`; an
+    unknown one is L0634 (the message lists the array's names), a
+    repeated one L0635, and brackets without names (`grid[i][j]`, a row
+    `grid[i]`) L0633 with the named form. Compared: C, Java and Rust
+    write one bracket per dimension (`a[i][j]`, a row `a[i]`) by
+    position; Fortran, Ada, MATLAB and NumPy put the dimensions in one
+    pair with commas (`a(i, j)`, `a[i, j]`), where NumPy's `a[i]` is a
+    row and Fortran writes it `a(i, :)`. Lane takes C's brackets, so a
+    row reads as the start of an element, NumPy's rule that whole
+    dimensions at the end are left out, and its own names (LN-1656). `grid__flag.capacity()` doesn't say which
     dimension (L0633, which offers `.x.capacity()` and `.y.capacity()`);
     `grid__flag.x` alone is no value (L0634). `last` in a part is that
     dimension's last position, its length less one, read from the
@@ -3178,7 +3196,7 @@ constant LABEL__TEXT := "volts";
     keeps Fortran's one order and adds the names as a check, as it keeps
     one way to write each thing elsewhere (LN-316).
   - **Parameters and arguments.** A parameter names its dimensions
-    without sizes, `grid__flag[x:, y:]` (each takes any length, R75; a
+    without sizes, `grid__flag[x:][y:]` (each takes any length, R75; a
     size is L0413, a positional `grid[][]` L0633). An argument names the
     same dimensions in the same order (L0637), as does a whole array
     assigned to another, returned (a function's result takes the names
@@ -3186,24 +3204,23 @@ constant LABEL__TEXT := "volts";
     array passed as `[x, y]` would be turned without a word.
   - **Mapped in a call (LN-475).** An argument may take the parameter's
     names for its own, every dimension once, in any order:
-    `total__count_i(grid__count_i[x is row, y is column])` passes a
-    `[x: 4, y: 3]` array to `grid__count_i[row:, column:]`, and
-    `[y is row, x is column]` passes it turned, a transpose: natively a
+    `total__count_i(grid__count_i[x is row][y is column])` passes a
+    `[x: 4][y: 3]` array to `grid__count_i[row:][column:]`, and
+    `[y is row][x is column]` passes it turned, a transpose: natively a
     view with its steps swapped, nothing copied (the VM copies, which a
     read-only parameter can't tell). Only an argument written in the
     call, with every dimension mapped, turns the array (L0639). Anywhere
     else, or beside a position or a range, `x is row` renames a
     dimension a view keeps whole, in the declared order (LN-596, 10.7):
-    `other__count_i[row is x, col is y]` is `other__count_i` seen as
+    `other__count_i[row is x][col is y]` is `other__count_i` seen as
     `[x, y]`, so it meets a `[x, y]` array in one array operation, and
-    `[row: first, col is y]` keeps one renamed dimension. The array's
+    `[row: first][col is y]` keeps one renamed dimension. The array's
     own name comes first, as in a call. One helper now serves `[x, y]` and `[row, column]`
     arrays. Compared: Ada's named associations map a parameter's name to
     an argument, not dimensions; NumPy's `transpose` and Fortran's
     `TRANSPOSE` reorder by position (Fortran's copies); xarray renames
     and transposes by name, as Lane does, but at run time. A view
-    keeps the names of the dimensions it keeps (`grid[x: first for 2,
-    y: all]` is `x` by `y`); a view of one dimension, a row or a column,
+    keeps the names of the dimensions it keeps (`grid[x: first for 2]` is `x` by `y`); a view of one dimension, a row or a column,
     has no names and passes to a `name[]` parameter. A package's `.liner`
     repeats each parameter's names exactly (L0848). Compared: Fortran's
     assumed-shape `a(:, :)` and Ada's unconstrained `Matrix` match by
@@ -3231,9 +3248,9 @@ constant LABEL__TEXT := "volts";
     layout. Matters most on cached processors (several times faster or
     slower); little on cacheless microcontrollers.
 - Whole arrays can be assigned, passed, and returned from functions
-  (7.2). So can whole rows of a multi-dimensional array: `grid[y: first + i, x: all] := row;`
+  (7.2). So can whole rows of a multi-dimensional array: `grid[y: first + i] := row;`
   needs the row's length (another length stops with L1011),
-  and `grid[y: first + i, x: all]` is read where an array is read (a `name[]` parameter,
+  and `grid[y: first + i]` is read where an array is read (a `name[]` parameter,
   `write_output`, a for-each, the right of `:=`, `==`, a text method, or a
   view's base). The index is checked as any index is (L1001).
 - **Open:** array initializers from function calls, and re-filling an
@@ -3271,7 +3288,7 @@ constant LABEL__TEXT := "volts";
   and a stored length, as Lane does; Fortran and COBOL pad with blanks,
   as Lane did before.
 - **A character array is a plain array** (`row__character[5__count_i]`, a grid
-  `keypad__character[row: 5__count_i, column: 5__count_i]`): fully initialized, every
+  `keypad__character[row: 5__count_i][column: 5__count_i]`): fully initialized, every
   character data. A literal fills it only at its exact length (L0244);
   `{ all := " " }` fills it. Text has one size, its capacity (L0243): an
   array of texts names a text type (`type room_name is text[80];`,
@@ -3301,7 +3318,7 @@ constant LABEL__TEXT := "volts";
   whatever the capacities. A character array compares with an array or
   view of its length only; text with characters compares through a
   window as long as the text (`row__character[first .. first +
-  (code__text.used() - 1)] == code__text`), and another length is L1011.
+  code__text.used() - 1] == code__text`), and another length is L1011.
 - **Time depends on the characters in use.** `find`, `==`, a hole and a
   copy touch the used part only; the worst case is the capacity, so a
   timing bound (WCET) stays what it was, and the average gets better.
@@ -3486,32 +3503,32 @@ constant LABEL__TEXT := "volts";
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
-`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + (DATE_LENGTH__COUNT_I - 1__count_i)]` is a
+`line__text[first + DATE__COUNT_I .. first + DATE__COUNT_I + DATE_LENGTH__COUNT_I - 1__count_i]` is a
 window of `DATE_LENGTH__COUNT_I` elements starting `DATE__COUNT_I`
 after the first position; `line__text[first + DATE__COUNT_I .. last]`
 runs to the end (R108 names both numbers). Both ends are positions,
 written from an anchor (R99), and both are in the view, as in Ada's
 slices (`S (7 .. 13)`) and unlike Rust's `s[6..13]`, which leaves its
 end out (LN-010). A view of one element ends where it starts, and an
-empty view one before (`[first + i .. first + (i - 1__count_i)]`); an end
+empty view one before (`[first + i .. first + i - 1__count_i]`); an end
 further back, known when compiling, is L0232. The compiler works out
 the length, `end - start + 1`, term by term, so what both ends repeat
-cancels and `[first + i .. first + i + (n - 1__count_i)]` has the length `n`
+cancels and `[first + i .. first + i + n - 1__count_i]` has the length `n`
 itself. The form before LN-010, `[first + 6__count_i for 7__count_i]` and `[first + 6
 for all]`, is L0231, whose help gives the end to write.
 
 **Every array has views (LN-250).** Each dimension is named (R56,
 10.1), every one, in declaration order: a position drops the
 dimension, a range `start .. end` (`.. last` to the end) keeps it, and
-`all` keeps it whole (LN-254). For `grid__count_i[y: 4__count_i, x: 6__count_i]`
-and `cube__count_i[z: 2__count_i, y: 3__count_i, x: 4__count_i]`:
+`all` keeps it whole (LN-254). For `grid__count_i[y: 4__count_i][x: 6__count_i]`
+and `cube__count_i[z: 2__count_i][y: 3__count_i][x: 4__count_i]`:
 ```
-grid__count_i[y: first + i, x: all]                         a row
-grid__count_i[y: first + 1, x: first .. first + 2]                 3 elements of a row
-grid__count_i[y: first + 2 .. first + 4, x: all]                   3 whole rows
-grid__count_i[y: first + 2 .. first + 4, x: first + 4 .. first + 8]       a block of 3 rows of 5
-grid__count_i[y: all, x: first + j]                         a column
-cube__count_i[z: first + 1, y: all, x: first + 2]           a column of one layer
+grid__count_i[y: first + i]                         a row
+grid__count_i[y: first + 1][x: first .. first + 2]                 3 elements of a row
+grid__count_i[y: first + 2 .. first + 4]                   3 whole rows
+grid__count_i[y: first + 2 .. first + 4][x: first + 4 .. first + 8]       a block of 3 rows of 5
+grid__count_i[y: all][x: first + j]                         a column
+cube__count_i[z: first + 1][y: all][x: first + 2]           a column of one layer
 ```
 There is one way to write each: a whole dimension is `all` (`x: first
 .. last` is refused with a message naming `x: all`, L0823), and every
@@ -3526,12 +3543,12 @@ Compared: NumPy (`a[2:5, 4:9]`, `a[:, 2]`), Fortran array sections
 as Lane does, and each has a short mark for a whole dimension (`:`,
 `..`), as Lane's `[all]` is; MATLAB keeps every dimension (`A(:, 3)` is a 4 by 1
 matrix), and Ada slices only one-dimensional arrays, so a column needs a
-loop. Lane names each dimension in one bracket, as it indexes, and keeps
+loop. Lane names each dimension in its own bracket, as it indexes, and keeps
 Fortran's model of a section, a pointer with a length and a step per
 dimension, rather than NumPy's views that outlive the expression.
 
 - **Read where it is written:** as an argument (a parameter with as many
-  dimensions with the same names, `block__count_i[y:, x:]` for a block, `name[]` for a column, a
+  dimensions with the same names, `block__count_i[y:][x:]` for a block, `name[]` for a column, a
   text method, `write_output`), as the array of a for-each, on the right of `:=`
   to copy into an array of its shape (a view of text is text, as long
   as the view, LN-195), and in `==` / `!=` (equal lengths; text with
@@ -3542,7 +3559,7 @@ dimension, rather than NumPy's views that outlive the expression.
   module-level constant, returned, or made from a single value (L0823).
 - **A constant in a block may hold a view (LN-1103, LN-460):**
   `constant LINE__TEXT := input__text[first + span.start__count_i ..
-  first + span.start__count_i + (span.length__count_i - 1)];` names the
+  first + span.start__count_i + span.length__count_i - 1];` names the
   view for the rest of its block, so a view used twice is written once.
   It has the view's shape: a dimension per range,
   each of the view's length, known when compiling when the bracket's
@@ -3577,7 +3594,7 @@ dimension, rather than NumPy's views that outlive the expression.
   the block (a view of one fewer dimension), so two nested for-eaches
   visit every element, row after row.
 - **A view of a variable is a place:** `grid__count_i[y: first + 2 for
-  3, x: first + 4 for 5] := { all := 0 };` writes the array's elements in place,
+  3][x: first + 4 for 5] := { all := 0 };` writes the array's elements in place,
   with the forms of R113: `{ all := v }`, an array or view of the view's
   shape (another length is L1011, a view of text too), or a list when every
   length is a constant (checked as a declaration's list, L0601; otherwise
@@ -3588,7 +3605,7 @@ dimension, rather than NumPy's views that outlive the expression.
   and a view of a call's result is no place (L0823). Writing is allowed
   because the view is a place, not a value: it never outlives the
   statement, so it can't alias anything, exactly as a row `grid[y: first +
-  i, x: all] := ...;` is; without it, filling a rectangle needs two
+  i] := ...;` is; without it, filling a rectangle needs two
   nested loops whose bounds are written by hand, which is what views are
   for (2016 day 8's `rect` is one statement).
 - A view of an array of nullable values holds nullable values and is
@@ -3614,12 +3631,12 @@ dimension, rather than NumPy's views that outlive the expression.
   and `lane build --listing` lists each one kept or left out, with the
   reason. 2015 day 18's 3 by 3 neighbourhoods keep none.
 - **An empty view keeps its shape.** A view of no rows still has its
-  later dimensions: passed as `grid__count_i[row:, col:]`, its
+  later dimensions: passed as `grid__count_i[row:][col:]`, its
   `grid__count_i.col.capacity()` is the array's column count, and a column
   of it is empty, not a stop (LN-433). A dimension's length, and `last`
   in a later dimension, are read from the array's sizes, never from a
   row the earlier positions pick, so they are known before any index
-  is checked: `g__count_i[row: first + at__count_i, col: last] := v;`
+  is checked: `g__count_i[row: first + at__count_i][col: last] := v;`
   computes `v` first and checks the bracket as a whole, as with `first`
   (LN-430). Storing a fill into an empty view stores nothing (LN-410).
   Every engine agrees: natively the sizes are held apart from the
@@ -3771,7 +3788,7 @@ searches of 10.6a:
 - `t.find(other)` gives the first position of `other` in `t` (`_i_n`), or
   null;
 - `t.find_last(other)` gives the last position of `other` in `t`
-  (`_i_n`), or null: `line__text[first .. first + (BRACKET__COUNT_I - 1__count_i)].find_last("-")`;
+  (`_i_n`), or null: `line__text[first .. first + BRACKET__COUNT_I - 1__count_i].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
   whole number (null if there are no digits, or if they don't fit 64
@@ -3844,7 +3861,7 @@ constant TWICE__BACKTRACKED_MATCH :=
   `groups__pattern_span_n[9]`, each group's `pattern_span` (`at__index_i`
   and `length__count_i`) in the order its opening parenthesis comes, null
   for a group that took no part or that the pattern doesn't have. Group
-  `k` is `groups__pattern_span_n[first + (k - 1)]`.
+  `k` is `groups__pattern_span_n[first + k - 1]`.
 - **Leftmost-longest** (POSIX): the match that starts first, and of
   those the longest, so `"xab".find_extended("a|ab")` is `ab`, where
   Perl, Rust's `regex`, RE2 and Go's `regexp` by default give `a`. The
@@ -3926,7 +3943,7 @@ and its comparisons are in
 ```
 c__count_i := a__count_i + b__count_i;
 hot__flag := temperature__count_i > LIMIT__COUNT_I;
-lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + (WIDTH__COUNT_I - 1), y: all];
+lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + WIDTH__COUNT_I - 1] := not lit__flag[x: first + LEFT__COUNT_I .. first + LEFT__COUNT_I + WIDTH__COUNT_I - 1];
 constant LIT__COUNT_I := lit__flag.count_of(true);
 limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
 ```
@@ -3973,8 +3990,8 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
   an operation stands. No lambdas; no procedures; no built-ins yet
   (LN-687). Compared: Rust's and Python's `map` take a closure; Julia's
   `f.(x)` fuses; Ada and C write the loop.
-- **Renaming in a view (LN-596).** `other__count_i[row is x, col is y]`,
-  or `[row: first, col is y]`: the dimension is kept whole under its new
+- **Renaming in a view (LN-596).** `other__count_i[row is x][col is y]`,
+  or `[row: first][col is y]`: the dimension is kept whole under its new
   name, the array's own name first as in a call (LN-475, LN-681), in the
   declared order; a transpose is an argument's alone (L0639). A
   dimension a range keeps can't be renamed yet (LN-682).
@@ -4038,7 +4055,7 @@ listed at the end.
       ...
       send(faults__fault_event_channel, LIMITED__FAULT_EVENT);
       return new__throttle_servo;
-  }
+  } end moved__throttle_servo;
   ```
 - **Shared values and channels, no protected objects** (LN-502). A
   connection's name ends with `_shared` or `_channel`, after what it
@@ -4098,7 +4115,7 @@ listed at the end.
       raise(OVERSPEED_SWITCH__TASK_PART);
       run_until(END__RELEASE_MICROSECONDS_I);
       return;
-  }
+  } end idled;
   ```
 
   It is the world outside: it publishes and sends, at once, only to
@@ -4154,7 +4171,7 @@ listed at the end.
           ...
       } end context_source;
       return new__health_log;
-  }
+  } end handled__health_log;
   ```
 - **On the VM**, which has no real time, a scenario's
   `overrun(IDLE_CONTROL__TASK_PART);` makes that task's next job
@@ -4350,7 +4367,7 @@ procedure ticked__count_i(old__count_i range 0 .. 65_535__count_i,
         clear_pending__flag := true,
     });
     return (old__count_i + 1__count_i) mod 65_536__count_i;
-}
+} end ticked__count_i;
 ```
 
 - A read is the whole value of a declaration, an assignment, or a
@@ -6040,7 +6057,7 @@ covers them).
   carries both the bytes and how many were filled:
   `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 ..
   65_536)`, so a read is used as
-  `read__read_result.data__byte[first .. first + (read__read_result.size__count_i - 1__count_i)]`.
+  `read__read_result.data__byte[first .. first + read__read_result.size__count_i - 1__count_i]`.
   POSIX's `read`, Rust's `Read::read`, and Go's `Read` fill a buffer the
   caller passes and return the count; Ada's `Read` gives the last index
   filled through an `out` parameter. Lane's parameters are read-only and
@@ -6364,7 +6381,7 @@ Bluespec and VHDL are in
 function scaled__count_i(a__count_i range 0 .. 99__count_i, b__count_i range 1__count_i .. 99__count_i)
         range 0 .. 9_801__count_i {
     return a__count_i * b__count_i;
-}
+} end scaled__count_i;
 ```
 
 becomes a module with `input wire [6:0] a__count_i`, `input wire [6:0]

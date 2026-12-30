@@ -684,7 +684,7 @@ pub enum LexPart {
 }
 
 /// A hole's content and its format's name, split at its first colon
-/// outside brackets (`{grid__count_i[x: k, y: 0]:money}`).
+/// outside brackets (`{grid__count_i[x: k][y: 0]:money}`).
 fn split_format(text: &str) -> (&str, Option<&str>) {
     let mut depth = 0usize;
     for (i, b) in text.bytes().enumerate() {

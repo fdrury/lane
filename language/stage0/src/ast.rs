@@ -171,7 +171,7 @@ pub enum ExprKind {
     },
     /// The length of dimension `dim` (1 or more) of the array `base`:
     /// `grid__flag.y.capacity()`, and `last` in a later dimension
-    /// (`grid__flag[x: first + 3__count_i, y: last]`), written by `dims.rs`. Every
+    /// (`grid__flag[x: first + 3__count_i][y: last]`), written by `dims.rs`. Every
     /// row of a dimension has the same length, so no row is indexed: it is
     /// known even when an earlier dimension is empty (LN-430, LN-433).
     DimLength {
@@ -181,7 +181,7 @@ pub enum ExprKind {
         name: String,
     },
     /// An array passed with its dimensions mapped to the parameter's
-    /// names (LN-475): `grid__count_i[x is column, y is row]`, written by
+    /// names (LN-475): `grid__count_i[x is column][y is row]`, written by
     /// `dims.rs` from the named form. Dimension `k` of the value is
     /// dimension `order[k]` of `base`, called `names[k]`; an order other
     /// than `0, 1, ...` is a transpose, a view with its steps swapped,
@@ -261,7 +261,7 @@ pub enum ExprKind {
         length: Option<Box<Expr>>,
         rest: Vec<ViewPart>,
     },
-    /// `grid__flag[x: first + 3__count_i, y: all]`: an index or a view of an array
+    /// `grid__flag[x: first + 3__count_i]`: an index or a view of an array
     /// whose dimensions are named (R56), one part per dimension, as
     /// written. Only the parser makes it: `dims::resolve` checks the names
     /// against the array's and turns it into `Index`, `Element`, or `View`
@@ -989,7 +989,7 @@ pub struct Param {
     /// Array dimensions (R75): `[]` is any length (known at run time),
     /// `[32]` is exactly 32. Empty for a single value.
     pub dims: Vec<Option<Expr>>,
-    /// The dimensions' names (R56): `grid__flag[x:, y:]`. Empty for one
+    /// The dimensions' names (R56): `grid__flag[x:][y:]`. Empty for one
     /// dimension or none. An argument names the same dimensions, in order.
     pub names: Vec<Name>,
     /// A whole number's declared range (R22): `x__count_i range 0 .. 100__count_i`.

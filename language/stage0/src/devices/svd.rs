@@ -1027,8 +1027,10 @@ mod tests {
             file: "demo_mcu.recipe".into(),
             source: out.recipe.clone(),
         }];
-        let (_, diags) =
-            crate::front_end_with("procedure main(void) {\n    return;\n}\n", &recipes);
+        let (_, diags) = crate::front_end_with(
+            "procedure main(void) {\n    return;\n} end main;\n",
+            &recipes,
+        );
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == crate::diag::Severity::Error)

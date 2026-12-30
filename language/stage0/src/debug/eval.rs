@@ -318,7 +318,7 @@ fn compile(
     // every line past `lines` is the debugger's.
     let lines = file.source.matches('\n').count() as u32 + 1;
     let text = format!(
-        "{}\nprocedure {WRAPPER}(void) {{\n    null := {expression};\n    return;\n}}\n",
+        "{}\nprocedure {WRAPPER}(void) {{\n    null := {expression};\n    return;\n}} end {WRAPPER};\n",
         file.source
     );
     let mut made: Result<(Span, String), String> = Err(String::new());

@@ -1785,7 +1785,7 @@ fn decode_text(l: &Layout, name: &str, length: &str) -> String {
     let record_unit = l.record.to_ascii_lowercase();
     let _ = record_unit;
     format!(
-        "constant {length} := {};\n\nfunction {name}(encoding_frame__byte[])\n-- requires encoding_frame__byte.capacity() == {length};\n{{\n{}{raws}{vars}{stmts}    return {} {{\n{values}    }};\n}}\n",
+        "constant {length} := {};\n\nfunction {name}(encoding_frame__byte[])\n-- requires encoding_frame__byte.capacity() == {length};\n{{\n{}{raws}{vars}{stmts}    return {} {{\n{values}    }};\n}} end {name};\n",
         literal(l.bytes as i128),
         n.declarations(),
         l.record
@@ -1927,7 +1927,7 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
         ));
     }
     format!(
-        "function {name}({value}) {{\n{}{consts}    variable encoding_frame__byte[{}] := {{ all := 0x00 }};\n{vars}{stmts}    return encoding_frame__byte;\n}}\n",
+        "function {name}({value}) {{\n{}{consts}    variable encoding_frame__byte[{}] := {{ all := 0x00 }};\n{vars}{stmts}    return encoding_frame__byte;\n}} end {name};\n",
         n.declarations(),
         literal(l.bytes as i128)
     )

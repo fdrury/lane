@@ -370,7 +370,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0109",
         "Expected `:=`",
         "A lone `:` is not an operator. Assignment is written `:=`. (A `:` is written only \
-      between a dimension's name and its size or position, `grid__flag[x: 140__count_i, y: 140__count_i]`, R56.)",
+      between a dimension's name and its size or position, `grid__flag[x: 140__count_i][y: 140__count_i]`, R56.)",
     ),
     (
         "L0117",
@@ -520,11 +520,41 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0219",
-        "A context's end takes a `;`",
+        "An end takes a `;`",
         "A context ends with `end`, its name, and a `;`, as every statement does (R39, \
       LN-1515), as Ada writes `end loop;`: `start context_x { leave context_x; } end \
-      context_x;`, and `} end loop_x;` after a loop's block. A missing `;` is this error, \
-      reported once, and the line is read as if it were there.",
+      context_x;`, and `} end loop_x;` after a loop's block. A function or procedure ends \
+      the same way, `} end solve;` (LN-1653). A missing `;` is this error, reported once, \
+      and the line is read as if it were there.",
+    ),
+    (
+        "L0220",
+        "A function or procedure ends `} end name;`",
+        "Every function and procedure ends with `end`, its own name, and a `;` after its \
+      last `}` (LN-1653), as a context does (R39): `function twice__count_i(x__count_i \
+      range 0 .. 9__count_i) range 0 .. 18__count_i { return x__count_i * 2__count_i; } \
+      end twice__count_i;`. So every block of Lane ends one way, and the end of a long \
+      routine says which routine it ends; the compiler checks the name (L0404). A body \
+      ending in a bare `}` is this error, reported at that `}` and read as if the end were \
+      there. Ada ends a subprogram `end Twice;` and checks the name; C, Rust and Go end \
+      with `}` alone. The VS Code extension writes the end when the routine's `{` is typed \
+      (`lane.contexts.addEnd`). Fix: write `end name;` after the `}`.",
+    ),
+    (
+        "L0221",
+        "One bracket per dimension",
+        "Each dimension of an array is written in its own bracket, with its name (R56, \
+      LN-1656): declared `variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. \
+      9__count_i := { all := 0 };`, an element `grid__count_i[y: first + 1__count_i][x: \
+      first + 2__count_i]`, a row `grid__count_i[y: first + 1__count_i]` (a whole dimension \
+      at the end is left out, R84), and a parameter `grid__count_i[y:][x:]`. Every \
+      dimension in one bracket with commas, `[y: first, x: first]`, was the form before \
+      LN-1656; it is this error, reported once, and read as if each `,` were `][`, so \
+      nothing else is reported. One form means a row and an element read alike: the \
+      bracket for `y` is the same whether `x` follows or not. Compared: C, Java and Rust \
+      write `a[i][j]` and a row as `a[i]`; Ada, Fortran and NumPy write `a(i, j)` or \
+      `a[i, j]`, where NumPy's `a[i]` is a row too and Fortran needs `a(i, :)`. Lane takes \
+      C's brackets and keeps the names. Fix: write `][` for each `,`.",
     ),
     (
         "L0230",
@@ -544,7 +574,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       position to their last, both included and both counted from an anchor (R99, \
       LN-010): `line__text[first + 6__count_i .. first + 12__count_i]` is 7 characters, `line__text[first + \
       6__count_i .. last]` runs to the end, and `bits[first + 3 .. first + 14]` is 12 bits. A view \
-      of `n` from `first + i` ends at `first + i + (n - 1__count_i)`; an empty one ends one before \
+      of `n` from `first + i` ends at `first + i + n - 1__count_i`; an empty one ends one before \
       it starts. The form before, `[first + 6__count_i for 7__count_i]` and `[first + 6__count_i for all]`, wrote a \
       length after `for`. The help gives the end to write. Ada slices are `S (7 .. 13)`, \
       the end included; Rust's `&s[6..13]` leaves it out; Python's `s[6:13]` too.",
@@ -554,7 +584,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view's end before its start",
         "A view's end is its last position, included (LN-010), so a view of one element \
       ends where it starts, `x[first + i .. first + i]`, and an empty view ends one before \
-      it starts, `x[first + i .. first + i - 1__count_i]` written `x[first + i .. first + (i - 1__count_i)]`. \
+      it starts, `x[first + i .. first + i - 1__count_i]`. \
       An end further back than that, known when compiling, is this error; one known only \
       when the program runs stops it (L1001). Fix: write the end from the same anchor as \
       the start, at or after one before it.",
@@ -562,7 +592,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0233",
         "A fill is written `{ all := value }`",
-        "A fill gives every element of an array one value: `variable grid__flag[x: 140__count_i, y: \
+        "A fill gives every element of an array one value: `variable grid__flag[x: 140__count_i][y: \
       140__count_i] := { all := false };`, and `grid__flag := { all := false };` refills it (R113). \
       `all` is a key, like a choice member in `{ NORTH__HEADING := 1__count_i, ... }` (R102), so a \
       fill is written as a keyed list with one key (LN-482). The form before, `{ all false \
@@ -650,7 +680,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       neither is written that way. An array of texts names a text type from a recipe \
       (`type room_name is text[80__count_i];`, then `rooms__room_name[100__count_i]`), so each text's \
       capacity is declared once; a grid of characters is a character array with named \
-      dimensions (`keypad__character[row: 5__count_i, column: 5__count_i]`). Compared: Ada declares the \
+      dimensions (`keypad__character[row: 5__count_i][column: 5__count_i]`). Compared: Ada declares the \
       bounded string type first and an array of it after, as Lane does; C writes `char \
       names[100][80]`, which is either.",
     ),
@@ -882,9 +912,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0907",
         "Counting back from the end by hand (warning)",
-        "`x[first + (x.capacity() - 1__count_i)]` and `x[first + (x.capacity() - k)]` count back from the \
+        "`x[first + x.capacity() - 1__count_i]` and `x[first + x.capacity() - k]` count back from the \
       end by hand, naming the array twice; a different array, or `.used()` for `.capacity()`, \
-      is an easy slip. Write `x[last]` and `x[last - (k - 1__count_i)]` instead (R99): `last` is \
+      is an easy slip. Write `x[last]` and `x[last - k + 1__count_i]` instead (R99): `last` is \
       the last position of exactly what is indexed. (Without `first +`, `x[x.capacity() - k]` \
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
@@ -896,8 +926,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       is one array operation (LN-590, LN-597): `start loop_add if loop_add.restarts() < \
       N__COUNT_I { c__count_i[first + loop_add.restarts()] := a__count_i[first + \
       loop_add.restarts()] + 1__count_i; restart loop_add; } end loop_add;` is \
-      `c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. \
-      first + (N__COUNT_I - 1__count_i)] + 1__count_i;`. The array form has no counter, \
+      `c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. \
+      first + N__COUNT_I - 1__count_i] + 1__count_i;`. The array form has no counter, \
       no bound to prove, and one statement to cover. A warning, never an error, on in \
       every build; it flags only loops whose array form gives the same results (no early \
       exit, no condition on an element, no element read at another position, the counter \
@@ -1147,8 +1177,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0404",
-        "Mismatched context end",
-        "The name after `end` must match the name after `start`.",
+        "Mismatched end",
+        "The name after `end` is the name of what it ends: a context's, after `start` \
+      (`start loop_walk ... } end loop_walk;`, R39), or a function's or procedure's, after \
+      `function` or `procedure` (`procedure solve(void) { ... } end solve;`, LN-1653). A \
+      different name is this error, which names what the `}` before it closes. Ada checks \
+      `end Solve;` against `procedure Solve` the same way; C, Rust and Go end every block \
+      with `}` alone, so a long body's end says nothing of what it ends.",
     ),
     (
         "L0406",
@@ -1327,9 +1362,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0609",
         "Wrong number of indices",
         "Index an array with one position per dimension, e.g. `grid__each_i[y: first + \
-      y__count_i, x: first + x__count_i]` (R56 names them). A row (the later dimensions \
-      `all`, `grid__each_i[y: first + y__count_i, x: all]`) is a whole array: it can be \
-      assigned (`grid__each_i[y: first + y__count_i, x: all] := row__each_i;`, same length; \
+      y__count_i][x: first + x__count_i]` (R56 names them). A row (the later dimensions \
+      `all`, `grid__each_i[y: first + y__count_i]`) is a whole array: it can be \
+      assigned (`grid__each_i[y: first + y__count_i] := row__each_i;`, same length; \
       text is padded) and read where an array is read (a `name[]` parameter, \
       `write_output`, `for`, the right of `:=`, `==`, a text method, a view). A view has one \
       bracket part per dimension too, at most as many as the array has dimensions (R84).",
@@ -1629,10 +1664,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Missing range",
         "A whole number (`_i`, or nullable `_i_n`) declares the values it can hold (R22), \
       written after its name and any sizes: `variable floor__count_i range -10_000__count_i .. 10_000__count_i \
-      := 0;`, `variable grid__count_i[x: 10__count_i, y: 10__count_i] range 0 .. 9__count_i := { all := 0 };` (each \
+      := 0;`, `variable grid__count_i[x: 10__count_i][y: 10__count_i] range 0 .. 9__count_i := { all := 0 };` (each \
       element), `variable q__count_i_queue[64__count_i] range 0 .. 99__count_i := {};` (every whole number a \
       collection holds: items, keys, and values). Parameters (`x__count_i range 0 .. 100__count_i`), \
-      function results (after the parameter list: `function lights__count_i(grid__flag[x:, y:]) range 0 .. \
+      function results (after the parameter list: `function lights__count_i(grid__flag[x:][y:]) range 0 .. \
       1_000_000__count_i`), record fields and outcome payloads (`speed__count_i range 0 .. 300__count_i;`), \
       and file-level variables declare an explicit range: they are boundaries. A local \
       variable declares one or `range ?`, which the compiler calculates from everything \
@@ -1730,7 +1765,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whose size is known whatever the program does, so the program would always stop \
       there (L1001) (R100, LN-1487): `xs__count_i[first + 5__count_i]` and \
       `xs__count_i[last + 1__count_i]` of a 3-element array, or `xs__count_i[first .. \
-      first + (LONG__COUNT_I - 1__count_i)]` of a 2-element array, with `LONG__COUNT_I` \
+      first + LONG__COUNT_I - 1__count_i]` of a 2-element array, with `LONG__COUNT_I` \
       larger than 2 (LN-431). It is the position's form of L0724. GNAT compiles Ada's `X \
       (1 .. 10)` of a 5-element array with a warning that `Constraint_Error` will be \
       raised; Rust refuses `a[10]` of a 5-element array (the `unconditional_panic` lint) \
@@ -1781,7 +1816,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       dimension 2\" after it in an array of more than one (dimensions counted from 1, in \
       the order they are declared). Lengths stay counts: \"the view from first + 4, 2 \
       long, goes past the end of an array of 5\". Or a view \
-      (`line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, R84) reached past its end: a view needs `first` <= \
+      (`line__text[first + at__count_i .. first + at__count_i + WIDTH__COUNT_I - 1__count_i]`, R84) reached past its end: a view needs `first` <= \
       start and start + length <= the array's length. The prover will rule this out at \
       compile time; stage 0 checks it while running.",
     ),
@@ -2590,16 +2625,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0633",
         "Name every dimension",
         "An array of two or more dimensions names them (R56), so rows and columns can't be \
-      mixed up: `variable grid__flag[x: 140__count_i, y: 140__count_i] := { all := false };`, a record field \
-      `cells__count_i[x: 10__count_i, y: 10__count_i];`, a parameter `grid__flag[x:, y:]` (any length, R75). \
-      Every index and view names every dimension, in one bracket: \
-      `grid__flag[x: first + 3__count_i, y: first + 5__count_i]` is an element, `grid__flag[x: all, y: \
-      first + 2__count_i]` a column, `grid__flag[x: first + 2__count_i, y: all]` a row, and \
-      `grid__flag[x: first + 2__count_i .. first + 4__count_i, y: all]` three rows (`all` is a whole dimension). A \
-      length names its dimension, `grid__flag.x.capacity()`. This error is a missing name: an \
-      unnamed size or parameter of a multi-dimensional array, a dimension left out of an \
-      index or a view, positions in brackets of their own (`grid[i][j]`), or a `.capacity()` \
-      that doesn't say which. Compared: Fortran, C, and NumPy index by position only; \
+      mixed up: `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, a record field \
+      `cells__count_i[x: 10__count_i][y: 10__count_i];`, a parameter `grid__flag[x:][y:]` (any length, R75). \
+      Every index and view names its dimensions, one bracket each (LN-1656): \
+      `grid__flag[x: first + 3__count_i][y: first + 5__count_i]` is an element, \
+      `grid__flag[x: all][y: first + 2__count_i]` a column, `grid__flag[x: first + 2__count_i]` \
+      a row, and `grid__flag[x: first + 2__count_i .. first + 4__count_i]` three rows (`all` \
+      is a whole dimension, and whole dimensions at the end are left out, R84). A length \
+      names its dimension, `grid__flag.x.capacity()`. This error is a missing name: an \
+      unnamed size or parameter of a multi-dimensional array, a dimension left out before \
+      one that is written (`grid__flag[y: first]` leaves out `x`: write `[x: all][y: \
+      first]`), brackets without names (`grid[i][j]`), or a `.capacity()` that doesn't say \
+      which. Compared: Fortran, C, and NumPy index by position only; \
       xarray (`da.isel(x=3, y=5)`) and Julia's NamedDims (`A[x=3, y=5]`) name dimensions \
       as Lane does, there optionally.",
     ),
@@ -2607,7 +2644,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0634",
         "Unknown dimension",
         "A dimension written in an index, a view, or a `.capacity()` is one the array declares \
-      (R56): `grid__flag[x: 140__count_i, y: 140__count_i]` has `x` and `y`, so `grid__flag[z: first]` and \
+      (R56): `grid__flag[x: 140__count_i][y: 140__count_i]` has `x` and `y`, so `grid__flag[z: first]` and \
       `grid__flag.z.capacity()` are errors, and the message lists the names it has. A \
       dimension's name is a plain word, such as `x`, `row`, or `column`, not a value's name \
       with a unit, and a dimension has only a length: `grid__flag.x` alone is not a value. \
@@ -2617,8 +2654,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0635",
         "Dimension named twice",
-        "Each dimension has its own name, once (R56): `grid__flag[x: 10__count_i, x: 10__count_i]` declares \
-      two dimensions with one name, and `grid__flag[x: first, x: last]` writes one \
+        "Each dimension has its own name, once (R56): `grid__flag[x: 10__count_i][x: 10__count_i]` declares \
+      two dimensions with one name, and `grid__flag[x: first][x: last]` writes one \
       dimension twice and the other not at all. Name each dimension once, in a declaration \
       and in every index.",
     ),
@@ -2626,8 +2663,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0636",
         "Dimensions in declaration order",
         "An index or view writes the dimensions in the order the array declares them (R56): \
-      for `grid__flag[x: 140__count_i, y: 140__count_i]`, `grid__flag[x: first + 3__count_i, y: first + 5__count_i]`, never \
-      `grid__flag[y: first + 5__count_i, x: first + 3__count_i]`. The names catch a swapped pair; the one \
+      for `grid__flag[x: 140__count_i][y: 140__count_i]`, `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`, never \
+      `grid__flag[y: first + 5__count_i][x: first + 3__count_i]`. The names catch a swapped pair; the one \
       order means each element is written one way, so a search finds every use and the \
       brackets read as the declaration, the nested list of its starting value (the outer \
       list is the first dimension), and a for-each (which visits the first dimension) do. \
@@ -2641,28 +2678,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Dimensions that don't match",
         "A whole array passed, assigned, returned, or stored in a field names the same \
       dimensions as where it goes, in the same order (R56): an argument for \
-      `grid__flag[x:, y:]` is an array whose dimensions are `x` and `y`. An array declared \
-      `[row: 3, column: 5]` passed there is an error even though both have two dimensions: \
+      `grid__flag[x:][y:]` is an array whose dimensions are `x` and `y`. An array declared \
+      `[row: 3][column: 5]` passed there is an error even though both have two dimensions: \
       the names say which is which, and a `[y, x]` array passed as `[x, y]` would be turned \
       without a word. A view keeps the names of the dimensions it keeps \
-      (`grid__flag[x: first + 1__count_i .. first + 2__count_i, y: all]` is `x` by `y`); a view of one dimension \
+      (`grid__flag[x: first + 1__count_i .. first + 2__count_i]` is `x` by `y`); a view of one dimension \
       (a row or a column) has no names, and passes to a `name[]` parameter. To pass an \
       array to a parameter whose dimensions have other names, map them in the call \
-      (LN-475): `total__count_i(grid__flag[x is row, y is column])`, or \
-      `[y is row, x is column]` to pass it turned (L0639).",
+      (LN-475): `total__count_i(grid__flag[x is row][y is column])`, or \
+      `[y is row][x is column]` to pass it turned (L0639).",
     ),
     (
         "L0639",
         "Dimensions mapped or renamed",
         "An argument may take the parameter's names for its dimensions (LN-475): \
-      `total__count_i(grid__count_i[x is row, y is column])` passes `grid__count_i`, \
-      declared `[x: 4, y: 3]`, to `grid__count_i[row:, column:]`, with `x` as `row`. Every \
+      `total__count_i(grid__count_i[x is row][y is column])` passes `grid__count_i`, \
+      declared `[x: 4][y: 3]`, to `grid__count_i[row:][column:]`, with `x` as `row`. Every \
       dimension is mapped once, the mappings are written in any order, and an order other \
-      than the array's turns it: `[y is row, x is column]` passes it transposed, a view with \
+      than the array's turns it: `[y is row][x is column]` passes it transposed, a view with \
       its steps swapped natively, never a copy. Anywhere else, or beside a position or a \
       range, `x is row` renames a dimension a view keeps whole (LN-596): \
-      `grid__count_i + other__count_i[row is x, col is y]` adds an array named `[row, \
-      col]` to one named `[x, y]`, moving no data; `[row: first, col is y]` mixes. A view \
+      `grid__count_i + other__count_i[row is x][col is y]` adds an array named `[row, \
+      col]` to one named `[x, y]`, moving no data; `[row: first][col is y]` mixes. A view \
       keeps its dimensions in their declared order, so only an argument with every \
       dimension mapped turns the array; an array without named dimensions has none to \
       rename. Compared: Ada's named associations map a parameter's name to an argument; \
@@ -2675,8 +2712,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An array of one dimension doesn't name it (R56): `line__text[80__count_i]`, \
       `row__count_i[]`, `samples__volts_q[first + i]`. With one dimension there is nothing \
       to confuse, so a name would only be noise; arrays of two or more dimensions name \
-      every one. A row or column taken from a named array (`grid__flag[x: first + 2__count_i, y: \
-      all]`) is one-dimensional too, and is indexed and passed without names.",
+      every one. A row or column taken from a named array (`grid__flag[x: first + \
+      2__count_i]`) is one-dimensional too, and is indexed and passed without names.",
     ),
     (
         "L0632",
@@ -2684,7 +2721,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The provisional `set_exit_status(status)` set a program-wide status (a hidden global, \
       R53). The main procedure's result is the program's status now (L0631), a choice the \
       program declares with an exit code for each member: `procedure \
-      head__head_status(void) { ... return FAILED__HEAD_STATUS; }`, and a helper that can \
+      head__head_status(void) { ... return FAILED__HEAD_STATUS; } end head__head_status;`, and a helper that can \
       fail gives its status back to its caller: `procedure copied__head_status(...)`.",
     ),
     (
@@ -2946,22 +2983,24 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0823",
         "View misuse",
         "A view (R84) is a window into an array: `line__text[first + at__count_i .. first + \
-      at__count_i + (WIDTH__COUNT_I - 1__count_i)]` is the `WIDTH__COUNT_I` elements \
+      at__count_i + WIDTH__COUNT_I - 1__count_i]` is the `WIDTH__COUNT_I` elements \
       from `at__count_i` after `first`, and `line__text[first + at__count_i .. last]` \
       runs to the end. An array of more dimensions names each one (R56), in declaration \
       order: a position drops its dimension, a range keeps it, and `all` keeps it whole: \
-      `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first \
-      + 8__count_i]` is a 3 by 5 block, `grid[x: all, y: first + 2__count_i]` a column, \
-      `grid[x: first + 2__count_i, y: all]` a row (`x: first .. last` is written `x: \
-      all`, and naming every dimension `all` is the array itself). On a one-dimensional \
-      array, `x[all]` adds nothing and is refused: the array is `x`. A view is read \
-      where it is written: passed to a parameter with as many dimensions (`b[x:, y:]` \
+      `grid[x: first + 2__count_i .. first + 4__count_i][y: first + 4__count_i .. first \
+      + 8__count_i]` is a 3 by 5 block, `grid[x: all][y: first + 2__count_i]` a column, \
+      `grid[x: first + 2__count_i]` a row (`x: first .. last` is written `x: \
+      all`, and naming every dimension `all` is the array itself). Whole dimensions at the \
+      end are left out, so a row is `grid[x: first + 2__count_i]` and never `grid[x: first + \
+      2__count_i][y: all]`, which is this error with the short form as its fix (LN-1656). \
+      On a one-dimensional array, `x[all]` adds nothing and is refused: the array is `x`. A view is read \
+      where it is written: passed to a parameter with as many dimensions (`b[x:][y:]` \
       for a block, with the same names) or a text method, looped over with `for` (row by \
       row: each item is a row of the view, or an element of a one-dimensional view), \
       compared with `==` / `!=` (same lengths), or copied into an array of its shape on \
       the right of `:=` (into text, where its capacity holds it). A view of a variable's \
       array may be the place of `:=`, which writes the array's elements in place: \
-      `grid[x: first + 2__count_i .. first + 4__count_i, y: first + 4__count_i .. first \
+      `grid[x: first + 2__count_i .. first + 4__count_i][y: first + 4__count_i .. first \
       + 8__count_i] := { all := 0 };`, an array or view of the same shape, or a list \
       when its lengths are constants. A constant in a block may hold a view for the rest \
       of the block (LN-1103): `constant LINE__TEXT := input__text[first + at__count_i .. \
@@ -3015,9 +3054,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0826",
         "`first` or `last` outside an index",
         "`first` and `last` are the first and last positions of what is indexed (R99): \
-      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1__count_i]`, `grid[x: first + i, \
-      y: last]` (each dimension its own), and a view's start, `line__text[last - \
-      (WIDTH__COUNT_I - 1__count_i) .. last]`. `last` is the last position: on an array, \
+      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1__count_i]`, `grid[x: first + \
+      i][y: last]` (each dimension its own), and a view's start, `line__text[last - \
+      WIDTH__COUNT_I + 1__count_i .. last]`. `last` is the last position: on an array, \
       its length minus one; on text, its last character in use (LN-231), since positions \
       are only inside the used part (`.used()` characters of `.capacity()`). They are \
       written only inside the brackets they belong to: they are positions, so a view to \
@@ -3036,7 +3075,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A position is written from an anchor",
         "Every index and every view's start is written relative to an anchor (R99), so \
       there is no 0-or-1 question and the reader sees where counting starts:\n\
-      - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i, y: \
+      - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i][y: \
       first + j]` (each dimension its own, R56);\n\
       - `last`, the last position: `x[last]`, `x[last - 1__count_i]`; in text, the last \
       character in use (`.used()` is no longer an anchor, L0246);\n\
@@ -3052,7 +3091,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       never `x[first + (first + w) - 1__count_i]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.capacity() - 1]` is `x[last]`. A view's \
-      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + (WIDTH__COUNT_I - 1__count_i)]`, but its length is a count. \
+      start is anchored too, `line__text[first + at__count_i .. first + at__count_i + WIDTH__COUNT_I - 1__count_i]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
       a key, so neither has an anchor. Positions that `find` and `index_of` give are \
       `index` values (LN-1013), their own anchor: `line__text[COMMA__INDEX_I + 1__count_i .. last]`, \
@@ -3166,7 +3205,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       LN-1567; a byte is L0835), a bit-pattern literal too wide for its name, a bit pattern stored \
       in a whole number (`x__count_i := LOW_BYTE__BITS32;`; a whole number written in \
       hex carries its name, `constant MASK__COUNT_I := 0xFF__count_i;`, LN-994), or a \
-      single value as an array's starting value (`variable g__count_i[x: 2__count_i, y: \
+      single value as an array's starting value (`variable g__count_i[x: 2__count_i][y: \
       2__count_i] range ? := ZERO__COUNT_I;`: write `{ all := ZERO__COUNT_I }` to fill \
       it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is \
@@ -3468,7 +3507,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       procedure solve(void) {\n\
       \x20   ...\n\
       \x20   solve();        // L0640\n\
-      }\n\n\
+      } end solve;\n\n\
       Compared: C++ forbids using `main` at all (\"shall not be used within a program\"); \
       C and Rust let a program call it, and Ada's main subprogram is an ordinary one.\n\
       Fix: move what both need into a procedure the main procedure calls, and call that \
@@ -4293,7 +4332,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       may change things, so it is never applied this way, and a built-in is not yet. \
       Rust's `map` and Python's `map` take a closure; Ada and C write the loop.\n\
       Fix: declare the function, `function clamped__volts_i(v__volts_i range ..., \
-      limit__volts_i range ...) range ... { ... }`, and pass its name.",
+      limit__volts_i range ...) range ... { ... } end clamped__volts_i;`, and pass its name.",
     ),
     (
         "L0866",

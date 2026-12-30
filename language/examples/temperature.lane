@@ -16,7 +16,7 @@
 // coldest and the hottest air temperatures measured on Earth.
 function warming__kelvin_i(morning__celsius_i range -90__celsius_i .. 60__celsius_i, noon__celsius_i range -90__celsius_i .. 60__celsius_i) range -150__kelvin_i .. 150__kelvin_i {
     return noon__celsius_i - morning__celsius_i;
-}
+} end warming__kelvin_i;
 
 procedure main(void) {
     constant MORNING__CELSIUS_I := -3__celsius_i;
@@ -52,4 +52,4 @@ procedure main(void) {
     write_output("{evening__celsius_i}\n");
     write_output("{flight__seconds_i}\n");
     return;
-}
+} end main;

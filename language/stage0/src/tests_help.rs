@@ -24,7 +24,7 @@ fn codes(src: &str) -> Vec<&'static str> {
 
 /// A program of one procedure, `main`, with `body`.
 fn main_with(body: &str) -> String {
-    format!("procedure main(void) {{\n{body}    return;\n}}\n")
+    format!("procedure main(void) {{\n{body}    return;\n}} end main;\n")
 }
 
 /// `bad` gets `code` (and only errors of that code) with a help holding
@@ -126,9 +126,9 @@ fn text_types_and_numbers_in_help_carry_their_names() {
     let help = diags(bad)[0].help.clone().unwrap_or_default();
     assert!(help.contains("`type word is text[3__count_i];`"), "{help}");
     // LN-1454: a number beside a float is a float.
-    let bad = "function half__metres_f(d__metres_f) {\n    return d__metres_f * 0.5;\n}\n";
+    let bad = "function half__metres_f(d__metres_f) {\n    return d__metres_f * 0.5;\n} end half__metres_f;\n";
     let good =
-        "function half__metres_f(d__metres_f) {\n    return d__metres_f * 0.5__count_f;\n}\n";
+        "function half__metres_f(d__metres_f) {\n    return d__metres_f * 0.5__count_f;\n} end half__metres_f;\n";
     fixes(bad, "L0311", "`0.5__count_f`", good);
     assert_eq!(codes(bad), vec!["L0311"], "no L0305 beside it");
     // LN-1459: a bare hex constant, shown as written.
@@ -192,7 +192,7 @@ fn positions_in_help_are_anchored_and_named() {
     );
     // LN-1456, LN-1464: brackets of their own, as C writes them; the
     // positions in them aren't reported again.
-    let grid = "    variable g__count_i[x: 4__count_i, y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable r__count_i range 0 .. 2__count_i := 1__count_i;\n    variable c__count_i range 0 .. 3__count_i := 1__count_i;\n";
+    let grid = "    variable g__count_i[x: 4__count_i][y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n    variable r__count_i range 0 .. 2__count_i := 1__count_i;\n    variable c__count_i range 0 .. 3__count_i := 1__count_i;\n";
     let bad = main_with(&format!(
         "{grid}    write_output(\"{{g__count_i[r__count_i][c__count_i]}}\");\n"
     ));
@@ -200,8 +200,8 @@ fn positions_in_help_are_anchored_and_named() {
     fixes(
         &bad,
         "L0633",
-        "`g__count_i[x: first + c__count_i, y: first + r__count_i]`",
-        &main_with(&format!("{grid}    write_output(\"{{g__count_i[x: first + c__count_i, y: first + r__count_i]}}\");\n")),
+        "`g__count_i[x: first + c__count_i][y: first + r__count_i]`",
+        &main_with(&format!("{grid}    write_output(\"{{g__count_i[x: first + c__count_i][y: first + r__count_i]}}\");\n")),
     );
     let bad = "constant H__COUNT_I := 3__count_i;\nconstant W__COUNT_I := 4__count_i;\nconstant GRID__FLAG[H__COUNT_I][W__COUNT_I] := { all := false };\n";
     let d = diags(bad);
@@ -211,7 +211,7 @@ fn positions_in_help_are_anchored_and_named() {
             .help
             .as_deref()
             .unwrap_or("")
-            .contains("`GRID__FLAG[x: W__COUNT_I, y: H__COUNT_I]`"),
+            .contains("`GRID__FLAG[x: W__COUNT_I][y: H__COUNT_I]`"),
         "{l0633:#?}"
     );
     // LN-1457, LN-1655: a chain of `+` and `-` goes on without parentheses;
@@ -424,7 +424,7 @@ fn certain_failures_are_reported_when_checking() {
 #[test]
 fn help_names_what_the_caller_wrote_and_what_is_built_in() {
     // LN-1496.
-    let src = "function halved__count_i(n__count_i range 0 .. 100__count_i) range 0 .. 50__count_i\n-- requires (n__count_i rem 2__count_i) == 0;\n{\n    return (n__count_i / 2__count_i).round_toward_zero();\n}\nprocedure main(void) {\n    variable k__count_i range 0 .. 100__count_i := 3__count_i;\n    write_output(\"{halved__count_i(k__count_i)}\");\n    return;\n}\n";
+    let src = "function halved__count_i(n__count_i range 0 .. 100__count_i) range 0 .. 50__count_i\n-- requires (n__count_i rem 2__count_i) == 0;\n{\n    return (n__count_i / 2__count_i).round_toward_zero();\n} end halved__count_i;\nprocedure main(void) {\n    variable k__count_i range 0 .. 100__count_i := 3__count_i;\n    write_output(\"{halved__count_i(k__count_i)}\");\n    return;\n} end main;\n";
     let d = diags(src);
     let l0909 = d.iter().find(|d| d.code == "L0909").expect("L0909");
     assert!(
@@ -439,7 +439,7 @@ fn help_names_what_the_caller_wrote_and_what_is_built_in() {
     let l0710 = d.iter().find(|d| d.code == "L0710").expect("L0710");
     assert!(l0710.message.contains("`byte`") && l0710.message.contains("`index`"));
     // LN-1479: a type that isn't declared.
-    let d = diags("function f__flag(here__point) {\n    return true;\n}\n");
+    let d = diags("function f__flag(here__point) {\n    return true;\n} end f__flag;\n");
     let l0409 = d.iter().find(|d| d.code == "L0409").expect("L0409");
     assert!(
         l0409

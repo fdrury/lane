@@ -18,4 +18,4 @@ procedure check_speed(void) {
         leave context_scan;
     } end scan;
     return;
-}
+} end check_speed;

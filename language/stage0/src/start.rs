@@ -276,21 +276,21 @@ encoding main_status exit_code {
     write_output(\"{n__count_i}\");
     return MISSING__MAIN_STATUS if n__count_i > 1__count_i;
     return SUCCESS__MAIN_STATUS;
-}
+} end checked__main_status;
 
 procedure main__main_status(void) {
     constant TWO__COUNT_I := 2__count_i;
     variable status__main_status := checked__main_status(TWO__COUNT_I);
     return status__main_status;
-}
+} end main__main_status;
 
 procedure failing__main_status(void) {
     return FAILED__MAIN_STATUS;
-}
+} end failing__main_status;
 
 procedure quiet(void) {
     return;
-}
+} end quiet;
 ";
         let recipes = recipe(STATUS);
         assert_eq!(
@@ -309,25 +309,25 @@ procedure quiet(void) {
         let cases = [
             // A function: pure, so it can't be where effects begin.
             (
-                "function answer__count_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n}\n",
+                "function answer__count_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n} end answer__count_i;\n",
                 "answer__count_i",
                 "L0623",
             ),
             // A whole number: there is no built-in exit-status unit (R122).
             (
-                "procedure main__count_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n}\n",
+                "procedure main__count_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n} end main__count_i;\n",
                 "main__count_i",
                 "L0631",
             ),
             // A choice with no `exit_code` encoding.
             (
-                "procedure main__plain_status(void) {\n    return DONE__PLAIN_STATUS;\n}\n",
+                "procedure main__plain_status(void) {\n    return DONE__PLAIN_STATUS;\n} end main__plain_status;\n",
                 "main__plain_status",
                 "L0631",
             ),
             // Parameters.
             (
-                "procedure main(n__count_i range 0 .. 1__count_i) {\n    write_output(\"{n__count_i}\");\n    return;\n}\n",
+                "procedure main(n__count_i range 0 .. 1__count_i) {\n    write_output(\"{n__count_i}\");\n    return;\n} end main;\n",
                 "main",
                 "L0623",
             ),
@@ -368,7 +368,7 @@ procedure quiet(void) {
         );
         // The old built-in unit is gone, and its message says what replaced it.
         let (_, diags) = crate::front_end(
-            "procedure main__exit_status_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n}\n",
+            "procedure main__exit_status_i(void) range 0 .. 1__count_i {\n    return 1__count_i;\n} end main__exit_status_i;\n",
         );
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, "L0710");
@@ -386,7 +386,7 @@ procedure quiet(void) {
     /// The codes of an encoding's problems, in a recipe of its own.
     fn encoding_codes(recipe_source: &str) -> Vec<(&'static str, String)> {
         let (_, diags) = crate::front_end_with(
-            "procedure main(void) {\n    return;\n}\n",
+            "procedure main(void) {\n    return;\n} end main;\n",
             &recipe(recipe_source),
         );
         let errors: Vec<_> = diags
@@ -481,7 +481,7 @@ procedure quiet(void) {
         }
         // Declared in a recipe only, and laid out as a choice is.
         let (_, diags) = crate::front_end_with(
-            "encoding tool_status exit_code {\n    SUCCESS__TOOL_STATUS := 0,\n}\n\nprocedure main(void) {\n    return;\n}\n",
+            "encoding tool_status exit_code {\n    SUCCESS__TOOL_STATUS := 0,\n}\n\nprocedure main(void) {\n    return;\n} end main;\n",
             &[],
         );
         assert!(diags.iter().any(|d| d.code == "L0802"), "{diags:?}");

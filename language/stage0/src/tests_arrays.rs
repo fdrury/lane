@@ -34,7 +34,7 @@ const SHOW: &str =
     "procedure show(shown__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     write_output(\"{shown__count_i}\\n\");
     return;
-}
+} end show;
 ";
 
 /// `main` with `body`, the constants the programs share, and `show`.
@@ -54,12 +54,12 @@ constant LIMIT__COUNT_I := 2__count_i;
 
 function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     return xs__count_i.sum();
-}
+} end total__count_i;
 
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure show_flag(shown__flag) {
     start context_flag if shown__flag {
@@ -70,14 +70,14 @@ procedure show_flag(shown__flag) {
         leave context_flag;
     } end context_flag;
     return;
-}
+} end show_flag;
 
 procedure main(void) {
     variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := 1__count_i };
     variable b__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := TWO__COUNT_I };
     variable c__count_i[N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
-    variable g__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 .. 50__count_i := { all := 1__count_i };
-    variable h__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 .. 50__count_i := { all := TWO__COUNT_I };
+    variable g__count_i[x: TWO__COUNT_I][y: N__COUNT_I] range 0 .. 50__count_i := { all := 1__count_i };
+    variable h__count_i[x: TWO__COUNT_I][y: N__COUNT_I] range 0 .. 50__count_i := { all := TWO__COUNT_I };
     variable hot__flag[N__COUNT_I] := { all := false };
     variable cold__flag[N__COUNT_I] := { all := false };
     a__count_i[first + 1__count_i] := TWO__COUNT_I + TWO__COUNT_I;
@@ -94,8 +94,8 @@ procedure main(void) {
     show(c__count_i.sum());
     g__count_i := g__count_i + h__count_i;
     show(g__count_i.sum());
-    show(g__count_i[x: first, y: all].sum());
-    g__count_i[x: first + 1__count_i, y: all] := g__count_i[x: first, y: all] * b__count_i;
+    show(g__count_i[x: first].sum());
+    g__count_i[x: first + 1__count_i] := g__count_i[x: first] * b__count_i;
     show(g__count_i.maximum());
     c__count_i[first + 1__count_i .. first + TWO__COUNT_I] := a__count_i[first .. first + (TWO__COUNT_I - 1__count_i)] + 1__count_i;
     show(c__count_i[first + 1__count_i]);
@@ -107,7 +107,7 @@ procedure main(void) {
     show_flag(b__count_i.all_of(TWO__COUNT_I));
     show_flag(a__count_i.any_of(LIMIT__COUNT_I));
     return;
-}
+} end main;
 "#;
 
 /// What `ELEMENT_BY_ELEMENT` writes.
@@ -263,14 +263,14 @@ fn shapes_must_match() {
     assert_eq!(run(&late).unwrap_err(), vec!["L1011"]);
     let ranks = program(
         "    variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := 1__count_i };
-    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
+    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
     g__count_i := g__count_i + a__count_i;
 ",
     );
     assert_eq!(codes(&ranks), vec!["L0922"]);
     let names = program(
-        "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
-    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
+        "    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
+    variable h__count_i[row: N__COUNT_I][col: N__COUNT_I] range 0 .. 20__count_i := { all := 0 };
     g__count_i := g__count_i + h__count_i;
 ",
     );
@@ -287,7 +287,7 @@ fn array_operations_stand_in_places() {
         "    start context_x if (a__count_i > 1__count_i) {\n        leave context_x;\n    } end context_x;\n",
     ] {
         let src = format!(
-            "function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {{\n    return xs__count_i.sum();\n}}\n{}",
+            "function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {{\n    return xs__count_i.sum();\n}} end total__count_i;\n{}",
             program(&format!(
                 "    variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := {{ all := 1__count_i }};\n{line}"
             ))
@@ -306,17 +306,17 @@ fn array_operations_stand_in_places() {
 fn overlap_is_refused() {
     let with = |line: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range -100__count_i .. 100__count_i := {{ all := 1__count_i }};\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range -100__count_i .. 100__count_i := {{ all := 1__count_i }};\n{line}"
+            "    variable a__count_i[N__COUNT_I] range -100__count_i .. 100__count_i := {{ all := 1__count_i }};\n    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I] range -100__count_i .. 100__count_i := {{ all := 1__count_i }};\n{line}"
         ))
     };
     for (line, want) in [
         ("    a__count_i := a__count_i + 1__count_i;\n", vec![]),
         ("    a__count_i[first .. first + (TWO__COUNT_I - 1__count_i)] := a__count_i[first .. first + (TWO__COUNT_I - 1__count_i)] - 1__count_i;\n", vec![]),
         ("    a__count_i[first .. first + (TWO__COUNT_I - 1__count_i)] := a__count_i[first + TWO__COUNT_I .. first + TWO__COUNT_I + (TWO__COUNT_I - 1__count_i)] - 1__count_i;\n", vec![]),
-        ("    g__count_i[x: first, y: all] := g__count_i[x: first + 1__count_i, y: all] + 1__count_i;\n", vec![]),
+        ("    g__count_i[x: first] := g__count_i[x: first + 1__count_i] + 1__count_i;\n", vec![]),
         ("    a__count_i[first + 1__count_i .. first + THREE__COUNT_I] := a__count_i[first .. first + (THREE__COUNT_I - 1__count_i)] + 1__count_i;\n", vec!["L0923"]),
         ("    a__count_i[first .. first + (THREE__COUNT_I - 1__count_i)] := a__count_i[first + 1__count_i .. first + THREE__COUNT_I] + 1__count_i;\n", vec!["L0923"]),
-        ("    g__count_i[x: first, y: all] := g__count_i[x: all, y: first] + 1__count_i;\n", vec!["L0923"]),
+        ("    g__count_i[x: first] := g__count_i[x: all][y: first] + 1__count_i;\n", vec!["L0923"]),
         ("    a__count_i := a__count_i - a__count_i[first];\n", vec!["L0924"]),
         ("    a__count_i := a__count_i - a__count_i.capacity();\n", vec![]),
     ] {
@@ -360,7 +360,7 @@ fn kinds_of_elements() {
         vec!["L0818"]
     );
     // A procedure may not take a helper's name (K18).
-    let helper = "procedure sum(void) {\n    return;\n}\n";
+    let helper = "procedure sum(void) {\n    return;\n} end sum;\n";
     assert_eq!(codes(helper), vec!["L0604"]);
 }
 
@@ -374,16 +374,16 @@ constant STEP__COUNT_I := 3__count_i;
 
 function clamped__count_i(value__count_i range 0 .. 100__count_i, limit__count_i range 0 .. 100__count_i) range 0 .. 100__count_i {
     return minimum(value__count_i, limit__count_i);
-}
+} end clamped__count_i;
 
 function doubled__count_i(value__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return value__count_i + value__count_i;
-}
+} end doubled__count_i;
 
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure main(void) {
     variable a__count_i[N__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
@@ -398,7 +398,7 @@ procedure main(void) {
     show(a__count_i[first + 1__count_i .. first + STEP__COUNT_I].each(doubled__count_i).sum());
     show(a__count_i.each(clamped__count_i, CAP__COUNT_I).maximum());
     return;
-}
+} end main;
 "#;
 
 /// What `EACH_ELEMENT` writes.
@@ -409,7 +409,7 @@ fn each_applies_a_function() {
     assert_eq!(run(EACH_ELEMENT).unwrap(), EACH_ELEMENT_OUTPUT);
     let with = |line: &str| {
         format!(
-            "function twice__count_i(v__count_i range 0 .. 10__count_i) range 0 .. 20__count_i {{\n    return v__count_i + v__count_i;\n}}\nprocedure note(v__count_i range 0 .. 10__count_i) {{\n    return;\n}}\n{}",
+            "function twice__count_i(v__count_i range 0 .. 10__count_i) range 0 .. 20__count_i {{\n    return v__count_i + v__count_i;\n}} end twice__count_i;\nprocedure note(v__count_i range 0 .. 10__count_i) {{\n    return;\n}} end note;\n{}",
             program(&format!(
                 "    variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := {{ all := 1__count_i }};\n    variable c__count_i[N__COUNT_I] range 0 .. 20__count_i := {{ all := 1__count_i }};\n{line}"
             ))
@@ -457,21 +457,21 @@ constant COLUMNS__COUNT_I := 3__count_i;
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure main(void) {
-    variable grid__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
-    variable other__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I] range 0 .. 10__count_i := { all := ROWS__COUNT_I };
-    variable wide__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I + 1__count_i] range 0 .. 10__count_i := { all := 1__count_i };
-    other__count_i[row: first, col: last] := COLUMNS__COUNT_I;
-    grid__count_i := grid__count_i + other__count_i[row is x, col is y];
+    variable grid__count_i[x: ROWS__COUNT_I][y: COLUMNS__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
+    variable other__count_i[row: ROWS__COUNT_I][col: COLUMNS__COUNT_I] range 0 .. 10__count_i := { all := ROWS__COUNT_I };
+    variable wide__count_i[row: ROWS__COUNT_I][col: COLUMNS__COUNT_I + 1__count_i] range 0 .. 10__count_i := { all := 1__count_i };
+    other__count_i[row: first][col: last] := COLUMNS__COUNT_I;
+    grid__count_i := grid__count_i + other__count_i[row is x][col is y];
     show(grid__count_i.sum());
-    show(grid__count_i[x: first, y: last]);
-    grid__count_i[x: first, y: all] := grid__count_i[x: first, y: all] - wide__count_i[row: first, col: first + 1__count_i .. first + COLUMNS__COUNT_I];
+    show(grid__count_i[x: first][y: last]);
+    grid__count_i[x: first] := grid__count_i[x: first] - wide__count_i[row: first][col: first + 1__count_i .. first + COLUMNS__COUNT_I];
     show(grid__count_i.sum());
-    show(other__count_i[row is x, col is y].maximum());
+    show(other__count_i[row is x][col is y].maximum());
     return;
-}
+} end main;
 "#;
 
 /// What `RENAMED_VIEWS` writes.
@@ -482,26 +482,26 @@ fn views_rename_their_dimensions() {
     assert_eq!(run(RENAMED_VIEWS).unwrap(), RENAMED_VIEWS_OUTPUT);
     let with = |line: &str| {
         program(&format!(
-            "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 .. 20__count_i := {{ all := 0 }};\n    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 .. 20__count_i := {{ all := 0 }};\n{line}"
+            "    variable g__count_i[x: N__COUNT_I][y: N__COUNT_I] range 0 .. 20__count_i := {{ all := 0 }};\n    variable h__count_i[row: N__COUNT_I][col: N__COUNT_I] range 0 .. 20__count_i := {{ all := 0 }};\n{line}"
         ))
     };
     assert!(codes(&with(
-        "    g__count_i := g__count_i + h__count_i[row is x, col is y];\n"
+        "    g__count_i := g__count_i + h__count_i[row is x][col is y];\n"
     ))
     .is_empty());
     assert!(codes(&with(
-        "    g__count_i := g__count_i + h__count_i[row is x, col: all];\n"
+        "    g__count_i := g__count_i + h__count_i[row is x];\n"
     ))
     .contains(&"L0637"));
     assert_eq!(
         codes(&with(
-            "    g__count_i := g__count_i + h__count_i[col is y, row is x];\n"
+            "    g__count_i := g__count_i + h__count_i[col is y][row is x];\n"
         )),
         vec!["L0639"]
     );
     assert_eq!(
         codes(&with(
-            "    g__count_i := g__count_i + h__count_i[row is x, col is x];\n"
+            "    g__count_i := g__count_i + h__count_i[row is x][col is x];\n"
         )),
         vec!["L0635"]
     );
@@ -548,12 +548,12 @@ fn loops_that_are_array_operations_are_flagged() {
         (
             "    start loop_add if loop_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + loop_add.restarts()];\n        restart loop_add;\n    } end loop_add;\n",
             "L0928",
-            "total__count_i := total__count_i + a__count_i[first .. first + (N__COUNT_I - 1__count_i)].sum();",
+            "total__count_i := total__count_i + a__count_i[first .. first + N__COUNT_I - 1__count_i].sum();",
         ),
         (
             "    start loop_copy if loop_copy.restarts() < N__COUNT_I {\n        c__count_i[first + loop_copy.restarts()] := a__count_i[first + loop_copy.restarts()] + 1__count_i;\n        restart loop_copy;\n    } end loop_copy;\n",
             "L0927",
-            "c__count_i[first .. first + (N__COUNT_I - 1__count_i)] := a__count_i[first .. first + (N__COUNT_I - 1__count_i)] + 1__count_i;",
+            "c__count_i[first .. first + N__COUNT_I - 1__count_i] := a__count_i[first .. first + N__COUNT_I - 1__count_i] + 1__count_i;",
         ),
     ];
     for (lines, code, help) in flagged {

@@ -1265,7 +1265,7 @@ mod tests {
     fn the_printer_shows_operands_types_templates_and_checks() {
         let src =
             "procedure main(void) {\n    variable total__count_i range ? := 1__count_i;\n    \
-                   total__count_i := total__count_i + 1__count_i;\n    return;\n}\n";
+                   total__count_i := total__count_i + 1__count_i;\n    return;\n} end main;\n";
         let (program, diags) = crate::front_end_with(src, &[]);
         assert!(diags.is_empty(), "{diags:?}");
         let ir = super::lower(&program);

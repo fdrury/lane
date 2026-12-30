@@ -79,18 +79,18 @@ const BODY: (&str, &str) = (
     "// Private: the program has its own `helper__count_i`.
 function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i - ZERO_CODE__COUNT_I;
-}
+} end helper__count_i;
 
 function digit_value__count_i(symbol__character) range -1_000_000_000__count_i .. 1_000_000_000__count_i
 -- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 {
     return helper__count_i(character_code(symbol__character));
-}
+} end digit_value__count_i;
 
 procedure greet(void) {
     write_output(\"{DIGIT_LIMIT__COUNT_I}\\n\");
     return;
-}
+} end greet;
 
 function point_of__parsed_point(line__text[]) {
     constant COMMA__INDEX_I_N := line__text.find(\",\");
@@ -103,7 +103,7 @@ function point_of__parsed_point(line__text[]) {
         x__count_i := digit_value__count_i(line__text[first]),
         y__count_i := digit_value__count_i(line__text[COMMA__INDEX_I_N + 1__count_i]),
     });
-}
+} end point_of__parsed_point;
 ",
 );
 
@@ -113,7 +113,7 @@ constant PROGRAM_OFFSET__COUNT_I := 1_000__count_i;
 
 function helper__count_i(x__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {
     return x__count_i + PROGRAM_OFFSET__COUNT_I;
-}
+} end helper__count_i;
 
 procedure show(line__text[]) {
     constant LINE__PARSED_POINT := point_of__parsed_point(line__text);
@@ -133,7 +133,7 @@ procedure show(line__text[]) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure main(void) {
     variable limit__count_i[DIGIT_LIMIT__COUNT_I] range ? := { all := 0 };
@@ -147,7 +147,7 @@ procedure main(void) {
     show(\"34\");
     show(\"3,\");
     return;
-}
+} end main;
 ";
 
 fn project(name: &str, main: &str) -> Project {
@@ -321,7 +321,7 @@ fn unused_imports_and_clashes_are_errors() {
 fn import_cycles_are_named() {
     let a = (
         "a/one.lane",
-        "use local a::two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return two__count_i();\n}\n",
+        "use local a::two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return two__count_i();\n} end one__count_i;\n",
     );
     let a_spec = (
         "a/one.liner",
@@ -329,7 +329,7 @@ fn import_cycles_are_named() {
     );
     let b = (
         "a/two.lane",
-        "use local a::one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return one__count_i();\n}\n",
+        "use local a::one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return one__count_i();\n} end two__count_i;\n",
     );
     let b_spec = (
         "a/two.liner",
@@ -337,7 +337,7 @@ fn import_cycles_are_named() {
     );
     let main = (
         "main.lane",
-        "use local a::one { one__count_i };\nprocedure main(void) {\n    write_output(one__count_i());\n    write_output(\"\\n\");\n    return;\n}\n",
+        "use local a::one { one__count_i };\nprocedure main(void) {\n    write_output(one__count_i());\n    write_output(\"\\n\");\n    return;\n} end main;\n",
     );
     let p = Project::new("cycle", &[BAKERY, a, a_spec, b, b_spec, main]);
     let err = p.check("");
@@ -354,7 +354,7 @@ fn import_cycles_are_named() {
 #[test]
 fn shared_constants_and_named_dimensions_cross_a_boundary() {
     let spec = "constant SIDE__COUNT_I := 2__count_i;
-constant SQUARE__COUNT_I[x: 2__count_i, y: 2__count_i] := {
+constant SQUARE__COUNT_I[x: 2__count_i][y: 2__count_i] := {
     {
         1__count_i,
         2__count_i,
@@ -364,23 +364,23 @@ constant SQUARE__COUNT_I[x: 2__count_i, y: 2__count_i] := {
         4__count_i,
     },
 };
-function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i;
+function corner__count_i(grid__count_i[x:][y:] range 0 .. 9__count_i) range 0 .. 9__count_i;
 ";
-    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 9__count_i {
-    return grid__count_i[x: last, y: first];
-}
+    let body = "function corner__count_i(grid__count_i[x:][y:] range 0 .. 9__count_i) range 0 .. 9__count_i {
+    return grid__count_i[x: last][y: first];
+} end corner__count_i;
 ";
     let main = "use local common::grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
 
 procedure main(void) {
-    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 .. 9__count_i := SQUARE__COUNT_I;
+    variable grid__count_i[x: SIDE__COUNT_I][y: SIDE__COUNT_I] range 0 .. 9__count_i := SQUARE__COUNT_I;
     write_output(\"{SIDE__COUNT_I} \");
     write_output(\"{corner__count_i(grid__count_i)}\");
     write_output(\" \");
-    write_output(\"{SQUARE__COUNT_I[x: first, y: last]}\");
+    write_output(\"{SQUARE__COUNT_I[x: first][y: last]}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
     let files = |name, spec: &str, body: &str, main: &str| {
         Project::new(
@@ -399,13 +399,13 @@ procedure main(void) {
     // The importer's array names other dimensions.
     let turned = main
         .replace("grid__count_i[x: SIDE", "grid__count_i[y: SIDE")
-        .replace(", y: SIDE__COUNT_I] range", ", x: SIDE__COUNT_I] range");
+        .replace("][y: SIDE__COUNT_I] range", "][x: SIDE__COUNT_I] range");
     let p = files("shared_turned", spec, body, &turned);
     let err = p.check("app");
     assert!(err.contains("[L0637]"), "{err}");
     // The body names its parameter's dimensions differently.
-    let other = body.replace("grid__count_i[x:, y:]", "grid__count_i[a:, b:]");
-    let other = other.replace("[x: last, y: first]", "[a: last, b: first]");
+    let other = body.replace("grid__count_i[x:][y:]", "grid__count_i[a:][b:]");
+    let other = other.replace("[x: last][y: first]", "[a: last][b: first]");
     let p = files("shared_spec_names", spec, &other, main);
     let err = p.check("app");
     assert!(
@@ -505,7 +505,7 @@ procedure main(void) {
     };
     write_output(\"{p__point.y__count_i}\\n\");
     return;
-}
+} end main;
 ";
     let p = Project::new("below", &[BAKERY, TYPES, ("deep/er/main.lane", main)]);
     let (out, err, code) = p.lane("deep/er", &["run", "main.lane", "--main", "main"]);
@@ -524,7 +524,7 @@ fn set_orders_cross_a_module_boundary() {
     return if LARGEST__COUNT_I_N is null;
     write_output(\"{LARGEST__COUNT_I_N}\\n\");
     return;
-}
+} end show_largest;
 ";
     let main = "use local common::sets { show_largest };
 
@@ -538,7 +538,7 @@ procedure main(void) {
     };
     show_largest(values__count_i_set);
     return;
-}
+} end main;
 ";
     let p = Project::new(
         "set_orders",
@@ -614,7 +614,7 @@ function turned_right__heading(facing__heading);
 
 function turned_right__heading(facing__heading) {
     return RIGHT_OF__HEADING[facing__heading];
-}
+} end turned_right__heading;
 ";
     let main = "use local common::turns { heading, STEP_X__COUNT_I, turned_right__heading };
 
@@ -624,7 +624,7 @@ procedure main(void) {
     write_output(\"{STEP_X__COUNT_I[turned_right__heading(NORTH__HEADING)]}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
     let files = |name, main: &str| {
         Project::new(
@@ -691,7 +691,7 @@ fn an_imported_item_may_be_renamed_with_as() {
         ),
         (
             "common/twice.lane",
-            "use local common::parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 99__count_i {\n    return x__count_i * TEN__COUNT_I;\n}\n",
+            "use local common::parsing { DIGIT_LIMIT__COUNT_I as TEN__COUNT_I };\n\nfunction twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 99__count_i {\n    return x__count_i * TEN__COUNT_I;\n} end twice__count_i;\n",
         ),
     ];
     let files = |main: &str, name: &str| {
@@ -821,14 +821,14 @@ procedure verdict__verdict(passed__flag);
     return PASSED__VERDICT if passed__flag;
     write_output(\"FAILED\\n\");
     return FAILED__VERDICT;
-}
+} end verdict__verdict;
 ";
     let main = "use local common::answers { verdict__verdict, verdict };
 
 procedure check__verdict(void) {
     variable v__verdict := verdict__verdict(false);
     return v__verdict;
-}
+} end check__verdict;
 "
     .to_string();
     let files = |main: &str, spec: &str| -> Vec<(String, String)> {
@@ -935,7 +935,7 @@ function numbers_of__parsed_numbers(line__text[]) {
         restart loop_each;
     } end loop_each;
     return NUMBERS__PARSED_NUMBERS(found__count_i_set);
-}
+} end numbers_of__parsed_numbers;
 ";
     let main = "use local common::numbers { numbers_of__parsed_numbers, parsed_numbers };
 
@@ -952,13 +952,13 @@ procedure show(line__text[]) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure main(void) {
     show(\"31415\");
     show(\"3x\");
     return;
-}
+} end main;
 ";
     let p = Project::new(
         "payload_module",

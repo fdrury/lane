@@ -223,7 +223,7 @@ procedure main(void) {
     write_output("{SEVEN__COUNT_I:signed} {NEGATIVE__COUNT_I:signed} [{SEVEN__COUNT_I:column}] [{SEVEN__COUNT_I:left}]\n");
     write_output("{FREEZING__CELSIUS_I:fahrenheit} {BOILING__CELSIUS_I:fahrenheit} {COLD__CELSIUS_I:fahrenheit}\n");
     return;
-}
+} end main;
 "#;
 
 #[test]
@@ -259,7 +259,7 @@ procedure main(void) {
     write_output("{SMALLEST__COUNT_F:many} [{NINES__COUNT_F:table}] [{TINY__COUNT_F:table}]\n");
     write_output("{BIG__COUNT_F:even}\n");
     return;
-}
+} end main;
 "#;
 
 #[test]
@@ -302,7 +302,7 @@ procedure main(void) {
     write_output("{BIG__COUNT_I:report} {FOUR__COUNT_I:report} {LOWEST__COUNT_I:report} {TOTAL__CENTS_I:report_money}\n");
     write_output("[{PI__COUNT_F:swiss}] {PI__COUNT_F:underscored} {SMALL__COUNT_I:spaced} {BIG__COUNT_I:spaced}\n");
     return;
-}
+} end main;
 "#;
 
 /// LN-961: a format's `separator` goes between the groups, and only the
@@ -324,7 +324,7 @@ procedure main(void) {
     variable padded__text[10__count_i] := "ab";
     write_output("[{NAME__TEXT:column}] [{NAME__TEXT:left}] [{NAME__TEXT:right_text}] [{letter__character:column}] [{padded__text:right_text}] [{BRACE__CHARACTER:left}]\n");
     return;
-}
+} end main;
 "#;
 
 #[test]
@@ -344,7 +344,7 @@ constant NAME__TEXT := "Lane";
 procedure tell(line__text[]) {
     write_output("({line__text})\n");
     return;
-}
+} end tell;
 
 procedure main(void) {
     variable amount__cents_i range -100_000__cents_i .. 100_000__cents_i := SMALL__CENTS_I;
@@ -358,7 +358,7 @@ procedure main(void) {
     write_output("[{short__text}]\n");
     tell("{amount__cents_i:signed}{letter__character:column}");
     return;
-}
+} end main;
 "#;
 
 #[test]
@@ -373,24 +373,24 @@ fn formatted_holes_used_as_values() {
 fn a_formatted_literal_is_as_long_as_its_longest_text() {
     // A converted number counts its range converted: 1_000_000.00 is 12.
     // Longer than where it is stored, it is checked when it runs (LN-232).
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000__cents_i := 1__cents_i;\n    variable t__text[11__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 100_000_000__cents_i := 1__cents_i;\n    variable t__text[11__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n} end main;\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     let fits = src.replace("t__text[11__count_i]", "t__text[13__count_i]");
     assert!(codes(&fits).is_empty(), "{:#?}", diags(&fits));
     // With no range, 39 digits (LN-964).
-    let src = "procedure main(void) {\n    variable n__cents_i range ? := 1__cents_i;\n    variable t__text[40__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range ? := 1__cents_i;\n    variable t__text[40__count_i] := \"{n__cents_i:money}\";\n    write_output(\"{t__text}\");\n    return;\n} end main;\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
     // Text keeps its capacity, or the width if wider.
-    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[8__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[8__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n} end main;\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
-    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[7__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__text[3__count_i] := \"ab\";\n    variable t__text[7__count_i] := \"{n__text:column}\";\n    write_output(\"{t__text}\");\n    return;\n} end main;\n";
     assert!(codes(src).is_empty(), "{:#?}", diags(src));
 }
 
 /// The one diagnostic of a hole in a small program.
 fn one(decl: &str, hole: &str) -> Diagnostic {
     let src = format!(
-        "procedure main(void) {{\n{decl}    write_output(\"{hole}\\n\");\n    return;\n}}\n"
+        "procedure main(void) {{\n{decl}    write_output(\"{hole}\\n\");\n    return;\n}} end main;\n"
     );
     let d = diags(&src);
     assert_eq!(d.len(), 1, "{hole}: {d:#?}");
@@ -412,7 +412,7 @@ fn a_hole_names_a_format_the_bakery_declares() {
     );
     assert!(d.help.unwrap().contains("declares `money`"));
     // No bakery at all.
-    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n    write_output(\"{n__count_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__count_i range 0 .. 9__count_i := 1__count_i;\n    write_output(\"{n__count_i:money}\");\n    return;\n} end main;\n";
     let d = crate::front_end_with(src, &[]).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(d[0].help.as_deref().unwrap().contains("lane.bakery"));
@@ -488,7 +488,7 @@ fn digits_are_never_cut_without_a_rounding() {
     assert!(d.is_empty());
     let check = |decl: &str, hole: &str| {
         let src = format!(
-            "procedure main(void) {{\n{decl}    write_output(\"{hole}\");\n    return;\n}}\n"
+            "procedure main(void) {{\n{decl}    write_output(\"{hole}\");\n    return;\n}} end main;\n"
         );
         crate::front_end_formats(&src, &recipes(), &b.formats)
             .1
@@ -513,7 +513,7 @@ fn digits_are_never_cut_without_a_rounding() {
 
 #[test]
 fn lane_ir_names_the_format() {
-    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 9__cents_i := 1__cents_i;\n    write_output(\"{n__cents_i:money}\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable n__cents_i range 0 .. 9__cents_i := 1__cents_i;\n    write_output(\"{n__cents_i:money}\");\n    return;\n} end main;\n";
     let (program, d) = crate::front_end_formats(src, &recipes(), &formats());
     assert!(d.is_empty(), "{d:#?}");
     let ir = crate::ir::lower(&program);
