@@ -56,6 +56,36 @@ pub enum Val {
     /// The element a block RAM read gives one clock cycle later: the
     /// value of its read register when the next cycle starts.
     Pending(u32),
+    /// A task's connection (a shared value or a channel), by its index in
+    /// the system's connections: known when compiling, so no wire.
+    Conn(u32),
+}
+
+/// A connection a task's step names, as the step's module sees it
+/// (design notes 13.12): its name and its item's interval.
+#[derive(Clone, Debug)]
+pub struct ConnIn {
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// An output of a step's module that says what the job does to a
+/// connection this cycle: a publication of a shared value (one a cycle,
+/// the last wins), or the `slot`-th item sent on a channel this cycle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventPort {
+    pub conn: u32,
+    pub send: bool,
+    pub slot: u32,
+    pub kind: Kind,
+}
+
+/// A publication or a send a path makes this cycle.
+#[derive(Clone, Debug)]
+struct Ev {
+    port: u32,
+    en: N,
+    data: N,
 }
 
 /// A block RAM (design notes 13.12): an array of at least
@@ -133,6 +163,8 @@ pub enum ParamIn {
         /// Held in block RAM.
         ram: bool,
     },
+    /// A task's connection, by its index in the system's connections.
+    Conn(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -152,6 +184,8 @@ struct St {
     writes: Vec<MemWrite>,
     /// Registers of an added state set on the way into it.
     sets: Vec<(RegKey, N)>,
+    /// The publications and sends made on the path this cycle.
+    events: Vec<Ev>,
 }
 
 impl St {
@@ -220,6 +254,9 @@ pub struct Seg {
     /// Each block RAM written this cycle: the memory, the write enable,
     /// the address and the data.
     pub mem_writes: Vec<(u32, N, N, N)>,
+    /// Each publication or send this cycle: its port (in
+    /// `Machine::events`), its enable, and its value.
+    pub events: Vec<(u32, N, N)>,
 }
 
 /// The machine: the entry's segment (run when `start__flag` is set) and
@@ -241,13 +278,18 @@ pub struct Machine {
     pub unrolled: Vec<String>,
     /// The divisions given a divider of one bit a cycle, in words.
     pub serial: Vec<String>,
+    /// A step's outputs for publications and sends.
+    pub events: Vec<EventPort>,
+    /// Inputs a step reads besides its parameters (`latest` of a shared
+    /// value, `release_time()`), numbered after them: names and intervals.
+    pub extra_inputs: Vec<(String, Kind)>,
 }
 
 /// What one segment's run found.
 #[derive(Default)]
 struct SegOut {
     trans: Vec<(N, Vec<u32>, St)>,
-    rets: Vec<(N, Val, Vec<MemWrite>)>,
+    rets: Vec<(N, Val, Vec<MemWrite>, Vec<Ev>)>,
     faults: Vec<N>,
     /// Each block RAM read issued: the path's condition, the memory and
     /// the address.
@@ -268,13 +310,15 @@ pub enum Shape {
     Mem(u32),
     /// A block RAM's read, read from its read register.
     Pending(u32),
+    /// A task's connection: no registers.
+    Conn(u32),
 }
 
 /// Every single value a value holds, in order: an array's elements row by
 /// row, a record's fields in declaration order (each flattened).
 pub fn leaves(v: &Val, out: &mut Vec<N>) {
     match v {
-        Val::Undef | Val::Mem(_) | Val::Pending(_) => {}
+        Val::Undef | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {}
         Val::S(n) => out.push(*n),
         Val::Arr(e, _) => out.extend(e.iter()),
         Val::Rec(_, fs) => fs.iter().for_each(|f| leaves(f, out)),
@@ -323,6 +367,13 @@ pub struct Ctx<'a> {
     serial: Vec<String>,
     /// What can't be built, found where no refusal can be returned.
     bad: Option<Refusal>,
+    /// A task's step: its connections, and the first input after its
+    /// parameters'.
+    conns: Vec<ConnIn>,
+    first_input: u32,
+    tasks: bool,
+    event_ports: Vec<EventPort>,
+    extra_inputs: Vec<(String, Kind)>,
 }
 
 /// The most passes of unrolled loops one cycle runs.
@@ -464,6 +515,111 @@ impl<'a> Ctx<'a> {
             unroll_counts: BTreeMap::new(),
             serial: Vec::new(),
             bad: None,
+            conns: Vec::new(),
+            first_input: 0,
+            tasks: false,
+            event_ports: Vec::new(),
+            extra_inputs: Vec::new(),
+        }
+    }
+
+    /// Makes this the machine of a task's step: `conns` are the system's
+    /// connections, and the step's own inputs are numbered from
+    /// `first_input`.
+    pub fn for_step(&mut self, conns: Vec<ConnIn>, first_input: u32) {
+        self.conns = conns;
+        self.first_input = first_input;
+        self.tasks = true;
+    }
+
+    /// An input the step reads besides its parameters, by name.
+    fn extra_input(&mut self, name: &str, kind: Kind) -> N {
+        let k = match self.extra_inputs.iter().position(|(n, _)| n == name) {
+            Some(k) => k,
+            None => {
+                self.extra_inputs.push((name.to_string(), kind));
+                self.extra_inputs.len() - 1
+            }
+        };
+        self.g.input(self.first_input + k as u32, kind)
+    }
+
+    /// A publication (the last of a cycle wins) or a send (each its own
+    /// slot, in order) on the path.
+    fn event(&mut self, st: &mut St, conn: u32, send: bool, v: N) {
+        let kind = self.conns[conn as usize].kind;
+        let data = self.g.narrow(v, kind);
+        let slot = if send {
+            st.events
+                .iter()
+                .filter(|e| {
+                    let p = &self.event_ports[e.port as usize];
+                    p.conn == conn && p.send
+                })
+                .count() as u32
+        } else {
+            0
+        };
+        let want = EventPort {
+            conn,
+            send,
+            slot,
+            kind,
+        };
+        let port = match self.event_ports.iter().position(|p| *p == want) {
+            Some(p) => p as u32,
+            None => {
+                self.event_ports.push(want);
+                self.event_ports.len() as u32 - 1
+            }
+        };
+        let en = self.g.flag(true);
+        if let Some(e) = st.events.iter_mut().find(|e| e.port == port) {
+            e.en = en;
+            e.data = data;
+            return;
+        }
+        st.events.push(Ev { port, en, data });
+    }
+
+    /// A task built-in in a step: `latest`, `release_time`, `publish` and
+    /// `send`. Gives the value, if the built-in gives one.
+    fn task_builtin(
+        &mut self,
+        st: &mut St,
+        name: &str,
+        args: &[Val],
+        pc: u32,
+    ) -> Result<Option<Val>, Refusal> {
+        let conn = |a: Option<&Val>| match a {
+            Some(Val::Conn(c)) => Some(*c),
+            _ => None,
+        };
+        match name {
+            "latest" => {
+                let Some(c) = conn(args.first()) else {
+                    return Err(self.unsupported_op(pc, "`latest` of this value"));
+                };
+                let ci = &self.conns[c as usize];
+                let (n, k) = (ci.name.clone(), ci.kind);
+                Ok(Some(Val::S(self.extra_input(&n, k))))
+            }
+            "release_time" => {
+                let k = Kind::Num(0, i128::from(i64::MAX));
+                Ok(Some(Val::S(self.extra_input("release_time", k))))
+            }
+            "publish" | "send" => {
+                let (Some(c), Some(Val::S(v))) = (conn(args.first()), args.get(1)) else {
+                    return Err(self.unsupported_op(pc, &format!("`{name}` of this value")));
+                };
+                self.event(st, c, name == "send", *v);
+                Ok(None)
+            }
+            _ => Err(self.refuse(
+                pc,
+                "L1201",
+                format!("the built-in `{name}` is not supported on the FPGA target"),
+            )),
         }
     }
 
@@ -523,9 +679,11 @@ impl<'a> Ctx<'a> {
                             elems.extend(e.iter());
                             inner = Some(d.to_vec());
                         }
-                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
-                            return Err(self.unsupported_value(pc))
-                        }
+                        Val::Undef
+                        | Val::Rec(..)
+                        | Val::Mem(_)
+                        | Val::Pending(_)
+                        | Val::Conn(_) => return Err(self.unsupported_value(pc)),
                     }
                 }
                 let mut dims = vec![items.len()];
@@ -561,6 +719,7 @@ impl<'a> Ctx<'a> {
             frames: Vec::new(),
             writes: Vec::new(),
             sets: Vec::new(),
+            events: Vec::new(),
         };
         let mut out = SegOut::default();
         while pc < prog.init_end {
@@ -611,7 +770,11 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => ok = false,
+                            Val::Undef
+                            | Val::Rec(..)
+                            | Val::Mem(_)
+                            | Val::Pending(_)
+                            | Val::Conn(_) => ok = false,
                         }
                     }
                     let mut dims = vec![*n as usize];
@@ -864,6 +1027,37 @@ impl<'a> Ctx<'a> {
             };
             out.writes.push(MemWrite { m, en, addr, data });
         }
+        // Publications and sends: enabled where a path made one, the
+        // value of the path that did.
+        let mut ports: Vec<u32> = sts
+            .iter()
+            .flat_map(|s| s.events.iter().map(|e| e.port))
+            .collect();
+        ports.sort();
+        ports.dedup();
+        out.events.clear();
+        for port in ports {
+            let off = self.g.flag(false);
+            let mut ens = Vec::new();
+            let mut cs = Vec::new();
+            let mut datas = Vec::new();
+            for s in &sts {
+                match s.events.iter().find(|e| e.port == port) {
+                    Some(e) => {
+                        ens.push(Val::S(e.en));
+                        cs.push(s.cond);
+                        datas.push(Val::S(e.data));
+                    }
+                    None => ens.push(Val::S(off)),
+                }
+            }
+            let (Val::S(en), Val::S(data)) =
+                (self.merge_vals(&conds, &ens), self.merge_vals(&cs, &datas))
+            else {
+                unreachable!()
+            };
+            out.events.push(Ev { port, en, data });
+        }
         // Registers set on the way into an added state.
         let mut keys: Vec<RegKey> = sts
             .iter()
@@ -961,6 +1155,16 @@ impl<'a> Ctx<'a> {
                         code: "L1207",
                         span: Span::default(),
                         message: "two paths meet with different block RAM arrays in one place, which the FPGA target can't choose between".to_string(),
+                    });
+                }
+                (*last).clone()
+            }
+            Val::Conn(_) => {
+                if self.bad.is_none() {
+                    self.bad = Some(Refusal {
+                        code: "L1201",
+                        span: Span::default(),
+                        message: "two paths meet with different connections in one place, which the FPGA target can't choose between".to_string(),
                     });
                 }
                 (*last).clone()
@@ -1078,6 +1282,7 @@ impl<'a> Ctx<'a> {
             Val::Rec(r, fs) => Shape::Rec(*r, fs.iter().map(|f| self.shape(f)).collect()),
             Val::Mem(m) => Shape::Mem(*m),
             Val::Pending(m) => Shape::Pending(*m),
+            Val::Conn(c) => Shape::Conn(*c),
         }
     }
 
@@ -1137,6 +1342,7 @@ impl<'a> Ctx<'a> {
             frames,
             writes: Vec::new(),
             sets: Vec::new(),
+            events: Vec::new(),
         }
     }
 
@@ -1181,6 +1387,7 @@ impl<'a> Ctx<'a> {
                 let kind = self.mems[*m as usize].kind;
                 Val::S(self.g.mem_data(*m, kind))
             }
+            Shape::Conn(c) => Val::Conn(*c),
         }
     }
 
@@ -1220,6 +1427,8 @@ impl<'a> Ctx<'a> {
             self.micro_kinds.clear();
             self.unroll_counts.clear();
             self.serial.clear();
+            self.event_ports.clear();
+            self.extra_inputs.clear();
             self.init_globals()?;
             let m = self.build()?;
             last = Some(m);
@@ -1294,6 +1503,7 @@ impl<'a> Ctx<'a> {
             }],
             writes: Vec::new(),
             sets: Vec::new(),
+            events: Vec::new(),
         };
         let mut keys: Vec<Vec<u32>> = Vec::new();
         let mut layouts: Vec<Layout> = Vec::new();
@@ -1340,6 +1550,8 @@ impl<'a> Ctx<'a> {
                 .map(|(name, n)| format!("`{name}`, {n} passes"))
                 .collect(),
             serial: self.serial.clone(),
+            events: self.event_ports.clone(),
+            extra_inputs: self.extra_inputs.clone(),
         })
     }
 
@@ -1555,6 +1767,7 @@ impl<'a> Ctx<'a> {
     fn param_val(&mut self, p: &ParamIn) -> Val {
         match p {
             ParamIn::Scalar(k, kind) => Val::S(self.g.input(*k, *kind)),
+            ParamIn::Conn(c) => Val::Conn(*c),
             ParamIn::Record(r, fields) => {
                 let fs = fields.iter().map(|f| self.param_val(f)).collect();
                 Val::Rec(*r, Rc::new(fs))
@@ -1663,13 +1876,13 @@ impl<'a> Ctx<'a> {
             fault = self.g.or(fault, *f);
         }
         let mut done = self.g.flag(false);
-        for (c, _, _) in &out.rets {
+        for (c, _, _, _) in &out.rets {
             done = self.g.or(done, *c);
         }
         let mut result = Vec::new();
         if !out.rets.is_empty() {
-            let conds: Vec<N> = out.rets.iter().map(|(c, _, _)| *c).collect();
-            let vals: Vec<Val> = out.rets.iter().map(|(_, v, _)| v.clone()).collect();
+            let conds: Vec<N> = out.rets.iter().map(|(c, _, _, _)| *c).collect();
+            let vals: Vec<Val> = out.rets.iter().map(|(_, v, _, _)| v.clone()).collect();
             let merged = self.merge_vals(&conds, &vals);
             self.result_shape = self.shape(&merged);
             if let Val::Mem(m) = merged {
@@ -1692,13 +1905,18 @@ impl<'a> Ctx<'a> {
         }
         // Block RAM writes, from every path that leaves the cycle.
         let mut write_cands: BTreeMap<u32, Vec<(N, N, N)>> = BTreeMap::new();
-        for (c, _, ws) in &out.rets {
+        let mut event_cands: BTreeMap<u32, Vec<(N, N)>> = BTreeMap::new();
+        for (c, _, ws, evs) in &out.rets {
             for w in ws {
                 let en = self.g.and(*c, w.en);
                 write_cands
                     .entry(w.m)
                     .or_default()
                     .push((en, w.addr, w.data));
+            }
+            for e in evs {
+                let en = self.g.and(*c, e.en);
+                event_cands.entry(e.port).or_default().push((en, e.data));
             }
         }
         // Group the transitions by where they go.
@@ -1725,6 +1943,10 @@ impl<'a> Ctx<'a> {
                     .entry(w.m)
                     .or_default()
                     .push((en, w.addr, w.data));
+            }
+            for e in &st.events {
+                let en = self.g.and(st.cond, e.en);
+                event_cands.entry(e.port).or_default().push((en, e.data));
             }
             for (rk, n) in &st.sets {
                 let id = self.reg(rk.clone(), Some(self.g.kind(*n)));
@@ -1775,6 +1997,20 @@ impl<'a> Ctx<'a> {
             let data = self.g.narrow(data, kind);
             mem_writes.push((m, we, addr, data));
         }
+        let mut events = Vec::new();
+        for (port, cs) in event_cands {
+            let mut en = self.g.flag(false);
+            for (e, _) in &cs {
+                en = self.g.or(en, *e);
+            }
+            let (_, mut data) = *cs.last().unwrap();
+            for (e, d) in cs.iter().rev().skip(1) {
+                data = self.g.mux(*e, *d, data);
+            }
+            let kind = self.event_ports[port as usize].kind;
+            let data = self.g.narrow(data, kind);
+            events.push((port, en, data));
+        }
         Ok(Seg {
             next,
             updates,
@@ -1783,6 +2019,7 @@ impl<'a> Ctx<'a> {
             fault,
             reads,
             mem_writes,
+            events,
         })
     }
 
@@ -2440,7 +2677,7 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
+                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {
                                 return Err(self.unsupported_op(pc, "an array of records"))
                             }
                         }
@@ -2476,7 +2713,7 @@ impl<'a> Ctx<'a> {
                             dims.extend(d.iter());
                             (all, dims)
                         }
-                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) => {
+                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {
                             return Err(self.unsupported_op(pc, "this fill"))
                         }
                     };
@@ -2571,7 +2808,9 @@ impl<'a> Ctx<'a> {
                 }
                 Op::Call(f, argc, _) => {
                     let callee = &prog.funcs[f as usize];
-                    if callee.is_procedure {
+                    // A step may call procedures (that publish or send);
+                    // what they can't do on the target is refused there.
+                    if callee.is_procedure && !self.tasks {
                         return Err(self.refuse(
                             pc,
                             "L1201",
@@ -2609,6 +2848,17 @@ impl<'a> Ctx<'a> {
                     work.entry(st.key()).or_default().push(st);
                     return Ok(());
                 }
+                Op::CallBuiltin(Builtin::Task(k), argc) if self.tasks => {
+                    let mut args = Vec::new();
+                    for _ in 0..argc {
+                        args.push(st.pop());
+                    }
+                    args.reverse();
+                    let name = crate::builtins::TASK_BUILTINS[k as usize];
+                    if let Some(v) = self.task_builtin(&mut st, name, &args, pc)? {
+                        st.push(v);
+                    }
+                }
                 Op::CallBuiltin(b, argc) => {
                     let mut args = Vec::new();
                     for _ in 0..argc {
@@ -2625,7 +2875,8 @@ impl<'a> Ctx<'a> {
                         Val::Undef
                     };
                     if st.frames.len() == 1 {
-                        out.rets.push((st.cond, v, st.writes.clone()));
+                        out.rets
+                            .push((st.cond, v, st.writes.clone(), st.events.clone()));
                         return Ok(());
                     }
                     let callee = st.frames.pop().unwrap();

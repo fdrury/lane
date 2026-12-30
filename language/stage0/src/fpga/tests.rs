@@ -1735,9 +1735,383 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
 #[test]
 fn every_fpga_code_is_explained() {
     for code in [
-        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206", "L1207", "L1208",
+        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206", "L1207", "L1208", "L1209",
     ] {
         let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code}"));
         assert!(text.contains("FPGA"), "{code}");
+    }
+}
+
+// Tasks as processes (design notes 11.1 and 13.12): a program's tasks
+// run on the VM by a test program's scenario, and as the circuit, with
+// the scenario's outside values set on the ports at the same instants;
+// what the watched shared values become, and when, must match.
+
+const TASK_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+";
+
+/// A project of its own: the bakery, the recipe, `sys.lane`, and the
+/// test program `test.lane` whose scenario is `scenario`.
+fn task_project(name: &str, bakery: &str, source: &str, test: &str) -> Dir {
+    let dir = Dir::new(name);
+    let programs = "program sys {\n    clock: release_microseconds,\n}\n\nprogram test {\n    tests: sys,\n    main: scenario,\n}\n";
+    std::fs::write(dir.0.join("lane.bakery"), format!("{programs}\n{bakery}")).unwrap();
+    std::fs::write(dir.0.join("sys.recipe"), TASK_RECIPE).unwrap();
+    std::fs::write(dir.0.join("sys.lane"), source).unwrap();
+    std::fs::write(dir.0.join("test.lane"), test).unwrap();
+    dir
+}
+
+fn loaded_ok(path: &std::path::Path) -> crate::project::Loaded {
+    let text = std::fs::read_to_string(path).unwrap();
+    let l = crate::project::load(path, &text).unwrap();
+    assert!(
+        !l.diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error),
+        "{:#?}",
+        l.diags
+    );
+    l
+}
+
+/// What the scenario writes on the VM.
+fn scenario_on_vm(dir: &Dir) -> String {
+    let l = loaded_ok(&dir.0.join("test.lane"));
+    let system = l.system.as_ref().unwrap();
+    let mut out = Vec::new();
+    let process = crate::process::Process::new(
+        Vec::new(),
+        Box::new(std::io::empty()),
+        Box::new(std::io::sink()),
+    );
+    crate::tasks::run::run_scenario(
+        &l.program,
+        system,
+        "scenario",
+        std::env::temp_dir(),
+        &mut out,
+        process,
+    )
+    .unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn system_design(dir: &Dir) -> Result<system::SystemDesign, Refusal> {
+    let l = loaded_ok(&dir.0.join("sys.lane"));
+    let ir = crate::ir::lower(&l.program);
+    system::synthesize_system(
+        &l.program,
+        &ir,
+        l.system.as_ref().unwrap(),
+        "sys.lane",
+        &Options::default(),
+    )
+}
+
+/// The system on the circuit: reset, then `end` ticks of
+/// `cycles_per_tick` clock cycles each, with `outside` values (time,
+/// connection, value) set before their instant. Gives the lines the VM
+/// writes for the watched shared values: `T microseconds: name := V`.
+fn system_on_hardware(
+    name: &str,
+    sd: &system::SystemDesign,
+    outside: &[(i64, &str, i128)],
+    end: i64,
+    cycles_per_tick: usize,
+) -> Option<String> {
+    let v = sd.verilog();
+    let script = format!(
+        "read_verilog design.v; hierarchy -check -top {top}; synth -flatten -noabc -top {top}; dffunmap; opt_clean; write_blif design.blif",
+        top = sd.name
+    );
+    let (dir, _) = run_yosys(name, &v, &script)?;
+    let text = std::fs::read_to_string(dir.0.join("design.blif")).unwrap();
+    let mut sim = Sim::parse(&text).unwrap_or_else(|e| panic!("{e}\n{v}"));
+    let mut lines = String::new();
+    sim.set("reset__flag", 1, 1);
+    sim.set("tick__flag", 1, 0);
+    sim.clock();
+    sim.set("reset__flag", 1, 0);
+    for t in 0..end {
+        for (at, conn, value) in outside {
+            if *at == t {
+                let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+                sim.set(conn, port_width(c.kind).0, *value);
+            }
+        }
+        sim.set("tick__flag", 1, 1);
+        sim.clock();
+        sim.set("tick__flag", 1, 0);
+        for c in sd.conns.iter().filter(|c| !c.channel && !c.outside) {
+            if sim.get(&format!("{}__new__flag", c.name), 1, false) == 1 {
+                let (w, signed) = port_width(c.kind);
+                let value = sim.get(&c.name, w, signed);
+                lines.push_str(&format!("{t} {}: {} := {value}\n", sd.base, c.name));
+            }
+        }
+        for _ in 1..cycles_per_tick {
+            sim.clock();
+        }
+        assert_eq!(
+            sim.get("fault__flag", 1, false),
+            0,
+            "a step's check failed at {t}"
+        );
+    }
+    Some(lines)
+}
+
+/// The VM's lines for the watched shared values, in order.
+fn watch_lines(vm: &str) -> String {
+    vm.lines()
+        .filter(|l| l.contains(" := "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+const TWO_TASKS_BAKERY: &str = "shared raw__rpm_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared speed__rpm_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared fast__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task sensor {
+    program: sys,
+    step: sensed,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task control {
+    program: sys,
+    step: controlled__count_i,
+    initial: 0,
+    every: 200__microseconds_i,
+    deadline: 150__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const TWO_TASKS: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) {
+    start context_limit if latest(fast__count_i_shared) >= 3__count_i {
+        publish(speed__rpm_i_shared, 0__rpm_i);
+        return;
+    } end context_limit;
+    publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));
+    return;
+} end sensed;
+
+procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    variable seen__count_i range 0 .. 1_000__count_i := 0;
+    start context_fast if SPEED__RPM_I > 800__rpm_i {
+        seen__count_i := old__count_i;
+        leave context_fast;
+    } end context_fast;
+    publish(fast__count_i_shared, seen__count_i);
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end controlled__count_i;
+";
+
+const TWO_TASKS_SCENARIO: &str = "constant LOW__RPM_I := 700__rpm_i;
+constant HIGH__RPM_I := 900__rpm_i;
+constant CHANGE__RELEASE_MICROSECONDS_I := 250__release_microseconds_i;
+constant BACK__RELEASE_MICROSECONDS_I := 650__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 1_000__release_microseconds_i;
+
+procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) {
+    watch(speed__rpm_i_shared);
+    watch(fast__count_i_shared);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, HIGH__RPM_I);
+    run_until(BACK__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn two_tasks_run_as_processes_and_match_the_vm() {
+    let dir = task_project("two-tasks", TWO_TASKS_BAKERY, TWO_TASKS, TWO_TASKS_SCENARIO);
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    // The sensor's job at 0 reads 700 and publishes it, seen at its
+    // deadline, 100; the control job at 200 sees what was published at
+    // 100, and publishes 0 (not fast), seen at 350.
+    assert!(
+        vm.starts_with("100 microseconds: speed__rpm_i_shared := 700\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("350 microseconds: fast__count_i_shared := 0\n"),
+        "{vm}"
+    );
+    // At 400 and 600 the speed is 900: the job publishes its count of
+    // jobs before it. The sensor's job at 800 sees the 3 published at
+    // 750, and holds the speed at 0.
+    assert!(
+        vm.contains("550 microseconds: fast__count_i_shared := 2\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("750 microseconds: fast__count_i_shared := 3\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("900 microseconds: speed__rpm_i_shared := 0\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("module sensor__step ("), "{v}");
+    assert!(v.contains("module control__step ("), "{v}");
+    assert!(v.contains("module sys ("), "{v}");
+    assert!(v.contains("input wire tick__flag"), "{v}");
+    assert!(v.contains("output reg [9:0] fast__count_i_shared"), "{v}");
+    let outside = [
+        (0, "raw__rpm_i_shared", 700),
+        (250, "raw__rpm_i_shared", 900),
+        (650, "raw__rpm_i_shared", 700),
+    ];
+    if let Some(hw) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const CHANNEL_BAKERY: &str = "channel items__count_i_channel {
+    program: sys,
+    capacity: 2,
+}
+
+shared sum__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task consumer {
+    program: sys,
+    step: consumed__count_i,
+    initial: 0,
+    on: items__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const CHANNEL: &str = "procedure produced__count_i(n__count_i range 0 .. 9__count_i,
+        items__count_i_channel range 0 .. 10__count_i,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 9__count_i {
+    constant SUM__COUNT_I := latest(sum__count_i_shared);
+    send(items__count_i_channel, n__count_i);
+    start context_extra if ((n__count_i rem 3__count_i) == 0) or (SUM__COUNT_I > 990__count_i) {
+        send(items__count_i_channel, n__count_i + 1__count_i);
+        leave context_extra;
+    } end context_extra;
+    return (n__count_i + 1__count_i) rem 10__count_i;
+} end produced__count_i;
+
+procedure consumed__count_i(total__count_i range 0 .. 999__count_i,
+        item__count_i range 0 .. 10__count_i,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 999__count_i {
+    variable t__count_i range 0 .. 999__count_i := total__count_i;
+    start loop_add if loop_add.restarts() < item__count_i {
+        t__count_i := (t__count_i + 1__count_i) rem 1_000__count_i;
+        restart loop_add;
+    } end loop_add;
+    publish(sum__count_i_shared, t__count_i);
+    return t__count_i;
+} end consumed__count_i;
+";
+
+const CHANNEL_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 300__release_microseconds_i;
+
+procedure scenario(sum__count_i_shared range 0 .. 999__count_i) {
+    watch(sum__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_channel_is_a_fifo_that_drops_its_oldest_item() {
+    let dir = task_project("channel", CHANNEL_BAKERY, CHANNEL, CHANNEL_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Every third job sends two items to a FIFO of two, and the consumer
+    // takes one every 10 microseconds: the FIFO fills and drops.
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(
+        v.contains("// Channel `items__count_i_channel`: a FIFO of 2 item(s)."),
+        "{v}"
+    );
+    // The consumer loops: a state machine of its own.
+    assert!(sd.steps[1].design.sequential());
+    if let Some(hw) = system_on_hardware("channel", &sd, &[], 300, 16) {
+        assert_eq!(hw, vm);
+    }
+}
+
+#[test]
+fn a_channel_with_two_writers_is_refused_l1209() {
+    let bakery = CHANNEL_BAKERY.replace(
+        "task consumer {",
+        "task producer_too {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 20__microseconds_i,
+    deadline: 20__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task consumer {",
+    );
+    let dir = task_project("two-writers", &bakery, CHANNEL, CHANNEL_SCENARIO);
+    match system_design(&dir) {
+        Err(r) => {
+            assert_eq!(r.code, "L1209", "{}", r.message);
+            assert!(r.message.contains("2 tasks"), "{}", r.message);
+        }
+        Ok(_) => panic!("two writers of one channel were built"),
     }
 }

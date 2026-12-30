@@ -1,0 +1,1004 @@
+//! A program's tasks as one FPGA module (design notes 11.1 and 13.12):
+//! `lane fpga <file>` with no `--top`, on a program whose bakery block
+//! has tasks.
+//!
+//! Each task's step is a module of its own, built as a function is (a
+//! state machine when it loops), and the top module runs them side by
+//! side, each its own process, with what the kernel does on a processor
+//! made into logic:
+//!
+//! - **Time.** `tick__flag`, set for one clock cycle each unit of the
+//!   program's clock (each microsecond for `release_microseconds`), is
+//!   an instant; the first is time 0. Nothing is a clock of its own: a
+//!   release is an enable on the one clock, as FPGA design wants.
+//! - **Releases.** A periodic task counts ticks down to its next release;
+//!   an event task starts when its channel holds an item and its
+//!   separation has passed. A job starts in a cycle after the tick, so
+//!   it sees what became visible at that instant.
+//! - **Shared values** follow logical execution time (LN-503), as on the
+//!   VM: each is a register, which a job reads as it was when the job
+//!   started; what a job publishes waits in a register of its task's and
+//!   becomes visible at the job's deadline, counted in ticks.
+//! - **Channels** are FIFOs of their declared capacity: a send is
+//!   delivered at once, and a full FIFO drops its oldest item (LN-504).
+//! - **Budgets.** A job still running when its budget's ticks run out is
+//!   stopped (its module reset): its task keeps its old state, nothing it
+//!   published becomes visible, and `<task>__overran__flag` is set.
+//! - **Checks.** A step's kept check failing sets `fault__flag` and stops
+//!   the system, as a failed check stops a Lane program.
+//!
+//! So a run on the circuit gives the VM's results (`lane run` of a test
+//! program) whenever each job ends within the tick it started in.
+
+use std::fmt::Write;
+
+use super::exec::{self, ConnIn};
+use super::graph::{self, Kind};
+use super::{port_of, Design, Options, Port, PortInfo, Refusal};
+use crate::bakery::Initial;
+use crate::ir::Program;
+use crate::names::ConnKind;
+use crate::span::Span;
+use crate::tasks::wiring::System;
+use crate::types::Type;
+
+/// A connection as the circuit holds it.
+pub struct Conn {
+    pub name: String,
+    pub kind: Kind,
+    pub channel: bool,
+    pub capacity: usize,
+    /// Written from outside the program: an input port.
+    pub outside: bool,
+    pub initial: i128,
+}
+
+/// A task: its step's module and its release.
+pub struct Step {
+    pub task: String,
+    pub design: Design,
+    pub every: Option<(i64, i64)>,
+    pub on: Option<usize>,
+    pub separation: i64,
+    pub deadline: i64,
+    pub budget: i64,
+    /// 0 is the highest (LN-506).
+    pub priority: usize,
+    /// The state's starting value, when the step has one: the module's
+    /// first input, and its result.
+    pub state: Option<i128>,
+    /// The step takes its channel's item: the module's next input.
+    pub item: bool,
+}
+
+/// A program's tasks, synthesized.
+pub struct SystemDesign {
+    pub file: String,
+    pub name: String,
+    /// The unit a tick is.
+    pub base: String,
+    pub conns: Vec<Conn>,
+    pub steps: Vec<Step>,
+}
+
+fn refuse(span: Span, message: String) -> Refusal {
+    Refusal {
+        code: "L1209",
+        span,
+        message,
+    }
+}
+
+/// A bakery starting value as a number.
+fn initial_value(prog: &Program, v: &Initial, what: &str) -> Result<i128, Refusal> {
+    match v {
+        Initial::Number(n, _) => Ok(i128::from(*n)),
+        Initial::Flag(f) => Ok(i128::from(*f)),
+        Initial::Name(c) => {
+            let mut sink = std::io::sink();
+            let mut vm = crate::vm::Vm::new(prog, std::path::PathBuf::new(), &mut sink);
+            let value = vm
+                .init_globals()
+                .ok()
+                .and_then(|_| vm.global(c).or_else(|| vm.global_ending(&format!(":{c}"))));
+            match value {
+                Some(crate::value::Value::Int(n)) => Ok(i128::from(n)),
+                Some(crate::value::Value::Bool(b)) => Ok(i128::from(b)),
+                Some(crate::value::Value::Char(ch)) => Ok(i128::from(ch)),
+                Some(crate::value::Value::Choice { index, .. }) => Ok(i128::from(index)),
+                _ => Err(refuse(
+                    Span::default(),
+                    format!("the starting value `{c}` of {what} is not a single value the FPGA target holds"),
+                )),
+            }
+        }
+    }
+}
+
+/// Synthesizes every task of `system` and the module that runs them.
+pub fn synthesize_system(
+    ast: &crate::ast::Program,
+    prog: &Program,
+    system: &System,
+    file: &str,
+    options: &Options,
+) -> Result<SystemDesign, Refusal> {
+    if system.health.is_some() {
+        return Err(refuse(
+            Span::default(),
+            "a health step (`health monitor`) is not built on the FPGA target yet".to_string(),
+        ));
+    }
+    // Each connection's interval: its declared range, or its type as the
+    // first step that names it gives it.
+    let mut kinds: Vec<Option<Kind>> = system
+        .conns
+        .iter()
+        .map(|c| c.range.map(|(lo, hi)| Kind::Num(lo, hi)))
+        .collect();
+    for t in &system.tasks {
+        if t.interrupt {
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}` is an interrupt, which the FPGA target doesn't build yet",
+                    t.name
+                ),
+            ));
+        }
+        let Some(&index) = prog.func_index.get(&t.step.to_ascii_lowercase()) else {
+            continue;
+        };
+        let func = &prog.funcs[index as usize];
+        let first = func.params as usize - t.args.len();
+        for (j, &c) in t.args.iter().enumerate() {
+            let slot = &func.locals[first + j];
+            if let (None, Type::Connection(_, inner)) = (kinds[c], &slot.ty) {
+                kinds[c] = exec::kind_of(prog, inner, slot.range);
+            }
+        }
+    }
+    let mut conns = Vec::new();
+    for (k, c) in system.conns.iter().enumerate() {
+        if c.kind == ConnKind::Device || c.device.is_some() {
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}` is a device register, which the FPGA target doesn't build yet",
+                    c.name
+                ),
+            ));
+        }
+        if system.writers[k].len() > 1 {
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}` is written by {} tasks; the FPGA target builds a connection with one writer",
+                    c.name,
+                    system.writers[k].len()
+                ),
+            ));
+        }
+        let Some(kind) = kinds[k] else {
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}` carries a type the FPGA target doesn't hold as one value",
+                    c.name
+                ),
+            ));
+        };
+        let initial = match &c.initial {
+            Some(v) => initial_value(prog, v, &format!("`{}`", c.name))?,
+            None => 0,
+        };
+        conns.push(Conn {
+            name: c.name.clone(),
+            kind,
+            channel: c.kind == ConnKind::Channel,
+            capacity: c.capacity.max(1) as usize,
+            outside: c.outside,
+            initial,
+        });
+    }
+    let conn_ins: Vec<ConnIn> = conns
+        .iter()
+        .map(|c| ConnIn {
+            name: c.name.clone(),
+            kind: c.kind,
+        })
+        .collect();
+    let mut steps = Vec::new();
+    for t in &system.tasks {
+        if let Some((period, _)) = t.every {
+            if t.deadline > period {
+                return Err(refuse(
+                    Span::default(),
+                    format!(
+                        "`{}` has a deadline longer than its period, which the FPGA target doesn't build yet",
+                        t.name
+                    ),
+                ));
+            }
+        }
+        let design = synthesize_step(ast, prog, t, &conn_ins, file, options)?;
+        let state = match &t.initial {
+            Some(v) => Some(initial_value(prog, v, &format!("`{}`'s state", t.name))?),
+            None => None,
+        };
+        for e in &design.machine.events {
+            if !system.writers[e.conn as usize].contains(&steps.len()) {
+                // The wiring knows every writer; this can't happen.
+                return Err(refuse(
+                    Span::default(),
+                    format!(
+                        "`{}` writes a connection the wiring doesn't give it",
+                        t.name
+                    ),
+                ));
+            }
+        }
+        steps.push(Step {
+            task: t.name.clone(),
+            design,
+            every: t.every,
+            on: t.on,
+            separation: t.separation,
+            deadline: t.deadline,
+            budget: t.budget,
+            priority: t.priority,
+            state,
+            item: t.on.is_some(),
+        });
+    }
+    Ok(SystemDesign {
+        file: file.to_string(),
+        name: system
+            .program
+            .rsplit("::")
+            .next()
+            .unwrap_or(&system.program)
+            .to_string(),
+        base: system.base.clone(),
+        conns,
+        steps,
+    })
+}
+
+/// A task's step as a module, `<task>__step`: its state and item are
+/// input ports, as a function's parameters are; `latest` of a shared
+/// value and `release_time()` are inputs too, and each publication and
+/// send is an output with a flag (design notes 13.12).
+fn synthesize_step(
+    ast: &crate::ast::Program,
+    prog: &Program,
+    task: &crate::tasks::wiring::TaskPlan,
+    conns: &[ConnIn],
+    file: &str,
+    options: &Options,
+) -> Result<Design, Refusal> {
+    let norm = task.step.to_ascii_lowercase();
+    let Some(&index) = prog.func_index.get(&norm) else {
+        return Err(refuse(
+            Span::default(),
+            format!(
+                "`{}`'s step `{}` is not in the program",
+                task.name, task.step
+            ),
+        ));
+    };
+    let func = &prog.funcs[index as usize];
+    let info = PortInfo {
+        ast,
+        func: ast.items.iter().find_map(|i| match i {
+            crate::ast::Item::Function(f) if f.name.norm == norm => Some(f),
+            _ => None,
+        }),
+    };
+    let first_conn = func.params as usize - task.args.len();
+    let mut inputs = Vec::new();
+    let mut arrays = Vec::new();
+    let mut params = Vec::new();
+    for k in 0..func.params as usize {
+        let slot = &func.locals[k];
+        if k >= first_conn {
+            params.push(exec::ParamIn::Conn(task.args[k - first_conn] as u32));
+            continue;
+        }
+        let p = port_of(
+            prog,
+            &info,
+            &slot.name.text,
+            &slot.ty,
+            slot.range,
+            slot.name.span,
+            &mut inputs,
+            &mut arrays,
+            false,
+            0,
+        )?;
+        if !matches!(p, exec::ParamIn::Scalar(..)) {
+            return Err(refuse(
+                slot.name.span,
+                format!(
+                    "`{}` of the step `{}` is not a single value, which the FPGA target doesn't build for a task yet",
+                    slot.name.text, func.name
+                ),
+            ));
+        }
+        params.push(p);
+    }
+    super::check_types(prog, index, true)?;
+    let mut ctx = exec::Ctx::new(prog, index, params, options);
+    ctx.for_step(conns.to_vec(), inputs.len() as u32);
+    let machine = ctx.machine()?;
+    if machine.graph.too_wide {
+        return Err(Refusal {
+            code: "L1204",
+            span: func.span,
+            message: format!(
+                "a value in `{}` needs more than 128 bits, which the FPGA target does not support",
+                func.name
+            ),
+        });
+    }
+    if !machine.mems.is_empty() {
+        return Err(refuse(
+            func.span,
+            format!(
+                "`{}` holds a block RAM, which the FPGA target doesn't build in a task yet",
+                func.name
+            ),
+        ));
+    }
+    for (name, kind) in &machine.extra_inputs {
+        inputs.push(Port {
+            name: name.clone(),
+            kind: *kind,
+        });
+    }
+    let mut outputs = Vec::new();
+    if func.gives {
+        let mut no_arrays = Vec::new();
+        let p = port_of(
+            prog,
+            &info,
+            &func.name,
+            &func.ty,
+            func.result_range,
+            func.span,
+            &mut outputs,
+            &mut no_arrays,
+            true,
+            0,
+        )?;
+        if outputs.len() != 1 || !matches!(p, exec::ParamIn::Scalar(..)) {
+            return Err(refuse(
+                func.span,
+                format!(
+                    "the state `{}` gives is not a single value, which the FPGA target doesn't build for a task yet",
+                    func.name
+                ),
+            ));
+        }
+    }
+    Ok(Design {
+        file: file.to_string(),
+        top: format!("{}__step", task.name),
+        inputs,
+        arrays,
+        outputs,
+        result_array: None,
+        machine,
+        ram_from: options.ram_from,
+        conn_names: conns.iter().map(|c| c.name.clone()).collect(),
+    })
+}
+
+/// The bits of an unsigned counter that holds `n`.
+fn counter_bits(n: i64) -> u32 {
+    graph::unsigned_width(i128::from(n.max(1)))
+}
+
+fn range_of(kind: Kind) -> String {
+    match kind {
+        Kind::Flag => String::new(),
+        Kind::Num(lo, hi) if lo >= 0 => format!("[{}:0] ", graph::unsigned_width(hi) - 1),
+        k => format!("signed [{}:0] ", k.width() - 1),
+    }
+}
+
+fn width_of(kind: Kind) -> u32 {
+    match kind {
+        Kind::Flag => 1,
+        Kind::Num(lo, hi) if lo >= 0 => graph::unsigned_width(hi),
+        k => k.width(),
+    }
+}
+
+/// The names of a step module's output for an event: its flag and its
+/// value.
+pub fn event_names(conn: &str, e: &exec::EventPort) -> (String, String) {
+    if e.send {
+        (
+            format!("{conn}__send{}__flag", e.slot),
+            format!("{conn}__send{}", e.slot),
+        )
+    } else {
+        (format!("{conn}__publish__flag"), format!("{conn}__publish"))
+    }
+}
+
+impl SystemDesign {
+    pub fn verilog(&self) -> String {
+        let mut v = String::new();
+        for s in &self.steps {
+            v.push_str(&s.design.verilog());
+            v.push('\n');
+        }
+        self.top(&mut v);
+        v
+    }
+
+    fn top(&self, v: &mut String) {
+        let n = &self.name;
+        let _ = writeln!(
+            v,
+            "// Generated by `lane fpga` from `{}`, the tasks of program `{n}` (design notes 13.12).",
+            self.file
+        );
+        let _ = writeln!(v, "// Verilog-2005, synthesizable. Do not edit.");
+        let _ = writeln!(
+            v,
+            "// Set `tick__flag` for one clock cycle each {}: each is an instant, the first",
+            self.base.trim_end_matches('s')
+        );
+        let _ = writeln!(
+            v,
+            "// time 0. Each task is a process of its own, started by its release (an enable,"
+        );
+        let _ = writeln!(
+            v,
+            "// not a clock); shared values follow logical execution time, visible at the"
+        );
+        let _ = writeln!(
+            v,
+            "// publishing job's deadline; channels are FIFOs that drop their oldest item when full."
+        );
+        for s in &self.steps {
+            let release = match (s.every, s.on) {
+                (Some((p, f)), _) => format!("every {p} tick(s), first at {f}"),
+                (None, Some(c)) => format!(
+                    "on `{}`, at least {} tick(s) apart",
+                    self.conns[c].name, s.separation
+                ),
+                _ => "never".to_string(),
+            };
+            let _ = writeln!(
+                v,
+                "//   task `{}`: {release}; deadline {}, budget {} tick(s); {} cycle(s) a job at most{}",
+                s.task,
+                s.deadline,
+                s.budget,
+                if s.design.sequential() {
+                    "a state machine, some".to_string()
+                } else {
+                    "combinational, 1".to_string()
+                },
+                ""
+            );
+        }
+        let mut ports = vec![
+            "    input wire clock".to_string(),
+            "    input wire reset__flag".to_string(),
+            "    input wire tick__flag".to_string(),
+        ];
+        for c in &self.conns {
+            let r = range_of(c.kind);
+            match (c.channel, c.outside) {
+                (false, true) => ports.push(format!("    input wire {r}{}", c.name)),
+                (false, false) => {
+                    ports.push(format!("    output reg {r}{}", c.name));
+                    ports.push(format!("    output reg {}__new__flag", c.name));
+                }
+                (true, true) => {
+                    ports.push(format!("    input wire {r}{}__data", c.name));
+                    ports.push(format!("    input wire {}__push__flag", c.name));
+                }
+                (true, false) => {}
+            }
+        }
+        for s in &self.steps {
+            ports.push(format!("    output reg {}__overran__flag", s.task));
+        }
+        ports.push("    output reg fault__flag".to_string());
+        let _ = writeln!(v, "module {n} (\n{}\n);", ports.join(",\n"));
+        let _ = writeln!(v, "    reg [63:0] ticks;");
+        let _ = writeln!(v, "    reg [63:0] instant;");
+        let _ = writeln!(v, "    always @(posedge clock) begin");
+        let _ = writeln!(
+            v,
+            "        if (reset__flag) begin ticks <= 64'd0; instant <= 64'd0; end"
+        );
+        let _ = writeln!(
+            v,
+            "        else if (tick__flag) begin instant <= ticks; ticks <= ticks + 64'd1; end"
+        );
+        let _ = writeln!(v, "    end");
+        // Each task's wires, then the FIFOs (which need every start), then
+        // each task's registers.
+        for c in self.conns.iter().filter(|c| c.channel) {
+            Self::fifo_regs(c, v);
+        }
+        for s in &self.steps {
+            self.task_wires(s, v);
+        }
+        for (k, c) in self.conns.iter().enumerate() {
+            if c.channel {
+                self.fifo(k, c, v);
+            }
+        }
+        for s in &self.steps {
+            self.task_logic(s, v);
+        }
+        // Shared values: visible at the writer's deadline.
+        for (k, c) in self.conns.iter().enumerate() {
+            if c.channel || c.outside {
+                continue;
+            }
+            let w = width_of(c.kind);
+            let _ = writeln!(v, "    always @(posedge clock) begin");
+            let _ = writeln!(v, "        {}__new__flag <= 1'b0;", c.name);
+            let _ = writeln!(
+                v,
+                "        if (reset__flag) {} <= {};",
+                c.name,
+                literal(w, c.initial)
+            );
+            for s in &self.steps {
+                if s.design
+                    .machine
+                    .events
+                    .iter()
+                    .any(|e| !e.send && e.conn as usize == k)
+                {
+                    let t = &s.task;
+                    let _ = writeln!(
+                        v,
+                        "        else if (tick__flag && !fault__flag && {t}__deadline_left == 1 && {t}__pending_{k}__flag) begin"
+                    );
+                    let _ = writeln!(v, "            {} <= {t}__pending_{k};", c.name);
+                    let _ = writeln!(v, "            {}__new__flag <= 1'b1;", c.name);
+                    let _ = writeln!(v, "        end");
+                }
+            }
+            let _ = writeln!(v, "    end");
+        }
+        // A failed check stops the system.
+        let mut faults: Vec<String> = Vec::new();
+        for s in &self.steps {
+            if !s.design.checks().is_empty() {
+                faults.push(format!("{}__fault", s.task));
+            }
+        }
+        let _ = writeln!(v, "    always @(posedge clock) begin");
+        let _ = writeln!(v, "        if (reset__flag) fault__flag <= 1'b0;");
+        if !faults.is_empty() {
+            let _ = writeln!(
+                v,
+                "        else if ({}) fault__flag <= 1'b1;",
+                faults.join(" || ")
+            );
+        }
+        let _ = writeln!(v, "    end");
+        let _ = writeln!(v, "endmodule");
+    }
+
+    /// The value a step's input has now: the state, the channel's oldest
+    /// item, the time, or a shared value.
+    fn input_now(&self, s: &Step, p: &Port, index: usize) -> String {
+        let t = &s.task;
+        let k = s.state.is_some() as usize;
+        if s.state.is_some() && index == 0 {
+            return format!("{t}__state");
+        }
+        if s.item && index == k {
+            return format!("{}__q0", self.conns[s.on.unwrap()].name);
+        }
+        if p.name == "release_time" {
+            "instant".to_string()
+        } else {
+            p.name.clone()
+        }
+    }
+
+    /// The value a step's input gets: in the cycle a job starts, the
+    /// value now; after it, the value seen then.
+    fn input_source(&self, s: &Step, p: &Port, index: usize) -> String {
+        let now = self.input_now(s, p, index);
+        if s.state.is_some() && index == 0 {
+            return now;
+        }
+        format!("({}__start ? {now} : {}__seen_{index})", s.task, s.task)
+    }
+
+    fn task_wires(&self, s: &Step, v: &mut String) {
+        let t = &s.task;
+        let d = &s.design;
+        let m = &d.machine;
+        let seq = d.sequential();
+        let _ = writeln!(v, "    // Task `{t}`.");
+        let _ = writeln!(v, "    wire {t}__start;");
+        let _ = writeln!(v, "    wire {t}__busy;");
+        let _ = writeln!(v, "    wire {t}__done;");
+        let _ = writeln!(v, "    wire {t}__fault;");
+        let _ = writeln!(v, "    reg {t}__kill;");
+        if s.every.is_some() {
+            let _ = writeln!(v, "    reg {t}__released;");
+        }
+        if s.state.is_some() {
+            let p = &d.inputs[0];
+            let _ = writeln!(v, "    reg {}{t}__state;", range_of(p.kind));
+            let o = &d.outputs[0];
+            let _ = writeln!(v, "    wire {}{t}__result;", range_of(o.kind));
+        }
+        for (i, p) in d.inputs.iter().enumerate() {
+            if s.state.is_some() && i == 0 {
+                continue;
+            }
+            let _ = writeln!(v, "    reg {}{t}__seen_{i};", range_of(p.kind));
+        }
+        for (k, e) in m.events.iter().enumerate() {
+            let _ = writeln!(v, "    wire {t}__event{k}__flag;");
+            let _ = writeln!(v, "    wire {}{t}__event{k};", range_of(e.kind));
+        }
+        // Declared before the instance uses them.
+        let mut pre = String::new();
+        if !d.checks().is_empty() {
+            let _ = writeln!(pre, "    wire {t}__fault_out;");
+        }
+        for k in 0..m.events.len() {
+            let _ = writeln!(pre, "    wire {t}__event{k}__flag_out;");
+        }
+        v.push_str(&pre);
+        // The job's events count only while it runs: a combinational
+        // step runs in the cycle it starts.
+        let mut conns = Vec::new();
+        if seq {
+            conns.push("        .clock(clock)".to_string());
+            conns.push(format!("        .reset__flag(reset__flag || {t}__kill)"));
+            conns.push(format!("        .start__flag({t}__start)"));
+        }
+        for (i, p) in d.inputs.iter().enumerate() {
+            conns.push(format!(
+                "        .{}({})",
+                p.name,
+                self.input_source(s, p, i)
+            ));
+        }
+        if s.state.is_some() {
+            conns.push(format!("        .{}({t}__result)", d.outputs[0].name));
+        }
+        if seq {
+            conns.push(format!("        .busy__flag({t}__busy)"));
+            conns.push(format!("        .done__flag({t}__done)"));
+        }
+        if !d.checks().is_empty() {
+            conns.push(format!("        .fault__flag({t}__fault_out)"));
+        }
+        for (k, e) in m.events.iter().enumerate() {
+            let (f, data) = event_names(&self.conns[e.conn as usize].name, e);
+            conns.push(format!("        .{f}({t}__event{k}__flag_out)"));
+            conns.push(format!("        .{data}({t}__event{k})"));
+        }
+        let _ = writeln!(v, "    {t}__step {t}__job (");
+        let _ = writeln!(v, "{}\n    );", conns.join(",\n"));
+        let gate = if seq {
+            String::new()
+        } else {
+            format!(" && {t}__start")
+        };
+        for k in 0..m.events.len() {
+            let _ = writeln!(
+                v,
+                "    assign {t}__event{k}__flag = {t}__event{k}__flag_out{gate};"
+            );
+        }
+        if !seq {
+            let _ = writeln!(v, "    assign {t}__busy = 1'b0;");
+            let _ = writeln!(v, "    assign {t}__done = {t}__start;");
+        }
+        if d.checks().is_empty() {
+            let _ = writeln!(v, "    assign {t}__fault = 1'b0;");
+        } else {
+            let _ = writeln!(v, "    assign {t}__fault = {t}__fault_out{gate};");
+        }
+    }
+
+    fn task_logic(&self, s: &Step, v: &mut String) {
+        let t = &s.task;
+        let d = &s.design;
+        let m = &d.machine;
+        let dl_bits = counter_bits(s.deadline);
+        let bud_bits = counter_bits(s.budget);
+        let _ = writeln!(v, "    reg [{}:0] {t}__deadline_left;", dl_bits - 1);
+        let _ = writeln!(v, "    reg [{}:0] {t}__budget_left;", bud_bits - 1);
+        match (s.every, s.on) {
+            (Some((period, first)), _) => {
+                let bits = counter_bits(period.max(first));
+                let _ = writeln!(v, "    reg [{}:0] {t}__next;", bits - 1);
+                let _ = writeln!(
+                    v,
+                    "    assign {t}__start = {t}__released && !{t}__busy && !tick__flag && !fault__flag;"
+                );
+                let _ = writeln!(v, "    always @(posedge clock) begin");
+                let _ = writeln!(v, "        if (reset__flag) begin");
+                let _ = writeln!(v, "            {t}__next <= {bits}'d{first};");
+                let _ = writeln!(v, "            {t}__released <= 1'b0;");
+                let _ = writeln!(v, "        end else begin");
+                let _ = writeln!(v, "            if ({t}__start) {t}__released <= 1'b0;");
+                let _ = writeln!(v, "            if (tick__flag) begin");
+                let _ = writeln!(v, "                if ({t}__next == {bits}'d0) begin");
+                let _ = writeln!(v, "                    {t}__released <= 1'b1;");
+                let _ = writeln!(
+                    v,
+                    "                    {t}__next <= {bits}'d{};",
+                    period - 1
+                );
+                let _ = writeln!(
+                    v,
+                    "                end else {t}__next <= {t}__next - {bits}'d1;"
+                );
+                let _ = writeln!(v, "            end");
+                let _ = writeln!(v, "        end");
+                let _ = writeln!(v, "    end");
+            }
+            (None, Some(c)) => {
+                let cn = &self.conns[c].name;
+                let bits = counter_bits(s.separation);
+                let _ = writeln!(v, "    reg [{}:0] {t}__spacing_left;", bits - 1);
+                let _ = writeln!(v, "    reg {t}__ran;");
+                // A writer of the channel above this task in priority runs
+                // first at an instant, as on the VM (LN-506): this task
+                // waits while one is released and not done.
+                let mut first = String::new();
+                for w in &self.steps {
+                    let writes = w
+                        .design
+                        .machine
+                        .events
+                        .iter()
+                        .any(|e| e.send && e.conn as usize == c);
+                    if writes && w.priority < s.priority {
+                        if w.every.is_some() {
+                            let _ = write!(first, " && !{}__released", w.task);
+                        }
+                        let _ = write!(first, " && !{}__busy", w.task);
+                    }
+                }
+                let _ = writeln!(
+                    v,
+                    "    assign {t}__start = {cn}__count != 0 && {t}__spacing_left == 0 && !{t}__ran && !{t}__busy && !tick__flag && !fault__flag{first};"
+                );
+                let _ = writeln!(v, "    always @(posedge clock) begin");
+                let _ = writeln!(v, "        if (reset__flag) begin");
+                let _ = writeln!(v, "            {t}__spacing_left <= {bits}'d0;");
+                let _ = writeln!(v, "            {t}__ran <= 1'b0;");
+                let _ = writeln!(v, "        end else if ({t}__start) begin");
+                let _ = writeln!(
+                    v,
+                    "            {t}__spacing_left <= {bits}'d{};",
+                    s.separation
+                );
+                let _ = writeln!(v, "            {t}__ran <= 1'b1;");
+                let _ = writeln!(v, "        end else if (tick__flag) begin");
+                let _ = writeln!(v, "            {t}__ran <= 1'b0;");
+                let _ = writeln!(
+                    v,
+                    "            if ({t}__spacing_left != 0) {t}__spacing_left <= {t}__spacing_left - {bits}'d1;"
+                );
+                let _ = writeln!(v, "        end");
+                let _ = writeln!(v, "    end");
+            }
+            _ => {
+                let _ = writeln!(v, "    assign {t}__start = 1'b0;");
+            }
+        }
+        // What the job saw when it started, its deadline and budget, its
+        // state, and what it publishes.
+        let _ = writeln!(v, "    always @(posedge clock) begin");
+        let _ = writeln!(v, "        {t}__kill <= 1'b0;");
+        let _ = writeln!(v, "        if (reset__flag) begin");
+        let _ = writeln!(v, "            {t}__deadline_left <= {dl_bits}'d0;");
+        let _ = writeln!(v, "            {t}__budget_left <= {bud_bits}'d0;");
+        let _ = writeln!(v, "            {t}__overran__flag <= 1'b0;");
+        if let Some(init) = s.state {
+            let w = width_of(d.inputs[0].kind);
+            let _ = writeln!(v, "            {t}__state <= {};", literal(w, init));
+        }
+        let _ = writeln!(v, "        end else begin");
+        let _ = writeln!(v, "            if ({t}__start) begin");
+        for (i, p) in d.inputs.iter().enumerate() {
+            if s.state.is_some() && i == 0 {
+                continue;
+            }
+            let now = self.input_now(s, p, i);
+            let _ = writeln!(v, "                {t}__seen_{i} <= {now};");
+        }
+        let _ = writeln!(
+            v,
+            "                {t}__deadline_left <= {dl_bits}'d{};",
+            s.deadline
+        );
+        let _ = writeln!(
+            v,
+            "                {t}__budget_left <= {bud_bits}'d{};",
+            s.budget
+        );
+        let _ = writeln!(v, "            end else if (tick__flag) begin");
+        let _ = writeln!(
+            v,
+            "                if ({t}__deadline_left != 0) {t}__deadline_left <= {t}__deadline_left - {dl_bits}'d1;"
+        );
+        let _ = writeln!(
+            v,
+            "                if ({t}__budget_left != 0) {t}__budget_left <= {t}__budget_left - {bud_bits}'d1;"
+        );
+        let _ = writeln!(
+            v,
+            "                if ({t}__budget_left == 1 && {t}__busy && !{t}__done) begin"
+        );
+        let _ = writeln!(v, "                    {t}__kill <= 1'b1;");
+        let _ = writeln!(v, "                    {t}__overran__flag <= 1'b1;");
+        let _ = writeln!(v, "                end");
+        let _ = writeln!(v, "            end");
+        if s.state.is_some() {
+            let _ = writeln!(
+                v,
+                "            if ({t}__done && !{t}__fault && !{t}__kill) {t}__state <= {t}__result;"
+            );
+        }
+        let _ = writeln!(v, "        end");
+        let _ = writeln!(v, "    end");
+        // Each shared value the task publishes: the last publication of
+        // the job, waiting for its deadline.
+        let mut published: Vec<u32> = m
+            .events
+            .iter()
+            .filter(|e| !e.send)
+            .map(|e| e.conn)
+            .collect();
+        published.sort();
+        published.dedup();
+        for c in published {
+            let conn = &self.conns[c as usize];
+            let (k, _) = m
+                .events
+                .iter()
+                .enumerate()
+                .find(|(_, e)| !e.send && e.conn == c)
+                .unwrap();
+            let _ = writeln!(v, "    reg {}{t}__pending_{c};", range_of(conn.kind));
+            let _ = writeln!(v, "    reg {t}__pending_{c}__flag;");
+            let _ = writeln!(v, "    always @(posedge clock) begin");
+            let _ = writeln!(
+                v,
+                "        if (reset__flag || {t}__kill) {t}__pending_{c}__flag <= 1'b0;"
+            );
+            let _ = writeln!(v, "        else if ({t}__event{k}__flag) begin");
+            let _ = writeln!(v, "            {t}__pending_{c} <= {t}__event{k};");
+            let _ = writeln!(v, "            {t}__pending_{c}__flag <= 1'b1;");
+            let _ = writeln!(
+                v,
+                "        end else if ({t}__start || (tick__flag && {t}__deadline_left == 1)) {t}__pending_{c}__flag <= 1'b0;"
+            );
+            let _ = writeln!(v, "    end");
+        }
+    }
+
+    /// A channel's FIFO: `capacity` registers, the oldest first. In one
+    /// cycle its reader may take the oldest item, then each send is put
+    /// in order, a full FIFO dropping its oldest item first (LN-504).
+    fn fifo_regs(c: &Conn, v: &mut String) {
+        let n = &c.name;
+        let r = range_of(c.kind);
+        let cb = graph::unsigned_width(c.capacity as i128);
+        for i in 0..c.capacity {
+            let _ = writeln!(v, "    reg {r}{n}__q{i};");
+            let _ = writeln!(v, "    reg {r}{n}__n{i};");
+        }
+        let _ = writeln!(v, "    reg [{}:0] {n}__count;", cb - 1);
+        let _ = writeln!(v, "    reg [{}:0] {n}__ncount;", cb - 1);
+    }
+
+    fn fifo(&self, k: usize, c: &Conn, v: &mut String) {
+        let n = &c.name;
+        let cap = c.capacity;
+        let w = width_of(c.kind);
+        let cb = graph::unsigned_width(cap as i128);
+        let _ = writeln!(v, "    // Channel `{n}`: a FIFO of {cap} item(s).");
+        // The pushes, in order: from outside, then the writer's sends.
+        let mut pushes: Vec<(String, String)> = Vec::new();
+        if c.outside {
+            pushes.push((format!("{n}__push__flag"), format!("{n}__data")));
+        }
+        for s in &self.steps {
+            let mut sends: Vec<(u32, usize)> = s
+                .design
+                .machine
+                .events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.send && e.conn as usize == k)
+                .map(|(j, e)| (e.slot, j))
+                .collect();
+            sends.sort();
+            for (_, j) in sends {
+                pushes.push((
+                    format!("{}__event{j}__flag", s.task),
+                    format!("{}__event{j}", s.task),
+                ));
+            }
+        }
+        let reader = self.steps.iter().find(|s| s.on == Some(k));
+        let shift = |v: &mut String| {
+            for i in 0..cap {
+                if i + 1 < cap {
+                    let _ = writeln!(v, "            {n}__n{i} = {n}__n{};", i + 1);
+                } else {
+                    let _ = writeln!(v, "            {n}__n{i} = {w}'d0;");
+                }
+            }
+        };
+        let _ = writeln!(v, "    always @(*) begin");
+        for i in 0..cap {
+            let _ = writeln!(v, "        {n}__n{i} = {n}__q{i};");
+        }
+        let _ = writeln!(v, "        {n}__ncount = {n}__count;");
+        if let Some(rd) = reader {
+            let _ = writeln!(v, "        if ({}__start) begin", rd.task);
+            shift(v);
+            let _ = writeln!(v, "            {n}__ncount = {n}__ncount - {cb}'d1;");
+            let _ = writeln!(v, "        end");
+        }
+        for (flag, data) in &pushes {
+            let _ = writeln!(v, "        if ({flag}) begin");
+            let _ = writeln!(v, "            if ({n}__ncount == {cb}'d{cap}) begin");
+            shift(v);
+            let _ = writeln!(v, "            {n}__ncount = {n}__ncount - {cb}'d1;");
+            let _ = writeln!(v, "            end");
+            let _ = writeln!(v, "            case ({n}__ncount)");
+            for i in 0..cap {
+                let _ = writeln!(v, "                {cb}'d{i}: {n}__n{i} = {data};");
+            }
+            let _ = writeln!(v, "                default: begin end");
+            let _ = writeln!(v, "            endcase");
+            let _ = writeln!(v, "            {n}__ncount = {n}__ncount + {cb}'d1;");
+            let _ = writeln!(v, "        end");
+        }
+        let _ = writeln!(v, "    end");
+        let _ = writeln!(v, "    always @(posedge clock) begin");
+        let _ = writeln!(v, "        if (reset__flag) begin");
+        let _ = writeln!(v, "            {n}__count <= {cb}'d0;");
+        for i in 0..cap {
+            let _ = writeln!(v, "            {n}__q{i} <= {w}'d0;");
+        }
+        let _ = writeln!(v, "        end else begin");
+        let _ = writeln!(v, "            {n}__count <= {n}__ncount;");
+        for i in 0..cap {
+            let _ = writeln!(v, "            {n}__q{i} <= {n}__n{i};");
+        }
+        let _ = writeln!(v, "        end");
+        let _ = writeln!(v, "    end");
+    }
+}
+
+/// A constant of `w` bits.
+fn literal(w: u32, v: i128) -> String {
+    let bits = if w >= 128 {
+        v as u128
+    } else {
+        (v as u128) & ((1u128 << w) - 1)
+    };
+    format!("{w}'h{bits:x}")
+}

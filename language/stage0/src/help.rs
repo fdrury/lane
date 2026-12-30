@@ -386,7 +386,7 @@ COMMANDS
                      prove: the IR a compiler with no range prover
                      writes
 
-  fpga <file.lane> --top <function> [-o <file.v>] [--proven] [--keep-checks]
+  fpga <file.lane> [--top <function>] [-o <file.v>] [--proven] [--keep-checks]
       Writes synthesizable Verilog-2005 for one pure function, straight
       from the Lane IR (direct FPGA synthesis, LN-890). Every value is
       held at the width its range gives (`range 0 .. 120` is 7 bits).
@@ -397,7 +397,11 @@ COMMANDS
       parameter or result is a memory with an address, data and write
       port (its size from `-- requires x.capacity() == N;`, L1206).
       Floats, text, collections and procedures are refused (L1200 to
-      L1203).
+      L1203). With no `--top`, a program whose bakery block has tasks
+      is one module: each task a process started by its release,
+      shared values as registers seen at the publishing job's deadline,
+      channels as FIFOs, and time as `tick__flag`, one clock cycle set
+      each unit of the program's clock (L1209).
       -o <file.v>    write it to a file
       --proven       refuse while the hardware keeps a check (L1205)
       --ram-from <n> arrays of n elements or more are block RAM: one

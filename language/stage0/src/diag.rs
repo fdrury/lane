@@ -4246,6 +4246,26 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       unrolls every Scala `for` because it runs when the circuit is built.",
     ),
     (
+        "L1209",
+        "A task system the FPGA target can't build yet",
+        "`lane fpga <file>` with no `--top`, on a program whose bakery block has \
+      tasks, builds them as one FPGA module: each task's step a module of its own, \
+      run as a process started by its release; shared values as registers that \
+      follow logical execution time; channels as FIFOs of their declared capacity; \
+      and time as `tick__flag`, set for one clock cycle each unit of the program's \
+      clock. It builds periodic tasks and event tasks on a channel, each \
+      connection with one writer, a step whose state, item and connections hold \
+      single values, and a deadline no longer than the period. Refused for now: an \
+      interrupt, a device register, a health step, a connection two tasks write \
+      (`items__count_i_channel` sent on by `producer` and `producer_too`), a record \
+      or array as a step's state or item, and block RAM in a step.\n\
+      Fix: give each connection one writer task, or build the program for a \
+      processor. Compared: Vitis HLS's dataflow regions connect processes by \
+      FIFOs with one writer and one reader each, as Kahn process networks do; \
+      Bluespec's FIFOs allow several writers by its rules' scheduling, which \
+      Lane would have to make explicit.",
+    ),
+    (
         "L0861",
         "A literal with holes has no capacity here",
         "Used as a value (stored, passed, or compared), a literal with holes is text whose \

@@ -192,6 +192,64 @@ fn seg_roots(s: &Seg, out: &mut Vec<N>) {
     for (_, we, a, d) in &s.mem_writes {
         out.extend([*we, *a, *d]);
     }
+    for (_, en, d) in &s.events {
+        out.extend([*en, *d]);
+    }
+}
+
+/// A step's outputs for its publications and sends (design notes 13.12):
+/// each flag set in the cycle the job makes one, with its value.
+fn events(d: &Design, v: &mut String) {
+    let m = &d.machine;
+    if m.events.is_empty() {
+        return;
+    }
+    let names: Vec<(String, String, u32)> = m
+        .events
+        .iter()
+        .map(|e| {
+            let conn = &d.conn_names[e.conn as usize];
+            let (f, data) = super::system::event_names(conn, e);
+            let w = port_width(&Port {
+                name: String::new(),
+                kind: e.kind,
+            });
+            (f, data, w)
+        })
+        .collect();
+    let seg_events = |s: &Seg, indent: &str| -> String {
+        let mut t = String::new();
+        for (port, en, data) in &s.events {
+            let (f, dn, w) = &names[*port as usize];
+            let _ = writeln!(t, "{indent}{f} = n{en};");
+            let _ = writeln!(t, "{indent}{dn} = {};", fit(m, *data, *w));
+        }
+        t
+    };
+    let _ = writeln!(v, "    always @(*) begin");
+    for (f, dn, w) in &names {
+        let _ = writeln!(v, "        {f} = 1'b0;");
+        let _ = writeln!(v, "        {dn} = {w}'d0;");
+    }
+    if d.sequential() {
+        let _ = writeln!(v, "        case (state)");
+        let _ = writeln!(v, "            STATE_IDLE: if (start__flag) begin");
+        let _ = write!(v, "{}", seg_events(&m.entry, "                "));
+        let _ = writeln!(v, "            end");
+        for (sname, s) in &m.states {
+            let text = seg_events(s, "                ");
+            if !text.is_empty() {
+                let _ = writeln!(v, "            {sname}: begin");
+                let _ = write!(v, "{text}");
+                let _ = writeln!(v, "            end");
+            }
+        }
+        let _ = writeln!(v, "            default: begin end");
+        let _ = writeln!(v, "        endcase");
+    } else {
+        let _ = write!(v, "{}", seg_events(&m.entry, "        "));
+    }
+    let _ = writeln!(v, "    end");
 }
 
 /// The result's single values as output ports: the outputs, or for an
@@ -478,6 +536,17 @@ pub fn write(d: &Design) -> String {
     for o in &d.outputs {
         ports.push(format!("    output {out_kind} {}{}", port_range(o), o.name));
     }
+    for e in &m.events {
+        let (f, data) = super::system::event_names(&d.conn_names[e.conn as usize], e);
+        ports.push(format!("    output reg {f}"));
+        ports.push(format!(
+            "    output reg {}{data}",
+            port_range(&Port {
+                name: String::new(),
+                kind: e.kind,
+            })
+        ));
+    }
     if seq {
         ports.push("    output wire busy__flag".to_string());
         ports.push("    output reg done__flag".to_string());
@@ -536,6 +605,9 @@ pub fn write(d: &Design) -> String {
         if has_fault {
             roots.push(m.entry.fault);
         }
+        for (_, en, data) in &m.entry.events {
+            roots.extend([*en, *data]);
+        }
     }
     for (_, s) in &m.states {
         seg_roots(s, &mut roots);
@@ -579,6 +651,7 @@ pub fn write(d: &Design) -> String {
         let _ = writeln!(v, "    {} n{k} = {};", decl(node.kind), expr(d, m, k as N));
     }
     memories(d, &mut v);
+    events(d, &mut v);
     if let (Some(a), Some(k)) = (&d.result_array, m.result_mem) {
         let w = port_width(&Port {
             name: String::new(),

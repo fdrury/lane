@@ -28,6 +28,7 @@ use crate::types::Type;
 
 mod exec;
 pub mod graph;
+mod system;
 mod verilog;
 
 #[cfg(test)]
@@ -56,6 +57,7 @@ impl Refusal {
             "L1206" => "give the array parameter a size: `-- requires xs__count_i.capacity() == 8__count_i;`",
             "L1207" => "start the array from a fill, `{ all := 0 }`, and copy into it an element at a time; or keep it in registers with a higher `--ram-from`",
             "L1208" => "unroll only a loop whose count is known when compiling, or leave it a state machine",
+            "L1209" => "see `lane explain L1209` for the tasks the FPGA target builds today",
             _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
@@ -138,6 +140,8 @@ pub struct Design {
     pub machine: exec::Machine,
     /// The block RAM threshold the build used.
     pub ram_from: usize,
+    /// A task's step: the system's connections' names, by index.
+    pub conn_names: Vec<String>,
 }
 
 impl Design {
@@ -431,7 +435,7 @@ pub fn synthesize(
     }
     // Every type the reachable code computes with must be one the target
     // holds: a float anywhere is refused where it is.
-    check_types(prog, index)?;
+    check_types(prog, index, false)?;
     let mut ctx = exec::Ctx::new(prog, index, params, options);
     let machine = ctx.machine()?;
     if machine.graph.too_wide {
@@ -510,6 +514,7 @@ pub fn synthesize(
         result_array,
         machine,
         ram_from: options.ram_from,
+        conn_names: Vec::new(),
     })
 }
 
@@ -535,7 +540,7 @@ pub fn proven_check(prog: &Program, top: &str, design: &Design) -> Result<(), Re
 
 /// Refuses the first instruction, in the function or one it calls, whose
 /// type the FPGA target can't hold.
-fn check_types(prog: &Program, top: u32) -> Result<(), Refusal> {
+fn check_types(prog: &Program, top: u32, tasks: bool) -> Result<(), Refusal> {
     let mut seen = vec![false; prog.funcs.len()];
     let mut todo = vec![top];
     while let Some(f) = todo.pop() {
@@ -547,7 +552,11 @@ fn check_types(prog: &Program, top: u32) -> Result<(), Refusal> {
             if let crate::ir::Op::Call(g, _, _) = prog.code[pc as usize] {
                 todo.push(g);
             }
-            if let Some(what) = exec::unsupported_type(prog.ty(pc)) {
+            let ty = prog.ty(pc);
+            if tasks && matches!(ty, Type::Connection(..)) {
+                continue;
+            }
+            if let Some(what) = exec::unsupported_type(ty) {
                 return Err(Refusal {
                     code: "L1200",
                     span: prog.spans[pc as usize],
@@ -560,7 +569,7 @@ fn check_types(prog: &Program, top: u32) -> Result<(), Refusal> {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: lane fpga <file.lane> --top <function> [-o out.v] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
+    eprintln!("usage: lane fpga <file.lane> [--top <function>] [-o out.v] [--proven] [--keep-checks] [--target <target>] [--ram-from <n>] [--unroll <loop>] [--divider serial]");
     ExitCode::from(diag::exit::USAGE)
 }
 
@@ -605,10 +614,6 @@ pub fn command(args: &[String]) -> ExitCode {
         }
         k += 2;
     }
-    let Some(top) = top else {
-        eprintln!("lane fpga needs `--top <function>`: the function to synthesize");
-        return usage();
-    };
     let Some(file) = file else {
         return usage();
     };
@@ -640,6 +645,21 @@ pub fn command(args: &[String]) -> ExitCode {
         loaded.program.clone()
     };
     let lowered = crate::ir::lower(&program);
+    let Some(top) = top else {
+        // No `--top`: the program's tasks, if its bakery block has any.
+        let Some(system) = &loaded.system else {
+            eprintln!("lane fpga needs `--top <function>`: the function to synthesize (or a program whose bakery block has tasks)");
+            return usage();
+        };
+        let design = match system::synthesize_system(&program, &lowered, system, &file, &options) {
+            Ok(d) => d,
+            Err(r) => {
+                eprint!("{}", loaded.sources.render(&r.diagnostic()));
+                return ExitCode::from(diag::exit::COMPILE);
+            }
+        };
+        return write_out(output, design.verilog());
+    };
     let design = match synthesize(&program, &lowered, &top, &file, &options) {
         Ok(d) => d,
         Err(r) => {
@@ -653,7 +673,11 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(diag::exit::COMPILE);
         }
     }
-    let text = design.verilog();
+    write_out(output, design.verilog())
+}
+
+/// Writes the Verilog to `output`, or to standard output.
+fn write_out(output: Option<String>, text: String) -> ExitCode {
     match output {
         Some(path) => {
             if let Err(e) = std::fs::write(&path, text) {
