@@ -6664,9 +6664,11 @@ range's.
   - So the circuit gives the VM's results whenever each job ends within
     the tick it started in; a job still running, or not yet started,
     when the next tick comes sets `<task>__late__flag` (LN-2058).
+    A step may hold a block RAM, and its state may be a record of
+    single values, a register a field.
     Refused for now (L1209): device registers, a connection two tasks
-    write, a record or array as a step's state or item (but the health
-    step's), block RAM in a step, and a deadline longer than the period
+    write, an array as a step's state, a record or array as a channel's
+    item (but the health step's), and a deadline longer than the period
     (LN-2057).
 - **Logic depth.** The header estimates the deepest clock cycle's
   logic depth, counted on the graph (a gate or multiplexer 1 level, an
@@ -6716,13 +6718,14 @@ range's.
   cycle's delay as a fixed part and a part a level, fitted to nextpnr
   (8 ns and 2.9 ns a level on the UP5K, 3 ns and 1.2 ns on an ECP5),
   so 50 MHz allows 4 levels on the UP5K. When the deepest path is a
-  divider, in a design with a loop, the divisions are made serial; then
-  a cycle still too deep is split at half its levels, the values its
-  second half needs held in registers (`reg_cut...`), each such pass a
-  cycle longer; the header and standard error say whether the estimate
-  meets the target and, if not, where the deepest path is and what
-  takes most of it. A design with no loop keeps its timing, which is
-  its interface, and is only reported (LN-2061). Measured with
+  divider, the divisions are made serial; then a cycle still too deep
+  is split at half its levels, the values its second half needs held in
+  registers (`reg_cut...`), each such pass a cycle longer; the header
+  and standard error say whether the estimate meets the target and, if
+  not, where the deepest path is and what takes most of it. A design
+  with no loop that misses gets a clock, `start__flag` and
+  `done__flag`, as an HLS tool gives a function a latency; one that
+  meets keeps its combinational interface (LN-2061). Measured with
   `--report`:
 
   | Design | Changed | iCE40 UP5K MHz | ECP5 MHz | UP5K FF |
@@ -6733,9 +6736,13 @@ range's.
   | `weighted --clock 100MHz` | 5 cycles split, still missed | 61.8 | 146.3 | 71 |
   | `gcd` | nothing | 12.8 | 32.0 | 23 |
   | `gcd --clock 25MHz` | the divider made serial | 50.3 | 147.2 | 56 |
+  | `graded`, no loop | nothing, combinational | none | none | 0 |
+  | `graded --clock 60MHz` | 2 cycles split, a clock given | 71.1 | 231.2 | 45 |
 
   At 100 MHz the estimate says 59.9 MHz and names the last path, a
-  3-by-8-bit multiplication in one cycle. Every split design stays
+  3-by-8-bit multiplication in one cycle. At 60 MHz `graded` (a product,
+  a sum and a choice) is estimated at 51 MHz, its last cycle one 12-bit
+  adder that can't be split, and nextpnr gives 71. Every split design stays
   under the differential tests, its answers the VM's and its VHDL's
   cycle counts the gates'.
 - **VHDL.** `lane fpga --vhdl --top <function>` writes the same graph
@@ -6836,8 +6843,9 @@ range's.
   (LN-2054, LN-2055), how time reaches a task system (LN-2056), how
   timing is reported (LN-2059), Lane's names in VHDL (LN-2060), and how
   a clock target is met (LN-2061).
-- **Not built yet** (LN-1805): outcomes, text, pipelining a design with
-  no loop (LN-1808), and the tasks L1209 refuses (LN-2057).
+- **Not built yet** (LN-1805): outcomes, text, a pipeline that starts
+  a new call every cycle (LN-1808), and the tasks L1209 refuses
+  (LN-2057).
 
 ---
 

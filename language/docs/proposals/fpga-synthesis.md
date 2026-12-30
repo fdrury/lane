@@ -263,7 +263,7 @@ serial, as Vitis HLS schedules to a target clock.
 
 Not built yet: outcomes and text (LN-1805); device registers and the
 other tasks L1209 refuses (LN-2057); the proof-line comparators a
-development build keeps (LN-1806); pipelining a design with no loop
-(LN-1808); proving the proof lines in `--proven`
+development build keeps (LN-1806); a pipeline that starts a new call
+every cycle (LN-1808); proving the proof lines in `--proven`
 (LN-1809); and the IR carrying a parameter's size and a record field's
 range (LN-2051).

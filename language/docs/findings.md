@@ -14605,7 +14605,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: fixed in part (b35b788): `--clock 50MHz` splits a loop's cycle that the estimate finds too deep, makes a deep divider serial, and names the path that still misses (LN-2061); a design with no loop is never pipelined
+- Status: fixed in part (b35b788, 310bff0): `--clock 50MHz` splits a cycle that the estimate finds too deep, makes a deep divider serial, gives a design with no loop a clock when it misses, and names the path that still misses (LN-2061); no design yet starts a new call every cycle
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -15496,19 +15496,23 @@ process runs when its inputs are ready); Bluespec and Clash leave a
 timer to the designer, as (a) does. Recommended: (c).
 
 #### LN-2057: The tasks the FPGA target doesn't build yet
-- Status: open (interrupts built, 6b76fa0)
+- Status: open (interrupts built, 6b76fa0; block RAM in a step and a record as a step's state, 07137d3)
 - Source: building LN-1805, 2026-12-30
 - Rules: LN-500 to LN-512, LN-890
 
 `lane fpga` with no `--top` builds periodic tasks, event tasks on a
 channel, and interrupts (a handler started by `<task>__raise__flag`,
 keeping its separation, a raise while one waits told to the health
-step as on the VM, LN-507), but refuses (L1209): a device register
-(LN-561); a
-connection two tasks write (a channel's writers would need an order
-within a cycle, which the VM gets from priorities); a record or array
-as a step's state or item; block RAM in a step; a deadline longer than
-the period (two publications waiting at once); and `.dropped()` and
+step as on the VM, LN-507). A step may hold a block RAM (a local array
+of 64 elements, its job's loop a few cycles a pass), and its state may
+be a record of single values: a register a field, each starting at its
+field of the `initial:` constant (`initial: START__TREND`), all taking
+the step's results together when a job ends. It refuses (L1209): a
+device register (LN-561); a connection two tasks write (a channel's
+writers would need an order within a cycle, which the VM gets from
+priorities); an array as a step's state, and a record or array as a
+channel's item (but the health step's); a deadline longer than the
+period (two publications waiting at once); and `.dropped()` and
 `received` (L1201). Expected: each built as the kernel would do it,
 device registers next.
 
@@ -15579,7 +15583,7 @@ Recommended: (a), as names are Lane's meaning, with (b) behind an
 option if a vendor tool refuses them.
 
 #### LN-2061: How a clock target is met
-- Status: decision needed (built as (a), b35b788)
+- Status: decision needed (built as (a), b35b788 and 310bff0)
 - Source: building LN-1808, 2026-12-30
 - Rules: LN-890, LN-1808; related LN-2055, LN-2059
 
@@ -15588,15 +15592,17 @@ option if a vendor tool refuses them.
 estimate (LN-2059) gives each cycle's delay as a fixed part and a part
 a level, fitted to nextpnr (8 ns and 2.9 ns a level on the UP5K, 3 ns
 and 1.2 ns on an ECP5), so 50 MHz allows 4 levels on the UP5K. Then:
-when the deepest path is a divider in a design with a loop, the
-divisions are made serial (LN-2055); then, while a cycle is deeper than
+when the deepest path is a divider, the divisions are made serial
+(LN-2055); then, while a cycle is deeper than
 allowed, it is split at half its levels, the values the second half
 needs held in registers, each such pass a cycle longer; last, the
 header and standard error say whether the estimate meets the target
 and, if not, where the deepest path is and what takes it (`the loop at
 line 31 (STATE_LINE31_AT47), and 21 of its levels are a division of a
-7-bit value by a 7-bit value`). A design with no loop keeps its timing,
-which is its interface, and is only reported. Measured, `weighted` at
+7-bit value by a 7-bit value`). A design with no loop that misses gets
+a clock, `start__flag` and `done__flag`, its answer a few cycles after
+the start, as an HLS tool gives a function a latency; one that meets
+keeps its combinational interface. Measured, `weighted` at
 `--clock 50MHz` went from 35 to 67 MHz on the UP5K (89 to 153 MHz on
 an ECP5); at `--clock 100MHz` the estimate said 59.9 MHz, a miss, and
 nextpnr 61.8. The estimate is coarse all the same: the routing of a
