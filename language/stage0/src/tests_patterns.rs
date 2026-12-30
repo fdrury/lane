@@ -52,7 +52,7 @@ fn shown(c: Option<regex::Captures>) -> String {
     out
 }
 
-const SHOW: &str = r#"procedure show_span(span__pattern_span_n) {
+pub(crate) const SHOW: &str = r#"procedure show_span(span__pattern_span_n) {
     start context_span on span__pattern_span_n {
         null {
             write_output(" -");
@@ -109,7 +109,7 @@ procedure show_backtracked(searched__backtracked_match) {
 /// Patterns and texts on which the VM, native code, and the matcher agree:
 /// leftmost-longest, both syntaxes' quoting, brackets, intervals, anchors,
 /// empty matches, and groups.
-const CASES: &[(Flavour, &str, &[&str])] = &[
+pub(crate) const CASES: &[(Flavour, &str, &[&str])] = &[
     (Flavour::Basic, "abc", &["xxabcxx", "ab", ""]),
     (Flavour::Extended, "a|ab", &["xab", "bb"]),
     (Flavour::Extended, "(a|ab)(c|bcd)(d*)", &["abcd", "abcdd"]),

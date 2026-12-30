@@ -640,6 +640,19 @@ impl<'a> Wcet<'a> {
         receiver: Option<&Type>,
         args: &[u32],
     ) -> Option<u64> {
+        // A compiled pattern (LN-1836) is as large as its capacity.
+        if let Some(backtracking) = m.compiled() {
+            if backtracking {
+                return self.upper(ctx, *args.get(1)?, 0);
+            }
+            let n = match receiver?.present() {
+                Type::Text(Dim::Fixed(k)) => *k,
+                t => elements(t)?,
+            };
+            return n
+                .checked_add(1)?
+                .checked_mul(2 * crate::regex::INSTRUCTIONS_MAX as u64);
+        }
         let (flavour, backtracking) = m.pattern()?;
         if backtracking {
             return self.upper(ctx, *args.get(1)?, 0);
@@ -789,12 +802,12 @@ impl<'a> Wcet<'a> {
                 .ok_or_else(|| unknown("it searches a map"))?,
             // LN-476: a pattern's search, bounded by its program's size or
             // its budget.
-            Op::MethodAt(s, m, _) if m.pattern().is_some() => {
+            Op::MethodAt(s, m, _) if m.searches() => {
                 let receiver = self.slot_ty(ctx.f, *s).cloned();
                 self.pattern_scale(ctx, *m, receiver.as_ref(), operands)
                     .ok_or_else(|| unknown("its pattern search walks a text"))?
             }
-            Op::MethodTop(m, _) if m.pattern().is_some() => {
+            Op::MethodTop(m, _) if m.searches() => {
                 let receiver = operands.first().map(|&o| self.ir.ty(o).clone());
                 self.pattern_scale(ctx, *m, receiver.as_ref(), &operands[1..])
                     .ok_or_else(|| unknown("its pattern search walks a text"))?

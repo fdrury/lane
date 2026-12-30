@@ -9,6 +9,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{compile, Captures, Flavour, Program, GROUPS, INSTRUCTIONS_MAX};
+
+/// L1061's message: a compiled pattern with a back-reference, searched
+/// without backtracking.
+pub fn back_reference_message(m: Method) -> String {
+    format!(
+        "this compiled pattern holds a back-reference, which `{}` can't match: it never backtracks; search it with `find_backtracking_compiled(p, BUDGET__COUNT_I)`, or compile it with `compile_basic` or `compile_extended`, which refuse one",
+        m.name()
+    )
+}
 use crate::builtins::Method;
 use crate::span::Span;
 use crate::value::{rt, RecordInfo, RecordValue, Value, R};
@@ -108,6 +117,56 @@ fn matched(
     ))
 }
 
+/// The characters or bytes a compiled pattern searches (LN-1836): text, a
+/// single character, or bytes.
+fn subject(v: &Value, span: Span) -> R<Vec<u8>> {
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .map(|i| match i {
+                Value::Char(c) => Ok(*c),
+                Value::Bits { value, .. } => Ok(*value as u8),
+                other => Err(rt(
+                    "L1010",
+                    span,
+                    format!(
+                        "expected text or bytes, found an array of {}s",
+                        other.kind()
+                    ),
+                )),
+            })
+            .collect(),
+        other => chars(other, span),
+    }
+}
+
+/// The program a `compiled_pattern` holds (LN-1836), checked as it is
+/// read. Only the compiler makes one (L1226), so a refusal here is the
+/// compiler's mistake.
+fn compiled(v: &Value, span: Span) -> R<Program> {
+    let Value::Record(r) = v else {
+        return Err(rt("L1010", span, "expected a `compiled_pattern`"));
+    };
+    let Some(Value::Array(items)) = r.fields.get(2) else {
+        return Err(rt("L1010", span, "expected a `compiled_pattern`"));
+    };
+    let byte = |k: usize| match items.get(k) {
+        Some(Value::Bits { value, .. }) => *value as u8,
+        _ => 0,
+    };
+    let count = usize::from(byte(0)) | (usize::from(byte(1)) << 8);
+    let bytes: Vec<u8> = (0..super::INSTRUCTION_BYTES * (count.min(INSTRUCTIONS_MAX) + 1))
+        .map(byte)
+        .collect();
+    Program::decode(&bytes).map_err(|e| {
+        rt(
+            "L1060",
+            span,
+            format!("this `compiled_pattern` holds no program the searches can run: {e}"),
+        )
+    })
+}
+
 /// `t.find_basic(p)` and the others, on the VM.
 pub fn run(
     m: Method,
@@ -116,16 +175,31 @@ pub fn run(
     records: &dyn Fn(&str) -> Option<Rc<RecordInfo>>,
     span: Span,
 ) -> R<Value> {
-    let Some((flavour, backtracking)) = m.pattern() else {
+    let (p, backtracking, text) = if let Some(backtracking) = m.compiled() {
+        let text = subject(receiver, span)?;
+        let p = compiled(args.first().unwrap_or(&Value::Null), span)?;
+        if p.backrefs && !backtracking {
+            return Err(rt("L1061", span, back_reference_message(m)));
+        }
+        (Rc::new(p), backtracking, text)
+    } else if let Some((flavour, backtracking)) = m.pattern() {
+        let text = chars(receiver, span)?;
+        let pattern = chars(args.first().unwrap_or(&Value::Null), span)?;
+        (
+            program(flavour, backtracking, &pattern, span)?,
+            backtracking,
+            text,
+        )
+    } else {
         return Err(rt(
             "L1010",
             span,
             format!("`{}` takes no pattern", m.name()),
         ));
     };
-    let text = chars(receiver, span)?;
-    let pattern = chars(args.first().unwrap_or(&Value::Null), span)?;
-    let p = program(flavour, backtracking, &pattern, span)?;
+    if m.only_whether() {
+        return Ok(Value::Bool(p.matches(&text)));
+    }
     if !backtracking {
         return match p.search(&text) {
             Some(caps) => matched(&caps, records, span),

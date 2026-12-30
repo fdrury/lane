@@ -48,6 +48,123 @@ pub enum Val {
     S(N),
     /// An array: its elements, row by row, and its sizes.
     Arr(Rc<Vec<N>>, Rc<Vec<usize>>),
+    /// A record: its type (in `Program::record_types`) and its fields, in
+    /// declaration order.
+    Rec(u32, Rc<Vec<Val>>),
+    /// An array in block RAM, by its number in `Machine::mems`.
+    Mem(u32),
+    /// The element a block RAM read gives one clock cycle later: the
+    /// value of its read register when the next cycle starts.
+    Pending(u32),
+    /// A task's connection (a shared value or a channel), by its index in
+    /// the system's connections: known when compiling, so no wire.
+    Conn(u32),
+}
+
+/// A connection a task's step names, as the step's module sees it
+/// (design notes 13.12): its name and its item's interval.
+#[derive(Clone, Debug)]
+pub struct ConnIn {
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// An output of a step's module that says what the job does to a
+/// connection this cycle: a publication of a shared value (one a cycle,
+/// the last wins), or the `slot`-th item sent on a channel this cycle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventPort {
+    pub conn: u32,
+    pub send: bool,
+    pub slot: u32,
+    pub kind: Kind,
+}
+
+/// A publication or a send a path makes this cycle.
+#[derive(Clone, Debug)]
+struct Ev {
+    port: u32,
+    en: N,
+    data: N,
+}
+
+/// A block RAM (design notes 13.12): an array of at least
+/// `Options::ram_from` elements, read and written one element a clock
+/// cycle, a read giving its value a cycle later.
+#[derive(Clone, Debug)]
+pub struct MemInfo {
+    /// The array's name, made fit for Verilog.
+    pub name: String,
+    /// Each element's interval.
+    pub kind: Kind,
+    pub dims: Vec<usize>,
+    /// The array parameter it holds, loaded through the parameter's port
+    /// (its number in `Design::arrays`).
+    pub param: Option<u32>,
+}
+
+impl MemInfo {
+    pub fn len(&self) -> usize {
+        self.dims.iter().product()
+    }
+
+    pub fn address_width(&self) -> u32 {
+        graph::unsigned_width((self.len() as i128 - 1).max(1))
+    }
+}
+
+/// A write a path makes to a block RAM this cycle: when `en` holds (on
+/// the path), `data` goes to element `addr`.
+#[derive(Clone, Debug)]
+struct MemWrite {
+    m: u32,
+    en: N,
+    addr: N,
+    data: N,
+}
+
+/// A state the IR has no loop for, which the FPGA target adds: filling a
+/// block RAM, an element a cycle, or a division one bit a cycle. Its key
+/// is its continuation's (the state's place once it is done) with one
+/// more number, `MICRO_FILL` or `MICRO_DIVIDE`.
+#[derive(Clone, Debug)]
+enum Micro {
+    /// Fill memory `m` with `value` (a constant, or `None`: the value is
+    /// in the state's register 1).
+    Fill { m: u32, value: Option<i128> },
+    /// `a op b` by shift and subtract, `bits` steps (the dividend's
+    /// magnitude's width): the quotient rounded as written, the
+    /// remainder (`rem`), or the modulus (`mod`), of the given interval.
+    Divide {
+        op: BinOp,
+        bits: u32,
+        result: Kind,
+        a: Kind,
+        b: Kind,
+    },
+}
+
+const MICRO_FILL: u32 = u32::MAX;
+const MICRO_DIVIDE: u32 = u32::MAX - 1;
+
+/// How a parameter of the top function reaches the circuit: a single
+/// value is an input port (by its position in `Design::inputs`); a record
+/// is its fields, each flattened the same way; an array is a memory the
+/// module loads through its own port (by its position in
+/// `Design::arrays`), each element read as `InElem`.
+#[derive(Clone, Debug)]
+pub enum ParamIn {
+    Scalar(u32, Kind),
+    Record(u32, Vec<ParamIn>),
+    Array {
+        port: u32,
+        kind: Kind,
+        dims: Vec<usize>,
+        /// Held in block RAM.
+        ram: bool,
+    },
+    /// A task's connection, by its index in the system's connections.
+    Conn(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +180,12 @@ struct Frame {
 struct St {
     cond: N,
     frames: Vec<Frame>,
+    /// The block RAM writes made on the path this cycle.
+    writes: Vec<MemWrite>,
+    /// Registers of an added state set on the way into it.
+    sets: Vec<(RegKey, N)>,
+    /// The publications and sends made on the path this cycle.
+    events: Vec<Ev>,
 }
 
 impl St {
@@ -98,6 +221,11 @@ pub enum RegKey {
         depth: u32,
         elem: u32,
     },
+    /// Register `which` of an added state (`Micro`), by its key.
+    Micro {
+        key: Vec<u32>,
+        which: u32,
+    },
 }
 
 /// A register: its name in the Verilog and its interval.
@@ -115,11 +243,20 @@ pub struct Seg {
     pub next: Vec<(N, usize)>,
     /// Each register's next value, when the machine goes on.
     pub updates: Vec<(u32, N)>,
-    /// The function returned: its result.
+    /// The function returned: its result, flattened (`leaves`); empty
+    /// when the segment never returns.
     pub done: N,
-    pub result: N,
+    pub result: Vec<N>,
     /// A kept run-time check failed.
     pub fault: N,
+    /// Each block RAM read this cycle: the memory and the address.
+    pub reads: Vec<(u32, N)>,
+    /// Each block RAM written this cycle: the memory, the write enable,
+    /// the address and the data.
+    pub mem_writes: Vec<(u32, N, N, N)>,
+    /// Each publication or send this cycle: its port (in
+    /// `Machine::events`), its enable, and its value.
+    pub events: Vec<(u32, N, N)>,
 }
 
 /// The machine: the entry's segment (run when `start__flag` is set) and
@@ -131,22 +268,61 @@ pub struct Machine {
     pub states: Vec<(String, Seg)>,
     /// The kept checks the hardware carries, in words (for the header).
     pub checks: Vec<String>,
+    /// The shape of the result, as the `return`s give it.
+    pub result_shape: Shape,
+    /// Every block RAM.
+    pub mems: Vec<MemInfo>,
+    /// The block RAM the result is, when it is one.
+    pub result_mem: Option<u32>,
+    /// The loops unrolled, in words (for the header).
+    pub unrolled: Vec<String>,
+    /// The divisions given a divider of one bit a cycle, in words.
+    pub serial: Vec<String>,
+    /// A step's outputs for publications and sends.
+    pub events: Vec<EventPort>,
+    /// Inputs a step reads besides its parameters (`latest` of a shared
+    /// value, `release_time()`), numbered after them: names and intervals.
+    pub extra_inputs: Vec<(String, Kind)>,
 }
 
 /// What one segment's run found.
 #[derive(Default)]
 struct SegOut {
     trans: Vec<(N, Vec<u32>, St)>,
-    rets: Vec<(N, Val)>,
+    rets: Vec<(N, Val, Vec<MemWrite>, Vec<Ev>)>,
     faults: Vec<N>,
+    /// Each block RAM read issued: the path's condition, the memory and
+    /// the address.
+    reads: Vec<(N, u32, N)>,
 }
 
 /// The shape of a slot at a state: what registers it needs.
 #[derive(Clone, Debug, PartialEq)]
-enum Shape {
+pub enum Shape {
     None,
     Scalar(bool),
     Arr(Vec<usize>, bool),
+    Rec(u32, Vec<Shape>),
+    /// An array parameter as loaded, unchanged: its memory holds it while
+    /// the machine runs, so it needs no registers of its own.
+    Loaded(u32, Kind, Vec<usize>),
+    /// A block RAM: no registers.
+    Mem(u32),
+    /// A block RAM's read, read from its read register.
+    Pending(u32),
+    /// A task's connection: no registers.
+    Conn(u32),
+}
+
+/// Every single value a value holds, in order: an array's elements row by
+/// row, a record's fields in declaration order (each flattened).
+pub fn leaves(v: &Val, out: &mut Vec<N>) {
+    match v {
+        Val::Undef | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {}
+        Val::S(n) => out.push(*n),
+        Val::Arr(e, _) => out.extend(e.iter()),
+        Val::Rec(_, fs) => fs.iter().for_each(|f| leaves(f, out)),
+    }
 }
 
 /// How each slot and stack value of a state's frames is held.
@@ -162,8 +338,8 @@ pub struct Ctx<'a> {
     labels: Vec<bool>,
     headers: Vec<bool>,
     top: u32,
-    /// The interval of each input port.
-    inputs: Vec<Kind>,
+    /// How each parameter of the top function reaches the circuit.
+    params: Vec<ParamIn>,
     /// Register intervals from the last round.
     reg_kinds: HashMap<RegKey, Kind>,
     /// Every register used this round, by key.
@@ -172,6 +348,53 @@ pub struct Ctx<'a> {
     /// The union of what this round writes to each register.
     writes: HashMap<RegKey, (i128, i128)>,
     checks: Vec<String>,
+    result_shape: Shape,
+    options: super::Options,
+    /// Every block RAM this round, and each local array's by its place
+    /// (call sites, function, slot).
+    mems: Vec<MemInfo>,
+    mem_ids: BTreeMap<(Vec<u32>, u32, u32), u32>,
+    result_mem: Option<u32>,
+    /// Each added state this round, by its key.
+    micros: BTreeMap<Vec<u32>, Micro>,
+    /// Each added state's register's limit.
+    micro_kinds: HashMap<RegKey, Kind>,
+    /// The loop starts to unroll (the targets of their jumps back).
+    unroll: Vec<bool>,
+    /// How many passes of unrolled loops this segment has run.
+    passes: u32,
+    unroll_counts: BTreeMap<String, u32>,
+    serial: Vec<String>,
+    /// What can't be built, found where no refusal can be returned.
+    bad: Option<Refusal>,
+    /// A task's step: its connections, and the first input after its
+    /// parameters'.
+    conns: Vec<ConnIn>,
+    first_input: u32,
+    tasks: bool,
+    event_ports: Vec<EventPort>,
+    extra_inputs: Vec<(String, Kind)>,
+}
+
+/// The most passes of unrolled loops one cycle runs.
+const UNROLL_LIMIT: u32 = 4096;
+
+/// A path that goes on to the next instruction in another cycle's
+/// place: a transition to the state there.
+fn work_push(out: &mut SegOut, st: St) {
+    let key = st.key();
+    out.trans.push((st.cond, key, st));
+}
+
+/// How many indices a path pops.
+fn path_indices(steps: &[crate::ir::PStep]) -> usize {
+    steps
+        .iter()
+        .map(|s| match s {
+            crate::ir::PStep::Index(n) => *n,
+            crate::ir::PStep::Field(..) => 0,
+        })
+        .sum()
 }
 
 fn span_of(prog: &Program, pc: u32) -> Span {
@@ -228,16 +451,21 @@ pub fn unsupported_type(ty: &Type) -> Option<&'static str> {
         Type::Text(_) => Some("text"),
         Type::Collection(_) => Some("a collection (queue, set, or map)"),
         Type::Nullable(_) => Some("a nullable value (`_n`)"),
-        Type::Record(_) => Some("a record"),
         Type::Connection(..) => Some("a task connection"),
         Type::Null => Some("`null`"),
+        Type::Array(elem, _) if matches!(**elem, Type::Record(_)) => Some("an array of records"),
         Type::Array(elem, _) => unsupported_type(elem),
         _ => None,
     }
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(prog: &'a Program, top: u32, inputs: Vec<Kind>) -> Ctx<'a> {
+    pub fn new(
+        prog: &'a Program,
+        top: u32,
+        params: Vec<ParamIn>,
+        options: &super::Options,
+    ) -> Ctx<'a> {
         let n = prog.code.len() + 1;
         let mut labels = vec![false; n];
         let mut headers = vec![false; n];
@@ -256,12 +484,142 @@ impl<'a> Ctx<'a> {
             labels,
             headers,
             top,
-            inputs,
+            params,
             reg_kinds: HashMap::new(),
             reg_ids: BTreeMap::new(),
             reg_list: Vec::new(),
             writes: HashMap::new(),
             checks: Vec::new(),
+            result_shape: Shape::None,
+            options: options.clone(),
+            mems: Vec::new(),
+            mem_ids: BTreeMap::new(),
+            result_mem: None,
+            micros: BTreeMap::new(),
+            micro_kinds: HashMap::new(),
+            unroll: {
+                let mut u = vec![false; n];
+                for l in &prog.loops {
+                    if options
+                        .unroll
+                        .iter()
+                        .any(|w| w == "all" || *w == l.name.norm)
+                    {
+                        u[l.restart as usize] = true;
+                        u[l.top as usize] = true;
+                    }
+                }
+                u
+            },
+            passes: 0,
+            unroll_counts: BTreeMap::new(),
+            serial: Vec::new(),
+            bad: None,
+            conns: Vec::new(),
+            first_input: 0,
+            tasks: false,
+            event_ports: Vec::new(),
+            extra_inputs: Vec::new(),
+        }
+    }
+
+    /// Makes this the machine of a task's step: `conns` are the system's
+    /// connections, and the step's own inputs are numbered from
+    /// `first_input`.
+    pub fn for_step(&mut self, conns: Vec<ConnIn>, first_input: u32) {
+        self.conns = conns;
+        self.first_input = first_input;
+        self.tasks = true;
+    }
+
+    /// An input the step reads besides its parameters, by name.
+    fn extra_input(&mut self, name: &str, kind: Kind) -> N {
+        let k = match self.extra_inputs.iter().position(|(n, _)| n == name) {
+            Some(k) => k,
+            None => {
+                self.extra_inputs.push((name.to_string(), kind));
+                self.extra_inputs.len() - 1
+            }
+        };
+        self.g.input(self.first_input + k as u32, kind)
+    }
+
+    /// A publication (the last of a cycle wins) or a send (each its own
+    /// slot, in order) on the path.
+    fn event(&mut self, st: &mut St, conn: u32, send: bool, v: N) {
+        let kind = self.conns[conn as usize].kind;
+        let data = self.g.narrow(v, kind);
+        let slot = if send {
+            st.events
+                .iter()
+                .filter(|e| {
+                    let p = &self.event_ports[e.port as usize];
+                    p.conn == conn && p.send
+                })
+                .count() as u32
+        } else {
+            0
+        };
+        let want = EventPort {
+            conn,
+            send,
+            slot,
+            kind,
+        };
+        let port = match self.event_ports.iter().position(|p| *p == want) {
+            Some(p) => p as u32,
+            None => {
+                self.event_ports.push(want);
+                self.event_ports.len() as u32 - 1
+            }
+        };
+        let en = self.g.flag(true);
+        if let Some(e) = st.events.iter_mut().find(|e| e.port == port) {
+            e.en = en;
+            e.data = data;
+            return;
+        }
+        st.events.push(Ev { port, en, data });
+    }
+
+    /// A task built-in in a step: `latest`, `release_time`, `publish` and
+    /// `send`. Gives the value, if the built-in gives one.
+    fn task_builtin(
+        &mut self,
+        st: &mut St,
+        name: &str,
+        args: &[Val],
+        pc: u32,
+    ) -> Result<Option<Val>, Refusal> {
+        let conn = |a: Option<&Val>| match a {
+            Some(Val::Conn(c)) => Some(*c),
+            _ => None,
+        };
+        match name {
+            "latest" => {
+                let Some(c) = conn(args.first()) else {
+                    return Err(self.unsupported_op(pc, "`latest` of this value"));
+                };
+                let ci = &self.conns[c as usize];
+                let (n, k) = (ci.name.clone(), ci.kind);
+                Ok(Some(Val::S(self.extra_input(&n, k))))
+            }
+            "release_time" => {
+                let k = Kind::Num(0, i128::from(i64::MAX));
+                Ok(Some(Val::S(self.extra_input("release_time", k))))
+            }
+            "publish" | "send" => {
+                let (Some(c), Some(Val::S(v))) = (conn(args.first()), args.get(1)) else {
+                    return Err(self.unsupported_op(pc, &format!("`{name}` of this value")));
+                };
+                self.event(st, c, name == "send", *v);
+                Ok(None)
+            }
+            _ => Err(self.refuse(
+                pc,
+                "L1201",
+                format!("the built-in `{name}` is not supported on the FPGA target"),
+            )),
         }
     }
 
@@ -303,6 +661,14 @@ impl<'a> Ctx<'a> {
             Value::Char(c) => Val::S(self.g.num(i128::from(*c))),
             Value::Bits { value, .. } => Val::S(self.g.num(i128::from(*value))),
             Value::Choice { index, .. } => Val::S(self.g.num(i128::from(*index))),
+            Value::Record(rv) => {
+                let r = self.record_type(&rv.info.name, pc)?;
+                let mut fs = Vec::new();
+                for f in &rv.fields {
+                    fs.push(self.value(f, pc)?);
+                }
+                Val::Rec(r, Rc::new(fs))
+            }
             Value::Array(items) => {
                 let mut elems = Vec::new();
                 let mut inner: Option<Vec<usize>> = None;
@@ -313,7 +679,11 @@ impl<'a> Ctx<'a> {
                             elems.extend(e.iter());
                             inner = Some(d.to_vec());
                         }
-                        Val::Undef => return Err(self.unsupported_value(pc)),
+                        Val::Undef
+                        | Val::Rec(..)
+                        | Val::Mem(_)
+                        | Val::Pending(_)
+                        | Val::Conn(_) => return Err(self.unsupported_value(pc)),
                     }
                 }
                 let mut dims = vec![items.len()];
@@ -347,6 +717,9 @@ impl<'a> Ctx<'a> {
         let dummy = St {
             cond,
             frames: Vec::new(),
+            writes: Vec::new(),
+            sets: Vec::new(),
+            events: Vec::new(),
         };
         let mut out = SegOut::default();
         while pc < prog.init_end {
@@ -397,7 +770,11 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef => ok = false,
+                            Val::Undef
+                            | Val::Rec(..)
+                            | Val::Mem(_)
+                            | Val::Pending(_)
+                            | Val::Conn(_) => ok = false,
                         }
                     }
                     let mut dims = vec![*n as usize];
@@ -426,6 +803,23 @@ impl<'a> Ctx<'a> {
                     self.globals[*g as usize] = stack.pop().unwrap_or(Val::Undef);
                 }
                 Op::Load(Slot::Global(g)) => stack.push(self.globals[*g as usize].clone()),
+                Op::MakeRecord(record, layout) => {
+                    let info = &prog.records[*record as usize];
+                    let lay = &prog.layouts[*layout as usize];
+                    let mut vals = Vec::new();
+                    for _ in 0..lay.len() {
+                        vals.push(stack.pop().unwrap_or(Val::Undef));
+                    }
+                    vals.reverse();
+                    let mut fields = vec![Val::Undef; info.fields.len()];
+                    for (k, v) in lay.iter().zip(vals) {
+                        fields[*k] = v;
+                    }
+                    stack.push(match self.record_type(&info.name, pc) {
+                        Ok(r) if !fields.contains(&Val::Undef) => Val::Rec(r, Rc::new(fields)),
+                        _ => Val::Undef,
+                    });
+                }
                 op if op.is_probe() => {}
                 // Anything else computed at module level is left
                 // undefined: the function is refused if it reads it.
@@ -478,11 +872,111 @@ impl<'a> Ctx<'a> {
         };
         match v {
             Val::S(n) if matches!(self.g.kind(n), Kind::Num(..)) => Val::S(self.g.narrow(n, kind)),
-            Val::Arr(e, d) => {
+            Val::Arr(e, d) if e.first().is_some_and(|n| self.g.kind(*n) != Kind::Flag) => {
                 let e = e.iter().map(|n| self.g.narrow(*n, kind)).collect();
                 Val::Arr(Rc::new(e), d)
             }
             v => v,
+        }
+    }
+
+    /// A record type's number in `Program::record_types`, by its name.
+    fn record_type(&self, name: &str, pc: u32) -> Result<u32, Refusal> {
+        let norm = name.to_ascii_lowercase();
+        self.prog
+            .record_types
+            .iter()
+            .position(|r| r.name.norm == norm)
+            .map(|k| k as u32)
+            .ok_or_else(|| self.unsupported_op(pc, "this record"))
+    }
+
+    /// The position of field `f` in record type `r`.
+    fn field_pos(&self, r: u32, f: &str, at: Option<u32>, pc: u32) -> Result<usize, Refusal> {
+        if let Some(k) = at {
+            return Ok(k as usize);
+        }
+        let norm = f.to_ascii_lowercase();
+        self.prog.record_types[r as usize]
+            .fields
+            .iter()
+            .position(|(n, _)| n.norm == norm)
+            .ok_or_else(|| self.unsupported_op(pc, "this field"))
+    }
+
+    /// The value at a path (fields and full indices) inside `v`.
+    #[allow(clippy::too_many_arguments)]
+    fn path_get(
+        &mut self,
+        st: &St,
+        mut v: Val,
+        steps: &[crate::ir::PStep],
+        idx: &[N],
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<Val, Refusal> {
+        let mut k = 0;
+        for s in steps {
+            match s {
+                crate::ir::PStep::Index(n) => {
+                    let Val::Arr(e, d) = v else {
+                        return Err(self.unsupported_op(pc, "this index"));
+                    };
+                    let at = self.position(st, &d, &idx[k..k + n], pc, out)?;
+                    v = Val::S(self.select(&e, at));
+                    k += n;
+                }
+                crate::ir::PStep::Field(f, at) => {
+                    let Val::Rec(r, fs) = v else {
+                        return Err(self.unsupported_op(pc, "this field"));
+                    };
+                    let p = self.field_pos(r, f, *at, pc)?;
+                    v = fs[p].clone();
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    /// `base` with the value at a path replaced by `new`.
+    #[allow(clippy::too_many_arguments)]
+    fn path_set(
+        &mut self,
+        st: &St,
+        base: Val,
+        steps: &[crate::ir::PStep],
+        idx: &[N],
+        new: Val,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<Val, Refusal> {
+        let Some((first, rest)) = steps.split_first() else {
+            return Ok(new);
+        };
+        match first {
+            crate::ir::PStep::Field(f, at) => {
+                let Val::Rec(r, fs) = base else {
+                    return Err(self.unsupported_op(pc, "this field"));
+                };
+                let p = self.field_pos(r, f, *at, pc)?;
+                let inner = self.path_set(st, fs[p].clone(), rest, idx, new, pc, out)?;
+                let mut fs = fs.to_vec();
+                fs[p] = inner;
+                Ok(Val::Rec(r, Rc::new(fs)))
+            }
+            crate::ir::PStep::Index(n) => {
+                let (Val::Arr(e, d), true, Val::S(v)) = (base, rest.is_empty(), new) else {
+                    return Err(self.unsupported_op(pc, "storing into part of this array"));
+                };
+                let at = self.position(st, &d, &idx[..*n], pc, out)?;
+                let mut e = e.to_vec();
+                for (k, x) in e.iter_mut().enumerate() {
+                    let kn = self.g.num(k as i128);
+                    let c = self.g.cmp(Cmp::Eq, at, kn);
+                    *x = self.g.mux(c, v, *x);
+                }
+                Ok(Val::Arr(Rc::new(e), d))
+            }
         }
     }
 
@@ -498,6 +992,93 @@ impl<'a> Ctx<'a> {
         }
         let mut out = sts[0].clone();
         out.cond = cond;
+        // Block RAM writes: enabled where a path wrote, the address and
+        // data of the path that did.
+        let mut mems: Vec<u32> = sts
+            .iter()
+            .flat_map(|s| s.writes.iter().map(|w| w.m))
+            .collect();
+        mems.sort();
+        mems.dedup();
+        out.writes.clear();
+        for m in mems {
+            let off = self.g.flag(false);
+            let mut ens = Vec::new();
+            let mut cs = Vec::new();
+            let mut addrs = Vec::new();
+            let mut datas = Vec::new();
+            for s in &sts {
+                match s.writes.iter().find(|w| w.m == m) {
+                    Some(w) => {
+                        ens.push(Val::S(w.en));
+                        cs.push(s.cond);
+                        addrs.push(Val::S(w.addr));
+                        datas.push(Val::S(w.data));
+                    }
+                    None => ens.push(Val::S(off)),
+                }
+            }
+            let (Val::S(en), Val::S(addr), Val::S(data)) = (
+                self.merge_vals(&conds, &ens),
+                self.merge_vals(&cs, &addrs),
+                self.merge_vals(&cs, &datas),
+            ) else {
+                unreachable!()
+            };
+            out.writes.push(MemWrite { m, en, addr, data });
+        }
+        // Publications and sends: enabled where a path made one, the
+        // value of the path that did.
+        let mut ports: Vec<u32> = sts
+            .iter()
+            .flat_map(|s| s.events.iter().map(|e| e.port))
+            .collect();
+        ports.sort();
+        ports.dedup();
+        out.events.clear();
+        for port in ports {
+            let off = self.g.flag(false);
+            let mut ens = Vec::new();
+            let mut cs = Vec::new();
+            let mut datas = Vec::new();
+            for s in &sts {
+                match s.events.iter().find(|e| e.port == port) {
+                    Some(e) => {
+                        ens.push(Val::S(e.en));
+                        cs.push(s.cond);
+                        datas.push(Val::S(e.data));
+                    }
+                    None => ens.push(Val::S(off)),
+                }
+            }
+            let (Val::S(en), Val::S(data)) =
+                (self.merge_vals(&conds, &ens), self.merge_vals(&cs, &datas))
+            else {
+                unreachable!()
+            };
+            out.events.push(Ev { port, en, data });
+        }
+        // Registers set on the way into an added state.
+        let mut keys: Vec<RegKey> = sts
+            .iter()
+            .flat_map(|s| s.sets.iter().map(|(k, _)| k.clone()))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        out.sets.clear();
+        for k in keys {
+            let mut cs = Vec::new();
+            let mut vs = Vec::new();
+            for s in &sts {
+                if let Some((_, n)) = s.sets.iter().find(|(j, _)| *j == k) {
+                    cs.push(s.cond);
+                    vs.push(Val::S(*n));
+                }
+            }
+            if let Val::S(n) = self.merge_vals(&cs, &vs) {
+                out.sets.push((k, n));
+            }
+        }
         for d in 0..out.frames.len() {
             let nl = out.frames[d].locals.len();
             for j in 0..nl {
@@ -553,6 +1134,41 @@ impl<'a> Ctx<'a> {
                 }
                 Val::Arr(Rc::new(acc), dims.clone())
             }
+            Val::Rec(r, fs) => {
+                let mut merged = Vec::new();
+                for j in 0..fs.len() {
+                    let mut cs = Vec::new();
+                    let mut vs = Vec::new();
+                    for (c, v) in &defined {
+                        if let Val::Rec(_, f) = v {
+                            cs.push(*c);
+                            vs.push(f[j].clone());
+                        }
+                    }
+                    merged.push(self.merge_vals(&cs, &vs));
+                }
+                Val::Rec(*r, Rc::new(merged))
+            }
+            Val::Mem(_) | Val::Pending(_) => {
+                if self.bad.is_none() {
+                    self.bad = Some(Refusal {
+                        code: "L1207",
+                        span: Span::default(),
+                        message: "two paths meet with different block RAM arrays in one place, which the FPGA target can't choose between".to_string(),
+                    });
+                }
+                (*last).clone()
+            }
+            Val::Conn(_) => {
+                if self.bad.is_none() {
+                    self.bad = Some(Refusal {
+                        code: "L1201",
+                        span: Span::default(),
+                        message: "two paths meet with different connections in one place, which the FPGA target can't choose between".to_string(),
+                    });
+                }
+                (*last).clone()
+            }
             Val::Undef => Val::Undef,
         }
     }
@@ -565,6 +1181,9 @@ impl<'a> Ctx<'a> {
             if let Some(k) = kind_of(self.prog, &info.ty, info.range) {
                 return k;
             }
+        }
+        if let Some(k) = self.micro_kinds.get(key) {
+            return *k;
         }
         match written {
             Some(Kind::Flag) => Kind::Flag,
@@ -634,6 +1253,7 @@ impl<'a> Ctx<'a> {
         let mut k = key.clone();
         match &mut k {
             RegKey::Local { elem, .. } | RegKey::Stack { elem, .. } => *elem = e,
+            RegKey::Micro { .. } => {}
         }
         k
     }
@@ -642,10 +1262,27 @@ impl<'a> Ctx<'a> {
         match v {
             Val::Undef => Shape::None,
             Val::S(n) => Shape::Scalar(self.g.kind(*n) == Kind::Flag),
-            Val::Arr(e, d) => Shape::Arr(
-                d.to_vec(),
-                e.first().is_some_and(|n| self.g.kind(*n) == Kind::Flag),
-            ),
+            Val::Arr(e, d) => {
+                if let Some(&first) = e.first() {
+                    if let graph::Op::InElem(port, 0) = self.g.op(first) {
+                        let loaded = e
+                            .iter()
+                            .enumerate()
+                            .all(|(k, n)| self.g.op(*n) == graph::Op::InElem(port, k as u32));
+                        if loaded {
+                            return Shape::Loaded(port, self.g.kind(first), d.to_vec());
+                        }
+                    }
+                }
+                Shape::Arr(
+                    d.to_vec(),
+                    e.first().is_some_and(|n| self.g.kind(*n) == Kind::Flag),
+                )
+            }
+            Val::Rec(r, fs) => Shape::Rec(*r, fs.iter().map(|f| self.shape(f)).collect()),
+            Val::Mem(m) => Shape::Mem(*m),
+            Val::Pending(m) => Shape::Pending(*m),
+            Val::Conn(c) => Shape::Conn(*c),
         }
     }
 
@@ -700,26 +1337,57 @@ impl<'a> Ctx<'a> {
             });
         }
         let cond = self.g.flag(true);
-        St { cond, frames }
+        St {
+            cond,
+            frames,
+            writes: Vec::new(),
+            sets: Vec::new(),
+            events: Vec::new(),
+        }
     }
 
     fn read_shape(&mut self, key: &RegKey, s: &Shape) -> Val {
+        let mut next = 0;
+        self.read_leaves(key, s, &mut next)
+    }
+
+    /// A value of this shape read from its registers, the leaves numbered
+    /// from `next` on.
+    fn read_leaves(&mut self, key: &RegKey, s: &Shape, next: &mut u32) -> Val {
         let written = |flag: bool| if flag { Some(Kind::Flag) } else { None };
         match s {
             Shape::None => Val::Undef,
             Shape::Scalar(flag) => {
-                let id = self.reg(key.clone(), written(*flag));
+                let id = self.reg(Self::with_elem(key, *next), written(*flag));
+                *next += 1;
                 Val::S(self.reg_node(id))
             }
             Shape::Arr(dims, flag) => {
                 let n: usize = dims.iter().product();
                 let mut e = Vec::new();
-                for k in 0..n {
-                    let id = self.reg(Self::with_elem(key, k as u32), written(*flag));
+                for _ in 0..n {
+                    let id = self.reg(Self::with_elem(key, *next), written(*flag));
+                    *next += 1;
                     e.push(self.reg_node(id));
                 }
                 Val::Arr(Rc::new(e), Rc::new(dims.clone()))
             }
+            Shape::Rec(r, fs) => {
+                let vals = fs.iter().map(|f| self.read_leaves(key, f, next)).collect();
+                Val::Rec(*r, Rc::new(vals))
+            }
+            Shape::Loaded(port, kind, dims) => self.param_val(&ParamIn::Array {
+                port: *port,
+                kind: *kind,
+                dims: dims.clone(),
+                ram: false,
+            }),
+            Shape::Mem(m) => Val::Mem(*m),
+            Shape::Pending(m) => {
+                let kind = self.mems[*m as usize].kind;
+                Val::S(self.g.mem_data(*m, kind))
+            }
+            Shape::Conn(c) => Val::Conn(*c),
         }
     }
 
@@ -752,6 +1420,15 @@ impl<'a> Ctx<'a> {
             self.reg_list.clear();
             self.writes.clear();
             self.checks.clear();
+            self.mems.clear();
+            self.mem_ids.clear();
+            self.result_mem = None;
+            self.micros.clear();
+            self.micro_kinds.clear();
+            self.unroll_counts.clear();
+            self.serial.clear();
+            self.event_ports.clear();
+            self.extra_inputs.clear();
             self.init_globals()?;
             let m = self.build()?;
             last = Some(m);
@@ -812,8 +1489,8 @@ impl<'a> Ctx<'a> {
     fn build(&mut self) -> Result<Machine, Refusal> {
         let func = &self.prog.funcs[self.top as usize];
         let mut locals = vec![Val::Undef; func.slots as usize];
-        for (k, kind) in self.inputs.clone().iter().enumerate() {
-            locals[k] = Val::S(self.g.input(k as u32, *kind));
+        for (k, p) in self.params.clone().iter().enumerate() {
+            locals[k] = self.param_val(p);
         }
         let cond = self.g.flag(true);
         let start = St {
@@ -824,6 +1501,9 @@ impl<'a> Ctx<'a> {
                 locals,
                 stack: Vec::new(),
             }],
+            writes: Vec::new(),
+            sets: Vec::new(),
+            events: Vec::new(),
         };
         let mut keys: Vec<Vec<u32>> = Vec::new();
         let mut layouts: Vec<Layout> = Vec::new();
@@ -834,10 +1514,18 @@ impl<'a> Ctx<'a> {
         while k < keys.len() {
             let layout = layouts[k].clone();
             let st = self.state_from_regs(&layout);
-            let out = self.segment(st)?;
+            let key = keys[k].clone();
+            let out = if *key.last().unwrap() >= MICRO_DIVIDE {
+                self.micro_segment(&key, st)?
+            } else {
+                self.segment(st)?
+            };
             let seg = self.finish(out, &mut keys, &mut layouts)?;
             states.push((self.state_name(&keys[k]), seg));
             k += 1;
+        }
+        if let Some(r) = self.bad.take() {
+            return Err(r);
         }
         let regs = self
             .reg_list
@@ -853,17 +1541,276 @@ impl<'a> Ctx<'a> {
             entry,
             states,
             checks: self.checks.clone(),
+            result_shape: self.result_shape.clone(),
+            mems: self.mems.clone(),
+            result_mem: self.result_mem,
+            unrolled: self
+                .unroll_counts
+                .iter()
+                .map(|(name, n)| format!("`{name}`, {n} passes"))
+                .collect(),
+            serial: self.serial.clone(),
+            events: self.event_ports.clone(),
+            extra_inputs: self.extra_inputs.clone(),
         })
     }
 
+    /// One cycle of an added state: a block RAM's fill, or a step of a
+    /// division.
+    fn micro_segment(&mut self, key: &[u32], st: St) -> Result<SegOut, Refusal> {
+        let mut out = SegOut::default();
+        let cont: Vec<u32> = key[..key.len() - 1].to_vec();
+        let micro = self.micros.get(key).cloned();
+        let reg = |which: u32| RegKey::Micro {
+            key: key.to_vec(),
+            which,
+        };
+        match micro {
+            Some(Micro::Fill { m, value }) => {
+                let n = self.mems[m as usize].len() as i128;
+                let cid = self.reg(reg(0), None);
+                let count = self.reg_node(cid);
+                let data = match value {
+                    Some(v) => self.g.num(v),
+                    None => {
+                        let vid = self.reg(reg(1), None);
+                        self.reg_node(vid)
+                    }
+                };
+                let last = self.g.num(n - 1);
+                let done = self.g.cmp(Cmp::Eq, count, last);
+                let addr = self.g.narrow(count, Kind::Num(0, n - 1));
+                let one = self.g.num(1);
+                let next = self.g.add(count, one);
+                let next = self.g.narrow(next, Kind::Num(0, n - 1));
+                let on = self.g.flag(true);
+                let write = MemWrite {
+                    m,
+                    en: on,
+                    addr,
+                    data,
+                };
+                let mut stay = st.clone();
+                stay.cond = self.g.not(done);
+                stay.writes.push(write.clone());
+                stay.sets.push((reg(0), next));
+                if value.is_none() {
+                    stay.sets.push((reg(1), data));
+                }
+                out.trans.push((stay.cond, key.to_vec(), stay));
+                let mut go = st;
+                go.cond = done;
+                go.writes.push(write);
+                out.trans.push((done, cont, go));
+            }
+            Some(Micro::Divide {
+                op,
+                bits,
+                result,
+                a,
+                b,
+            }) => {
+                self.divide_step(key, st, op, bits, result, a, b, &mut out);
+            }
+            None => {
+                return Err(Refusal {
+                    code: "L1201",
+                    span: Span::default(),
+                    message: "an added state the FPGA target lost".to_string(),
+                })
+            }
+        }
+        Ok(out)
+    }
+
+    /// The memory for a local array, by its place, made the first time.
+    fn local_mem(&mut self, st: &St, slot: u32, kind: Kind, dims: &[usize]) -> u32 {
+        let pcs = st.key();
+        let calls = pcs[..pcs.len() - 1].to_vec();
+        let func = st.frames.last().unwrap().func;
+        let place = (calls.clone(), func, slot);
+        if let Some(m) = self.mem_ids.get(&place) {
+            return *m;
+        }
+        let info = &self.prog.funcs[func as usize].locals[slot as usize];
+        let mut name = String::from("ram_");
+        for c in &calls {
+            name.push_str(&format!("call{c}_"));
+        }
+        name.extend(
+            info.name
+                .text
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }),
+        );
+        self.mems.push(MemInfo {
+            name,
+            kind,
+            dims: dims.to_vec(),
+            param: None,
+        });
+        let m = self.mems.len() as u32 - 1;
+        self.mem_ids.insert(place, m);
+        m
+    }
+
+    /// Whether a path has a write to memory `m` this cycle already.
+    fn writes_to(&self, st: &St, m: u32) -> bool {
+        st.writes
+            .iter()
+            .any(|w| w.m == m && self.g.konst(w.en) != Some(0))
+    }
+
+    /// A block RAM read: the address goes out this cycle and the path
+    /// stops; the next cycle starts at the next instruction, with the
+    /// value read in the stack (`to` is `None`) or in a local slot. A
+    /// read after a write to the same memory in the same cycle waits a
+    /// cycle, so it sees the write: the indices go back on the stack and
+    /// the next cycle starts at this instruction again.
+    #[allow(clippy::too_many_arguments)]
+    fn mem_read(
+        &mut self,
+        mut st: St,
+        m: u32,
+        idx: &[N],
+        to: Option<u32>,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<(), Refusal> {
+        if self.writes_to(&st, m) {
+            for i in idx {
+                st.push(Val::S(*i));
+            }
+            let key = st.key();
+            out.trans.push((st.cond, key, st));
+            return Ok(());
+        }
+        let dims = self.mems[m as usize].dims.clone();
+        let at = self.position(&st, &dims, idx, pc, out)?;
+        out.reads.push((st.cond, m, at));
+        match to {
+            None => st.push(Val::Pending(m)),
+            Some(slot) => st.top().locals[slot as usize] = Val::Pending(m),
+        }
+        st.top().pc = pc + 1;
+        let key = st.key();
+        out.trans.push((st.cond, key, st));
+        Ok(())
+    }
+
+    /// A local array of `Options::ram_from` elements or more becomes a
+    /// block RAM where it is declared: filled with its starting value,
+    /// one element a cycle, in a state of its own. Gives whether it did.
+    fn declare_mem(
+        &mut self,
+        st: &mut St,
+        slot: Slot,
+        v: &Val,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<bool, Refusal> {
+        let (Slot::Local(s), Val::Arr(e, dims)) = (slot, v) else {
+            return Ok(false);
+        };
+        let from = self.options.ram_from;
+        if from == 0 || e.len() < from {
+            return Ok(false);
+        }
+        let first = e[0];
+        if e.iter().any(|x| *x != first) {
+            return Err(self.refuse(
+                pc,
+                "L1207",
+                format!(
+                    "this array of {} elements is a block RAM on the FPGA target, which starts from a fill such as `{{ all := 0 }}`, not a list or a copy",
+                    e.len()
+                ),
+            ));
+        }
+        if self.g.kind(first) == Kind::Flag {
+            return Ok(false);
+        }
+        let func = st.frames.last().unwrap().func;
+        let info = &self.prog.funcs[func as usize].locals[s as usize];
+        let kind = kind_of(self.prog, &info.ty, info.range).unwrap_or(self.g.kind(first));
+        let m = self.local_mem(st, s, kind, dims);
+        let mut go = st.clone();
+        go.top().locals[s as usize] = Val::Mem(m);
+        go.top().pc = pc + 1;
+        let mut key = go.key();
+        key.push(MICRO_FILL);
+        let value = self.g.konst(first);
+        self.micros.insert(key.clone(), Micro::Fill { m, value });
+        let n = e.len() as i128;
+        let count = RegKey::Micro {
+            key: key.clone(),
+            which: 0,
+        };
+        self.micro_kinds.insert(count.clone(), Kind::Num(0, n - 1));
+        let zero = self.g.num(0);
+        go.sets.push((count, zero));
+        if value.is_none() {
+            let vkey = RegKey::Micro {
+                key: key.clone(),
+                which: 1,
+            };
+            self.micro_kinds.insert(vkey.clone(), kind);
+            let first = self.g.narrow(first, kind);
+            go.sets.push((vkey, first));
+        }
+        out.trans.push((go.cond, key, go));
+        Ok(true)
+    }
+
+    /// A parameter's value at the entry: input ports, and the elements of
+    /// a loaded array.
+    fn param_val(&mut self, p: &ParamIn) -> Val {
+        match p {
+            ParamIn::Scalar(k, kind) => Val::S(self.g.input(*k, *kind)),
+            ParamIn::Conn(c) => Val::Conn(*c),
+            ParamIn::Record(r, fields) => {
+                let fs = fields.iter().map(|f| self.param_val(f)).collect();
+                Val::Rec(*r, Rc::new(fs))
+            }
+            ParamIn::Array {
+                port,
+                kind,
+                dims,
+                ram: true,
+            } => {
+                self.mems.push(MemInfo {
+                    name: format!("ram_param{port}"),
+                    kind: *kind,
+                    dims: dims.clone(),
+                    param: Some(*port),
+                });
+                Val::Mem(self.mems.len() as u32 - 1)
+            }
+            ParamIn::Array {
+                port, kind, dims, ..
+            } => {
+                let n: usize = dims.iter().product();
+                let e = (0..n)
+                    .map(|k| self.g.in_elem(*port, k as u32, *kind))
+                    .collect();
+                Val::Arr(Rc::new(e), Rc::new(dims.clone()))
+            }
+        }
+    }
+
     fn state_name(&self, key: &[u32]) -> String {
+        let (key, what) = match key.last() {
+            Some(&MICRO_FILL) => (&key[..key.len() - 1], "_FILL"),
+            Some(&MICRO_DIVIDE) => (&key[..key.len() - 1], "_DIVIDE"),
+            _ => (key, ""),
+        };
         let pc = *key.last().unwrap();
         let s = span_of(self.prog, pc);
         let mut name = String::from("STATE");
         for c in &key[..key.len() - 1] {
             name.push_str(&format!("_CALL{c}"));
         }
-        name.push_str(&format!("_LINE{}_AT{pc}", s.line));
+        name.push_str(&format!("_LINE{}_AT{pc}{what}", s.line));
         name
     }
 
@@ -890,7 +1837,7 @@ impl<'a> Ctx<'a> {
                     name.push_str(&format!("call{c}_"));
                 }
                 name.push_str(&base);
-                if matches!(info.ty, Type::Array(..)) {
+                if matches!(info.ty, Type::Array(..) | Type::Record(_)) {
                     name.push_str(&format!("_e{elem}"));
                 }
                 name
@@ -901,6 +1848,17 @@ impl<'a> Ctx<'a> {
                     name.push_str(&format!("_{c}"));
                 }
                 name.push_str(&format!("_d{depth}_e{elem}"));
+                name
+            }
+            RegKey::Micro { key, which } => {
+                let mut name = String::from(match key.last() {
+                    Some(&MICRO_FILL) => "reg_fill",
+                    _ => "reg_divide",
+                });
+                for c in &key[..key.len() - 1] {
+                    name.push_str(&format!("_{c}"));
+                }
+                name.push_str(&format!("_r{which}"));
                 name
             }
         }
@@ -918,19 +1876,49 @@ impl<'a> Ctx<'a> {
             fault = self.g.or(fault, *f);
         }
         let mut done = self.g.flag(false);
-        for (c, _) in &out.rets {
+        for (c, _, _, _) in &out.rets {
             done = self.g.or(done, *c);
         }
-        let result = if out.rets.is_empty() {
-            self.g.num(0)
-        } else {
-            let conds: Vec<N> = out.rets.iter().map(|(c, _)| *c).collect();
-            let vals: Vec<Val> = out.rets.iter().map(|(_, v)| v.clone()).collect();
-            match self.merge_vals(&conds, &vals) {
-                Val::S(n) => n,
-                _ => self.g.num(0),
+        let mut result = Vec::new();
+        if !out.rets.is_empty() {
+            let conds: Vec<N> = out.rets.iter().map(|(c, _, _, _)| *c).collect();
+            let vals: Vec<Val> = out.rets.iter().map(|(_, v, _, _)| v.clone()).collect();
+            let merged = self.merge_vals(&conds, &vals);
+            self.result_shape = self.shape(&merged);
+            if let Val::Mem(m) = merged {
+                self.result_mem = Some(m);
             }
-        };
+            leaves(&merged, &mut result);
+        }
+        // Block RAM reads: one address a memory, the paths' own.
+        let mut read_cands: BTreeMap<u32, Vec<(N, N)>> = BTreeMap::new();
+        for (c, m, a) in &out.reads {
+            read_cands.entry(*m).or_default().push((*c, *a));
+        }
+        let mut reads = Vec::new();
+        for (m, cs) in read_cands {
+            let mut acc = cs.last().unwrap().1;
+            for (c, a) in cs.iter().rev().skip(1) {
+                acc = self.g.mux(*c, *a, acc);
+            }
+            reads.push((m, acc));
+        }
+        // Block RAM writes, from every path that leaves the cycle.
+        let mut write_cands: BTreeMap<u32, Vec<(N, N, N)>> = BTreeMap::new();
+        let mut event_cands: BTreeMap<u32, Vec<(N, N)>> = BTreeMap::new();
+        for (c, _, ws, evs) in &out.rets {
+            for w in ws {
+                let en = self.g.and(*c, w.en);
+                write_cands
+                    .entry(w.m)
+                    .or_default()
+                    .push((en, w.addr, w.data));
+            }
+            for e in evs {
+                let en = self.g.and(*c, e.en);
+                event_cands.entry(e.port).or_default().push((en, e.data));
+            }
+        }
         // Group the transitions by where they go.
         let mut by_key: BTreeMap<Vec<u32>, Vec<St>> = BTreeMap::new();
         for (_, key, st) in out.trans {
@@ -949,22 +1937,33 @@ impl<'a> Ctx<'a> {
                 }
             };
             next.push((st.cond, idx));
+            for w in &st.writes {
+                let en = self.g.and(st.cond, w.en);
+                write_cands
+                    .entry(w.m)
+                    .or_default()
+                    .push((en, w.addr, w.data));
+            }
+            for e in &st.events {
+                let en = self.g.and(st.cond, e.en);
+                event_cands.entry(e.port).or_default().push((en, e.data));
+            }
+            for (rk, n) in &st.sets {
+                let id = self.reg(rk.clone(), Some(self.g.kind(*n)));
+                self.note_write(rk, *n);
+                cands.entry(id).or_default().push((st.cond, *n));
+            }
             for (rk, v) in self.regs_of(&st) {
-                match v {
-                    Val::Undef => {}
-                    Val::S(n) => {
-                        let id = self.reg(rk.clone(), Some(self.g.kind(n)));
-                        self.note_write(&rk, n);
-                        cands.entry(id).or_default().push((st.cond, n));
-                    }
-                    Val::Arr(e, _) => {
-                        for (k, n) in e.iter().enumerate() {
-                            let ek = Self::with_elem(&rk, k as u32);
-                            let id = self.reg(ek.clone(), Some(self.g.kind(*n)));
-                            self.note_write(&ek, *n);
-                            cands.entry(id).or_default().push((st.cond, *n));
-                        }
-                    }
+                if let Shape::Loaded(..) | Shape::Mem(_) | Shape::Pending(_) = self.shape(&v) {
+                    continue;
+                }
+                let mut ls = Vec::new();
+                leaves(&v, &mut ls);
+                for (k, n) in ls.iter().enumerate() {
+                    let ek = Self::with_elem(&rk, k as u32);
+                    let id = self.reg(ek.clone(), Some(self.g.kind(*n)));
+                    self.note_write(&ek, *n);
+                    cands.entry(id).or_default().push((st.cond, *n));
                 }
             }
         }
@@ -983,12 +1982,44 @@ impl<'a> Ctx<'a> {
                 updates.push((id, self.g.narrow(acc, kind)));
             }
         }
+        let mut mem_writes = Vec::new();
+        for (m, cs) in write_cands {
+            let mut we = self.g.flag(false);
+            for (en, _, _) in &cs {
+                we = self.g.or(we, *en);
+            }
+            let (_, mut addr, mut data) = *cs.last().unwrap();
+            for (en, a, d) in cs.iter().rev().skip(1) {
+                addr = self.g.mux(*en, *a, addr);
+                data = self.g.mux(*en, *d, data);
+            }
+            let kind = self.mems[m as usize].kind;
+            let data = self.g.narrow(data, kind);
+            mem_writes.push((m, we, addr, data));
+        }
+        let mut events = Vec::new();
+        for (port, cs) in event_cands {
+            let mut en = self.g.flag(false);
+            for (e, _) in &cs {
+                en = self.g.or(en, *e);
+            }
+            let (_, mut data) = *cs.last().unwrap();
+            for (e, d) in cs.iter().rev().skip(1) {
+                data = self.g.mux(*e, *d, data);
+            }
+            let kind = self.event_ports[port as usize].kind;
+            let data = self.g.narrow(data, kind);
+            events.push((port, en, data));
+        }
         Ok(Seg {
             next,
             updates,
             done,
             result,
             fault,
+            reads,
+            mem_writes,
+            events,
         })
     }
 
@@ -1005,12 +2036,14 @@ impl<'a> Ctx<'a> {
         let mut work: BTreeMap<Vec<u32>, Vec<St>> = BTreeMap::new();
         work.insert(start.key(), vec![start]);
         let mut first = true;
+        self.passes = 0;
         while let Some((key, sts)) = work.pop_first() {
             let st = self.merge(sts);
             if self.g.konst(st.cond) == Some(0) {
                 continue;
             }
-            if !first && self.headers[*key.last().unwrap() as usize] {
+            let at = *key.last().unwrap() as usize;
+            if !first && self.headers[at] && !self.unroll[at] {
                 out.trans.push((st.cond, key, st));
                 continue;
             }
@@ -1021,7 +2054,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn goto(
-        &self,
+        &mut self,
         mut st: St,
         target: u32,
         out: &mut SegOut,
@@ -1032,12 +2065,224 @@ impl<'a> Ctx<'a> {
         }
         let from = st.top().pc;
         st.top().pc = target;
-        if target <= from {
+        if target <= from && !self.unroll[target as usize] {
             // A loop's jump back: the next clock cycle starts there.
             out.trans.push((st.cond, st.key(), st));
         } else {
+            if target <= from {
+                // An unrolled loop's jump back: the next pass is more
+                // logic in the same cycle.
+                self.passes += 1;
+                let name = self.loop_name(target);
+                *self.unroll_counts.entry(name.clone()).or_default() += 1;
+                if self.passes > UNROLL_LIMIT {
+                    if self.bad.is_none() {
+                        self.bad = Some(self.refuse(
+                            from,
+                            "L1208",
+                            format!(
+                                "`{name}` can't be unrolled: it runs more than {UNROLL_LIMIT} passes, or a number not known when compiling"
+                            ),
+                        ));
+                    }
+                    return;
+                }
+            }
             work.entry(st.key()).or_default().push(st);
         }
+    }
+
+    /// The name of the loop a jump back to `target` restarts.
+    fn loop_name(&self, target: u32) -> String {
+        self.prog
+            .loops
+            .iter()
+            .find(|l| l.restart == target || l.top == target)
+            .map_or_else(|| format!("the loop at {target}"), |l| l.name.text.clone())
+    }
+
+    /// An array's sizes: its own, or its block RAM's.
+    fn dims_of(&self, v: &Val) -> Option<Rc<Vec<usize>>> {
+        match v {
+            Val::Arr(_, d) => Some(d.clone()),
+            Val::Mem(m) => Some(Rc::new(self.mems[*m as usize].dims.clone())),
+            _ => None,
+        }
+    }
+
+    /// A division by a value not known when compiling, as a divider of
+    /// one bit a cycle (LN-1807): the path stops here, and a state of its
+    /// own runs one step of shift and subtract a cycle on the operands'
+    /// magnitudes, then gives the result, rounded as written, to the
+    /// next instruction.
+    #[allow(clippy::too_many_arguments)]
+    fn serial_divide(
+        &mut self,
+        mut st: St,
+        op: BinOp,
+        a: N,
+        b: N,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<(), Refusal> {
+        if self.kept(pc, CheckKind::Division) {
+            let zero = self.g.num(0);
+            let z = self.g.cmp(Cmp::Eq, b, zero);
+            self.fault(out, &st, z, pc, "a division by zero");
+        }
+        let d = self.g.nonzero(b);
+        // The result's interval, as the one-cycle divider's (its logic is
+        // never written: nothing uses it).
+        let comb = match op {
+            BinOp::Div(r) => self.g.div(a, d, r),
+            BinOp::Rem => self.g.rem(a, d),
+            _ => self.g.modulo(a, d),
+        };
+        let result = self.g.kind(comb);
+        let (rlo, rhi) = result.bounds();
+        if rlo < i128::from(i64::MIN) || rhi > i128::from(i64::MAX) {
+            // Only the most negative number divided by -1 gets here:
+            // keep the one-cycle divider and its overflow check.
+            self.overflow(&st, comb, pc, out);
+            st.push(Val::S(comb));
+            st.top().pc = pc + 1;
+            work_push(out, st);
+            return Ok(());
+        }
+        let (alo, ahi) = self.g.bounds(a);
+        let amax = alo.unsigned_abs().max(ahi.unsigned_abs());
+        let bits = graph::unsigned_width(i128::try_from(amax).unwrap_or(i128::MAX));
+        let (blo, bhi) = self.g.bounds(d);
+        let (bmin, bmax) = if blo > 0 {
+            (blo, bhi)
+        } else if bhi < 0 {
+            (-bhi, -blo)
+        } else {
+            (1, blo.abs().max(bhi.abs()))
+        };
+        st.top().pc = pc + 1;
+        let mut key = st.key();
+        key.push(MICRO_DIVIDE);
+        let ka = self.g.kind(a);
+        let kb = self.g.kind(d);
+        self.micros.insert(
+            key.clone(),
+            Micro::Divide {
+                op,
+                bits,
+                result,
+                a: ka,
+                b: kb,
+            },
+        );
+        let s = span_of(self.prog, pc);
+        let note = format!("a division at line {} ({bits} cycles)", s.line);
+        if !self.serial.contains(&note) {
+            self.serial.push(note);
+        }
+        let reg = |which: u32| RegKey::Micro {
+            key: key.clone(),
+            which,
+        };
+        let limits = [
+            Kind::Num(0, i128::from(bits) - 1),
+            Kind::Num(0, (1i128 << bits) - 1),
+            Kind::Num(0, bmax - 1),
+            Kind::Num(bmin, bmax),
+            Kind::Flag,
+            Kind::Flag,
+        ];
+        for (k, lim) in limits.iter().enumerate() {
+            self.micro_kinds.insert(reg(k as u32), *lim);
+        }
+        let zero = self.g.num(0);
+        let qa = self.g.abs(a);
+        let bm = self.g.abs(d);
+        let an = self.g.cmp(Cmp::Lt, a, zero);
+        let bn = self.g.cmp(Cmp::Lt, d, zero);
+        st.sets.push((reg(0), zero));
+        st.sets.push((reg(1), qa));
+        st.sets.push((reg(2), zero));
+        st.sets.push((reg(3), bm));
+        st.sets.push((reg(4), an));
+        st.sets.push((reg(5), bn));
+        out.trans.push((st.cond, key, st));
+        Ok(())
+    }
+
+    /// One cycle of a serial division: one quotient bit; in the last, the
+    /// result goes to the next instruction.
+    #[allow(clippy::too_many_arguments)]
+    fn divide_step(
+        &mut self,
+        key: &[u32],
+        st: St,
+        op: BinOp,
+        bits: u32,
+        result: Kind,
+        _a: Kind,
+        _b: Kind,
+        out: &mut SegOut,
+    ) {
+        let cont: Vec<u32> = key[..key.len() - 1].to_vec();
+        let reg = |which: u32| RegKey::Micro {
+            key: key.to_vec(),
+            which,
+        };
+        let mut r = Vec::new();
+        for k in 0..6 {
+            let flag = if k >= 4 { Some(Kind::Flag) } else { None };
+            let id = self.reg(reg(k), flag);
+            r.push(self.reg_node(id));
+        }
+        let (count, q, rem, bm, an, bn) = (r[0], r[1], r[2], r[3], r[4], r[5]);
+        let Kind::Num(_, bmax) = self.micro_kinds[&reg(3)] else {
+            unreachable!()
+        };
+        // Shift the next dividend bit into the partial remainder.
+        let top = self.g.shr(q, bits - 1);
+        let top = self.g.narrow(top, Kind::Num(0, 1));
+        let two = self.g.num(2);
+        let twice = self.g.mul(rem, two);
+        let r2 = self.g.add(twice, top);
+        let q2 = self.g.shl(q, 1, bits);
+        let ge = self.g.cmp(Cmp::Ge, r2, bm);
+        let less = self.g.sub(r2, bm);
+        let r3 = self.g.mux(ge, less, r2);
+        let r3 = self.g.narrow(r3, Kind::Num(0, bmax - 1));
+        let one = self.g.num(1);
+        let q2b = self.g.bit_or(q2, one);
+        let q3 = self.g.mux(ge, q2b, q2);
+        let q3 = self.g.narrow(q3, Kind::Num(0, (1i128 << bits) - 1));
+        let last_n = self.g.num(i128::from(bits) - 1);
+        let last = self.g.cmp(Cmp::Eq, count, last_n);
+        let next = self.g.add(count, one);
+        let next = self.g.narrow(next, Kind::Num(0, i128::from(bits) - 1));
+        let mut stay = st.clone();
+        stay.cond = self.g.not(last);
+        stay.sets.push((reg(0), next));
+        stay.sets.push((reg(1), q3));
+        stay.sets.push((reg(2), r3));
+        out.trans.push((stay.cond, key.to_vec(), stay));
+        // The signs: the quotient toward zero, the remainder with the
+        // dividend's sign, then the rounding as written.
+        let differ = self.g.xor(an, bn);
+        let nq = self.g.neg(q3);
+        let quot = self.g.mux(differ, nq, q3);
+        let nr = self.g.neg(r3);
+        let remainder = self.g.mux(an, nr, r3);
+        let nb = self.g.neg(bm);
+        let divisor = self.g.mux(bn, nb, bm);
+        let v = match op {
+            BinOp::Div(rounding) => self.g.round_quotient(quot, remainder, divisor, rounding),
+            BinOp::Rem => remainder,
+            _ => self.g.mod_fix(remainder, divisor),
+        };
+        let v = self.g.narrow(v, result);
+        let mut go = st;
+        go.cond = last;
+        go.push(Val::S(v));
+        out.trans.push((last, cont, go));
     }
 
     /// Splits a path on a condition: the part where `c` holds goes to
@@ -1126,22 +2371,29 @@ impl<'a> Ctx<'a> {
     }
 
     fn replace(st: &mut St, from: N, to: N) {
-        let swap = |v: &mut Val| match v {
-            Val::S(n) if *n == from => *n = to,
-            Val::Arr(e, _) if e.contains(&from) => {
-                let mut e2 = e.to_vec();
-                for x in e2.iter_mut() {
-                    if *x == from {
-                        *x = to;
+        fn swap(v: &mut Val, from: N, to: N) {
+            match v {
+                Val::S(n) if *n == from => *n = to,
+                Val::Arr(e, _) if e.contains(&from) => {
+                    let mut e2 = e.to_vec();
+                    for x in e2.iter_mut() {
+                        if *x == from {
+                            *x = to;
+                        }
                     }
+                    *e = Rc::new(e2);
                 }
-                *e = Rc::new(e2);
+                Val::Rec(_, fs) => {
+                    let mut f2 = fs.to_vec();
+                    f2.iter_mut().for_each(|f| swap(f, from, to));
+                    *fs = Rc::new(f2);
+                }
+                _ => {}
             }
-            _ => {}
-        };
+        }
         for f in &mut st.frames {
-            f.locals.iter_mut().for_each(&swap);
-            f.stack.iter_mut().for_each(&swap);
+            f.locals.iter_mut().for_each(|v| swap(v, from, to));
+            f.stack.iter_mut().for_each(|v| swap(v, from, to));
         }
     }
 
@@ -1162,6 +2414,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn store(&mut self, st: &mut St, slot: Slot, v: Val, pc: u32) -> Result<(), Refusal> {
+        if let Val::Mem(_) = v {
+            // A block RAM array can't be copied in one cycle.
+            return Err(self.refuse(
+                pc,
+                "L1207",
+                "a block RAM array copied whole, which the FPGA target doesn't build: copy it an element at a time in a loop".to_string(),
+            ));
+        }
         let func = st.frames.last().unwrap().func;
         let v = self.narrow_val(v, self.slot_kind(func, slot));
         match slot {
@@ -1305,11 +2565,18 @@ impl<'a> Ctx<'a> {
                     if info.as_text || info.text.is_some() {
                         return Err(self.unsupported_op(pc, "text"));
                     }
+                    if self.declare_mem(&mut st, slot, &v, pc, out)? {
+                        return Ok(());
+                    }
                     self.store(&mut st, slot, v, pc)?;
                 }
                 Op::LoadIndex(slot, n) => {
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(e, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    if let Val::Mem(m) = base {
+                        return self.mem_read(st, m, &idx, None, pc, out);
+                    }
+                    let Val::Arr(e, d) = base else {
                         return Err(self.unsupported_op(pc, "this index"));
                     };
                     let at = self.position(&st, &d, &idx, pc, out)?;
@@ -1319,7 +2586,36 @@ impl<'a> Ctx<'a> {
                 Op::StoreIndex(slot, n) => {
                     let v = self.pop_s(&mut st, pc)?;
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(e, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    if let Val::Mem(m) = base {
+                        if self.mems[m as usize].param.is_some() {
+                            return Err(self.unsupported_op(pc, "a store into a parameter"));
+                        }
+                        if self.writes_to(&st, m) {
+                            // One write a cycle: this one waits for the next.
+                            for i in &idx {
+                                st.push(Val::S(*i));
+                            }
+                            st.push(Val::S(v));
+                            let key = st.key();
+                            out.trans.push((st.cond, key, st));
+                            return Ok(());
+                        }
+                        let kind = self.mems[m as usize].kind;
+                        let data = self.g.narrow(v, kind);
+                        let dims = self.mems[m as usize].dims.clone();
+                        let addr = self.position(&st, &dims, &idx, pc, out)?;
+                        let en = self.g.flag(true);
+                        st.writes.push(MemWrite { m, en, addr, data });
+                        let npc = pc + 1;
+                        st.top().pc = npc;
+                        if self.labels[npc as usize] {
+                            work.entry(st.key()).or_default().push(st);
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    let Val::Arr(e, d) = base else {
                         return Err(self.unsupported_op(pc, "this index"));
                     };
                     let func = st.frames.last().unwrap().func;
@@ -1341,7 +2637,8 @@ impl<'a> Ctx<'a> {
                 }
                 Op::LengthOf(slot, n, _) => {
                     let idx = self.pop_indices(&mut st, n as usize, pc)?;
-                    let Val::Arr(_, d) = self.load(&st, slot, pc)? else {
+                    let base = self.load(&st, slot, pc)?;
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let len = d.get(idx.len()).copied().unwrap_or(0);
@@ -1349,14 +2646,16 @@ impl<'a> Ctx<'a> {
                     st.push(Val::S(v));
                 }
                 Op::LengthTop(_) => {
-                    let Val::Arr(_, d) = st.pop() else {
+                    let base = st.pop();
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let v = self.g.num(d[0] as i128);
                     st.push(Val::S(v));
                 }
                 Op::LengthDim(k) => {
-                    let Val::Arr(_, d) = st.pop() else {
+                    let base = st.pop();
+                    let Some(d) = self.dims_of(&base) else {
                         return Err(self.unsupported_op(pc, "this length"));
                     };
                     let len = d.get(k as usize - 1).copied().unwrap_or(0);
@@ -1378,7 +2677,9 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef => return Err(self.unsupported_op(pc, "this list")),
+                            Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {
+                                return Err(self.unsupported_op(pc, "an array of records"))
+                            }
                         }
                     }
                     let mut dims = vec![n as usize];
@@ -1412,13 +2713,24 @@ impl<'a> Ctx<'a> {
                             dims.extend(d.iter());
                             (all, dims)
                         }
-                        Val::Undef => return Err(self.unsupported_op(pc, "this fill")),
+                        Val::Undef | Val::Rec(..) | Val::Mem(_) | Val::Pending(_) | Val::Conn(_) => {
+                            return Err(self.unsupported_op(pc, "this fill"))
+                        }
                     };
                     st.push(Val::Arr(Rc::new(elems), Rc::new(dims)));
                 }
                 Op::Binary(bop) => {
                     let b = st.pop();
                     let a = st.pop();
+                    if self.options.serial_divider
+                        && matches!(bop, BinOp::Div(_) | BinOp::Rem | BinOp::Mod)
+                    {
+                        if let (Val::S(x), Val::S(y)) = (&a, &b) {
+                            if self.g.konst(*y).is_none() {
+                                return self.serial_divide(st, bop, *x, *y, pc, out);
+                            }
+                        }
+                    }
                     let v = self.binary(&st, bop, a, b, pc, out)?;
                     st.push(v);
                 }
@@ -1496,7 +2808,9 @@ impl<'a> Ctx<'a> {
                 }
                 Op::Call(f, argc, _) => {
                     let callee = &prog.funcs[f as usize];
-                    if callee.is_procedure {
+                    // A step may call procedures (that publish or send);
+                    // what they can't do on the target is refused there.
+                    if callee.is_procedure && !self.tasks {
                         return Err(self.refuse(
                             pc,
                             "L1201",
@@ -1534,6 +2848,17 @@ impl<'a> Ctx<'a> {
                     work.entry(st.key()).or_default().push(st);
                     return Ok(());
                 }
+                Op::CallBuiltin(Builtin::Task(k), argc) if self.tasks => {
+                    let mut args = Vec::new();
+                    for _ in 0..argc {
+                        args.push(st.pop());
+                    }
+                    args.reverse();
+                    let name = crate::builtins::TASK_BUILTINS[k as usize];
+                    if let Some(v) = self.task_builtin(&mut st, name, &args, pc)? {
+                        st.push(v);
+                    }
+                }
                 Op::CallBuiltin(b, argc) => {
                     let mut args = Vec::new();
                     for _ in 0..argc {
@@ -1550,7 +2875,8 @@ impl<'a> Ctx<'a> {
                         Val::Undef
                     };
                     if st.frames.len() == 1 {
-                        out.rets.push((st.cond, v));
+                        out.rets
+                            .push((st.cond, v, st.writes.clone(), st.events.clone()));
                         return Ok(());
                     }
                     let callee = st.frames.pop().unwrap();
@@ -1658,16 +2984,15 @@ impl<'a> Ctx<'a> {
                 }
                 Op::EachStart(slot, _) => {
                     let v = st.pop();
-                    if !matches!(v, Val::Arr(..)) {
+                    if !matches!(v, Val::Arr(..) | Val::Mem(_)) {
                         return Err(self.unsupported_op(pc, "a for-each over this value"));
                     }
                     st.top().locals[slot as usize] = v;
                 }
                 Op::EachTest(items, c) => {
                     let f = st.frames.last().unwrap();
-                    let (Val::Arr(_, d), Val::S(k)) =
-                        (f.locals[items as usize].clone(), f.locals[c as usize].clone())
-                    else {
+                    let (items, k) = (f.locals[items as usize].clone(), f.locals[c as usize].clone());
+                    let (Some(d), Val::S(k)) = (self.dims_of(&items), k) else {
                         return Err(self.unsupported_op(pc, "this for-each"));
                     };
                     let n = self.g.num(d[0] as i128);
@@ -1676,6 +3001,19 @@ impl<'a> Ctx<'a> {
                 }
                 Op::EachItem(items, c, item) => {
                     let f = st.frames.last().unwrap();
+                    if let (Val::Mem(m), Val::S(k)) =
+                        (f.locals[items as usize].clone(), f.locals[c as usize].clone())
+                    {
+                        if self.mems[m as usize].dims.len() != 1 {
+                            return Err(self.unsupported_op(
+                                pc,
+                                "a for-each over an array of two or more dimensions",
+                            ));
+                        }
+                        let top = self.mems[m as usize].len() as i128 - 1;
+                        let at = self.g.narrow(k, Kind::Num(0, top));
+                        return self.mem_read(st, m, &[at], Some(item), pc, out);
+                    }
                     let (Val::Arr(e, d), Val::S(k)) =
                         (f.locals[items as usize].clone(), f.locals[c as usize].clone())
                     else {
@@ -1748,13 +3086,48 @@ impl<'a> Ctx<'a> {
                             .to_string(),
                     ))
                 }
-                Op::MakeRecord(..) | Op::LoadPath(..) | Op::PathTop(_) | Op::StorePath(..) => {
-                    return Err(self.refuse(
-                        pc,
-                        "L1200",
-                        "a record or an outcome is not supported on the FPGA target yet"
-                            .to_string(),
-                    ))
+                Op::MakeRecord(record, layout) => {
+                    let info = &prog.records[record as usize];
+                    let lay = &prog.layouts[layout as usize];
+                    let mut vals = Vec::new();
+                    for _ in 0..lay.len() {
+                        vals.push(st.pop());
+                    }
+                    vals.reverse();
+                    let mut fields = vec![Val::Undef; info.fields.len()];
+                    for (k, v) in lay.iter().zip(vals) {
+                        fields[*k] = v;
+                    }
+                    let r = self.record_type(&info.name, pc)?;
+                    st.push(Val::Rec(r, Rc::new(fields)));
+                }
+                Op::LoadPath(slot, path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let base = self.load(&st, slot, pc)?;
+                    let v = self.path_get(&st, base, steps, &idx, pc, out)?;
+                    st.push(v);
+                }
+                Op::PathTop(path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let base = st.pop();
+                    let v = self.path_get(&st, base, steps, &idx, pc, out)?;
+                    st.push(v);
+                }
+                Op::StorePath(slot, path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let v = st.pop();
+                    let Slot::Local(s) = slot else {
+                        return Err(self.unsupported_op(pc, "a module-level record"));
+                    };
+                    let base = self.load(&st, slot, pc)?;
+                    let nv = self.path_set(&st, base, steps, &idx, v, pc, out)?;
+                    st.top().locals[s as usize] = nv;
                 }
                 Op::ViewAt(..)
                 | Op::ViewTop(_)

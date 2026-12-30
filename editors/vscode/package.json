@@ -101,12 +101,12 @@
               },
               "keepChecks": {
                 "type": "boolean",
-                "description": "Keep every run-time check, even one the compiler proved can't fail, as `lane run --keep-checks` does.",
+                "description": "Keep every run-time check, even one the compiler proved can't fail, as `lane run --checks all` does.",
                 "default": false
               },
               "auditChecks": {
                 "type": "boolean",
-                "description": "Evaluate every run-time check the compiler left out as proved, as `lane run --audit-checks` does: one that fails is a bug in `lane` (L1090).",
+                "description": "Evaluate every run-time check the compiler left out as proved, as `lane run --checks all` does: one that fails is a bug in `lane` (L1090).",
                 "default": false
               },
               "stepBackMemory": {

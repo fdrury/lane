@@ -38,15 +38,24 @@ fn recipes(recipe: Option<&str>) -> Vec<Recipe> {
 }
 
 fn design(src: &str, recipe: Option<&str>, top: &str) -> Result<Design, Refusal> {
+    design_with(src, recipe, top, &Options::default())
+}
+
+fn design_with(
+    src: &str,
+    recipe: Option<&str>,
+    top: &str,
+    options: &Options,
+) -> Result<Design, Refusal> {
     let program = front(src, &recipes(recipe));
     let lowered = crate::ir::lower(&program);
-    synthesize(&lowered, top, "test.lane")
+    synthesize(&program, &lowered, top, "test.lane", options)
 }
 
 fn proven_design(src: &str, top: &str) -> Result<Design, Refusal> {
     let program = crate::native::proven_program(&front(src, &[]));
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, top, "test.lane")?;
+    let d = synthesize(&program, &lowered, top, "test.lane", &Options::default())?;
     proven_check(&lowered, top, &d)?;
     Ok(d)
 }
@@ -143,16 +152,307 @@ fn port_width(kind: Kind) -> (u32, bool) {
     }
 }
 
+/// GHDL, if it can be found and runs: `$LANE_GHDL`, or `ghdl` on the
+/// path. Without it the VHDL is written but not simulated.
+fn ghdl() -> Option<PathBuf> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(p) = std::env::var("LANE_GHDL") {
+                candidates.push(PathBuf::from(p));
+            }
+            candidates.push(PathBuf::from("ghdl"));
+            let found = candidates.into_iter().find(|c| {
+                std::process::Command::new(c)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            });
+            if found.is_none() {
+                eprintln!(
+                    "note: GHDL is not available (set LANE_GHDL), so the VHDL designs are generated but not simulated"
+                );
+            }
+            found
+        })
+        .clone()
+}
+
+/// A port's type in the VHDL test bench.
+fn vhdl_type(kind: Kind) -> String {
+    match port_width(kind) {
+        (_, _) if kind == Kind::Flag => "std_logic".to_string(),
+        (w, true) => format!("signed({} downto 0)", w - 1),
+        (w, false) => format!("unsigned({} downto 0)", w - 1),
+    }
+}
+
+/// A value for a port of the test bench.
+fn vhdl_value(kind: Kind, v: i128) -> String {
+    if kind == Kind::Flag {
+        return format!("'{}'", v & 1);
+    }
+    let (w, _) = port_width(kind);
+    let mut s = String::from("\"");
+    for k in (0..w).rev() {
+        s.push(if (v >> k.min(127)) & 1 == 1 { '1' } else { '0' });
+    }
+    s.push('"');
+    s
+}
+
+/// The VHDL test bench that runs each set of arguments through the module
+/// as `on_hardware_general` does on the gates, and writes a line for each:
+/// `R`, each result value's bits, the fault flag and the cycles.
+fn vhdl_bench(d: &Design, vectors: &[Vec<Arg>]) -> String {
+    use super::vhdl::id;
+    let seq = d.sequential();
+    let has_fault = !d.checks().is_empty();
+    let mut signals: Vec<(String, String)> = Vec::new();
+    if d.clocked() {
+        signals.push(("clock".to_string(), "std_logic".to_string()));
+    }
+    if seq {
+        for f in ["reset__flag", "start__flag"] {
+            signals.push((id(f), "std_logic".to_string()));
+        }
+    }
+    for p in &d.inputs {
+        signals.push((id(&p.name), vhdl_type(p.kind)));
+    }
+    let addr = |a: &ArrayPort| format!("unsigned({} downto 0)", a.address_width() - 1);
+    for a in &d.arrays {
+        signals.push((id(&format!("{}__address", a.name)), addr(a)));
+        signals.push((id(&format!("{}__data", a.name)), vhdl_type(a.kind)));
+        signals.push((
+            id(&format!("{}__write__flag", a.name)),
+            "std_logic".to_string(),
+        ));
+    }
+    if let Some(a) = &d.result_array {
+        signals.push((id(&format!("{}__address", a.name)), addr(a)));
+        signals.push((id(&format!("{}__data", a.name)), vhdl_type(a.kind)));
+    }
+    for o in &d.outputs {
+        signals.push((id(&o.name), vhdl_type(o.kind)));
+    }
+    if seq {
+        for f in ["busy__flag", "done__flag"] {
+            signals.push((id(f), "std_logic".to_string()));
+        }
+    }
+    if has_fault {
+        signals.push((id("fault__flag"), "std_logic".to_string()));
+    }
+    let mut v = String::new();
+    v.push_str("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\nuse std.textio.all;\n");
+    v.push_str("entity bench is\nend entity;\narchitecture sim of bench is\n");
+    for (name, ty) in &signals {
+        let init = if ty == "std_logic" {
+            "'0'"
+        } else {
+            "(others => '0')"
+        };
+        v.push_str(&format!("    signal {name} : {ty} := {init};\n"));
+    }
+    if !d.clocked() {
+        // The bench's clock, which a combinational module has no port for.
+        v.push_str("    signal clock : std_logic := '0';\n");
+    }
+    v.push_str("begin\n");
+    let map: Vec<String> = signals
+        .iter()
+        .map(|(n, _)| format!("        {n} => {n}"))
+        .collect();
+    v.push_str(&format!(
+        "    dut: entity work.{} port map (\n{}\n    );\n",
+        id(&d.top),
+        map.join(",\n")
+    ));
+    v.push_str("    process\n        variable l : line;\n        variable cycles : natural;\n");
+    v.push_str("        procedure tick is\n        begin\n            wait for 1 ns;\n            clock <= '1';\n            wait for 1 ns;\n            clock <= '0';\n            wait for 1 ns;\n        end procedure;\n    begin\n");
+    let set = |v: &mut String, name: &str, kind: Kind, value: i128| {
+        v.push_str(&format!(
+            "        {} <= {};\n",
+            id(name),
+            vhdl_value(kind, value)
+        ));
+    };
+    let addr_kind = |a: &ArrayPort| Kind::Num(0, (1i128 << a.address_width()) - 1);
+    for args in vectors {
+        let mut scalars = Vec::new();
+        let mut arrays = Vec::new();
+        for a in args {
+            match a {
+                Arg::N(x) => scalars.push(*x),
+                Arg::R(fs) => scalars.extend(fs),
+                Arg::A(e) => arrays.push(e.clone()),
+            }
+        }
+        if seq {
+            v.push_str(&format!("        {} <= '1';\n", id("reset__flag")));
+            v.push_str(&format!("        {} <= '0';\n", id("start__flag")));
+            v.push_str("        tick;\n");
+            v.push_str(&format!("        {} <= '0';\n", id("reset__flag")));
+        }
+        for (a, values) in d.arrays.iter().zip(&arrays) {
+            for (k, x) in values.iter().enumerate() {
+                set(
+                    &mut v,
+                    &format!("{}__address", a.name),
+                    addr_kind(a),
+                    k as i128,
+                );
+                set(&mut v, &format!("{}__data", a.name), a.kind, *x);
+                set(&mut v, &format!("{}__write__flag", a.name), Kind::Flag, 1);
+                v.push_str("        tick;\n");
+            }
+            set(&mut v, &format!("{}__write__flag", a.name), Kind::Flag, 0);
+            set(&mut v, &format!("{}__data", a.name), a.kind, 0);
+        }
+        for (p, x) in d.inputs.iter().zip(&scalars) {
+            set(&mut v, &p.name, p.kind, *x);
+        }
+        v.push_str("        cycles := 0;\n");
+        if seq {
+            v.push_str(&format!("        {} <= '1';\n", id("start__flag")));
+            v.push_str("        tick;\n");
+            v.push_str(&format!("        {} <= '0';\n", id("start__flag")));
+            for p in &d.inputs {
+                set(&mut v, &p.name, p.kind, 0);
+            }
+            v.push_str("        cycles := 1;\n");
+            v.push_str(&format!(
+                "        while {} /= '1' loop\n            assert cycles < 200000 report \"never finished\" severity failure;\n            tick;\n            cycles := cycles + 1;\n        end loop;\n",
+                id("done__flag")
+            ));
+        } else {
+            v.push_str("        wait for 1 ns;\n");
+        }
+        v.push_str("        write(l, string'(\"R\"));\n");
+        match &d.result_array {
+            Some(a) => {
+                for k in 0..a.len() {
+                    set(
+                        &mut v,
+                        &format!("{}__address", a.name),
+                        addr_kind(a),
+                        k as i128,
+                    );
+                    v.push_str(if a.ram {
+                        "        tick;\n"
+                    } else {
+                        "        wait for 1 ns;\n"
+                    });
+                    v.push_str(&format!(
+                        "        write(l, string'(\" \") & to_string({}));\n",
+                        id(&format!("{}__data", a.name))
+                    ));
+                }
+            }
+            None => {
+                for o in &d.outputs {
+                    v.push_str(&format!(
+                        "        write(l, string'(\" \") & to_string({}));\n",
+                        id(&o.name)
+                    ));
+                }
+            }
+        }
+        if has_fault {
+            v.push_str(&format!(
+                "        write(l, string'(\" F\") & to_string({}));\n",
+                id("fault__flag")
+            ));
+        }
+        v.push_str("        write(l, string'(\" C\") & integer'image(cycles));\n");
+        v.push_str("        writeline(output, l);\n");
+    }
+    v.push_str("        wait;\n    end process;\nend architecture;\n");
+    v
+}
+
+/// The VHDL module simulated by GHDL on each set of arguments: every
+/// result value, the fault and the cycles, as `on_hardware_general`
+/// gives them. `None` without GHDL.
+fn vhdl_on_hardware(
+    name: &str,
+    d: &Design,
+    vectors: &[Vec<Arg>],
+) -> Option<Vec<(Vec<i128>, bool, u32)>> {
+    // Written even without GHDL, so every test at least writes it.
+    let design = d.vhdl();
+    let g = ghdl()?;
+    let dir = Dir::new(&format!("vhdl-{name}"));
+    std::fs::write(dir.0.join("design.vhd"), &design).unwrap();
+    std::fs::write(dir.0.join("bench.vhd"), vhdl_bench(d, vectors)).unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&g)
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("ghdl runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "ghdl {args:?} failed on:\n{design}\n{text}"
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["-a", "--std=08", "design.vhd", "bench.vhd"]);
+    let text = run(&["--elab-run", "--std=08", "bench", "--ieee-asserts=disable"]);
+    let kinds: Vec<Kind> = match &d.result_array {
+        Some(a) => vec![a.kind; a.len()],
+        None => d.outputs.iter().map(|o| o.kind).collect(),
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with('R')).collect();
+    assert_eq!(lines.len(), vectors.len(), "{text}\n{design}");
+    let parse = |bits: &str, kind: Kind| -> i128 {
+        let bits = bits.trim_matches(|c| c == '\'' || c == '"');
+        let (_, signed) = port_width(kind);
+        let mut v: i128 = 0;
+        for c in bits.chars() {
+            assert!(c == '0' || c == '1', "`{bits}` is not a value\n{text}");
+            v = (v << 1) | i128::from(c == '1');
+        }
+        let w = bits.len() as u32;
+        if signed && w < 128 && (v >> (w - 1)) & 1 == 1 {
+            v -= 1i128 << w;
+        }
+        v
+    };
+    let mut out = Vec::new();
+    for l in lines {
+        let words: Vec<&str> = l.split_whitespace().skip(1).collect();
+        let mut values = Vec::new();
+        let mut fault = false;
+        let mut cycles = 0;
+        for (k, w) in words.iter().enumerate() {
+            if let Some(f) = w.strip_prefix('F') {
+                fault = f.trim_matches('\'') == "1";
+            } else if let Some(c) = w.strip_prefix('C') {
+                cycles = c.parse().unwrap();
+            } else {
+                values.push(parse(w, kinds[k]));
+            }
+        }
+        out.push((values, fault, cycles));
+    }
+    Some(out)
+}
+
 /// The circuit's answer for one set of inputs: (result, fault, cycles).
 fn on_hardware(sim: &mut Sim, d: &Design, args: &[i128]) -> (i128, bool, u32) {
-    let (w, signed) = port_width(d.output.kind);
+    let (w, signed) = port_width(d.outputs[0].kind);
     let fault = |sim: &Sim| sim.has("fault__flag") && sim.get("fault__flag", 1, false) == 1;
     if !d.sequential() {
         for (p, a) in d.inputs.iter().zip(args) {
             sim.set(&p.name, port_width(p.kind).0, *a);
         }
         sim.eval();
-        return (sim.get(&d.output.name, w, signed), fault(sim), 0);
+        return (sim.get(&d.outputs[0].name, w, signed), fault(sim), 0);
     }
     sim.set("reset__flag", 1, 1);
     sim.set("start__flag", 1, 0);
@@ -174,7 +474,270 @@ fn on_hardware(sim: &mut Sim, d: &Design, args: &[i128]) -> (i128, bool, u32) {
         sim.clock();
         cycles += 1;
     }
-    (sim.get(&d.output.name, w, signed), fault(sim), cycles)
+    (sim.get(&d.outputs[0].name, w, signed), fault(sim), cycles)
+}
+
+/// An argument of a general test: a single value, an array, or a
+/// record's fields in declaration order.
+#[derive(Clone, Debug)]
+enum Arg {
+    N(i128),
+    A(Vec<i128>),
+    R(Vec<i128>),
+}
+
+/// The circuit's answer with arrays and records at its ports: every
+/// result value in order (an array result's elements, a record's
+/// fields), the fault, and the cycles from `start__flag`.
+fn on_hardware_general(sim: &mut Sim, d: &Design, args: &[Arg]) -> (Vec<i128>, bool, u32) {
+    let mut scalars = Vec::new();
+    let mut arrays = Vec::new();
+    for a in args {
+        match a {
+            Arg::N(v) => scalars.push(*v),
+            Arg::R(fs) => scalars.extend(fs),
+            Arg::A(e) => arrays.push(e.clone()),
+        }
+    }
+    assert_eq!(scalars.len(), d.inputs.len(), "the inputs of `{}`", d.top);
+    assert_eq!(arrays.len(), d.arrays.len(), "the arrays of `{}`", d.top);
+    let fault = |sim: &Sim| sim.has("fault__flag") && sim.get("fault__flag", 1, false) == 1;
+    if d.sequential() {
+        sim.set("reset__flag", 1, 1);
+        sim.set("start__flag", 1, 0);
+        sim.clock();
+        sim.set("reset__flag", 1, 0);
+    }
+    for (a, values) in d.arrays.iter().zip(&arrays) {
+        assert_eq!(values.len(), a.len());
+        let (w, _) = port_width(a.kind);
+        for (k, v) in values.iter().enumerate() {
+            sim.set(
+                &format!("{}__address", a.name),
+                a.address_width(),
+                k as i128,
+            );
+            sim.set(&format!("{}__data", a.name), w, *v);
+            sim.set(&format!("{}__write__flag", a.name), 1, 1);
+            sim.clock();
+        }
+        sim.set(&format!("{}__write__flag", a.name), 1, 0);
+        // Writes while busy are ignored: change the port now.
+        sim.set(&format!("{}__data", a.name), w, 0);
+    }
+    for (p, a) in d.inputs.iter().zip(&scalars) {
+        sim.set(&p.name, port_width(p.kind).0, *a);
+    }
+    let mut cycles = 0;
+    if d.sequential() {
+        sim.set("start__flag", 1, 1);
+        sim.clock();
+        sim.set("start__flag", 1, 0);
+        for p in &d.inputs {
+            sim.set(&p.name, port_width(p.kind).0, 0);
+        }
+        cycles = 1;
+        while sim.get("done__flag", 1, false) == 0 {
+            assert!(cycles < 200_000, "`{}` never finished", d.top);
+            sim.clock();
+            cycles += 1;
+        }
+    } else {
+        sim.eval();
+    }
+    let mut out = Vec::new();
+    let done_fault = fault(sim);
+    match &d.result_array {
+        Some(a) => {
+            let (w, signed) = port_width(a.kind);
+            for k in 0..a.len() {
+                sim.set(
+                    &format!("{}__address", a.name),
+                    a.address_width(),
+                    k as i128,
+                );
+                if a.ram {
+                    // A block RAM gives the element a cycle after its address.
+                    sim.clock();
+                } else {
+                    sim.eval();
+                }
+                out.push(sim.get(&format!("{}__data", a.name), w, signed));
+            }
+        }
+        None => {
+            for o in &d.outputs {
+                let (w, signed) = port_width(o.kind);
+                out.push(sim.get(&o.name, w, signed));
+            }
+        }
+    }
+    (out, done_fault, cycles)
+}
+
+/// A whole number written in Lane, in the unit of a name.
+fn whole(name: &str, v: i128) -> String {
+    let unit = name.rsplit("__").next().unwrap();
+    format!("{}__{unit}", grouped(&v.to_string()))
+}
+
+/// The program that calls the function on each set of general arguments
+/// and writes each result value on a line (whole numbers only).
+fn general_caller(
+    src: &str,
+    ast: &crate::ast::Program,
+    prog: &crate::ir::Program,
+    top: &str,
+    vectors: &[Vec<Arg>],
+) -> String {
+    let f = &prog.funcs[prog.func_index[&top.to_ascii_lowercase()] as usize];
+    let fields_of = |record: &str| -> Vec<String> {
+        ast.items
+            .iter()
+            .find_map(|i| match i {
+                crate::ast::Item::Record(r) if r.name.norm == record => {
+                    Some(r.fields.iter().map(|f| f.name.text.clone()).collect())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut body = String::new();
+    let mut calls = String::new();
+    for (k, args) in vectors.iter().enumerate() {
+        let mut names = Vec::new();
+        for (j, a) in args.iter().enumerate() {
+            let info = &f.locals[j];
+            let unit = info.name.text.rsplit("__").next().unwrap().to_string();
+            let name = format!("ARG{k}_{j}__{}", unit.to_ascii_uppercase());
+            match a {
+                Arg::N(v) => body.push_str(&format!(
+                    "    constant {name} := {};\n",
+                    whole(&info.name.text, *v)
+                )),
+                Arg::A(e) => {
+                    body.push_str(&format!("    constant {name} := {{\n"));
+                    for v in e {
+                        body.push_str(&format!("        {},\n", whole(&info.name.text, *v)));
+                    }
+                    body.push_str("    };\n");
+                }
+                Arg::R(fs) => {
+                    let Type::Record(r) = &info.ty else {
+                        panic!("not a record")
+                    };
+                    body.push_str(&format!("    constant {name} := {r} {{\n"));
+                    for (field, v) in fields_of(r).iter().zip(fs) {
+                        body.push_str(&format!("        {field} := {},\n", whole(field, *v)));
+                    }
+                    body.push_str("    };\n");
+                }
+            }
+            names.push(name);
+        }
+        let call = format!("{top}({})", names.join(", "));
+        let unit = f.name.rsplit("__").next().unwrap().to_ascii_uppercase();
+        let result = format!("RESULT{k}__{unit}");
+        body.push_str(&format!("    constant {result} := {call};\n"));
+        match &f.ty {
+            Type::Array(..) => {
+                let n = match vectors[k].iter().find_map(|a| match a {
+                    Arg::A(e) => Some(e.len()),
+                    _ => None,
+                }) {
+                    Some(n) => n,
+                    None => 1,
+                };
+                let _ = n;
+                calls.push_str(&format!(
+                    "    start loop_out{k} for item__{} in {result} {{\n        write_output(\"{{item__{}}}\\n\");\n        restart loop_out{k};\n    }} end loop_out{k};\n",
+                    unit.to_ascii_lowercase(),
+                    unit.to_ascii_lowercase()
+                ));
+            }
+            Type::Record(r) => {
+                for field in fields_of(r) {
+                    calls.push_str(&format!("    write_output(\"{{{result}.{field}}}\\n\");\n"));
+                }
+            }
+            _ => calls.push_str(&format!("    write_output(\"{{{result}}}\\n\");\n")),
+        }
+    }
+    format!("{src}\nprocedure check_all(void) {{\n{body}{calls}    return;\n}} end check_all;\n")
+}
+
+/// Runs the function on the VM and as gates for each set of general
+/// arguments and compares every result value; the VM must stop where
+/// the hardware raises `fault__flag`. `None` without Yosys.
+fn compare_general(
+    name: &str,
+    src: &str,
+    recipe: Option<&str>,
+    top: &str,
+    options: &Options,
+    vectors: &[Vec<Arg>],
+) -> Option<Vec<u32>> {
+    let rs = recipes(recipe);
+    let program = front(src, &rs);
+    let lowered = crate::ir::lower(&program);
+    let d = synthesize(&program, &lowered, top, "test.lane", options)
+        .unwrap_or_else(|r| panic!("{r:?}"));
+    // The VHDL, simulated by GHDL, must give what the gates give.
+    let vhdl = vhdl_on_hardware(name, &d, vectors);
+    let mut sim = netlist(name, &d);
+    if sim.is_none() && vhdl.is_none() {
+        return None;
+    }
+    let mut cycles = Vec::new();
+    for (i, args) in vectors.iter().enumerate() {
+        let (hw, fault, c) = match (&mut sim, &vhdl) {
+            (Some(sim), v) => {
+                let gates = on_hardware_general(sim, &d, args);
+                if let Some(v) = v {
+                    assert_eq!(
+                        v[i],
+                        gates,
+                        "`{top}`{args:?}: the VHDL and the gates differ\n{}",
+                        d.vhdl()
+                    );
+                }
+                gates
+            }
+            (None, Some(v)) => v[i].clone(),
+            (None, None) => unreachable!(),
+        };
+        cycles.push(c);
+        let src2 = general_caller(src, &program, &lowered, top, std::slice::from_ref(args));
+        let (p2, diags) = crate::front_end_with(&src2, &rs);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "check errors in\n{src2}\n{errors:#?}");
+        let mut out = Vec::new();
+        let vm = crate::run_checked(p2, diags, "check_all", std::env::temp_dir(), &mut out);
+        if fault {
+            assert!(
+                vm.is_err(),
+                "`{top}`{args:?}: the hardware raised fault__flag but the VM ran\n{}",
+                d.verilog()
+            );
+            continue;
+        }
+        assert!(
+            vm.is_ok(),
+            "`{top}`{args:?}: the VM stopped but the hardware raised no fault\n{}",
+            d.verilog()
+        );
+        let lines: Vec<String> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let hw: Vec<String> = hw.iter().map(|v| v.to_string()).collect();
+        assert_eq!(lines, hw, "`{top}`{args:?}\n{}", d.verilog());
+    }
+    Some(cycles)
 }
 
 /// A test function: its source, and the delta 1/N of each fixed-point
@@ -393,13 +956,40 @@ fn compare_on(c: &Case, vecs: &[Vec<i128>]) -> Option<usize> {
     let rs = recipes(c.recipe);
     let program = front(c.src, &rs);
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, c.top, "test.lane").unwrap_or_else(|r| panic!("{r:?}"));
-    let mut sim = netlist(c.name, &d)?;
+    let d = synthesize(&program, &lowered, c.top, "test.lane", &Options::default())
+        .unwrap_or_else(|r| panic!("{r:?}"));
+    let general: Vec<Vec<Arg>> = vecs
+        .iter()
+        .map(|v| v.iter().map(|x| Arg::N(*x)).collect())
+        .collect();
+    // The VHDL, simulated by GHDL, must give what the gates give.
+    let vhdl = vhdl_on_hardware(c.name, &d, &general);
+    let mut sim = netlist(c.name, &d);
+    if sim.is_none() && vhdl.is_none() {
+        return None;
+    }
     let f = &lowered.funcs[lowered.func_index[&c.top.to_ascii_lowercase()] as usize];
     let mut good = Vec::new();
     let mut good_hw = Vec::new();
-    for args in vecs {
-        let (r, fault, _) = on_hardware(&mut sim, &d, args);
+    for (i, args) in vecs.iter().enumerate() {
+        let (r, fault, cycles) = match (&mut sim, &vhdl) {
+            (Some(sim), v) => {
+                let gates = on_hardware(sim, &d, args);
+                if let Some(v) = v {
+                    assert_eq!(
+                        (v[i].0[0], v[i].1, v[i].2),
+                        gates,
+                        "`{}`{args:?}: the VHDL and the gates differ\n{}",
+                        c.top,
+                        d.vhdl()
+                    );
+                }
+                gates
+            }
+            (None, Some(v)) => (v[i].0[0], v[i].1, v[i].2),
+            (None, None) => unreachable!(),
+        };
+        let _ = cycles;
         if fault {
             // The VM must stop on this one too.
             let vm = on_vm(c, &lowered, std::slice::from_ref(args));
@@ -445,7 +1035,8 @@ fn compare(c: &Case) -> Option<usize> {
     let rs = recipes(c.recipe);
     let program = front(c.src, &rs);
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, c.top, "test.lane").unwrap_or_else(|r| panic!("{r:?}"));
+    let d = synthesize(&program, &lowered, c.top, "test.lane", &Options::default())
+        .unwrap_or_else(|r| panic!("{r:?}"));
     let vecs = vectors(&d, 120);
     compare_on(c, &vecs)
 }
@@ -895,6 +1486,340 @@ fn refusal(src: &str, recipe: Option<&str>, top: &str) -> Refusal {
     }
 }
 
+const RAMS: &str = "function histogram__count_i(seed__count_i range 0 .. 255__count_i, pick__count_i range 0 .. 99__count_i)
+        range 0 .. 300__count_i {
+    variable bins__count_i[100__count_i] range 0 .. 300__count_i := { all := 0 };
+    variable v__count_i range 0 .. 255__count_i := seed__count_i;
+    start loop_fill if loop_fill.restarts() < 300__count_i {
+        bins__count_i[first + (v__count_i rem 100__count_i)] := bins__count_i[first + (v__count_i rem 100__count_i)] + 1__count_i;
+        v__count_i := ((v__count_i * 37__count_i) + 11__count_i) rem 256__count_i;
+        restart loop_fill;
+    } end loop_fill;
+    return bins__count_i[first + pick__count_i];
+} end histogram__count_i;
+
+function summed__count_i(xs__count_i[] range 0 .. 1_000__count_i) range 0 .. 100_000__count_i
+-- requires xs__count_i.capacity() == 80__count_i;
+{
+    return xs__count_i.sum();
+} end summed__count_i;
+
+function filled__count_i(k__count_i range 0 .. 9__count_i, n__count_i range 0 .. 64__count_i)
+        range 0 .. 10_000__count_i {
+    variable out__count_i[64__count_i] range 0 .. 10_000__count_i := { all := k__count_i };
+    start loop_q if loop_q.restarts() < n__count_i {
+        out__count_i[first + loop_q.restarts()] := (loop_q.restarts() * loop_q.restarts()) + k__count_i;
+        restart loop_q;
+    } end loop_q;
+    return out__count_i;
+} end filled__count_i;
+";
+
+#[test]
+fn large_arrays_are_block_ram_with_a_cycle_to_read() {
+    let d = design(RAMS, None, "histogram__count_i").unwrap();
+    assert_eq!(d.machine.mems.len(), 1);
+    let v = d.verilog();
+    assert!(
+        v.contains("// Block RAM `ram_bins__count_i`: 100 element(s)"),
+        "{v}"
+    );
+    // The fill is a state of its own; reads end a cycle's pass.
+    assert!(v.contains("_FILL"), "{v}");
+    let c = Case {
+        name: "ram_histogram",
+        src: RAMS,
+        recipe: None,
+        top: "histogram__count_i",
+        dens: &[],
+        result_den: 0,
+    };
+    let mut vecs = Vec::new();
+    for (s, p) in [(0, 0), (7, 18), (255, 99), (100, 11), (13, 50)] {
+        vecs.push(vec![s, p]);
+    }
+    compare_on(&c, &vecs);
+    // Below the threshold, the same array is a register file.
+    let small = Options {
+        ram_from: 200,
+        ..Options::default()
+    };
+    let d = design_with(RAMS, None, "histogram__count_i", &small).unwrap();
+    assert!(d.machine.mems.is_empty());
+    // An array parameter of 80 elements is loaded into block RAM.
+    let d = design(RAMS, None, "summed__count_i").unwrap();
+    assert!(d.arrays[0].ram);
+    let xs: Vec<i128> = (0..80).map(|k| (k * 37) % 1001).collect();
+    let vecs = vec![vec![Arg::A(xs)], vec![Arg::A(vec![1_000; 80])]];
+    compare_general(
+        "ram_summed",
+        RAMS,
+        None,
+        "summed__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    // An array result in block RAM, read a cycle after its address.
+    let d = design(RAMS, None, "filled__count_i").unwrap();
+    assert!(d.result_array.as_ref().unwrap().ram);
+    let vecs = vec![
+        vec![Arg::N(3), Arg::N(64)],
+        vec![Arg::N(9), Arg::N(10)],
+        vec![Arg::N(0), Arg::N(0)],
+    ];
+    compare_general(
+        "ram_filled",
+        RAMS,
+        None,
+        "filled__count_i",
+        &Options::default(),
+        &vecs,
+    );
+}
+
+#[test]
+fn block_ram_synthesizes_as_block_ram() {
+    let d = design(RAMS, None, "histogram__count_i").unwrap();
+    let script = "read_verilog design.v; synth_ice40 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ice40_ram", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("SB_RAM40_4K"), "{text}");
+    }
+    // ECP5 holds 100 elements in its LUTs' distributed RAM, and 1,024 in
+    // a block RAM (EBR).
+    let script = "read_verilog design.v; synth_ecp5 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ecp5_ram", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("TRELLIS_DPR16X4"), "{text}");
+    }
+    let big = RAMS
+        .replace("[100__count_i]", "[1_024__count_i]")
+        .replace("rem 100__count_i", "rem 1_024__count_i")
+        .replace(
+            "pick__count_i range 0 .. 99__count_i",
+            "pick__count_i range 0 .. 1_023__count_i",
+        );
+    let d = design(&big, None, "histogram__count_i").unwrap();
+    let script = "read_verilog design.v; synth_ecp5 -top histogram__count_i; tee -o stat.txt stat";
+    if let Some((dir, _)) = run_yosys("ecp5_ebr", &d.verilog(), script) {
+        let text = std::fs::read_to_string(dir.0.join("stat.txt")).unwrap();
+        assert!(text.contains("DP16KD"), "{text}");
+    }
+}
+
+#[test]
+fn a_block_ram_from_a_list_is_refused_l1207() {
+    let src = "function copied__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i
+-- requires xs__count_i.capacity() == 4__count_i;
+{
+    variable ys__count_i[4__count_i] range 0 .. 9__count_i := xs__count_i;
+    ys__count_i[first] := 1__count_i;
+    return ys__count_i[first + 1__count_i];
+} end copied__count_i;
+";
+    let tiny = Options {
+        ram_from: 2,
+        ..Options::default()
+    };
+    match design_with(src, None, "copied__count_i", &tiny) {
+        Err(r) => assert_eq!(r.code, "L1207", "{}", r.message),
+        Ok(_) => panic!("a block RAM was copied"),
+    }
+}
+
+const UNROLLED: &str = "constant WEIGHTS__COUNT_I := {
+    3__count_i,
+    1__count_i,
+    4__count_i,
+    1__count_i,
+    5__count_i,
+};
+
+function weighted__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i {
+    variable total__count_i range 0 .. 10_000__count_i := 0;
+    start loop_w for w__count_i in WEIGHTS__COUNT_I {
+        total__count_i := total__count_i + (w__count_i * x__count_i);
+        restart loop_w;
+    } end loop_w;
+    return total__count_i;
+} end weighted__count_i;
+
+function summed__count_i(n__count_i range 0 .. 20__count_i) range 0 .. 1_000__count_i {
+    variable total__count_i range 0 .. 1_000__count_i := 0;
+    start loop_add if loop_add.restarts() < n__count_i {
+        total__count_i := total__count_i + loop_add.restarts();
+        restart loop_add;
+    } end loop_add;
+    return total__count_i;
+} end summed__count_i;
+
+function gcd__count_i(a__count_i range 1__count_i .. 63__count_i, b__count_i range 1__count_i .. 63__count_i)
+        range 1__count_i .. 63__count_i {
+    variable x__count_i range 0 .. 63__count_i := a__count_i;
+    variable y__count_i range 0 .. 63__count_i := b__count_i;
+    start loop_euclid if y__count_i > 0 {
+        -- decreases y__count_i;
+        constant R__COUNT_I := x__count_i rem y__count_i;
+        x__count_i := y__count_i;
+        y__count_i := R__COUNT_I;
+        restart loop_euclid;
+    } end loop_euclid;
+    return maximum(x__count_i, 1__count_i);
+} end gcd__count_i;
+
+function counted_down__count_i(n__count_i range 0 .. 100_000__count_i) range 0 .. 100_000__count_i {
+    variable m__count_i range 0 .. 100_000__count_i := n__count_i;
+    start loop_down if m__count_i > 0 {
+        -- decreases m__count_i;
+        m__count_i := m__count_i - 1__count_i;
+        restart loop_down;
+    } end loop_down;
+    return m__count_i;
+} end counted_down__count_i;
+";
+
+#[test]
+fn an_unrolled_loop_is_logic_with_no_state() {
+    let unroll = |l: &str| Options {
+        unroll: vec![l.to_string()],
+        ..Options::default()
+    };
+    // As asked: without `--unroll`, the loop is a state machine.
+    let d = design(UNROLLED, None, "weighted__count_i").unwrap();
+    assert!(d.sequential());
+    let d = design_with(UNROLLED, None, "weighted__count_i", &unroll("loop_w")).unwrap();
+    assert!(!d.sequential());
+    let v = d.verilog();
+    assert!(
+        v.contains("// Unrolled (asked with --unroll): `loop_w`"),
+        "{v}"
+    );
+    let vecs: Vec<Vec<Arg>> = [0, 1, 7, 99, 100]
+        .iter()
+        .map(|x| vec![Arg::N(*x)])
+        .collect();
+    compare_general(
+        "unrolled_weighted",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &unroll("loop_w"),
+        &vecs,
+    );
+    // A count known only within a bound unrolls to the bound: each pass
+    // is chosen by the count.
+    let d = design_with(UNROLLED, None, "summed__count_i", &unroll("all")).unwrap();
+    assert!(!d.sequential());
+    let vecs: Vec<Vec<Arg>> = (0..=20).map(|n| vec![Arg::N(n)]).collect();
+    compare_general(
+        "unrolled_summed",
+        UNROLLED,
+        None,
+        "summed__count_i",
+        &unroll("all"),
+        &vecs,
+    );
+}
+
+#[test]
+fn a_loop_that_cant_be_unrolled_is_refused_l1208() {
+    let unroll = |l: &str| Options {
+        unroll: vec![l.to_string()],
+        ..Options::default()
+    };
+    // Up to 100,000 passes: far beyond the limit of 4,096.
+    match design_with(
+        UNROLLED,
+        None,
+        "counted_down__count_i",
+        &unroll("loop_down"),
+    ) {
+        Err(r) => {
+            assert_eq!(r.code, "L1208", "{}", r.message);
+            assert!(r.message.contains("loop_down"), "{}", r.message);
+        }
+        Ok(_) => panic!("a loop of 100,000 passes was unrolled"),
+    }
+    match design_with(UNROLLED, None, "gcd__count_i", &unroll("loop_nowhere")) {
+        Err(r) => assert_eq!(r.code, "L1208", "{}", r.message),
+        Ok(_) => panic!("a missing loop was unrolled"),
+    }
+}
+
+#[test]
+fn a_serial_divider_takes_a_cycle_a_bit() {
+    let serial = Options {
+        serial_divider: true,
+        ..Options::default()
+    };
+    let src = "function rounded__count_i(a__count_i range -50__count_i .. 50__count_i, b__count_i range -7__count_i .. 7__count_i,
+        m__count_i range 0 .. 3__count_i)
+        range -100__count_i .. 100__count_i {
+    return 0 if b__count_i == 0;
+    start context_m if m__count_i == 0 {
+        return (a__count_i / b__count_i).round_toward_negative();
+    } else if m__count_i == 1__count_i {
+        return (a__count_i / b__count_i).round_nearest_even();
+    } else if m__count_i == 2__count_i {
+        return a__count_i mod b__count_i;
+    } else {
+        return a__count_i rem b__count_i;
+    } end context_m;
+} end rounded__count_i;
+
+function shared__count_i(total__count_i range 0 .. 1_000__count_i, parts__count_i range 0 .. 10__count_i)
+        range 0 .. 1_000__count_i {
+    return (total__count_i / parts__count_i).round_away_from_zero();
+} end shared__count_i;
+";
+    let d = design_with(src, None, "rounded__count_i", &serial).unwrap();
+    assert!(d.sequential());
+    let v = d.verilog();
+    assert!(v.contains("// Divider of one bit a cycle"), "{v}");
+    assert!(!v.contains(" / ") && !v.contains(" % "), "{v}");
+    let mut vecs = Vec::new();
+    for a in [-50, -13, -9, -7, -4, -3, -1, 0, 1, 3, 4, 7, 12, 50] {
+        for b in [-7, -3, -2, -1, 1, 2, 3, 7] {
+            for m in 0..4 {
+                vecs.push(vec![Arg::N(a), Arg::N(b), Arg::N(m)]);
+            }
+        }
+    }
+    let cycles = compare_general(
+        "serial_rounded",
+        src,
+        None,
+        "rounded__count_i",
+        &serial,
+        &vecs,
+    );
+    if let Some(c) = cycles {
+        // |a| up to 50 is 6 bits: the entry, 6 steps, then the result.
+        assert_eq!(c[0], 8, "{c:?}");
+    }
+    // A division by zero still raises `fault__flag` where it is reached.
+    let vecs = vec![
+        vec![Arg::N(100), Arg::N(0)],
+        vec![Arg::N(999), Arg::N(7)],
+        vec![Arg::N(1_000), Arg::N(3)],
+        vec![Arg::N(0), Arg::N(10)],
+    ];
+    compare_general(
+        "serial_shared",
+        src,
+        None,
+        "shared__count_i",
+        &serial,
+        &vecs,
+    );
+    // Euclid's `rem` in a loop.
+    let mut vecs = Vec::new();
+    for (a, b) in [(1, 1), (63, 1), (48, 18), (17, 63), (60, 45)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general("serial_gcd", UNROLLED, None, "gcd__count_i", &serial, &vecs);
+}
+
 #[test]
 fn a_float_is_refused_l1200() {
     let src = "function half__volts_f(x__volts_f) {
@@ -955,7 +1880,7 @@ fn recursion_is_refused_l1203() {
 }
 
 #[test]
-fn an_array_parameter_is_refused_l1201() {
+fn an_array_parameter_with_no_size_is_refused_l1206() {
     let src =
         "function total__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i
 -- requires xs__count_i.capacity() <= 100__count_i;
@@ -964,7 +1889,150 @@ fn an_array_parameter_is_refused_l1201() {
 } end total__count_i;
 ";
     let r = refusal(src, None, "total__count_i");
-    assert_eq!(r.code, "L1201");
+    assert_eq!(r.code, "L1206");
+    assert!(r.message.contains("xs__count_i"), "{}", r.message);
+}
+
+const POINT: &str = "record point {
+    x__count_i range 0 .. 99__count_i;
+    y__count_i range -50__count_i .. 50__count_i;
+}
+";
+
+#[test]
+fn records_at_the_ports_are_a_port_per_field() {
+    let src = "function moved__point(p__point, by__count_i range 0 .. 9__count_i) {
+    variable q__point := p__point;
+    q__point.x__count_i := minimum(p__point.x__count_i + by__count_i, 99__count_i);
+    return q__point;
+} end moved__point;
+
+function spread__count_i(a__point, b__point) range 0 .. 300__count_i {
+    constant DX__COUNT_I := absolute_value(a__point.x__count_i - b__point.x__count_i);
+    constant DY__COUNT_I := absolute_value(a__point.y__count_i - b__point.y__count_i);
+    return DX__COUNT_I + DY__COUNT_I;
+} end spread__count_i;
+";
+    let d = design(src, Some(POINT), "moved__point").unwrap();
+    let v = d.verilog();
+    assert!(v.contains("input wire [6:0] p__point__x__count_i"), "{v}");
+    assert!(
+        v.contains("input wire signed [6:0] p__point__y__count_i"),
+        "{v}"
+    );
+    assert!(
+        v.contains("output wire [6:0] moved__point__x__count_i"),
+        "{v}"
+    );
+    let mut vecs = Vec::new();
+    for (x, y, by) in [(0, -50, 0), (3, 4, 5), (95, 50, 9), (99, 0, 9), (50, -7, 1)] {
+        vecs.push(vec![Arg::R(vec![x, y]), Arg::N(by)]);
+    }
+    compare_general(
+        "moved",
+        src,
+        Some(POINT),
+        "moved__point",
+        &Options::default(),
+        &vecs,
+    );
+    let mut vecs = Vec::new();
+    for (a, b) in [((0, -50), (99, 50)), ((3, 4), (3, 4)), ((10, 20), (5, -20))] {
+        vecs.push(vec![Arg::R(vec![a.0, a.1]), Arg::R(vec![b.0, b.1])]);
+    }
+    compare_general(
+        "spread",
+        src,
+        Some(POINT),
+        "spread__count_i",
+        &Options::default(),
+        &vecs,
+    );
+}
+
+const ARRAYS: &str = "function doubled__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 18__count_i
+-- requires xs__count_i.capacity() == 4__count_i;
+{
+    variable out__count_i[4__count_i] range 0 .. 18__count_i := { all := 0 };
+    start loop_d for x__count_i in xs__count_i {
+        out__count_i[first + loop_d.restarts()] := x__count_i * 2__count_i;
+        restart loop_d;
+    } end loop_d;
+    return out__count_i;
+} end doubled__count_i;
+
+function picked__count_i(xs__count_i[] range -9__count_i .. 9__count_i, at__count_i range 0 .. 5__count_i)
+        range -9__count_i .. 9__count_i
+-- requires xs__count_i.capacity() == 5__count_i;
+{
+    return 0 if at__count_i > 4__count_i;
+    return xs__count_i[first + at__count_i];
+} end picked__count_i;
+
+function reversed__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i
+-- requires xs__count_i.capacity() == 3__count_i;
+{
+    variable out__count_i[3__count_i] range 0 .. 9__count_i := { all := 0 };
+    out__count_i[first] := xs__count_i[first + 2__count_i];
+    out__count_i[first + 1__count_i] := xs__count_i[first + 1__count_i];
+    out__count_i[first + 2__count_i] := xs__count_i[first];
+    return out__count_i;
+} end reversed__count_i;
+";
+
+#[test]
+fn arrays_at_the_ports_are_memories_loaded_and_read_through_a_port() {
+    let d = design(ARRAYS, None, "doubled__count_i").unwrap();
+    let v = d.verilog();
+    assert!(v.contains("input wire [1:0] xs__count_i__address"), "{v}");
+    assert!(v.contains("input wire [3:0] xs__count_i__data"), "{v}");
+    assert!(v.contains("input wire xs__count_i__write__flag"), "{v}");
+    assert!(v.contains("output reg [4:0] doubled__count_i__data"), "{v}");
+    // The loaded array needs no copy in registers while the loop runs.
+    assert!(!v.contains("reg_xs__count_i"), "{v}");
+    let vecs = vec![
+        vec![Arg::A(vec![1, 2, 3, 4])],
+        vec![Arg::A(vec![9, 0, 9, 0])],
+        vec![Arg::A(vec![0, 0, 0, 0])],
+    ];
+    let cycles = compare_general(
+        "doubled",
+        ARRAYS,
+        None,
+        "doubled__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    if let Some(c) = cycles {
+        // One pass a cycle: the entry runs the first, then three more and
+        // the test that ends the loop.
+        assert_eq!(c[0], 5);
+    }
+    // Combinational: the loaded array in, the element out.
+    let d = design(ARRAYS, None, "picked__count_i").unwrap();
+    assert!(!d.sequential());
+    let mut vecs = Vec::new();
+    for at in 0..6 {
+        vecs.push(vec![Arg::A(vec![-9, 3, 0, 9, -1]), Arg::N(at)]);
+    }
+    compare_general(
+        "picked",
+        ARRAYS,
+        None,
+        "picked__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    // Combinational with an array result.
+    let vecs = vec![vec![Arg::A(vec![1, 2, 3])], vec![Arg::A(vec![9, 0, 5])]];
+    compare_general(
+        "reversed",
+        ARRAYS,
+        None,
+        "reversed__count_i",
+        &Options::default(),
+        &vecs,
+    );
 }
 
 #[test]
@@ -1002,9 +2070,664 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
 }
 
 #[test]
+fn vhdl_keeps_lane_names_as_extended_identifiers() {
+    use super::vhdl::id;
+    assert_eq!(id("speed__metres_i"), "\\speed__metres_i\\");
+    assert_eq!(id("n12"), "n12");
+    assert_eq!(id("STATE_LINE7_AT40"), "STATE_LINE7_AT40");
+    assert_eq!(id("signal"), "\\signal\\");
+    assert_eq!(id("ends_"), "\\ends_\\");
+    let d = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let text = d.vhdl();
+    assert!(text.contains("entity \\gcd__count_i\\ is"), "{text}");
+    assert!(
+        text.contains("\\a__count_i\\ : in unsigned(5 downto 0)"),
+        "{text}"
+    );
+    assert!(text.contains("type state_type is (STATE_IDLE"), "{text}");
+    // A task system is Verilog only, for now.
+    assert_eq!(system_as_vhdl().code, "L1210");
+}
+
+#[test]
 fn every_fpga_code_is_explained() {
-    for code in ["L1200", "L1201", "L1202", "L1203", "L1204", "L1205"] {
+    for code in [
+        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206", "L1207", "L1208", "L1209",
+        "L1210",
+    ] {
         let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code}"));
         assert!(text.contains("FPGA"), "{code}");
+    }
+}
+
+// Tasks as processes (design notes 11.1 and 13.12): a program's tasks
+// run on the VM by a test program's scenario, and as the circuit, with
+// the scenario's outside values set on the ports at the same instants;
+// what the watched shared values become, and when, must match.
+
+const TASK_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+";
+
+/// A project of its own: the bakery, the recipe, `sys.lane`, and the
+/// test program `test.lane` whose scenario is `scenario`.
+fn task_project(name: &str, bakery: &str, source: &str, test: &str) -> Dir {
+    let dir = Dir::new(name);
+    let programs = "program sys {\n    clock: release_microseconds,\n}\n\nprogram test {\n    tests: sys,\n    main: scenario,\n}\n";
+    std::fs::write(dir.0.join("lane.bakery"), format!("{programs}\n{bakery}")).unwrap();
+    std::fs::write(dir.0.join("sys.recipe"), TASK_RECIPE).unwrap();
+    std::fs::write(dir.0.join("sys.lane"), source).unwrap();
+    std::fs::write(dir.0.join("test.lane"), test).unwrap();
+    dir
+}
+
+fn loaded_ok(path: &std::path::Path) -> crate::project::Loaded {
+    let text = std::fs::read_to_string(path).unwrap();
+    let l = crate::project::load(path, &text).unwrap();
+    assert!(
+        !l.diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error),
+        "{:#?}",
+        l.diags
+    );
+    l
+}
+
+/// What the scenario writes on the VM.
+fn scenario_on_vm(dir: &Dir) -> String {
+    let l = loaded_ok(&dir.0.join("test.lane"));
+    let system = l.system.as_ref().unwrap();
+    let mut out = Vec::new();
+    let process = crate::process::Process::new(
+        Vec::new(),
+        Box::new(std::io::empty()),
+        Box::new(std::io::sink()),
+    );
+    crate::tasks::run::run_scenario(
+        &l.program,
+        system,
+        "scenario",
+        std::env::temp_dir(),
+        &mut out,
+        process,
+    )
+    .unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn system_design(dir: &Dir) -> Result<system::SystemDesign, Refusal> {
+    let l = loaded_ok(&dir.0.join("sys.lane"));
+    let ir = crate::ir::lower(&l.program);
+    system::synthesize_system(
+        &l.program,
+        &ir,
+        l.system.as_ref().unwrap(),
+        "sys.lane",
+        &Options::default(),
+    )
+}
+
+/// The system on the circuit: reset, then `end` ticks of
+/// `cycles_per_tick` clock cycles each, with `outside` values (time,
+/// connection, value) set before their instant. Gives the lines the VM
+/// writes for the watched shared values: `T microseconds: name := V`.
+fn system_on_hardware(
+    name: &str,
+    sd: &system::SystemDesign,
+    outside: &[(i64, &str, i128)],
+    end: i64,
+    cycles_per_tick: usize,
+) -> Option<(String, Sim)> {
+    let v = sd.verilog();
+    let script = format!(
+        "read_verilog design.v; hierarchy -check -top {top}; synth -flatten -noabc -top {top}; dffunmap; opt_clean; write_blif design.blif",
+        top = sd.name
+    );
+    let (dir, _) = run_yosys(name, &v, &script)?;
+    let text = std::fs::read_to_string(dir.0.join("design.blif")).unwrap();
+    let mut sim = Sim::parse(&text).unwrap_or_else(|e| panic!("{e}\n{v}"));
+    let mut lines = String::new();
+    sim.set("reset__flag", 1, 1);
+    sim.set("tick__flag", 1, 0);
+    sim.clock();
+    sim.set("reset__flag", 1, 0);
+    for t in 0..end {
+        // A flag (an interrupt's `raise`) is set for the tick's cycle.
+        let mut pulses = Vec::new();
+        for (at, conn, value) in outside {
+            if *at == t {
+                if conn.ends_with("__flag") {
+                    sim.set(conn, 1, *value);
+                    pulses.push(*conn);
+                    continue;
+                }
+                let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+                sim.set(conn, port_width(c.kind).0, *value);
+            }
+        }
+        sim.set("tick__flag", 1, 1);
+        sim.clock();
+        sim.set("tick__flag", 1, 0);
+        for p in pulses {
+            sim.set(p, 1, 0);
+        }
+        for c in sd.conns.iter().filter(|c| !c.channel && !c.outside) {
+            if sim.get(&format!("{}__new__flag", c.name), 1, false) == 1 {
+                let (w, signed) = port_width(c.kind);
+                let value = sim.get(&c.name, w, signed);
+                lines.push_str(&format!("{t} {}: {} := {value}\n", sd.base, c.name));
+            }
+        }
+        for _ in 1..cycles_per_tick {
+            sim.clock();
+        }
+        assert_eq!(
+            sim.get("fault__flag", 1, false),
+            0,
+            "a step's check failed at {t}"
+        );
+    }
+    Some((lines, sim))
+}
+
+/// The VM's lines for the watched shared values, in order.
+fn watch_lines(vm: &str) -> String {
+    vm.lines()
+        .filter(|l| l.contains(" := "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+const TWO_TASKS_BAKERY: &str = "shared raw__rpm_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared speed__rpm_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared fast__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task sensor {
+    program: sys,
+    step: sensed,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task control {
+    program: sys,
+    step: controlled__count_i,
+    initial: 0,
+    every: 200__microseconds_i,
+    deadline: 150__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const TWO_TASKS: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) {
+    start context_limit if latest(fast__count_i_shared) >= 3__count_i {
+        publish(speed__rpm_i_shared, 0__rpm_i);
+        return;
+    } end context_limit;
+    publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));
+    return;
+} end sensed;
+
+procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    variable seen__count_i range 0 .. 1_000__count_i := 0;
+    start context_fast if SPEED__RPM_I > 800__rpm_i {
+        seen__count_i := old__count_i;
+        leave context_fast;
+    } end context_fast;
+    publish(fast__count_i_shared, seen__count_i);
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end controlled__count_i;
+";
+
+const TWO_TASKS_SCENARIO: &str = "constant LOW__RPM_I := 700__rpm_i;
+constant HIGH__RPM_I := 900__rpm_i;
+constant CHANGE__RELEASE_MICROSECONDS_I := 250__release_microseconds_i;
+constant BACK__RELEASE_MICROSECONDS_I := 650__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 1_000__release_microseconds_i;
+
+procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        fast__count_i_shared range 0 .. 1_000__count_i) {
+    watch(speed__rpm_i_shared);
+    watch(fast__count_i_shared);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, HIGH__RPM_I);
+    run_until(BACK__RELEASE_MICROSECONDS_I);
+    publish(raw__rpm_i_shared, LOW__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn two_tasks_run_as_processes_and_match_the_vm() {
+    let dir = task_project("two-tasks", TWO_TASKS_BAKERY, TWO_TASKS, TWO_TASKS_SCENARIO);
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    // The sensor's job at 0 reads 700 and publishes it, seen at its
+    // deadline, 100; the control job at 200 sees what was published at
+    // 100, and publishes 0 (not fast), seen at 350.
+    assert!(
+        vm.starts_with("100 microseconds: speed__rpm_i_shared := 700\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("350 microseconds: fast__count_i_shared := 0\n"),
+        "{vm}"
+    );
+    // At 400 and 600 the speed is 900: the job publishes its count of
+    // jobs before it. The sensor's job at 800 sees the 3 published at
+    // 750, and holds the speed at 0.
+    assert!(
+        vm.contains("550 microseconds: fast__count_i_shared := 2\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("750 microseconds: fast__count_i_shared := 3\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("900 microseconds: speed__rpm_i_shared := 0\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("module sensor__step ("), "{v}");
+    assert!(v.contains("module control__step ("), "{v}");
+    assert!(v.contains("module sys ("), "{v}");
+    assert!(v.contains("input wire tick__flag"), "{v}");
+    assert!(v.contains("output reg [9:0] fast__count_i_shared"), "{v}");
+    let outside = [
+        (0, "raw__rpm_i_shared", 700),
+        (250, "raw__rpm_i_shared", 900),
+        (650, "raw__rpm_i_shared", 700),
+    ];
+    if let Some((hw, _)) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const CHANNEL_BAKERY: &str = "channel items__count_i_channel {
+    program: sys,
+    capacity: 2,
+}
+
+shared sum__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+    above: consumer,
+}
+
+task consumer {
+    program: sys,
+    step: consumed__count_i,
+    initial: 0,
+    on: items__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const CHANNEL: &str = "procedure produced__count_i(n__count_i range 0 .. 9__count_i,
+        items__count_i_channel range 0 .. 10__count_i,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 9__count_i {
+    constant SUM__COUNT_I := latest(sum__count_i_shared);
+    send(items__count_i_channel, n__count_i);
+    start context_extra if ((n__count_i rem 3__count_i) == 0) or (SUM__COUNT_I > 990__count_i) {
+        send(items__count_i_channel, n__count_i + 1__count_i);
+        leave context_extra;
+    } end context_extra;
+    return (n__count_i + 1__count_i) rem 10__count_i;
+} end produced__count_i;
+
+procedure consumed__count_i(total__count_i range 0 .. 999__count_i,
+        item__count_i range 0 .. 10__count_i,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 999__count_i {
+    variable t__count_i range 0 .. 999__count_i := total__count_i;
+    start loop_add if loop_add.restarts() < item__count_i {
+        t__count_i := (t__count_i + 1__count_i) rem 1_000__count_i;
+        restart loop_add;
+    } end loop_add;
+    publish(sum__count_i_shared, t__count_i);
+    return t__count_i;
+} end consumed__count_i;
+";
+
+const CHANNEL_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 300__release_microseconds_i;
+
+procedure scenario(sum__count_i_shared range 0 .. 999__count_i) {
+    watch(sum__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_channel_is_a_fifo_that_drops_its_oldest_item() {
+    let dir = task_project("channel", CHANNEL_BAKERY, CHANNEL, CHANNEL_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Every third job sends two items to a FIFO of two, and the consumer
+    // takes one every 10 microseconds: the FIFO fills and drops.
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(
+        v.contains("// Channel `items__count_i_channel`: a FIFO of 2 item(s)."),
+        "{v}"
+    );
+    // The consumer loops: a state machine of its own.
+    assert!(sd.steps[1].design.sequential());
+    if let Some((hw, sim)) = system_on_hardware("channel", &sd, &[], 300, 16) {
+        assert_eq!(hw, vm);
+        assert_eq!(sim.get("consumer__overran__flag", 1, false), 0);
+        assert_eq!(sim.get("consumer__late__flag", 1, false), 0);
+    }
+    // With a tick every 2 cycles, a job of up to 10 passes runs past its
+    // budget of 5 ticks: it is stopped, and what it would publish never
+    // becomes visible.
+    if let Some((hw, sim)) = system_on_hardware("channel-late", &sd, &[], 300, 2) {
+        assert_eq!(sim.get("consumer__overran__flag", 1, false), 1);
+        assert_eq!(sim.get("consumer__late__flag", 1, false), 1);
+        assert_ne!(hw, vm);
+    }
+}
+
+#[test]
+fn a_channel_with_two_writers_is_refused_l1209() {
+    let bakery = CHANNEL_BAKERY.replace(
+        "task consumer {",
+        "task producer_too {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 20__microseconds_i,
+    deadline: 20__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task consumer {",
+    );
+    let dir = task_project("two-writers", &bakery, CHANNEL, CHANNEL_SCENARIO);
+    match system_design(&dir) {
+        Err(r) => {
+            assert_eq!(r.code, "L1209", "{}", r.message);
+            assert!(r.message.contains("2 tasks"), "{}", r.message);
+        }
+        Ok(_) => panic!("two writers of one channel were built"),
+    }
+}
+
+const HEALTH_BAKERY: &str = "channel items__count_i_channel {
+    program: sys,
+    capacity: 1,
+}
+
+shared told__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced,
+    above: consumer,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task consumer {
+    program: sys,
+    step: consumed,
+    above: monitor,
+    on: items__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: handled__count_i,
+    initial: 0,
+    capacity: 4,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const HEALTH: &str = "procedure produced(items__count_i_channel range 0 .. 100__count_i,
+        told__count_i_shared range 0 .. 100__count_i) {
+    constant TOLD__COUNT_I := latest(told__count_i_shared);
+    send(items__count_i_channel, TOLD__COUNT_I);
+    send(items__count_i_channel, minimum(TOLD__COUNT_I + 1__count_i, 100__count_i));
+    return;
+} end produced;
+
+procedure consumed(item__count_i range 0 .. 100__count_i) {
+    return;
+} end consumed;
+
+procedure handled__count_i(old__count_i range 0 .. 100__count_i, fault__task_fault,
+        told__count_i_shared range 0 .. 100__count_i) range 0 .. 100__count_i {
+    variable new__count_i range 0 .. 100__count_i := minimum(old__count_i + 1__count_i, 100__count_i);
+    start context_source on fault__task_fault.source__task_part {
+        ITEMS__TASK_PART {
+            new__count_i := minimum(new__count_i + 10__count_i, 100__count_i);
+            leave context_source;
+        }
+        CONSUMER__TASK_PART {
+            leave context_source;
+        }
+        MONITOR__TASK_PART {
+            leave context_source;
+        }
+        PRODUCER__TASK_PART {
+            leave context_source;
+        }
+    } end context_source;
+    publish(told__count_i_shared, new__count_i);
+    return new__count_i;
+} end handled__count_i;
+";
+
+const HEALTH_SCENARIO: &str = "constant END__RELEASE_MICROSECONDS_I := 100__release_microseconds_i;
+
+procedure scenario(told__count_i_shared range 0 .. 100__count_i) {
+    watch(told__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn the_health_step_is_told_of_a_first_drop() {
+    let dir = task_project("health", HEALTH_BAKERY, HEALTH, HEALTH_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Two items sent to a channel of one at 0: the first drop goes to
+    // the health step as a `task_fault`, which publishes 11, seen at 10.
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    assert!(
+        vm.starts_with("10 microseconds: told__count_i_shared := 11\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(
+        v.contains("// Channel `health__task_fault_channel`: a FIFO of 4 item(s)."),
+        "{v}"
+    );
+    if let Some((hw, _)) = system_on_hardware("health", &sd, &[], 100, 6) {
+        assert_eq!(hw, vm);
+    }
+}
+
+#[test]
+fn the_header_estimates_the_logic_depth() {
+    // nextpnr on an iCE40 UP5K: 12.8 MHz for Euclid with a combinational
+    // divider, 50.3 MHz with the serial one; the estimate must say so.
+    let serial = Options {
+        serial_divider: true,
+        ..Options::default()
+    };
+    let comb = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let ser = design_with(UNROLLED, None, "gcd__count_i", &serial).unwrap();
+    let (a, at) = comb.depth();
+    let (b, _) = ser.depth();
+    // The estimate is coarse: it halves, where the clock quadruples.
+    assert!(b * 3 < a * 2, "combinational {a}, serial {b}");
+    assert!(at.is_some(), "{at:?}");
+    let v = comb.verilog();
+    assert!(
+        v.contains(&format!(
+            "// Logic depth, estimated: {a} level(s) at most, in STATE_"
+        )),
+        "{v}"
+    );
+    let flat = design(UNROLLED, None, "weighted__count_i").unwrap();
+    assert!(flat.verilog().contains("// Logic depth, estimated: "));
+}
+
+const INTERRUPT_BAKERY: &str = "channel edges__count_i_channel {
+    program: sys,
+    capacity: 8,
+}
+
+shared total__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+interrupt edge {
+    program: sys,
+    step: counted,
+    vector: exti3,
+    separation: 50__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 2__microseconds_i,
+}
+
+task logger {
+    program: sys,
+    step: logged__count_i,
+    initial: 0,
+    on: edges__count_i_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const INTERRUPT: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure counted(edges__count_i_channel range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) {
+    send(edges__count_i_channel, minimum(latest(total__count_i_shared) + 1__count_i, MOST__COUNT_I));
+    return;
+} end counted;
+
+procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant NEW__COUNT_I := minimum(old__count_i + edge__count_i, MOST__COUNT_I);
+    publish(total__count_i_shared, NEW__COUNT_I);
+    return NEW__COUNT_I;
+} end logged__count_i;
+";
+
+const INTERRUPT_SCENARIO: &str =
+    "constant FIRST__RELEASE_MICROSECONDS_I := 10__release_microseconds_i;
+constant SECOND__RELEASE_MICROSECONDS_I := 20__release_microseconds_i;
+constant THIRD__RELEASE_MICROSECONDS_I := 30__release_microseconds_i;
+constant FOURTH__RELEASE_MICROSECONDS_I := 150__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 300__release_microseconds_i;
+
+procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
+    watch(total__count_i_shared);
+    run_until(FIRST__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(SECOND__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(THIRD__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(FOURTH__RELEASE_MICROSECONDS_I);
+    raise(EDGE__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn an_interrupt_is_raised_by_its_flag_and_keeps_its_separation() {
+    let dir = task_project("interrupt", INTERRUPT_BAKERY, INTERRUPT, INTERRUPT_SCENARIO);
+    let out = scenario_on_vm(&dir);
+    // Raised at 10, it runs at once; raised at 20 and again at 30, inside
+    // its separation, the two are handled once, at 60.
+    assert!(
+        out.contains("was raised again while one was waiting"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    assert!(
+        vm.starts_with("20 microseconds: total__count_i_shared := 1\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("70 microseconds: total__count_i_shared := 3\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("input wire edge__raise__flag"), "{v}");
+    let raises = [
+        (10, "edge__raise__flag", 1),
+        (20, "edge__raise__flag", 1),
+        (30, "edge__raise__flag", 1),
+        (150, "edge__raise__flag", 1),
+    ];
+    if let Some((hw, _)) = system_on_hardware("interrupt", &sd, &raises, 300, 4) {
+        assert_eq!(hw, vm);
     }
 }

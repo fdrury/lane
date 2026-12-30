@@ -437,6 +437,20 @@ pub enum Method {
     FindBacktrackingBasic,
     /// `t.find_backtracking_extended(PATTERN, BUDGET__COUNT_I)`.
     FindBacktrackingExtended,
+    /// `t.matches_basic(PATTERN)`: whether a basic pattern known when
+    /// compiling matches anywhere in `t`, a flag, found without working out
+    /// the match (LN-1837).
+    MatchesBasic,
+    /// `t.matches_extended(PATTERN)`: the same, in extended syntax.
+    MatchesExtended,
+    /// `t.find_compiled(p)`: the leftmost-longest match of a pattern
+    /// compiled while running (`compile_basic`, LN-1836), or null.
+    FindCompiled,
+    /// `t.find_backtracking_compiled(p, BUDGET__COUNT_I)`: a compiled
+    /// pattern searched by backtracking; a `backtracked_match` outcome.
+    FindBacktrackingCompiled,
+    /// `t.matches_compiled(p)`: whether a compiled pattern matches, a flag.
+    MatchesCompiled,
 }
 
 pub const METHODS: &[(&str, Method, usize)] = &[
@@ -460,6 +474,15 @@ pub const METHODS: &[(&str, Method, usize)] = &[
         Method::FindBacktrackingExtended,
         2,
     ),
+    ("matches_basic", Method::MatchesBasic, 1),
+    ("matches_extended", Method::MatchesExtended, 1),
+    ("find_compiled", Method::FindCompiled, 1),
+    (
+        "find_backtracking_compiled",
+        Method::FindBacktrackingCompiled,
+        2,
+    ),
+    ("matches_compiled", Method::MatchesCompiled, 1),
 ];
 
 /// The collection methods replaced when methods stopped changing their
@@ -513,19 +536,48 @@ impl Method {
                 | Method::FindExtended
                 | Method::FindBacktrackingBasic
                 | Method::FindBacktrackingExtended
+                | Method::MatchesBasic
+                | Method::MatchesExtended
+                | Method::FindCompiled
+                | Method::FindBacktrackingCompiled
+                | Method::MatchesCompiled
         )
     }
 
-    /// A pattern method (LN-476): its syntax, and whether it backtracks.
+    /// A pattern method whose pattern is known when compiling (LN-476):
+    /// its syntax, and whether it backtracks.
     pub fn pattern(self) -> Option<(crate::regex::Flavour, bool)> {
         use crate::regex::Flavour;
         match self {
-            Method::FindBasic => Some((Flavour::Basic, false)),
-            Method::FindExtended => Some((Flavour::Extended, false)),
+            Method::FindBasic | Method::MatchesBasic => Some((Flavour::Basic, false)),
+            Method::FindExtended | Method::MatchesExtended => Some((Flavour::Extended, false)),
             Method::FindBacktrackingBasic => Some((Flavour::Basic, true)),
             Method::FindBacktrackingExtended => Some((Flavour::Extended, true)),
             _ => None,
         }
+    }
+
+    /// A search of a pattern compiled while running (LN-1836): whether it
+    /// backtracks.
+    pub fn compiled(self) -> Option<bool> {
+        match self {
+            Method::FindCompiled | Method::MatchesCompiled => Some(false),
+            Method::FindBacktrackingCompiled => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Any pattern search, its pattern known when compiling or compiled.
+    pub fn searches(self) -> bool {
+        self.pattern().is_some() || self.compiled().is_some()
+    }
+
+    /// A pattern search that gives only whether it matched (LN-1837).
+    pub fn only_whether(self) -> bool {
+        matches!(
+            self,
+            Method::MatchesBasic | Method::MatchesExtended | Method::MatchesCompiled
+        )
     }
 }
 

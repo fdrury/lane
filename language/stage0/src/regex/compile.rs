@@ -13,7 +13,7 @@ use super::{ErrorKind, Inst, PatternError, Program};
 fn nullable(n: &Node) -> bool {
     match n {
         Node::Empty | Node::Start | Node::End | Node::Back(_) => true,
-        Node::Char(_) | Node::Any | Node::Set(_) => false,
+        Node::Char(_) | Node::Any | Node::Set(..) => false,
         Node::Group(_, e) => nullable(e),
         Node::Concat(v) => v.iter().all(nullable),
         Node::Alt(v) => v.iter().any(nullable),
@@ -25,7 +25,7 @@ fn nullable(n: &Node) -> bool {
 fn size(n: &Node) -> usize {
     match n {
         Node::Empty => 0,
-        Node::Char(_) | Node::Any | Node::Set(_) | Node::Start | Node::End | Node::Back(_) => 1,
+        Node::Char(_) | Node::Any | Node::Set(..) | Node::Start | Node::End | Node::Back(_) => 1,
         Node::Group(_, e) => size(e).saturating_add(2),
         Node::Concat(v) => v.iter().fold(0usize, |s, e| s.saturating_add(size(e))),
         // A split before every alternative but the last, and a jump after.
@@ -101,8 +101,8 @@ impl Compiler {
             Node::Any => {
                 self.emit(Inst::Any);
             }
-            Node::Set(s) => {
-                self.emit(Inst::Set(*s));
+            Node::Set(s, high) => {
+                self.emit(Inst::Set(*s, *high));
             }
             Node::Start => {
                 self.emit(Inst::Start);

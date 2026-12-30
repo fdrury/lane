@@ -438,22 +438,21 @@ pub fn no_root(span: Span) -> Diagnostic {
     ))
 }
 
-/// L0260: a type renamed on a `use` line (LN-668). A type's name is in
-/// the name of every value of it, every routine that gives one, and every
-/// member of a choice, so renaming it would rename all of those too; it
-/// is not built (LN-1340).
-fn renamed_type(original: &Name, alias: &Name, module: &str) -> Diagnostic {
+/// L0260: a unit renamed on a `use` line (LN-668). A type may be renamed
+/// (LN-1340, `Loader::rename_types`); a unit is written in full, with its
+/// letter, in every number's name, and is not.
+fn renamed_unit(original: &Name, alias: &Name, module: &str) -> Diagnostic {
     let module = shown(module);
     Diagnostic::error(
         "L0260",
         alias.span,
         format!(
-            "`{}` is a type from `{module}`, and a type can't be renamed with `as`",
+            "`{}` is a unit from `{module}`, and a unit can't be renamed with `as`",
             original.text
         ),
     )
     .with_help(format!(
-        "import it as `{}`: a type's name is part of every value's name (`x__{}`), so `as` renames functions, procedures and constants only (LN-668, LN-1340)",
+        "import it as `{}`: a unit is part of every number's name (`x__{}_i`), so `as` renames functions, procedures, constants and types only (LN-668, LN-1340)",
         original.text, original.norm
     ))
 }
@@ -768,6 +767,10 @@ pub fn load_spliced(
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
+    // LN-1340: a type renamed on a `use` line, mapped back to its own name.
+    if let Some(renamed) = ld.rename_types(&parsed.program.uses, source, 0, None, &recipes) {
+        parsed = renamed;
+    }
     // LN-1265: a test program is compiled with the program it tests, as
     // one program: its own file is file 0, whose routines alone drive the
     // system.
@@ -877,7 +880,20 @@ pub fn load_spliced(
         (has_tasks, clean, ld.bakery.clone(), tasks_of.as_deref())
     {
         let test_file = tests.as_ref().map(|_| 0);
-        let (s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown, test_file);
+        let (mut s, wiring) = crate::tasks::check_wiring(&b, &file, &program, shown, test_file);
+        // LN-1360: the links' other ends, and the program a test program
+        // runs beside the one it tests (LN-2164).
+        if let (Some(sys), Some((shown_root, root))) = (s.as_mut(), ld.root.as_ref()) {
+            let with = block.as_ref().and_then(|(p, _)| p.with.as_ref());
+            let root = crate::tasks::link::Root {
+                shown: shown_root,
+                canonical: root,
+            };
+            let with = with.filter(|_| tests.is_some());
+            diags.extend(crate::tasks::link::join(
+                sys, &program, &b, &file, &root, with,
+            ));
+        }
         // A test program's scenario, its bakery `main` (LN-1265).
         if let (Some(s), Some(entry), Some(_)) = (&s, &main, &tests) {
             if let Err(d) = crate::tasks::run::scenario(&program, s, entry) {
@@ -1520,6 +1536,121 @@ impl Loader<'_> {
         Ok(recipes)
     }
 
+    /// LN-1340: the file parsed again with every type its `use` lines
+    /// rename mapped back to the type's own name (`type_alias::rewrite`),
+    /// or `None` if they rename none. A type is found in its module's
+    /// `.liner` (LN-664), read here on its own; the module is loaded and
+    /// checked later, when the `use` lines are resolved. A new name with
+    /// `__`, the same as the old, or the name of a type the file's recipes
+    /// declare is L1384, and the type is imported by its own name.
+    fn rename_types(
+        &mut self,
+        uses: &[Use],
+        source: &str,
+        file: u16,
+        package: Option<&str>,
+        recipes: &[Recipe],
+    ) -> Option<Parsed> {
+        let mut aliases: Vec<(String, String)> = Vec::new();
+        let mut own: Option<HashMap<String, String>> = None;
+        for u in uses {
+            let candidates: Vec<(&Name, &Name)> = u
+                .items
+                .iter()
+                .zip(&u.aliases)
+                .filter_map(|(o, a)| a.as_ref().map(|a| (o, a)))
+                .filter(|(o, _)| !o.norm.contains("__"))
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            let Some(liner) = self.liner_path(u, package) else {
+                continue;
+            };
+            let Ok(text) = self.disk.text(&liner) else {
+                continue;
+            };
+            let spec = parse_spec(&text, 0, &self.limits, &mut Vec::new());
+            for (original, alias) in candidates {
+                let is_type = spec.iter().any(|t| {
+                    !matches!(t, Item::Unit(_))
+                        && declaration_of(t).is_some_and(|(n, _)| n.norm == original.norm)
+                });
+                if !is_type {
+                    continue;
+                }
+                let own = own.get_or_insert_with(|| recipe_declarations(recipes, &self.limits));
+                let problem = if alias.norm.contains("__") {
+                    Some((
+                        format!(
+                            "`{}` is a type, so its new name is a type's name, with no `__`",
+                            original.text
+                        ),
+                        format!(
+                            "write `{} as {}`",
+                            original.text,
+                            alias.norm.replace("__", "_")
+                        ),
+                    ))
+                } else if alias.norm == original.norm {
+                    Some((
+                        format!("`{} as {}` renames nothing", original.text, alias.text),
+                        format!("write `{}` alone", original.text),
+                    ))
+                } else if let Some(file) = own.get(&alias.norm) {
+                    Some((
+                        format!("`{}` is a type `{file}` declares too (names ignore case)", alias.text),
+                        "a name means one type in a file: give the imported type another new name, or import it by its own".to_string(),
+                    ))
+                } else if aliases.iter().any(|(n, _)| *n == alias.norm) {
+                    Some((
+                        format!("`{}` is the new name of two types", alias.text),
+                        "give each type a new name of its own".to_string(),
+                    ))
+                } else {
+                    None
+                };
+                match problem {
+                    Some((message, help)) => self.diags.push(
+                        Diagnostic::error("L1384", alias.span, message)
+                            .with_help(format!("{help} (LN-1340)")),
+                    ),
+                    None => aliases.push((alias.norm.clone(), original.norm.clone())),
+                }
+            }
+        }
+        if aliases.is_empty() {
+            return None;
+        }
+        Some(crate::parse_file_rewritten(
+            source,
+            file,
+            &self.limits,
+            &mut |tokens| crate::type_alias::rewrite(tokens, &aliases),
+        ))
+    }
+
+    /// The `.liner` of the module a `use` line names, as `module` finds
+    /// it, if its package is known.
+    fn liner_path(&self, u: &Use, package: Option<&str>) -> Option<PathBuf> {
+        let (root, parts): (PathBuf, &[Name]) = match u.kind {
+            UseKind::Local => {
+                let root = match package {
+                    Some(p) => self.packages.get(p)?.root.1.clone(),
+                    None => self.root.as_ref()?.1.clone(),
+                };
+                (root, &u.path[..])
+            }
+            UseKind::Lib => {
+                let pkg = &u.path.first()?.norm;
+                (self.packages.get(pkg)?.root.1.clone(), &u.path[1..])
+            }
+        };
+        let (last, dirs) = parts.split_last()?;
+        let dir = dirs.iter().fold(root, |p, d| p.join(&d.norm));
+        Some(dir.join(format!("{}.liner", last.norm)))
+    }
+
     /// The recipe files `recipes` read, by canonical path.
     fn canonical_set(&self, recipes: &[Recipe]) -> HashSet<PathBuf> {
         recipes
@@ -1637,8 +1768,11 @@ impl Loader<'_> {
                     .iter()
                     .find(|t| declaration_of(t).is_some_and(|(n, _)| n.norm == original.norm))
                 {
-                    if let Some(a) = &alias {
-                        self.diags.push(renamed_type(original, a, &module));
+                    // A type's new name was mapped back before the file was
+                    // parsed (LN-1340); one left here is a unit's, or one
+                    // L1384 refused.
+                    if let (Some(a), Item::Unit(_)) = (&alias, t) {
+                        self.diags.push(renamed_unit(original, a, &module));
                     }
                     let item = original;
                     resolved.push(Resolved {
@@ -1937,6 +2071,14 @@ impl Loader<'_> {
         self.diags.extend(crate::literals::check(&spec));
         let dir = canonical_dir(&mut self.disk, &dir)?;
         let recipes = self.recipes_for(&shown_dir, &dir, Some(&root))?;
+        // LN-1340: a type renamed on a `use` line, mapped back to its own
+        // name; the file is parsed again then, and spliced again.
+        if let Some(renamed) =
+            self.rename_types(&parsed.program.uses, &body_text, body_id, package, &recipes)
+        {
+            parsed = renamed;
+            (self.splice)(&mut parsed.program, body_id);
+        }
         let uses = parsed.program.uses.clone();
         let (imported, resolved, imported_types) = self.resolve(&uses, &recipes, package)?;
         self.match_spec(&spec, &parsed);
