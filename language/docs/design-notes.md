@@ -6222,30 +6222,51 @@ covers them).
   kind: a flag (`__flag`, no value); a whole number with a range, read
   in decimal and checked against it (`invalid` gives GNU's words for one
   that doesn't fit); a choice, whose members list the options that
-  choose them, the last one given winning; a **word**, a record of a
-  byte array and how many bytes are used; and a **list** of words, a
-  record of an array of words and how many are used (LN-1852). A list
+  choose them, the last one given winning, or the words the option's
+  own value names them by (`--to=si`, read as GNU's `argmatch` reads it,
+  LN-2154); an outcome whose members each give one word, exactly one of
+  whose options must be given (`cut -b | -c | -f`, with `missing` and
+  `conflict` in GNU's words, LN-2146); a character (`__character`,
+  one ASCII byte) or a named text type (`type label is text[64__count_i];`,
+  ASCII, LN-2145); a **word**, a record of a byte array and how many
+  bytes are used; a **list** of words, a record of an array of words and
+  how many are used (LN-1852); and a list of numbers, a record of an
+  array of whole numbers with a range and how many are used. A list
   option takes each time it is given; a list positional takes the words
   left over, and single positionals before and after it are filled from
-  the left. A field is given its `default` when absent, or is nullable
-  (`_n`, null when absent). The words are read as GNU's `getopt_long`
-  reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`, `--lines 5`, and
-  an unambiguous prefix (`--li`); options anywhere before `--`; `-` a
-  word; `obsolete "-NUM"` for `-5`; and `-5` a number when no option
-  could be it (LN-1861). A wrong command line is a usage error in GNU's
-  words (`head: invalid option -- 'x'`, then `Try 'head --help' for
-  more information.`), ending the program with the `usage_status`
-  member. A command with options also has `--help`, in GNU's layout
-  (the summary lines, the options, then a `notes { ... }` block), and
+  the left; `hidden;` leaves a positional out of the usage line; `adds
+  "x2" { short "-x"; }` on a list makes `-x` add `x2` to it, in order
+  with the option's own values, as `od -x` is `od -t x2` (LN-2155);
+  `chooses BYTES__TAIL_UNIT;` on an option also sets the choice field
+  with that member, so of `tail -n 5 -c 3` the last says which counts
+  (LN-2157). A field
+  is given its `default` when absent, or is nullable (`_n`, null when
+  absent), or must be given: `missing "..."` names GNU's words when it
+  isn't (LN-2144). `bare VALUE;` lets an option's value be left off,
+  `--color` or `-w` alone (LN-2143). The words are read as GNU's
+  `getopt_long` reads them: `-abc`, `-n5` and `-n 5`; `--lines=5`,
+  `--lines 5`, and an unambiguous prefix (`--li`); options anywhere
+  before `--`; `-` a word; `obsolete "-NUM"` for `-5`, and for a digit
+  in a cluster (`fold -s12`, LN-2125), on an option that may have no
+  other name (`fmt -72`, LN-2156); and `-5` a number when no option
+  could be it (LN-1861). `options before operands;` stops reading
+  options at the first positional word, as GNU's `tr` does, and `options
+  none;` reads none, as GNU's `echo` (LN-2140). `unsupported { short
+  "-z"; }` names GNU's options not built yet, refused as "not supported
+  yet" (LN-2142). A wrong command line is a usage error in GNU's words
+  (`head: invalid option -- 'x'`, then `Try 'head --help' for more
+  information.`), ending the program with the `usage_status` member;
+  the program writes its own with `write_usage_error("...")` (LN-2148).
+  Every command but `options none;` has `--help`, in GNU's layout (the
+  summary lines, the options, then a `notes { ... }` block), and
   `--version` (the bakery's project name and version, LN-1858); both
-  end with the first status member whose exit code is 0. A command with
-  no options reads every word as it is (LN-1862). Nothing has a heap
-  (R5), so the sizes are declared: a word longer than its record, or
-  one too many for a list, is a usage error (LN-1859). The compiler
-  writes the main procedure, in Lane, and renames the program's own
-  (`stage0/src/command/`), so every engine runs the same code. Problems in a
-  command are L1240 to L1246. Not built yet: outcome options, `bare`,
-  fixed-point values, and `write_usage_error` (LN-1854).
+  end with the first status member whose exit code is 0 (LN-2141).
+  Nothing has a heap (R5), so the sizes are declared: a word longer than
+  its record, or one too many for a list, is a usage error (LN-1859).
+  The compiler writes the main procedure, in Lane, and renames the
+  program's own (`stage0/src/command/`), so every engine runs the same
+  code. Problems in a command are L1240 to L1250 and L1252 to L1256. Not built
+  yet: fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay
   (LN-163, LN-1850): `argument_count()` gives how many arguments follow
