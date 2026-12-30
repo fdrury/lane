@@ -217,9 +217,11 @@ emits no check at all and has no `fault__flag`.
 - **VHDL's Ada heritage.** VHDL took Ada's syntax, strong typing, and
   ranged integer types (`integer range 0 to 120` synthesizes to 7
   bits), which is exactly Lane's range rule. Lane writes Verilog-2005
-  first because the free tools read it best (Yosys's VHDL front end
-  needs a plug-in); a VHDL writer would be a second, small printer of
-  the same graph.
+  by default because the free tools read it best (Yosys's VHDL front
+  end needs a plug-in); `--vhdl` writes VHDL-2008, a second printer of
+  the same graph, checked in GHDL against the gates (LN-1804). Its
+  ports are `signed` and `unsigned` at the exact width rather than
+  `integer range`, which stops at 32 bits in most tools.
 
 ## 6. Verification
 
@@ -251,13 +253,13 @@ whether a module with no check left still has a `fault__flag`
 how a choice is encoded (LN-1803), VHDL beside Verilog (LN-1804), the
 array port (LN-2050), record port names (LN-2052), which arrays are
 block RAM (LN-2053), how unrolling and the serial divider are asked for
-(LN-2054, LN-2055), how time reaches a task system (LN-2056), and how
+(LN-2054, LN-2055), how time reaches a task system (LN-2056), how
 timing is reported (LN-2059): each module's header estimates its
 deepest cycle's logic depth, and design notes 13.12 gives nextpnr's
-MHz for the examples.
+MHz for the examples; and Lane's names in VHDL (LN-2060).
 
-Not built yet: outcomes and text (LN-1805); device registers and the
-other tasks L1209 refuses (LN-2057); the
+Not built yet: outcomes and text (LN-1805); a task system as VHDL
+(L1210); device registers and the other tasks L1209 refuses (LN-2057); the
 proof-line comparators a development build keeps (LN-1806); a clock
 target and pipelining (LN-1808); proving the proof lines in `--proven`
 (LN-1809); and the IR carrying a parameter's size and a record field's

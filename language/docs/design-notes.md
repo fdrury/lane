@@ -6562,6 +6562,27 @@ range's.
 
   No clock target and no pipelining yet (LN-1808): the serial divider is
   the one way to a faster clock, asked by hand.
+- **VHDL.** `lane fpga --vhdl --top <function>` writes the same graph
+  as VHDL-2008: an entity with the same ports, `unsigned` where the
+  range starts at 0 or above, `signed` otherwise, `std_logic` for a
+  flag; every node a signal, each operation sized by hand (`ext`, `low`)
+  as Verilog would size it; the states an enumerated type; block RAM a
+  synchronous write and a registered read. Lane's names keep their
+  `__` as extended identifiers, `\speed__metres_i\` (LN-2060). A task
+  system is Verilog only for now (L1210). Synthesized through GHDL 6.1
+  (`ghdl --synth --out=verilog`) and Yosys, the VHDL gives the
+  Verilog's circuit within a few cells, block RAM included:
+
+  | Function | Verilog, iCE40 LUT4 / carry / FF | VHDL, iCE40 LUT4 / carry / FF |
+  |---|---|---|
+  | `gcd`, 6-bit, combinational divider | 102 / 64 / 23 | 65 / 49 / 23 |
+  | `gcd` with `--divider serial` | 80 / 28 / 56 | 81 / 28 / 56 |
+  | `weighted`, a state machine | 70 / 22 / 41 | 77 / 21 / 41 |
+  | `weighted` with `--unroll loop_w` | 35 / 25 / 0 | 35 / 25 / 0 |
+  | `histogram`, 100 bins | 329 / 164 / 143, 1 `SB_RAM40_4K` | 331 / 172 / 143, 1 `SB_RAM40_4K` |
+  | `doubled`, arrays at the ports | 49 / 2 / 53 | 44 / 2 / 53 |
+
+  GHDL builds the combinational divider smaller than Yosys does.
 - **Refused** with a diagnostic naming what isn't supported: a float,
   text, a collection, an outcome or nullable value (L1200); a procedure
   as the top or a call of one outside a task's step, input and output,
@@ -6588,7 +6609,11 @@ range's.
   a job stopped at its budget when the ticks come too fast. Yosys is YoWASP's build (Yosys 0.72 as
   WebAssembly, `pip install --user yowasp-yosys`, no administrator
   rights), found as `$LANE_YOSYS`, on the path, or in Python's user
-  scripts folder; without it the tests say so and pass.
+  scripts folder; without it the tests say so and pass. Each function
+  test also runs the VHDL in GHDL (6.1, the `mcode` build unzipped
+  anywhere, found as `$LANE_GHDL` or on the path) and checks it gives
+  the gates' results, faults and cycle counts; without GHDL it is
+  skipped the same way.
 - **Synthesis numbers** (Yosys 0.72: `synth` with generic gates,
   `synth_ice40`, `synth_ecp5`; examples from the tests, 2026-12-25 and
   2026-12-30):
@@ -6631,10 +6656,11 @@ range's.
   choice's encoding (LN-1803), VHDL beside Verilog (LN-1804), the array
   port (LN-2050), record port names (LN-2052), which arrays are block
   RAM (LN-2053), how unrolling and the serial divider are asked for
-  (LN-2054, LN-2055), and how time reaches a task system (LN-2056).
-- **Not built yet** (LN-1805): outcomes, text, VHDL output, a clock
-  target and pipelining (LN-1808), and the tasks L1209 refuses
-  (LN-2057).
+  (LN-2054, LN-2055), how time reaches a task system (LN-2056), how
+  timing is reported (LN-2059), and Lane's names in VHDL (LN-2060).
+- **Not built yet** (LN-1805): outcomes, text, a task system as VHDL
+  (L1210), a clock target and pipelining (LN-1808), and the tasks L1209
+  refuses (LN-2057).
 
 ---
 

@@ -14276,7 +14276,7 @@ so a port carries the same code as a CAN signal or a register field.
 Recommended: (a) inside, and (c) at ports where an encoding exists.
 
 #### LN-1804: Verilog first, VHDL later
-- Status: decision needed
+- Status: decision needed (built as (b) for one function, `lane fpga --vhdl`, e6e6747; a task system is Verilog only, L1210)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14288,7 +14288,7 @@ integers, which match Lane's ranges); (c) VHDL only. Recommended: (b),
 when a project asks for it.
 
 #### LN-1805: What the FPGA target doesn't build yet
-- Status: open (mostly built: arrays and records at the ports in 2e7a1a1; block RAM and unrolling in bef651f; tasks, channels and shared values in 2feac8f; left: outcomes, text, and the tasks L1209 refuses, LN-2057)
+- Status: open (mostly built: arrays and records at the ports in 2e7a1a1; block RAM and unrolling in bef651f; tasks, channels and shared values in 2feac8f; interrupts in 6b76fa0; VHDL for one function in e6e6747; left: outcomes, text, and the tasks L1209 refuses, LN-2057)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890; related LN-500
 
@@ -14939,3 +14939,24 @@ misses it, the step before pipelining (LN-1808). Vitis HLS takes a
 target clock and reports estimated timing from its own delay tables, as
 (c) would; Clash, Chisel and SpinalHDL leave timing to the vendor tools,
 as (a) and (b) do. Recommended: (b) now, (c) with pipelining.
+
+#### LN-2060: How Lane's names are written in VHDL
+- Status: decision needed (built as (a), e6e6747)
+- Source: building LN-1804, 2026-12-30
+- Rules: LN-890, LN-1804
+
+Every Lane name has `__` before its unit (`speed__metres_i`), and a
+VHDL basic identifier can't have two underscores together. As built,
+`lane fpga --vhdl` writes each Lane name as an extended identifier,
+`\speed__metres_i\`, so the ports have the same names as in the
+Verilog and in the source; its own names (`node12`, `state`,
+`STATE_LINE7_AT40`) are basic identifiers. Extended identifiers are
+standard VHDL since 1993, and GHDL simulates and synthesizes them, but
+some tools handle them badly: GHDL's own Verilog output writes
+`\reset__flag\,` with no space, which Yosys can't read. Options: (a)
+as built; (b) `__` written as `_` (`speed_metres_i`), refused where two
+names would become one; (c) a spelled-out separator
+(`speed_in_metres_i`). Clash, Chisel and SpinalHDL make every name a
+basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
+Recommended: (a), as names are Lane's meaning, with (b) behind an
+option if a vendor tool refuses them.
