@@ -800,6 +800,7 @@ command main_command {
             &["-12", "-x"],
             &["--to="],
             &["--help"],
+            &["--to=it's"],
         ],
     );
     let shown: Vec<String> = ran
@@ -827,6 +828,10 @@ command main_command {
         shown[10],
         format!("main: ambiguous argument '' for '--to'\n{valid}")
     );
+    assert_eq!(
+        shown[12],
+        format!("main: invalid argument 'it\\'s' for '--to'\n{valid}")
+    );
     let help = &shown[11];
     assert!(
         help.contains("  -t, --to[=UNIT]          scale to UNIT\n"),
@@ -844,6 +849,81 @@ command main_command {
     assert!(
         help.contains("  -WIDTH                   an older form of the width\n"),
         "{help}"
+    );
+}
+
+/// Options that choose a member of another field, so the last one given
+/// says which value counts, as GNU's `tail -n`/`-c` (LN-2157).
+#[test]
+fn options_that_choose_a_member_of_another_field() {
+    let command = "choice measure {
+    LINES__MEASURE,
+    BYTES__MEASURE,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option measure__measure {
+        default LINES__MEASURE;
+    }
+    option lines__count_i range 0 .. 99__count_i {
+        short \"-n\";
+        obsolete \"-NUM\";
+        default 10__count_i;
+        chooses LINES__MEASURE;
+    }
+    option bytes__count_i range 0 .. 99__count_i {
+        short \"-c\";
+        default 0;
+        chooses BYTES__MEASURE;
+    }
+    option tag__flag {
+        long \"--tag\";
+        chooses BYTES__MEASURE;
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_measure on arguments__main_command.measure__measure {
+        LINES__MEASURE {
+            write_output(\"lines {arguments__main_command.lines__count_i}\\n\");
+            leave context_measure;
+        }
+        BYTES__MEASURE {
+            write_output(\"bytes {arguments__main_command.bytes__count_i}\\n\");
+            leave context_measure;
+        }
+    } end context_measure;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "chooses",
+        command,
+        src,
+        &[
+            &[],
+            &["-c", "3", "-n", "5"],
+            &["-n", "5", "-c", "3"],
+            &["-4", "-c2"],
+            &["-c2", "-4"],
+            &["--tag"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "lines 10\n0",
+            "lines 5\n0",
+            "bytes 3\n0",
+            "bytes 2\n0",
+            "lines 4\n0",
+            "bytes 0\n0"
+        ]
     );
 }
 
@@ -1195,6 +1275,14 @@ fn bad_declarations_are_refused() {
     assert_eq!(codes(&with(unnamed), main), vec!["L1253"]);
     let twice = "    option colour__colour_mode {\n        long \"--colour\";\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            value \"no\";\n        }\n        AUTO__COLOUR_MODE {\n            value \"no\";\n        }\n    }\n";
     assert_eq!(codes(&with(twice), main), vec!["L1253"]);
+    // A text the lexer refuses in a command is reported (LN-2151).
+    let nul = "    option all__words {\n        short \"-e\";\n        adds \"a\\0b\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(nul), main), vec!["L0103"]);
+    // `chooses` (LN-2157): a member of one choice option, not on a choice.
+    let nowhere = "    option quiet__flag {\n        short \"-q\";\n        chooses ALWAYS__COLOUR_MODE;\n    }\n";
+    assert_eq!(codes(&with(nowhere), main), vec!["L1255"]);
+    let on_choice = "    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        chooses AUTO__COLOUR_MODE;\n        AUTO__COLOUR_MODE {\n            short \"-a\";\n        }\n    }\n";
+    assert_eq!(codes(&with(on_choice), main), vec!["L1255"]);
     // `adds` (LN-2155): only on a list of words, with a word it holds.
     let on_flag = "    option quiet__flag {\n        short \"-q\";\n        adds \"x\" {\n            short \"-x\";\n        }\n    }\n";
     assert_eq!(codes(&with(on_flag), main), vec!["L1254"]);
@@ -1239,7 +1327,7 @@ fn command_diagnostics_name_the_recipe_and_are_explained() {
     assert_eq!(d.span.line, lines + 3);
     for code in [
         "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1247", "L1248", "L1249",
-        "L1250", "L1252", "L1253", "L1254", "L1259",
+        "L1250", "L1252", "L1253", "L1254", "L1255", "L1259",
     ] {
         assert!(crate::diag::explain(code).is_some(), "{code}");
     }

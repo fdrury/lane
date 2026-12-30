@@ -6111,7 +6111,10 @@ covers them).
   left over, and single positionals before and after it are filled from
   the left; `hidden;` leaves a positional out of the usage line; `adds
   "x2" { short "-x"; }` on a list makes `-x` add `x2` to it, in order
-  with the option's own values, as `od -x` is `od -t x2` (LN-2155). A field
+  with the option's own values, as `od -x` is `od -t x2` (LN-2155);
+  `chooses BYTES__TAIL_UNIT;` on an option also sets the choice field
+  with that member, so of `tail -n 5 -c 3` the last says which counts
+  (LN-2157). A field
   is given its `default` when absent, or is nullable (`_n`, null when
   absent), or must be given: `missing "..."` names GNU's words when it
   isn't (LN-2144). `bare VALUE;` lets an option's value be left off,
@@ -6137,7 +6140,7 @@ covers them).
   its record, or one too many for a list, is a usage error (LN-1859).
   The compiler writes the main procedure, in Lane, and renames the
   program's own (`stage0/src/command/`), so every engine runs the same
-  code. Problems in a command are L1240 to L1250 and L1252 to L1254. Not built
+  code. Problems in a command are L1240 to L1250 and L1252 to L1255. Not built
   yet: outcome options and fixed-point values (LN-2146).
 
   Until every tool has a command, two provisional built-ins stay

@@ -219,6 +219,23 @@ fn shown(c: &Checked, k: usize) -> String {
     }
 }
 
+/// The choice field that has the member a `chooses` names, and the
+/// member as the choice declares it.
+fn chosen(c: &Checked, member: &str) -> Option<(usize, String)> {
+    c.command.fields.iter().enumerate().find_map(|(j, f)| {
+        if f.positional {
+            return None;
+        }
+        match &c.kinds[j] {
+            Kind::Choice(_, members) => members
+                .iter()
+                .find(|x| x.eq_ignore_ascii_case(member))
+                .map(|x| (j, x.clone())),
+            _ => None,
+        }
+    })
+}
+
 /// How a field is named in `--help`'s "same as" line: its letter, else
 /// its first long option.
 fn shown_short(c: &Checked, k: usize) -> String {
@@ -1229,6 +1246,14 @@ pub fn main_procedure(
             Act::Field(k) => {
                 if demanded.contains(k) {
                     w.line(&format!("command_given_{k}__flag := true;"));
+                }
+                if let Some(m) = &cmd.fields[*k].chooses {
+                    if let Some((j, member)) = chosen(c, &m.text) {
+                        w.line(&format!(
+                            "{target}.{} := {member};",
+                            cmd.fields[j].name.text
+                        ));
+                    }
                 }
                 if let Some(b) = &cmd.fields[*k].bare {
                     let field = format!("{target}.{}", cmd.fields[*k].name.text);

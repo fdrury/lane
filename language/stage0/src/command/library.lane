@@ -184,6 +184,40 @@ procedure command_write_quoted(command_word__byte[]) {
     return;
 } end command_write_quoted;
 
+// Writes a word as GNU's `argmatch` quotes a value in the C locale: in
+// single quotes, with C's escapes for a quote, a backslash, and the
+// bytes that aren't printable (`\n`, `\001`, `\200`).
+procedure command_write_c_quoted(command_word__byte[]) {
+    constant COMMAND_ESCAPES__TEXT := "abtnvfr";
+    write_error("'");
+    start loop_command_bytes for command_byte__byte in command_word__byte {
+        constant COMMAND_CODE__COUNT_I := to_count(command_byte__byte);
+        start context_command_kind if (command_byte__byte == to_byte("'")) or (command_byte__byte == to_byte("\\")) {
+            write_error("\\");
+            write_error(command_byte__byte);
+            leave context_command_kind;
+        } else if (COMMAND_CODE__COUNT_I >= 32__count_i) and (COMMAND_CODE__COUNT_I < 127__count_i) {
+            write_error(command_byte__byte);
+            leave context_command_kind;
+        } else if (COMMAND_CODE__COUNT_I >= 7__count_i) and (COMMAND_CODE__COUNT_I <= 13__count_i) {
+            write_error("\\");
+            write_error(to_byte(COMMAND_ESCAPES__TEXT[first + (COMMAND_CODE__COUNT_I - 7__count_i)]));
+            leave context_command_kind;
+        } else {
+            constant COMMAND_EIGHTS__COUNT_I := (COMMAND_CODE__COUNT_I / 8__count_i).round_toward_zero();
+            write_error("\\");
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_EIGHTS__COUNT_I / 8__count_i).round_toward_zero())));
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_EIGHTS__COUNT_I rem 8__count_i))));
+            write_error(to_byte(character_from_code(character_code("0") + (COMMAND_CODE__COUNT_I rem 8__count_i))));
+            leave context_command_kind;
+        }
+        end context_command_kind;
+        restart loop_command_bytes;
+    } end loop_command_bytes;
+    write_error("'");
+    return;
+} end command_write_c_quoted;
+
 // Writes the line GNU writes after a usage error.
 procedure command_write_try(command_program__text[]) {
     write_error("Try '");
@@ -309,7 +343,7 @@ procedure command_write_bad_argument(command_program__text[], command_ambiguous_
         leave context_command_kind;
     }
     end context_command_kind;
-    command_write_quoted(command_word__byte);
+    command_write_c_quoted(command_word__byte);
     write_error(" for '");
     write_error(command_option__text);
     write_error("'\nValid arguments are:");

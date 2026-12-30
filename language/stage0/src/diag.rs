@@ -4671,6 +4671,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       it. `--help` writes the line as \"same as -t x2\" unless it has a `help` (LN-2155).",
     ),
     (
+        "L1255",
+        "An option that chooses a member of another field",
+        "`chooses BYTES__TAIL_UNIT;` on an option sets the command's choice option that \
+      has the member `BYTES__TAIL_UNIT` each time the option is given, so the last of \
+      several such options wins, as GNU's tools read them: `tail -n 5 -c 3` counts bytes \
+      and `tail -c 3 -n 5` lines; `md5sum -t --tag` works and `md5sum --tag -t` is refused. \
+      The member belongs to exactly one choice option of the command, which then needs \
+      no options of its own (`option unit__tail_unit { default LINES__TAIL_UNIT; }`). A \
+      positional field, or a choice option itself, has no `chooses` (LN-2157).",
+    ),
+    (
         "L1259",
         "Internal error in a command line's code",
         "The compiler writes, in Lane, the code that reads a declared command line \

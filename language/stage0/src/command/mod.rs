@@ -126,6 +126,10 @@ pub struct Field {
     /// each add a word of their own to the list, in order with the
     /// option's own values, as GNU's `od -x` adds `-t x2` (LN-2155).
     pub adds: Vec<Adds>,
+    /// `chooses MEMBER;`: giving the option also sets the choice field
+    /// that has this member, so the last of several such options wins, as
+    /// GNU's `tail -n`/`-c` and `md5sum --tag`/`-t` (LN-2157).
+    pub chooses: Option<Name>,
 }
 
 /// One `adds` block: the word, and the options that add it.
@@ -243,6 +247,18 @@ fn extract_one(source: &str, file: &str) -> (String, Vec<Command>, Vec<Diagnosti
             _ => {}
         }
         i += 1;
+    }
+    // A text the lexer refuses inside a command (`"\0"`, an escape it
+    // doesn't read) is reported here, since the command's text is blanked
+    // before the recipe is read (LN-2151).
+    for mut d in lex_diags {
+        let inside = blanks
+            .iter()
+            .any(|(from, to)| d.span.line >= from.line && d.span.line <= to.end_line.max(to.line));
+        if inside {
+            d.file = Some(file.to_string());
+            diags.push(d);
+        }
     }
     (blank_spans(source, &blanks), commands, diags)
 }
@@ -625,6 +641,7 @@ impl Reader<'_> {
             missing: None,
             bare: None,
             adds: Vec::new(),
+            chooses: None,
         };
         loop {
             match self.peek().clone() {
@@ -724,6 +741,13 @@ impl Reader<'_> {
                             self.bump();
                             f.bare = self.default_value();
                             if !self.expect(&Tok::Semi, "`;` after `bare`'s value") {
+                                self.recover();
+                            }
+                        }
+                        "chooses" => {
+                            self.bump();
+                            f.chooses = self.name("a member of a choice field");
+                            if !self.expect(&Tok::Semi, "`;` after the member") {
                                 self.recover();
                             }
                         }
@@ -1348,7 +1372,12 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                             words.push(v);
                         }
                     }
-                    if f.members.is_empty() {
+                    let chosen_by_another = c.fields.iter().any(|g| {
+                        g.chooses.as_ref().is_some_and(|m| {
+                            members.iter().any(|x| x.eq_ignore_ascii_case(&m.text))
+                        })
+                    });
+                    if f.members.is_empty() && !named && !chosen_by_another {
                         diags.push(err(
                             "L1242",
                             f.span,
@@ -1585,6 +1614,51 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
                 ));
             }
         }
+        // `chooses`: a member of one choice option of this command.
+        if let Some(m) = &f.chooses {
+            let owners: Vec<usize> = c
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| !g.positional)
+                .filter(|(_, g)| {
+                    let unit = crate::names::unit(&g.name.norm).unwrap_or("");
+                    items.iter().any(|i| match i {
+                        Item::Choice(ch) => {
+                            ch.name.norm == unit && ch.members.iter().any(|x| x.norm == m.norm)
+                        }
+                        _ => false,
+                    })
+                })
+                .map(|(j, _)| j)
+                .collect();
+            let why = if f.positional {
+                Some("a positional field is no option to choose with".to_string())
+            } else if matches!(kind, Kind::Choice(..)) {
+                Some("a choice option already chooses its own members".to_string())
+            } else if owners.is_empty() {
+                Some(format!(
+                    "no choice option of `{}` has the member `{}`",
+                    c.name.text, m.text
+                ))
+            } else if owners.len() > 1 {
+                Some(format!(
+                    "two choice options of `{}` have the member `{}`",
+                    c.name.text, m.text
+                ))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                diags.push(err(
+                    "L1255",
+                    m.span,
+                    file,
+                    format!("`chooses` doesn't fit `{}`: {why}", f.name.text),
+                    CHOOSES_HELP.into(),
+                ));
+            }
+        }
         if let Some(span) = f.hidden {
             if !f.positional {
                 diags.push(err(
@@ -1654,6 +1728,8 @@ fn check_command(c: &Command, items: &[Item], diags: &mut Vec<Diagnostic>) -> Op
 }
 
 const VALUE_HELP: &str = "a choice option may take a value that names a member, as GNU's `numfmt --to=si`: give the option its own names and each member the words that choose it, `option to__scale { long \"--to\"; placeholder \"UNIT\"; NONE__SCALE { value \"none\"; } SI__SCALE { value \"si\"; } default NONE__SCALE; }`. A value is read as GNU's `argmatch` reads it: the word itself, or the start of one member's words; anything else is GNU's \"invalid argument\" or \"ambiguous argument\" with the valid words (LN-2154)";
+
+const CHOOSES_HELP: &str = "`chooses BYTES__TAIL_UNIT;` on an option sets the command's choice option that has the member `BYTES__TAIL_UNIT` whenever the option is given, so of `-n 5` and `-c 3` the last one given says which value counts, as GNU's `tail` reads them. The member belongs to one choice option of the command, which then needs no options of its own (LN-2157)";
 
 const ADDS_HELP: &str = "`adds \"x2\" { short \"-x\"; }` on a list of words makes `-x` add the word `x2` to the list, in order with the option's own values, as GNU's `od -x` is `od -t x2`; the word fits the list's word record, and an option adds it (LN-2155)";
 
