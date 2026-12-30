@@ -14498,7 +14498,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c: `-G -E -F -e -x -v -n -c -l -L -q -s -h -H`, back-references, binary files); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) for `grep -i`; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df: `-G -E -F -e -x -v -n -m -c -l -L -q -s -h -H`, back-references, binary files, and `-i` by writing each letter of the pattern as both cases); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) a compiler flag for case, so a back-reference under `grep -i` matches either case; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -14797,7 +14797,8 @@ compiler makes one: a `compiled_pattern { ... }` literal, or an
 assignment into one of its fields
 (`p__compiled_pattern.groups__count_i := 2__count_i;`), is L1226;
 copying a whole record is fine; and the VM checks every operand before
-running (L1060); (b) a private record kind in the language, which Lane
+running (L1060), while native code runs the bytes as they are, since
+checked code can't change them; (b) a private record kind in the language, which Lane
 doesn't have; (c) no guard, the check when running only. Recommended:
 (a): Ada's private types and Rust's private fields do the same job, and
 (a) needs no new kind of type.
