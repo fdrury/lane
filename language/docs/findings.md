@@ -77,15 +77,15 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1773 | 16 | 9 | 11 | 49 | 1 | 0 | 0 | 86 |
+| Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| **Total** | | **355** | **89** | **117** | **522** | **9** | **1** | **4** | **1097** |
+| **Total** | | **354** | **89** | **115** | **526** | **9** | **1** | **5** | **1099** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -13709,7 +13709,7 @@ refusing the short one. A dimension may still not be left out before
 one that is written (L0633): that is where a swapped pair hides.
 
 #### LN-1951: The stage 1 lexer drops the `_r` unit of a named number
-- Status: open
+- Status: duplicate of LN-1944 (the same lexer gap, registered by another session while building LN-1753)
 - Source: the stage 1 difftest while building LN-1656, 2026-12-29 (the same at 4c22e65, before it)
 - Rules: R4; LN-1144
 
