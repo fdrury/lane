@@ -764,7 +764,16 @@ impl Reader<'_> {
                             }
                         }
                         "chooses" => {
-                            self.bump();
+                            let at = self.bump().span;
+                            if f.chooses.is_some() {
+                                self.diags.push(err(
+                                    "L1255",
+                                    at,
+                                    self.file,
+                                    format!("`{}` chooses twice", f.name.text),
+                                    CHOOSES_HELP.into(),
+                                ));
+                            }
                             f.chooses = self.name("a member of a choice field");
                             if !self.expect(&Tok::Semi, "`;` after the member") {
                                 self.recover();

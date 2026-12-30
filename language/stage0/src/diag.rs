@@ -4680,7 +4680,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and `tail -c 3 -n 5` lines; `md5sum -t --tag` works and `md5sum --tag -t` is refused. \
       The member belongs to exactly one choice option of the command, which then needs \
       no options of its own (`option unit__tail_unit { default LINES__TAIL_UNIT; }`). A \
-      positional field, or a choice option itself, has no `chooses` (LN-2157).",
+      positional field, or a choice option itself, has no `chooses`, and an option \
+      chooses one member (LN-2157).",
     ),
     (
         "L1256",

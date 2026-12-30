@@ -1374,6 +1374,8 @@ fn bad_declarations_are_refused() {
     assert_eq!(codes(&with(nowhere), main), vec!["L1255"]);
     let on_choice = "    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        chooses AUTO__COLOUR_MODE;\n        AUTO__COLOUR_MODE {\n            short \"-a\";\n        }\n    }\n";
     assert_eq!(codes(&with(on_choice), main), vec!["L1255"]);
+    let twice = "    option quiet__flag {\n        short \"-q\";\n        chooses ALWAYS__COLOUR_MODE;\n        chooses AUTO__COLOUR_MODE;\n    }\n    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        AUTO__COLOUR_MODE {\n            short \"-a\";\n        }\n    }\n";
+    assert_eq!(codes(&with(twice), main), vec!["L1255"]);
     // `adds` (LN-2155): only on a list of words, with a word it holds.
     let on_flag = "    option quiet__flag {\n        short \"-q\";\n        adds \"x\" {\n            short \"-x\";\n        }\n    }\n";
     assert_eq!(codes(&with(on_flag), main), vec!["L1254"]);
