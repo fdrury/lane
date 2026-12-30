@@ -14313,7 +14313,7 @@ build drops it. Expected: the prover's facts passed on to the FPGA
 target, or the larger hardware of a development build said plainly.
 
 #### LN-1807: A division by a variable is one cycle of combinational logic
-- Status: open
+- Status: fixed (bef651f): `--divider serial` divides one bit a cycle in states of its own (LN-2055); the combinational divider stays the default
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14741,3 +14741,117 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## FPGA phase 2 build
+
+Found while building the second phase of direct FPGA synthesis (LN-1805,
+LN-1807, LN-1808, design notes 13.12,
+[proposal](proposals/fpga-synthesis.md)), 2026-12-30.
+
+#### LN-2050: How an array reaches the FPGA module's ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, LN-1802
+
+An array parameter or result of the top function needs a port. As
+built, it is a memory inside the module with a memory-style port, the
+way a block RAM is wired: a parameter `xs__count_i` of 4 elements has
+`xs__count_i__address` (2 bits), `xs__count_i__data` and
+`xs__count_i__write__flag`, and is loaded one element a clock cycle
+before `start__flag` (a write while the machine is busy is ignored); a
+result has `doubled__count_i__address` in and `doubled__count_i__data`
+out, read after `done__flag`. Options: (a) as built, the shape of Vitis
+HLS's `ap_memory` port and of an Avalon-MM slave's `address`,
+`writedata` and `write`; (b) one port per element (`xs__count_i_e0` to
+`_e3`), as Clash flattens a `Vec`: simplest for 4 elements, unworkable
+for 1,000; (c) AXI4-Stream (`tvalid`, `tready`, `tdata`, `tlast`), the
+elements in order, as Vitis HLS's `axis` port: it plugs into vendor DMA
+but gives no random access to the result. Example: `function
+doubled__count_i(xs__count_i[] range 0 .. 9__count_i)` with `--
+requires xs__count_i.capacity() == 4__count_i;` loads in 4 cycles, runs
+in 5, and its result is read in 4. Recommended: (a), with a generated
+AXI4-Stream or AXI4-Lite wrapper later, as LN-1802 recommends for the
+handshake.
+
+#### LN-2051: The IR doesn't carry a parameter's required size or a record field's range
+- Status: open
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-322, LN-890
+
+The FPGA target reads the IR (13.11), but two facts its ports need are
+not in it: an array parameter's size, which Lane writes as `--
+requires xs__count_i.capacity() == 4__count_i;` (a parameter is always
+`[]`, R75), and a record field's declared range (`x__count_i range 0 ..
+99__count_i;`), which sets the field's port width. `lane fpga` reads
+both from the typed tree. A stage 1 compiler writing IR would get the
+rest of the FPGA target with no work of its own, but not these.
+Expected: the IR's record types carry each field's range, and a
+function's parameters carry the size a `requires` fixes.
+
+#### LN-2052: How a record's fields are named at the ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, R79
+
+As built, a record parameter or result is a port per field, named
+`<name>__<field>`: `p__point` gives `p__point__x__count_i` and
+`p__point__y__count_i`, each at the width of its field's range, and a
+result `moved__point` gives `moved__point__x__count_i`. Options: (a) as
+built, joined by Lane's own double underscore, so the type is still
+read from the end; (b) one underscore, `p__point_x__count_i`, as Chisel
+and SpinalHDL flatten a bundle (`io_p_x`) and Vitis HLS a struct
+(`p_x`), which reads as a different name; (c) a VHDL record type at the
+port, once VHDL is written (LN-1804). Recommended: (a).
+
+#### LN-2053: Which arrays become block RAM
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+A local array, or an array parameter or result, of 64 elements or more
+is block RAM; a smaller one is a register file. `lane fpga --ram-from
+<n>` moves the line (`--ram-from 0`: never block RAM). Block RAM gives
+one read and one write a clock cycle, and a read's value comes a cycle
+later, so a loop reading it takes a cycle more a pass. Example:
+`variable bins__count_i[bin: 100] := { all := 0 };` is one
+`SB_RAM40_4K` on iCE40, not 100 registers. Options: (a) as built, a
+size line with a flag to move it, as Yosys's own memory mapping
+chooses by size; (b) only where the program asks, by a marker on the
+declaration (as Vitis HLS's `#pragma HLS bind_storage` or Clash's
+`blockRam`), so nothing changes without being written; (c) a line in
+the bakery's target block, per project. Recommended: (c), with (b) for
+the odd array, since the right line depends on the FPGA.
+
+#### LN-2054: How a loop is asked to be unrolled
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+Unrolling makes a loop logic for every pass in one clock cycle, with no
+state: faster, and larger. It is never done unasked. As built, `lane
+fpga --unroll loop_w` names the loop (or `--unroll all`), the header
+lists each loop unrolled and its passes, and a loop whose passes the
+widths can't bound to 4,096 is refused (L1208). Options: (a) as built,
+a flag on the command; (b) a key in the bakery's target block,
+`unroll: loop_w`, so the build is the same every time; (c) a marker in
+the source, `-- unroll;` inside the loop, as Vitis HLS's `#pragma HLS
+unroll` (Chisel unrolls every Scala loop, since it runs when the
+circuit is built; Bluespec unrolls every static loop). Recommended:
+(b): the source stays the same for every target, and the build is
+written down.
+
+#### LN-2055: How a division one bit a cycle is asked for
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1807, 2026-12-30
+- Rules: LN-890
+
+A division by a variable is a whole combinational divider, finished in
+a cycle. As built, `lane fpga --divider serial` makes every such
+division a divider of one bit a cycle instead (restoring shift and
+subtract on the magnitudes, then the rounding's fix-up), in states of
+its own: `(a__count_i / b__count_i).round_toward_negative()` with `a`
+in `-50 .. 50` takes 6 cycles more, and a division by zero still
+raises `fault__flag`. Options: (a) as built, one flag for every
+division; (b) a key in the bakery's target block; (c) chosen by a clock
+target (LN-1808), as Vitis HLS picks a divider to meet its clock.
+Recommended: (c) once a clock target exists, (b) until then.
