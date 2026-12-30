@@ -14757,17 +14757,20 @@ bit patterns up to 64 bits, choices, fixed-size arrays (any rank) and
 texts, records, contexts and loops, for-each over an array or a text,
 calls with the run-time checks the VM keeps (overflow, division,
 bounds, ranges, a text's fit, contracts with the calling line, shift
-counts), text holes, and the exit status. Everything else is refused
-with L1300 naming what, never compiled wrong, and so is a kept check a
-template doesn't handle: floats (LN-2004), 128-bit whole numbers (which
-a `range ?` past 64 bits makes), nullable values, collections, views,
-the text helpers and named text types, rows stored whole, lists of
-arrays, unit conversions that divide, recursion, tasks (LN-2005), files
-and the process built-ins. `programs_match_the_vm_on_the_cortex_m4` lists, each
-run, which test programs are built and which are refused and why.
+counts, a bit pattern's width), binary32 floats on the FPU (LN-2004),
+recursion with its stated depth in the stack bound, text holes (with a
+format only when it changes nothing, such as `exact`), and the exit
+status. Everything else is refused with L1300 naming what, never
+compiled wrong, and so is a kept check a template doesn't handle:
+binary64 floats (L1304), 128-bit whole numbers (which a `range ?` past
+64 bits makes), nullable values, collections, views, the text helpers
+and named text types, rows stored whole, lists of arrays, unit
+conversions that divide, tasks (LN-2005), files and the process
+built-ins. `programs_match_the_vm_on_the_cortex_m4` lists, each run,
+which test programs are built and which are refused and why.
 Expected: the subset grows to the x86-64 back end's, in that order of
-use: views and the text helpers, nullable values, 128-bit numbers
-through the runtime, then recursion with its stated depth.
+use: views and the text helpers, nullable values, then 128-bit numbers
+through the runtime.
 
 #### LN-2001: The memory map when no chip file names one
 - Status: decision needed (built as (a), 5fc31c6)
@@ -14834,9 +14837,9 @@ so a stop always does what the program says.
 - Rules: R86; LN-1879
 
 The Cortex-M4's FPU (FPv4-SP) does binary32 only. Built: a program
-with a binary64 value is L1304, and binary32 is refused for now with
-L1300. Options: (a) as built: binary64 refused, binary32 through the
-FPU when built; (b) binary64 in a software library, as GCC's libgcc and
+with a binary64 value is L1304, and binary32 runs on the FPU, with the
+VM's checks and output. Options: (a) as built: binary64 refused,
+binary32 through the FPU; (b) binary64 in a software library, as GCC's libgcc and
 Rust's compiler-builtins do (slow, and a large body of code to verify);
 (c) binary64 only on cores with a double FPU (the Cortex-M7). For
 example, `variable v__volts_f := 1.5__volts_f;` is binary64 unless the

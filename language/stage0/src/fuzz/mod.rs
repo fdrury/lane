@@ -27,7 +27,7 @@
 
 pub(crate) mod gen;
 pub(crate) mod oracle;
-mod reduce;
+pub(crate) mod reduce;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

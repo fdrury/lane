@@ -301,6 +301,18 @@ fn stage0_programs() -> Vec<Prog> {
         crate::tests_procedures::PROCEDURE_RESULTS,
         crate::tests_procedures::procedure_types(),
     ));
+    let (recipes, src, _) = crate::tests_floats::random_float32_program();
+    out.push(prog("float32", &src, recipes));
+    use crate::tests_recursion as r;
+    out.push(prog("factorial", &r::factorial("10", 10), Vec::new()));
+    out.push(prog(
+        "factorial_too_deep",
+        &r::factorial("9", 10),
+        Vec::new(),
+    ));
+    out.push(prog("even_odd", r::EVEN_ODD, Vec::new()));
+    out.push(prog("hanoi", r::HANOI, Vec::new()));
+    out.push(prog("over_an_array", r::OVER_AN_ARRAY, Vec::new()));
     out
 }
 
@@ -495,7 +507,7 @@ fn programs_match_the_vm_on_the_cortex_m4() {
         unsupported.join("\n  ")
     );
     assert!(differs.is_empty(), "{}", differs.join("\n"));
-    assert!(same >= 20, "only {same} programs built and matched");
+    assert!(same >= 26, "only {same} programs built and matched");
 }
 
 /// The disassembly of `code` by Capstone (Thumb, M-class), one
@@ -664,6 +676,15 @@ fn the_encoder_agrees_with_capstone() {
     e(&mut a, &|a| a.pop(&[R4, PC]), "pop.w {r4, pc}");
     e(&mut a, &|a| a.it(Cond::Eq), "it eq");
     e(&mut a, &|a| a.cmp(R0, R2), "cmpeq.w r0, r2");
+    e(&mut a, &|a| a.vmov_to_s(1, R2), "vmov s1, r2");
+    e(&mut a, &|a| a.vmov_from_s(R0, 0), "vmov r0, s0");
+    e(&mut a, &|a| a.vop(Vop::Add, 0, 0, 1), "vadd.f32 s0, s0, s1");
+    e(&mut a, &|a| a.vop(Vop::Sub, 2, 0, 1), "vsub.f32 s2, s0, s1");
+    e(&mut a, &|a| a.vop(Vop::Mul, 0, 3, 1), "vmul.f32 s0, s3, s1");
+    e(&mut a, &|a| a.vop(Vop::Div, 0, 0, 1), "vdiv.f32 s0, s0, s1");
+    e(&mut a, &|a| a.vcmp(0, 1), "vcmp.f32 s0, s1");
+    e(&mut a, &|a| a.vsqrt(0, 1), "vsqrt.f32 s0, s1");
+    e(&mut a, &|a| a.vmrs_flags(), "vmrs APSR_nzcv, fpscr");
     e(&mut a, &|a| a.bkpt(0xAB), "bkpt #0xab");
     e(&mut a, &|a| a.bx(LR), "bx lr");
     e(&mut a, &|a| a.cpsid_i(), "cpsid i");
@@ -864,6 +885,26 @@ fn a_program_too_large_for_the_memory_is_refused() {
     assert!(super::build_program(&program, "main", files, &Layout::default_map()).is_ok());
 }
 
+/// A recursion cycle takes its stated depth plus one of its frames: the
+/// stack grows with the depth, and a depth past the RAM is refused.
+#[test]
+fn a_recursion_takes_its_depth_of_stack() {
+    let stack = |depth: &str| {
+        let src = crate::tests_recursion::factorial(depth, 3);
+        let (program, _) = front(&src, &[]);
+        let files = vec![(FILE.to_string(), src.clone())];
+        super::build_program(&program, "main", files, &Layout::default_map())
+    };
+    let (ten, twenty) = (stack("10").unwrap(), stack("20").unwrap());
+    let per_call = (twenty.stack_bytes - ten.stack_bytes) / 10;
+    assert!(per_call >= 40, "{per_call} bytes a call");
+    assert_eq!(ten.stack_bytes % per_call, twenty.stack_bytes % per_call);
+    let d = stack("1_000_000")
+        .err()
+        .expect("a million frames don't fit");
+    assert_eq!(d.code, "L1301", "{d:?}");
+}
+
 /// A slice of the fuzzer's seeds (the programs `cargo test fuzz` runs on
 /// every engine), on the Cortex-M4: each one built must match the VM.
 #[test]
@@ -875,9 +916,30 @@ fn fuzz_seeds_match_the_vm_on_the_cortex_m4() {
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(60);
+    // As `cargo test fuzz` does: the conditions may be constant, and a
+    // store or view the checker finds always outside is repaired first.
+    crate::ranges::allow_constant_conditions_here(true);
+    // Without binary64 floats and 128-bit numbers, which this target
+    // refuses (LN-2004), so more of them build.
+    crate::fuzz::gen::small_target_here(true);
     let programs: Vec<Prog> = (0..seeds)
         .map(|seed| {
-            let g = crate::fuzz::gen::Gen::program(seed);
+            let mut g = crate::fuzz::gen::Gen::program(seed);
+            for _ in 0..8 {
+                let r = recipe(crate::fuzz::oracle::RECIPE_FILE, &g.recipe);
+                let (_, diags) = front(&g.render(), &r);
+                let errors: Vec<Diagnostic> = diags
+                    .into_iter()
+                    .filter(|d| d.severity == crate::diag::Severity::Error)
+                    .collect();
+                let only_ranges = !errors.is_empty()
+                    && errors
+                        .iter()
+                        .all(|d| matches!(d.code, "L0724" | "L0726" | "L0727"));
+                if !only_ranges || crate::fuzz::reduce::repair(&mut g, &errors) == 0 {
+                    break;
+                }
+            }
             prog(
                 &format!("fuzz{seed}"),
                 &g.render(),
@@ -886,8 +948,9 @@ fn fuzz_seeds_match_the_vm_on_the_cortex_m4() {
         })
         .collect();
     let (same, unsupported, differs) = compare_all(programs);
+    let rejected = seeds as usize - same - unsupported.len() - differs.len();
     eprintln!(
-        "cortex-m4: {same} of {seeds} fuzz programs match the VM; {} not built yet:\n  {}",
+        "cortex-m4: {same} of {seeds} fuzz programs match the VM; {rejected} the checker rejects (LN-1693); {} not built yet:\n  {}",
         unsupported.len(),
         unsupported.join("\n  ")
     );

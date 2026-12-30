@@ -92,6 +92,15 @@ pub enum Alu {
     Rsb = 14,
 }
 
+/// A single-precision VFP operation of three registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vop {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
 /// A shift applied to the second register operand, or a shift by
 /// register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -594,19 +603,78 @@ impl Asm {
     }
 
     /// The code and its fix-ups. Every branch's label must be bound.
+    // ----- FPv4-SP (single precision only) -----
+
+    /// A 32-bit VFP instruction from its word, high half first.
+    fn vfp(&mut self, word: u32) {
+        self.w((word >> 16) as u16, word as u16);
+    }
+
+    /// The fields of single-precision register `s`, as `(Vx, X)`: the top
+    /// four bits and the low bit.
+    fn sreg(s: u8) -> (u32, u32) {
+        (u32::from(s >> 1), u32::from(s & 1))
+    }
+
+    /// `vmov s, rt`.
+    pub fn vmov_to_s(&mut self, s: u8, rt: Reg) {
+        let (vn, n) = Self::sreg(s);
+        self.vfp(0xEE00_0A10 | vn << 16 | u32::from(rt.0) << 12 | n << 7);
+    }
+
+    /// `vmov rt, s`.
+    pub fn vmov_from_s(&mut self, rt: Reg, s: u8) {
+        let (vn, n) = Self::sreg(s);
+        self.vfp(0xEE10_0A10 | vn << 16 | u32::from(rt.0) << 12 | n << 7);
+    }
+
+    /// A three-register single-precision operation: `vadd.f32`,
+    /// `vsub.f32`, `vmul.f32` or `vdiv.f32` `sd, sn, sm`.
+    pub fn vop(&mut self, op: Vop, d: u8, n: u8, m: u8) {
+        let (vd, dd) = Self::sreg(d);
+        let (vn, nn) = Self::sreg(n);
+        let (vm, mm) = Self::sreg(m);
+        let base = match op {
+            Vop::Add => 0xEE30_0A00,
+            Vop::Sub => 0xEE30_0A40,
+            Vop::Mul => 0xEE20_0A00,
+            Vop::Div => 0xEE80_0A00,
+        };
+        self.vfp(base | dd << 22 | vn << 16 | vd << 12 | nn << 7 | mm << 5 | vm);
+    }
+
+    /// `vcmp.f32 sd, sm`.
+    pub fn vcmp(&mut self, d: u8, m: u8) {
+        let (vd, dd) = Self::sreg(d);
+        let (vm, mm) = Self::sreg(m);
+        self.vfp(0xEEB4_0A40 | dd << 22 | vd << 12 | mm << 5 | vm);
+    }
+
+    /// `vsqrt.f32 sd, sm`.
+    pub fn vsqrt(&mut self, d: u8, m: u8) {
+        let (vd, dd) = Self::sreg(d);
+        let (vm, mm) = Self::sreg(m);
+        self.vfp(0xEEB1_0AC0 | dd << 22 | vd << 12 | mm << 5 | vm);
+    }
+
+    /// `vmrs APSR_nzcv, fpscr`: the comparison's flags to the core.
+    pub fn vmrs_flags(&mut self) {
+        self.vfp(0xEEF1_FA10);
+    }
+
     pub fn finish(mut self) -> Result<Finished, String> {
-        let labels: Vec<u32> = self
-            .labels
-            .iter()
-            .enumerate()
-            .map(|(k, l)| l.ok_or(format!("label {k} never bound")))
-            .collect::<Result<_, _>>()?;
+        // A label nothing refers to may stay unbound (a routine no one
+        // calls, which isn't compiled); one referred to must be bound.
+        let bound = self.labels.clone();
+        let at_label = |l: Label| -> Result<u32, String> {
+            bound[l.0 as usize].ok_or(format!("label {} never bound", l.0))
+        };
         let mut data_fixes = Vec::new();
         let mut code_fixes = Vec::new();
         for (at, fix) in std::mem::take(&mut self.fixes) {
             match fix {
                 Fix::Branch(l, cond, link) => {
-                    let to = labels[l.0 as usize] as i64;
+                    let to = at_label(l)? as i64;
                     let off = to - (at as i64 + 4);
                     let (a, b) = encode_branch(off, cond, link)
                         .ok_or(format!("branch at {at:#x} to {to:#x} is too far"))?;
@@ -614,7 +682,7 @@ impl Asm {
                     self.code[at..at + 2].copy_from_slice(&a.to_le_bytes());
                     self.code[at + 2..at + 4].copy_from_slice(&b.to_le_bytes());
                 }
-                Fix::CodeAddress(l) => code_fixes.push((at, labels[l.0 as usize])),
+                Fix::CodeAddress(l) => code_fixes.push((at, at_label(l)?)),
                 Fix::DataAddress(s, add) => data_fixes.push((at, s, add)),
                 Fix::Later => {}
             }
@@ -622,8 +690,9 @@ impl Asm {
         let mut names: Vec<(u32, String)> = self
             .names
             .into_iter()
-            .map(|(l, n)| (labels[l as usize], n))
+            .filter_map(|(l, n)| bound[l as usize].map(|a| (a, n)))
             .collect();
+        let labels: Vec<u32> = bound.iter().map(|l| l.unwrap_or(0)).collect();
         names.sort();
         Ok(Finished {
             code: self.code,

@@ -53,6 +53,8 @@ pub struct Rt {
     pub out_bytes: Label,
     pub out_i64: Label,
     pub out_hex: Label,
+    pub out_f32: Label,
+    pub f32_whole: Label,
     pub udivmod64: Label,
     pub sdivmod64: Label,
     pub mul64: Label,
@@ -112,6 +114,8 @@ impl Rt {
             out_bytes: a.new_label(),
             out_i64: a.new_label(),
             out_hex: a.new_label(),
+            out_f32: a.new_label(),
+            f32_whole: a.new_label(),
             udivmod64: a.new_label(),
             sdivmod64: a.new_label(),
             mul64: a.new_label(),
@@ -187,6 +191,8 @@ impl Rt {
 
         self.emit_out_i64(a);
         self.emit_out_hex(a);
+        self.emit_out_f32(a, d);
+        self.emit_f32_whole(a);
         self.emit_udivmod64(a);
         self.emit_sdivmod64(a);
         self.emit_mul64(a);
@@ -321,6 +327,314 @@ impl Rt {
         a.alu(Alu::Sub, false, R1, R1, R6);
         a.bl(self.out_bytes);
         a.addw(SP, SP, 24);
+        a.pop(&[R4, R5, R6, R7, R8, PC]);
+    }
+
+    /// out_f32(r0 = a binary32's bits): its exact value in decimal, as
+    /// `floats::show` writes it (LN-253): `-` when negative, at least one
+    /// digit after the point, no trailing zeros, and `0.0` for either
+    /// zero. The value is m × 2^e with m below 2^24: a whole number
+    /// (e at least 0) is up to 128 bits, held in four words and divided
+    /// by 10 for each digit; otherwise the whole part is m >> -e, and the
+    /// fraction, as words with the point above the top one, is
+    /// multiplied by 10 for each digit, the digit being what carries out.
+    fn emit_out_f32(&self, a: &mut Asm, d: &mut Data) {
+        let point_zero = d.string(b".0");
+        let zero_text = d.string(b"0.0");
+        a.bind(self.out_f32);
+        a.name_label(self.out_f32, "lane_out_f32");
+        let l = |a: &mut Asm| a.new_label();
+        let (subnormal, have, zero, positive, fraction, done) =
+            (l(a), l(a), l(a), l(a), l(a), l(a));
+        let (idiv, small, placed, fdigit, fword) = (l(a), l(a), l(a), l(a), l(a));
+        // Frame: five words of limbs at sp, the digits of a whole number
+        // backwards from sp + 64, a byte to write at sp + 68.
+        a.push(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, LR]);
+        a.subw(SP, SP, 72);
+        a.mov(R4, R0);
+        // r5 = the exponent field, r6 = the fraction field.
+        a.shift_imm(Shift::Lsr, false, R5, R4, 23);
+        a.alu_imm(Alu::And, false, R5, R5, 0xFF);
+        a.shift_imm(Shift::Lsl, false, R6, R4, 9);
+        a.shift_imm(Shift::Lsr, false, R6, R6, 9);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Eq, subnormal);
+        a.mov32(R12, 0x0080_0000);
+        a.alu(Alu::Orr, false, R6, R6, R12);
+        a.alu_imm(Alu::Sub, false, R5, R5, 150);
+        a.b(have);
+        a.bind(subnormal);
+        a.mov32(R5, (-149i32) as u32);
+        a.bind(have);
+        a.cmp_imm(R6, 0);
+        a.bcond(Cond::Eq, zero);
+        // The limbs, zeroed.
+        a.movw(R0, 0);
+        for k in 0..5 {
+            a.str(R0, SP, 4 * k);
+        }
+        a.cmp_imm(R4, 0);
+        a.bcond(Cond::Ge, positive);
+        a.movw(R0, b'-' as u16);
+        a.mem(false, Size::B, R0, SP, 68);
+        a.addw(R0, SP, 68);
+        a.movw(R1, 1);
+        a.bl(self.out_bytes);
+        a.bind(positive);
+        a.movw(R3, 10);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Lt, fraction);
+
+        // A whole number: m << e, e from 0 to 104, at word e / 32, bit
+        // e mod 32 (the high part in the next word).
+        a.shift_imm(Shift::Lsr, false, R7, R5, 5);
+        a.alu_imm(Alu::And, false, R8, R5, 31);
+        a.shift_reg(Shift::Lsl, false, R0, R6, R8);
+        a.movw(R12, 32);
+        a.alu(Alu::Sub, false, R12, R12, R8);
+        a.shift_reg(Shift::Lsr, false, R1, R6, R12);
+        a.shift_imm(Shift::Lsl, false, R7, R7, 2);
+        a.alu(Alu::Add, false, R7, R7, SP);
+        a.str(R0, R7, 0);
+        a.str(R1, R7, 4);
+        a.addw(R9, SP, 64);
+        a.bind(idiv);
+        // Divide the four words by 10, from the top; r10 the remainder.
+        a.movw(R10, 0);
+        for k in (0..4).rev() {
+            let off = 4 * k;
+            a.ldr(R11, SP, off);
+            a.shift_imm(Shift::Lsr, false, R1, R11, 16);
+            a.alu_shifted(Alu::Orr, false, R1, R1, R10, Shift::Lsl, 16);
+            a.udiv(R2, R1, R3);
+            a.mul(R12, R2, R3);
+            a.alu(Alu::Sub, false, R10, R1, R12);
+            a.shift_imm(Shift::Lsl, false, R1, R11, 16);
+            a.shift_imm(Shift::Lsr, false, R1, R1, 16);
+            a.alu_shifted(Alu::Orr, false, R1, R1, R10, Shift::Lsl, 16);
+            a.udiv(R0, R1, R3);
+            a.mul(R12, R0, R3);
+            a.alu(Alu::Sub, false, R10, R1, R12);
+            a.alu_shifted(Alu::Orr, false, R0, R0, R2, Shift::Lsl, 16);
+            a.str(R0, SP, off);
+        }
+        a.alu_imm(Alu::Add, false, R10, R10, b'0');
+        a.subw(R9, R9, 1);
+        a.mem(false, Size::B, R10, R9, 0);
+        a.ldr(R0, SP, 0);
+        for k in 1..4 {
+            a.ldr(R1, SP, 4 * k);
+            a.alu(Alu::Orr, false, R0, R0, R1);
+        }
+        a.cmp_imm(R0, 0);
+        a.bcond(Cond::Ne, idiv);
+        a.mov(R0, R9);
+        a.addw(R1, SP, 64);
+        a.alu(Alu::Sub, false, R1, R1, R9);
+        a.bl(self.out_bytes);
+        a.data_address(R0, point_zero, 0);
+        a.movw(R1, 2);
+        a.bl(self.out_bytes);
+        a.b(done);
+
+        // A fraction: k = -e, from 1 to 149.
+        a.bind(fraction);
+        a.alu_imm(Alu::Rsb, false, R5, R5, 0);
+        // The whole part, m >> k (0 when k is 32 or more).
+        a.shift_reg(Shift::Lsr, false, R0, R6, R5);
+        a.movw(R1, 0);
+        a.bl(self.out_i64);
+        a.movw(R0, b'.' as u16);
+        a.mem(false, Size::B, R0, SP, 68);
+        a.addw(R0, SP, 68);
+        a.movw(R1, 1);
+        a.bl(self.out_bytes);
+        // r7 = n, the words: (k + 31) / 32; r8 = s = 32n - k.
+        a.addw(R7, R5, 31);
+        a.shift_imm(Shift::Lsr, false, R7, R7, 5);
+        a.shift_imm(Shift::Lsl, false, R8, R7, 5);
+        a.alu(Alu::Sub, false, R8, R8, R5);
+        // r6 = f = m mod 2^k: m itself when k is 24 or more.
+        a.cmp_imm(R5, 24);
+        a.bcond(Cond::Ge, small);
+        a.movw(R12, 32);
+        a.alu(Alu::Sub, false, R12, R12, R5);
+        a.shift_reg(Shift::Lsl, false, R6, R6, R12);
+        a.shift_reg(Shift::Lsr, false, R6, R6, R12);
+        a.bind(small);
+        // limb 0 = f << s, limb 1 = f >> (32 - s).
+        a.shift_reg(Shift::Lsl, false, R0, R6, R8);
+        a.movw(R12, 32);
+        a.alu(Alu::Sub, false, R12, R12, R8);
+        a.shift_reg(Shift::Lsr, false, R1, R6, R12);
+        a.str(R0, SP, 0);
+        a.str(R1, SP, 4);
+        a.b(placed);
+        a.bind(fdigit);
+        a.bind(placed);
+        // Times 10, from the lowest word; r10 the carry (r3 = 10 again:
+        // the output routines change it).
+        a.movw(R3, 10);
+        a.movw(R10, 0);
+        a.movw(R11, 0);
+        a.bind(fword);
+        a.mem_reg(true, Size::W, R0, SP, R11, 2);
+        a.umull(R0, R1, R0, R3);
+        a.alu(Alu::Add, true, R0, R0, R10);
+        a.alu_imm(Alu::Adc, false, R10, R1, 0);
+        a.mem_reg(false, Size::W, R0, SP, R11, 2);
+        a.addw(R11, R11, 1);
+        a.cmp(R11, R7);
+        a.bcond(Cond::Lt, fword);
+        a.alu_imm(Alu::Add, false, R10, R10, b'0');
+        a.mem(false, Size::B, R10, SP, 68);
+        a.addw(R0, SP, 68);
+        a.movw(R1, 1);
+        a.bl(self.out_bytes);
+        a.ldr(R0, SP, 0);
+        for k in 1..5 {
+            a.ldr(R1, SP, 4 * k);
+            a.alu(Alu::Orr, false, R0, R0, R1);
+        }
+        a.cmp_imm(R0, 0);
+        a.bcond(Cond::Ne, fdigit);
+        a.b(done);
+
+        a.bind(zero);
+        a.data_address(R0, zero_text, 0);
+        a.movw(R1, 3);
+        a.bl(self.out_bytes);
+        a.bind(done);
+        a.addw(SP, SP, 72);
+        a.pop(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, PC]);
+    }
+
+    /// f32_whole(r0 = a binary32's bits, r2 = the rounding: 0 toward
+    /// zero, 1 toward negative, 2 toward positive, 3 away from zero, 4
+    /// nearest even) -> r0:r1 the whole number, r3 = 1 when it doesn't
+    /// fit 64 bits (`floats::to_whole`). The value is m × 2^e: with e at
+    /// least 0 it is whole (m << e, which fits below e = 40, and exactly
+    /// -2^63 at e = 40); otherwise q = m >> -e, and the bits shifted out,
+    /// against a half, choose whether the magnitude goes up by one.
+    fn emit_f32_whole(&self, a: &mut Asm) {
+        a.bind(self.f32_whole);
+        a.name_label(self.f32_whole, "lane_f32_whole");
+        let l = |a: &mut Asm| a.new_label();
+        let (subnormal, have, frac, big, overflow, sign, done) =
+            (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
+        let (compared, decided, not_away, not_neg, not_pos, positive) =
+            (l(a), l(a), l(a), l(a), l(a), l(a));
+        a.push(&[R4, R5, R6, R7, R8, LR]);
+        a.shift_imm(Shift::Lsr, false, R4, R0, 31);
+        a.shift_imm(Shift::Lsr, false, R5, R0, 23);
+        a.alu_imm(Alu::And, false, R5, R5, 0xFF);
+        a.shift_imm(Shift::Lsl, false, R6, R0, 9);
+        a.shift_imm(Shift::Lsr, false, R6, R6, 9);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Eq, subnormal);
+        a.mov32(R12, 0x0080_0000);
+        a.alu(Alu::Orr, false, R6, R6, R12);
+        a.alu_imm(Alu::Sub, false, R5, R5, 150);
+        a.b(have);
+        a.bind(subnormal);
+        a.mov32(R5, (-149i32) as u32);
+        a.bind(have);
+        a.cmp_imm(R5, 0);
+        a.bcond(Cond::Lt, frac);
+        // Whole: e from 0 to 39 fits; m << e as a register pair.
+        a.cmp_imm(R5, 40);
+        a.bcond(Cond::Ge, big);
+        a.shift_reg(Shift::Lsl, false, R0, R6, R5);
+        a.movw(R12, 32);
+        a.alu(Alu::Sub, false, R12, R12, R5);
+        a.shift_reg(Shift::Lsr, false, R1, R6, R12);
+        a.alu_imm(Alu::Sub, false, R12, R5, 32);
+        a.shift_reg(Shift::Lsl, false, R12, R6, R12);
+        a.alu(Alu::Orr, false, R1, R1, R12);
+        a.b(sign);
+        a.bind(big);
+        // Only -2^63 is in range: e = 40, m = 2^23, negative.
+        a.bcond(Cond::Ne, overflow);
+        a.mov32(R12, 0x0080_0000);
+        a.cmp(R6, R12);
+        a.bcond(Cond::Ne, overflow);
+        a.cmp_imm(R4, 0);
+        a.bcond(Cond::Eq, overflow);
+        a.movw(R0, 0);
+        a.mov32(R1, 0x8000_0000);
+        a.movw(R3, 0);
+        a.b(done);
+        a.bind(overflow);
+        a.movw(R0, 0);
+        a.movw(R1, 0);
+        a.movw(R3, 1);
+        a.b(done);
+
+        // A fraction: k = -e from 1 to 149; r7 = q, r8 = the bits out.
+        a.bind(frac);
+        a.alu_imm(Alu::Rsb, false, R5, R5, 0);
+        a.shift_reg(Shift::Lsr, false, R7, R6, R5);
+        a.shift_reg(Shift::Lsl, false, R12, R7, R5);
+        a.alu(Alu::Sub, false, R8, R6, R12);
+        // r12: -1 below a half, 0 at it, 1 above. From k = 25 on, a half
+        // (2^(k-1)) is above every m.
+        a.mov32(R12, u32::MAX);
+        a.cmp_imm(R5, 25);
+        a.bcond(Cond::Ge, compared);
+        a.alu_imm(Alu::Sub, false, R1, R5, 1);
+        a.movw(R0, 1);
+        a.shift_reg(Shift::Lsl, false, R0, R0, R1);
+        a.cmp(R8, R0);
+        a.bcond(Cond::Cc, compared);
+        a.movw(R12, 0);
+        a.bcond(Cond::Eq, compared);
+        a.movw(R12, 1);
+        a.bind(compared);
+        // r0 = 1 when the magnitude goes up.
+        a.movw(R0, 0);
+        a.cmp_imm(R2, 3);
+        a.bcond(Cond::Ne, not_away);
+        a.cmp_imm(R8, 0);
+        a.it(Cond::Ne);
+        a.movw(R0, 1);
+        a.b(decided);
+        a.bind(not_away);
+        a.cmp_imm(R2, 1);
+        a.bcond(Cond::Ne, not_neg);
+        a.cmp_imm(R8, 0);
+        a.bcond(Cond::Eq, decided);
+        a.cmp_imm(R4, 0);
+        a.it(Cond::Ne);
+        a.movw(R0, 1);
+        a.b(decided);
+        a.bind(not_neg);
+        a.cmp_imm(R2, 2);
+        a.bcond(Cond::Ne, not_pos);
+        a.cmp_imm(R8, 0);
+        a.bcond(Cond::Eq, decided);
+        a.cmp_imm(R4, 0);
+        a.it(Cond::Eq);
+        a.movw(R0, 1);
+        a.b(decided);
+        a.bind(not_pos);
+        a.cmp_imm(R2, 4);
+        a.bcond(Cond::Ne, decided);
+        a.cmp_imm(R12, 1);
+        a.it(Cond::Eq);
+        a.movw(R0, 1);
+        a.cmp_imm(R12, 0);
+        a.bcond(Cond::Ne, decided);
+        a.alu_imm(Alu::And, false, R0, R7, 1);
+        a.bind(decided);
+        a.alu(Alu::Add, false, R0, R7, R0);
+        a.movw(R1, 0);
+        a.bind(sign);
+        a.cmp_imm(R4, 0);
+        a.bcond(Cond::Eq, positive);
+        negate64(a, R0, R1);
+        a.bind(positive);
+        a.movw(R3, 0);
+        a.bind(done);
         a.pop(&[R4, R5, R6, R7, R8, PC]);
     }
 

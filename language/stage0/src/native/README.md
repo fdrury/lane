@@ -133,7 +133,14 @@ writable one is RAM (LN-1887). With no chip file the default is flash at
 stack is sized from the call graph (each routine's frame along the
 deepest chain, plus 256 bytes for the runtime); a program whose static
 memory and stack don't fit RAM, or whose image doesn't fit flash, is
-L1301. There is no heap, and recursion is refused for now.
+L1301. There is no heap. A recursion cycle (`-- recursion <= N;`, R5)
+counts N + 1 of its largest frame, then the deepest chain any of its
+routines calls outside it: the VM's depth check stops a call past N
+below the first, so the stack can't be outrun. Its checks (each measure
+at least 0, smaller in order than the running call's, the depth,
+L1040 and L1041) are the x86-64 back end's, on a static block per cycle
+holding the calls running and the current measures; each call keeps
+the outer measures in its frame and puts them back as it returns.
 
 **Reset.** The reset handler copies `.data` from flash, zeroes `.bss`,
 turns on the FPU's coprocessors only if the program uses floats, opens
@@ -149,8 +156,16 @@ a shift-and-subtract loop otherwise, with every rounding the VM has.
 Comparisons are `cmp` and `sbcs` on the pair. Bit patterns of 8 to 64
 bits, with shifts and rotations of any count, as `operators::shifted`
 defines them. 128-bit whole numbers, fractions and unit conversions that
-divide are refused. Floats are refused: binary64 with L1304 (the FPU
-does binary32 only, LN-2004), binary32 with L1300 until built.
+divide are refused. binary32 floats (a unit with `float 32` in its
+recipe) run on the FPU (FPv4-SP): `vadd`, `vsub`, `vmul`, `vdiv`,
+`vsqrt` and `vcmp` on `s0` and `s1`, with the bits moved to and from
+core registers by `vmov`. A divisor of zero is L1002, a non-finite
+result L1009 and the root of a negative L1110, tested on the bits as
+the VM does; `compare` is `vcmp` then `vmrs`. The five roundings to a
+whole number are the runtime's `lane_f32_whole`, which works on the
+bits (no FPU rounding mode is changed), and a hole shows the exact
+decimal through `lane_out_f32`, as `floats::show`. binary64 is refused
+with L1304: the FPU does binary32 only (LN-2004).
 
 **Calls.** AAPCS for scalars: each one (a whole number, flag,
 character, choice or bit pattern) is a double word, in an even register

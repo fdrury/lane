@@ -66,6 +66,8 @@ pub enum Sc {
     Char,
     Bits(u8),
     Choice,
+    /// A binary32 float: its bits in the low word (LN-2004).
+    F32,
 }
 
 impl Sc {
@@ -76,7 +78,7 @@ impl Sc {
             Sc::Flag | Sc::Char => 1,
             Sc::Bits(8) => 1,
             Sc::Bits(16) => 2,
-            Sc::Bits(32) | Sc::Choice => 4,
+            Sc::Bits(32) | Sc::Choice | Sc::F32 => 4,
             Sc::Bits(_) => 8,
         }
     }
@@ -278,6 +280,10 @@ struct FnState {
     calls: Vec<usize>,
     /// The frame word holding the line this routine was called from.
     line_slot: Option<u32>,
+    /// A recursive routine's cycle state to put back when it returns:
+    /// the frame words saving the outer measures, the cycle's static
+    /// state, and how many measures (`Op::RecursionEnter`).
+    recursion: Option<(u32, u32, usize)>,
 }
 
 pub struct Gen<'a> {
@@ -308,6 +314,9 @@ pub struct Gen<'a> {
     /// A word of static memory: the line of the call being made, which
     /// the routine called copies into its frame (`called from line N`).
     call_line: u32,
+    /// Each recursion cycle's static state: the calls of it running (a
+    /// word, then a spare one), then its measures, two words each.
+    cycle_state: HashMap<u32, u32>,
 }
 
 const FP: Reg = R11;
@@ -321,6 +330,7 @@ fn is_scalar_type(t: &Type) -> Option<Sc> {
         Type::Bits(w) => Sc::Bits(*w),
         Type::Byte => Sc::Bits(8),
         Type::Choice(_) => Sc::Choice,
+        Type::Float32 => Sc::F32,
         _ => return None,
     })
 }
@@ -362,6 +372,7 @@ impl<'a> Gen<'a> {
             asked: Default::default(),
             compiled: false,
             call_line,
+            cycle_state: HashMap::new(),
         }
     }
 
@@ -471,6 +482,7 @@ impl<'a> Gen<'a> {
             "bits32" => Sc::Bits(32),
             "bits64" => Sc::Bits(64),
             u if u.ends_with("_i") || u.ends_with("_q") || u.is_empty() => Sc::I64,
+            _ if self.ir.widths.of_name(norm) == Some(crate::floats::Width::B32) => Sc::F32,
             _ => return Err(unsupported(span, format!("a value named `{norm}`"))),
         }))
     }
@@ -884,6 +896,9 @@ impl<'a> Gen<'a> {
                 Op::Check(id) | Op::Fail(id) | Op::FallOff(id) => {
                     self.ir.failures[id as usize].with_call_site
                 }
+                Op::RecursionEnter(_, first) => {
+                    (first..first + 3).any(|id| self.ir.failures[id as usize].with_call_site)
+                }
                 _ => false,
             });
             let mut items = Vec::new();
@@ -947,6 +962,20 @@ impl<'a> Gen<'a> {
         }
         // The epilogue: sp back to the saved registers, and return.
         self.a.bind(epilogue);
+        if let Some((saved, state, count)) = self.f.recursion {
+            // One call of the cycle fewer, and the caller's measures back
+            // (r0:r1, the result, are left alone).
+            self.a.data_address(R12, state, 0);
+            self.a.ldr(R2, R12, 0);
+            self.a.alu_imm(Alu::Sub, false, R2, R2, 1);
+            self.a.str(R2, R12, 0);
+            for k in 0..count as i64 {
+                self.a.ldr(R2, FP, saved as i64 + 8 * k);
+                self.a.ldr(R3, FP, saved as i64 + 8 * k + 4);
+                self.a.str(R2, R12, 8 + 8 * k);
+                self.a.str(R3, R12, 12 + 8 * k);
+            }
+        }
         let frame_at2 = self.a.imm32_later(R12);
         self.a.alu(Alu::Add, false, SP, FP, R12);
         self.a.pop(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, PC]);
@@ -1238,6 +1267,15 @@ impl<'a> Gen<'a> {
                     }
                 }
                 let sc = self.pop_into(R0, R1, span)?;
+                if sc == Sc::F32 {
+                    // The sign bit, as IEEE negation does: a finite value
+                    // stays finite, so the kept L1009 can never stop.
+                    self.kept(at, "L1009");
+                    self.a.mov32(R12, 0x8000_0000);
+                    self.a.alu(Alu::Eor, false, R0, R0, R12);
+                    self.push_r0(Sc::F32);
+                    return Ok(at + 1);
+                }
                 if sc != Sc::I64 {
                     return Err(unsupported(span, "this negation"));
                 }
@@ -1432,6 +1470,7 @@ impl<'a> Gen<'a> {
                 self.a.b(l);
                 self.f.reachable = false;
             }
+            Op::RecursionEnter(cycle, first) => self.recursion_enter(cycle, first, at, span)?,
             Op::Check(id) => {
                 // The instruction is the check: whatever its site's code.
                 self.asked_all(at);
@@ -1499,7 +1538,23 @@ impl<'a> Gen<'a> {
                 if dens.iter().any(|&d| d > 0) {
                     return Err(unsupported(span, "a fixed-point value in a hole"));
                 }
-                if self.ir.hole_plans[id as usize].iter().any(|p| p.is_some()) {
+                // A format that changes nothing (`format exact {}`) shows
+                // what a plain hole does; any other isn't built.
+                let plain = |p: &crate::formats::Plan| {
+                    p.base == 10
+                        && p.places.is_none()
+                        && p.rounding.is_none()
+                        && !p.grouped
+                        && !p.sign_always
+                        && p.width == 0
+                        && p.align.is_none()
+                        && p.digits <= 1
+                        && p.convert.is_none()
+                };
+                if self.ir.hole_plans[id as usize]
+                    .iter()
+                    .any(|p| p.as_ref().is_some_and(|p| !plain(p)))
+                {
                     return Err(unsupported(span, "a hole with a named format"));
                 }
                 let n = parts.iter().filter(|p| p.is_none()).count();
@@ -1737,7 +1792,8 @@ impl<'a> Gen<'a> {
                 V::Agg(Place::Static(s, 0), lay)
             }
             Value::Wide(_) => return Err(unsupported(span, "128-bit whole numbers")),
-            Value::Float(_) | Value::Float32(_) => return Err(unsupported(span, "floats")),
+            Value::Float32(x) => V::Imm(i64::from(x.to_bits()), Sc::F32),
+            Value::Float(_) => return Err(unsupported(span, "binary64 floats")),
             Value::Null => return Err(unsupported(span, "`null`")),
             _ => return Err(unsupported(span, "this constant")),
         };
@@ -1909,6 +1965,100 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// A recursive routine's entry (`Op::RecursionEnter`, R5, LN-065), as
+    /// the VM checks it: each measure at least 0 (failure `first`), the
+    /// measures smaller in order than the running call's when one of the
+    /// cycle runs (`first + 1`: the first that differs decides, all equal
+    /// fails), and no more calls running than the stated depth
+    /// (`first + 2`). Then this call's measures are the cycle's, the
+    /// outer ones wait in the frame, and one more call runs, until the
+    /// epilogue puts them back.
+    fn recursion_enter(&mut self, cycle: u32, first: u32, at: u32, span: Span) -> G<()> {
+        self.asked_all(at);
+        let count = self.ir.cycles[cycle as usize].measures as usize;
+        let depth = self.ir.cycles[cycle as usize].depth;
+        let mut words = Vec::new();
+        for (v, d) in self.pop_n(count) {
+            if Self::sc_of_v(&v).is_some_and(|sc| sc != Sc::I64) {
+                return Err(unsupported(span, "a measure that isn't a whole number"));
+            }
+            self.load(&v, d, R0, R1, span)?;
+            let w = self.alloc(8, 8);
+            self.store8(R0, R1, Place::Frame(w));
+            words.push(w);
+        }
+        let state = match self.cycle_state.get(&cycle) {
+            Some(&s) => s,
+            None => {
+                let s = self.d.bss(8 + 8 * count as u32, 8);
+                self.cycle_state.insert(cycle, s);
+                s
+            }
+        };
+        let mut stubs = Vec::new();
+        for k in 0..3 {
+            let fl = self.ir.failures[(first + k) as usize].clone();
+            let mut d = Diagnostic::error(fl.code, span, fl.message.clone());
+            let mut args = vec![];
+            if fl.with_call_site {
+                let Some(w) = self.f.line_slot else {
+                    return Err(unsupported(span, "a recursion check that names its call"));
+                };
+                d = d.with_help("called from line \u{1}d0\u{1}");
+                args.push(StubArg::Line(w));
+            }
+            stubs.push(self.stub(&d, args));
+        }
+        for &w in &words {
+            self.a.ldr(R1, FP, w as i64 + 4);
+            self.a.cmp_imm(R1, 0);
+            self.a.bcond(Cond::Lt, stubs[0]);
+        }
+        let (first_call, smaller) = (self.a.new_label(), self.a.new_label());
+        self.a.data_address(R6, state, 0);
+        self.a.ldr(R3, R6, 0);
+        self.a.cmp_imm(R3, 0);
+        self.a.bcond(Cond::Eq, first_call);
+        for (k, &w) in words.iter().enumerate() {
+            let k = k as i64;
+            self.load8(R0, R1, Place::Frame(w));
+            self.a.ldr(R4, R6, 8 + 8 * k);
+            self.a.ldr(R5, R6, 12 + 8 * k);
+            // this < outer: smaller, and the rest don't matter.
+            self.a.cmp(R0, R4);
+            self.a.alu(Alu::Sbc, true, R12, R1, R5);
+            self.a.bcond(Cond::Lt, smaller);
+            // outer < this: larger.
+            self.a.cmp(R4, R0);
+            self.a.alu(Alu::Sbc, true, R12, R5, R1);
+            self.a.bcond(Cond::Lt, stubs[1]);
+        }
+        self.a.b(stubs[1]);
+        self.a.bind(smaller);
+        if depth < u64::from(u32::MAX) {
+            // The calls running (before this one) above the depth: unsigned.
+            self.a.mov32(R2, depth as u32);
+            self.a.cmp(R3, R2);
+            self.a.bcond(Cond::Hi, stubs[2]);
+        }
+        self.a.bind(first_call);
+        let saved = self.alloc(8 * count as u64, 8);
+        for (k, &w) in words.iter().enumerate() {
+            let k = k as i64;
+            self.a.ldr(R0, R6, 8 + 8 * k);
+            self.a.ldr(R1, R6, 12 + 8 * k);
+            self.a.str(R0, FP, saved as i64 + 8 * k);
+            self.a.str(R1, FP, saved as i64 + 8 * k + 4);
+            self.load8(R0, R1, Place::Frame(w));
+            self.a.str(R0, R6, 8 + 8 * k);
+            self.a.str(R1, R6, 12 + 8 * k);
+        }
+        self.a.alu_imm(Alu::Add, false, R3, R3, 1);
+        self.a.str(R3, R6, 0);
+        self.f.recursion = Some((saved, state, count));
+        Ok(())
+    }
+
     fn overflow_stub(&mut self, span: Span) -> Label {
         self.stub(
             &Diagnostic::error("L1009", span, crate::semantics::Fault::Overflow.message()),
@@ -1942,6 +2092,9 @@ impl<'a> Gen<'a> {
         }
         self.load(&l, ld, R0, R1, span)?;
         self.load(&r, rd, R2, R3, span)?;
+        if lsc == Sc::F32 || rsc == Sc::F32 {
+            return self.float_binary(b, at, span);
+        }
         let bits = match (lsc, rsc) {
             (Sc::Bits(w), _) | (_, Sc::Bits(w)) => Some(w),
             _ => None,
@@ -2191,6 +2344,64 @@ impl<'a> Gen<'a> {
             self.a.alu_imm(Alu::Sbc, false, R1, R1, 0);
         }
         self.a.bind(done);
+        Ok(())
+    }
+
+    /// A binary32 operation on r0 and r2 (FPv4-SP, s0 and s1), as
+    /// `floats::binary32` and the VM's comparisons define it: every value
+    /// is finite, so no comparison is unordered; a result that isn't
+    /// finite is an overflow (L1009), and a divisor of zero (either sign)
+    /// is L1002, each where the IR keeps the check.
+    fn float_binary(&mut self, b: BinOp, at: u32, span: Span) -> G<()> {
+        self.uses_fpu = true;
+        self.a.vmov_to_s(0, R0);
+        self.a.vmov_to_s(1, R2);
+        let cond = match b {
+            BinOp::Eq => Some(Cond::Eq),
+            BinOp::Ne => Some(Cond::Ne),
+            BinOp::Lt => Some(Cond::Mi),
+            BinOp::Le => Some(Cond::Ls),
+            BinOp::Gt => Some(Cond::Gt),
+            BinOp::Ge => Some(Cond::Ge),
+            _ => None,
+        };
+        if let Some(c) = cond {
+            self.a.vcmp(0, 1);
+            self.a.vmrs_flags();
+            self.a.movw(R0, 0);
+            self.a.it(c);
+            self.a.movw(R0, 1);
+            self.a.movw(R1, 0);
+            self.push_r0(Sc::Flag);
+            return Ok(());
+        }
+        let op = match b {
+            BinOp::Add => Vop::Add,
+            BinOp::Sub => Vop::Sub,
+            BinOp::Mul => Vop::Mul,
+            BinOp::Div(_) => Vop::Div,
+            _ => return Err(unsupported(span, format!("`{}` on floats", b.symbol()))),
+        };
+        if op == Vop::Div && self.kept(at, "L1002") {
+            // Zero of either sign: every bit but the sign is 0.
+            let f = crate::semantics::Fault::DivideByZero;
+            let stub = self.stub(&Diagnostic::error(f.code(), span, f.message()), vec![]);
+            self.a.shift_imm(Shift::Lsl, true, R12, R2, 1);
+            self.a.bcond(Cond::Eq, stub);
+        }
+        self.a.vop(op, 0, 0, 1);
+        self.a.vmov_from_s(R0, 0);
+        if self.kept(at, "L1009") {
+            // Infinite (or not a number): the exponent field all ones.
+            let f = crate::semantics::Fault::Overflow;
+            let stub = self.stub(&Diagnostic::error(f.code(), span, f.message()), vec![]);
+            self.a.shift_imm(Shift::Lsl, false, R12, R0, 1);
+            self.a.mov32(R1, 0xFF00_0000);
+            self.a.cmp(R12, R1);
+            self.a.bcond(Cond::Cs, stub);
+        }
+        self.a.movw(R1, 0);
+        self.push_r0(Sc::F32);
         Ok(())
     }
 
@@ -2914,6 +3125,9 @@ impl<'a> Gen<'a> {
             }
             ("minimum" | "maximum", 2) => {
                 let sc = is_scalar_type(ty).unwrap_or(Sc::I64);
+                if sc == Sc::F32 {
+                    return Err(unsupported(span, format!("`{name}` of floats")));
+                }
                 let (r, rd) = self.pop();
                 let (l, ld) = self.pop();
                 self.load(&l, ld, R0, R1, span)?;
@@ -2937,6 +3151,13 @@ impl<'a> Gen<'a> {
             }
             ("absolute_value", 1) => {
                 let sc = self.pop_into(R0, R1, span)?;
+                if sc == Sc::F32 {
+                    // The sign bit cleared: never a fault.
+                    self.a.shift_imm(Shift::Lsl, false, R0, R0, 1);
+                    self.a.shift_imm(Shift::Lsr, false, R0, R0, 1);
+                    self.push_r0(Sc::F32);
+                    return Ok(());
+                }
                 if sc != Sc::I64 {
                     return Err(unsupported(span, "`absolute_value` of this value"));
                 }
@@ -2953,6 +3174,108 @@ impl<'a> Gen<'a> {
                     runtime::negate64(&mut self.a, R0, R1);
                 }
                 self.a.bind(done);
+                self.push_r0(Sc::I64);
+            }
+            ("square_root", 1) => {
+                // `floats::square_root32`: below zero stops (the sign set
+                // on anything but a zero); `vsqrt` rounds to nearest, and
+                // -0.0 is its own root, as IEEE 754 and the VM say.
+                let sc = self.pop_into(R0, R1, span)?;
+                if sc != Sc::F32 {
+                    return Err(unsupported(span, "`square_root` of this value"));
+                }
+                self.uses_fpu = true;
+                let f = crate::semantics::Fault::NegativeRoot;
+                if self.kept(at, f.code()) {
+                    let stub = self.stub(&Diagnostic::error(f.code(), span, f.message()), vec![]);
+                    let fine = self.a.new_label();
+                    self.a.cmp_imm(R0, 0);
+                    self.a.bcond(Cond::Ge, fine);
+                    self.a.shift_imm(Shift::Lsl, true, R12, R0, 1);
+                    self.a.bcond(Cond::Ne, stub);
+                    self.a.bind(fine);
+                }
+                self.a.vmov_to_s(0, R0);
+                self.a.vsqrt(0, 0);
+                self.a.vmov_from_s(R0, 0);
+                self.a.movw(R1, 0);
+                self.push_r0(Sc::F32);
+            }
+            // `on compare(a, b)` (R20): 0 above, 1 overlap, 2 below, the
+            // members of `compare_outcome` in order.
+            ("compare", 2) => {
+                let (r, rd) = self.pop();
+                let (l, ld) = self.pop();
+                let float =
+                    Self::sc_of_v(&l) == Some(Sc::F32) || Self::sc_of_v(&r) == Some(Sc::F32);
+                self.load(&l, ld, R0, R1, span)?;
+                self.load(&r, rd, R2, R3, span)?;
+                let done = self.a.new_label();
+                if float {
+                    // Both finite (a non-finite value stopped where it was
+                    // made), so `vcmp` never answers "unordered".
+                    self.uses_fpu = true;
+                    self.a.vmov_to_s(0, R0);
+                    self.a.vmov_to_s(1, R2);
+                    self.a.vcmp(0, 1);
+                    self.a.vmrs_flags();
+                    self.a.movw(R0, 1);
+                    self.a.bcond(Cond::Eq, done);
+                    self.a.movw(R0, 0);
+                    self.a.bcond(Cond::Gt, done);
+                    self.a.movw(R0, 2);
+                } else {
+                    let unequal = self.a.new_label();
+                    self.a.alu(Alu::Eor, false, R12, R0, R2);
+                    self.a.cmp_imm(R12, 0);
+                    self.a.bcond(Cond::Ne, unequal);
+                    self.a.cmp(R1, R3);
+                    self.a.bcond(Cond::Ne, unequal);
+                    self.a.movw(R0, 1);
+                    self.a.b(done);
+                    self.a.bind(unequal);
+                    // r - l, as a pair: below zero when l is above.
+                    self.a.cmp(R2, R0);
+                    self.a.alu(Alu::Sbc, true, R12, R3, R1);
+                    self.a.movw(R0, 0);
+                    self.a.bcond(Cond::Lt, done);
+                    self.a.movw(R0, 2);
+                }
+                self.a.bind(done);
+                self.a.movw(R1, 0);
+                self.push_r0(Sc::Choice);
+            }
+            // A binary32 rounded to a whole number by one of the five
+            // methods (R25, `floats::to_whole`): the runtime's
+            // `f32_whole`, which says when the value is past 64 bits.
+            (
+                ""
+                | "round_toward_zero"
+                | "round_toward_negative"
+                | "round_toward_positive"
+                | "round_away_from_zero"
+                | "round_nearest_even",
+                1,
+            ) => {
+                let sc = self.pop_into(R0, R1, span)?;
+                if sc != Sc::F32 {
+                    return Err(unsupported(span, format!("`{name}` of this value")));
+                }
+                let mode = match name {
+                    "round_toward_negative" => 1,
+                    "round_toward_positive" => 2,
+                    "round_away_from_zero" => 3,
+                    "round_nearest_even" => 4,
+                    _ => 0,
+                };
+                self.a.movw(R2, mode);
+                let f = self.rt.f32_whole;
+                self.a.bl(f);
+                if self.kept(at, "L1009") {
+                    let stub = self.overflow_stub(span);
+                    self.a.cmp_imm(R3, 0);
+                    self.a.bcond(Cond::Ne, stub);
+                }
                 self.push_r0(Sc::I64);
             }
             ("character_code", 1) => {
@@ -2978,6 +3301,30 @@ impl<'a> Gen<'a> {
                 let (v, d) = self.pop();
                 let from = Self::sc_of_v(&v).unwrap_or(Sc::I64);
                 self.load(&v, d, R0, R1, span)?;
+                if from == Sc::I64 && self.kept(at, "L1017") {
+                    // A whole number must fit the pattern: 0 to 2^w - 1,
+                    // with the VM's message (`builtins::to_byte`, `ToBits`).
+                    let msg = if name == "to_byte" {
+                        "\u{1}d0\u{1} does not fit in a byte".to_string()
+                    } else {
+                        format!("\u{1}d0\u{1} does not fit in {w} bits")
+                    };
+                    let stub = self.stub(
+                        &Diagnostic::error("L1017", span, msg),
+                        vec![StubArg::A0FromR6],
+                    );
+                    self.a.mov(R6, R0);
+                    self.a.mov(R7, R1);
+                    self.a.cmp_imm(R1, 0);
+                    self.a.bcond(Cond::Lt, stub);
+                    if w < 64 {
+                        self.a.bcond(Cond::Ne, stub);
+                    }
+                    if w < 32 {
+                        self.a.shift_imm(Shift::Lsr, true, R12, R0, w as u8);
+                        self.a.bcond(Cond::Ne, stub);
+                    }
+                }
                 if from == Sc::I64 && self.kept(at, "L1009") {
                     // A whole number must fit the pattern: 0 to 2^w - 1.
                     return Err(unsupported(span, format!("`{name}` of a whole number")));
@@ -3060,6 +3407,7 @@ impl<'a> Gen<'a> {
                         self.a.bl(self.rt.out_hex);
                     }
                     Sc::Choice => return Err(unsupported(span, "a choice in a hole")),
+                    Sc::F32 => self.a.bl(self.rt.out_f32),
                 }
             }
             V::Str(s, n) => {
@@ -3135,6 +3483,7 @@ fn const_bytes(v: &Value, lay: &Lay, out: &mut Vec<u8>) -> Option<()> {
                 Value::Char(c) => *c as u64,
                 Value::Bits { value, .. } => *value,
                 Value::Choice { index, .. } => *index as u64,
+                Value::Float32(x) => u64::from(x.to_bits()),
                 _ => return None,
             };
             out.extend_from_slice(&x.to_le_bytes()[..sc.size() as usize]);

@@ -141,9 +141,6 @@ pub fn build_ir(
                     format!("`{name}`, which belongs to a program with tasks"),
                 ));
             }
-            Op::RecursionEnter(..) => {
-                return Err(gen::unsupported(ir.spans[at], "recursion"));
-            }
             _ => {}
         }
     }
@@ -173,23 +170,54 @@ pub fn build_ir(
         g.compile(Some(f), label)?;
     }
     // The stack: the deepest chain of frames from the main procedure or
-    // the initialisation code (nothing recurses: refused above).
-    fn deepest(g: &gen::Gen, f: usize, seen: &mut Vec<usize>) -> Option<u64> {
+    // the initialisation code. A recursion cycle (`-- recursion <= N;`)
+    // runs at most N + 1 calls of its routines at once (the VM's depth
+    // check, `Op::RecursionEnter`), so it takes at most N + 1 of its
+    // largest frame, then the deepest chain any of them calls outside it.
+    fn deepest(g: &gen::Gen, ir: &Program, f: usize, seen: &mut Vec<usize>) -> Option<u64> {
         if seen.contains(&f) {
             return None;
         }
         seen.push(f);
-        let mut most = 0u64;
-        for &c in &g.funcs[f].callees {
-            most = most.max(deepest(g, c, seen)?);
-        }
+        let cycle = ir.cycles.iter().find(|c| c.members.contains(&(f as u32)));
+        let result = match cycle {
+            Some(c) => {
+                let members: Vec<usize> = c.members.iter().map(|&m| m as usize).collect();
+                seen.extend(members.iter().copied());
+                let mut most = 0u64;
+                let mut frame = 0u64;
+                for &m in &members {
+                    frame = frame.max(g.funcs[m].frame as u64);
+                    for &callee in &g.funcs[m].callees {
+                        if !members.contains(&callee) {
+                            most = most.max(deepest(g, ir, callee, seen)?);
+                        }
+                    }
+                }
+                seen.truncate(seen.len() - members.len());
+                Some(
+                    c.depth
+                        .saturating_add(1)
+                        .saturating_mul(frame)
+                        .saturating_add(most),
+                )
+            }
+            None => {
+                let mut most = 0u64;
+                for &c in &g.funcs[f].callees {
+                    most = most.max(deepest(g, ir, c, seen)?);
+                }
+                Some(g.funcs[f].frame as u64 + most)
+            }
+        };
         seen.pop();
-        Some(g.funcs[f].frame as u64 + most)
+        result
     }
     let mut stack = 0u64;
     for &f in std::iter::once(&entry).chain(g.init_calls.iter()) {
-        let d = deepest(&g, f, &mut Vec::new())
-            .ok_or_else(|| gen::unsupported(ir.funcs[f].span, "recursion"))?;
+        let d = deepest(&g, ir, f, &mut Vec::new()).ok_or_else(|| {
+            gen::unsupported(ir.funcs[f].span, "recursion outside a stated cycle")
+        })?;
         stack = stack.max(d);
     }
     stack = stack.max(g.init_frame as u64) + RUNTIME_STACK as u64;

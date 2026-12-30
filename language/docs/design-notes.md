@@ -5599,10 +5599,13 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   assembler or linker. A vector table, a reset handler that copies
   `.data` and zeroes `.bss`, static memory only, in the chip file's
   flash and RAM regions or a default map (LN-2001), and a stack sized
-  from the call graph (L1301 when it doesn't fit). Whole numbers are 64
-  bits in register pairs, with the VM's checks; calls follow AAPCS for
-  scalars (LN-2007, LN-2008). Output and the exit status go through Arm
-  semihosting, for debugging only, and a stop reports the VM's exact
+  from the call graph (L1301 when it doesn't fit), where a recursion
+  cycle counts its depth plus one of its largest frame. Whole numbers
+  are 64 bits in register pairs, with the VM's checks; calls follow
+  AAPCS for scalars (LN-2007, LN-2008). binary32 floats run on the FPU
+  (FPv4-SP), with the VM's checks and its exact decimal in holes.
+  Output and the exit status go through Arm semihosting, for
+  debugging only, and a stop reports the VM's exact
   error there, then waits in a loop with interrupts off (LN-2003). It
   builds a subset (LN-2000) and refuses the rest with L1300, naming
   what; binary64 floats are L1304 (LN-2004), tasks aren't run yet
