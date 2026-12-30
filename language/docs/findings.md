@@ -14498,7 +14498,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df: `-G -E -F -e -x -v -n -m -c -l -L -q -s -h -H`, back-references, binary files, and `-i` by writing each letter of the pattern as both cases); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) a compiler flag for case, so a back-reference under `grep -i` matches either case; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (LN-2180). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); a search with an end (LN-2084); and `nl -b p`, another agent's tool
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -15227,3 +15227,26 @@ order of use in scripts: blocks and `n`, the hold space, `y`, branches,
 `a i c`, then `-i`, which writes a file in place. `M` needs LN-1838's
 (3), `REG_NEWLINE`; without it `.` already matches a newline after `N`,
 as GNU's does.
+
+#### LN-2180: A program can't remove a file
+- Status: decision needed (built as (a))
+- Source: building `csplit`, 2026-12-30
+- Rules: LN-1838
+
+GNU's `csplit` writes each piece's file as it cuts, and when a later
+pattern fails (`csplit f /x/`: "match not found") it removes the files
+it made, unless `-k`. Lane has `create_file` but no `remove_file`, so
+Lane's `csplit` cuts all of its input first, in static memory, and
+makes the files only when the cutting succeeded or `-k` was given. The
+sizes and messages are the same, and so are the files left; the cost is
+the input held at once (16 MiB) where GNU's streams it. `sed -i` meets
+a like need (LN-2089). Options: (a) as built, cut first;
+(b) `remove_file(path)`, giving a `file_error` as `create_file` does,
+as C's `remove` and Rust's `std::fs::remove_file`; (c) a file made
+under a temporary name and renamed into place when it is complete
+(`rename`), which `sed -i` needs anyway. Example: `csplit big.log
+'/^ERROR/' '{*}'` on a 100 MiB log is refused today; with (b) it would
+stream. Recommended: (b) and (c) together, each as a procedure with a
+`file_error` result, when a tool next needs them. GNU's `-b FORMAT`
+(a `printf` format for the number) and `--suppress-matched` are also
+refused for now.
