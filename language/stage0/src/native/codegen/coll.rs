@@ -542,6 +542,7 @@ impl<'p> Cg<'p> {
         let span = self.sp(e);
         let (receiver, m, args) = self.method_parts(e);
         match m {
+            Method::Dropped => self.oven_dropped(receiver, span),
             Method::StartsWith => {
                 let (tp, tn) = self.recv_text(receiver, false, span)?;
                 let (pp, pn) = self.text_arg(args[0])?;

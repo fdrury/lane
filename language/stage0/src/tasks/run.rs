@@ -73,8 +73,10 @@
 //! link is passed on. What the other program writes goes to the same
 //! output, after the tested program's at each step.
 //!
-//! Native code doesn't run tasks yet (LN-511): Lane's kernel, Oven, isn't
-//! built, so `lane build` refuses a program with tasks (L0701).
+//! Native code runs the same: `lane build` on a test program compiles the
+//! scenario and the program it drives with Oven, Lane's kernel, which
+//! keeps this order of an instant in logical time (LN-511,
+//! `native/kernel`), and its tests compare the two byte for byte.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

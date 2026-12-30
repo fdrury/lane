@@ -1250,6 +1250,9 @@ impl<'p> Cg<'p> {
             }
             Op::CallBuiltin(b, _) => {
                 let name = ir::builtin_name(b);
+                if self.oven_statement(&name, &self.argv(at), span)? {
+                    return Ok(());
+                }
                 if io::is_statement(&name) {
                     let args = self.argv(at);
                     return self.io_statement(&name, &args, span);
