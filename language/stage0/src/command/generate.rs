@@ -267,7 +267,7 @@ fn word_routines(w: &WordRecord) -> String {
         restart loop_copy;
     }} end loop_copy;
     return made__{r};
-}}
+}} end command_word_of_{r}__{r};
 
 function command_text_word_of_{r}__{r}(word__text[]) {{
     variable made__{r} := {r} {{
@@ -279,7 +279,7 @@ function command_text_word_of_{r}__{r}(word__text[]) {{
         restart loop_copy;
     }} end loop_copy;
     return made__{r};
-}}
+}} end command_text_word_of_{r}__{r};
 ",
         bytes = w.bytes,
         size = w.size,
@@ -879,6 +879,6 @@ pub fn main_procedure(
         }
     }
     w.line(&format!("return {renamed}({target});"));
-    w.line("}");
+    w.line(&format!("}} end {name};"));
     w.text
 }

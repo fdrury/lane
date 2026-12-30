@@ -85,6 +85,56 @@ function contextToClose(lineAt, lineCount, line, col) {
   return { name, indent, jump: contextJump(name, startText.slice(m[0].length)) };
 }
 
+// A routine's first line (LN-1653): `function name(` or `procedure name(`.
+const ROUTINE_START = /^(\s*)(?:function|procedure)\s+([A-Za-z][A-Za-z0-9_]*)\s*\(/;
+// How far above its `{` a routine's first line may be: a long parameter
+// list and its proof lines.
+const ROUTINE_LOOKBACK = 20;
+
+/**
+ * The routine a `{` just typed at (`line`, `col`) opens, if its end line is
+ * missing (LN-1653): { name, indent, jump: null } or null, as
+ * `contextToClose` gives for a context. The `{` may be followed by the `}`
+ * VS Code closes it with, and nothing else. The routine's `function` or
+ * `procedure` line is the `{`'s or up to twenty lines above it, with no
+ * `{` or `}` between, and no `;` but a proof line's (`-- requires ...;`).
+ * Its end is missing unless a `} end <name>` follows before the code leaves
+ * the routine (a line indented less than its first line, or at its
+ * indentation and not starting with `}`), or another routine starts.
+ */
+function routineToClose(lineAt, lineCount, line, col) {
+  const text = lineAt(line);
+  if (text[col] !== '{') return null;
+  const before = text.slice(0, col);
+  let after = text.slice(col + 1);
+  if (after.startsWith('}')) after = after.slice(1);
+  if (after.trim() !== '') return null;
+  if (before.includes('//') || (before.split('"').length - 1) % 2 === 1) return null;
+  const proof = (t) => /^\s*--\s/.test(t);
+  let m = null;
+  for (let k = line; k >= 0 && line - k <= ROUTINE_LOOKBACK; k--) {
+    const t = k === line ? before : lineAt(k);
+    if (/[{}]/.test(t)) return null;
+    if (t.includes(';') && !proof(t)) return null;
+    m = ROUTINE_START.exec(t);
+    if (m) break;
+  }
+  if (!m) return null;
+  const indent = m[1];
+  const name = m[2];
+  const endLine = new RegExp('^\\s*\\}\\s*end\\s+' + escapeRegExp(name) + '\\b');
+  for (let i = line + 1; i < lineCount; i++) {
+    const t = lineAt(i);
+    if (t.trim() === '') continue;
+    if (endLine.test(t)) return null;
+    if (ROUTINE_START.test(t)) break;
+    const n = indentOf(t);
+    if (n < indent.length) break;
+    if (n === indent.length && !/^\s*\}/.test(t)) break;
+  }
+  return { name, indent, jump: null };
+}
+
 /**
  * The jump that ends a new context's body (LN-1658), from its name and what
  * follows the name on its `start` line: `restart loop_x;` for a loop that
@@ -523,6 +573,7 @@ function namesInScope(lineAt, lineCount, line) {
 module.exports = {
   unitRanges,
   contextToClose,
+  routineToClose,
   contextJump,
   contextEnd,
   severityName,

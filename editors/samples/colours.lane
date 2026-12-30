@@ -17,7 +17,7 @@ variable trips__metres_i range 0 .. 20_000__metres_i := 0;
 function digit_value__count_i(symbol__character) range 0 .. 9__count_i {
     return 0 if symbol__character == "0";
     return 1__count_i;
-}
+} end digit_value__count_i;
 
 function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i)
         range 0 .. 1_000__metres_i
@@ -25,7 +25,7 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
 -- ensures clamped__metres_i <= 1_000__metres_i;
 {
     return minimum(maximum(d__metres_i, 0), 1_000__metres_i);
-}
+} end clamped__metres_i;
 
 procedure colours__colours_status(void) {
     variable max_seen__count_i range 0 .. 9__count_i := 0;
@@ -61,4 +61,4 @@ procedure colours__colours_status(void) {
     write_output("{digit_value__count_i(SEVEN__CHARACTER)}\n");
     write_output("{HALF__COUNT_F:column}\n");
     return status__colours_status;
-}
+} end colours__colours_status;

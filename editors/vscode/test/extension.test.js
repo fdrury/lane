@@ -251,6 +251,14 @@ async function typeBrace(text, options) {
     assert.deepStrictEqual(r.cursor, [2, 8]);
   });
 
+  await test('a routine gets its body and its end, with no jump (LN-1653)', async () => {
+    let r = await typeBrace('procedure solve(input__text) |');
+    assert.deepStrictEqual(r.lines, ['procedure solve(input__text) {', '    ', '} end solve;']);
+    assert.deepStrictEqual(r.cursor, [1, 4]);
+    r = await typeBrace('function half__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 4__count_i\n-- requires x__count_i > 0;\n|');
+    assert.deepStrictEqual(r.lines.slice(2), ['{', '    ', '} end half__count_i;']);
+  });
+
   await test('lane.contexts.addJump off: the body and end only', async () => {
     settings['contexts.addJump'] = false;
     const r = await typeBrace('start loop_x if a__flag |');
@@ -278,7 +286,7 @@ async function typeBrace(text, options) {
 
   await test('names offered in a hole, not elsewhere (LN-1673)', async () => {
     assert.deepStrictEqual(providers.completion.chars, ['{']);
-    const doc = documentOf(['procedure p(rows__count_i) {', '    variable total__count_i := 0__count_i;', '    write_output("{}");', '    x := 1;', '}']);
+    const doc = documentOf(['procedure p(rows__count_i) {', '    variable total__count_i := 0__count_i;', '    write_output("{}");', '    x := 1;', '} end p;']);
     const items = providers.completion.provider.provideCompletionItems(doc, new Position(2, 19));
     assert.deepStrictEqual(items.map((i) => [i.label, i.detail]), [
       ['total__count_i', 'variable'],
@@ -289,7 +297,7 @@ async function typeBrace(text, options) {
 
   await test('a hover asks the debugger for the whole path under the mouse (LN-1727)', async () => {
     assert.strictEqual(providers.evaluatable.lang, 'lane');
-    const doc = documentOf(['procedure p(sample__probe) {', '    write_output("{sample__probe.level__metres_q}");', '    x := 1;', '}']);
+    const doc = documentOf(['procedure p(sample__probe) {', '    write_output("{sample__probe.level__metres_q}");', '    x := 1;', '} end p;']);
     const e = providers.evaluatable.provider.provideEvaluatableExpression(doc, new Position(1, 37));
     assert.strictEqual(e.expression, 'sample__probe.level__metres_q');
     assert.deepStrictEqual([e.range.start.line, e.range.start.character, e.range.end.character], [1, 19, 48]);

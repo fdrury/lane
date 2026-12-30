@@ -141,7 +141,7 @@ a real name carries its unit (L0406).
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome parsed_line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536__count_i], size__count_i range 1__count_i .. 65_536__count_i)`; a collection with its capacity, `gives ranges__ip_range_set[1_000__count_i]`, LN-1105), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
-| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x;`, `start loop_x if c { ... restart loop_x; } end loop_x;` and `start loop_x for item__unit in items__unit { ... } end loop_x;`, so the start line shows whether the block can run again. The end is a statement, and takes a `;` as every statement does, as Ada's `end loop;` (LN-1515). Each context in a function or procedure has its own name, even two that don't nest, so `leave`, `restart` and `end` name one place (LN-1527). | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a missing `;` after the end is L0219; a name used twice in a routine is L0414 (one inside another of its name, L0607); a for-each that never restarts, so reads one item, is L0918, a warning, not given in a file that doesn't parse (LN-1533) |
+| R39 | Context names start with a reserved prefix: `loop_` for a context that loops, every for-each whatever its body (LN-1383) and any context a `restart` names (from any of its arms, or from a context inside it), and `context_` for any other (LN-311, LN-1012). They are written `start context_x { ... } end context_x;`, `start loop_x if c { ... restart loop_x; } end loop_x;` and `start loop_x for item__unit in items__unit { ... } end loop_x;`, so the start line shows whether the block can run again. The end is a statement, and takes a `;` as every statement does, as Ada's `end loop;` (LN-1515). Every function and procedure ends the same way, with its own name, `procedure solve(void) { ... } end solve;`, as Ada ends `end Solve;`, so every block ends one way and a long routine's end says what it ends (LN-1653); C, Rust and Go end with `}` alone. Each context in a function or procedure has its own name, even two that don't nest, so `leave`, `restart` and `end` name one place (LN-1527). | Decided; implemented: the wrong prefix is L0307, whose help gives the right name; neither prefix is L0401; both are reserved for contexts (L0402); a missing `;` after the end is L0219; a routine whose body ends in a bare `}` is L0220, whose help gives `} end name;`, and an end naming another routine or context is L0404; the VS Code extension writes a routine's end, as a context's, when its `{` is typed; a name used twice in a routine is L0414 (one inside another of its name, L0607); a for-each that never restarts, so reads one item, is L0918, a warning, not given in a file that doesn't parse (LN-1533) |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size, or, for a local in a routine, an array parameter's shape, `variable copy__count_i[same as xs__count_i] := xs__count_i;`: the parameter's lengths and dimensions' names, starting as a copy of it, in storage of the most the routine's `-- requires` states (LN-058; L0868, L0869). A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234; `[same as xs]` on every engine and natively, LN-058) |
@@ -2189,7 +2189,7 @@ function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4094 {
     return null if frame__engine_frame.oil__kilopascals_i
             == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
-}
+} end oil__kilopascals_i_n;
 ```
 So `decoded` never hides a decision about what a code means, and the
 reserved code is written once, in binary, where the program reads it.
@@ -2374,7 +2374,7 @@ analyse statically. Users write ordinary functions.
       ...
       move_tower(disks__count_i - 1, from__character, via__character, to__character);
       ...
-  }
+  } end move_tower;
   ```
   `-- recursion <= N;` says at most `N` calls of the cycle run below the
   first; `-- decreases e;` gives a whole number at least 0 that every
@@ -2484,19 +2484,26 @@ function ground_speed__knots_q(true_airspeed__knots_q, wind_speed__knots_q)
 -- derives ground_speed__knots_q from (true_airspeed__knots_q, wind_speed__knots_q);
 {
     return true_airspeed__knots_q + wind_speed__knots_q;
-}
+} end ground_speed__knots_q;
 
 procedure report(void) {
     write_output("never exceed the limit\n");
     return;
-}
+} end report;
 
 procedure copied__cat_status(file__count_i range 0 .. 9_223_372_036_854_775_807) {
     variable read__read_result := read_chunk(file__count_i);
     ...
     return FAILED__CAT_STATUS;
-}
+} end copied__cat_status;
 ```
+- **The end** (LN-1653, R39): every function and procedure ends with
+  `end`, its own name, and a `;` after its last `}`, as a context ends
+  `} end context_x;`. A bare `}` is L0220, whose help gives `} end
+  name;`, and another name is L0404, naming the routine the `}` closes.
+  Ada ends a subprogram `end Solve;` and checks the name; C, Rust and Go
+  end every block with `}` alone, so the end of a long body says nothing
+  of what it ends.
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
   `speed__knots_q := ground_speed__knots_q(...)`. A separate result name
@@ -4012,7 +4019,7 @@ listed at the end.
       ...
       send(faults__fault_event_channel, LIMITED__FAULT_EVENT);
       return new__throttle_servo;
-  }
+  } end moved__throttle_servo;
   ```
 - **Shared values and channels, no protected objects** (LN-502). A
   connection's name ends with `_shared` or `_channel`, after what it
@@ -4072,7 +4079,7 @@ listed at the end.
       raise(OVERSPEED_SWITCH__TASK_PART);
       run_until(END__RELEASE_MICROSECONDS_I);
       return;
-  }
+  } end idled;
   ```
 
   It is the world outside: it publishes and sends, at once, only to
@@ -4128,7 +4135,7 @@ listed at the end.
           ...
       } end context_source;
       return new__health_log;
-  }
+  } end handled__health_log;
   ```
 - **On the VM**, which has no real time, a scenario's
   `overrun(IDLE_CONTROL__TASK_PART);` makes that task's next job
@@ -4324,7 +4331,7 @@ procedure ticked__count_i(old__count_i range 0 .. 65_535__count_i,
         clear_pending__flag := true,
     });
     return (old__count_i + 1__count_i) mod 65_536__count_i;
-}
+} end ticked__count_i;
 ```
 
 - A read is the whole value of a declaration, an assignment, or a
@@ -6338,7 +6345,7 @@ Bluespec and VHDL are in
 function scaled__count_i(a__count_i range 0 .. 99__count_i, b__count_i range 1__count_i .. 99__count_i)
         range 0 .. 9_801__count_i {
     return a__count_i * b__count_i;
-}
+} end scaled__count_i;
 ```
 
 becomes a module with `input wire [6:0] a__count_i`, `input wire [6:0]

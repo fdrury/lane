@@ -57,6 +57,11 @@ syn match laneFunction "\<\a\w*\ze\s*("
 syn match laneDescription         "\<\a\w\{-}\ze__\%(\a\|\W\|$\)" nextgroup=laneUnitSep
 syn match laneFunctionDescription "\<\a\w\{-}\ze__\%(\a\w*\)\=\s*(" nextgroup=laneUnitSep
 syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\%(\u\|\W\|$\)" nextgroup=laneUnitSep
+" The name after a function's or procedure's `end` (LN-1653), in a
+" routine's colour, as after `function`: `} end solve;`, `} end
+" twice__count_i;`. A context's end name is the context's colour.
+syn match laneFunction "\%(\<end\s\+\)\@<=\%(\%(context\|loop\)_\)\@!\a\w*\ze\s*;"
+syn match laneFunctionDescription "\%(\<end\s\+\)\@<=\%(\%(context\|loop\)_\)\@!\a\w\{-}\ze__\%(\a\w*\)\=\s*;" nextgroup=laneUnitSep
 
 syn match laneUnitSep  "__" contained nextgroup=laneUnit
 syn match laneUnit     "\a\w\{-}\ze\%(_[iqrfIQRF]\)\=\%(_[nN]\)\=\>" contained nextgroup=laneRepSep,laneNullSep

@@ -225,7 +225,7 @@ procedure declarations(void) {
     share__count_f := mean__count_f;
     trips__kilometres_i := LONGEST__KILOMETRES_I;
     return;
-}
+} end declarations;
 ```
 
 - Declarations come first in every block (L0627). A local `variable` may start with no
@@ -268,7 +268,7 @@ procedure tally(words__log_line[]) {
         restart loop_seen;
     } end loop_seen;
     return;
-}
+} end tally;
 ```
 
 - `for key in m` gives a map's keys in order. A lookup `m[k]` whose key is a name, a field, or
@@ -294,7 +294,7 @@ function expressions__count_i(a__count_i range 0 .. 99__count_i, b__count_i rang
     constant BOTH__FLAG := (a__count_i > 0) and (b__count_i > 0) and p__flag;
     return MIXED__COUNT_I if BOTH__FLAG or (p__flag and (not q__flag));
     return minimum(SHARE__COUNT_I, LEFT__COUNT_I);
-}
+} end expressions__count_i;
 
 function clamped__metres_f(x__metres_f, limit__metres_f) {
     start context_clamp on compare(x__metres_f, limit__metres_f) {
@@ -305,21 +305,21 @@ function clamped__metres_f(x__metres_f, limit__metres_f) {
             return x__metres_f;
         }
     } end context_clamp;
-}
+} end clamped__metres_f;
 
 function hundredths__count_i(x__metres_f, area__square_metres_f)
         range -1_000_000__count_i .. 1_000_000__count_i {
     constant SIDE__METRES_F := HALF__COUNT_F * square_root(area__square_metres_f);
     constant SUM__METRES_F := x__metres_f + SIDE__METRES_F;
     return to_count((SUM__METRES_F * CENTIS__COUNT_F).round_nearest_even());
-}
+} end hundredths__count_i;
 
 function stepped__metres_q(at__metres_q range 0.0 .. 1_000.0__metres_q delta 0.01,
         v__metres_per_second_q range -100.0__metres_per_second_q .. 100.0__metres_per_second_q delta 0.001)
         range -100.0__metres_q .. 1_100.0__metres_q delta 0.01 {
     constant MOVED__METRES_Q delta 0.01 := (v__metres_per_second_q * DT__SECONDS_Q).round_nearest_even();
     return at__metres_q + MOVED__METRES_Q;
-}
+} end stepped__metres_q;
 ```
 
 - No precedence. A chain may repeat one of `+ * and or xor +% *%`, and `+` and `-` mix
@@ -394,7 +394,7 @@ procedure arrays(void) {
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
     write_output("{capped__count_i[first + 1__count_i .. last].sum()}\n");
     return;
-}
+} end arrays;
 ```
 
 - An index starts at an anchor: `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1__count_i]`, or a
@@ -460,7 +460,7 @@ procedure control(input__text[], raw__count_i range 0 .. 1_000__count_i) {
         }
     } end context_narrow;
     return;
-}
+} end control;
 ```
 
 - `start context_x ... end context_x;` is the only block, branch, and loop: `{ }` (runs
@@ -509,7 +509,7 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
 -- derives clamped__metres_i from (d__metres_i);
 {
     return minimum(maximum(d__metres_i, 0), MAX__METRES_I);
-}
+} end clamped__metres_i;
 ```
 
 - **Proof lines** start with `-- ` and end at `;`. After a signature: `requires`, `ensures`,
@@ -518,6 +518,8 @@ function clamped__metres_i(d__metres_i range -5_000__metres_i .. 5_000__metres_i
   builds check them as they run; `--proven` builds only if each is proved. A `requires` not
   shown at a call is an error (L0909): guard the call, or repeat it in your `requires`. A
   loop with no `for`, `restarts() < N`, or counter needs `decreases` (L0955).
+- Every function and procedure ends `} end name;`, its own name, as a context does
+  (L0220; another name is L0404). The VS Code extension writes it when you type the `{`.
 - A **function** is pure: no input, output, or procedure calls (L0622), and its name
   stands for its result in `ensures`. A **procedure** may read and write. One that gives a
   result has a unit in its name, and its call is the whole value of a declaration, an
@@ -569,7 +571,7 @@ procedure io__flights_status(void) {
         }
     } end loop_read;
     return OK__FLIGHTS_STATUS;
-}
+} end io__flights_status;
 ```
 
 - A hole `{name}`, `{record.field}`, an element `{grid__character[first + k]}`, or a
@@ -679,7 +681,7 @@ function reversing__flag(frame__engine_frame) {
             return true;
         }
     } end context_gear;
-}
+} end reversing__flag;
 
 // The sender's code for "not available".
 // A whole number may be written in binary or hex as its constant's
@@ -690,7 +692,7 @@ function oil__kilopascals_i_n(frame__engine_frame) range 0 .. 4_094__kilopascals
     return null if frame__engine_frame.oil__kilopascals_i
             == OIL_NOT_AVAILABLE__KILOPASCALS_I;
     return frame__engine_frame.oil__kilopascals_i;
-}
+} end oil__kilopascals_i_n;
 ```
 
 ## 10. A complete program, with the files of section 1
@@ -706,7 +708,7 @@ function parsed__parsed_leg(line__log_line) {
     return MALFORMED__PARSED_LEG if (distance__kilometres_i_n < 0)
             or (distance__kilometres_i_n > LONGEST__KILOMETRES_I);
     return FOUND__PARSED_LEG(distance__kilometres_i_n);
-}
+} end parsed__parsed_leg;
 ```
 
 ```lane
@@ -742,7 +744,7 @@ procedure flights__flights_status(void) {
     total__metres_i := total__kilometres_i;
     write_output("{total__kilometres_i} km = {total__metres_i} m\n");
     return status__flights_status;
-}
+} end flights__flights_status;
 ```
 
 It prints `9561 km = 9561000 m`, writes `line SFO x is malformed` to standard error, and
@@ -777,14 +779,14 @@ procedure filtered__rpm_i(old__rpm_i range 0 .. 9_000__rpm_i,
     constant MEAN__RPM_I := ((old__rpm_i + latest(raw__rpm_i_shared)) / HALVES__COUNT_I).round_toward_zero();
     publish(speed__rpm_i_shared, MEAN__RPM_I);
     return MEAN__RPM_I;
-}
+} end filtered__rpm_i;
 
 procedure shown(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output("{NOW__RELEASE_MICROSECONDS_I} us: {SPEED__RPM_I} rpm\n");
     return;
-}
+} end shown;
 ```
 
 ```lane
@@ -798,7 +800,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     publish(raw__rpm_i_shared, IDLE__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end fed;
 ```
 
 - `latest(x_shared)` reads a shared value as it was at the job's release; `publish(x_shared,
@@ -860,6 +862,7 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 | L0826 | `m[first + k]` on a map | `m[k]`, checked (L0815) |
 | L0414 | two contexts named `context_read` in one procedure | `context_read_rows`, `context_read_columns` |
 | L0219 | `} end loop_walk` | `} end loop_walk;` |
+| L0220, L0404 | a routine ending in `}`, or `} end other;` | `} end solve;`, its own name |
 | L0413, L0504 | `frame__byte[8__count_i]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
 | L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |

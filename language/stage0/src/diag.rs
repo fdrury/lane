@@ -520,11 +520,25 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0219",
-        "A context's end takes a `;`",
+        "An end takes a `;`",
         "A context ends with `end`, its name, and a `;`, as every statement does (R39, \
       LN-1515), as Ada writes `end loop;`: `start context_x { leave context_x; } end \
-      context_x;`, and `} end loop_x;` after a loop's block. A missing `;` is this error, \
-      reported once, and the line is read as if it were there.",
+      context_x;`, and `} end loop_x;` after a loop's block. A function or procedure ends \
+      the same way, `} end solve;` (LN-1653). A missing `;` is this error, reported once, \
+      and the line is read as if it were there.",
+    ),
+    (
+        "L0220",
+        "A function or procedure ends `} end name;`",
+        "Every function and procedure ends with `end`, its own name, and a `;` after its \
+      last `}` (LN-1653), as a context does (R39): `function twice__count_i(x__count_i \
+      range 0 .. 9__count_i) range 0 .. 18__count_i { return x__count_i * 2__count_i; } \
+      end twice__count_i;`. So every block of Lane ends one way, and the end of a long \
+      routine says which routine it ends; the compiler checks the name (L0404). A body \
+      ending in a bare `}` is this error, reported at that `}` and read as if the end were \
+      there. Ada ends a subprogram `end Twice;` and checks the name; C, Rust and Go end \
+      with `}` alone. The VS Code extension writes the end when the routine's `{` is typed \
+      (`lane.contexts.addEnd`). Fix: write `end name;` after the `}`.",
     ),
     (
         "L0230",
@@ -1147,8 +1161,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0404",
-        "Mismatched context end",
-        "The name after `end` must match the name after `start`.",
+        "Mismatched end",
+        "The name after `end` is the name of what it ends: a context's, after `start` \
+      (`start loop_walk ... } end loop_walk;`, R39), or a function's or procedure's, after \
+      `function` or `procedure` (`procedure solve(void) { ... } end solve;`, LN-1653). A \
+      different name is this error, which names what the `}` before it closes. Ada checks \
+      `end Solve;` against `procedure Solve` the same way; C, Rust and Go end every block \
+      with `}` alone, so a long body's end says nothing of what it ends.",
     ),
     (
         "L0406",
@@ -2679,7 +2698,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The provisional `set_exit_status(status)` set a program-wide status (a hidden global, \
       R53). The main procedure's result is the program's status now (L0631), a choice the \
       program declares with an exit code for each member: `procedure \
-      head__head_status(void) { ... return FAILED__HEAD_STATUS; }`, and a helper that can \
+      head__head_status(void) { ... return FAILED__HEAD_STATUS; } end head__head_status;`, and a helper that can \
       fail gives its status back to its caller: `procedure copied__head_status(...)`.",
     ),
     (
@@ -3463,7 +3482,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       procedure solve(void) {\n\
       \x20   ...\n\
       \x20   solve();        // L0640\n\
-      }\n\n\
+      } end solve;\n\n\
       Compared: C++ forbids using `main` at all (\"shall not be used within a program\"); \
       C and Rust let a program call it, and Ada's main subprogram is an ordinary one.\n\
       Fix: move what both need into a procedure the main procedure calls, and call that \
@@ -4288,7 +4307,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       may change things, so it is never applied this way, and a built-in is not yet. \
       Rust's `map` and Python's `map` take a closure; Ada and C write the loop.\n\
       Fix: declare the function, `function clamped__volts_i(v__volts_i range ..., \
-      limit__volts_i range ...) range ... { ... }`, and pass its name.",
+      limit__volts_i range ...) range ... { ... } end clamped__volts_i;`, and pass its name.",
     ),
     (
         "L0866",

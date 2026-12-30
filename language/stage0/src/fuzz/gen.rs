@@ -638,7 +638,7 @@ impl Prog {
                 out.line(0, "{", 0);
             }
             render_block(&mut out, 1, &r.body);
-            out.line(0, "}", 0);
+            out.line(0, &format!("}} end {};", r.name), 0);
         }
         (name_loops(&out.text), out.ids)
     }

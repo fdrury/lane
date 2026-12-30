@@ -661,6 +661,14 @@ TWO RULES THAT SHAPE EVERY BLOCK
               "line one\n"
               "line {count__count_i}\n";
 
+  Every block ends with its name. A context ends `} end context_x;`
+  (L0219), and so does every function and procedure, with its own
+  name (LN-1653): a bare `}` is L0220, another name L0404:
+      procedure solve(void) {
+          write_output("done\n");
+          return;
+      } end solve;
+
 TEXT
   Text has a capacity, in brackets, and the characters in use, every
   one of them data, trailing spaces too:
@@ -898,7 +906,7 @@ LEARN MORE
 "#;
 
 /// The program `lane preheat` runs on the virtual machine: it writes 42.
-const PREHEAT_PROGRAM: &str = "constant SIX__COUNT_I := 6__count_i;\nconstant SEVEN__COUNT_I := 7__count_i;\nprocedure preheat(void) {\n    constant ANSWER__COUNT_I := SIX__COUNT_I * SEVEN__COUNT_I;\n    write_output(\"{ANSWER__COUNT_I}\\n\");\n    return;\n}\n";
+const PREHEAT_PROGRAM: &str = "constant SIX__COUNT_I := 6__count_i;\nconstant SEVEN__COUNT_I := 7__count_i;\nprocedure preheat(void) {\n    constant ANSWER__COUNT_I := SIX__COUNT_I * SEVEN__COUNT_I;\n    write_output(\"{ANSWER__COUNT_I}\\n\");\n    return;\n} end preheat;\n";
 
 /// Run the installation checks, explaining each result.
 pub fn preheat() -> ExitCode {

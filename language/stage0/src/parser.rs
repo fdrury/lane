@@ -426,7 +426,7 @@ impl<'a> Parser<'a> {
             ),
             "def" | "fn" | "func" | "fun" | "sub" => (
                 "Lane declares functions with `function` or `procedure`",
-                "function result__unit name(parameter__unit) { ... } or procedure name(void) { ... }",
+                "function name__unit(parameter__unit) { ... } end name__unit; or procedure name(void) { ... } end name;",
             ),
             "var" | "let" | "int" | "bool" | "float" | "double" | "char" | "auto" | "long"
             | "short" | "unsigned" | "signed" | "string" => (
@@ -2329,7 +2329,8 @@ impl<'a> Parser<'a> {
             });
         }
         let body = self.block()?;
-        let span = start.to(body.close);
+        let end = self.routine_end(&name, is_procedure, body.close);
+        let span = start.to(end);
         Ok(Function {
             is_procedure,
             result,
@@ -2679,6 +2680,74 @@ impl<'a> Parser<'a> {
             );
         }
         Ok(end_name)
+    }
+
+    /// `end name;` after a routine's body (LN-1653), as a context ends
+    /// (R39) and as Ada ends a subprogram, `end Solve;`: the name is the
+    /// routine's own. A body ending in a bare `}` is one error, L0220; a
+    /// different name, L0404; a missing `;`, L0219. Each is read as if
+    /// it were right, so nothing cascades. Gives the span of the end's
+    /// last token.
+    fn routine_end(&mut self, name: &Name, is_procedure: bool, close: Span) -> Span {
+        let kind = if is_procedure {
+            "procedure"
+        } else {
+            "function"
+        };
+        if !self.at_kw(Kw::End) {
+            // The lexer reported a bad character already (LN-358).
+            if *self.peek() != Tok::Error {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0220",
+                        close,
+                        format!("the {kind} `{}` ends with `end {};`", name.text, name.text),
+                    )
+                    .with_help(format!(
+                        "write `}} end {};`: a function or procedure ends with its name, as a context does (LN-1653)",
+                        name.text
+                    )),
+                );
+            }
+            return close;
+        }
+        self.bump();
+        let Ok(end_name) = self.name("the routine's name after `end`") else {
+            return self.prev_span();
+        };
+        if end_name.norm != name.norm {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0404",
+                    end_name.span,
+                    format!(
+                        "`end {}` does not match `{kind} {}`",
+                        end_name.text, name.text
+                    ),
+                )
+                .with_help(format!(
+                    "the `}}` before it closes the {kind} `{0}`, so it ends `}} end {0};`",
+                    name.text
+                )),
+            );
+        }
+        if !self.eat(&Tok::Semi) {
+            let at = Span {
+                line: end_name.span.end_line,
+                col: end_name.span.end_col,
+                end_line: end_name.span.end_line,
+                end_col: end_name.span.end_col + 1,
+                file: end_name.span.file,
+            };
+            self.diags.push(
+                Diagnostic::error("L0219", at, format!("`end {}` ends with `;`", end_name.text))
+                    .with_help(format!(
+                        "write `}} end {};`: a {kind}'s end takes a `;`, as a context's does (LN-1515, LN-1653)",
+                        name.text
+                    )),
+            );
+        }
+        self.prev_span()
     }
 
     fn opt_if(&mut self) -> PResult<Option<Expr>> {

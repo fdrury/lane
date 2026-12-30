@@ -525,8 +525,11 @@ KeyedItems = { name ":=" Initializer "," } .
 ### 4.2 Functions and procedures
 
 ```ebnf
-(* A function or procedure with its proof lines and body. *)
-Routine = RoutineHeader { RoutineProof } Block .
+(* A function or procedure with its proof lines and body, then `end` and
+   its own name, with a `;`, as a context ends (LN-1653, R39): `} end
+   solve;`. Checked: a body ending in a bare `}` is L0220; another name
+   is L0404; a missing `;` is L0219. *)
+Routine = RoutineHeader { RoutineProof } Block "end" name ";" .
 
 (* A routine's name, parameters, and result range and order. Checked:
    a function's name carries its result's unit (R66, L0405); a
