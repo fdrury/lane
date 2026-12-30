@@ -215,6 +215,19 @@ fn the_idle_speed_example_runs_natively_as_on_the_vm() {
     }
 }
 
+/// Two ECUs' programs joined by links (LN-1360, LN-2164): the pedal
+/// ECU's test program runs the brake ECU beside it, and each value
+/// crosses its link after the link's latency, natively as on the VM.
+#[test]
+fn the_brake_by_wire_example_runs_natively_as_on_the_vm() {
+    let l = load(&example("brake-by-wire/ecus/pedal_test.lane"));
+    let braked = agree(&l, "braked");
+    let expected =
+        std::fs::read_to_string(example("brake-by-wire/brake_by_wire.expected")).unwrap();
+    assert_eq!(braked.replace("\r\n", "\n"), expected.replace("\r\n", "\n"));
+    assert!(build(&l, "braked", Target::host()).is_ok());
+}
+
 /// A project in a folder of its own: the bakery, the recipe, `sys.lane`
 /// and the test program `test.lane`; its test program, loaded.
 fn project(name: &str, bakery: &str, recipe: &str, source: &str, test: &str) -> Loaded {

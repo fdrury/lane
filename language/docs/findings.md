@@ -86,7 +86,8 @@ sits in the section where it was registered, whatever its ID):
 | Coreutils command migration | 2120-2127 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 8 |
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
 | FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
-| **Total** | | **366** | **118** | **113** | **532** | **9** | **1** | **5** | **1144** |
+| Native kernel build | 2240-2247 | 2 | 6 | 0 | 0 | 0 | 0 | 0 | 8 |
+| **Total** | | **368** | **124** | **113** | **532** | **9** | **1** | **5** | **1152** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -1142,7 +1143,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: two programs together and links, devices), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
+- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: devices, and watching some kinds of value), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -15675,17 +15676,16 @@ timer to 5 ms, then 10 ms, never waking between.
 - Rules: LN-511, LN-1360, LN-2164, LN-561
 
 A test program Oven can't run is refused with L1400, which names the
-reason; the VM runs it. Not built: (1) two programs run together
-(`with:`, LN-2164) and values carried by a link (LN-1360), so the
-brake-by-wire example runs only on the VM; (2) device registers
-(LN-561), which the VM simulates; (3) `watch` of a connection that
-carries a record, a float, fixed point shown as a decimal, or a bit
-pattern (whole numbers, flags, and members of a choice are written);
-(4) a connection that carries an array or text, and a step whose state
-is one; (5) `received` on a shared value (the checker refuses it
-anyway). Every scenario the stage 0 tests run on the VM is built and
-compared (`native/kernel/tests.rs`), and each refusal is printed as a
-note.
+reason; the VM runs it. Not built: (1) device registers (LN-561), which
+the VM simulates; (2) `watch` of a connection that carries a record, a
+float, fixed point shown as a decimal, or a bit pattern (whole numbers,
+flags, and members of a choice are written); (3) a connection that
+carries an array or text, and a step whose state is one; (4) a value
+larger than 256 bytes carried by a link. Two programs run together
+(`with:`, LN-2164) and the values links carry between them (LN-1360)
+are built (LN-2247), so the brake-by-wire example runs natively too.
+Every scenario the stage 0 tests run on the VM is built and compared
+(`native/kernel/tests.rs`), and each refusal is printed as a note.
 
 #### LN-2244: How Oven dispatches: next event, tick, or table
 - Status: decision needed (built as (a))
@@ -15728,3 +15728,55 @@ publication the one seen. For example, a step that publishes once per
 job, every 10 ms with a 10 ms deadline, needs room for one publication
 of that value. Recommended: (c) for shared values on a target, with
 (b) proving the bound; (a) is enough for tests on a host.
+
+#### LN-2246: Three FPGA tests fail on main since two tasks with one deadline are refused
+- Status: open
+- Source: native kernel build, 2026-12-30: `cargo test --release` on the branch and on main
+- Rules: LN-1512, L1270
+
+`fpga::tests::a_channel_is_a_fifo_that_drops_its_oldest_item`,
+`a_channel_with_two_writers_is_refused_l1209`, and
+`the_health_step_is_told_of_a_first_drop` fail before their FPGA part
+runs: the test programs they load give two tasks one deadline, which
+L1270 refuses since the merge of LN-1512, so loading them reports an
+error. Not caused by Oven and not fixed here: the FPGA build owns the
+tests, and the fix is to give each test's tasks priorities or
+different deadlines. A tiny example: two tasks `every: 10 ms` with no
+`priority:` now need one, such as `priority: 2` and `priority: 1`.
+
+#### LN-2247: Two programs run together natively: one executable, one logical time
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-2164, LN-1360
+- Rules: LN-2164, LN-1360, LN-503
+
+A test program with `with:` runs another program beside the tested one,
+joined by links that carry a value after a latency. Options: (a) both
+programs compiled into one executable, each with its own Oven (its own
+tables, connections, pending publications and jobs), and one
+`run_until` driving every program's instants in the VM's order: each
+program's publications due, what crossed a link passed on, each
+program's jobs, what crossed passed on again, then the next instant of
+any program; (b) one executable per program, run as processes that
+exchange the links' values over pipes, each instant agreed by messages,
+as two ECUs on a bus would; (c) the programs merged into one system,
+their tasks in one table, their connections renamed apart. A tiny
+example of (a): the pedal ECU publishes 60 % at 30 ms, visible at its
+deadline, 32 ms; the link's latency 2 ms makes it a pending
+publication of the brake ECU at 34 ms. Built: (a): it is the VM's
+model exactly, so the two engines' outputs can be compared byte for
+byte, and it needs no host process or pipe. (b) is how the programs
+would run on two targets, and would test the links' encoding; (c)
+loses which program each fault and value belongs to. The partner's
+code is compiled with the tested program's code generator state
+swapped for its own (its routines, module-level values, records and
+choices), so each program keeps its own numbering; the image, the
+runtime and the failure records are shared. What crosses waits in one
+outbox of 256 entries, each value at most 256 bytes; a fuller outbox
+stops the run with L1083. The partner's module-level values are given
+once at the start (the VM gives them again at each `run_until`, which
+is the same while module-level values are constants, R53).
+`--listing` and `--debug-info` describe the partner's code as if its
+positions were in the tested program's files: the partner's source
+files aren't passed to the build; and the count of functions `lane
+build` prints counts the tested program's alone. Those two parts are
+open.

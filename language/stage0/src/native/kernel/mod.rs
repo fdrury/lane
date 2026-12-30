@@ -95,6 +95,8 @@ pub struct ConnRow {
 /// data.
 #[derive(Debug, Clone)]
 pub struct Tables {
+    /// The program's name.
+    pub program: String,
     /// The unit times are counted in, as the VM writes it.
     pub base: String,
     pub tasks: Vec<TaskRow>,
@@ -109,33 +111,14 @@ pub struct Tables {
 
 /// Why Oven can't run a system yet (L1400).
 pub fn unsupported(system: &System) -> Option<String> {
-    if !system.partners.is_empty() {
-        return Some(format!(
-            "`{}` runs with {} beside it (`with:`, LN-2164), and Oven runs one program at a time (LN-2243)",
-            system.program,
-            system
-                .partners
-                .iter()
-                .map(|p| format!("`{}`", p.system.program))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    if let Some(c) = system.conns.iter().find(|c| c.device.is_some()) {
-        return Some(format!(
-            "`{}` is a device register (LN-561), which Oven doesn't simulate yet (LN-2243)",
-            c.name
-        ));
-    }
-    if let Some(c) = system
-        .conns
-        .iter()
-        .find(|c| c.link_in.is_some() || c.link_out.is_some())
-    {
-        return Some(format!(
-            "`{}` is carried by a link (LN-1360), which Oven doesn't carry yet (LN-2243)",
-            c.name
-        ));
+    let programs = std::iter::once(system).chain(system.partners.iter().map(|p| &p.system));
+    for s in programs {
+        if let Some(c) = s.conns.iter().find(|c| c.device.is_some()) {
+            return Some(format!(
+                "`{}` is a device register (LN-561), which Oven doesn't simulate yet (LN-2243)",
+                c.name
+            ));
+        }
     }
     None
 }
@@ -187,6 +170,7 @@ impl Tables {
             })
             .collect();
         Tables {
+            program: system.program.clone(),
             base: system.base.clone(),
             tasks,
             order: system.by_priority(),

@@ -1046,14 +1046,14 @@ pub fn build_tasks(
 }
 
 /// `build_ir_debug`, with Oven for `system` when one is given.
-fn build_ir_with(
-    ir: &Ir,
+fn build_ir_with<'p>(
+    ir: &'p Ir,
     start: Result<(String, Option<Vec<u8>>), Diagnostic>,
     entry: &str,
     files: Vec<(String, String)>,
     target: Target,
     debug: Option<&DebugOptions>,
-    system: Option<&crate::tasks::System>,
+    system: Option<&'p crate::tasks::System>,
 ) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which only a test
     // program's build has (`build_tasks`).
@@ -1228,8 +1228,8 @@ fn build_ir_with(
     // Oven (LN-511): the kernel starts the system, runs the scenario,
     // and the steps run inside its `run_until`.
     let entry_label = match (system, cg.init_traps) {
-        (Some(_), false) => {
-            let (main, extra) = match cg.oven_emit(entry_label) {
+        (Some(system), false) => {
+            let (main, extra) = match cg.oven_emit(entry_label, system) {
                 Ok(m) => m,
                 Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => return Err(d),
             };

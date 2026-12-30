@@ -3736,6 +3736,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: ask for each overrun shortly before its job, after a `run_until`.",
     ),
     (
+        "L1083",
+        "More values crossing links than Oven keeps (run time)",
+        "A value a link carries between two programs run together (LN-1360, LN-2164) waits \
+      in Oven's outbox until the instant's half ends; Oven, the native kernel, keeps up to 256 \
+      of them (LN-2247).\n\
+      Fix: send fewer items over the link in one instant, or run the test on the VM \
+      (`lane run`).",
+    ),
+    (
         "L0864",
         "A file-level variable in a program with tasks",
         "Tasks share data only through shared values and channels (R53), so no two jobs touch \

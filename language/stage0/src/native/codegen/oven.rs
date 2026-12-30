@@ -63,7 +63,17 @@ const S_BUF: i32 = 72;
 const S_DUE: i32 = 80;
 const S_HEALTH: i32 = 88;
 const S_AT: i32 = 96;
-const G_WORDS: u32 = 16;
+const S_ENTRY: i32 = 104;
+const S_DPTR: i32 = 112;
+const S_OB: i32 = 120;
+const S_MIN: i32 = 128;
+const G_WORDS: u32 = 20;
+/// Values crossing a link between two programs, waiting to be passed on
+/// (LN-1360): the side (0 the tested program, then each partner), the
+/// time it left, its connection, and the value.
+const OB_CAP: i32 = 256;
+/// The bytes of the largest value a link carries.
+const OB_VALUE: i32 = 256;
 
 /// Columns of the per-task words (`Oven::tw`).
 const TW_NEXT: usize = 0;
@@ -122,6 +132,53 @@ pub(super) struct Oven {
     overrun: Label,
     put: Label,
     put_i64: Label,
+    /// Which program of a test this is (LN-2164): 0 the tested one, then
+    /// each program run beside it.
+    side: usize,
+    /// Which connections a link carries out of this program.
+    routed: Vec<bool>,
+    /// What left any program over a link, shared by all: its count, then
+    /// its entries of `ob_size` bytes.
+    outbox: Symbol,
+    ob_size: i32,
+    /// This program's routines that the tested one's `run_until` calls.
+    due: Label,
+    release: Label,
+    next: Label,
+    flush: Label,
+    start: Label,
+    /// A partner's module-level values (the tested program's are the
+    /// process's own).
+    init: Label,
+    /// The programs run beside this one, once compiled.
+    partners: Vec<Oven>,
+}
+
+/// What the code generator knows of one program, swapped out while it
+/// compiles another program of a test (LN-2164) into the same executable.
+struct Program<'p> {
+    ir: &'p Ir,
+    files: Vec<(String, String)>,
+    funcs: Vec<FnEntry<'p>>,
+    globals: HashMap<u32, VarInfo>,
+    f: FnState<'p>,
+    record_decls: HashMap<String, &'p ir::RecordType>,
+    record_types: HashMap<String, Sc>,
+    choices: Vec<Vec<String>>,
+    choice_ids: HashMap<String, u16>,
+    members: HashMap<String, (u16, u32)>,
+    text_types: HashMap<String, u32>,
+    routines: HashMap<(bool, Sc, u16), Label>,
+    pending_routines: Vec<(Label, bool, Sc, u16)>,
+    orders: Vec<Rc<[SortKey]>>,
+    init_traps: bool,
+    sites: HashMap<u32, usize>,
+    literals: HashMap<u32, i64>,
+    cycle_state: HashMap<u32, Symbol>,
+    widths: crate::floats::Widths,
+    entry: Option<usize>,
+    dbg: debuginfo::Record,
+    routine_marks: Vec<(usize, usize, usize)>,
 }
 
 impl Oven {
@@ -175,6 +232,19 @@ impl<'p> Cg<'p> {
         if let Some(why) = kernel::unsupported(system) {
             return Err(refuse(Span::default(), why));
         }
+        self.oven_setup_side(system, &system.routes, 0, None)
+    }
+
+    /// `oven_setup` for program `side` of a test, whose links are
+    /// `routes`; a partner shares the tested program's outbox and output
+    /// routines (`shared`).
+    fn oven_setup_side(
+        &mut self,
+        system: &crate::tasks::System,
+        routes: &[crate::tasks::wiring::Route],
+        side: usize,
+        shared: Option<(Symbol, i32, Label, Label)>,
+    ) -> CR<()> {
         let tables = Tables::of(system);
         let ir = self.ir;
         let mut conn_sc = Vec::new();
@@ -231,6 +301,37 @@ impl<'p> Cg<'p> {
         let m = tables.conns.len() as u32;
         let task_table = self.img.rdata(&tables.task_words(), 8);
         let pend_size = 16 + largest as i32;
+        let routed: Vec<bool> = (0..tables.conns.len())
+            .map(|i| routes.iter().any(|r| r.from == (side, i)))
+            .collect();
+        let (outbox, ob_size, put, put_i64) = match shared {
+            Some(s) => s,
+            None => {
+                let size = 32 + OB_VALUE;
+                (
+                    self.img.bss((8 + OB_CAP * size) as u32, 8),
+                    size,
+                    self.a.new_label(),
+                    self.a.new_label(),
+                )
+            }
+        };
+        let linked = |i: usize| {
+            routes
+                .iter()
+                .any(|r| r.from == (side, i) || r.to == (side, i))
+        };
+        if let Some(i) =
+            (0..conn_sc.len()).find(|&i| linked(i) && round(conn_sc[i].size()) as i32 > OB_VALUE)
+        {
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}` carries a value larger than Oven's links carry ({OB_VALUE} bytes)",
+                    tables.conns[i].name
+                ),
+            ));
+        }
         let oven = Oven {
             conn_sc,
             values: self.img.bss(v.max(8), 8),
@@ -258,8 +359,19 @@ impl<'p> Cg<'p> {
             run_until: self.a.new_label(),
             raise: self.a.new_label(),
             overrun: self.a.new_label(),
-            put: self.a.new_label(),
-            put_i64: self.a.new_label(),
+            put,
+            put_i64,
+            side,
+            routed,
+            outbox,
+            ob_size,
+            due: self.a.new_label(),
+            release: self.a.new_label(),
+            next: self.a.new_label(),
+            flush: self.a.new_label(),
+            start: self.a.new_label(),
+            init: self.a.new_label(),
+            partners: Vec::new(),
             tables,
         };
         self.kernel = Some(oven);
@@ -650,11 +762,152 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// Emit Oven: every task's step compiled, and the kernel's routines.
+    /// Emit Oven: every task's step compiled, and the kernel's routines,
+    /// for the tested program and each program run beside it (LN-2164).
     /// Returns the routine the process starts in (start the system, run
     /// the scenario, write what is left) and the stack the kernel and the
     /// steps add to the scenario's.
-    pub(super) fn oven_emit(&mut self, scenario: Label) -> CR<(Label, u64)> {
+    pub(super) fn oven_emit(
+        &mut self,
+        scenario: Label,
+        system: &'p crate::tasks::System,
+    ) -> CR<(Label, u64)> {
+        let mut step_stack = self.oven_core()?;
+        for (j, p) in system.partners.iter().enumerate() {
+            step_stack = step_stack.max(self.oven_partner(system, j, p)?);
+        }
+        self.section = self.tracer.section("kernel (Oven, LN-511)".into());
+        self.tag(What::Inserted(Ins::Runtime), Span::default());
+        let o_put = self.oven().put;
+        let o_put_i64 = self.oven().put_i64;
+        let g = self.oven().g;
+        let n = self.oven().tables.tasks.len();
+        // put(rcx = buffer, rdx = pointer, r8 = length)
+        {
+            let full = self.a.new_label();
+            self.a.bind(o_put);
+            self.a.name_label(o_put, "oven_put");
+            self.k_frame();
+            self.a.load(W64, Rax, Mem::Base(Rcx, 0));
+            self.a.lea(R9, Mem::Index(Rax, R8, 1, 0));
+            self.a.cmp_ri(W64, R9, BUF);
+            self.a.jcc(Cond::A, full);
+            self.a.store(W64, Mem::Base(Rcx, 0), R9);
+            self.a.lea(Rdi, Mem::Index(Rcx, Rax, 1, 8));
+            self.a.mov_rr(W64, Rsi, Rdx);
+            self.a.mov_rr(W64, Rcx, R8);
+            self.a.rep_movsb();
+            self.k_leave();
+            self.a.bind(full);
+            self.k_fail("L1081", "Oven's buffer for one instant's output is full (64 KiB): too much was watched or reported at one instant");
+        }
+        // put_i64(rcx = buffer, rdx = value)
+        {
+            let digits = self.oven().digits;
+            self.a.bind(o_put_i64);
+            self.a.name_label(o_put_i64, "oven_put_i64");
+            self.k_frame();
+            self.a.store(W64, Mem::Symbol(g, S_BUF), Rcx);
+            self.a.mov_rr(W64, Rcx, Rdx);
+            self.a.lea(Rdx, Mem::Symbol(digits, 32));
+            self.a.call(self.rt.fmt_i64);
+            self.a.lea(R8, Mem::Symbol(digits, 32));
+            self.a.alu_rr(Alu::Sub, W64, R8, Rax);
+            self.a.mov_rr(W64, Rdx, Rax);
+            self.a.load(W64, Rcx, Mem::Symbol(g, S_BUF));
+            self.a.call(o_put);
+            self.k_leave();
+        }
+        let pass_on = self.a.new_label();
+        self.k_pass_on(pass_on, system)?;
+        self.k_run_until(pass_on, !system.routes.is_empty());
+        // raise(rcx = part) and overrun(rcx = part)
+        for raise in [true, false] {
+            let label = if raise {
+                self.oven().raise
+            } else {
+                self.oven().overrun
+            };
+            self.a.bind(label);
+            self.a
+                .name_label(label, if raise { "oven_raise" } else { "oven_overrun" });
+            self.k_frame();
+            let done = self.a.new_label();
+            for k in 0..n {
+                let part = self.oven().tables.tasks[k].part;
+                let skip = self.a.new_label();
+                self.a.cmp_ri(W64, Rcx, part as i32);
+                self.a.jcc(Cond::Ne, skip);
+                if raise {
+                    let raised = self.oven().tw(TW_RAISED, k);
+                    let set = self.a.new_label();
+                    self.a.load(W64, Rax, raised);
+                    self.a.test_rr(W64, Rax, Rax);
+                    self.a.jcc(Cond::E, set);
+                    self.k_report(Mem::Symbol(g, NOW), Fault::Early, part)?;
+                    self.a.bind(set);
+                    let raised = self.oven().tw(TW_RAISED, k);
+                    self.a.store_imm(W64, raised, 1);
+                } else {
+                    let (ov, full) = (self.oven().ov, self.a.new_label());
+                    self.a.load(W64, Rax, Mem::Symbol(g, OV_N));
+                    self.a.cmp_ri(W64, Rax, OV_CAP);
+                    self.a.jcc(Cond::Ge, full);
+                    self.a.mov_rr(W64, Rdx, Rax);
+                    self.a.shift_ri(Shift::Shl, W64, Rdx, 4);
+                    self.a.lea(R10, Mem::Symbol(ov, 0));
+                    self.imm(R11, k as i64);
+                    self.a.store(W64, Mem::Index(R10, Rdx, 1, 0), R11);
+                    self.a.load(W64, R11, Mem::Symbol(g, NOW));
+                    self.a.store(W64, Mem::Index(R10, Rdx, 1, 8), R11);
+                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                    self.a.store(W64, Mem::Symbol(g, OV_N), Rax);
+                    self.a.jmp(done);
+                    self.a.bind(full);
+                    self.k_fail(
+                        "L1082",
+                        "the scenario asked for more overruns ahead than Oven keeps (256)",
+                    );
+                }
+                self.a.jmp(done);
+                self.a.bind(skip);
+            }
+            self.a.bind(done);
+            self.k_leave();
+        }
+        // main: start every program, run the scenario, then write what
+        // is left.
+        let main = self.a.new_label();
+        {
+            self.a.bind(main);
+            self.a.name_label(main, "oven_main");
+            self.k_frame();
+            let start = self.oven().start;
+            self.a.call(start);
+            let others: Vec<(Label, Label)> = self
+                .oven()
+                .partners
+                .iter()
+                .map(|p| (p.init, p.start))
+                .collect();
+            for (init, start) in others {
+                self.a.call(init);
+                self.a.call(start);
+            }
+            self.a.call(scenario);
+            self.a.store(W64, Mem::Symbol(g, RESULT), Rax);
+            let flush = self.oven().flush;
+            self.a.call(flush);
+            self.a.load(W64, Rax, Mem::Symbol(g, RESULT));
+            self.k_leave();
+        }
+        Ok((main, step_stack + 0x400))
+    }
+
+    /// One program's part of Oven: its steps compiled, its connections'
+    /// routines, its jobs, and its `due`, `release`, `next`, `flush` and
+    /// `start`. Returns the stack its steps take.
+    fn oven_core(&mut self) -> CR<u64> {
         let n = self.oven().tables.tasks.len();
         // Each task's step, compiled, and what its call takes.
         let mut steps = Vec::new();
@@ -741,48 +994,18 @@ impl<'p> Cg<'p> {
             let it = slot(self, item);
             steps.push((idx, state, item, st, res, it));
         }
-        self.section = self.tracer.section("kernel (Oven, LN-511)".into());
+        let side = self.oven().side;
+        let title = match side {
+            0 => "kernel (Oven, LN-511)".to_string(),
+            _ => format!(
+                "kernel (Oven, LN-511): `{}`, run beside",
+                self.oven().tables.program
+            ),
+        };
+        self.section = self.tracer.section(title);
         self.tag(What::Inserted(Ins::Runtime), Span::default());
-        let o_put = self.oven().put;
-        let o_put_i64 = self.oven().put_i64;
         let g = self.oven().g;
-        // put(rcx = buffer, rdx = pointer, r8 = length)
-        {
-            let full = self.a.new_label();
-            self.a.bind(o_put);
-            self.a.name_label(o_put, "oven_put");
-            self.k_frame();
-            self.a.load(W64, Rax, Mem::Base(Rcx, 0));
-            self.a.lea(R9, Mem::Index(Rax, R8, 1, 0));
-            self.a.cmp_ri(W64, R9, BUF);
-            self.a.jcc(Cond::A, full);
-            self.a.store(W64, Mem::Base(Rcx, 0), R9);
-            self.a.lea(Rdi, Mem::Index(Rcx, Rax, 1, 8));
-            self.a.mov_rr(W64, Rsi, Rdx);
-            self.a.mov_rr(W64, Rcx, R8);
-            self.a.rep_movsb();
-            self.k_leave();
-            self.a.bind(full);
-            self.k_fail("L1081", "Oven's buffer for one instant's output is full (64 KiB): too much was watched or reported at one instant");
-        }
-        // put_i64(rcx = buffer, rdx = value)
-        {
-            let digits = self.oven().digits;
-            self.a.bind(o_put_i64);
-            self.a.name_label(o_put_i64, "oven_put_i64");
-            self.k_frame();
-            self.a.store(W64, Mem::Symbol(g, S_BUF), Rcx);
-            self.a.mov_rr(W64, Rcx, Rdx);
-            self.a.lea(Rdx, Mem::Symbol(digits, 32));
-            self.a.call(self.rt.fmt_i64);
-            self.a.lea(R8, Mem::Symbol(digits, 32));
-            self.a.alu_rr(Alu::Sub, W64, R8, Rax);
-            self.a.mov_rr(W64, Rdx, Rax);
-            self.a.load(W64, Rcx, Mem::Symbol(g, S_BUF));
-            self.a.call(o_put);
-            self.k_leave();
-        }
-        let flush = self.a.new_label();
+        let flush = self.oven().flush;
         // flush: what became visible, the faults, then what was sent.
         {
             self.a.bind(flush);
@@ -871,7 +1094,7 @@ impl<'p> Cg<'p> {
             job_routines.push(label);
         }
         // release: every job released now, in priority order.
-        let release = self.a.new_label();
+        let release = self.oven().release;
         {
             self.a.bind(release);
             self.a.name_label(release, "oven_release");
@@ -933,99 +1156,17 @@ impl<'p> Cg<'p> {
         }
         // due: publications that become visible now, then the faults of
         // jobs stopped at their budget.
-        let due = self.a.new_label();
+        let due = self.oven().due;
         self.k_due(due, flush)?;
         // next: the next time anything happens after T, in rax (i64::MAX
         // for nothing).
-        let next = self.a.new_label();
+        let next = self.oven().next;
         self.k_next(next);
-        // run_until(rcx = until)
+        // start: every connection's and task's starting value.
         {
-            let ru = self.oven().run_until;
-            self.a.bind(ru);
-            self.a.name_label(ru, "oven_run_until");
-            self.k_frame();
-            self.a.store(W64, Mem::Symbol(g, UNTIL), Rcx);
-            let (top, done, keep) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
-            self.a.bind(top);
-            self.a.load(W64, Rax, Mem::Symbol(g, T));
-            self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(g, UNTIL));
-            self.a.jcc(Cond::Ge, done);
-            self.a.call(due);
-            self.a.call(release);
-            self.a.call(next);
-            self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(g, UNTIL));
-            self.a.jcc(Cond::Le, keep);
-            self.a.load(W64, Rax, Mem::Symbol(g, UNTIL));
-            self.a.bind(keep);
-            self.a.store(W64, Mem::Symbol(g, T), Rax);
-            self.a.jmp(top);
-            self.a.bind(done);
-            self.a.load(W64, Rax, Mem::Symbol(g, UNTIL));
-            self.a.store(W64, Mem::Symbol(g, T), Rax);
-            self.a.store(W64, Mem::Symbol(g, NOW), Rax);
-            self.k_leave();
-        }
-        // raise(rcx = part) and overrun(rcx = part)
-        for raise in [true, false] {
-            let label = if raise {
-                self.oven().raise
-            } else {
-                self.oven().overrun
-            };
-            self.a.bind(label);
-            self.a
-                .name_label(label, if raise { "oven_raise" } else { "oven_overrun" });
-            self.k_frame();
-            let done = self.a.new_label();
-            for k in 0..n {
-                let part = self.oven().tables.tasks[k].part;
-                let skip = self.a.new_label();
-                self.a.cmp_ri(W64, Rcx, part as i32);
-                self.a.jcc(Cond::Ne, skip);
-                if raise {
-                    let raised = self.oven().tw(TW_RAISED, k);
-                    let set = self.a.new_label();
-                    self.a.load(W64, Rax, raised);
-                    self.a.test_rr(W64, Rax, Rax);
-                    self.a.jcc(Cond::E, set);
-                    self.k_report(Mem::Symbol(g, NOW), Fault::Early, part)?;
-                    self.a.bind(set);
-                    let raised = self.oven().tw(TW_RAISED, k);
-                    self.a.store_imm(W64, raised, 1);
-                } else {
-                    let (ov, full) = (self.oven().ov, self.a.new_label());
-                    self.a.load(W64, Rax, Mem::Symbol(g, OV_N));
-                    self.a.cmp_ri(W64, Rax, OV_CAP);
-                    self.a.jcc(Cond::Ge, full);
-                    self.a.mov_rr(W64, Rdx, Rax);
-                    self.a.shift_ri(Shift::Shl, W64, Rdx, 4);
-                    self.a.lea(R10, Mem::Symbol(ov, 0));
-                    self.imm(R11, k as i64);
-                    self.a.store(W64, Mem::Index(R10, Rdx, 1, 0), R11);
-                    self.a.load(W64, R11, Mem::Symbol(g, NOW));
-                    self.a.store(W64, Mem::Index(R10, Rdx, 1, 8), R11);
-                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
-                    self.a.store(W64, Mem::Symbol(g, OV_N), Rax);
-                    self.a.jmp(done);
-                    self.a.bind(full);
-                    self.k_fail(
-                        "L1082",
-                        "the scenario asked for more overruns ahead than Oven keeps (256)",
-                    );
-                }
-                self.a.jmp(done);
-                self.a.bind(skip);
-            }
-            self.a.bind(done);
-            self.k_leave();
-        }
-        // start: every connection's and task's starting value, then the
-        // scenario, then what is left to write.
-        let main = self.a.new_label();
-        {
-            self.a.bind(main);
-            self.a.name_label(main, "oven_main");
+            let start = self.oven().start;
+            self.a.bind(start);
+            self.a.name_label(start, "oven_start");
             self.k_frame();
             for i in 0..m {
                 let init = self.oven().tables.conns[i].initial.clone();
@@ -1059,13 +1200,314 @@ impl<'p> Cg<'p> {
                 self.a.store(W64, last, Rax);
                 self.a.store(W64, late, Rax);
             }
-            self.a.call(scenario);
-            self.a.store(W64, Mem::Symbol(g, RESULT), Rax);
-            self.a.call(flush);
-            self.a.load(W64, Rax, Mem::Symbol(g, RESULT));
             self.k_leave();
         }
-        Ok((main, step_stack + 0x400))
+        Ok(step_stack)
+    }
+
+    // ----- programs run together (LN-2164) --------------------------------
+
+    /// What the code generator knows of `ir`, fresh: its routines not yet
+    /// compiled, its records, choices and text types.
+    fn program_of(&mut self, ir: &'p Ir) -> Program<'p> {
+        let mut p = Program {
+            ir,
+            files: Vec::new(),
+            funcs: Vec::new(),
+            globals: HashMap::new(),
+            f: FnState::default(),
+            record_decls: HashMap::new(),
+            record_types: HashMap::new(),
+            choices: Vec::new(),
+            choice_ids: HashMap::new(),
+            members: HashMap::new(),
+            text_types: HashMap::new(),
+            routines: HashMap::new(),
+            pending_routines: Vec::new(),
+            orders: Vec::new(),
+            init_traps: false,
+            sites: HashMap::new(),
+            literals: literal_globals(ir),
+            cycle_state: HashMap::new(),
+            widths: ir.widths.clone(),
+            entry: None,
+            dbg: debuginfo::Record::default(),
+            routine_marks: Vec::new(),
+        };
+        for (k, s) in ir.sites.iter().enumerate() {
+            p.sites.entry(s.at).or_insert(k);
+        }
+        for r in &ir.record_types {
+            p.record_decls.insert(r.name.norm.clone(), r);
+        }
+        for (name, members) in &ir.choices {
+            let id = p.choices.len() as u16;
+            p.choice_ids.insert(name.norm.clone(), id);
+            for (k, m) in members.iter().enumerate() {
+                p.members.insert(m.norm.clone(), (id, k as u32));
+            }
+            p.choices
+                .push(members.iter().map(|m| m.text.clone()).collect());
+        }
+        for (name, n) in &ir.text_types {
+            p.text_types.insert(name.norm.clone(), *n);
+        }
+        for f in &ir.funcs {
+            let label = self.a.new_label();
+            p.funcs.push(FnEntry {
+                info: f,
+                label,
+                status: Status::Pending,
+                params: Vec::new(),
+                result: None,
+                result_cap: None,
+                has_contracts: f.has_contracts,
+                stack: 0,
+                frame: 0,
+                outside: 0,
+                predicted: None,
+                strided: f.strided.clone(),
+            });
+        }
+        p
+    }
+
+    /// Swap what the code generator knows of the program it compiles with
+    /// `p`'s. The image, the runtime, the records of failures and the
+    /// layouts of records stay shared: one executable holds both.
+    fn swap_program(&mut self, p: &mut Program<'p>) {
+        use std::mem::swap;
+        swap(&mut self.ir, &mut p.ir);
+        swap(&mut self.files, &mut p.files);
+        swap(&mut self.funcs, &mut p.funcs);
+        swap(&mut self.globals, &mut p.globals);
+        swap(&mut self.f, &mut p.f);
+        swap(&mut self.record_decls, &mut p.record_decls);
+        swap(&mut self.record_types, &mut p.record_types);
+        swap(&mut self.choices, &mut p.choices);
+        swap(&mut self.choice_ids, &mut p.choice_ids);
+        swap(&mut self.members, &mut p.members);
+        swap(&mut self.text_types, &mut p.text_types);
+        swap(&mut self.routines, &mut p.routines);
+        swap(&mut self.pending_routines, &mut p.pending_routines);
+        swap(&mut self.orders, &mut p.orders);
+        swap(&mut self.init_traps, &mut p.init_traps);
+        swap(&mut self.sites, &mut p.sites);
+        swap(&mut self.literals, &mut p.literals);
+        swap(&mut self.cycle_state, &mut p.cycle_state);
+        swap(&mut self.widths, &mut p.widths);
+        swap(&mut self.entry, &mut p.entry);
+        swap(&mut self.dbg, &mut p.dbg);
+        swap(&mut self.routine_marks, &mut p.routine_marks);
+    }
+
+    /// Partner `j` of `system` (program `j + 1`), compiled into this
+    /// executable with its own Oven, kept among the tested program's
+    /// partners. Returns the stack its steps and its initialization take.
+    fn oven_partner(
+        &mut self,
+        system: &'p crate::tasks::System,
+        j: usize,
+        p: &'p crate::tasks::wiring::Partner,
+    ) -> CR<u64> {
+        let mut prog = self.program_of(&p.ir);
+        let main = self.kernel.take().expect("the tested program's Oven");
+        let shared = (main.outbox, main.ob_size, main.put, main.put_i64);
+        self.swap_program(&mut prog);
+        let r = self.oven_partner_core(system, j, p, shared);
+        let partner = self.kernel.take();
+        self.swap_program(&mut prog);
+        self.kernel = Some(main);
+        let stack = r?;
+        if let Some(partner) = partner {
+            self.kernel
+                .as_mut()
+                .expect("the tested program's Oven")
+                .partners
+                .push(partner);
+        }
+        Ok(stack)
+    }
+
+    /// `oven_partner`, with the partner's program swapped in.
+    fn oven_partner_core(
+        &mut self,
+        system: &'p crate::tasks::System,
+        j: usize,
+        p: &'p crate::tasks::wiring::Partner,
+        shared: (Symbol, i32, Label, Label),
+    ) -> CR<u64> {
+        self.oven_setup_side(&p.system, &system.routes, j + 1, Some(shared))?;
+        let init = self.oven().init;
+        self.compile_init(init)?;
+        let init_stack = self.f.callee_stack;
+        let steps = self.oven_core()?;
+        self.emit_routines();
+        Ok(steps.max(init_stack))
+    }
+
+    /// Put connection `i`'s value, at the address at `ptr`, in the outbox,
+    /// as having left at the time at `at` (LN-1360).
+    fn k_outbox(&mut self, i: usize, at: Mem, ptr: Mem) {
+        let o = self.oven();
+        let (outbox, ob_size, side) = (o.outbox, o.ob_size, o.side);
+        let size = o.conn_sc[i].size().div_ceil(8) * 8;
+        let (full, done) = (self.a.new_label(), self.a.new_label());
+        self.a.load(W64, Rax, Mem::Symbol(outbox, 0));
+        self.a.cmp_ri(W64, Rax, OB_CAP);
+        self.a.jcc(Cond::Ge, full);
+        self.a.imul_rri(W64, Rdi, Rax, ob_size);
+        self.a.lea(R10, Mem::Symbol(outbox, 8));
+        self.a.alu_rr(Alu::Add, W64, Rdi, R10);
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.a.store(W64, Mem::Symbol(outbox, 0), Rax);
+        self.imm(Rax, side as i64);
+        self.a.store(W64, Mem::Base(Rdi, 0), Rax);
+        self.a.load(W64, Rax, at);
+        self.a.store(W64, Mem::Base(Rdi, 8), Rax);
+        self.imm(Rax, i as i64);
+        self.a.store(W64, Mem::Base(Rdi, 16), Rax);
+        self.a.alu_ri(Alu::Add, W64, Rdi, 32);
+        self.a.load(W64, Rsi, ptr);
+        self.k_copy(size);
+        self.a.jmp(done);
+        self.a.bind(full);
+        self.k_fail(
+            "L1083",
+            "more values wait to cross links than Oven keeps (256)",
+        );
+        self.a.bind(done);
+    }
+
+    /// `pass_on` at `label`: what left any program over a link, put in
+    /// the pending publications of the program at the other end, to
+    /// arrive after the link's latency, in the order it left (LN-1360).
+    fn k_pass_on(&mut self, label: Label, system: &crate::tasks::System) -> CR<()> {
+        let g = self.oven().g;
+        let (outbox, ob_size) = (self.oven().outbox, self.oven().ob_size);
+        self.a.bind(label);
+        self.a.name_label(label, "oven_pass_on");
+        self.k_frame();
+        let (top, end, full) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
+        self.a.store_imm(W64, Mem::Symbol(g, S_OB), 0);
+        self.a.bind(top);
+        self.a.load(W64, Rax, Mem::Symbol(g, S_OB));
+        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(outbox, 0));
+        self.a.jcc(Cond::Ge, end);
+        for r in &system.routes {
+            let next = self.a.new_label();
+            self.a.load(W64, Rax, Mem::Symbol(g, S_OB));
+            self.a.imul_rri(W64, R11, Rax, ob_size);
+            self.a.lea(R10, Mem::Symbol(outbox, 8));
+            self.a.alu_rr(Alu::Add, W64, R11, R10);
+            self.a.load(W64, Rax, Mem::Base(R11, 0));
+            self.a.cmp_ri(W64, Rax, r.from.0 as i32);
+            self.a.jcc(Cond::Ne, next);
+            self.a.load(W64, Rax, Mem::Base(R11, 16));
+            self.a.cmp_ri(W64, Rax, r.from.1 as i32);
+            self.a.jcc(Cond::Ne, next);
+            let o = self.oven();
+            let target = match r.to.0 {
+                0 => o,
+                s => &o.partners[s - 1],
+            };
+            let (tg, pend, ps) = (target.g, target.pend, target.pend_size);
+            let size = target.conn_sc[r.to.1].size().div_ceil(8) * 8;
+            self.a.load(W64, Rax, Mem::Symbol(tg, PEND_N));
+            self.a.cmp_ri(W64, Rax, PEND_CAP);
+            self.a.jcc(Cond::Ge, full);
+            self.a.imul_rri(W64, Rdi, Rax, ps);
+            self.a.lea(R10, Mem::Symbol(pend, 0));
+            self.a.alu_rr(Alu::Add, W64, Rdi, R10);
+            self.a.alu_ri(Alu::Add, W64, Rax, 1);
+            self.a.store(W64, Mem::Symbol(tg, PEND_N), Rax);
+            self.a.load(W64, Rax, Mem::Base(R11, 8));
+            self.imm(R10, r.latency);
+            self.a.alu_rr(Alu::Add, W64, Rax, R10);
+            self.a.store(W64, Mem::Base(Rdi, 0), Rax);
+            self.imm(Rax, r.to.1 as i64);
+            self.a.store(W64, Mem::Base(Rdi, 8), Rax);
+            self.a.alu_ri(Alu::Add, W64, Rdi, 16);
+            self.a.lea(Rsi, Mem::Base(R11, 32));
+            self.k_copy(size);
+            self.a.bind(next);
+        }
+        self.a.load(W64, Rax, Mem::Symbol(g, S_OB));
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.a.store(W64, Mem::Symbol(g, S_OB), Rax);
+        self.a.jmp(top);
+        self.a.bind(end);
+        self.a.store_imm(W64, Mem::Symbol(outbox, 0), 0);
+        self.k_leave();
+        self.a.bind(full);
+        self.k_fail(
+            "L1080",
+            "more publications wait for their deadlines than Oven keeps (1024)",
+        );
+        Ok(())
+    }
+
+    /// `run_until(rcx = until)`: every instant of every program from T to
+    /// just before `until`, each program's publications due, then (if
+    /// links join them) what crossed passed on, then each program's jobs,
+    /// then what crossed passed on again; then the next instant of any.
+    fn k_run_until(&mut self, pass_on: Label, linked: bool) {
+        let g = self.oven().g;
+        let sides: Vec<(Symbol, Label, Label, Label)> = std::iter::once(self.oven())
+            .chain(self.oven().partners.iter())
+            .map(|o| (o.g, o.due, o.release, o.next))
+            .collect();
+        let ru = self.oven().run_until;
+        self.a.bind(ru);
+        self.a.name_label(ru, "oven_run_until");
+        self.k_frame();
+        self.a.store(W64, Mem::Symbol(g, UNTIL), Rcx);
+        let (top, done, keep) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
+        self.a.bind(top);
+        self.a.load(W64, Rax, Mem::Symbol(g, T));
+        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(g, UNTIL));
+        self.a.jcc(Cond::Ge, done);
+        for &(sg, ..) in &sides[1..] {
+            self.a.store(W64, Mem::Symbol(sg, T), Rax);
+        }
+        for &(_, due, ..) in &sides {
+            self.a.call(due);
+        }
+        if linked {
+            self.a.call(pass_on);
+        }
+        for &(_, _, release, _) in &sides {
+            self.a.call(release);
+        }
+        if linked {
+            self.a.call(pass_on);
+        }
+        for (s, &(.., next)) in sides.iter().enumerate() {
+            self.a.call(next);
+            if s > 0 {
+                let skip = self.a.new_label();
+                self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(g, S_MIN));
+                self.a.jcc(Cond::Ge, skip);
+                self.a.store(W64, Mem::Symbol(g, S_MIN), Rax);
+                self.a.bind(skip);
+            } else {
+                self.a.store(W64, Mem::Symbol(g, S_MIN), Rax);
+            }
+        }
+        self.a.load(W64, Rax, Mem::Symbol(g, S_MIN));
+        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Symbol(g, UNTIL));
+        self.a.jcc(Cond::Le, keep);
+        self.a.load(W64, Rax, Mem::Symbol(g, UNTIL));
+        self.a.bind(keep);
+        self.a.store(W64, Mem::Symbol(g, T), Rax);
+        self.a.jmp(top);
+        self.a.bind(done);
+        self.a.load(W64, Rax, Mem::Symbol(g, UNTIL));
+        for &(sg, ..) in &sides {
+            self.a.store(W64, Mem::Symbol(sg, T), Rax);
+            self.a.store(W64, Mem::Symbol(sg, NOW), Rax);
+        }
+        self.k_leave();
     }
 
     /// Store a starting value from the bakery (`Initial`) of type `sc` at
@@ -1231,58 +1673,65 @@ impl<'p> Cg<'p> {
                     self.k_text(sent, "\n");
                     self.a.bind(skip);
                 }
+                // An item a link carries to another program (LN-1360).
+                let routed = self.oven().routed[i];
+                if routed {
+                    self.k_outbox(i, Mem::Symbol(g, NOW), Mem::Symbol(g, scratch));
+                }
                 let o = self.oven();
                 let (head, count, dropped) =
                     (o.cw(CW_HEAD, i), o.cw(CW_COUNT, i), o.cw(CW_DROPPED, i));
-                let (rings, off) = (o.rings, o.ring_off[i]);
-                let cap = row.capacity as i32;
-                let (room, put, wrapped) =
-                    (self.a.new_label(), self.a.new_label(), self.a.new_label());
-                self.a.load(W64, Rax, count);
-                self.a.cmp_ri(W64, Rax, cap);
-                self.a.jcc(Cond::L, room);
-                // Full: the oldest is overwritten, and the head moves on.
-                self.a.load(W64, Rax, head);
-                self.a.lea(Rdx, Mem::Base(Rax, 1));
-                self.a.cmp_ri(W64, Rdx, cap);
-                self.a.jcc(Cond::L, wrapped);
-                self.a.mov_ri(W32, Rdx, 0);
-                self.a.bind(wrapped);
-                self.a.store(W64, head, Rdx);
-                self.a.store_imm(W64, Mem::Symbol(g, S_DUE), 1);
-                self.a.jmp(put);
-                self.a.bind(room);
-                self.a.store_imm(W64, Mem::Symbol(g, S_DUE), 0);
-                self.a.mov_rr(W64, Rdx, Rax);
-                self.a.alu_ri(Alu::Add, W64, Rdx, 1);
-                self.a.store(W64, count, Rdx);
-                self.a.alu_rm(Alu::Add, W64, Rax, head);
-                let fits = self.a.new_label();
-                self.a.cmp_ri(W64, Rax, cap);
-                self.a.jcc(Cond::L, fits);
-                self.a.alu_ri(Alu::Sub, W64, Rax, cap);
-                self.a.bind(fits);
-                self.a.bind(put);
-                // rax = the place's index.
-                self.a.imul_rri(W64, Rdi, Rax, size as i32);
-                self.a.lea(R10, Mem::Symbol(rings, off));
-                self.a.alu_rr(Alu::Add, W64, Rdi, R10);
-                self.a.load(W64, Rsi, Mem::Symbol(g, scratch));
-                self.k_copy(size);
-                let done = self.a.new_label();
-                self.a.load(W64, Rax, Mem::Symbol(g, S_DUE));
-                self.a.test_rr(W64, Rax, Rax);
-                self.a.jcc(Cond::E, done);
-                self.a.load(W64, Rax, dropped);
-                self.a.alu_ri(Alu::Add, W64, Rax, 1);
-                self.a.store(W64, dropped, Rax);
-                if Some(i) != self.oven().tables.health {
-                    self.a.cmp_ri(W64, Rax, 1);
-                    self.a.jcc(Cond::Ne, done);
-                    let part = row.part.unwrap_or(0);
-                    self.k_report(Mem::Symbol(g, NOW), Fault::Dropped, part)?;
+                if !routed {
+                    let (rings, off) = (o.rings, o.ring_off[i]);
+                    let cap = row.capacity as i32;
+                    let (room, put, wrapped) =
+                        (self.a.new_label(), self.a.new_label(), self.a.new_label());
+                    self.a.load(W64, Rax, count);
+                    self.a.cmp_ri(W64, Rax, cap);
+                    self.a.jcc(Cond::L, room);
+                    // Full: the oldest is overwritten, and the head moves on.
+                    self.a.load(W64, Rax, head);
+                    self.a.lea(Rdx, Mem::Base(Rax, 1));
+                    self.a.cmp_ri(W64, Rdx, cap);
+                    self.a.jcc(Cond::L, wrapped);
+                    self.a.mov_ri(W32, Rdx, 0);
+                    self.a.bind(wrapped);
+                    self.a.store(W64, head, Rdx);
+                    self.a.store_imm(W64, Mem::Symbol(g, S_DUE), 1);
+                    self.a.jmp(put);
+                    self.a.bind(room);
+                    self.a.store_imm(W64, Mem::Symbol(g, S_DUE), 0);
+                    self.a.mov_rr(W64, Rdx, Rax);
+                    self.a.alu_ri(Alu::Add, W64, Rdx, 1);
+                    self.a.store(W64, count, Rdx);
+                    self.a.alu_rm(Alu::Add, W64, Rax, head);
+                    let fits = self.a.new_label();
+                    self.a.cmp_ri(W64, Rax, cap);
+                    self.a.jcc(Cond::L, fits);
+                    self.a.alu_ri(Alu::Sub, W64, Rax, cap);
+                    self.a.bind(fits);
+                    self.a.bind(put);
+                    // rax = the place's index.
+                    self.a.imul_rri(W64, Rdi, Rax, size as i32);
+                    self.a.lea(R10, Mem::Symbol(rings, off));
+                    self.a.alu_rr(Alu::Add, W64, Rdi, R10);
+                    self.a.load(W64, Rsi, Mem::Symbol(g, scratch));
+                    self.k_copy(size);
+                    let done = self.a.new_label();
+                    self.a.load(W64, Rax, Mem::Symbol(g, S_DUE));
+                    self.a.test_rr(W64, Rax, Rax);
+                    self.a.jcc(Cond::E, done);
+                    self.a.load(W64, Rax, dropped);
+                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                    self.a.store(W64, dropped, Rax);
+                    if Some(i) != self.oven().tables.health {
+                        self.a.cmp_ri(W64, Rax, 1);
+                        self.a.jcc(Cond::Ne, done);
+                        let part = row.part.unwrap_or(0);
+                        self.k_report(Mem::Symbol(g, NOW), Fault::Dropped, part)?;
+                    }
+                    self.a.bind(done);
                 }
-                self.a.bind(done);
             }
             self.k_leave();
         }
@@ -1508,20 +1957,31 @@ impl<'p> Cg<'p> {
         // Its entry's address, kept; then its connection's value set.
         self.a.imul_rri(W64, Rax, R8, ps);
         self.a.alu_rr(Alu::Add, W64, Rax, R10);
-        self.a.store(W64, Mem::Symbol(g, S_DUE), Rax);
+        self.a.store(W64, Mem::Symbol(g, S_ENTRY), Rax);
         self.a.lea(Rcx, Mem::Base(Rax, 16));
-        self.a.store(W64, Mem::Symbol(g, S_PTR), Rcx);
+        self.a.store(W64, Mem::Symbol(g, S_DPTR), Rcx);
         let m = self.oven().tables.conns.len();
         let applied = self.a.new_label();
         for i in 0..m {
-            if self.oven().tables.conns[i].kind != ConnKind::Shared {
+            let kind = self.oven().tables.conns[i].kind;
+            if kind != ConnKind::Shared && kind != ConnKind::Channel {
                 continue;
             }
             let next = self.a.new_label();
-            self.a.load(W64, Rax, Mem::Symbol(g, S_DUE));
+            self.a.load(W64, Rax, Mem::Symbol(g, S_ENTRY));
             self.a.load(W64, Rax, Mem::Base(Rax, 8));
             self.a.cmp_ri(W64, Rax, i as i32);
             self.a.jcc(Cond::Ne, next);
+            if kind == ConnKind::Channel {
+                // An item another program sent over a link arrives
+                // (LN-1360).
+                self.a.load(W64, Rdx, Mem::Symbol(g, S_DPTR));
+                let send = self.oven().send[i];
+                self.a.call(send);
+                self.a.jmp(applied);
+                self.a.bind(next);
+                continue;
+            }
             let sc = self.oven().conn_sc[i];
             if self.oven_shown(sc) {
                 let skip = self.a.new_label();
@@ -1533,11 +1993,14 @@ impl<'p> Cg<'p> {
                 let name = self.oven().tables.conns[i].name.clone();
                 self.k_stamp(trace, Mem::Symbol(g, NOW));
                 self.k_text(trace, &format!("{name} := "));
-                self.k_show(trace, i, Mem::Symbol(g, S_PTR));
+                self.k_show(trace, i, Mem::Symbol(g, S_DPTR));
                 self.k_text(trace, "\n");
                 self.a.bind(skip);
             }
-            self.a.load(W64, Rsi, Mem::Symbol(g, S_PTR));
+            if self.oven().routed[i] {
+                self.k_outbox(i, t, Mem::Symbol(g, S_DPTR));
+            }
+            self.a.load(W64, Rsi, Mem::Symbol(g, S_DPTR));
             let at = self.oven().value(i);
             self.a.lea(Rdi, at);
             self.k_copy(sc.size().div_ceil(8) * 8);
@@ -1546,7 +2009,7 @@ impl<'p> Cg<'p> {
         }
         self.a.bind(applied);
         // Its entry removed: the later ones move down, in order.
-        self.a.load(W64, Rdi, Mem::Symbol(g, S_DUE));
+        self.a.load(W64, Rdi, Mem::Symbol(g, S_ENTRY));
         self.a.lea(Rsi, Mem::Base(Rdi, ps));
         self.a.lea(R10, Mem::Symbol(pend, 0));
         self.a.load(W64, Rax, Mem::Symbol(g, PEND_N));
