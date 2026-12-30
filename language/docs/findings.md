@@ -77,13 +77,13 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1773 | 16 | 10 | 11 | 48 | 1 | 0 | 0 | 86 |
+| Advent of Code 2026 feedback | 1514-1773 | 16 | 9 | 11 | 49 | 1 | 0 | 0 | 86 |
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
-| Wrapping ranges and bounded fractions build | 1890-1900 | 2 | 9 | 0 | 0 | 0 | 0 | 0 | 11 |
-| **Total** | | **353** | **90** | **117** | **521** | **9** | **1** | **4** | **1095** |
+| Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
+| **Total** | | **354** | **89** | **117** | **522** | **9** | **1** | **4** | **1096** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, and LN-1839 and LN-1888 of LN-1693. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
