@@ -117,27 +117,27 @@ constant SLOW__COUNT_I := 100__count_i;
 
 function warn__flag(speed__count_i range 0 .. 400__count_i, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
-}
+} end warn__flag;
 
 procedure t1(void) {
     show(warn__flag(FAST__COUNT_I, true, false));
     return;
-}
+} end t1;
 
 procedure t2(void) {
     show(warn__flag(SLOW__COUNT_I, true, true));
     return;
-}
+} end t2;
 
 procedure t3(void) {
     show(warn__flag(FAST__COUNT_I, false, false));
     return;
-}
+} end t3;
 
 procedure t4(void) {
     show(warn__flag(FAST__COUNT_I, false, true));
     return;
-}
+} end t4;
 
 // A flag has no default format in a hole (LN-253).
 procedure show(shown__flag) {
@@ -149,7 +149,7 @@ procedure show(shown__flag) {
         leave context_show;
     } end context_show;
     return;
-}
+} end show;
 ";
 
 #[test]
@@ -255,7 +255,7 @@ procedure main(void) {
     write_output(\"{a__count_i[first + k__count_i]}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ",
     )
     .unwrap();

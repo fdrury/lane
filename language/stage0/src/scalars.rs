@@ -927,7 +927,7 @@ mod tests {
     }
 
     fn main_with(body: &str) -> String {
-        format!("procedure main(void) {{\n{body}    return;\n}}\n")
+        format!("procedure main(void) {{\n{body}    return;\n}} end main;\n")
     }
 
     #[test]
@@ -969,7 +969,7 @@ mod tests {
     /// (its first line is line 5).
     fn with_constants(body: &str) -> String {
         format!(
-            "constant B__BYTE := 0xFB;\nconstant F__FLAG := true;\nconstant C__CHARACTER := \"a\";\nprocedure main(void) {{\n{body}    return;\n}}\n"
+            "constant B__BYTE := 0xFB;\nconstant F__FLAG := true;\nconstant C__CHARACTER := \"a\";\nprocedure main(void) {{\n{body}    return;\n}} end main;\n"
         )
     }
 
@@ -985,12 +985,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("{src}\n{diags:#?}"));
             d.help.clone().unwrap_or_default()
         };
-        let main = "procedure main(void) {\n    return;\n}\n";
+        let main = "procedure main(void) {\n    return;\n} end main;\n";
         assert!(help(&format!("constant DASH__BYTE := 45;\n{main}"), "L0835").contains("`0x2D`"));
         assert!(help(&format!("constant BIG__BYTE := 300;\n{main}"), "L0835").contains("0 to 255"));
-        let hole = "constant DASH__BYTE := 0x2D;\nprocedure main(void) {\n    write_output(\"{DASH__BYTE}\\n\");\n    return;\n}\n";
+        let hole = "constant DASH__BYTE := 0x2D;\nprocedure main(void) {\n    write_output(\"{DASH__BYTE}\\n\");\n    return;\n} end main;\n";
         assert!(help(hole, "L0860").contains("`to_count(b)`"));
-        assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2__count_i] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n}\n"), vec![]);
+        assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2__count_i] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n} end main;\n"), vec![]);
     }
 
     /// LN-984: an array of numbers, flags, or wide bit patterns has no
@@ -1013,7 +1013,7 @@ procedure main(void) {
     write_output(t__text);
     write_output(\"{n__count_i[first]}\");
     return;
-}
+} end main;
 ";
         let found: Vec<(&str, u32)> = crate::check_source(src)
             .iter()

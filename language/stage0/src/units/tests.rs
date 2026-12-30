@@ -116,7 +116,7 @@ fn bad_unit_declarations() {
 
 #[test]
 fn undeclared_units_are_reported_once_with_the_line_to_add() {
-    let src = "constant SERVING__TEASPOONS_I := 2__teaspoons_i;\nvariable a__teaspoons_i range -1_000_000_000__teaspoons_i .. 1_000_000_000__teaspoons_i := 1__teaspoons_i;\nvariable b__teaspoons_i range -1_000_000_000__teaspoons_i .. 1_000_000_000__teaspoons_i := SERVING__TEASPOONS_I;\nfunction f__points_i(x__points_i range -1_000_000_000__points_i .. 1_000_000_000__points_i) range -1_000_000_000__points_i .. 1_000_000_000__points_i {\n    return x__points_i;\n}\n";
+    let src = "constant SERVING__TEASPOONS_I := 2__teaspoons_i;\nvariable a__teaspoons_i range -1_000_000_000__teaspoons_i .. 1_000_000_000__teaspoons_i := 1__teaspoons_i;\nvariable b__teaspoons_i range -1_000_000_000__teaspoons_i .. 1_000_000_000__teaspoons_i := SERVING__TEASPOONS_I;\nfunction f__points_i(x__points_i range -1_000_000_000__points_i .. 1_000_000_000__points_i) range -1_000_000_000__points_i .. 1_000_000_000__points_i {\n    return x__points_i;\n} end f__points_i;\n";
     let d = diags(src);
     let got: Vec<&str> = d.iter().map(|d| d.code).collect();
     assert_eq!(got, vec!["L0710", "L0710"], "{d:#?}");
@@ -146,7 +146,7 @@ fn undeclared_units_are_reported_once_with_the_line_to_add() {
         vec!["L0710"]
     );
     assert_eq!(
-        codes("function f__count_i(x__grams_i range -1_000_000_000__grams_i .. 1_000_000_000__grams_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return 1__count_i;\n}\n"),
+        codes("function f__count_i(x__grams_i range -1_000_000_000__grams_i .. 1_000_000_000__grams_i) range -1_000_000_000__count_i .. 1_000_000_000__count_i {\n    return 1__count_i;\n} end f__count_i;\n"),
         vec!["L0710"]
     );
     let mut r = units();
@@ -267,7 +267,7 @@ fn multiplication_and_division_combine_dimensions() {
 
 #[test]
 fn stores_need_the_destination_unit() {
-    let fns = "function stretch__metres_i(by__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return by__metres_i * STRETCH__COUNT_I;\n}\nconstant STRETCH__COUNT_I := 2__count_i;\nconstant REACH__METRES_I := 5__metres_i;\n";
+    let fns = "function stretch__metres_i(by__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return by__metres_i * STRETCH__COUNT_I;\n} end stretch__metres_i;\nconstant STRETCH__COUNT_I := 2__count_i;\nconstant REACH__METRES_I := 5__metres_i;\n";
     let errors = |body: &str| {
         codes(&format!(
             "{fns}{}",
@@ -307,7 +307,7 @@ fn stores_need_the_destination_unit() {
     assert!(errors("    variable n__count_i range ? := to_count(t__seconds_i);\n").is_empty());
     // `x := x.f(args);` stores `f`'s result in `x`, so the units must
     // match (R85), reported once.
-    let walk = "function walked__metres_i(t__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return t__seconds_i * PACE__METRES_PER_SECOND_I;\n}\nconstant PACE__METRES_PER_SECOND_I := 2__metres_per_second_i;\n";
+    let walk = "function walked__metres_i(t__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return t__seconds_i * PACE__METRES_PER_SECOND_I;\n} end walked__metres_i;\nconstant PACE__METRES_PER_SECOND_I := 2__metres_per_second_i;\n";
     assert_eq!(
         codes(&format!(
             "{walk}{}",
@@ -318,7 +318,7 @@ fn stores_need_the_destination_unit() {
         vec!["L0713"]
     );
     // A function's result has its name's unit (R66).
-    let wrong = "function wrong__metres_i(t__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return t__seconds_i;\n}\n";
+    let wrong = "function wrong__metres_i(t__seconds_i range -1_000_000_000__seconds_i .. 1_000_000_000__seconds_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return t__seconds_i;\n} end wrong__metres_i;\n";
     let d = diags(wrong);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -425,7 +425,7 @@ procedure main(void) {
     write_output(\"{to_count(MARKER__BITS8)}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
     let out = crate::tests::run_in(&units(), src, "main", ".".into());
     assert_eq!(out.unwrap(), "8\n3\n16\n");
@@ -519,11 +519,11 @@ constant LEG_TIME__SECONDS_I := 60__seconds_i;
 
 function doubled__metres_i(d__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {
     return d__metres_i * DOUBLING__COUNT_I;
-}
+} end doubled__metres_i;
 
 function in_feet__feet_i(d__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) range -1_000_000_000__feet_i .. 1_000_000_000__feet_i {
     return d__metres_i.round_nearest_even();
-}
+} end in_feet__feet_i;
 
 procedure main(void) {
     variable k__kilometres_i range ? := TRAIL__KILOMETRES_I;
@@ -590,7 +590,7 @@ procedure main(void) {
     show_metres(map__count_i_to_metres_i_map[1__count_i]);
     write_output(\"{trip__leg.length__metres_i}\\n\");
     return;
-}
+} end main;
 
 // A distance that may be absent, or 0 when it is.
 procedure show_metres(d__metres_i_n range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) {
@@ -605,7 +605,7 @@ procedure show_metres(d__metres_i_n range -1_000_000_000__metres_i .. 1_000_000_
         }
     } end context_show;
     return;
-}
+} end show_metres;
 ";
     (
         src.to_string(),
@@ -849,7 +849,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
         d[0].message
     );
     // Every place that converts needs it: results, arguments, fields.
-    let src = "function to_metres__metres_i(d__feet_i range -1_000_000_000__feet_i .. 1_000_000_000__feet_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return d__feet_i;\n}\n\nprocedure main(void) {\n    variable a__feet_i range ? := 1__feet_i;\n    variable m__metres_i range ? := to_metres__metres_i(1__feet_i);\n    variable leg__leg := leg {\n        length__metres_i := a__feet_i,\n        time__seconds_i := 1__seconds_i,\n    };\n    take(a__feet_i);\n    return;\n}\n\nprocedure take(d__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) {\n    return;\n}\n";
+    let src = "function to_metres__metres_i(d__feet_i range -1_000_000_000__feet_i .. 1_000_000_000__feet_i) range -1_000_000_000__metres_i .. 1_000_000_000__metres_i {\n    return d__feet_i;\n} end to_metres__metres_i;\n\nprocedure main(void) {\n    variable a__feet_i range ? := 1__feet_i;\n    variable m__metres_i range ? := to_metres__metres_i(1__feet_i);\n    variable leg__leg := leg {\n        length__metres_i := a__feet_i,\n        time__seconds_i := 1__seconds_i,\n    };\n    take(a__feet_i);\n    return;\n} end main;\n\nprocedure take(d__metres_i range -1_000_000_000__metres_i .. 1_000_000_000__metres_i) {\n    return;\n} end take;\n";
     let codes: Vec<&str> = conversion_diags(src).iter().map(|d| d.code).collect();
     assert_eq!(codes, vec!["L0715", "L0715", "L0715"], "{src}");
     // Nothing to round: no conversion, an exact one, or no destination.
@@ -895,9 +895,10 @@ fn rounding_is_written_where_a_conversion_can_round() {
         check("    b__metres_i := a__feet_i.round_toward_negative(1__count_i);\n"),
         vec!["L0808"]
     );
-    assert!(
-        codes_of("procedure round_toward_negative(void) {\n    return;\n}\n").contains(&"L0604")
-    );
+    assert!(codes_of(
+        "procedure round_toward_negative(void) {\n    return;\n} end round_toward_negative;\n"
+    )
+    .contains(&"L0604"));
 }
 
 /// Codes for a whole program with the scaled units.
@@ -964,12 +965,12 @@ constant BOILING__CELSIUS_I := 100__celsius_i;
 
 function warming__kelvin_i(from__celsius_i range -1_000_000_000__celsius_i .. 1_000_000_000__celsius_i, to__celsius_i range -1_000_000_000__celsius_i .. 1_000_000_000__celsius_i) range -1_000_000_000__kelvin_i .. 1_000_000_000__kelvin_i {
     return to__celsius_i - from__celsius_i;
-}
+} end warming__kelvin_i;
 
 // Above absolute zero, rounded down.
 function absolute__absolute_kelvin_i(t__celsius_i range -1_000_000_000__celsius_i .. 1_000_000_000__celsius_i) range -1_000_000_000__absolute_kelvin_i .. 1_000_000_000__absolute_kelvin_i {
     return t__celsius_i.round_toward_negative();
-}
+} end absolute__absolute_kelvin_i;
 
 procedure main(void) {
     variable temps__celsius_i[5__count_i] range ? := TEMPERATURES__CELSIUS_I;
@@ -1037,7 +1038,7 @@ procedure main(void) {
     } end loop_stamps;
     write_output(\"{flight__seconds_i}\\n\");
     return;
-}
+} end main;
 ";
     (
         src.to_string(),
@@ -1076,7 +1077,7 @@ fn reading_scales_are_declared_as_points() {
     }
     // `point` is no longer a keyword (R101 uses `reading`), so a record may
     // be called `point`.
-    let src = "procedure main(void) {\n    variable p__point := point {\n        x__count_i := 1__count_i,\n    };\n    write_output(\"{p__point.x__count_i}\\n\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable p__point := point {\n        x__count_i := 1__count_i,\n    };\n    write_output(\"{p__point.x__count_i}\\n\");\n    return;\n} end main;\n";
     let mut r = readings();
     r.push(Recipe {
         file: "point.recipe".into(),

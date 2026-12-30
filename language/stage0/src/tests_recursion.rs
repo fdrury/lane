@@ -47,13 +47,13 @@ function factorial__count_i(n__count_i range 0 .. 20__count_i) range 1__count_i 
 {{
     return 1__count_i if n__count_i == 0;
     return n__count_i * factorial__count_i(n__count_i - 1__count_i);
-}}
+}} end factorial__count_i;
 
 procedure main(void) {{
     constant F__COUNT_I := factorial__count_i(START__COUNT_I);
     write_output(\"{{F__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     )
 }
@@ -69,7 +69,7 @@ function even__count_i(n__count_i range 0 .. 40__count_i) range 0 .. 1__count_i
 {
     return 1__count_i if n__count_i == 0;
     return odd__count_i(n__count_i - 1__count_i);
-}
+} end even__count_i;
 
 function odd__count_i(n__count_i range 0 .. 40__count_i) range 0 .. 1__count_i
 -- recursion <= MAX_DEPTH__COUNT_I;
@@ -77,7 +77,7 @@ function odd__count_i(n__count_i range 0 .. 40__count_i) range 0 .. 1__count_i
 {
     return 0 if n__count_i == 0;
     return even__count_i(n__count_i - 1__count_i);
-}
+} end odd__count_i;
 
 procedure main(void) {
     constant A__COUNT_I := even__count_i(SEVEN__COUNT_I);
@@ -85,7 +85,7 @@ procedure main(void) {
     constant C__COUNT_I := odd__count_i(SEVEN__COUNT_I);
     write_output(\"{A__COUNT_I} {B__COUNT_I} {C__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
 
 /// A recursive procedure that writes: the Towers of Hanoi for 3 disks.
@@ -105,13 +105,13 @@ procedure move_tower(n__count_i range 1__count_i .. 3__count_i, from__character,
         leave context_move;
     } end context_move;
     return;
-}
+} end move_tower;
 
 procedure main(void) {
     move_tower(DISKS__COUNT_I, \"A\", \"C\", \"B\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 /// Recursion over an array passed down whole, with contracts, and a flag
@@ -135,7 +135,7 @@ function largest__count_i(xs__count_i[] range 0 .. 100__count_i, at__count_i ran
 {
     return 0 if at__count_i >= xs__count_i.capacity();
     return maximum(xs__count_i[first + at__count_i], largest__count_i(xs__count_i, at__count_i + 1__count_i));
-}
+} end largest__count_i;
 
 function holds__flag(xs__count_i[] range 0 .. 100__count_i, at__count_i range 0 .. 8__count_i, wanted__count_i range 0 .. 100__count_i)
 -- recursion <= MAX_DEPTH__COUNT_I;
@@ -144,7 +144,7 @@ function holds__flag(xs__count_i[] range 0 .. 100__count_i, at__count_i range 0 
     return false if at__count_i >= xs__count_i.capacity();
     return true if xs__count_i[first + at__count_i] == wanted__count_i;
     return holds__flag(xs__count_i, at__count_i + 1__count_i, wanted__count_i);
-}
+} end holds__flag;
 
 procedure main(void) {
     constant L__COUNT_I := largest__count_i(VALUES__COUNT_I, 0);
@@ -164,7 +164,7 @@ procedure main(void) {
         leave context_nine;
     } end context_nine;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -211,13 +211,13 @@ function steps__count_i(n__count_i range 0 .. 9__count_i, k__count_i range 0 .. 
 {
     return 0 if k__count_i == 0;
     return steps__count_i(n__count_i, k__count_i - 1__count_i);
-}
+} end steps__count_i;
 
 procedure main(void) {
     constant S__COUNT_I := steps__count_i(START__COUNT_I, START__COUNT_I);
     write_output(\"{S__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(src), Err(vec!["L1040"]));
     // A measure below 0 as the routine is called.
@@ -231,13 +231,13 @@ function down__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i
 {
     return 0 if n__count_i == 0;
     return down__count_i(n__count_i - 1__count_i);
-}
+} end down__count_i;
 
 procedure main(void) {
     constant D__COUNT_I := down__count_i(START__COUNT_I);
     write_output(\"{D__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(src), Err(vec!["L1040"]));
 }
@@ -245,15 +245,15 @@ procedure main(void) {
 #[test]
 fn recursion_needs_a_depth_and_a_measure() {
     // Neither line.
-    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n}\n";
+    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n} end f__count_i;\n";
     assert_eq!(codes(src), vec!["L0619"]);
     // A measure only, then a depth only.
-    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n}\n";
+    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n} end f__count_i;\n";
     assert_eq!(codes(src), vec!["L0940"]);
-    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= 9__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n}\n";
+    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= 9__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n} end f__count_i;\n";
     assert_eq!(codes(src), vec!["L0940"]);
     // Every routine of a cycle states them: here one doesn't.
-    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= 9__count_i;\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return g__count_i(n__count_i - 1__count_i);\n}\n\nfunction g__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return f__count_i(n__count_i);\n}\n";
+    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= 9__count_i;\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return g__count_i(n__count_i - 1__count_i);\n} end f__count_i;\n\nfunction g__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return f__count_i(n__count_i);\n} end g__count_i;\n";
     assert_eq!(codes(src), vec!["L0619"]);
 }
 
@@ -269,13 +269,13 @@ fn a_cycle_shares_one_depth() {
 
 #[test]
 fn the_depth_is_a_constant() {
-    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= n__count_i;\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n}\n";
+    let src = "function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n-- recursion <= n__count_i;\n-- decreases n__count_i;\n{\n    return 0 if n__count_i == 0;\n    return f__count_i(n__count_i - 1__count_i);\n} end f__count_i;\n";
     assert_eq!(codes(src), vec!["L0908"]);
 }
 
 #[test]
 fn recursion_lines_on_a_routine_that_doesnt_recurse() {
-    let src = "constant MAX_DEPTH__COUNT_I := 8__count_i;\n\nfunction depth__count_i(d__count_i range 0 .. 8__count_i) range 0 .. 8__count_i\n-- recursion <= MAX_DEPTH__COUNT_I;\n-- decreases d__count_i;\n{\n    return d__count_i;\n}\n";
+    let src = "constant MAX_DEPTH__COUNT_I := 8__count_i;\n\nfunction depth__count_i(d__count_i range 0 .. 8__count_i) range 0 .. 8__count_i\n-- recursion <= MAX_DEPTH__COUNT_I;\n-- decreases d__count_i;\n{\n    return d__count_i;\n} end depth__count_i;\n";
     assert_eq!(codes(src), vec!["L0912"]);
 }
 
@@ -293,7 +293,7 @@ procedure helper(n__count_i range 0 .. 9__count_i)
 {
     main();
     return;
-}
+} end helper;
 
 procedure main(void)
 -- recursion <= MAX_DEPTH__COUNT_I;
@@ -301,7 +301,7 @@ procedure main(void)
 {
     helper(START__COUNT_I);
     return;
-}
+} end main;
 ";
     assert_eq!(run(cycle), Err(vec!["L0640"]));
     // Another procedure may be called; started at that procedure, the
@@ -310,12 +310,12 @@ procedure main(void)
     let direct = "procedure again(void) {
     write_output(\"again\\n\");
     return;
-}
+} end again;
 
 procedure main(void) {
     again();
     return;
-}
+} end main;
 ";
     assert_eq!(run(direct).unwrap(), "again\n");
     assert_eq!(
@@ -353,11 +353,11 @@ fn the_main_procedures_locals_are_static_memory() {
             "constant SIZE__COUNT_I := 2_097_152__count_i;
 
 procedure fill(void) {{
-{fill}}}
+{fill}}} end fill;
 
 procedure main(void) {{
 {main}    return;
-}}
+}} end main;
 "
         )
     };
@@ -417,13 +417,13 @@ function down__count_i(n__count_i range 0 .. 9__count_i, k__count_i range 0 .. 9
 {{
     return 0 if n__count_i < 1__count_i;
     return down__count_i(n__count_i - 1__count_i, k__count_i);
-}}
+}} end down__count_i;
 
 procedure main(void) {{
     constant D__COUNT_I := down__count_i(START__COUNT_I, START__COUNT_I);
     write_output(\"{{D__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     )
 }
@@ -460,14 +460,14 @@ function ackermann__count_i(m__count_i range 0 .. M_LIMIT__COUNT_I,
     return n__count_i + 1__count_i if m__count_i < 1__count_i;
     return ackermann__count_i(m__count_i - 1__count_i, 1__count_i) if n__count_i < 1__count_i;
     return ackermann__count_i(m__count_i - 1__count_i, ackermann__count_i(m__count_i, n__count_i - 1__count_i));
-}}
+}} end ackermann__count_i;
 
 procedure main(void) {{
     constant A__COUNT_I := ackermann__count_i(2__count_i, 3__count_i);
     constant B__COUNT_I := ackermann__count_i(3__count_i, 3__count_i);
     write_output(\"{{A__COUNT_I}} {{B__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     )
 }
@@ -494,13 +494,13 @@ function spin__count_i(n__count_i range 0 .. 5__count_i, k__count_i range 0 .. 5
 {
     return 0 if n__count_i < 1__count_i;
     return spin__count_i(n__count_i, k__count_i);
-}
+} end spin__count_i;
 
 procedure main(void) {
     constant S__COUNT_I := spin__count_i(1__count_i, 1__count_i);
     write_output(\"{S__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(same).unwrap_err(), vec!["L1040"]);
     // Each item is at least 0.
@@ -528,20 +528,20 @@ function ping__count_i(n__count_i range 0 .. 9__count_i, k__count_i range 0 .. 9
 {
     return 0 if n__count_i < 1__count_i;
     return pong__count_i(n__count_i - 1__count_i);
-}
+} end ping__count_i;
 
 function pong__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i
 -- recursion <= MAX_DEPTH__COUNT_I;
 -- decreases n__count_i;
 {
     return ping__count_i(n__count_i, 0);
-}
+} end pong__count_i;
 
 procedure main(void) {
     constant P__COUNT_I := ping__count_i(3__count_i, 3__count_i);
     write_output(\"{P__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(codes(src), vec!["L0999"]);
     let twice = ackermann("4_003", "m__count_i;\n-- decreases n__count_i");
@@ -555,7 +555,7 @@ procedure main(void) {
         restart loop_down;
     } end loop_down;
     return;
-}
+} end main;
 ";
     assert!(!codes(looped).is_empty());
 }
@@ -646,7 +646,7 @@ function ping__count_i(n__count_i range 0 .. 4__count_i, k__count_i range 0 .. 9
 {
     return 0 if n__count_i < 1__count_i;
     return pong__count_i(n__count_i - 1__count_i, RESTART__COUNT_I);
-}
+} end ping__count_i;
 
 function pong__count_i(n__count_i range 0 .. 4__count_i, k__count_i range 0 .. 11__count_i) range 0 .. 9__count_i
 -- recursion <= MAX_DEPTH__COUNT_I;
@@ -655,13 +655,13 @@ function pong__count_i(n__count_i range 0 .. 4__count_i, k__count_i range 0 .. 1
     return 0 if n__count_i < 1__count_i;
     return ping__count_i(n__count_i - 1__count_i, k__count_i) if k__count_i < 1__count_i;
     return pong__count_i(n__count_i, k__count_i - 1__count_i);
-}
+} end pong__count_i;
 
 procedure main(void) {
     constant P__COUNT_I := ping__count_i(3__count_i, 3__count_i);
     write_output(\"{P__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
     let (program, _) = crate::front_end(src);
     let depth: Vec<&crate::ranges::ContractEntry> = program

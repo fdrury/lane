@@ -38,12 +38,12 @@ constant HALF__METRES_I := 2__metres_i;
 procedure measured__centimetres_i(n__count_i range 0 .. 9__count_i) range 0 .. 900__centimetres_i {
     write_output(\"{n__count_i}\\n\");
     return n__count_i * HALF__METRES_I;
-}
+} end measured__centimetres_i;
 
 // A procedure gives the result of another as its own.
 procedure doubled__centimetres_i(n__count_i range 0 .. 9__count_i) range 0 .. 900__centimetres_i {
     return measured__centimetres_i(n__count_i);
-}
+} end doubled__centimetres_i;
 
 procedure counted__tally(tally__tally, n__count_i range 0 .. 1_000__count_i) {
     write_output(\"count\\n\");
@@ -51,7 +51,7 @@ procedure counted__tally(tally__tally, n__count_i range 0 .. 1_000__count_i) {
         seen__count_i := minimum(tally__tally.seen__count_i + 1__count_i, LIMIT__COUNT_I),
         last__count_i := n__count_i,
     };
-}
+} end counted__tally;
 
 procedure take__taken(n__count_i range 0 .. 3__count_i) {
     variable items__count_i[3__count_i] range 0 .. 1_000__count_i := { all := 0 };
@@ -59,7 +59,7 @@ procedure take__taken(n__count_i range 0 .. 3__count_i) {
     return EMPTY__TAKEN if n__count_i == 0;
     items__count_i[first] := SEVEN__COUNT_I;
     return TAKEN__TAKEN(items__count_i, n__count_i);
-}
+} end take__taken;
 
 procedure squares__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 81__count_i {
     variable out__count_i[3__count_i] range 0 .. 81__count_i := { all := 0 };
@@ -67,13 +67,13 @@ procedure squares__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 81__coun
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
-}
+} end squares__count_i;
 
 procedure found__count_i_n(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     write_output(\"find\\n\");
     return null if n__count_i == 0;
     return n__count_i;
-}
+} end found__count_i_n;
 
 procedure main(void) {
     constant THREE__COUNT_I := 3__count_i;
@@ -122,7 +122,7 @@ procedure main(void) {
         leave context_shown_28_2;
     } end context_shown_28_2;
     return;
-}
+} end main;
 ";
 
 pub(crate) const PROCEDURE_RESULTS_OUTPUT: &str =
@@ -155,20 +155,20 @@ fn a_procedure_result_is_a_whole_value() {
             "procedure next__count_i(void) range 0 .. 9__count_i {{
     write_output(\"1\\n\");
     return 1__count_i;
-}}
+}} end next__count_i;
 
 procedure quiet(void) {{
     return;
-}}
+}} end quiet;
 
 function twice__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {{
     return n__count_i + n__count_i;
-}}
+}} end twice__count_i;
 
 procedure main(void) {{
     variable n__count_i range 0 .. 99__count_i := 0;
 {body}    return;
-}}
+}} end main;
 "
         )
     };
@@ -198,12 +198,12 @@ procedure main(void) {{
     let pure = "procedure next__count_i(void) range 0 .. 9__count_i {
     write_output(\"1\\n\");
     return 1__count_i;
-}
+} end next__count_i;
 
 function pure__count_i(void) range 0 .. 9__count_i {
     variable n__count_i range 0 .. 9__count_i := next__count_i();
     return n__count_i;
-}
+} end pure__count_i;
 ";
     assert_eq!(codes(pure), ["L0622"]);
 }
@@ -217,22 +217,22 @@ procedure main(void) {
     variable n__count_i range 0 .. 9__count_i := far__metres_i();
     write_output(\"{n__count_i}\\n\");
     return;
-}
+} end main;
 
 procedure far__metres_i(void) range 0 .. 9__metres_i {
     return 1__metres_i;
-}
+} end far__metres_i;
 ";
     assert!(codes(units).contains(&"L0713"), "{:?}", codes(units));
     let range = "procedure main(void) {
     variable n__count_i range 0 .. 9__count_i := small__count_i(argument_count());
     write_output(\"{n__count_i}\\n\");
     return;
-}
+} end main;
 
 procedure small__count_i(n__count_i range 0 .. 2_147_483_647__count_i) range 0 .. 1__count_i {
     return n__count_i;
-}
+} end small__count_i;
 ";
     let out = run_in(&[], range, "main", std::path::PathBuf::from("."));
     assert_eq!(out, Ok("0\n".to_string()));
@@ -245,7 +245,7 @@ fn outcomes_give_several_values() {
     variable t__taken := TAKEN__TAKEN(1__count_i);
     write_output(t__taken == EMPTY__TAKEN);
     return;
-}
+} end main;
 ";
     assert!(codes(one).contains(&"L0830"), "{:?}", codes(one));
     // Payloads are read only in their member's branch (L0831).
@@ -253,7 +253,7 @@ fn outcomes_give_several_values() {
     variable t__taken := EMPTY__TAKEN;
     write_output(\"{t__taken.taken__count_i}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(codes(outside), ["L0831"]);
 }

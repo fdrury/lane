@@ -389,7 +389,7 @@ const VALUES: &str = "constant LIMIT__COUNT_I := 3__count_i;
 function twice__metres_i(distance__metres_i range 0 .. 1_000__metres_i) range 0 .. 2_000__metres_i {
     variable doubled__metres_i range 0 .. 2_000__metres_i := distance__metres_i * 2__count_i;
     return doubled__metres_i;
-}
+} end twice__metres_i;
 
 procedure main(void) {
     variable distance__metres_i range 0 .. 1_000__metres_i := 1_500__metres_i / 10__count_i;
@@ -408,7 +408,7 @@ procedure main(void) {
     write_output(\"{far__metres_i}\\n\");
     write_output(\"{level__metres_q} {counts__count_i[first + 1__count_i]}\\n\");
     return;
-}
+} end main;
 ";
 
 /// A range check that fails in a function when the program has two
@@ -416,7 +416,7 @@ procedure main(void) {
 const FAILS: &str = "function bumped__count_i(start__count_i range 0 .. 9__count_i, step__count_i range 0 .. 100__count_i) range 0 .. 9__count_i {
     variable next__count_i range 0 .. 9__count_i := start__count_i + step__count_i;
     return next__count_i;
-}
+} end bumped__count_i;
 
 procedure main(void) {
     variable small__count_i range 0 .. 9__count_i := 5__count_i;
@@ -424,7 +424,7 @@ procedure main(void) {
     small__count_i := bumped__count_i(small__count_i, argument_count() * 3__count_i);
     write_output(\"after {small__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 fn values_folder(name: &str) -> Folder {
@@ -632,7 +632,7 @@ procedure main(void) {
     } end loop_add;
     write_output(\"{total__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -697,7 +697,7 @@ fn a_program_that_doesnt_check_ends_as_lane_run_ends_it() {
         "broken",
         &[(
             "main.lane",
-            "procedure main(void) {\n    write_output(missing__count_i);\n    return;\n}\n",
+            "procedure main(void) {\n    write_output(missing__count_i);\n    return;\n} end main;\n",
         )],
     );
     let mut c = Client::start();
@@ -740,7 +740,7 @@ const STEPS: &str = "constant SIZE__COUNT_I := 3__count_i;
 function squared__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 81__count_i {
     variable result__count_i range 0 .. 81__count_i := n__count_i * n__count_i;
     return result__count_i;
-}
+} end squared__count_i;
 
 procedure main(void) {
     variable cells__count_i[SIZE__COUNT_I] range 0 .. 99__count_i := { all := 1__count_i };
@@ -755,7 +755,7 @@ procedure main(void) {
     write_output(\"{cells__count_i[first + 1__count_i]}\\n\");
     spare__count_i := 4__count_i;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -995,7 +995,7 @@ const READS: &str = "procedure main(void) {
         }
     } end context_got;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -1050,7 +1050,7 @@ const WRITES: &str = "procedure main(void) {
     } end context_opened;
     write_output(\"done\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -1095,7 +1095,7 @@ const LONG: &str = "procedure main(void) {
     } end loop_count;
     write_output(\"{total__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -1190,19 +1190,19 @@ const NESTED: &str =
     "function inner__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     variable kept__count_i range 0 .. 9__count_i := n__count_i;
     return kept__count_i;
-}
+} end inner__count_i;
 
 function outer__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     variable given__count_i range 0 .. 9__count_i := n__count_i;
     variable got__count_i range 0 .. 9__count_i := inner__count_i(given__count_i);
     return got__count_i;
-}
+} end outer__count_i;
 
 procedure main(void) {
     variable result__count_i range 0 .. 9__count_i := outer__count_i(3__count_i);
     write_output(\"{result__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -1296,7 +1296,7 @@ const OUTCOMES: &str =
     "function doubled__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {
     variable twice__count_i range 0 .. 18__count_i := n__count_i * 2__count_i;
     return twice__count_i;
-}
+} end doubled__count_i;
 
 constant BASE__COUNT_I := doubled__count_i(4__count_i);
 
@@ -1306,7 +1306,7 @@ procedure main(void) {
     variable lost__probe_read := MISSING__PROBE_READ;
     write_output(\"{BASE__COUNT_I}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -1470,7 +1470,7 @@ const PROVED: &str = "procedure main(void) {
     variable wide__count_i range 0 .. 20__count_i := small__count_i + small__count_i;
     write_output(\"{wide__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 /// A session that has read the launch `args`, and what it made of them.
@@ -1570,7 +1570,7 @@ fn a_launch_target_is_chosen_as_lane_run_chooses_it() {
     variable cells__count_i[200_000__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     write_output(\"{cells__count_i[first]}\\n\");
     return;
-}
+} end main;
 ";
     let f = Folder::new(
         "target",
@@ -1646,17 +1646,17 @@ const EVALS: &str = "function spin__count_i(n__count_i range 0 .. 10_000_000__co
         restart loop_spin;
     } end loop_spin;
     return k__count_i;
-}
+} end spin__count_i;
 
 function pair__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     variable out__count_i[2__count_i] range 0 .. 9__count_i := { all := n__count_i };
     return out__count_i;
-}
+} end pair__count_i;
 
 procedure shout(void) {
     write_output(\"loud\\n\");
     return;
-}
+} end shout;
 
 procedure main(void) {
     variable name__text[10__count_i] := \"Lane\";
@@ -1675,7 +1675,7 @@ procedure main(void) {
     shout();
     write_output(\"{name__text} {distance__metres_i} {level__metres_q} {spin__count_i(3__count_i)}\\n\");
     return;
-}
+} end main;
 ";
 
 /// Launch `EVALS` and stop at `shout();`, before anything is written.
@@ -1818,7 +1818,11 @@ fn evaluate_refuses_what_lane_refuses_with_its_code() {
     // Not an expression at all.
     let m = refused(&mut c, "distance__metres_i +", "repl");
     assert!(m.contains("[L0"), "{m}");
-    let m = refused(&mut c, "1__count_i; procedure p(void) { return; }", "repl");
+    let m = refused(
+        &mut c,
+        "1__count_i; procedure p(void) { return; } end p;",
+        "repl",
+    );
     assert!(
         m.contains("[L0") || m.contains("isn't an expression"),
         "{m}"
@@ -2050,7 +2054,7 @@ procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     constant RAW__RPM_I := latest(raw__rpm_i_shared);
     publish(speed__rpm_i_shared, RAW__RPM_I);
     return;
-}
+} end sensed;
 
 procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
         speed__rpm_i_shared range 0 .. 9_000__rpm_i) range 0 .. 1_000__count_i {
@@ -2058,7 +2062,7 @@ procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {SPEED__RPM_I}\\n\");
     return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
-}
+} end controlled__count_i;
 ";
 
 /// Its test program's scenario; the line numbers matter.
@@ -2075,7 +2079,7 @@ procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     publish(raw__rpm_i_shared, HIGH__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
 
 /// What `lane run test.lane` writes.
@@ -2692,13 +2696,13 @@ const SHAPES: &str = "constant SCALE__COUNT_I := 2__count_i;
 
 function scaled__count_i(n__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return n__count_i * SCALE__COUNT_I;
-}
+} end scaled__count_i;
 
 function area__count_i(width__count_i range 0 .. 100__count_i,
         height__count_i range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     variable result__count_i range 0 .. 10_000__count_i := width__count_i * height__count_i;
     return result__count_i;
-}
+} end area__count_i;
 ";
 
 /// The program that imports it; a routine whose body rests on its
@@ -2709,7 +2713,7 @@ function initial__character(word__text[])
 -- requires word__text.used() > 0;
 {
     return word__text[first];
-}
+} end initial__character;
 
 procedure greet(word__text[])
 -- requires word__text.used() > 0;
@@ -2717,14 +2721,14 @@ procedure greet(word__text[])
     constant LETTER__CHARACTER := initial__character(word__text);
     write_output(\"{LETTER__CHARACTER}\\n\");
     return;
-}
+} end greet;
 
 procedure main(void) {
     variable total__count_i range 0 .. 10_000__count_i := area__count_i(3__count_i, 4__count_i);
     greet(\"Lane\");
     write_output(\"{total__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 /// The project, stopped at the breakpoint on `line` of `file`.
@@ -2833,13 +2837,13 @@ const ITEMS: &str =
     "function filled__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i {
     variable out__count_i[10__count_i] range 0 .. 9__count_i := { all := n__count_i };
     return out__count_i;
-}
+} end filled__count_i;
 
 procedure main(void) {
     variable sevens__count_i[12__count_i] range 0 .. 9__count_i := { all := 7__count_i };
     write_output(\"{sevens__count_i[first]}\\n\");
     return;
-}
+} end main;
 ";
 
 /// LN-1726: the debugger says it answers Copy Value (`clipboard`), and
@@ -2947,14 +2951,14 @@ procedure sampled(sample__probe_shared, ticks__count_i_channel range 0 .. 100__c
     send(ticks__count_i_channel, 7__count_i);
     send(ticks__count_i_channel, 8__count_i);
     return;
-}
+} end sampled;
 
 procedure logged(tick__count_i range 0 .. 100__count_i, sample__probe_shared,
         ticks__count_i_channel range 0 .. 100__count_i) {
     constant SAMPLE__PROBE := latest(sample__probe_shared);
     write_output(\"{tick__count_i} {SAMPLE__PROBE.level__volts_q}\\n\");
     return;
-}
+} end logged;
 ";
 
 const CONNS_TEST: &str = "constant END__RELEASE_MICROSECONDS_I := 3_500__release_microseconds_i;
@@ -2963,7 +2967,7 @@ procedure scenario(sample__probe_shared, ticks__count_i_channel range 0 .. 100__
     watch(sample__probe_shared);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
 
 /// LN-1742, LN-1751: the `Logical time` scope shows each connection with

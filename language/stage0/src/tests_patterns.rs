@@ -65,7 +65,7 @@ const SHOW: &str = r#"procedure show_span(span__pattern_span_n) {
         }
     } end context_span;
     return;
-}
+} end show_span;
 
 procedure show(found__pattern_match_n) {
     start context_show on found__pattern_match_n {
@@ -85,7 +85,7 @@ procedure show(found__pattern_match_n) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure show_backtracked(searched__backtracked_match) {
     start context_searched on searched__backtracked_match {
@@ -103,7 +103,7 @@ procedure show_backtracked(searched__backtracked_match) {
         }
     } end context_searched;
     return;
-}
+} end show_backtracked;
 "#;
 
 /// Patterns and texts on which the VM, native code, and the matcher agree:
@@ -168,7 +168,7 @@ pub(crate) fn cases_program() -> (String, String) {
             expected.push_str(&shown(p.search(text.as_bytes())));
         }
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end main;\n");
     (src, expected)
 }
 
@@ -188,7 +188,7 @@ constant NUMBER__TEXT := "[0-9]+";
 
 function sample__text(void) {
     return "id 42 and 7";
-}
+} end sample__text;
 
 procedure main(void) {
     constant WORD__TEXT := "[a-z]\\{{2,\\}}";
@@ -200,7 +200,7 @@ procedure main(void) {
     show(sample__text().find_extended(NUMBER__TEXT));
     show("ab".find_basic("b"));
     return;
-}
+} end main;
 "#;
     assert_eq!(
         run_in(&[], &src, "main", ".".into()).unwrap(),
@@ -226,7 +226,7 @@ procedure main(void) {{
     show_backtracked("ab".find_backtracking_basic("ab", 4__count_i));
     show_backtracked(text__text.find_backtracking_extended("(a*)*\\1b", 100_000__count_i));
     return;
-}}
+}} end main;
 "#
     );
     assert_eq!(
@@ -255,7 +255,7 @@ fn a_pathological_pattern_runs_in_linear_time_on_every_engine() {
         leave context_found;
     } end context_found;
     return;
-}
+} end main;
 "#;
     let t0 = std::time::Instant::now();
     assert_eq!(run_in(&[], src, "main", ".".into()).unwrap(), "none\n");
@@ -266,7 +266,7 @@ fn a_pathological_pattern_runs_in_linear_time_on_every_engine() {
 fn patterns_are_checked_when_compiling() {
     let body = |call: &str| {
         format!(
-            "procedure main(void) {{\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := {call};\n    return;\n}}\n"
+            "procedure main(void) {{\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := {call};\n    return;\n}} end main;\n"
         )
     };
     assert_eq!(
@@ -290,7 +290,7 @@ fn patterns_are_checked_when_compiling() {
     assert_eq!(codes(&body("line__text.find_basic(line__text)")), ["L1223"]);
     let outcome = |call: &str| {
         format!(
-            "procedure main(void) {{\n    variable line__text[8__count_i] := \"ab\";\n    variable budget__count_i range 1__count_i .. 10__count_i := 5__count_i;\n    variable searched__backtracked_match := {call};\n    return;\n}}\n"
+            "procedure main(void) {{\n    variable line__text[8__count_i] := \"ab\";\n    variable budget__count_i range 1__count_i .. 10__count_i := 5__count_i;\n    variable searched__backtracked_match := {call};\n    return;\n}} end main;\n"
         )
     };
     assert_eq!(
@@ -316,14 +316,14 @@ fn patterns_are_checked_when_compiling() {
 /// two columns.
 #[test]
 fn a_syntax_error_points_into_the_literal() {
-    let src = "procedure main(void) {\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := line__text.find_extended(\"\\\\.{{2}}[b-a]\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := line__text.find_extended(\"\\\\.{{2}}[b-a]\");\n    return;\n} end main;\n";
     let (_, diags) = crate::front_end(src);
     let d = diags.iter().find(|d| d.code == "L1220").expect("L1220");
     let line = src.lines().nth(2).unwrap();
     let col = line.find("b-a").unwrap() as u32 + 1;
     assert_eq!((d.span.line, d.span.col), (3, col), "{d:#?}");
     // A pattern named by a constant: the caret is in the constant's value.
-    let src = "constant BAD__TEXT := \"a\\\\(b\";\n\nprocedure main(void) {\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := line__text.find_basic(BAD__TEXT);\n    return;\n}\n";
+    let src = "constant BAD__TEXT := \"a\\\\(b\";\n\nprocedure main(void) {\n    variable line__text[8__count_i] := \"ab\";\n    variable found__pattern_match_n := line__text.find_basic(BAD__TEXT);\n    return;\n} end main;\n";
     let (_, diags) = crate::front_end(src);
     let d = diags.iter().find(|d| d.code == "L1220").expect("L1220");
     assert_eq!((d.span.line, d.span.col), (1, 25), "{d:#?}");

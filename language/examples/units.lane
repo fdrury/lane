@@ -20,7 +20,7 @@
 // per second.
 function flight_time__minutes_i(distance__metres_i range 0 .. 20_000_000__metres_i, speed__metres_per_second_i range 50__metres_per_second_i .. 300__metres_per_second_i) range 0 .. 7_000__minutes_i {
     return (distance__metres_i / speed__metres_per_second_i).round_toward_positive().round_toward_positive();
-}
+} end flight_time__minutes_i;
 
 procedure main(void) {
     constant LEG__NAUTICAL_MILES_I := 120__nautical_miles_i;
@@ -40,4 +40,4 @@ procedure main(void) {
     // 2743.2 m.
     write_output("{runway__metres_i}\n");
     return;
-}
+} end main;

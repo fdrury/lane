@@ -490,7 +490,7 @@ impl Checker {
                 "L0926",
                 f.span,
                 msg,
-                "declare a function of one element, with any more parameters after it: `function clamped__volts_i(v__volts_i range ..., limit__volts_i range ...) range ... { ... }`",
+                "declare a function of one element, with any more parameters after it: `function clamped__volts_i(v__volts_i range ..., limit__volts_i range ...) range ... { ... } end clamped__volts_i;`",
             );
             return;
         }

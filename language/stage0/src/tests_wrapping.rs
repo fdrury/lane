@@ -52,7 +52,7 @@ constant STEP__DEGREES_I := 7__degrees_i;
 function turned__degrees_i(h__degrees_i range 0 .. 359__degrees_i wrapping, by__degrees_i range -1_000__degrees_i .. 1_000__degrees_i)
         range 0 .. 359__degrees_i wrapping {
     return h__degrees_i +% by__degrees_i;
-}
+} end turned__degrees_i;
 
 procedure main(void) {
     variable h__degrees_i range 0 .. 359__degrees_i wrapping := 0;
@@ -91,7 +91,7 @@ procedure main(void) {
         leave context_same;
     } end context_same;
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -170,14 +170,14 @@ fn a_plain_number_stored_on_a_circle_is_checked_not_wrapped() {
     // never wraps, and one outside stops the program (L1020).
     let src = "function heading__degrees_i(n__degrees_i range 0 .. 1_000__degrees_i) range 0 .. 359__degrees_i wrapping {
     return n__degrees_i;
-}
+} end heading__degrees_i;
 
 procedure main(void) {
     constant FAR__DEGREES_I := 400__degrees_i;
     variable h__degrees_i range 0 .. 359__degrees_i wrapping := heading__degrees_i(FAR__DEGREES_I);
     write_output(\"{h__degrees_i}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(run(src).unwrap_err(), ["L1020"]);
 }
@@ -239,7 +239,7 @@ fn a_wrapping_value_leaves_its_circle_only_by_to_plain() {
         format!(
             "function plain__degrees_i(p__degrees_i range 0 .. 359__degrees_i) range 0 .. 359__degrees_i {{
     return p__degrees_i;
-}}
+}} end plain__degrees_i;
 
 {}",
             main_with(&format!(

@@ -36,7 +36,7 @@ procedure p(void) {
     --x;
     --  two spaces;
     -- decreases n;-- after
-}
+} end p;
  -- not first? it is first, after a space;
 x -- y;
 the end

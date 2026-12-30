@@ -40,7 +40,7 @@ const VALUES: &str = "constant LIMIT__COUNT_I := 3__count_i;
 function twice__metres_i(distance__metres_i range 0 .. 1_000__metres_i) range 0 .. 2_000__metres_i {
     variable doubled__metres_i range 0 .. 2_000__metres_i := distance__metres_i * 2__count_i;
     return doubled__metres_i;
-}
+} end twice__metres_i;
 
 function total__count_i(counts__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i {
     variable sum__count_i range 0 .. 1_000__count_i := 0__count_i;
@@ -49,7 +49,7 @@ function total__count_i(counts__count_i[] range 0 .. 9__count_i) range 0 .. 1_00
         restart loop_each;
     } end loop_each;
     return sum__count_i;
-}
+} end total__count_i;
 
 procedure main(void) {
     variable distance__metres_i range 0 .. 1_000__metres_i := 1_500__metres_i / 10__count_i;
@@ -75,7 +75,7 @@ procedure main(void) {
     write_output(\"{far__metres_i} {sum__count_i} {greeting__text}\\n\");
     write_output(\"{level__metres_q} {fine__metres_q} {coarse__metres_q} {counts__count_i[first + 1__count_i]}\\n\");
     return;
-}
+} end main;
 ";
 
 pub(super) const VALUES_OUTPUT: &str = "300 15 hello\n2.35 1.25 0.75 5\n";
@@ -84,7 +84,7 @@ pub(super) const VALUES_OUTPUT: &str = "300 15 hello\n2.35 1.25 0.75 5\n";
 const FAILS: &str = "function bumped__count_i(start__count_i range 0 .. 9__count_i, step__count_i range 0 .. 100__count_i) range 0 .. 9__count_i {
     variable next__count_i range 0 .. 9__count_i := start__count_i + step__count_i;
     return next__count_i;
-}
+} end bumped__count_i;
 
 procedure main(void) {
     variable small__count_i range 0 .. 9__count_i := 5__count_i;
@@ -95,7 +95,7 @@ procedure main(void) {
         restart loop_up;
     } end loop_up;
     return;
-}
+} end main;
 ";
 
 /// Parameters that may be passed a view with steps of its own (R84): a
@@ -113,7 +113,7 @@ function total__count_i(block__count_i[x:, y:] range 0 .. 100__count_i) range 0 
         restart loop_rows;
     } end loop_rows;
     return sum__count_i;
-}
+} end total__count_i;
 
 function line_total__count_i(line__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     variable sum__count_i range 0 .. 10_000__count_i := 0;
@@ -122,7 +122,7 @@ function line_total__count_i(line__count_i[] range 0 .. 100__count_i) range 0 ..
         restart loop_cells;
     } end loop_cells;
     return sum__count_i;
-}
+} end line_total__count_i;
 
 procedure main(void) {
     variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100__count_i := { all := 0 };
@@ -139,7 +139,7 @@ procedure main(void) {
     column_sum__count_i := line_total__count_i(grid__count_i[x: all, y: first + 2__count_i]);
     write_output(\"{block_sum__count_i} {column_sum__count_i} {line_total__count_i(grid__count_i[x: first + 1__count_i, y: all])}\\n\");
     return;
-}
+} end main;
 ";
 
 const PROBE_RECIPE: &str = "unit metres;
@@ -170,14 +170,14 @@ const OUTCOMES: &str = "function low__count_i(read__probe_read, start__count_i r
         }
     } end context_read;
     return result__count_i;
-}
+} end low__count_i;
 
 procedure main(void) {
     variable depth__probe_read := LEVEL__PROBE_READ(2.35__metres_q);
     variable k__count_i range 0 .. 9__count_i := low__count_i(PAIR__PROBE_READ(5__count_i, 6__count_i), 1__count_i);
     write_output(\"{k__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 /// A program to build: its name, source, recipe and main procedure.

@@ -257,7 +257,7 @@ const DEAD_CODE: &str =
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
-}
+} end squares__count_i;
 
 function turned__heading(facing__heading) {
     start context_turn on facing__heading {
@@ -271,7 +271,7 @@ function turned__heading(facing__heading) {
             return NORTH__HEADING;
         }
     } end context_turn;
-}
+} end turned__heading;
 
 procedure main(void) {
     constant WALK_STEPS__COUNT_I := 5__count_i;
@@ -307,7 +307,7 @@ procedure main(void) {
     write_output(\"{squares__count_i(SMALLER_SIDE__COUNT_I)[first]}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 /// Line numbers in `DEAD_CODE`.
@@ -457,10 +457,10 @@ function lit_in__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
         restart loop_rows;
     } end loop_rows;
     return lit__count_i;
-}
+} end lit_in__count_i;
 function corner__count_i(block__flag[x:, y:]) range 0 .. 100__count_i {
     return lit_in__count_i(block__flag[x: first + 1__count_i .. first + NEAR__COUNT_I, y: first .. first + (NEAR__COUNT_I - 1__count_i)]);
-}
+} end corner__count_i;
 procedure main(void) {
     variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
     start loop_rows if loop_rows.restarts() < STARTS__COUNT_I {
@@ -472,7 +472,7 @@ procedure main(void) {
     write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 function lit_on__count_i(line__flag[]) range 0 .. 100__count_i {
     variable lit__count_i range 0 .. 100__count_i := 0;
     start loop_lights for light__flag in line__flag {
@@ -483,7 +483,7 @@ function lit_on__count_i(line__flag[]) range 0 .. 100__count_i {
         restart loop_lights;
     } end loop_lights;
     return lit__count_i;
-}
+} end lit_on__count_i;
 ";
 
 #[test]

@@ -110,7 +110,7 @@ procedure show(a__count_i range MIN__COUNT_I .. MAX__COUNT_I, b__count_i range M
     constant MODULO__COUNT_I := a__count_i mod b__count_i;
     write_output(\"{{FLOOR__COUNT_I}} {{CEILING__COUNT_I}} {{TRUNCATED__COUNT_I}} {{AWAY__COUNT_I}} {{NEAREST__COUNT_I}} {{REMAINDER__COUNT_I}} {{MODULO__COUNT_I}}\\n\");
     return;
-}}
+}} end show;
 
 procedure main(void) {{
     start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{
@@ -118,7 +118,7 @@ procedure main(void) {{
         restart loop_each;
     }} end loop_each;
     return;
-}}
+}} end main;
 "
     );
     assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
@@ -131,13 +131,13 @@ fn stops(body: &str) -> Vec<&'static str> {
         "{LIMITS}procedure work(a__count_i range MIN__COUNT_I .. MAX__COUNT_I, b__count_i range MIN__COUNT_I .. MAX__COUNT_I) {{
 {body}
     return;
-}}
+}} end work;
 
 procedure main(void) {{
     work(MAX__COUNT_I, -1__count_i);
     work(MIN__COUNT_I, 0);
     return;
-}}
+}} end main;
 "
     );
     run(&src).expect_err("it stops")
@@ -185,7 +185,7 @@ fn every_operator_stops_where_128_bits_overflow() {
     constant S__COUNT_I := m__count_i mod d__count_i;
     write_output(\"{{R__COUNT_I}} {{S__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     );
     assert_eq!(run(&src), Ok("0 0\n".to_string()));
@@ -203,7 +203,7 @@ fn sums_products_and_comparisons_meet_64_bit_numbers() {
         restart loop_k;
     }} end loop_k;
     return product__count_i;
-}}
+}} end factorial__count_i;
 
 function power_mod__count_i(base__count_i range 0 .. 999_999_999_999_999_999__count_i,
         exponent__count_i range 0 .. 1_000_000__count_i,
@@ -226,7 +226,7 @@ function power_mod__count_i(base__count_i range 0 .. 999_999_999_999_999_999__co
         restart loop_bits;
     }} end loop_bits;
     return result__count_i;
-}}
+}} end power_mod__count_i;
 
 procedure main(void) {{
     variable f__count_i range 1__count_i .. MAX__COUNT_I := factorial__count_i(30__count_i);
@@ -240,7 +240,7 @@ procedure main(void) {{
     }} end context_c;
     write_output(\"{{MAX__COUNT_I}} {{MIN__COUNT_I}}\\n\");
     return;
-}}
+}} end main;
 "
     );
     assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
@@ -282,12 +282,12 @@ fn arrays_records_collections_and_nullable_ones_hold_128_bits() {
 
 function twice__count_i(x__count_i range 0 .. BIG__COUNT_I) range 0 .. MAX__COUNT_I {{
     return x__count_i + x__count_i;
-}}
+}} end twice__count_i;
 
 function richer__account(a__account, b__account) {{
     return a__account if a__account.cents__count_i >= b__account.cents__count_i;
     return b__account;
-}}
+}} end richer__account;
 
 procedure main(void) {{
     variable xs__count_i[3__count_i] range MIN__COUNT_I .. MAX__COUNT_I := {{ all := 0 }};
@@ -335,7 +335,7 @@ procedure main(void) {{
         leave context_same;
     }} end context_same;
     return;
-}}
+}} end main;
 "
     );
     let d = crate::front_end_with(&src, &recipe).1;
@@ -356,7 +356,7 @@ fn a_128_bit_number_narrows_only_where_a_64_bit_range_is_checked() {
         "{LIMITS}procedure take(n__count_i range 0 .. 1_000__count_i) {{
     write_output(\"{{n__count_i}}\\n\");
     return;
-}}
+}} end take;
 
 procedure main(void) {{
     variable w__count_i range 0 .. MAX__COUNT_I := 999__count_i;
@@ -366,7 +366,7 @@ procedure main(void) {{
     write_output(\"{{n__count_i}}\\n\");
     n__count_i := w__count_i;
     return;
-}}
+}} end main;
 "
     );
     // The last store is checked and stops (L1020) on both engines, with
@@ -424,7 +424,7 @@ fn parse_integer_stored_into_128_bits_parses_128_bits() {
         "    variable small__count_i_n range ? := \"9223372036854775808\".parse_integer();\n",
     );
     let src = format!(
-        "{LIMITS}procedure main(void) {{\n{decls}{body}    start context_s if small__count_i_n is null {{\n        write_output(\"null\\n\");\n        leave context_s;\n    }} end context_s;\n    return;\n}}\n"
+        "{LIMITS}procedure main(void) {{\n{decls}{body}    start context_s if small__count_i_n is null {{\n        write_output(\"null\\n\");\n        leave context_s;\n    }} end context_s;\n    return;\n}} end main;\n"
     );
     out.push_str("null\n");
     assert_eq!(run(&src), Ok(out));
@@ -447,7 +447,7 @@ procedure main(void) {
     k__kilometres_i := (d__metres_i + 1_500__metres_i).round_nearest_even();
     write_output(\"{d__metres_i} {k__kilometres_i} {a__count_i} {lo__count_i} {hi__count_i}\\n\");
     return;
-}
+} end main;
 ";
     let d = crate::front_end_with(src, &recipe).1;
     assert!(d.is_empty(), "{d:#?}");
@@ -466,7 +466,7 @@ fn a_range_question_mark_local_takes_128_bits_from_what_is_stored() {
     total__count_i := n__count_i * 100_000_000_000_000_000_000__count_i;
     write_output(\"{{total__count_i}}\\n\");
     return;
-}}
+}} end main;
 "
     );
     assert!(diags(&src).is_empty(), "{:#?}", diags(&src));
@@ -485,11 +485,11 @@ constant LIMIT__COUNT_I := 170_141_183_460_469_231_731_687_303_715_884_105_727__
 
 function same__count_i(x__count_i range 0 .. LIMIT__COUNT_I) range 0 .. LIMIT__COUNT_I {
     return x__count_i;
-}
+} end same__count_i;
 
 function square__count_i(a__count_i range 0 .. MAX__COUNT_I) range 0 .. LIMIT__COUNT_I {
     return a__count_i * a__count_i;
-}
+} end square__count_i;
 
 procedure main(void) {
     variable a__count_i range 0 .. MAX__COUNT_I := MAX__COUNT_I;
@@ -502,7 +502,7 @@ procedure main(void) {
     write_output(\"{same__count_i(a__count_i * 4__count_i)}\\n\");
     write_output(\"{a__count_i.same__count_i()}\\n\");
     return;
-}
+} end main;
 ";
     assert!(diags(src).is_empty(), "{:#?}", diags(src));
     let m = i128::from(i64::MAX);
@@ -560,7 +560,7 @@ fn to_float_of_a_128_bit_number_rounds_once_to_nearest_even() {
     for k in 0..vals.len() {
         src += &format!("    write_output(\"{{to_float(N{k}__COUNT_I):exact}}\\n\");\n");
     }
-    src += "    return;\n}\n";
+    src += "    return;\n} end main;\n";
     let want: String = vals
         .iter()
         .map(|&v| {
@@ -582,7 +582,7 @@ fn to_float_of_a_128_bit_number_rounds_once_to_nearest_even() {
     constant X__VOLTS_F := to_float(N__VOLTS_I);
     write_output(\"{{X__VOLTS_F:exact}}\\n\");
     return;
-}}
+}} end main;
 ",
         named((1 << 100) + (1 << 75)).replace("count", "volts")
     );
@@ -606,7 +606,7 @@ fn where_64_bits_are_needed_a_128_bit_number_is_l0839() {
     variable b__bits8 := 0x1;
 {body}
     return;
-}}
+}} end main;
 "
         )
     };
@@ -636,7 +636,7 @@ fn a_record_field_of_128_bits_reads_back_from_the_ir_text() {
     };
     write_output(\"{l__ledger.total__count_i}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(
         run_in(&recipe, src, "main", ".".into()),
@@ -680,7 +680,7 @@ fn a_128_bit_number_shows_in_text_and_orders_a_set_of_records() {
         restart loop_each;
     }} end loop_each;
     return;
-}}
+}} end main;
 "
     );
     let d = crate::front_end_with(&src, &recipe).1;
@@ -774,7 +774,7 @@ fn a_128_bit_unit_conversion_is_exact_inside() {
     b54__absolute_kelvin_i := a5__celsius_i.round_nearest_even();
     write_output(\"{b50__absolute_kelvin_i} {b51__absolute_kelvin_i} {b52__absolute_kelvin_i} {b53__absolute_kelvin_i} {b54__absolute_kelvin_i}\\n\");
     return;
-}
+} end main;
 ";
     let d = crate::front_end_with(src, &recipe).1;
     assert!(d.is_empty(), "{d:#?}");
@@ -827,7 +827,7 @@ procedure main(void) {
     write_output(\"\\n\");
     total__metres_q := total__metres_q * 2__count_i;
     return;
-}
+} end main;
 ";
     let units = crate::Recipe {
         file: "units.recipe".into(),
@@ -880,7 +880,7 @@ fn products_quotients_and_comparisons_agree_inline_and_in_routines() {
     }} end context_eq;
     write_output(\"{{p__count_i}} {{q__count_i}} {{r__count_i}} {{flags__count_i}} {{minimum(a__count_i, b__count_i)}} {{maximum(a__count_i, b__count_i)}}\\n\");
     return;
-}}
+}} end show;
 
 procedure main(void) {{
     show(9_223_372_036_854_775_807__count_i, 9_223_372_036_854_775_807__count_i);
@@ -895,7 +895,7 @@ procedure main(void) {{
     show(17__count_i, -5__count_i);
     show(-9_223_372_036_854_775_808__count_i, 1__count_i);
     return;
-}}
+}} end main;
 "
     );
     assert_eq!(

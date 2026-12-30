@@ -12,12 +12,12 @@ function command_name_end__count_i(word__byte[]) range 0 .. 65_536__count_i {
         restart loop_scan;
     } end loop_scan;
     return word__byte.capacity();
-}
+} end command_name_end__count_i;
 
 // Whether the byte is a decimal digit.
 function command_digit__flag(byte__byte) {
     return (to_count(byte__byte) >= character_code("0")) and (to_count(byte__byte) <= character_code("9"));
-}
+} end command_digit__flag;
 
 // What a word is, as GNU's getopt reads it: 0 a positional word (one that
 // doesn't start with `-`, `-` alone, any word after `--`, and with
@@ -38,7 +38,7 @@ function command_word_kind__count_i(word__byte[], ended__flag, obsolete__flag, n
     return 1__count_i if word__byte[first + 1__count_i] != to_byte("-");
     return 2__count_i if word__byte.capacity() == 2__count_i;
     return 3__count_i;
-}
+} end command_word_kind__count_i;
 
 // Whether the name in the word, after `--` and up to `end__count_i`,
 // starts the option name `name__text`.
@@ -49,13 +49,13 @@ function command_starts_name__flag(word__byte[], end__count_i range 0 .. 65_536_
         restart loop_compare;
     } end loop_compare;
     return true;
-}
+} end command_starts_name__flag;
 
 // The action a table of actions holds at `at__count_i`: each is a
 // character, `0` for the first action, `1` for the next, and on.
 function command_action_at__count_i(actions__text[], at__count_i range 0 .. 255__count_i) range 0 .. 75__count_i {
     return character_code(actions__text[first + at__count_i]) - character_code("0");
-}
+} end command_action_at__count_i;
 
 // The long option a word names: its position in `names__text` (each name
 // followed by a space), counting from 0; -1 if no name starts with the
@@ -87,7 +87,7 @@ function command_long_match__count_i(word__byte[], names__text[], actions__text[
     } end loop_names;
     return -2__count_i if ambiguous__flag;
     return found__count_i;
-}
+} end command_long_match__count_i;
 
 // The action of an option letter: its position's action in `actions__text`,
 // or -1 if no option has the letter.
@@ -97,7 +97,7 @@ function command_short_action__count_i(letter__byte, letters__text[], actions__t
         restart loop_letters;
     } end loop_letters;
     return -1__count_i;
-}
+} end command_short_action__count_i;
 
 // A whole number written in decimal, with an optional sign: `5`, `+5`,
 // `-12`. Null if the word holds anything else, or more than 18 digits'
@@ -122,7 +122,7 @@ function command_number__count_i_n(word__byte[]) range -999_999_999_999_999_999_
     } end loop_digits;
     return 0 - value__count_i if negative__flag;
     return value__count_i;
-}
+} end command_number__count_i_n;
 
 // Whether GNU writes the byte unquoted in a name: a letter, a digit, or
 // one of `%+,-./:=@^_`.
@@ -133,7 +133,7 @@ function command_unquoted__flag(byte__byte) {
         restart loop_punctuation;
     } end loop_punctuation;
     return safe__flag;
-}
+} end command_unquoted__flag;
 
 // Writes a word as GNU's `quote` writes it in the C locale: in single
 // quotes, or in double quotes if it holds a single quote.
@@ -156,7 +156,7 @@ procedure command_write_quoted(word__byte[]) {
     }
     end context_quote;
     return;
-}
+} end command_write_quoted;
 
 // Writes the line GNU writes after a usage error.
 procedure command_write_try(program__text[]) {
@@ -164,7 +164,7 @@ procedure command_write_try(program__text[]) {
     write_error(program__text);
     write_error(" --help' for more information.\n");
     return;
-}
+} end command_write_try;
 
 // "PROGRAM: invalid option -- 'x'", then the line `command_write_try` writes.
 procedure command_write_invalid_option(program__text[], letter__byte) {
@@ -174,7 +174,7 @@ procedure command_write_invalid_option(program__text[], letter__byte) {
     write_error("'\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_invalid_option;
 
 // "PROGRAM: option requires an argument -- 'n'", then the line
 // `command_write_try` writes.
@@ -185,7 +185,7 @@ procedure command_write_missing_letter(program__text[], letter__byte) {
     write_error("'\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_missing_letter;
 
 // "PROGRAM: unrecognized option '--name'" (the whole word), then the line
 // `command_write_try` writes.
@@ -196,7 +196,7 @@ procedure command_write_unrecognized(program__text[], word__byte[]) {
     write_error("'\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_unrecognized;
 
 // Writes the name at position `option__count_i` of `names__text`.
 procedure command_write_long_name(names__text[], option__count_i range 0 .. 255__count_i) {
@@ -214,7 +214,7 @@ procedure command_write_long_name(names__text[], option__count_i range 0 .. 255_
         restart loop_names;
     } end loop_names;
     return;
-}
+} end command_write_long_name;
 
 // "PROGRAM: option '--lines' PROBLEM" for the long option at position
 // `option__count_i`, then the line `command_write_try` writes. GNU's
@@ -228,7 +228,7 @@ procedure command_write_long_problem(program__text[], names__text[], option__cou
     write_error("\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_long_problem;
 
 // "PROGRAM: option '--v' is ambiguous; possibilities: '--verbose'
 // '--version'", then the line `command_write_try` writes.
@@ -254,7 +254,7 @@ procedure command_write_ambiguous(program__text[], word__byte[], names__text[]) 
     write_error("\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_ambiguous;
 
 // "PROGRAM: MESSAGE: 'VALUE'", as GNU reports a value that doesn't read
 // or fit ("head: invalid number of lines: 'x'"), with no second line.
@@ -266,7 +266,7 @@ procedure command_write_invalid_value(program__text[], message__text[], word__by
     command_write_quoted(word__byte);
     write_error("\n");
     return;
-}
+} end command_write_invalid_value;
 
 // "PROGRAM: MESSAGE", then the line `command_write_try` writes: a usage
 // error with no word to quote ("missing operand").
@@ -277,7 +277,7 @@ procedure command_write_usage(program__text[], message__text[]) {
     write_error("\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_usage;
 
 // "PROGRAM: extra operand 'x'", then the line `command_write_try` writes.
 procedure command_write_extra(program__text[], word__byte[]) {
@@ -287,4 +287,4 @@ procedure command_write_extra(program__text[], word__byte[]) {
     write_error("\n");
     command_write_try(program__text);
     return;
-}
+} end command_write_extra;

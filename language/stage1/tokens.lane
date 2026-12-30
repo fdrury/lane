@@ -112,14 +112,14 @@ procedure write_value_byte(code__count_i range 0 .. 255__count_i) {
         leave context_byte;
     } end context_byte;
     return;
-}
+} end write_value_byte;
 
 // Whether a byte is a letter.
 function letter__flag(byte__byte) {
     constant CODE__COUNT_I := to_count(byte__byte);
     return ((CODE__COUNT_I >= character_code("a")) and (CODE__COUNT_I <= character_code("z")))
             or ((CODE__COUNT_I >= character_code("A")) and (CODE__COUNT_I <= character_code("Z")));
-}
+} end letter__flag;
 
 // How much of a number token is its number: up to a named number's
 // name, `__` and a letter (`1__count_i` is 1, then its name, LN-1144), as
@@ -137,7 +137,7 @@ function number_length__count_i(source__byte[], start__count_i range 0 .. SOURCE
         return length__count_i;
     } end loop_bytes;
     return length__count_i;
-}
+} end number_length__count_i;
 
 // A name's bytes in small letters.
 procedure write_small(name__byte[]) {
@@ -151,7 +151,7 @@ procedure write_small(name__byte[]) {
         restart loop_bytes;
     } end loop_bytes;
     return;
-}
+} end write_small;
 
 // A whole number written in binary or hex and named (LN-994, LN-1144):
 // its value in decimal, then its name, as stage 0 lists it; one stage 0
@@ -177,7 +177,7 @@ procedure write_code(source__byte[], token__token) {
             .. first + START__COUNT_I + (LENGTH__COUNT_I - 1__count_i)]);
     write_output("\n");
     return;
-}
+} end write_code;
 
 // A number's digits, without `_`, and without a float's `f`. A float's
 // exponent shows its sign, `+` where none is written (`1.0e300f` is
@@ -219,7 +219,7 @@ procedure write_digits(source__byte[], token__token) {
     } end context_name;
     write_output("\n");
     return;
-}
+} end write_digits;
 
 // A bit pattern's value in hex, small letters, with no leading zeros.
 procedure write_bits(value__bits64) {
@@ -238,7 +238,7 @@ procedure write_bits(value__bits64) {
     } end loop_nibbles;
     write_output("\n");
     return;
-}
+} end write_bits;
 
 // A hole's call, element, or field of one (LN-1240), as written, then any
 // format's name, each with the line and column it starts at:
@@ -262,7 +262,7 @@ procedure write_value_hole(source__byte[], piece__text_step) {
     } end context_format;
     write_output("}}");
     return;
-}
+} end write_value_hole;
 
 // Whether a hole holds a bracket: a call or an element, not a path.
 function bracketed__flag(inner__byte[]) {
@@ -271,7 +271,7 @@ function bracketed__flag(inner__byte[]) {
         restart loop_bytes;
     } end loop_bytes;
     return false;
-}
+} end bracketed__flag;
 
 // A hole: each name of its path, then any format's name, each with the
 // line and column it starts at.
@@ -307,7 +307,7 @@ procedure write_hole(source__byte[], piece__text_step) {
     } end loop_bytes;
     write_output("}}");
     return;
-}
+} end write_hole;
 
 // A text literal's value, or, with holes, its parts: each run of
 // characters quoted, and each hole.
@@ -372,7 +372,7 @@ procedure write_text(source__byte[], token__token, holes__flag) {
     } end context_end;
     write_output("\n");
     return;
-}
+} end write_text;
 
 // One token's line of the listing.
 procedure write_token(source__byte[], token__token) {
@@ -454,7 +454,7 @@ procedure write_token(source__byte[], token__token) {
         }
     } end context_kind;
     return;
-}
+} end write_token;
 
 // Lexes the source into fixed arrays of tokens and comment lines, then
 // lists them. A file with more of either than the arrays hold is
@@ -503,7 +503,7 @@ procedure lexed__tokens_status(source__byte[]) {
         restart loop_comments;
     } end loop_comments;
     return LISTED__TOKENS_STATUS;
-}
+} end lexed__tokens_status;
 
 // Reads the file named `name__byte` whole, a chunk at a time, then lexes
 // and lists it.
@@ -545,7 +545,7 @@ procedure from_file__tokens_status(name__byte[]) {
         }
     } end context_open;
     return lexed__tokens_status(source__byte[first .. first + (size__count_i - 1__count_i)]);
-}
+} end from_file__tokens_status;
 
 procedure tokens__tokens_status(void) {
     start context_usage if argument_count() != 1__count_i {
@@ -553,4 +553,4 @@ procedure tokens__tokens_status(void) {
         return USAGE__TOKENS_STATUS;
     } end context_usage;
     return from_file__tokens_status(argument(0));
-}
+} end tokens__tokens_status;

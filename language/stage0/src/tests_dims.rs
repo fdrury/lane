@@ -62,7 +62,7 @@ function total__count_i(block__count_i[row:, column:] range 0 .. 99__count_i) ra
         restart loop_rows;
     } end loop_rows;
     return sum__count_i;
-}
+} end total__count_i;
 
 // The sum of a row or a column: one dimension, so no names.
 function line_total__count_i(line__count_i[] range 0 .. 99__count_i) range 0 .. 10_000__count_i {
@@ -72,7 +72,7 @@ function line_total__count_i(line__count_i[] range 0 .. 99__count_i) range 0 .. 
         restart loop_cells;
     } end loop_cells;
     return sum__count_i;
-}
+} end line_total__count_i;
 
 // A grid whose cell is its row times 10 plus its column; its result's
 // dimensions are named after the array it returns.
@@ -87,7 +87,7 @@ function made_grid__count_i(void) range 0 .. 99__count_i {
         restart loop_rows;
     } end loop_rows;
     return made__count_i;
-}
+} end made_grid__count_i;
 
 procedure main(void) {
     constant GRID__COUNT_I := made_grid__count_i();
@@ -142,7 +142,7 @@ procedure main(void) {
     } end loop_walk;
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 pub(crate) const NAMED_DIMENSIONS_OUTPUT: &str = "rows 3, columns 4
@@ -289,7 +289,7 @@ fn every_dimension_is_named_in_declaration_order() {
 fn arguments_name_their_parameters_dimensions() {
     let program = |param: &str, body: &str| {
         format!(
-            "function first__count_i(grid__count_i{param} range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3__count_i, x: 4__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable n__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}}\n"
+            "function first__count_i(grid__count_i{param} range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}} end first__count_i;\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3__count_i, x: 4__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable n__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}} end main;\n"
         )
     };
     assert!(codes(&program(
@@ -392,16 +392,16 @@ function total__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) ran
         restart loop_rows;
     } end loop_rows;
     return sum__count_i;
-}
+} end total__count_i;
 function corner__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
     return grid__count_i[row: first, column: last];
-}
+} end corner__count_i;
 function rows__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 99__count_i {
     return grid__count_i.row.capacity();
-}
+} end rows__count_i;
 function second_row__count_i(grid__count_i[row:, column:] range 0 .. 99__count_i) range 0 .. 9_999__count_i {
     return total__count_i(grid__count_i[row: first + 1__count_i .. first + 1__count_i, column: all]);
-}
+} end second_row__count_i;
 procedure main(void) {
     variable g__count_i[x: 2__count_i, y: 3__count_i] range 0 .. 99__count_i := { all := 1__count_i };
     g__count_i[x: first, y: last] := TWO__COUNT_I;
@@ -419,7 +419,7 @@ procedure main(void) {
     write_output(\"{second_row__count_i(g__count_i[y is row, x is column])}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
@@ -430,16 +430,16 @@ pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
 pub(crate) const TURNED_EMPTY_VIEW: &str = "constant TWO__COUNT_I := 2__count_i;
 function second__count_i(g__count_i[a:, b:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return g__count_i.b.capacity();
-}
+} end second__count_i;
 function turned__count_i(grid__count_i[row:, column:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return second__count_i(grid__count_i[row is b, column is a]);
-}
+} end turned__count_i;
 procedure main(void) {
     variable g__count_i[row: 3__count_i, column: 2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     write_output(\"{turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I .. last])}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -459,7 +459,7 @@ fn mapped_dimensions_run_the_same_on_every_engine() {
 fn a_mapping_maps_every_dimension_as_an_argument() {
     let program = |arg: &str| {
         format!(
-            "function first__count_i(grid__count_i[row:, column:] range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable n__count_i range 0 .. 9__count_i := 0;\n    n__count_i := first__count_i({arg});\n    return;\n}}\n"
+            "function first__count_i(grid__count_i[row:, column:] range 0 .. 9__count_i) range 0 .. 9__count_i {{\n    return 0;\n}} end first__count_i;\nprocedure main(void) {{\n{GRID}    variable n__count_i range 0 .. 9__count_i := 0;\n    n__count_i := first__count_i({arg});\n    return;\n}} end main;\n"
         )
     };
     assert!(codes(&program("grid__count_i[x is row, y is column]")).is_empty());

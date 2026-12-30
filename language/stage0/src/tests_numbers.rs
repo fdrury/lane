@@ -118,13 +118,13 @@ pub(crate) fn division_program() -> (String, String) {
     let mut src = format!(
         "constant DIVIDENDS__COUNT_I := {{\n{dividends}}};\nconstant DIVISORS__COUNT_I := {{\n{divisors}}};\n\nprocedure main(void) {{\n    start loop_each for dividend__count_i in DIVIDENDS__COUNT_I {{\n        show(dividend__count_i, DIVISORS__COUNT_I[first + loop_each.restarts()]);\n        restart loop_each;\n    }} end loop_each;\n"
     );
-    src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, d__count_i range -4__count_i .. 4__count_i) {\n");
+    src.push_str("    return;\n} end main;\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, d__count_i range -4__count_i .. 4__count_i) {\n");
     for m in METHODS {
         src.push_str(&format!(
             "    start context_{m} {{\n        constant ROUNDED__COUNT_I := (p__count_i / d__count_i).{m}();\n        write_output(\"{{ROUNDED__COUNT_I}}\\n\");\n        leave context_{m};\n    }} end context_{m};\n"
         ));
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end show;\n");
     (src, out)
 }
 
@@ -159,7 +159,7 @@ pub(crate) fn conversion_program() -> (String, String) {
     let mut src = format!(
         "constant HALF_LENGTHS__HALF_METRES_I := {{\n{halves}}};\nconstant FOOT_LENGTHS__FEET_I := {{\n{feet}}};\n\nprocedure main(void) {{\n    start loop_halves for h__half_metres_i in HALF_LENGTHS__HALF_METRES_I {{\n        from_half(h__half_metres_i);\n        restart loop_halves;\n    }} end loop_halves;\n    start loop_feet for f__feet_i in FOOT_LENGTHS__FEET_I {{\n        from_feet(f__feet_i);\n        restart loop_feet;\n    }} end loop_feet;\n"
     );
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end main;\n");
     for (unit, name) in [("half", "h__half_metres_i"), ("feet", "f__feet_i")] {
         let named = &name[1..];
         src.push_str(&format!(
@@ -170,7 +170,7 @@ pub(crate) fn conversion_program() -> (String, String) {
                 "    m__metres_i := {name}.{m}();\n    write_output(\"{{m__metres_i}}\\n\");\n"
             ));
         }
-        src.push_str("    return;\n}\n");
+        src.push_str(&format!("    return;\n}} end from_{unit};\n"));
     }
     (src, out)
 }
@@ -279,7 +279,7 @@ fn a_division_says_how_it_rounds_unless_proved_exact() {
     )
     .is_empty());
     assert!(
-        codes("variable a__count_i[(10__count_i / 3__count_i).round_toward_positive()] range 0 .. 9__count_i := { all := 0 };\nprocedure main(void) {\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    return;\n}\n")
+        codes("variable a__count_i[(10__count_i / 3__count_i).round_toward_positive()] range 0 .. 9__count_i := { all := 0 };\nprocedure main(void) {\n    write_output(\"{a__count_i.capacity()}\");\n    write_output(\"\\n\");\n    return;\n} end main;\n")
             .is_empty()
     );
     assert_eq!(
@@ -333,7 +333,10 @@ fn rounding_methods_have_their_new_names() {
         assert_eq!(d[0].message, format!("`{old}` is now `{new}`"));
     }
     // They are built-in names, which nothing may declare.
-    assert!(codes("procedure round_toward_zero(void) {\n    return;\n}\n").contains(&"L0604"));
+    assert!(
+        codes("procedure round_toward_zero(void) {\n    return;\n} end round_toward_zero;\n")
+            .contains(&"L0604")
+    );
     assert!(crate::diag::explain("L0717").is_some());
     assert!(crate::diag::explain("L0718").is_some());
 }
@@ -483,7 +486,7 @@ procedure main(void) {
         leave context_code;
     } end context_code;
     return;
-}
+} end main;
 "#;
     assert_eq!(codes(src), Vec::<&str>::new(), "{:?}", diags(src));
     assert_eq!(run(src).unwrap(), "4095 255 4095 0\nnot available\n");
@@ -496,7 +499,7 @@ constant BITS__COUNT_I := 0b1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_
 procedure main(void) {
     write_output("{TOP__COUNT_I} {WORD__COUNT_I} {BITS__COUNT_I}\n");
     return;
-}
+} end main;
 "#;
     assert_eq!(codes(largest), Vec::<&str>::new(), "{:?}", diags(largest));
     assert_eq!(
@@ -515,7 +518,7 @@ procedure main(void) {
     // A bare one carries its name (LN-1144), named in the variable's
     // unit.
     let d = diags(
-        "procedure main(void) {\n    variable code__count_i range ? := 0xFFF;\n    return;\n}\n",
+        "procedure main(void) {\n    variable code__count_i range ? := 0xFFF;\n    return;\n} end main;\n",
     );
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0311"]);
     assert!(d[0].message.starts_with("`0xFFF`"), "{}", d[0].message);
@@ -530,7 +533,7 @@ procedure main(void) {
     // Not in an assignment: there it is a bit pattern (L0834), and the
     // help says where a whole number may take one.
     let d = diags(
-        "procedure main(void) {\n    variable x__count_i range ? := 0;\n    x__count_i := 0x1;\n    write_output(\"{x__count_i}\\n\");\n    return;\n}\n",
+        "procedure main(void) {\n    variable x__count_i range ? := 0;\n    x__count_i := 0x1;\n    write_output(\"{x__count_i}\\n\");\n    return;\n} end main;\n",
     );
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0834"]);
     assert!(
@@ -556,7 +559,7 @@ fn a_decimal_beyond_a_whole_number_is_an_error_when_checking() {
 procedure main(void) {{
     write_output("{{BIG__COUNT_I}}");
     return;
-}}
+}} end main;
 "#
         )
     };
@@ -616,7 +619,7 @@ procedure main(void) {{
     }
     // A range's bound too, reported once.
     let d = diags(
-        "procedure main(void) {\n    variable n__count_i range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999__count_i := 0;\n    return;\n}\n",
+        "procedure main(void) {\n    variable n__count_i range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999__count_i := 0;\n    return;\n} end main;\n",
     );
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),

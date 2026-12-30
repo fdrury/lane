@@ -142,7 +142,7 @@ const GIVEN: &[(&str, &str, &str, &str, &str)] = &[
         "L0852",
         "constant HASH__TEXT := md5_hex__text(input__text);",
         "",
-        "function md5_hex__text(input__text[]) {\n    return \"0123456789abcdef0123456789abcdef\";\n}\n",
+        "function md5_hex__text(input__text[]) {\n    return \"0123456789abcdef0123456789abcdef\";\n} end md5_hex__text;\n",
         "variable input__text[8__count_i] := \"abc\";",
     ),
     (
@@ -459,7 +459,7 @@ fn program(code: &str, place: Place, text: &str) -> (String, String) {
             s.push_str(l);
             s.push('\n');
         }
-        s.push_str("    return;\n}\n");
+        s.push_str("    return;\n} end main;\n");
         s
     };
     match place {

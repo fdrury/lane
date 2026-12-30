@@ -30,7 +30,7 @@ const RUN_ONLY: &str = "constant END__RELEASE_MICROSECONDS_I := 1_000__release_m
 procedure scenario(void) {
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
 
 /// A project in a folder of its own: the bakery (after the program
@@ -139,7 +139,7 @@ procedure sensed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
         speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     publish(speed__rpm_i_shared, latest(raw__rpm_i_shared));
     return;
-}
+} end sensed;
 
 procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
         speed__rpm_i_shared range 0 .. 9_000__rpm_i) range 0 .. 1_000__count_i {
@@ -147,7 +147,7 @@ procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: job {old__count_i} sees {SPEED__RPM_I}\\n\");
     return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
-}
+} end controlled__count_i;
 ";
 
 #[test]
@@ -172,7 +172,7 @@ procedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     publish(raw__rpm_i_shared, HIGH__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
     let t = tested("let-test", PIPE_BAKERY, PIPE, scenario);
     // The sensor's job at 0 reads 700 at once (the scenario writes from
@@ -227,7 +227,7 @@ task logger {
     send(faults__fault_kind_channel, FAST__FAULT_KIND);
     send(faults__fault_kind_channel, SLOW__FAULT_KIND);
     return;
-}
+} end noise;
 
 procedure logged(fault__fault_kind, faults__fault_kind_channel) {
     constant LOST__COUNT_I := faults__fault_kind_channel.dropped();
@@ -243,7 +243,7 @@ procedure logged(fault__fault_kind, faults__fault_kind_channel) {
         }
     } end context_kind;
     return;
-}
+} end logged;
 ";
     let l = load("drop", bakery, source);
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
@@ -318,18 +318,18 @@ procedure counted__count_i(old__count_i range 0 .. 1_000__count_i,
     publish(seen__count_i_shared, NEW__COUNT_I);
     send(faults__fault_kind_channel, SLOW__FAULT_KIND);
     return NEW__COUNT_I;
-}
+} end counted__count_i;
 
 procedure read(seen__count_i_shared range 0 .. 1_000__count_i) {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     constant SEEN__COUNT_I := latest(seen__count_i_shared);
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: speed {SEEN__COUNT_I}\\n\");
     return;
-}
+} end read;
 
 procedure logged(fault__fault_kind) {
     return;
-}
+} end logged;
 
 procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__task_fault) range 0 .. 1_000__count_i {
     constant NEW__COUNT_I := minimum(old__count_i + 1__count_i, MOST__COUNT_I);
@@ -359,7 +359,7 @@ procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__task_f
         }
     } end context_source;
     return NEW__COUNT_I;
-}
+} end handled__count_i;
 ";
 
 #[test]
@@ -381,7 +381,7 @@ procedure scenario(void) {
     overrun(COUNTER__TASK_PART);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
     let out = run(&tested("health-test", HEALTH_BAKERY, HEALTH, scenario)).unwrap();
     assert_eq!(
@@ -441,20 +441,20 @@ procedure counted__count_i(old__count_i range 0 .. 1_000__count_i,
     publish(seen__count_i_shared, old__count_i);
     send(faults__fault_kind_channel, SLOW__FAULT_KIND);
     return old__count_i;
-}
+} end counted__count_i;
 
 procedure read(seen__count_i_shared range 0 .. 1_000__count_i) {
     constant SEEN__COUNT_I := latest(seen__count_i_shared);
     return;
-}
+} end read;
 
 procedure logged(fault__fault_kind) {
     return;
-}
+} end logged;
 
 procedure handled__count_i(old__count_i range 0 .. 1_000__count_i, fault__fault_kind) range 0 .. 1_000__count_i {
     return old__count_i;
-}
+} end handled__count_i;
 ";
     assert_eq!(
         codes(&load("health-item", HEALTH_BAKERY, wrong)),
@@ -499,13 +499,13 @@ task logger {
 procedure counted(edges__count_i_channel range 0 .. 1_000__count_i) {
     send(edges__count_i_channel, 1__count_i);
     return;
-}
+} end counted;
 
 procedure logged__count_i(old__count_i range 0 .. 1_000__count_i, edge__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     write_output(\"{NOW__RELEASE_MICROSECONDS_I}: edge {old__count_i}\\n\");
     return minimum(old__count_i + edge__count_i, MOST__COUNT_I);
-}
+} end logged__count_i;
 ";
     let l = load("irq", bakery, source);
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
@@ -524,7 +524,7 @@ procedure scenario(void) {
     raise(EDGE__TASK_PART);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
     let t = tested("irq-test", bakery, source, scenario);
     assert_eq!(run(&t).unwrap(), "10: edge 0\n510: edge 1\n");
@@ -539,28 +539,28 @@ fn connections_are_not_values() {
         assert!(!e.is_empty(), "{body}");
         (e[0].code, e[0].message.clone())
     };
-    let (c, m) = one("stored", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    variable copy__rpm_i_shared := s__rpm_i_shared;\n    return;\n}\n");
+    let (c, m) = one("stored", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    variable copy__rpm_i_shared := s__rpm_i_shared;\n    return;\n} end p;\n");
     assert_eq!(c, "L0854", "{m}");
     let (c, m) = one(
         "func",
-        "function f__count_i(s__rpm_i_shared range 0 .. 9__rpm_i) range 0 .. 9__count_i {\n    return 0;\n}\n",
+        "function f__count_i(s__rpm_i_shared range 0 .. 9__rpm_i) range 0 .. 9__count_i {\n    return 0;\n} end f__count_i;\n",
     );
     assert_eq!(c, "L0854");
     assert!(m.contains("can't take the connection"), "{m}");
-    let (c, m) = one("compared", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i, t__rpm_i_shared range 0 .. 9__rpm_i) {\n    write_output(\"{s__rpm_i_shared}\");\n    return;\n}\n");
+    let (c, m) = one("compared", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i, t__rpm_i_shared range 0 .. 9__rpm_i) {\n    write_output(\"{s__rpm_i_shared}\");\n    return;\n} end p;\n");
     assert_eq!(c, "L0854", "{m}");
-    let (c, m) = one("latest_channel", "procedure p(c__rpm_i_channel range 0 .. 9__rpm_i) {\n    constant X__RPM_I := latest(c__rpm_i_channel);\n    write_output(X__RPM_I);\n    return;\n}\n");
+    let (c, m) = one("latest_channel", "procedure p(c__rpm_i_channel range 0 .. 9__rpm_i) {\n    constant X__RPM_I := latest(c__rpm_i_channel);\n    write_output(X__RPM_I);\n    return;\n} end p;\n");
     assert_eq!(c, "L0855");
     assert!(m.contains("takes a shared value"), "{m}");
-    let (c, m) = one("both", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    publish(s__rpm_i_shared, latest(s__rpm_i_shared));\n    return;\n}\n");
+    let (c, m) = one("both", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    publish(s__rpm_i_shared, latest(s__rpm_i_shared));\n    return;\n} end p;\n");
     assert_eq!(c, "L0855");
     assert!(m.contains("publishes and reads"), "{m}");
-    let (c, _) = one("dropped", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    write_output(s__rpm_i_shared.dropped());\n    return;\n}\n");
+    let (c, _) = one("dropped", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    write_output(s__rpm_i_shared.dropped());\n    return;\n} end p;\n");
     assert_eq!(c, "L0855");
     // Units and ranges cross with the value (R96, R22).
-    let (c, m) = one("unit", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    constant X__SECONDS_I := latest(s__rpm_i_shared);\n    write_output(X__SECONDS_I);\n    return;\n}\n");
+    let (c, m) = one("unit", "procedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    constant X__SECONDS_I := latest(s__rpm_i_shared);\n    write_output(X__SECONDS_I);\n    return;\n} end p;\n");
     assert_eq!(c, "L0713", "{m}");
-    let (c, _) = one("range", "constant BIG__RPM_I := 20__rpm_i;\nprocedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    publish(s__rpm_i_shared, BIG__RPM_I);\n    return;\n}\n");
+    let (c, _) = one("range", "constant BIG__RPM_I := 20__rpm_i;\nprocedure p(s__rpm_i_shared range 0 .. 9__rpm_i) {\n    publish(s__rpm_i_shared, BIG__RPM_I);\n    return;\n} end p;\n");
     assert_eq!(c, "L0724");
 }
 
@@ -645,7 +645,7 @@ constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
     // A connection a step writes.
     let e = bad(
         "scenario-step",
-        &format!("{head}procedure scenario(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    publish(speed__rpm_i_shared, FIVE__RPM_I);\n    run_until(END__RELEASE_MICROSECONDS_I);\n    return;\n}}\n"),
+        &format!("{head}procedure scenario(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    publish(speed__rpm_i_shared, FIVE__RPM_I);\n    run_until(END__RELEASE_MICROSECONDS_I);\n    return;\n}} end scenario;\n"),
     );
     assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(e[0].0, "L0865");
@@ -654,7 +654,7 @@ constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
     let e = bad(
         "scenario-unknown",
         &format!(
-            "{head}procedure scenario(torque__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    return;\n}}\n"
+            "{head}procedure scenario(torque__rpm_i_shared range 0 .. 9_000__rpm_i) {{\n    return;\n}} end scenario;\n"
         ),
     );
     assert!(
@@ -664,7 +664,7 @@ constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
     );
     let e = bad(
         "scenario-range",
-        &format!("{head}procedure scenario(raw__rpm_i_shared range 0 .. 10__rpm_i) {{\n    return;\n}}\n"),
+        &format!("{head}procedure scenario(raw__rpm_i_shared range 0 .. 10__rpm_i) {{\n    return;\n}} end scenario;\n"),
     );
     assert_eq!(
         e.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
@@ -674,19 +674,19 @@ constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
     // A value outside the connection's range.
     let e = bad(
         "scenario-value",
-        "constant HUGE__RPM_I := 99_999__rpm_i;\n\nprocedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i) {\n    publish(raw__rpm_i_shared, HUGE__RPM_I);\n    return;\n}\n",
+        "constant HUGE__RPM_I := 99_999__rpm_i;\n\nprocedure scenario(raw__rpm_i_shared range 0 .. 9_000__rpm_i) {\n    publish(raw__rpm_i_shared, HUGE__RPM_I);\n    return;\n} end scenario;\n",
     );
     assert!(!e.is_empty(), "a value outside the range");
     // A time that isn't a reading of the clock.
     let e = bad(
         "scenario-time",
-        "constant FIVE__SECONDS_I := 5__seconds_i;\n\nprocedure scenario(void) {\n    run_until(FIVE__SECONDS_I);\n    return;\n}\n",
+        "constant FIVE__SECONDS_I := 5__seconds_i;\n\nprocedure scenario(void) {\n    run_until(FIVE__SECONDS_I);\n    return;\n} end scenario;\n",
     );
     assert!(!e.is_empty(), "a time in seconds");
     // `raise` names an interrupt; the pipe has none.
     let e = bad(
         "scenario-raise",
-        "procedure scenario(void) {\n    raise(SENSOR__TASK_PART);\n    return;\n}\n",
+        "procedure scenario(void) {\n    raise(SENSOR__TASK_PART);\n    return;\n} end scenario;\n",
     );
     assert_eq!(e.len(), 1, "{e:#?}");
     assert!(e[0].1.contains("is not one"), "{e:#?}");
@@ -702,7 +702,7 @@ constant END__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
     // The scenario's own checks: it takes only connections.
     let e = bad(
         "scenario-signature",
-        "procedure scenario(speed__rpm_i range 0 .. 9_000__rpm_i) {\n    return;\n}\n",
+        "procedure scenario(speed__rpm_i range 0 .. 9_000__rpm_i) {\n    return;\n} end scenario;\n",
     );
     assert!(e.iter().any(|(c, _)| *c == "L0865"), "{e:#?}");
     // Running back in time stops the run.
@@ -713,7 +713,7 @@ procedure scenario(void) {
     run_until(LATE__RELEASE_MICROSECONDS_I);
     run_until(EARLY__RELEASE_MICROSECONDS_I);
     return;
-}
+} end scenario;
 ";
     let t = tested("scenario-back", PIPE_BAKERY, PIPE, back);
     let e = run(&t).unwrap_err();
@@ -733,7 +733,7 @@ procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
         leave context_seen;
     } end context_seen;
     return status__check_status;
-}
+} end scenario__check_status;
 ";
     let dir = project("scenario-status", PIPE_BAKERY, PIPE, checked);
     let bakery = std::fs::read_to_string(dir.join("lane.bakery")).unwrap();
@@ -824,13 +824,13 @@ constant TEN__COUNT_I := 10__count_i;
 
 procedure idle(void) {
     return;
-}
+} end idle;
 
 procedure busy(void) {
     constant NOW__RELEASE_MICROSECONDS_I := release_time();
     write_output(\"{NOW__RELEASE_MICROSECONDS_I} {NOW__RELEASE_MICROSECONDS_I} {NOW__RELEASE_MICROSECONDS_I}\\n\");
     return;
-}
+} end busy;
 
 procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
     variable y__count_i range 0 .. 1_000__count_i := old__count_i;
@@ -839,7 +839,7 @@ procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000
         restart loop_digits;
     } end loop_digits;
     return y__count_i;
-}
+} end spin__count_i;
 ";
     let l = load("timing", bakery, source);
     assert!(errors(&l).is_empty(), "{:#?}", l.diags);
@@ -958,7 +958,7 @@ program {program}_test {{
     constant SPEED__RPM_I := latest(speed__rpm_i_shared);
     write_output(\"{which} {{NOW__RELEASE_MICROSECONDS_I}}: {{SPEED__RPM_I}}\\n\");
     return;
-}}
+}} end sensed;
 "
         )
     };
@@ -972,7 +972,7 @@ procedure fed(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
     publish(speed__rpm_i_shared, FED_SPEED__RPM_I);
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
-}
+} end fed;
 ";
     for which in ["front", "rear"] {
         std::fs::write(
@@ -1022,7 +1022,8 @@ procedure fed(speed__rpm_i_shared range 0 .. 9_000__rpm_i) {
 /// editor does.
 #[test]
 fn a_tested_file_is_named_as_the_test_programs_own_file_is() {
-    let wrong = "procedure helper(void) {\n    x__count_i := 1__count_i;\n    return;\n}\n";
+    let wrong =
+        "procedure helper(void) {\n    x__count_i := 1__count_i;\n    return;\n} end helper;\n";
     let dir = project("tested-name", "", wrong, RUN_ONLY);
     let path = dir.join("test.lane");
     let l = crate::project::load(&path, RUN_ONLY).unwrap();

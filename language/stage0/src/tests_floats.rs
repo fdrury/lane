@@ -144,7 +144,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
         }
     }
     let mut src = format!(
-        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each;\n    return;\n}}\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;\n"
+        "constant VALUES__COUNT_F := {{\n{values}}};\n\nprocedure main(void) {{\n    start loop_each for value__count_f in VALUES__COUNT_F {{\n        show(value__count_f);\n        restart loop_each;\n    }} end loop_each;\n    return;\n}} end main;\n\nprocedure show(x__count_f) {{\n    variable n__count_i range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i := 0;\n"
     );
     for m in crate::ast::Rounding::METHODS {
         src.push_str(&format!(
@@ -152,7 +152,7 @@ fn floats_round_to_whole_numbers_by_each_method() {
             m.method()
         ));
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end show;\n");
     assert_eq!(run(&src).unwrap(), out, "{src}");
 }
 
@@ -736,7 +736,7 @@ fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
 fn a_float_takes_no_range() {
     let src = main_with("    variable x__count_f range 0 .. 1__count_i := 1.0__count_f;\n");
     assert_eq!(codes(&src), vec!["L0721"]);
-    let src = "procedure main(void) {\n    show(1.0__count_f);\n    return;\n}\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f:exact}\\n\");\n    return;\n}\n";
+    let src = "procedure main(void) {\n    show(1.0__count_f);\n    return;\n} end main;\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f:exact}\\n\");\n    return;\n} end show;\n";
     assert_eq!(run(src).unwrap(), "1.0\n");
 }
 
@@ -805,7 +805,7 @@ pub(crate) fn random_float_program() -> (String, String) {
         restart loop_each;
     } end loop_each;
     return;
-}
+} end main;
 
 procedure show(a__count_f, b__count_f) {
     variable x__count_f := a__count_f + b__count_f;
@@ -847,7 +847,7 @@ procedure show(a__count_f, b__count_f) {
             m.method()
         ));
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end show;\n");
     let mut want = String::new();
     for w in &wild {
         want.push_str(&crate::floats::show(*w));
@@ -924,7 +924,7 @@ procedure main(void) {
     } end context_q;
     write_output("{HALF__COUNT_F:exact}");
     return;
-}
+} end main;
 "#;
     assert_eq!(run(src).unwrap(), "0.5\n1.0\n0.5\nm 1.0\nq 0.5\n0.5");
 }
@@ -1015,7 +1015,7 @@ pub(crate) fn random_float32_program() -> (Vec<crate::Recipe>, String, String) {
         restart loop_each;
     } end loop_each;
     return;
-}
+} end main;
 
 procedure show(a__volts_f, b__volts_f, r__ohms_f) {
     variable x__volts_f := a__volts_f + b__volts_f;
@@ -1060,7 +1060,7 @@ procedure show(a__volts_f, b__volts_f, r__ohms_f) {
             m.method()
         ));
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end show;\n");
     let show = |x: f32| crate::floats::show(f64::from(x));
     let mut want = String::new();
     for w in &wild {

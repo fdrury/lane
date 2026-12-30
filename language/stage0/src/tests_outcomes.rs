@@ -58,7 +58,7 @@ function parsed_of__parsed(code__count_i range -1_000_000_000__count_i .. 1_000_
     return MAYBE__PARSED(null) if code__count_i == ABSENT_CODE__COUNT_I;
     return MAYBE__PARSED(TOP_SCORE__COUNT_I) if code__count_i == BEST_CODE__COUNT_I;
     return NONE__PARSED;
-}
+} end parsed_of__parsed;
 
 procedure show(item__parsed) {
     start context_show on item__parsed {
@@ -100,7 +100,7 @@ procedure show(item__parsed) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure main(void) {
     variable all__parsed[8__count_i] := { all := NOTHING__PARSED };
@@ -145,7 +145,7 @@ procedure main(void) {
         }
     } end loop_retry;
     return;
-}
+} end main;
 ";
 
 pub(crate) const OUTCOMES_OUTPUT: &str =
@@ -161,7 +161,7 @@ fn codes(src: &str) -> Vec<&'static str> {
 }
 
 fn main_with(body: &str) -> String {
-    format!("procedure main(void) {{\n    variable p__parsed := NUMBER__PARSED(1__count_i);\n{body}    return;\n}}\n")
+    format!("procedure main(void) {{\n    variable p__parsed := NUMBER__PARSED(1__count_i);\n{body}    return;\n}} end main;\n")
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn outcome_declarations_are_checked() {
             file: "bad.recipe".into(),
             source: text.into(),
         }];
-        crate::front_end_with("procedure main(void) {\n    return;\n}\n", &r)
+        crate::front_end_with("procedure main(void) {\n    return;\n} end main;\n", &r)
             .1
             .iter()
             .map(|d| d.code)
@@ -348,12 +348,12 @@ fn outcomes_are_handled_only_with_on() {
 fn an_outcome_result_is_never_discarded() {
     let src = "function try__parsed(void) {
     return NOTHING__PARSED;
-}
+} end try__parsed;
 procedure main(void) {
     null := try__parsed();
     try__parsed();
     return;
-}
+} end main;
 ";
     assert_eq!(codes(src), ["L0832", "L0612"]);
 }
@@ -425,7 +425,7 @@ function ranges_of__parsed_ranges(n__count_i range 0 .. 10__count_i) {
         restart loop_fill;
     } end loop_fill;
     return RANGES__PARSED_RANGES(found__ip_range_set);
-}
+} end ranges_of__parsed_ranges;
 
 function total__count_i(ranges__ip_range_set) range 0 .. 1_000__count_i {
     variable sum__count_i range 0 .. 1_000__count_i := 0;
@@ -434,7 +434,7 @@ function total__count_i(ranges__ip_range_set) range 0 .. 1_000__count_i {
         restart loop_each;
     } end loop_each;
     return sum__count_i;
-}
+} end total__count_i;
 
 procedure show(parsed__parsed_ranges) {
     start context_show on parsed__parsed_ranges {
@@ -448,7 +448,7 @@ procedure show(parsed__parsed_ranges) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure main(void) {
     constant THREE__COUNT_I := 3__count_i;
@@ -471,7 +471,7 @@ procedure main(void) {
     show(p__parsed_ranges);
     write_output("{kept__ip_range_set.used()} kept\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const SET_PAYLOAD_OUTPUT: &str = "3 ranges, total 15
@@ -505,7 +505,7 @@ function counted__counted(n__count_i range 0 .. 10__count_i) {
     m__character_to_count_i_map := m__character_to_count_i_map.add("a", n__count_i);
     m__character_to_count_i_map := m__character_to_count_i_map.add("b", 1__count_i);
     return WORDS__COUNTED(m__character_to_count_i_map, n__count_i);
-}
+} end counted__counted;
 
 procedure show(line__line) {
     variable has__flag := false;
@@ -533,7 +533,7 @@ procedure show(line__line) {
         }
     } end context_show;
     return;
-}
+} end show;
 
 procedure show_pair(p__pair) {
     start context_s on p__pair {
@@ -546,7 +546,7 @@ procedure show_pair(p__pair) {
         }
     } end context_s;
     return;
-}
+} end show_pair;
 
 procedure main(void) {
     constant THREE__COUNT_I := 3__count_i;
@@ -579,7 +579,7 @@ procedure main(void) {
     });
     show_pair(TWO__PAIR(big__ip_range_set));
     return;
-}
+} end main;
 "#;
 
 pub(crate) const MORE_PAYLOADS_OUTPUT: &str = "1: 2 3
@@ -622,7 +622,7 @@ fn a_collection_payload_has_its_capacity() {
         crate::front_end_with(
             "procedure main(void) {
     return;
-}
+} end main;
 ",
             &r,
         )
@@ -665,7 +665,7 @@ fn a_collection_payload_has_its_capacity() {
     let d = crate::front_end(
         "function ranges_of__count_i_set_n(n__count_i range 0 .. 9__count_i) {
     return null;
-}
+} end ranges_of__count_i_set_n;
 ",
     )
     .1;

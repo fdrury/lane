@@ -27,7 +27,7 @@ fn on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
 
 fn program_with(value: &str) -> String {
     format!(
-        "procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {value};\n    write_output(\"{{y__count_i}}\\n\");\n    return;\n}}\n"
+        "procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {value};\n    write_output(\"{{y__count_i}}\\n\");\n    return;\n}} end main;\n"
     )
 }
 
@@ -73,7 +73,7 @@ fn deep_nesting_is_one_diagnostic_not_a_crash() {
         for k in (0..300).rev() {
             body.push_str(&format!("}} end context_n{k};\n"));
         }
-        let blocks = format!("procedure main(void) {{\n{body}}}\n");
+        let blocks = format!("procedure main(void) {{\n{body}}} end main;\n");
         assert_eq!(codes(&blocks), vec!["L0120"]);
         // So do postfix steps and calls.
         let calls = format!(
@@ -99,13 +99,13 @@ fn a_chain_costs_the_passes_no_stack() {
             let chain = |term: &str, op: &str| vec![term; TERMS].join(&format!(" {op} "));
             let numbers = |op: &str| {
                 format!(
-                    "procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {};\n    write_output(\"{{y__count_i}}\");\n    return;\n}}\n",
+                    "procedure main(void) {{\n    variable x__count_i range ? := 1__count_i;\n    variable y__count_i range ? := {};\n    write_output(\"{{y__count_i}}\");\n    return;\n}} end main;\n",
                     chain("x__count_i", op)
                 )
             };
             let flags = |op: &str| {
                 format!(
-                    "procedure main(void) {{\n    variable f__flag := true;\n    variable g__flag := {};\n    start context_a if {} {{\n        write_output(\"yes\");\n        leave context_a;\n    }} end context_a;\n    return;\n}}\n",
+                    "procedure main(void) {{\n    variable f__flag := true;\n    variable g__flag := {};\n    start context_a if {} {{\n        write_output(\"yes\");\n        leave context_a;\n    }} end context_a;\n    return;\n}} end main;\n",
                     chain("f__flag", op),
                     chain("f__flag", op)
                 )
@@ -165,7 +165,7 @@ fn arrays_have_at_most_8_dimensions() {
     };
     let dims = |n: usize| {
         format!(
-            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(\"{{g__count_i.a.capacity()}}\");\n    return;\n}}\n",
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(\"{{g__count_i.a.capacity()}}\");\n    return;\n}} end main;\n",
             named(n)
         )
     };
@@ -191,7 +191,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n}\n";
+    let src = "constant N__COUNT_I := 4_294_967_296__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -201,7 +201,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n}\n";
+    let big = "constant N__COUNT_I := 65_536__count_i;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(\"{g__count_i.x.capacity()}\");\n    return;\n} end main;\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -211,13 +211,13 @@ fn arrays_have_at_most_2_to_the_27_elements() {
     // The largest allowed is accepted.
     let fits = big.replace("65_536__count_i;", "11_585__count_i;");
     assert!(codes(&fits).is_empty(), "{:?}", codes(&fits));
-    let queue = "constant N__COUNT_I := 134_217_729__count_i;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9__count_i := {};\n    write_output(\"{q__count_i_queue.used()}\");\n    return;\n}\n";
+    let queue = "constant N__COUNT_I := 134_217_729__count_i;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 .. 9__count_i := {};\n    write_output(\"{q__count_i_queue.used()}\");\n    return;\n} end main;\n";
     assert_eq!(codes(queue), vec!["L0871"]);
 }
 
 #[test]
 fn a_single_value_is_not_an_array() {
-    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2__count_i, y: 2__count_i, z: 2__count_i] range 0 .. 9__count_i := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(\"{g__count_i[x: first, y: first, z: first]}\");\n    return;\n}\n";
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2__count_i, y: 2__count_i, z: 2__count_i] range 0 .. 9__count_i := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(\"{g__count_i[x: first, y: first, z: first]}\");\n    return;\n} end main;\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0834");
@@ -232,6 +232,6 @@ fn a_single_value_is_not_an_array() {
     // Filled, it is fine; and a character is a text of one (R21).
     let filled = src.replace(":= ZERO__COUNT_I;", ":= { all := ZERO__COUNT_I };");
     assert!(codes(&filled).is_empty(), "{:?}", codes(&filled));
-    let text = "constant DASH__CHARACTER := \"-\";\nprocedure main(void) {\n    variable t__text[4__count_i] := DASH__CHARACTER;\n    write_output(t__text);\n    return;\n}\n";
+    let text = "constant DASH__CHARACTER := \"-\";\nprocedure main(void) {\n    variable t__text[4__count_i] := DASH__CHARACTER;\n    write_output(t__text);\n    return;\n} end main;\n";
     assert!(codes(text).is_empty(), "{:?}", codes(text));
 }

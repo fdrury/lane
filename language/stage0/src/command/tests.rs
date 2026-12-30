@@ -16,7 +16,7 @@ procedure write_word(label__text[], word__word) {
     write_output(word__word.bytes__byte[first .. first + (word__word.size__count_i - 1__count_i)]);
     write_output(\"]\\n\");
     return;
-}
+} end write_word;
 
 procedure main__main_status(arguments__main_command) {
     constant WIDTH__COLUMNS_I_N := arguments__main_command.width__columns_i_n;
@@ -83,7 +83,7 @@ procedure main__main_status(arguments__main_command) {
         }
     } end context_last;
     return SUCCESS__MAIN_STATUS;
-}
+} end main__main_status;
 ";
 
 const TYPES: &str = "unit columns;
@@ -470,7 +470,7 @@ command main_command {
         leave context_verbose;
     } end context_verbose;
     return SUCCESS__MAIN_STATUS;
-}
+} end main__main_status;
 ";
     let ran = agreeing(
         "numbers",
@@ -513,7 +513,7 @@ command main_command {
         restart loop_words;
     } end loop_words;
     return SUCCESS__MAIN_STATUS;
-}
+} end main__main_status;
 ";
     let ran = agreeing("raw", raw, src, &[&["-n", "--", "--help"], &[]]);
     assert_eq!(ran[0].stdout, "-n|--|--help|");
@@ -523,7 +523,7 @@ command main_command {
 /// Each problem in a declaration has its code.
 #[test]
 fn bad_declarations_are_refused() {
-    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n}\n";
+    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n} end main__main_status;\n";
     let with = |body: &str| {
         format!("command main_command {{\n    usage_status USAGE__MAIN_STATUS;\n{body}}}\n")
     };
@@ -611,7 +611,7 @@ fn bad_declarations_are_refused() {
     // No fields.
     assert_eq!(codes(&with(""), main), vec!["L1240"]);
     // The main procedure.
-    let nothing = "procedure main(arguments__main_command) {\n    return;\n}\n";
+    let nothing = "procedure main(arguments__main_command) {\n    return;\n} end main;\n";
     assert_eq!(codes(&with(quiet), nothing), vec!["L1246"]);
     // A clean one has none.
     assert!(codes(&with(quiet), main).is_empty());
@@ -621,7 +621,7 @@ fn bad_declarations_are_refused() {
 /// explanation.
 #[test]
 fn command_diagnostics_name_the_recipe_and_are_explained() {
-    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n}\n";
+    let main = "procedure main__main_status(arguments__main_command) {\n    return SUCCESS__MAIN_STATUS;\n} end main__main_status;\n";
     let (_, diags) = crate::front_end_with(
         main,
         &recipes("command main_command {\n    frobnicate \"x\";\n}\n"),

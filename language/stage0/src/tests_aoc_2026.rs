@@ -953,19 +953,49 @@ fn a_routine_ends_with_its_own_name() {
 
     let bare = "procedure solve(void) {\n    return;\n}\nprocedure main(void) {\n    solve();\n    return;\n} end main;\n";
     let d = diags(bare);
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0220"], "{d:#?}");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0220"],
+        "{d:#?}"
+    );
     assert_eq!((d[0].span.line, d[0].span.col), (3, 1));
     assert_eq!(d[0].message, "the procedure `solve` ends with `end solve;`");
-    assert!(d[0].help.as_deref().unwrap().starts_with("write `} end solve;`"), "{d:#?}");
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap()
+            .starts_with("write `} end solve;`"),
+        "{d:#?}"
+    );
 
     let other = "function twice__count_i(x__count_i range 0 .. 9__count_i) range 0 .. 18__count_i {\n    return x__count_i * 2__count_i;\n} end twice;\n";
     let d = diags(other);
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0404"], "{d:#?}");
-    assert_eq!(d[0].message, "`end twice` does not match `function twice__count_i`");
-    assert!(d[0].help.as_deref().unwrap().contains("`} end twice__count_i;`"), "{d:#?}");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0404"],
+        "{d:#?}"
+    );
+    assert_eq!(
+        d[0].message,
+        "`end twice` does not match `function twice__count_i`"
+    );
+    assert!(
+        d[0].help
+            .as_deref()
+            .unwrap()
+            .contains("`} end twice__count_i;`"),
+        "{d:#?}"
+    );
 
     let semi = "procedure solve(void) {\n    return;\n} end solve\nprocedure main(void) {\n    solve();\n    return;\n} end main;\n";
     let d = diags(semi);
-    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0219"], "{d:#?}");
-    assert!(d[0].help.as_deref().unwrap().contains("`} end solve;`"), "{d:#?}");
+    assert_eq!(
+        d.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["L0219"],
+        "{d:#?}"
+    );
+    assert!(
+        d[0].help.as_deref().unwrap().contains("`} end solve;`"),
+        "{d:#?}"
+    );
 }

@@ -918,12 +918,12 @@ mod tests {
 
 function twice__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return x__count_i * TWO__COUNT_I;
-}
+} end twice__count_i;
 
 function larger__count_i(a__count_i range 0 .. 100__count_i, b__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return twice__count_i(a__count_i) if a__count_i > b__count_i;
     return b__count_i;
-}
+} end larger__count_i;
 ",
         );
         let twice = w["twice__count_i"].clone().unwrap();
@@ -945,7 +945,7 @@ function sum__count_i(void) range 0 .. 1_000__count_i {
         restart loop_sum;
     } end loop_sum;
     return total__count_i;
-}
+} end sum__count_i;
 
 function count__count_i(void) range 0 .. 10__count_i {
     variable k__count_i range 0 .. 10__count_i := 0;
@@ -954,7 +954,7 @@ function count__count_i(void) range 0 .. 10__count_i {
         restart loop_count;
     } end loop_count;
     return k__count_i;
-}
+} end count__count_i;
 
 function spin__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 100__count_i {
     variable y__count_i range 0 .. 100__count_i := x__count_i;
@@ -963,7 +963,7 @@ function spin__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 100__count
         restart loop_spin;
     } end loop_spin;
     return y__count_i;
-}
+} end spin__count_i;
 ",
         );
         let sum = w["sum__count_i"].clone().unwrap();
@@ -988,7 +988,7 @@ function digits__count_i(x__count_i range 0 .. 1_000_000__count_i) range 0 .. 1_
         restart loop_digits;
     } end loop_digits;
     return y__count_i;
-}
+} end digits__count_i;
 ",
         );
         let why = w["digits__count_i"].clone().unwrap_err();
@@ -1090,13 +1090,13 @@ function digits__count_i(x__count_i range 0 .. 1_000_000__count_i) range 0 .. 1_
     variable t__text[10__count_i] := \"aaab\";
     return 1__count_i if t__text.find_extended(\"a*b\") is not null;
     return 0__count_i;
-}
+} end short__count_i;
 
 function long__count_i(void) range 0 .. 100__count_i {
     variable t__text[1_000__count_i] := \"aaab\";
     return 1__count_i if t__text.find_extended(\"a*b\") is not null;
     return 0__count_i;
-}
+} end long__count_i;
 
 function budget__count_i(void) range 0 .. 100__count_i {
     variable t__text[10__count_i] := \"abab\";
@@ -1112,7 +1112,7 @@ function budget__count_i(void) range 0 .. 100__count_i {
             return 2__count_i;
         }
     } end context_searched;
-}
+} end budget__count_i;
 ",
         );
         let short = w["short__count_i"].clone().unwrap();

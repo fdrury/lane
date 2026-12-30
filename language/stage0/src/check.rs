@@ -7167,7 +7167,7 @@ impl Checker {
                     "L0632",
                     callee.span,
                     "`set_exit_status` was removed: the main procedure's result is the exit status",
-                    "give the status as the main procedure's result, a choice the program declares with its exit codes: `procedure head__head_status(void) { ... return FAILED__HEAD_STATUS; }` (R122), and have helpers return theirs to it: `procedure copied__head_status(...)`",
+                    "give the status as the main procedure's result, a choice the program declares with its exit codes: `procedure head__head_status(void) { ... return FAILED__HEAD_STATUS; } end head__head_status;` (R122), and have helpers return theirs to it: `procedure copied__head_status(...)`",
                 );
                 return;
             }

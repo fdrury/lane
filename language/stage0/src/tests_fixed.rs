@@ -103,7 +103,7 @@ procedure leave_if_equal(p__metres_q range -9.0__metres_q .. 9.0__metres_q delta
     return if p__metres_q != q__metres_q;
     write_output(\"equal\\n\");
     return;
-}
+} end leave_if_equal;
 ";
     assert_eq!(
         run(&src).unwrap(),
@@ -236,7 +236,7 @@ fn checks_fail_with_decimals_on_every_engine() {
 
 function bumped__metres_q(v__metres_q range -2.0__metres_q .. 2.0__metres_q delta 0.01) range -2.0__metres_q .. 2.0__metres_q delta 0.01 {
     return v__metres_q + STEP__METRES_Q;
-}
+} end bumped__metres_q;
 ";
     let src = program(
         bump,
@@ -380,7 +380,7 @@ pub(crate) fn random_fixed_program() -> (String, String) {
         restart loop_each;
     } end loop_each;
     return;
-}
+} end main;
 
 procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b__count_q range -100.0__count_q .. 100.0__count_q delta 0.01) {
     variable x__count_q range ? delta 0.01 := a__count_q + b__count_q;
@@ -424,7 +424,7 @@ procedure show(a__count_q range -100.0__count_q .. 100.0__count_q delta 0.01, b_
 "
         ));
     }
-    src.push_str("    return;\n}\n");
+    src.push_str("    return;\n} end show;\n");
     let mut want = String::new();
     let round = |m: Rounding, p: i64, d: i64| m.divide(i128::from(p), i128::from(d)) as i64;
     for (k, &a) in xs.iter().enumerate() {
@@ -569,7 +569,7 @@ fn floats_and_fixed_point_convert_on_every_engine() {
         }
     }
     let src = format!(
-        "{consts}\nprocedure show(y__volts_f) {{\n{decls}{body}    return;\n}}\n\nprocedure main(void) {{\n{calls}    return;\n}}\n"
+        "{consts}\nprocedure show(y__volts_f) {{\n{decls}{body}    return;\n}} end show;\n\nprocedure main(void) {{\n{calls}    return;\n}} end main;\n"
     );
     let mut want = String::new();
     for (_, y) in floats {
@@ -608,7 +608,7 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
     let mut want = String::new();
     for (d, (delta, den)) in DELTAS.iter().enumerate() {
         src.push_str(&format!(
-            "procedure show{d}(x__volts_q range {} .. {} delta {delta}, a__amperes_q range {} .. {} delta {delta}) {{\n    constant F__VOLTS_F := to_float(x__volts_q);\n    constant G__AMPERES_F := to_float(a__amperes_q);\n    write_output(\"{{F__VOLTS_F:exact}} {{G__AMPERES_F:exact}}\\n\");\n    return;\n}}\n\n",
+            "procedure show{d}(x__volts_q range {} .. {} delta {delta}, a__amperes_q range {} .. {} delta {delta}) {{\n    constant F__VOLTS_F := to_float(x__volts_q);\n    constant G__AMPERES_F := to_float(a__amperes_q);\n    write_output(\"{{F__VOLTS_F:exact}} {{G__AMPERES_F:exact}}\\n\");\n    return;\n}} end show{d};\n\n",
             grouped_literal(i64::MIN, *den, "volts"),
             grouped_literal(i64::MAX, *den, "volts"),
             grouped_literal(i64::MIN, *den, "amperes"),
@@ -637,7 +637,7 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
             ));
         }
     }
-    let src = format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}}\n");
+    let src = format!("{consts}\n{src}procedure main(void) {{\n{calls}    return;\n}} end main;\n");
     assert_eq!(float_codes(&src), Vec::<&str>::new());
     assert_eq!(float_run(&src).unwrap(), want);
 }
@@ -649,7 +649,7 @@ fn fixed_point_to_a_float_rounds_once_on_every_engine() {
 fn a_float_too_large_for_fixed_point_stops() {
     let program = |y: &str, delta: &str, range: &str| {
         format!(
-            "constant INPUT__VOLTS_F := {}__volts_f;\n\nprocedure store_it(y__volts_f) {{\n    variable v__volts_q range {range} delta {delta} := 0;\n    v__volts_q := to_fixed(y__volts_f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n    return;\n}}\n\nprocedure main(void) {{\n    store_it(INPUT__VOLTS_F);\n    return;\n}}\n",
+            "constant INPUT__VOLTS_F := {}__volts_f;\n\nprocedure store_it(y__volts_f) {{\n    variable v__volts_q range {range} delta {delta} := 0;\n    v__volts_q := to_fixed(y__volts_f).round_toward_zero();\n    write_output(\"{{v__volts_q}}\\n\");\n    return;\n}} end store_it;\n\nprocedure main(void) {{\n    store_it(INPUT__VOLTS_F);\n    return;\n}} end main;\n",
             y.trim_end_matches('f')
         )
     };

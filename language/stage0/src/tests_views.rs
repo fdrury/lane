@@ -60,12 +60,12 @@ function total__count_i(block__count_i[x:, y:] range -1_000__count_i .. 1_000__c
         restart loop_rows;
     } end loop_rows;
     return sum__count_i;
-}
+} end total__count_i;
 
 // A view of a parameter that may itself be a view, passed on.
 function inner_total__count_i(block__count_i[x:, y:] range -1_000__count_i .. 1_000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
     return total__count_i(block__count_i[x: first + 1__count_i .. first + 1__count_i, y: first + 1__count_i .. last]) + block__count_i[x: last, y: last];
-}
+} end inner_total__count_i;
 
 function line_total__count_i(line__count_i[] range -1_000__count_i .. 1_000__count_i) range -1_000_000__count_i .. 1_000_000__count_i {
     variable sum__count_i range -1_000_000__count_i .. 1_000_000__count_i := 0;
@@ -74,7 +74,7 @@ function line_total__count_i(line__count_i[] range -1_000__count_i .. 1_000__cou
         restart loop_cells;
     } end loop_cells;
     return sum__count_i + line__count_i[last];
-}
+} end line_total__count_i;
 
 procedure main(void) {
     variable grid__count_i[x: HEIGHT__COUNT_I, y: WIDTH__COUNT_I] range 0 .. 100__count_i := { all := 0 };
@@ -404,7 +404,7 @@ procedure main(void) {
         leave context_shown_164;
     } end context_shown_164;
     return;
-}
+} end main;
 "#;
 
 pub(crate) const BLOCK_VIEWS_OUTPUT: &str = "{{12, 13, 14}, {22, 23, 24}}
@@ -484,7 +484,7 @@ pub(crate) const BLOCK_VIEW_WRONG_SHAPE: &str = "procedure main(void) {
     variable row__count_i[3__count_i] range ? := { all := 0 };
     grid__count_i[x: all, y: first + 1__count_i] := row__count_i;
     return;
-}
+} end main;
 ";
 
 /// A program storing into a view of a `range 0 .. 100` grid with `body`
@@ -593,17 +593,17 @@ fn block_views_are_checked() {
     );
     // An argument has its parameter's dimensions (L0411).
     assert_eq!(
-        codes("function f__count_i(x__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return 0;\n}\nprocedure main(void) {\n    variable grid__count_i[x: 4__count_i, y: 6__count_i] range ? := { all := 1__count_i };\n    write_output(f__count_i(grid__count_i[x: first .. first, y: first .. first]));\n    write_output(\"\\n\");\n    return;\n}\n"),
+        codes("function f__count_i(x__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {\n    return 0;\n} end f__count_i;\nprocedure main(void) {\n    variable grid__count_i[x: 4__count_i, y: 6__count_i] range ? := { all := 1__count_i };\n    write_output(f__count_i(grid__count_i[x: first .. first, y: first .. first]));\n    write_output(\"\\n\");\n    return;\n} end main;\n"),
         vec!["L0411"]
     );
     // Only a view of a variable's array is a place.
     assert_eq!(
-        codes("function g__count_i(void) range 0 .. 9__count_i {\n    variable cells__count_i[x: 2__count_i, y: 2__count_i] range ? := { all := 0 };\n    return cells__count_i;\n}\nprocedure main(void) {\n    g__count_i()[x: first .. first, y: first] := { all := 1__count_i };\n    return;\n}\n"),
+        codes("function g__count_i(void) range 0 .. 9__count_i {\n    variable cells__count_i[x: 2__count_i, y: 2__count_i] range ? := { all := 0 };\n    return cells__count_i;\n} end g__count_i;\nprocedure main(void) {\n    g__count_i()[x: first .. first, y: first] := { all := 1__count_i };\n    return;\n} end main;\n"),
         vec!["L0823"]
     );
     // A constant's view is read-only.
     assert_eq!(
-        codes("constant GRID__COUNT_I[x: 2__count_i, y: 2__count_i] := {\n    {\n        1__count_i,\n        2__count_i,\n    },\n    {\n        3__count_i,\n        4__count_i,\n    },\n};\nprocedure main(void) {\n    GRID__COUNT_I[x: all, y: first] := { all := 0 };\n    return;\n}\n"),
+        codes("constant GRID__COUNT_I[x: 2__count_i, y: 2__count_i] := {\n    {\n        1__count_i,\n        2__count_i,\n    },\n    {\n        3__count_i,\n        4__count_i,\n    },\n};\nprocedure main(void) {\n    GRID__COUNT_I[x: all, y: first] := { all := 0 };\n    return;\n} end main;\n"),
         vec!["L0606"]
     );
 }
@@ -616,7 +616,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     }];
     let src = |param: &str| {
         format!(
-            "function first_of__{param}(x__{param}[] range 0 .. 100__{param}) range 0 .. 100__{param} {{\n    return x__{param}[first];\n}}\nprocedure main(void) {{\n    variable grid__metres_i[x: 2__count_i, y: 3__count_i] range 0 .. 100__metres_i := {{ all := 1__metres_i }};\n    write_output(\"{{first_of__{param}(grid__metres_i[x: all, y: first + 1__count_i])}}\");\n    return;\n}}\n"
+            "function first_of__{param}(x__{param}[] range 0 .. 100__{param}) range 0 .. 100__{param} {{\n    return x__{param}[first];\n}} end first_of__{param};\nprocedure main(void) {{\n    variable grid__metres_i[x: 2__count_i, y: 3__count_i] range 0 .. 100__metres_i := {{ all := 1__metres_i }};\n    write_output(\"{{first_of__{param}(grid__metres_i[x: all, y: first + 1__count_i])}}\");\n    return;\n}} end main;\n"
         )
     };
     // A column of metres is metres.
@@ -670,16 +670,16 @@ fn views_carry_their_arrays_units_and_ranges() {
 pub(crate) const EMPTY_VIEWS: &str = r#"constant THREE__COUNT_I := 3__count_i;
 function count__count_i(column__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return column__count_i.capacity();
-}
+} end count__count_i;
 function columns__count_i(grid__count_i[row:, col:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return grid__count_i.col.capacity();
-}
+} end columns__count_i;
 function first_column__count_i(grid__count_i[row:, col:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return count__count_i(grid__count_i[row: all, col: first]);
-}
+} end first_column__count_i;
 function last_column__count_i(grid__count_i[row:, col:] range 0 .. 9__count_i) range 0 .. 9__count_i {
     return count__count_i(grid__count_i[row: all, col: last]);
-}
+} end last_column__count_i;
 procedure main(void) {
     variable g__count_i[row: 3__count_i, col: 2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     write_output("{columns__count_i(g__count_i[row: first + THREE__COUNT_I .. last, col: all])}");
@@ -693,7 +693,7 @@ procedure main(void) {
     write_output("{g__count_i[row: last, col: last]}");
     write_output("\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const EMPTY_VIEWS_OUTPUT: &str = "2000\n11\n";
@@ -704,7 +704,7 @@ pub(crate) const EMPTY_VIEWS_OUTPUT: &str = "2000\n11\n";
 /// `first`. `body` is the statement using the position.
 pub(crate) fn last_in_a_later_dimension(body: &str) -> String {
     format!(
-        "constant FIVE__COUNT_I := 5__count_i;\nprocedure main(void) {{\n    variable g__count_i[row: 3__count_i, col: 2__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable at__count_i range 0 .. 9__count_i := FIVE__COUNT_I;\n    variable zero__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}}\n"
+        "constant FIVE__COUNT_I := 5__count_i;\nprocedure main(void) {{\n    variable g__count_i[row: 3__count_i, col: 2__count_i] range 0 .. 9__count_i := {{ all := 0 }};\n    variable at__count_i range 0 .. 9__count_i := FIVE__COUNT_I;\n    variable zero__count_i range 0 .. 9__count_i := 0;\n{body}    return;\n}} end main;\n"
     )
 }
 
@@ -746,7 +746,7 @@ fn last_in_a_later_dimension_reads_no_row() {
 /// as a store certain to be outside its range is L0724.
 #[test]
 fn a_view_always_past_its_array_is_a_check_error() {
-    let src = "constant LONG__COUNT_I := 2_147_483_647__count_i;\nprocedure main(void) {\n    variable xs__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    start loop_each for item__count_i in xs__count_i[first .. first + (LONG__COUNT_I - 1__count_i)] {\n        xs__count_i[first] := item__count_i;\n        restart loop_each;\n    } end loop_each;\n    return;\n}\n";
+    let src = "constant LONG__COUNT_I := 2_147_483_647__count_i;\nprocedure main(void) {\n    variable xs__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    start loop_each for item__count_i in xs__count_i[first .. first + (LONG__COUNT_I - 1__count_i)] {\n        xs__count_i[first] := item__count_i;\n        restart loop_each;\n    } end loop_each;\n    return;\n} end main;\n";
     let d = crate::front_end(src).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0726");
@@ -815,7 +815,7 @@ procedure main(void) {
     write_output("{xs__count_i[first .. first + (WIDTH__COUNT_I - 1__count_i)].sum()}");
     write_output("\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const ENDS_OUTPUT: &str = "39\n87\n81\n33\n12\n0\n0\n12\n";
@@ -901,15 +901,15 @@ variable shared__count_i[6__count_i] range 0 .. 100__count_i := { all := 1__coun
 procedure bump(void) {
     shared__count_i[first + 1__count_i] := FIFTY__COUNT_I;
     return;
-}
+} end bump;
 
 function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     return xs__count_i.sum();
-}
+} end total__count_i;
 
 function greeting__text(void) {
     return "hey there";
-}
+} end greeting__text;
 
 procedure main(void) {
     variable input__text[20__count_i] := "hello world";
@@ -947,7 +947,7 @@ procedure main(void) {
     } end loop_each;
     write_output("\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const HELD_VIEWS_OUTPUT: &str =
@@ -1011,7 +1011,7 @@ fn a_held_view_is_copied_only_when_its_array_is_written() {
     constant WORD__TEXT := input__text[first + 1__count_i .. last];
     write_output(\"{WORD__TEXT}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(held_views(read_only), vec![None]);
     let shown = ir_text(read_only);
@@ -1048,7 +1048,7 @@ procedure main(void) {
     constant WORD__TEXT := input__text[first + 1__count_i .. first + n__count_i];
     write_output(\"{WORD__TEXT}\\n\");
     return;
-}
+} end main;
 ";
     let e = errors(src);
     assert_eq!(e.len(), 1, "{e:?}");
@@ -1068,12 +1068,12 @@ fn a_held_views_copy_counts_in_stack_and_timing() {
     constant WORD__TEXT := input__text[first + 1__count_i .. last];
 {write}    write_output(\"{{WORD__TEXT}}\\n\");
     return;
-}}
+}} end held;
 
 procedure main(void) {{
     held();
     return;
-}}
+}} end main;
 "
         )
     };
@@ -1118,7 +1118,7 @@ procedure main(void) {{
 #[test]
 fn a_held_view_is_read_only() {
     let prog = |line: &str| {
-        format!("procedure main(void) {{\n    variable input__text[20__count_i] := \"hello world\";\n    constant WORD__TEXT := input__text[first + 1__count_i .. last];\n{line}    return;\n}}\n")
+        format!("procedure main(void) {{\n    variable input__text[20__count_i] := \"hello world\";\n    constant WORD__TEXT := input__text[first + 1__count_i .. last];\n{line}    return;\n}} end main;\n")
     };
     assert_eq!(
         codes(&prog("    WORD__TEXT[first] := \"x\";\n")),
@@ -1138,7 +1138,7 @@ fn a_held_view_may_be_empty() {
     xs__count_i[first] := 0;
     write_output(\"{NONE__COUNT_I.sum()}\\n\");
     return;
-}
+} end main;
 ";
     assert_eq!(
         run_in(&[], src, "main", ".".into()),
@@ -1161,7 +1161,7 @@ function ends__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 18__count
     variable copy__count_i[same as xs__count_i] range 0 .. 9__count_i := xs__count_i;
     copy__count_i[first] := 9__count_i;
     return copy__count_i[first] + copy__count_i[last];
-}
+} end ends__count_i;
 
 function shouted__count_i(line__text[]) range 0 .. 9_999__count_i
 -- requires line__text.capacity() < 20__count_i;
@@ -1169,7 +1169,7 @@ function shouted__count_i(line__text[]) range 0 .. 9_999__count_i
     variable copy__text[same as line__text] := line__text;
     copy__text[first] := "J";
     return (character_code(copy__text[first]) * 10__count_i) + copy__text.used();
-}
+} end shouted__count_i;
 
 function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 .. 99__count_i
 -- requires (grid__count_i.x.capacity() <= SIDE__COUNT_I) and (grid__count_i.y.capacity() == 3__count_i);
@@ -1177,7 +1177,7 @@ function corner__count_i(grid__count_i[x:, y:] range 0 .. 9__count_i) range 0 ..
     variable copy__count_i[same as grid__count_i] range 0 .. 9__count_i := grid__count_i;
     copy__count_i[x: last, y: last] := 7__count_i;
     return (copy__count_i[x: last, y: last] * 10__count_i) + copy__count_i.y.capacity();
-}
+} end corner__count_i;
 
 procedure main(void) {
     variable values__count_i[3__count_i] range 0 .. 9__count_i := { all := 2__count_i };
@@ -1191,7 +1191,7 @@ procedure main(void) {
     write_output("{shouted__count_i(line__text)} {line__text}\n");
     write_output("{C__COUNT_I} {LAST__COUNT_I}\n");
     return;
-}
+} end main;
 "#;
 
 pub(crate) const SAME_AS_OUTPUT: &str = "11 2\n745 hello\n73 1\n";
@@ -1216,7 +1216,7 @@ fn a_local_takes_a_parameters_shape() {
 fn a_shape_names_an_array_parameter_whose_most_is_stated() {
     let routine = |requires: &str, decl: &str| {
         format!(
-            "function f__count_i(xs__count_i[] range 0 .. 9__count_i, n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n{requires}{{\n    {decl}\n    return n__count_i;\n}}\n"
+            "function f__count_i(xs__count_i[] range 0 .. 9__count_i, n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i\n{requires}{{\n    {decl}\n    return n__count_i;\n}} end f__count_i;\n"
         )
     };
     let stated = "-- requires xs__count_i.capacity() <= 4__count_i;\n";
@@ -1241,7 +1241,7 @@ fn a_shape_names_an_array_parameter_whose_most_is_stated() {
     let equal = "-- requires xs__count_i.capacity() == 4__count_i;\n";
     assert!(codes(&routine(equal, fixed)).is_empty());
     // Text is copied by what it holds.
-    let text = "function g__count_i(line__text[]) range 0 .. 99__count_i {\n    variable copy__text[80__count_i] := line__text;\n    return copy__text.used();\n}\n";
+    let text = "function g__count_i(line__text[]) range 0 .. 99__count_i {\n    variable copy__text[80__count_i] := line__text;\n    return copy__text.used();\n} end g__count_i;\n";
     assert!(codes(text).is_empty());
 }
 

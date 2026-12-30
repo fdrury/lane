@@ -28,7 +28,7 @@ pub(crate) const PARSE_PAST_64_BITS: &str = "procedure main(void) {
     show(\"12x\");
     show(\"x\");
     return;
-}
+} end main;
 
 procedure show(t__text[]) {
     constant N__COUNT_I_N := t__text.parse_integer();
@@ -43,7 +43,7 @@ procedure show(t__text[]) {
         }
     } end context_n;
     return;
-}
+} end show;
 ";
 
 pub(crate) const PARSE_PAST_64_BITS_OUT: &str = "9223372036854775807\nnull\n-9223372036854775808\nnull\n9223372036854775807\n3\nnull\n42\n12\nnull\n";
@@ -74,7 +74,7 @@ procedure show(xs__count_i_n[] range 0 .. 9__count_i) {
         restart loop_each;
     } end loop_each;
     return;
-}
+} end show;
 
 procedure main(void) {
     variable starts__count_i_n[4__count_i] range 0 .. 9__count_i := LEG_STARTS__COUNT_I_N;
@@ -92,7 +92,7 @@ procedure main(void) {
     show(starts__count_i_n[first + 1__count_i .. first + SPAN__COUNT_I]);
     show(starts__count_i_n[last .. last]);
     return;
-}
+} end main;
 ";
 
 pub(crate) const NULLABLE_VIEWS_OUT: &str = "false\ntrue\nfalse\nnull\n3\n4\n";
@@ -105,14 +105,14 @@ pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 .. 9__c
     write_output(\"{xs__count_i[first]}\");
     write_output(\"\\n\");
     return;
-}
+} end at;
 
 procedure main(void) {
     variable x__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
     at(x__count_i[first .. first - 1__count_i]);
     at(x__count_i);
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -131,7 +131,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
     // Its elements still may be null: a parameter that holds none takes
     // neither the array nor a view of it.
     let src = format!(
-        "{}\nprocedure total(xs__count_i[] range 0 .. 9__count_i) {{\n    return;\n}}\n",
+        "{}\nprocedure total(xs__count_i[] range 0 .. 9__count_i) {{\n    return;\n}} end total;\n",
         NULLABLE_VIEWS.replace(
             "    show(starts__count_i_n[last .. last]);\n",
             "    total(starts__count_i_n[first .. first + (SPAN__COUNT_I - 1__count_i)]);\n    total(starts__count_i_n);\n"

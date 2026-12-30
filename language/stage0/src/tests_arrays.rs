@@ -34,7 +34,7 @@ const SHOW: &str =
     "procedure show(shown__count_i range -1_000_000_000__count_i .. 1_000_000_000__count_i) {
     write_output(\"{shown__count_i}\\n\");
     return;
-}
+} end show;
 ";
 
 /// `main` with `body`, the constants the programs share, and `show`.
@@ -54,12 +54,12 @@ constant LIMIT__COUNT_I := 2__count_i;
 
 function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {
     return xs__count_i.sum();
-}
+} end total__count_i;
 
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure show_flag(shown__flag) {
     start context_flag if shown__flag {
@@ -70,7 +70,7 @@ procedure show_flag(shown__flag) {
         leave context_flag;
     } end context_flag;
     return;
-}
+} end show_flag;
 
 procedure main(void) {
     variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := { all := 1__count_i };
@@ -107,7 +107,7 @@ procedure main(void) {
     show_flag(b__count_i.all_of(TWO__COUNT_I));
     show_flag(a__count_i.any_of(LIMIT__COUNT_I));
     return;
-}
+} end main;
 "#;
 
 /// What `ELEMENT_BY_ELEMENT` writes.
@@ -287,7 +287,7 @@ fn array_operations_stand_in_places() {
         "    start context_x if (a__count_i > 1__count_i) {\n        leave context_x;\n    } end context_x;\n",
     ] {
         let src = format!(
-            "function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {{\n    return xs__count_i.sum();\n}}\n{}",
+            "function total__count_i(xs__count_i[] range 0 .. 100__count_i) range 0 .. 10_000__count_i {{\n    return xs__count_i.sum();\n}} end total__count_i;\n{}",
             program(&format!(
                 "    variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := {{ all := 1__count_i }};\n{line}"
             ))
@@ -360,7 +360,7 @@ fn kinds_of_elements() {
         vec!["L0818"]
     );
     // A procedure may not take a helper's name (K18).
-    let helper = "procedure sum(void) {\n    return;\n}\n";
+    let helper = "procedure sum(void) {\n    return;\n} end sum;\n";
     assert_eq!(codes(helper), vec!["L0604"]);
 }
 
@@ -374,16 +374,16 @@ constant STEP__COUNT_I := 3__count_i;
 
 function clamped__count_i(value__count_i range 0 .. 100__count_i, limit__count_i range 0 .. 100__count_i) range 0 .. 100__count_i {
     return minimum(value__count_i, limit__count_i);
-}
+} end clamped__count_i;
 
 function doubled__count_i(value__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
     return value__count_i + value__count_i;
-}
+} end doubled__count_i;
 
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure main(void) {
     variable a__count_i[N__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
@@ -398,7 +398,7 @@ procedure main(void) {
     show(a__count_i[first + 1__count_i .. first + STEP__COUNT_I].each(doubled__count_i).sum());
     show(a__count_i.each(clamped__count_i, CAP__COUNT_I).maximum());
     return;
-}
+} end main;
 "#;
 
 /// What `EACH_ELEMENT` writes.
@@ -409,7 +409,7 @@ fn each_applies_a_function() {
     assert_eq!(run(EACH_ELEMENT).unwrap(), EACH_ELEMENT_OUTPUT);
     let with = |line: &str| {
         format!(
-            "function twice__count_i(v__count_i range 0 .. 10__count_i) range 0 .. 20__count_i {{\n    return v__count_i + v__count_i;\n}}\nprocedure note(v__count_i range 0 .. 10__count_i) {{\n    return;\n}}\n{}",
+            "function twice__count_i(v__count_i range 0 .. 10__count_i) range 0 .. 20__count_i {{\n    return v__count_i + v__count_i;\n}} end twice__count_i;\nprocedure note(v__count_i range 0 .. 10__count_i) {{\n    return;\n}} end note;\n{}",
             program(&format!(
                 "    variable a__count_i[N__COUNT_I] range 0 .. 10__count_i := {{ all := 1__count_i }};\n    variable c__count_i[N__COUNT_I] range 0 .. 20__count_i := {{ all := 1__count_i }};\n{line}"
             ))
@@ -457,7 +457,7 @@ constant COLUMNS__COUNT_I := 3__count_i;
 procedure show(shown__count_i range -1_000_000__count_i .. 1_000_000__count_i) {
     write_output("{shown__count_i}\n");
     return;
-}
+} end show;
 
 procedure main(void) {
     variable grid__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 .. 100__count_i := { all := 1__count_i };
@@ -471,7 +471,7 @@ procedure main(void) {
     show(grid__count_i.sum());
     show(other__count_i[row is x, col is y].maximum());
     return;
-}
+} end main;
 "#;
 
 /// What `RENAMED_VIEWS` writes.

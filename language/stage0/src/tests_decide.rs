@@ -61,26 +61,26 @@ constant PROBE__COUNT_I := 12__count_i;
 function digits__count_i(n__count_i range 0 .. 999__count_i) range 1__count_i .. 2__count_i {
     return 1__count_i if n__count_i < TEN__COUNT_I;
     return TWO__COUNT_I;
-}
+} end digits__count_i;
 
 function fits__count_i(key__text[], n__count_i range 0 .. 999__count_i) range 0 .. 99__count_i
 -- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return key__text.used() + digits__count_i(n__count_i);
-}
+} end fits__count_i;
 
 function outer__count_i(key__text[], n__count_i range 0 .. 999__count_i) range 0 .. 99__count_i
 -- requires (key__text.used() + digits__count_i(n__count_i)) <= LIMIT__COUNT_I;
 {
     return fits__count_i(key__text, n__count_i);
-}
+} end outer__count_i;
 
 procedure main(void) {
     variable key__text[CAP__COUNT_I] := \"abc\";
     write_output(\"{outer__count_i(key__text, PROBE__COUNT_I)}\");
     write_output(\"\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -102,13 +102,13 @@ function digit__flag(symbol__character)
 -- ensures (not digit__flag) or ((symbol__character >= \"0\") and (symbol__character <= \"9\"));
 {
     return (symbol__character >= \"0\") and (symbol__character <= \"9\");
-}
+} end digit__flag;
 
 function value__count_i(symbol__character) range 0 .. 9__count_i
 -- requires (symbol__character >= \"0\") and (symbol__character <= \"9\");
 {
     return character_code(symbol__character) - character_code(\"0\");
-}
+} end value__count_i;
 
 function width__count_i(kind__shape) range 1__count_i .. 2__count_i
 -- ensures (kind__shape != WIDE__SHAPE) or (width__count_i == WIDE__COUNT_I);
@@ -121,13 +121,13 @@ function width__count_i(kind__shape) range 1__count_i .. 2__count_i
             return WIDE__COUNT_I;
         }
     } end context_kind;
-}
+} end width__count_i;
 
 function wide_only__count_i(columns__count_i range 1__count_i .. 2__count_i) range 2__count_i .. 2__count_i
 -- requires columns__count_i == WIDE__COUNT_I;
 {
     return columns__count_i;
-}
+} end wide_only__count_i;
 
 procedure show(line__text[], kind__shape) {
     start context_first if digit__flag(line__text[first]) {
@@ -145,12 +145,12 @@ procedure show(line__text[], kind__shape) {
     } end context_kind;
     write_output(\"\\n\");
     return;
-}
+} end show;
 
 procedure main(void) {
     show(\"7x\", WIDE__SHAPE);
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -184,7 +184,7 @@ procedure main(void) {
     } end loop_count;
     write_output(\"{m__count_i}\\n\");
     return;
-}
+} end main;
 ";
 
 #[test]
@@ -245,12 +245,12 @@ function grown__bag(bag__bag)
     return bag {{
         count__count_i := bag__bag.count__count_i + 1__count_i,
     }};
-}}
+}} end grown__bag;
 
 function topped__bag(held__bag) {{
     return held__bag if held__bag.count__count_i == {guard};
     return held__bag.grown__bag();
-}}
+}} end topped__bag;
 
 procedure main(void) {{
     variable b__bag := bag {{
@@ -259,7 +259,7 @@ procedure main(void) {{
     b__bag := b__bag.topped__bag();
     write_output(\"{{b__bag.count__count_i}}\\n\");
     return;
-}}
+}} end main;
 "
         )
     };
