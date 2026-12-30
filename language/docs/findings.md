@@ -14004,7 +14004,7 @@ counts these as expected rejections.
 ## Declared commands build
 
 #### LN-1850: `argument_count()` and `argument(k)` are still there
-- Status: open
+- Status: open, in part: 8 of the 36 coreutils tools that read their words with `argument(k)` now declare their command (`head`, `tee`, and in the migration of 2026-12-30 `pwd`, `sum`, `tac`, `dirname`, `basename`, `cat`; last commit 3ec8f52). The other 28 still read them, LN-2120; the built-ins stay until they are gone
 - Source: building LN-198, 2026-12-25
 - Rules: R45, R72; LN-163, LN-198
 
@@ -14741,3 +14741,157 @@ units), `Identifier` (routines, through `Function`), `Constant`,
 Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
+
+## Coreutils command migration
+
+Found while converting coreutils to declared commands (LN-198, LN-1850),
+2026-12-30. Each tool is compared with GNU before and after; a tool with
+a case it can't keep is left on `argument(k)`.
+
+#### LN-2120: 28 coreutils tools still read their words with `argument(k)`
+- Status: open
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-163, LN-198, LN-1850, LN-1854
+
+Declared so far: `head` and `tee` (dc58ea2), and `pwd`, `sum`, `tac`,
+`dirname`, `basename`, `cat` (this migration). The 28 still on
+`argument(k)`, and why each stays as it is:
+- `tr`, `echo`: options are read only before the first word (`tr o -d`,
+  `echo a -n`), which a declared command doesn't do: LN-2121.
+- `comm`: a second, different `--output-delimiter` is an error: LN-2122.
+- `uniq`: GNU's `--c` is ambiguous, and the names it isn't built with are
+  not declared: LN-2123.
+- `wc`: its files are kept by position and read after counting: LN-2127.
+- `yes`: a word of 9000 bytes, longer than a declared word: LN-2126.
+- `fold`, `fmt`, `tail`: a digit inside a cluster (`-sb3`, `-s7`, `-3c`)
+  is GNU's old `-N` number; a declared `obsolete` is a whole word
+  (LN-1861), so these aren't declared yet: LN-2125.
+- `factor`: `-12` is an option, which LN-1861 (a) reads as a number
+  (the case `factor -12` changes).
+- `cksum`: has no options built, and `-x` must be an invalid option; with
+  no options declared, a command reads `-x` as a file (LN-1862).
+- `tsort`: its own `--help=x` handling; with no options declared, a word
+  `--help=x` is read as a file.
+- `seq`, `printf`, `test`, `[`: each parses its words in its own way (the
+  negative numbers of `seq`, the formats of `printf`, the grammar of
+  `test`); left alone, as the brief says.
+- `expr`: not touched (another agent owns it).
+- `cut`, `join`, `paste`, `expand`, `unexpand`, `nl`, `od`, `sort`,
+  `split`, `pr`, `numfmt`: an option takes a value that LN-1854 doesn't
+  build (a character as in `join -t CHAR` and `paste -d LIST`, a list of
+  numbers as in `expand -t LIST`, a named value as in `numfmt --from=si`,
+  a letter with a regex as in `nl -b p REGEX`, a bare value as in
+  `split --numeric-suffixes`), or it is an outcome option (`cut -b` with
+  `-c`/`-f`), each listed in LN-1854.
+Once the removal is possible, LN-1850 closes; the list shrinks as the
+decisions below are made.
+
+#### LN-2121: `tr` and `echo` read options only before their first word
+- Status: decision needed
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R45, LN-198, LN-1854
+
+GNU's `tr` and `echo` stop reading options at their first word: `tr o
+-d` translates `o` into `-d` (case `tr_option_set`), and `echo a -n`
+writes `a -n` (case `echo_n_later`). A declared command reads options
+anywhere before `--`, as GNU's `getopt` does for `head a.txt -n 1
+twelve.txt` and the other tools. So neither can be declared as they are. Options:
+(a) keep both on `argument(k)`, as now; (b) a clause on a command, such
+as `options before operands;`, that stops option reading at the first
+operand; (c) read options anywhere in both, which breaks the two GNU
+cases. Recommended: (b): one clause, which covers exactly the tools that
+stop early.
+
+#### LN-2122: a repeated word option that must match, as `comm`'s delimiter
+- Status: decision needed
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1854
+
+`comm --output-delimiter=x --output-delimiter=y` is GNU's error ("multiple
+output delimiters specified", case `comm_delim_twice`), while the same
+value twice is fine (`comm_delim_same`). A declared word keeps the last
+one given, so the error can't be written. Options: (a) keep `comm` on
+`argument(k)`, as now; (b) the record also gives how many times the
+option was given, so the program checks it, as it checks anything else;
+(c) a clause that says a repeated word must match. Recommended: (b): the
+program keeps its own message, and the command needs no new rule.
+
+#### LN-2123: A declared command knows only the names it declares
+- Status: decision needed
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1854, LN-1859
+
+Two problems come from the same place. First, GNU's `uniq --c` is
+ambiguous between `--count` and `--check-chars` (case `uniq_ambiguous`);
+a command that declares only `--count` accepts `--c` as `--count`.
+Second, the tools that name GNU options they don't build write "not
+supported yet" for them (`tac -r`, `comm -z`, `fold --width`); a declared
+command refuses them as invalid or unrecognized options instead. `tac -r`
+is an example: it now says `tac: invalid option -- 'r'`, where it said
+`tac: option -r is not supported yet`. No compare case holds that text,
+so the change is invisible to the comparison. Options: (a) declare each
+unbuilt GNU option with `unsupported "not supported yet"`, so the
+generated parser knows the name, is ambiguous as GNU is, and writes the
+message; (b) keep such tools on `argument(k)`. Recommended: (a).
+
+#### LN-2124: A command with no options still writes `--help` hints
+- Status: open
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R100; LN-198, LN-1862
+
+A command with no options gets no `--help` (LN-1862), so `dirname --help`
+writes `.`, the name of a file called `--help`. The usage errors that
+`dirname` and `basename` write still end "Try 'dirname --help' for more
+information.", which is false for them. Separately, `pwd --help` lists
+`[FILE]...`, the operands it ignores with a warning. The first is a real
+mismatch with GNU, where `dirname --help` prints help. Options: (a) as
+built, a hint that names `--help` only when the command has one (the
+program can't see this today); (b) give every command `--help`, so the
+hint is true and `dirname --help` matches GNU's (this changes
+`dirname --help`'s output, so its compare case would need GNU's text);
+(c) a `hidden` clause for operands a tool ignores. Recommended: (b) for
+the first, and (c) for `pwd`.
+
+#### LN-2125: A digit inside a cluster is an old-style number
+- Status: open
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1861, LN-241
+
+GNU's `fold -sb3` is `-s -b -3`, `fold -s12` is `-s -12`, `fmt -s7` is
+`-s -7`, and `tail -3c` counts from the end; the compare cases hold
+`fold -sb3`, `fold -s12`, `fmt -s7`, and `tail -3c`. LN-1861 builds `obsolete "-NUM"` for a whole
+word, `-5`, and no digit inside a cluster; so `fold`, `fmt`, and `tail`
+can't be declared yet. This was not tried against the built command,
+so it is the reading of LN-1861, not a test. Options: (a) keep the three
+on `argument(k)`; (b) an `obsolete` digit that may appear in a cluster,
+as GNU's `getopt` reads it. Recommended: (b), when the three are
+converted.
+
+#### LN-2126: A declared word is at most 4096 bytes, and `yes` needs longer
+- Status: decision needed
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1852, LN-1859
+
+LN-1859 makes a word longer than its record a usage error, and the
+records are 4096 bytes. `yes`'s compare case `yes_long` writes a line
+from a 9000-byte word, which GNU's `yes` takes; declared, that word is a
+usage error. The same limit now applies to `cat`, `dirname`, `basename`,
+and `tac`, each with a `limit` case in `compare.sh`. Options: (a) keep
+`yes` on `argument(k)`, as now; (b) a word that holds any argument's
+length, as LN-1852 (b) proposes (a `bytes` type with its size); (c) a
+larger record for the declared words. Recommended: (b), which LN-1852
+already recommends.
+
+#### LN-2127: `wc` keeps its files by position, and the list is too big to pass
+- Status: open
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R37, LN-1852
+
+`wc` keeps the position of each file in an array (`argument__count_i[]`)
+and reads the name after counting, in `write_lines`, `report`, and
+`dash__flag`. A declared list of words is an array of records of 4096
+bytes each, up to 4 MB, and a parameter is passed by value (R37), so
+handing the list to those procedures copies it each time. Options: (a)
+keep `wc` on `argument(k)`, as now; (b) views of words in arrays, as
+LN-1852 (b) proposes; (c) restructure `wc` so each file is named in the
+procedure that reads it. Recommended: (b).
