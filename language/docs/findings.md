@@ -13420,7 +13420,7 @@ now, (b) when the extension gets a `package.json` build.
 L0246.
 
 #### LN-1691: Examples still group the count after an anchor
-- Status: open
+- Status: fixed (b69685d): as the owner chose, (b): the examples of `lane explain` (L0232, L0726, L0826, L0827, L0907, L0927, L1001), `lane help` (views), the card, STARTER.md, the template and the design notes write `x[first + s + n - 1__count_i]` where the parentheses only grouped a chain of `+` and `-`, and `last - k + 1__count_i` for `last - (k - 1__count_i)`; the compiler's own helps do too: L0907's and L0827's `last` form (`x[-k]` and `x[x.capacity() - k]`), and the view L0927 and L0928 suggest (`a[first .. first + N - 1__count_i]`), a count with another operator still grouped (`last - (a * b) + 1__count_i`); L0907 also flags `x[first + x.capacity() - k]` written without parentheses, quoting the index as written (it saw only `first + (x.capacity() - k)`); programs, the tests' programs and the fuzzer's are left as they are
 - Source: building LN-1655, 2026-12-25
 - Rules: R14, R99; LN-1655
 
