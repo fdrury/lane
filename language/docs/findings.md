@@ -81,9 +81,11 @@ sits in the section where it was registered, whatever its ID):
 | Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
+| Regular expressions build | 1830-1839 | 1 | 6 | 0 | 2 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| **Total** | | **354** | **89** | **115** | **526** | **9** | **1** | **5** | **1099** |
+| Coreutils command migration | 2120-2127 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 8 |
+| Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
+| **Total** | | **361** | **101** | **115** | **528** | **9** | **1** | **5** | **1120** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
