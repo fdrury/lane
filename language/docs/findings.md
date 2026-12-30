@@ -11695,7 +11695,7 @@ member of `Task_Part` (LN-1301), not a position, and the script is gone
 (`END__RELEASE_MICROSECONDS_I`), the clock's own unit. Item 3 remains.
 
 #### LN-1360: A connection written by another program of the project
-- Status: decided (owner, 2026-12-02): (b) a `link` block names both ends and the medium; not built
+- Status: fixed in part (ae83e2a): as decided (owner, 2026-12-02), (b): a `link` block names both ends, `from:` and `to:` a program's path and its connection, and the medium's `latency` (LN-2170); both ends exist (L1360), have one name and one range, the range checked by compiling the other program (L1361, LN-2161), and the link is the reading end's one writer and the writing end's reader (L1362, L0856, L0857 met); `to: outside,` is a value only the world outside reads (LN-2163); a test program runs the other end beside the one it tests with `with:` (L1363, LN-2164). Still open: the frame (LN-2162), losses (LN-2165), stale data (LN-2167), two clocks (LN-2166), the debugger (LN-2168), and end-to-end latency in `lane timing` (LN-2169)
 - Source: concurrency build, 2026-11-30; LN-1261 (the owner: think about connections between two programs)
 - Rules: R34, R100; LN-502, LN-1262, LN-035
 
