@@ -1025,24 +1025,37 @@ Factor = Operand [ "/" Operand ] .
    positional words a program takes, which its main procedure gets as one
    record, `command head_command { ... }`. Its words (`command`,
    `summary`, `option`, `short`, and the rest) are names, not keywords
-   (LN-1860), read only here. Checked: L1240 to L1246. *)
+   (LN-1860), read only here. Checked: L1240 to L1250, L1252 to L1256. *)
 CommandDeclaration = name name "{" { CommandClause } "}" .
 
 (* A clause of a command: `summary "...";`, a line of `--help`;
    `usage_status FAILED__HEAD_STATUS;`, the status of a usage error;
-   `notes { "..."; }`, free text after the options in `--help`; or a
-   field, `option` or `positional`, its name, its range, and its clauses:
-   `option lines__count_i range 0 .. 9__count_i { short "-n"; }`. *)
+   `options before operands;` or `options none;`, where options are read
+   (LN-2140); `notes { "..."; }`, free text after the options in
+   `--help`; `unsupported { short "-z"; long "--zero-terminated"; }`, GNU's
+   names not built yet (LN-2142); or a field, `option` or `positional`,
+   its name, its range, and its clauses: `option lines__count_i range 0 ..
+   9__count_i { short "-n"; }`. The checker tells a `notes` block's lines
+   from an `unsupported` block's names. *)
 CommandClause = name ( text_literal ";"
-                     | name ( ";" | [ Range ] "{" { FieldClause } "}" )
-                     | "{" { text_literal ";" } "}" ) .
+                     | name ( ";" | name ";" | [ Range ] "{" { FieldClause } "}" )
+                     | "{" { text_literal ";" | name text_literal ";" } "}" ) .
 
 (* A clause of a field: `short "-n";`, `long "--lines";`, `help "...";`,
-   `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, or its
-   default, `default 10__count_i;`, `default BY_COUNT__HEADER_MODE;`, or
-   `default "-";`; or a member of a choice option with its own names,
-   `NEVER__HEADER_MODE { short "-q"; long "--quiet"; }`. *)
-FieldClause = name ( text_literal ";"
+   `placeholder "NUM";`, `invalid "...";`, `obsolete "-NUM";`, `missing
+   "...";` (an option that must be given, LN-2144), `conflict "...";` (an
+   outcome option given twice, LN-2146), `hidden;` (a positional
+   left out of the usage line), its default, `default 10__count_i;`,
+   `default BY_COUNT__HEADER_MODE;`, or `default "-";`, or its value when
+   written bare, `bare 32__count_i;` (LN-2143); a word other options add
+   to a list, `adds "x2" { short "-x"; }` (LN-2155); the member of
+   another choice option it sets, `chooses BYTES__TAIL_UNIT;` (LN-2157);
+   or a member of a
+   choice option with its own names, `NEVER__HEADER_MODE { short "-q";
+   long "--quiet"; }`, or the words the option's value names it by,
+   `SI__SCALE { value "si"; }` (LN-2154). *)
+FieldClause = name ( ";"
+                   | text_literal ( ";" | "{" { name text_literal ";" } "}" )
                    | [ "-" ] whole_number ";"
                    | name ";"
                    | "{" { name text_literal ";" } "}" ) .
@@ -1116,7 +1129,8 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    `tests` (the program with tasks a test program drives, whose `main`
    is its scenario, LN-1265), the
    keyword `unit` (a format's unit), the keyword `on` (the channel
-   that releases an event task), or, in a chip's target file, the
+   that releases an event task), the keyword `to` (a link's reading
+   end, LN-1360), or, in a chip's target file, the
    keyword `encoding` (a register's boundary, LN-560). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
@@ -1129,11 +1143,12 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    A program's `target` names the target it runs on, and that target's
    `chip` the chip's target file; a `device` block's `register` names a
    register of it (LN-560, LN-561). *)
-BakeryKey = name | "unit" | "on" | "offset" | "encoding" .
+BakeryKey = name | "unit" | "on" | "offset" | "encoding" | "to" .
 
 (* A value: text, a whole number, a bit pattern, a flag, or a name; a
    program's path where a value names a program (`program: ecus::brake,`,
-   LN-1261). A time, and a starting value other than 0, is a named whole
+   LN-1261), or a program's connection (a link's end, `from:
+   ecus::brake::demand__percent_i_shared,`, LN-1360). A time, and a starting value other than 0, is a named whole
    number (`10__milliseconds_i`, LN-1144). A bit pattern is an address
    or a reset value in a chip's target file (`address: 0x4000_0000,`,
    LN-560); the bakery's own keys take none (L0884). Nothing is
