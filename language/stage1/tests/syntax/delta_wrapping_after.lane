@@ -1,0 +1,3 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+variable a__count_q range 0.0 .. 1.0__count_q wrapping delta 0.1__count_q := 0;

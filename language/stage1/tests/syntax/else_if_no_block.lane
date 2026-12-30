@@ -1,0 +1,8 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure main(void) {
+    start context_x if a {
+        leave context_x;
+    } else if b
+    } end context_x;
+} end main;

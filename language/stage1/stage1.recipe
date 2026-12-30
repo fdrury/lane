@@ -161,10 +161,10 @@ encoding tokens_status exit_code {
 // NODE_LIMIT__COUNT_I and VALUE_LIMIT__COUNT_I, and 524_288 the most
 // tokens syntax.lane keeps (the file's, then each value hole's).
 
-// What a node's line starts with, `is not null` the longest; and a word
+// What a node's line starts with, `call #same_as` the longest; and a word
 // the parser looks for in a name, padded with spaces: `otherwise` the
 // longest.
-type kind_word is text[11__count_i];
+type kind_word is text[13__count_i];
 type word is text[9__count_i];
 
 // A built-in method's name, padded with spaces:
@@ -264,6 +264,7 @@ choice node_kind {
     DIMENSION_PART__NODE_KIND,
     ALL__NODE_KIND,
     RENAME__NODE_KIND,
+    SAME_AS__NODE_KIND,
 }
 
 // How a node's line shows its word: none; the source bytes from

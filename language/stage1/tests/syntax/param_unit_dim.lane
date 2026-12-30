@@ -1,0 +1,4 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure p(g__count_i[y__count_i: ][x: ] range 0 .. 9__count_i) {
+} end p;

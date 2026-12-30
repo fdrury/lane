@@ -124,6 +124,7 @@ constant L0629__COUNT_I := 629__count_i;
 constant L0633__COUNT_I := 633__count_i;
 constant L0634__COUNT_I := 634__count_i;
 constant L0638__COUNT_I := 638__count_i;
+constant L0718__COUNT_I := 718__count_i;
 constant L0722__COUNT_I := 722__count_i;
 constant L0802__COUNT_I := 802__count_i;
 constant L0809__COUNT_I := 809__count_i;
@@ -287,6 +288,7 @@ constant KIND_WORDS__KIND_WORD[node_kind] := {
     DIMENSION_PART__NODE_KIND := "dimension",
     ALL__NODE_KIND := "all",
     RENAME__NODE_KIND := "rename",
+    SAME_AS__NODE_KIND := "call #same_as",
 };
 
 // How each node's line shows its word.
@@ -426,6 +428,21 @@ constant READING_METHODS__METHOD_WORD[13__count_i] := {
     "find_extended",
     "find_backtracking_basic",
     "find_backtracking_extended",
+};
+
+// A rounding method's name from before the five methods, after a
+// division (L0718, stage 0's `Rounding::renamed`).
+constant OLD_ROUNDINGS__METHOD_WORD[3__count_i] := {
+    "round_down",
+    "round_up",
+    "round_nearest",
+};
+
+// What a collection's unit ends with (stage 0's `collection`).
+constant COLLECTION_SUFFIXES__WORD[3__count_i] := {
+    "_queue",
+    "_set",
+    "_map",
 };
 
 // The edit distance table (stage 0's `edit_distance`): a row for each
@@ -580,6 +597,70 @@ function whole_name__flag(source__byte[], token__token) {
     return false if end__count_i < 2__count_i;
     return bytes_spell__flag(source__byte, START__COUNT_I + (end__count_i - 2__count_i), 2__count_i, "_i");
 } end whole_name__flag;
+
+// Whether a node's word is a float's name, its unit's letter `f` (stage
+// 0's `is_float_name`): `x__metre_f`, `y__metre_f_n`.
+function float_word__flag(source__byte[], at__count_i range 0 .. SOURCE_LIMIT__COUNT_I,
+        length__count_i range 0 .. SOURCE_LIMIT__COUNT_I) {
+    variable end__count_i range 0 .. SOURCE_LIMIT__COUNT_I := length__count_i;
+    variable unit__flag := false;
+    start loop_bytes if (loop_bytes.restarts() + 1__count_i) < length__count_i {
+        unit__flag := unit__flag or ((source__byte[first + at__count_i + loop_bytes.restarts()] == to_byte("_"))
+                and (source__byte[first + at__count_i + loop_bytes.restarts() + 1__count_i] == to_byte("_")));
+        restart loop_bytes;
+    } end loop_bytes;
+    return false if not unit__flag;
+    start context_nullable if (end__count_i >= 4__count_i)
+            and bytes_spell__flag(source__byte, at__count_i + (end__count_i - 2__count_i), 2__count_i, "_n") {
+        end__count_i := end__count_i - 2__count_i;
+        leave context_nullable;
+    } end context_nullable;
+    return false if end__count_i < 2__count_i;
+    return bytes_spell__flag(source__byte, at__count_i + (end__count_i - 2__count_i), 2__count_i, "_f");
+} end float_word__flag;
+
+// Whether a division's operands are floats, as far as the operands' own
+// nodes show (stage 0's `written_float`, one level deep): a float
+// literal, or a name, element, field or call whose unit's letter is `f`.
+function float_operands__flag(source__byte[], nodes__node[], division__count_i range 0 .. NODE_LIMIT__COUNT_I) {
+    variable at__count_i range 0 .. NODE_LIMIT__COUNT_I := nodes__node[first + division__count_i].child__count_i;
+    start loop_operands if at__count_i > 0 {
+        constant OPERAND__NODE := nodes__node[first + at__count_i];
+        constant KIND__NODE_KIND := OPERAND__NODE.kind__node_kind;
+        return true if KIND__NODE_KIND == FLOAT__NODE_KIND;
+        return true if ((KIND__NODE_KIND == NAME__NODE_KIND) or (KIND__NODE_KIND == INDEX__NODE_KIND)
+                or (KIND__NODE_KIND == FIELD__NODE_KIND) or (KIND__NODE_KIND == CALL__NODE_KIND))
+                and float_word__flag(source__byte, OPERAND__NODE.word_at__count_i, OPERAND__NODE.word_length__count_i);
+        at__count_i := OPERAND__NODE.sibling__count_i;
+        restart loop_operands;
+    } end loop_operands;
+    return false;
+} end float_operands__flag;
+
+// Whether a name holds a collection: its unit, after the first `__`,
+// ends `_queue`, `_set` or `_map` after something (stage 0's
+// `collection_of`). A collection has one capacity, so one size.
+function collection_name__flag(source__byte[], token__token) {
+    constant START__COUNT_I := token__token.start__cursor.at__count_i;
+    constant LENGTH__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    variable unit__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
+    return false if not has_unit__flag(source__byte, token__token);
+    start loop_bytes for byte__byte in source__byte[first + START__COUNT_I .. first + START__COUNT_I + (LENGTH__COUNT_I - 2__count_i)] {
+        restart loop_bytes if byte__byte != to_byte("_");
+        restart loop_bytes if source__byte[first + START__COUNT_I + loop_bytes.restarts() + 1__count_i] != to_byte("_");
+        unit__count_i := LENGTH__COUNT_I - (loop_bytes.restarts() + 2__count_i);
+        leave loop_bytes;
+    } end loop_bytes;
+    start loop_suffixes for suffix__word in COLLECTION_SUFFIXES__WORD {
+        start context_fits if unit__count_i > suffix__word.used() {
+            return true if bytes_spell__flag(source__byte, START__COUNT_I + (LENGTH__COUNT_I - suffix__word.used()),
+                    suffix__word.used(), suffix__word);
+            leave context_fits;
+        } end context_fits;
+        restart loop_suffixes;
+    } end loop_suffixes;
+    return false;
+} end collection_name__flag;
 
 // Whether a statement or declaration starting with this name uses a
 // word of another language as such (stage 0's `check_foreign`, L0212):
@@ -1371,7 +1452,14 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         work__frame.segment__count_i := 0;
                         work__frame.step__count_i := 10__count_i;
                         leave context_decl_sizes;
+                    } else if (K0__TOKEN_KIND == LEFT_BRACKET__TOKEN_KIND) and (K1__TOKEN_KIND == NAME__TOKEN_KIND)
+                            and (W2__COUNT_I == KW_AS__COUNT_I)
+                            and spells__flag(source__byte, token_at__token(tokens__token, pos__count_i + 1__count_i), "same") {
+                        work__frame.operator__count_i := pos__count_i;
+                        work__frame.step__count_i := 30__count_i;
+                        leave context_decl_sizes;
                     } else if K0__TOKEN_KIND == LEFT_BRACKET__TOKEN_KIND {
+                        work__frame.resume__count_i := pos__count_i;
                         work__frame.step__count_i := 20__count_i;
                         leave context_decl_sizes;
                     } else {
@@ -1401,6 +1489,12 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         } else if K1__TOKEN_KIND == LEFT_BRACKET__TOKEN_KIND {
                             work__frame.step__count_i := 20__count_i;
                             leave context_decl_size_next;
+                        } else if (work__frame.count__count_i > 1__count_i)
+                                and (not collection_name__flag(source__byte, token_at__token(tokens__token, work__frame.other__count_i))) {
+                            // `grid[3][4]`: more than one dimension, so each is named (R56).
+                            error__count_i := L0633__COUNT_I;
+                            error_at__count_i := work__frame.resume__count_i;
+                            leave context_routine;
                         } else {
                             work__frame.step__count_i := 2__count_i;
                             leave context_decl_size_next;
@@ -1411,6 +1505,39 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         error_at__count_i := pos__count_i;
                         leave context_routine;
                     } end context_decl_size_end;
+                    leave context_decl;
+                } else if STEP__COUNT_I == 30__count_i {
+                    // `[same as xs__count_i]`: a local the shape of an array
+                    // parameter (LN-058), which stage 0 lists as a call.
+                    start context_decl_same if kind_at__token_kind(tokens__token, pos__count_i + 3__count_i) != NAME__TOKEN_KIND {
+                        error__count_i := L0201__COUNT_I;
+                        error_at__count_i := pos__count_i + 3__count_i;
+                        leave context_routine;
+                    } else if kind_at__token_kind(tokens__token, pos__count_i + 4__count_i) != RIGHT_BRACKET__TOKEN_KIND {
+                        error__count_i := L0201__COUNT_I;
+                        error_at__count_i := pos__count_i + 4__count_i;
+                        leave context_routine;
+                    } else {
+                        // nothing more to do: `[same as NAME]` is whole
+                        leave context_decl_same;
+                    } end context_decl_same;
+                    emit__node_kind := NAME__NODE_KIND;
+                    word_token__count_i := pos__count_i + 3__count_i;
+                    place_token__count_i := pos__count_i + 3__count_i;
+                    work__frame.step__count_i := 31__count_i;
+                    leave context_decl;
+                } else if STEP__COUNT_I == 31__count_i {
+                    emit__node_kind := SAME_AS__NODE_KIND;
+                    children__count_i := 1__count_i;
+                    place_token__count_i := work__frame.operator__count_i;
+                    work__frame.step__count_i := 32__count_i;
+                    leave context_decl;
+                } else if STEP__COUNT_I == 32__count_i {
+                    emit__node_kind := SIZE__NODE_KIND;
+                    children__count_i := 1__count_i;
+                    work__frame.count__count_i := 1__count_i;
+                    pos__count_i := pos__count_i + 5__count_i;
+                    work__frame.step__count_i := 2__count_i;
                     leave context_decl;
                 } else if STEP__COUNT_I == 10__count_i {
                     // `[x: size]`, each dimension named in its own bracket (R56).
@@ -1462,6 +1589,12 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     } else if work__frame.segment__count_i == 1__count_i {
                         error__count_i := L0638__COUNT_I;
                         error_at__count_i := work__frame.operator__count_i;
+                        leave context_routine;
+                    } else if (work__frame.resume__count_i >= 0)
+                            and (not collection_name__flag(source__byte, token_at__token(tokens__token, work__frame.other__count_i))) {
+                        // `grid[3][x: 4][y: 5]`: the first bracket is not named.
+                        error__count_i := L0633__COUNT_I;
+                        error_at__count_i := work__frame.resume__count_i;
                         leave context_routine;
                     } else {
                         work__frame.step__count_i := 2__count_i;
@@ -3176,6 +3309,17 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     work__frame.step__count_i := 1__count_i;
                     leave context_primary;
                 } else if STEP__COUNT_I == 4__count_i {
+                    // `(a / b).round_down()`: a rounding method's old name
+                    // after a division of whole numbers (L0718, R104).
+                    start context_primary_renamed if (HELD__COUNT_I == 1__count_i) and (TOP__NODE.kind__node_kind == BINARY__NODE_KIND)
+                            and (TOP__NODE.extra__count_i == OP_DIVIDE__COUNT_I)
+                            and listed_method__flag(source__byte, token_at__token(tokens__token, work__frame.other__count_i),
+                                    OLD_ROUNDINGS__METHOD_WORD)
+                            and (not float_operands__flag(source__byte, nodes__node, values__count_i[first + (depth__count_i - 1__count_i)])) {
+                        error__count_i := L0718__COUNT_I;
+                        error_at__count_i := work__frame.other__count_i;
+                        leave context_routine;
+                    } end context_primary_renamed;
                     emit__node_kind := METHOD__NODE_KIND;
                     children__count_i := HELD__COUNT_I;
                     word_token__count_i := work__frame.other__count_i;
@@ -4059,7 +4203,8 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             start context_folded if (INNER__NODE.kind__node_kind == METHOD__NODE_KIND) and (INNER__NODE.child__count_i > 0)
                     and (CHILD__NODE.kind__node_kind == BINARY__NODE_KIND) and (CHILD__NODE.extra__count_i == OP_DIVIDE__COUNT_I)
                     and (CHILD__NODE.sibling__count_i == 0) and (INNER__NODE.word_length__count_i > ROUND_PREFIX__COUNT_I)
-                    and bytes_spell__flag(source__byte, INNER__NODE.word_at__count_i, ROUND_PREFIX__COUNT_I, "round_") {
+                    and bytes_spell__flag(source__byte, INNER__NODE.word_at__count_i, ROUND_PREFIX__COUNT_I, "round_")
+                    and (not float_operands__flag(source__byte, nodes__node, INNER__NODE.child__count_i)) {
                 nodes__node[first + INNER__NODE.child__count_i].line__count_i := token_at__token(tokens__token, paren__count_i).start__cursor.line__count_i;
                 nodes__node[first + INNER__NODE.child__count_i].column__count_i :=
                         token_at__token(tokens__token, paren__count_i).start__cursor.column__count_i;

@@ -14821,10 +14821,14 @@ Stage 0 folds `(a / b).round_toward_zero()` into the division (one
 node, `Div(TowardZero)`), and `lane syntax` lists it as `method
 round_toward_zero` over `binary /`, both at the division's place. The
 stage 1 parser keeps the method and its division as two nodes and gives
-the division the method's place when parentheses wrap both. Two cases
-still differ, and no file in the repository has them: a float division,
-which stage 0 doesn't fold (LN-202), wrapped in parentheses; and an old
-name (`round_down`, L0718), which stage 0 lists by its new name.
+the division the method's place when parentheses wrap both. An old
+name after a division (`(a / b).round_down()`) is stage 0's L0718 at
+the method's name, in both. A float division isn't folded (LN-202):
+stage 0 asks `written_float`, which looks through the whole operand
+(`-x__metre_f`, `(a__metre_f + b) / c`); stage 1 looks only at the
+division's own operands, a float literal or a name, element, field or
+call whose unit's letter is `f`. So `((-x__metre_f / y).round_down())`
+is L0718 in stage 1 and a tree in stage 0. No file has it.
 
 #### LN-2095: Value holes are lexed before parsing, so their tokens must be met in order
 - Status: open
@@ -14910,17 +14914,19 @@ keep the rule.
 - Source: building the stage 1 parser, 2026-12-30
 - Rules: LN-1120; L0120, L0121
 
-On 96 small files with one error each (`language/stage1/tests/syntax/`)
-and every file in the repository, stage 1 lists the same first error as
-stage 0, code, line, and column, misspelt jumps (`restrat loop_x;`,
-LN-1645) and statements that only call a built-in method (L0612, L0822)
-included. Not built: stage 0's limits on nesting (L0120, more than 256
-levels of brackets, calls, and blocks) and on an expression's operators
-(L0121). Stage 1 has its own limits instead (4,096 routine frames,
-262,144 nodes), each reported by name. To match, each frame would carry
-stage 0's two heights, as its `reach` counts them. Proposed: build it
-with milestone 1b's error tests, or leave the limits to each compiler
-and keep them out of the comparison.
+On 195 small files, most with one error each
+(`language/stage1/tests/syntax/`), and every file in the repository,
+stage 1 lists the same first error as stage 0, code, line, and column,
+misspelt jumps (`restrat loop_x;`, LN-1645), statements that only call
+a built-in method (L0612, L0822), old rounding names (L0718), and
+unnamed dimensions (`grid__count_i[3][4]`, L0633) included. Not
+built: stage 0's limits on nesting (L0120, more than 256 levels of
+brackets, calls, and blocks) and on an expression's operators (L0121).
+Stage 1 has its own limits instead (4,096 routine frames, 262,144
+nodes), each reported by name. To match, each frame would carry stage
+0's two heights, as its `reach` counts them. Proposed: build it with
+milestone 1b's error tests, or leave the limits to each compiler and
+keep them out of the comparison.
 
 #### LN-2101: Stage 0 takes minutes to check the stage 1 parser
 - Status: open
