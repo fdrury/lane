@@ -4132,8 +4132,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       its range gives: `range 0 .. 120` is 7 bits. A float (`_f`) is refused: \
       floating-point logic is large and slow in an FPGA, and fixed point does the same \
       work exactly with a shift or a constant multiplier (LN-108), so the FPGA target \
-      starts without floats, as the owner decided. Text, collections, records and \
-      outcomes, and nullable values are not built on the FPGA target yet.\n\
+      starts without floats, as the owner decided. Records are a wire per field. Text, \
+      collections, outcomes, arrays of records, and nullable values are not built on \
+      the FPGA target yet.\n\
       Fix: hold the value in fixed point (`x__volts_q range 0.0 .. 10.0__volts_q delta \
       1/256`), or keep the work that needs the float on a processor and pass the FPGA \
       only numbers it holds. Compared: Vitis HLS and Intel HLS synthesize C floats \
@@ -4145,14 +4146,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An operation the FPGA target doesn't build yet",
         "`lane fpga` synthesizes one pure function: arithmetic, comparisons, `if` and \
       `else if`, `on` over a choice, calls of other functions (inlined), loops (a state \
-      machine, one clock cycle a pass), and local arrays (registers). It refuses what \
-      has no hardware form yet: a procedure, or a call of one (a procedure may read and \
-      write files), input and output, views of arrays and whole-array operations, an \
-      array as the top function's parameter or result, a module-level variable, and a \
-      shift by an amount not known when compiling. The message names what was found.\n\
+      machine, one clock cycle a pass), local arrays (registers), and records. It \
+      refuses what has no hardware form yet: a procedure, or a call of one (a procedure \
+      may read and write files), input and output, views of arrays and whole-array \
+      operations, a module-level variable, and a shift by an amount not known when \
+      compiling. The message names what was found.\n\
       Fix: move the work out of the function to synthesize, or write it with what the \
-      FPGA target builds: a top function's array parameter can be single values, \
-      one per element.",
+      FPGA target builds.",
     ),
     (
         "L1202",
@@ -4196,6 +4196,23 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: prove each check, as for a proven processor build (guard the division, \
       narrow the range, add a `requires`), or build without `--proven`, which keeps \
       them as `fault__flag`: a sticky output set when one fails, the result then 0.",
+    ),
+    (
+        "L1206",
+        "An array at the FPGA ports with no size",
+        "An array parameter or result of the function `lane fpga` synthesizes is a \
+      memory inside the module, with a port to load it before `start__flag` (an \
+      address, the data, and a write flag) or to read the result after `done__flag`. \
+      Its size sets the memory and the address width, so it must be known when \
+      compiling. A parameter is written `xs__count_i[]`, any length (R75), so the FPGA \
+      target takes the size from a `-- requires xs__count_i.capacity() == 8__count_i;` \
+      line; with none, or with a size that is only a bound (`<=`), it can't build the \
+      port. An array inside a record at the ports is refused too: the memory port \
+      belongs to a parameter or the result itself.\n\
+      Fix: add the `requires` line with `==`, or pass the array's elements as \
+      parameters. Compared: Vitis HLS needs a constant array size at a port as well \
+      (an `ap_memory` or BRAM interface has a fixed depth); Clash's `Vec n` carries \
+      its length in the type.",
     ),
     (
         "L0861",

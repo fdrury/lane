@@ -101,6 +101,9 @@ pub enum Op {
     Input(u32),
     /// A register's value at the start of the clock cycle, by its number.
     Reg(u32),
+    /// Element `e` of array parameter `a`, as the module loaded it
+    /// through the array's port: (a, e).
+    InElem(u32, u32),
     Add(N, N),
     Sub(N, N),
     Mul(N, N),
@@ -230,6 +233,10 @@ impl Graph {
 
     pub fn input(&mut self, port: u32, kind: Kind) -> N {
         self.make(Op::Input(port), kind)
+    }
+
+    pub fn in_elem(&mut self, port: u32, elem: u32, kind: Kind) -> N {
+        self.make(Op::InElem(port, elem), kind)
     }
 
     pub fn reg(&mut self, reg: u32, kind: Kind) -> N {
@@ -833,7 +840,7 @@ impl Graph {
         let raw = match node.op {
             Op::Const(c) => c,
             Op::Input(k) => inputs[k as usize],
-            Op::Reg(_) => panic!("a register has no value here"),
+            Op::Reg(_) | Op::InElem(..) => panic!("a register has no value here"),
             Op::Add(a, b) => v(a) + v(b),
             Op::Sub(a, b) => v(a) - v(b),
             Op::Mul(a, b) => v(a) * v(b),

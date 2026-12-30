@@ -393,8 +393,11 @@ COMMANDS
       A function with no loop is combinational; one with a loop is a
       state machine, one clock cycle a pass, with `start__flag`,
       `busy__flag` and `done__flag`. A run-time check the ranges can't
-      prove sets `fault__flag`. Floats, text, collections, records and
-      procedures are refused (L1200 to L1203).
+      prove sets `fault__flag`. A record is a port per field; an array
+      parameter or result is a memory with an address, data and write
+      port (its size from `-- requires x.capacity() == N;`, L1206).
+      Floats, text, collections and procedures are refused (L1200 to
+      L1203).
       -o <file.v>    write it to a file
       --proven       refuse while the hardware keeps a check (L1205)
 

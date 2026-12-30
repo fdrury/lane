@@ -38,15 +38,24 @@ fn recipes(recipe: Option<&str>) -> Vec<Recipe> {
 }
 
 fn design(src: &str, recipe: Option<&str>, top: &str) -> Result<Design, Refusal> {
+    design_with(src, recipe, top, &Options::default())
+}
+
+fn design_with(
+    src: &str,
+    recipe: Option<&str>,
+    top: &str,
+    options: &Options,
+) -> Result<Design, Refusal> {
     let program = front(src, &recipes(recipe));
     let lowered = crate::ir::lower(&program);
-    synthesize(&lowered, top, "test.lane")
+    synthesize(&program, &lowered, top, "test.lane", options)
 }
 
 fn proven_design(src: &str, top: &str) -> Result<Design, Refusal> {
     let program = crate::native::proven_program(&front(src, &[]));
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, top, "test.lane")?;
+    let d = synthesize(&program, &lowered, top, "test.lane", &Options::default())?;
     proven_check(&lowered, top, &d)?;
     Ok(d)
 }
@@ -145,14 +154,14 @@ fn port_width(kind: Kind) -> (u32, bool) {
 
 /// The circuit's answer for one set of inputs: (result, fault, cycles).
 fn on_hardware(sim: &mut Sim, d: &Design, args: &[i128]) -> (i128, bool, u32) {
-    let (w, signed) = port_width(d.output.kind);
+    let (w, signed) = port_width(d.outputs[0].kind);
     let fault = |sim: &Sim| sim.has("fault__flag") && sim.get("fault__flag", 1, false) == 1;
     if !d.sequential() {
         for (p, a) in d.inputs.iter().zip(args) {
             sim.set(&p.name, port_width(p.kind).0, *a);
         }
         sim.eval();
-        return (sim.get(&d.output.name, w, signed), fault(sim), 0);
+        return (sim.get(&d.outputs[0].name, w, signed), fault(sim), 0);
     }
     sim.set("reset__flag", 1, 1);
     sim.set("start__flag", 1, 0);
@@ -174,7 +183,244 @@ fn on_hardware(sim: &mut Sim, d: &Design, args: &[i128]) -> (i128, bool, u32) {
         sim.clock();
         cycles += 1;
     }
-    (sim.get(&d.output.name, w, signed), fault(sim), cycles)
+    (sim.get(&d.outputs[0].name, w, signed), fault(sim), cycles)
+}
+
+/// An argument of a general test: a single value, an array, or a
+/// record's fields in declaration order.
+#[derive(Clone, Debug)]
+enum Arg {
+    N(i128),
+    A(Vec<i128>),
+    R(Vec<i128>),
+}
+
+/// The circuit's answer with arrays and records at its ports: every
+/// result value in order (an array result's elements, a record's
+/// fields), the fault, and the cycles from `start__flag`.
+fn on_hardware_general(sim: &mut Sim, d: &Design, args: &[Arg]) -> (Vec<i128>, bool, u32) {
+    let mut scalars = Vec::new();
+    let mut arrays = Vec::new();
+    for a in args {
+        match a {
+            Arg::N(v) => scalars.push(*v),
+            Arg::R(fs) => scalars.extend(fs),
+            Arg::A(e) => arrays.push(e.clone()),
+        }
+    }
+    assert_eq!(scalars.len(), d.inputs.len(), "the inputs of `{}`", d.top);
+    assert_eq!(arrays.len(), d.arrays.len(), "the arrays of `{}`", d.top);
+    let fault = |sim: &Sim| sim.has("fault__flag") && sim.get("fault__flag", 1, false) == 1;
+    if d.sequential() {
+        sim.set("reset__flag", 1, 1);
+        sim.set("start__flag", 1, 0);
+        sim.clock();
+        sim.set("reset__flag", 1, 0);
+    }
+    for (a, values) in d.arrays.iter().zip(&arrays) {
+        assert_eq!(values.len(), a.len());
+        let (w, _) = port_width(a.kind);
+        for (k, v) in values.iter().enumerate() {
+            sim.set(
+                &format!("{}__address", a.name),
+                a.address_width(),
+                k as i128,
+            );
+            sim.set(&format!("{}__data", a.name), w, *v);
+            sim.set(&format!("{}__write__flag", a.name), 1, 1);
+            sim.clock();
+        }
+        sim.set(&format!("{}__write__flag", a.name), 1, 0);
+        // Writes while busy are ignored: change the port now.
+        sim.set(&format!("{}__data", a.name), w, 0);
+    }
+    for (p, a) in d.inputs.iter().zip(&scalars) {
+        sim.set(&p.name, port_width(p.kind).0, *a);
+    }
+    let mut cycles = 0;
+    if d.sequential() {
+        sim.set("start__flag", 1, 1);
+        sim.clock();
+        sim.set("start__flag", 1, 0);
+        for p in &d.inputs {
+            sim.set(&p.name, port_width(p.kind).0, 0);
+        }
+        cycles = 1;
+        while sim.get("done__flag", 1, false) == 0 {
+            assert!(cycles < 200_000, "`{}` never finished", d.top);
+            sim.clock();
+            cycles += 1;
+        }
+    } else {
+        sim.eval();
+    }
+    let mut out = Vec::new();
+    match &d.result_array {
+        Some(a) => {
+            let (w, signed) = port_width(a.kind);
+            for k in 0..a.len() {
+                sim.set(
+                    &format!("{}__address", a.name),
+                    a.address_width(),
+                    k as i128,
+                );
+                sim.eval();
+                out.push(sim.get(&format!("{}__data", a.name), w, signed));
+            }
+        }
+        None => {
+            for o in &d.outputs {
+                let (w, signed) = port_width(o.kind);
+                out.push(sim.get(&o.name, w, signed));
+            }
+        }
+    }
+    (out, fault(sim), cycles)
+}
+
+/// A whole number written in Lane, in the unit of a name.
+fn whole(name: &str, v: i128) -> String {
+    let unit = name.rsplit("__").next().unwrap();
+    format!("{}__{unit}", grouped(&v.to_string()))
+}
+
+/// The program that calls the function on each set of general arguments
+/// and writes each result value on a line (whole numbers only).
+fn general_caller(
+    src: &str,
+    ast: &crate::ast::Program,
+    prog: &crate::ir::Program,
+    top: &str,
+    vectors: &[Vec<Arg>],
+) -> String {
+    let f = &prog.funcs[prog.func_index[&top.to_ascii_lowercase()] as usize];
+    let fields_of = |record: &str| -> Vec<String> {
+        ast.items
+            .iter()
+            .find_map(|i| match i {
+                crate::ast::Item::Record(r) if r.name.norm == record => {
+                    Some(r.fields.iter().map(|f| f.name.text.clone()).collect())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut body = String::new();
+    let mut calls = String::new();
+    for (k, args) in vectors.iter().enumerate() {
+        let mut names = Vec::new();
+        for (j, a) in args.iter().enumerate() {
+            let info = &f.locals[j];
+            let unit = info.name.text.rsplit("__").next().unwrap().to_string();
+            let name = format!("ARG{k}_{j}__{}", unit.to_ascii_uppercase());
+            match a {
+                Arg::N(v) => body.push_str(&format!(
+                    "    constant {name} := {};\n",
+                    whole(&info.name.text, *v)
+                )),
+                Arg::A(e) => {
+                    body.push_str(&format!("    constant {name} := {{\n"));
+                    for v in e {
+                        body.push_str(&format!("        {},\n", whole(&info.name.text, *v)));
+                    }
+                    body.push_str("    };\n");
+                }
+                Arg::R(fs) => {
+                    let Type::Record(r) = &info.ty else {
+                        panic!("not a record")
+                    };
+                    body.push_str(&format!("    constant {name} := {r} {{\n"));
+                    for (field, v) in fields_of(r).iter().zip(fs) {
+                        body.push_str(&format!("        {field} := {},\n", whole(field, *v)));
+                    }
+                    body.push_str("    };\n");
+                }
+            }
+            names.push(name);
+        }
+        let call = format!("{top}({})", names.join(", "));
+        let unit = f.name.rsplit("__").next().unwrap().to_ascii_uppercase();
+        let result = format!("RESULT{k}__{unit}");
+        body.push_str(&format!("    constant {result} := {call};\n"));
+        match &f.ty {
+            Type::Array(..) => {
+                let n = match vectors[k].iter().find_map(|a| match a {
+                    Arg::A(e) => Some(e.len()),
+                    _ => None,
+                }) {
+                    Some(n) => n,
+                    None => 1,
+                };
+                let _ = n;
+                calls.push_str(&format!(
+                    "    start loop_out{k} for item__{} in {result} {{\n        write_output(\"{{item__{}}}\\n\");\n        restart loop_out{k};\n    }} end loop_out{k};\n",
+                    unit.to_ascii_lowercase(),
+                    unit.to_ascii_lowercase()
+                ));
+            }
+            Type::Record(r) => {
+                for field in fields_of(r) {
+                    calls.push_str(&format!("    write_output(\"{{{result}.{field}}}\\n\");\n"));
+                }
+            }
+            _ => calls.push_str(&format!("    write_output(\"{{{result}}}\\n\");\n")),
+        }
+    }
+    format!("{src}\nprocedure check_all(void) {{\n{body}{calls}    return;\n}} end check_all;\n")
+}
+
+/// Runs the function on the VM and as gates for each set of general
+/// arguments and compares every result value; the VM must stop where
+/// the hardware raises `fault__flag`. `None` without Yosys.
+fn compare_general(
+    name: &str,
+    src: &str,
+    recipe: Option<&str>,
+    top: &str,
+    options: &Options,
+    vectors: &[Vec<Arg>],
+) -> Option<Vec<u32>> {
+    let rs = recipes(recipe);
+    let program = front(src, &rs);
+    let lowered = crate::ir::lower(&program);
+    let d = synthesize(&program, &lowered, top, "test.lane", options)
+        .unwrap_or_else(|r| panic!("{r:?}"));
+    let mut sim = netlist(name, &d)?;
+    let mut cycles = Vec::new();
+    for args in vectors {
+        let (hw, fault, c) = on_hardware_general(&mut sim, &d, args);
+        cycles.push(c);
+        let src2 = general_caller(src, &program, &lowered, top, std::slice::from_ref(args));
+        let (p2, diags) = crate::front_end_with(&src2, &rs);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "check errors in\n{src2}\n{errors:#?}");
+        let mut out = Vec::new();
+        let vm = crate::run_checked(p2, diags, "check_all", std::env::temp_dir(), &mut out);
+        if fault {
+            assert!(
+                vm.is_err(),
+                "`{top}`{args:?}: the hardware raised fault__flag but the VM ran\n{}",
+                d.verilog()
+            );
+            continue;
+        }
+        assert!(
+            vm.is_ok(),
+            "`{top}`{args:?}: the VM stopped but the hardware raised no fault\n{}",
+            d.verilog()
+        );
+        let lines: Vec<String> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let hw: Vec<String> = hw.iter().map(|v| v.to_string()).collect();
+        assert_eq!(lines, hw, "`{top}`{args:?}\n{}", d.verilog());
+    }
+    Some(cycles)
 }
 
 /// A test function: its source, and the delta 1/N of each fixed-point
@@ -393,7 +639,8 @@ fn compare_on(c: &Case, vecs: &[Vec<i128>]) -> Option<usize> {
     let rs = recipes(c.recipe);
     let program = front(c.src, &rs);
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, c.top, "test.lane").unwrap_or_else(|r| panic!("{r:?}"));
+    let d = synthesize(&program, &lowered, c.top, "test.lane", &Options::default())
+        .unwrap_or_else(|r| panic!("{r:?}"));
     let mut sim = netlist(c.name, &d)?;
     let f = &lowered.funcs[lowered.func_index[&c.top.to_ascii_lowercase()] as usize];
     let mut good = Vec::new();
@@ -445,7 +692,8 @@ fn compare(c: &Case) -> Option<usize> {
     let rs = recipes(c.recipe);
     let program = front(c.src, &rs);
     let lowered = crate::ir::lower(&program);
-    let d = synthesize(&lowered, c.top, "test.lane").unwrap_or_else(|r| panic!("{r:?}"));
+    let d = synthesize(&program, &lowered, c.top, "test.lane", &Options::default())
+        .unwrap_or_else(|r| panic!("{r:?}"));
     let vecs = vectors(&d, 120);
     compare_on(c, &vecs)
 }
@@ -955,7 +1203,7 @@ fn recursion_is_refused_l1203() {
 }
 
 #[test]
-fn an_array_parameter_is_refused_l1201() {
+fn an_array_parameter_with_no_size_is_refused_l1206() {
     let src =
         "function total__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 1_000__count_i
 -- requires xs__count_i.capacity() <= 100__count_i;
@@ -964,7 +1212,150 @@ fn an_array_parameter_is_refused_l1201() {
 } end total__count_i;
 ";
     let r = refusal(src, None, "total__count_i");
-    assert_eq!(r.code, "L1201");
+    assert_eq!(r.code, "L1206");
+    assert!(r.message.contains("xs__count_i"), "{}", r.message);
+}
+
+const POINT: &str = "record point {
+    x__count_i range 0 .. 99__count_i;
+    y__count_i range -50__count_i .. 50__count_i;
+}
+";
+
+#[test]
+fn records_at_the_ports_are_a_port_per_field() {
+    let src = "function moved__point(p__point, by__count_i range 0 .. 9__count_i) {
+    variable q__point := p__point;
+    q__point.x__count_i := minimum(p__point.x__count_i + by__count_i, 99__count_i);
+    return q__point;
+} end moved__point;
+
+function spread__count_i(a__point, b__point) range 0 .. 300__count_i {
+    constant DX__COUNT_I := absolute_value(a__point.x__count_i - b__point.x__count_i);
+    constant DY__COUNT_I := absolute_value(a__point.y__count_i - b__point.y__count_i);
+    return DX__COUNT_I + DY__COUNT_I;
+} end spread__count_i;
+";
+    let d = design(src, Some(POINT), "moved__point").unwrap();
+    let v = d.verilog();
+    assert!(v.contains("input wire [6:0] p__point__x__count_i"), "{v}");
+    assert!(
+        v.contains("input wire signed [6:0] p__point__y__count_i"),
+        "{v}"
+    );
+    assert!(
+        v.contains("output wire [6:0] moved__point__x__count_i"),
+        "{v}"
+    );
+    let mut vecs = Vec::new();
+    for (x, y, by) in [(0, -50, 0), (3, 4, 5), (95, 50, 9), (99, 0, 9), (50, -7, 1)] {
+        vecs.push(vec![Arg::R(vec![x, y]), Arg::N(by)]);
+    }
+    compare_general(
+        "moved",
+        src,
+        Some(POINT),
+        "moved__point",
+        &Options::default(),
+        &vecs,
+    );
+    let mut vecs = Vec::new();
+    for (a, b) in [((0, -50), (99, 50)), ((3, 4), (3, 4)), ((10, 20), (5, -20))] {
+        vecs.push(vec![Arg::R(vec![a.0, a.1]), Arg::R(vec![b.0, b.1])]);
+    }
+    compare_general(
+        "spread",
+        src,
+        Some(POINT),
+        "spread__count_i",
+        &Options::default(),
+        &vecs,
+    );
+}
+
+const ARRAYS: &str = "function doubled__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 18__count_i
+-- requires xs__count_i.capacity() == 4__count_i;
+{
+    variable out__count_i[4__count_i] range 0 .. 18__count_i := { all := 0 };
+    start loop_d for x__count_i in xs__count_i {
+        out__count_i[first + loop_d.restarts()] := x__count_i * 2__count_i;
+        restart loop_d;
+    } end loop_d;
+    return out__count_i;
+} end doubled__count_i;
+
+function picked__count_i(xs__count_i[] range -9__count_i .. 9__count_i, at__count_i range 0 .. 5__count_i)
+        range -9__count_i .. 9__count_i
+-- requires xs__count_i.capacity() == 5__count_i;
+{
+    return 0 if at__count_i > 4__count_i;
+    return xs__count_i[first + at__count_i];
+} end picked__count_i;
+
+function reversed__count_i(xs__count_i[] range 0 .. 9__count_i) range 0 .. 9__count_i
+-- requires xs__count_i.capacity() == 3__count_i;
+{
+    variable out__count_i[3__count_i] range 0 .. 9__count_i := { all := 0 };
+    out__count_i[first] := xs__count_i[first + 2__count_i];
+    out__count_i[first + 1__count_i] := xs__count_i[first + 1__count_i];
+    out__count_i[first + 2__count_i] := xs__count_i[first];
+    return out__count_i;
+} end reversed__count_i;
+";
+
+#[test]
+fn arrays_at_the_ports_are_memories_loaded_and_read_through_a_port() {
+    let d = design(ARRAYS, None, "doubled__count_i").unwrap();
+    let v = d.verilog();
+    assert!(v.contains("input wire [1:0] xs__count_i__address"), "{v}");
+    assert!(v.contains("input wire [3:0] xs__count_i__data"), "{v}");
+    assert!(v.contains("input wire xs__count_i__write__flag"), "{v}");
+    assert!(v.contains("output reg [4:0] doubled__count_i__data"), "{v}");
+    // The loaded array needs no copy in registers while the loop runs.
+    assert!(!v.contains("reg_xs__count_i"), "{v}");
+    let vecs = vec![
+        vec![Arg::A(vec![1, 2, 3, 4])],
+        vec![Arg::A(vec![9, 0, 9, 0])],
+        vec![Arg::A(vec![0, 0, 0, 0])],
+    ];
+    let cycles = compare_general(
+        "doubled",
+        ARRAYS,
+        None,
+        "doubled__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    if let Some(c) = cycles {
+        // One pass a cycle: the entry runs the first, then three more and
+        // the test that ends the loop.
+        assert_eq!(c[0], 5);
+    }
+    // Combinational: the loaded array in, the element out.
+    let d = design(ARRAYS, None, "picked__count_i").unwrap();
+    assert!(!d.sequential());
+    let mut vecs = Vec::new();
+    for at in 0..6 {
+        vecs.push(vec![Arg::A(vec![-9, 3, 0, 9, -1]), Arg::N(at)]);
+    }
+    compare_general(
+        "picked",
+        ARRAYS,
+        None,
+        "picked__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    // Combinational with an array result.
+    let vecs = vec![vec![Arg::A(vec![1, 2, 3])], vec![Arg::A(vec![9, 0, 5])]];
+    compare_general(
+        "reversed",
+        ARRAYS,
+        None,
+        "reversed__count_i",
+        &Options::default(),
+        &vecs,
+    );
 }
 
 #[test]
@@ -1003,7 +1394,9 @@ fn a_proven_build_with_a_check_left_is_refused_l1205() {
 
 #[test]
 fn every_fpga_code_is_explained() {
-    for code in ["L1200", "L1201", "L1202", "L1203", "L1204", "L1205"] {
+    for code in [
+        "L1200", "L1201", "L1202", "L1203", "L1204", "L1205", "L1206",
+    ] {
         let text = crate::diag::explain(code).unwrap_or_else(|| panic!("{code}"));
         assert!(text.contains("FPGA"), "{code}");
     }

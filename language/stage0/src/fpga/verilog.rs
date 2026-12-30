@@ -11,7 +11,7 @@ use std::fmt::Write;
 
 use super::exec::{Machine, Seg};
 use super::graph::{Graph, Kind, Op, N};
-use super::{Design, Port};
+use super::{ArrayPort, Design, Port};
 
 /// A port's declaration: `[6:0] name` or `signed [7:0] name`.
 fn port_range(p: &Port) -> String {
@@ -72,7 +72,7 @@ fn needed(g: &Graph, roots: &[N]) -> Vec<bool> {
         }
         need[n as usize] = true;
         let ops: Vec<N> = match g.op(n) {
-            Op::Const(_) | Op::Input(_) | Op::Reg(_) => vec![],
+            Op::Const(_) | Op::Input(_) | Op::Reg(_) | Op::InElem(..) => vec![],
             Op::Add(a, b)
             | Op::Sub(a, b)
             | Op::Mul(a, b)
@@ -110,6 +110,15 @@ fn expr(d: &Design, m: &Machine, n: N) -> String {
             match p.kind {
                 Kind::Num(lo, _) if lo >= 0 => format!("$signed({{1'b0, {}}})", p.name),
                 _ => p.name.clone(),
+            }
+        }
+        Op::InElem(a, e) => {
+            let p = &d.arrays[a as usize];
+            match p.kind {
+                Kind::Num(lo, _) if lo >= 0 => {
+                    format!("$signed({{1'b0, {}__memory[{e}]}})", p.name)
+                }
+                _ => format!("{}__memory[{e}]", p.name),
             }
         }
         Op::Reg(r) => m.regs[r as usize].name.clone(),
@@ -158,8 +167,6 @@ fn out_bits(m: &Machine, p: &Port, n: N) -> String {
         _ => {
             if m.graph.kind(n).width() > w {
                 format!("n{n}[{}:0]", w - 1)
-            } else if p.kind == Kind::Flag {
-                format!("n{n}")
             } else {
                 format!("n{n}")
             }
@@ -170,14 +177,39 @@ fn out_bits(m: &Machine, p: &Port, n: N) -> String {
 fn seg_roots(s: &Seg, out: &mut Vec<N>) {
     out.extend(s.next.iter().map(|(c, _)| *c));
     out.extend(s.updates.iter().map(|(_, n)| *n));
-    out.extend([s.done, s.result, s.fault]);
+    out.extend([s.done, s.fault]);
+    out.extend(s.result.iter());
+}
+
+/// The result's single values as output ports: the outputs, or for an
+/// array result one register per element (`<name>__result_e<k>`, read
+/// through its port).
+fn result_ports(d: &Design) -> Vec<Port> {
+    match &d.result_array {
+        Some(a) => (0..a.len())
+            .map(|k| Port {
+                name: format!("{}__result_e{k}", a.name),
+                kind: a.kind,
+            })
+            .collect(),
+        None => d.outputs.clone(),
+    }
+}
+
+fn array_port_range(a: &ArrayPort) -> String {
+    port_range(&Port {
+        name: String::new(),
+        kind: a.kind,
+    })
 }
 
 pub fn write(d: &Design) -> String {
     let m = &d.machine;
     let g = &m.graph;
     let seq = d.sequential();
+    let clocked = d.clocked();
     let has_fault = !m.checks.is_empty();
+    let results = result_ports(d);
     let mut v = String::new();
     let _ = writeln!(
         v,
@@ -202,6 +234,27 @@ pub fn write(d: &Design) -> String {
     } else {
         let _ = writeln!(v, "// Combinational: the result follows the inputs.");
     }
+    for a in &d.arrays {
+        let _ = writeln!(
+            v,
+            "// Array parameter `{0}`, {1} element(s): load it before `start__flag`, one element a",
+            a.name,
+            a.len()
+        );
+        let _ = writeln!(
+            v,
+            "// clock cycle: `{0}__address`, `{0}__data`, and `{0}__write__flag` set (ignored while busy).",
+            a.name
+        );
+    }
+    if let Some(a) = &d.result_array {
+        let _ = writeln!(
+            v,
+            "// Array result `{0}`, {1} element(s): set `{0}__address`, read `{0}__data` (it follows the address).",
+            a.name,
+            a.len()
+        );
+    }
     if has_fault {
         let _ = writeln!(
             v,
@@ -223,27 +276,53 @@ pub fn write(d: &Design) -> String {
     }
     let _ = writeln!(v, "module {} (", d.top);
     let mut ports = Vec::new();
-    if seq {
+    if clocked {
         ports.push("    input wire clock".to_string());
+    }
+    if seq {
         ports.push("    input wire reset__flag".to_string());
         ports.push("    input wire start__flag".to_string());
     }
     for p in &d.inputs {
         ports.push(format!("    input wire {}{}", port_range(p), p.name));
     }
-    let o = &d.output;
+    for a in &d.arrays {
+        ports.push(format!(
+            "    input wire [{}:0] {}__address",
+            a.address_width() - 1,
+            a.name
+        ));
+        ports.push(format!(
+            "    input wire {}{}__data",
+            array_port_range(a),
+            a.name
+        ));
+        ports.push(format!("    input wire {}__write__flag", a.name));
+    }
+    if let Some(a) = &d.result_array {
+        ports.push(format!(
+            "    input wire [{}:0] {}__address",
+            a.address_width() - 1,
+            a.name
+        ));
+        ports.push(format!(
+            "    output reg {}{}__data",
+            array_port_range(a),
+            a.name
+        ));
+    }
+    let out_kind = if seq { "reg" } else { "wire" };
+    for o in &d.outputs {
+        ports.push(format!("    output {out_kind} {}{}", port_range(o), o.name));
+    }
     if seq {
-        ports.push(format!("    output reg {}{}", port_range(o), o.name));
         ports.push("    output wire busy__flag".to_string());
         ports.push("    output reg done__flag".to_string());
         if has_fault {
             ports.push("    output reg fault__flag".to_string());
         }
-    } else {
-        ports.push(format!("    output wire {}{}", port_range(o), o.name));
-        if has_fault {
-            ports.push("    output wire fault__flag".to_string());
-        }
+    } else if has_fault {
+        ports.push("    output wire fault__flag".to_string());
     }
     let _ = writeln!(v, "{}\n);", ports.join(",\n"));
     // States and registers.
@@ -265,11 +344,32 @@ pub fn write(d: &Design) -> String {
         let _ = writeln!(v, "    reg [{}:0] state;", state_bits - 1);
         let _ = writeln!(v, "    assign busy__flag = state != STATE_IDLE;");
     }
+    // Each array parameter's memory, loaded through its port while idle.
+    for a in &d.arrays {
+        let signed = if matches!(a.kind, Kind::Num(lo, _) if lo < 0) {
+            "signed "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            v,
+            "    reg {signed}{}{}__memory [0:{}];",
+            array_port_range(a).replace("signed ", ""),
+            a.name,
+            a.len() - 1
+        );
+        let idle = if seq { " && state == STATE_IDLE" } else { "" };
+        let _ = writeln!(
+            v,
+            "    always @(posedge clock) if ({0}__write__flag{idle}) {0}__memory[{0}__address] <= {0}__data;",
+            a.name
+        );
+    }
     let mut roots = Vec::new();
     if seq {
         seg_roots(&m.entry, &mut roots);
     } else {
-        roots.push(m.entry.result);
+        roots.extend(m.entry.result.iter());
         if has_fault {
             roots.push(m.entry.fault);
         }
@@ -302,6 +402,13 @@ pub fn write(d: &Design) -> String {
             }
         }
     }
+    if seq {
+        if let Some(a) = &d.result_array {
+            for p in &results {
+                let _ = writeln!(v, "    reg {}{};", array_port_range(a), p.name);
+            }
+        }
+    }
     for (k, node) in g.nodes.iter().enumerate() {
         if !need[k] {
             continue;
@@ -310,24 +417,69 @@ pub fn write(d: &Design) -> String {
     }
     if !seq {
         let s = &m.entry;
-        let value = out_bits(m, o, s.result);
+        let value = |k: usize| -> String {
+            let p = &results[k];
+            let bits = match s.result.get(k) {
+                Some(n) => out_bits(m, p, *n),
+                None => format!("{}'d0", port_width(p)),
+            };
+            if has_fault {
+                // A signed zero, so a narrower signed value is sign-extended.
+                format!("n{} ? $signed({}'d0) : {bits}", s.fault, port_width(p))
+            } else {
+                bits
+            }
+        };
         if has_fault {
             let _ = writeln!(v, "    assign fault__flag = n{};", s.fault);
-            // A signed zero, so a narrower signed value is sign-extended.
-            let _ = writeln!(
-                v,
-                "    assign {} = n{} ? $signed({}'d0) : {value};",
-                o.name,
-                s.fault,
-                port_width(o)
-            );
-        } else {
-            let _ = writeln!(v, "    assign {} = {value};", o.name);
+        }
+        match &d.result_array {
+            Some(a) => {
+                let _ = writeln!(v, "    always @(*) begin");
+                let _ = writeln!(v, "        case ({}__address)", a.name);
+                for k in 0..a.len() {
+                    let _ = writeln!(v, "            {k}: {}__data = {};", a.name, value(k));
+                }
+                let _ = writeln!(
+                    v,
+                    "            default: {}__data = {}'d0;",
+                    a.name,
+                    port_width(&results[0])
+                );
+                let _ = writeln!(v, "        endcase");
+                let _ = writeln!(v, "    end");
+            }
+            None => {
+                for (k, o) in d.outputs.iter().enumerate() {
+                    let _ = writeln!(v, "    assign {} = {};", o.name, value(k));
+                }
+            }
         }
         let _ = writeln!(v, "endmodule");
         return v;
     }
-    let zero = format!("{}'d0", port_width(o));
+    if let Some(a) = &d.result_array {
+        let _ = writeln!(v, "    always @(*) begin");
+        let _ = writeln!(v, "        case ({}__address)", a.name);
+        for (k, p) in results.iter().enumerate() {
+            let _ = writeln!(v, "            {k}: {}__data = {};", a.name, p.name);
+        }
+        let _ = writeln!(
+            v,
+            "            default: {}__data = {}'d0;",
+            a.name,
+            port_width(&results[0])
+        );
+        let _ = writeln!(v, "        endcase");
+        let _ = writeln!(v, "    end");
+    }
+    let zeros = |indent: &str| -> String {
+        let mut t = String::new();
+        for p in &results {
+            let _ = writeln!(t, "{indent}{} <= {}'d0;", p.name, port_width(p));
+        }
+        t
+    };
     let _ = writeln!(v, "    always @(posedge clock) begin");
     let _ = writeln!(v, "        if (reset__flag) begin");
     let _ = writeln!(v, "            state <= STATE_IDLE;");
@@ -335,7 +487,7 @@ pub fn write(d: &Design) -> String {
     if has_fault {
         let _ = writeln!(v, "            fault__flag <= 1'b0;");
     }
-    let _ = writeln!(v, "            {} <= {zero};", o.name);
+    let _ = write!(v, "{}", zeros("            "));
     let _ = writeln!(v, "        end else begin");
     let _ = writeln!(v, "            done__flag <= 1'b0;");
     let _ = writeln!(v, "            case (state)");
@@ -347,7 +499,7 @@ pub fn write(d: &Design) -> String {
             let _ = writeln!(t, "{indent}    state <= STATE_IDLE;");
             let _ = writeln!(t, "{indent}    done__flag <= 1'b1;");
             let _ = writeln!(t, "{indent}    fault__flag <= 1'b1;");
-            let _ = writeln!(t, "{indent}    {} <= {zero};", o.name);
+            let _ = write!(t, "{}", zeros(&format!("{indent}    ")));
             let _ = write!(t, "{indent}end else ");
             opened = true;
         }
@@ -364,7 +516,13 @@ pub fn write(d: &Design) -> String {
             let _ = writeln!(t, "{cond}begin");
             let _ = writeln!(t, "{indent}    state <= STATE_IDLE;");
             let _ = writeln!(t, "{indent}    done__flag <= 1'b1;");
-            let _ = writeln!(t, "{indent}    {} <= {};", o.name, out_bits(m, o, s.result));
+            for (k, p) in results.iter().enumerate() {
+                let value = match s.result.get(k) {
+                    Some(n) => out_bits(m, p, *n),
+                    None => format!("{}'d0", port_width(p)),
+                };
+                let _ = writeln!(t, "{indent}    {} <= {value};", p.name);
+            }
             let _ = write!(t, "{indent}end");
             if has_next {
                 let _ = write!(t, " else ");

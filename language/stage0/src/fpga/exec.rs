@@ -48,6 +48,25 @@ pub enum Val {
     S(N),
     /// An array: its elements, row by row, and its sizes.
     Arr(Rc<Vec<N>>, Rc<Vec<usize>>),
+    /// A record: its type (in `Program::record_types`) and its fields, in
+    /// declaration order.
+    Rec(u32, Rc<Vec<Val>>),
+}
+
+/// How a parameter of the top function reaches the circuit: a single
+/// value is an input port (by its position in `Design::inputs`); a record
+/// is its fields, each flattened the same way; an array is a memory the
+/// module loads through its own port (by its position in
+/// `Design::arrays`), each element read as `InElem`.
+#[derive(Clone, Debug)]
+pub enum ParamIn {
+    Scalar(u32, Kind),
+    Record(u32, Vec<ParamIn>),
+    Array {
+        port: u32,
+        kind: Kind,
+        dims: Vec<usize>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -115,9 +134,10 @@ pub struct Seg {
     pub next: Vec<(N, usize)>,
     /// Each register's next value, when the machine goes on.
     pub updates: Vec<(u32, N)>,
-    /// The function returned: its result.
+    /// The function returned: its result, flattened (`leaves`); empty
+    /// when the segment never returns.
     pub done: N,
-    pub result: N,
+    pub result: Vec<N>,
     /// A kept run-time check failed.
     pub fault: N,
 }
@@ -131,6 +151,8 @@ pub struct Machine {
     pub states: Vec<(String, Seg)>,
     /// The kept checks the hardware carries, in words (for the header).
     pub checks: Vec<String>,
+    /// The shape of the result, as the `return`s give it.
+    pub result_shape: Shape,
 }
 
 /// What one segment's run found.
@@ -143,10 +165,25 @@ struct SegOut {
 
 /// The shape of a slot at a state: what registers it needs.
 #[derive(Clone, Debug, PartialEq)]
-enum Shape {
+pub enum Shape {
     None,
     Scalar(bool),
     Arr(Vec<usize>, bool),
+    Rec(u32, Vec<Shape>),
+    /// An array parameter as loaded, unchanged: its memory holds it while
+    /// the machine runs, so it needs no registers of its own.
+    Loaded(u32, Kind, Vec<usize>),
+}
+
+/// Every single value a value holds, in order: an array's elements row by
+/// row, a record's fields in declaration order (each flattened).
+pub fn leaves(v: &Val, out: &mut Vec<N>) {
+    match v {
+        Val::Undef => {}
+        Val::S(n) => out.push(*n),
+        Val::Arr(e, _) => out.extend(e.iter()),
+        Val::Rec(_, fs) => fs.iter().for_each(|f| leaves(f, out)),
+    }
 }
 
 /// How each slot and stack value of a state's frames is held.
@@ -162,8 +199,8 @@ pub struct Ctx<'a> {
     labels: Vec<bool>,
     headers: Vec<bool>,
     top: u32,
-    /// The interval of each input port.
-    inputs: Vec<Kind>,
+    /// How each parameter of the top function reaches the circuit.
+    params: Vec<ParamIn>,
     /// Register intervals from the last round.
     reg_kinds: HashMap<RegKey, Kind>,
     /// Every register used this round, by key.
@@ -172,6 +209,18 @@ pub struct Ctx<'a> {
     /// The union of what this round writes to each register.
     writes: HashMap<RegKey, (i128, i128)>,
     checks: Vec<String>,
+    result_shape: Shape,
+}
+
+/// How many indices a path pops.
+fn path_indices(steps: &[crate::ir::PStep]) -> usize {
+    steps
+        .iter()
+        .map(|s| match s {
+            crate::ir::PStep::Index(n) => *n,
+            crate::ir::PStep::Field(..) => 0,
+        })
+        .sum()
 }
 
 fn span_of(prog: &Program, pc: u32) -> Span {
@@ -228,16 +277,16 @@ pub fn unsupported_type(ty: &Type) -> Option<&'static str> {
         Type::Text(_) => Some("text"),
         Type::Collection(_) => Some("a collection (queue, set, or map)"),
         Type::Nullable(_) => Some("a nullable value (`_n`)"),
-        Type::Record(_) => Some("a record"),
         Type::Connection(..) => Some("a task connection"),
         Type::Null => Some("`null`"),
+        Type::Array(elem, _) if matches!(**elem, Type::Record(_)) => Some("an array of records"),
         Type::Array(elem, _) => unsupported_type(elem),
         _ => None,
     }
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(prog: &'a Program, top: u32, inputs: Vec<Kind>) -> Ctx<'a> {
+    pub fn new(prog: &'a Program, top: u32, params: Vec<ParamIn>) -> Ctx<'a> {
         let n = prog.code.len() + 1;
         let mut labels = vec![false; n];
         let mut headers = vec![false; n];
@@ -256,12 +305,13 @@ impl<'a> Ctx<'a> {
             labels,
             headers,
             top,
-            inputs,
+            params,
             reg_kinds: HashMap::new(),
             reg_ids: BTreeMap::new(),
             reg_list: Vec::new(),
             writes: HashMap::new(),
             checks: Vec::new(),
+            result_shape: Shape::None,
         }
     }
 
@@ -303,6 +353,14 @@ impl<'a> Ctx<'a> {
             Value::Char(c) => Val::S(self.g.num(i128::from(*c))),
             Value::Bits { value, .. } => Val::S(self.g.num(i128::from(*value))),
             Value::Choice { index, .. } => Val::S(self.g.num(i128::from(*index))),
+            Value::Record(rv) => {
+                let r = self.record_type(&rv.info.name, pc)?;
+                let mut fs = Vec::new();
+                for f in &rv.fields {
+                    fs.push(self.value(f, pc)?);
+                }
+                Val::Rec(r, Rc::new(fs))
+            }
             Value::Array(items) => {
                 let mut elems = Vec::new();
                 let mut inner: Option<Vec<usize>> = None;
@@ -313,7 +371,7 @@ impl<'a> Ctx<'a> {
                             elems.extend(e.iter());
                             inner = Some(d.to_vec());
                         }
-                        Val::Undef => return Err(self.unsupported_value(pc)),
+                        Val::Undef | Val::Rec(..) => return Err(self.unsupported_value(pc)),
                     }
                 }
                 let mut dims = vec![items.len()];
@@ -397,7 +455,7 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef => ok = false,
+                            Val::Undef | Val::Rec(..) => ok = false,
                         }
                     }
                     let mut dims = vec![*n as usize];
@@ -426,6 +484,23 @@ impl<'a> Ctx<'a> {
                     self.globals[*g as usize] = stack.pop().unwrap_or(Val::Undef);
                 }
                 Op::Load(Slot::Global(g)) => stack.push(self.globals[*g as usize].clone()),
+                Op::MakeRecord(record, layout) => {
+                    let info = &prog.records[*record as usize];
+                    let lay = &prog.layouts[*layout as usize];
+                    let mut vals = Vec::new();
+                    for _ in 0..lay.len() {
+                        vals.push(stack.pop().unwrap_or(Val::Undef));
+                    }
+                    vals.reverse();
+                    let mut fields = vec![Val::Undef; info.fields.len()];
+                    for (k, v) in lay.iter().zip(vals) {
+                        fields[*k] = v;
+                    }
+                    stack.push(match self.record_type(&info.name, pc) {
+                        Ok(r) if !fields.contains(&Val::Undef) => Val::Rec(r, Rc::new(fields)),
+                        _ => Val::Undef,
+                    });
+                }
                 op if op.is_probe() => {}
                 // Anything else computed at module level is left
                 // undefined: the function is refused if it reads it.
@@ -478,11 +553,111 @@ impl<'a> Ctx<'a> {
         };
         match v {
             Val::S(n) if matches!(self.g.kind(n), Kind::Num(..)) => Val::S(self.g.narrow(n, kind)),
-            Val::Arr(e, d) => {
+            Val::Arr(e, d) if e.first().is_some_and(|n| self.g.kind(*n) != Kind::Flag) => {
                 let e = e.iter().map(|n| self.g.narrow(*n, kind)).collect();
                 Val::Arr(Rc::new(e), d)
             }
             v => v,
+        }
+    }
+
+    /// A record type's number in `Program::record_types`, by its name.
+    fn record_type(&self, name: &str, pc: u32) -> Result<u32, Refusal> {
+        let norm = name.to_ascii_lowercase();
+        self.prog
+            .record_types
+            .iter()
+            .position(|r| r.name.norm == norm)
+            .map(|k| k as u32)
+            .ok_or_else(|| self.unsupported_op(pc, "this record"))
+    }
+
+    /// The position of field `f` in record type `r`.
+    fn field_pos(&self, r: u32, f: &str, at: Option<u32>, pc: u32) -> Result<usize, Refusal> {
+        if let Some(k) = at {
+            return Ok(k as usize);
+        }
+        let norm = f.to_ascii_lowercase();
+        self.prog.record_types[r as usize]
+            .fields
+            .iter()
+            .position(|(n, _)| n.norm == norm)
+            .ok_or_else(|| self.unsupported_op(pc, "this field"))
+    }
+
+    /// The value at a path (fields and full indices) inside `v`.
+    #[allow(clippy::too_many_arguments)]
+    fn path_get(
+        &mut self,
+        st: &St,
+        mut v: Val,
+        steps: &[crate::ir::PStep],
+        idx: &[N],
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<Val, Refusal> {
+        let mut k = 0;
+        for s in steps {
+            match s {
+                crate::ir::PStep::Index(n) => {
+                    let Val::Arr(e, d) = v else {
+                        return Err(self.unsupported_op(pc, "this index"));
+                    };
+                    let at = self.position(st, &d, &idx[k..k + n], pc, out)?;
+                    v = Val::S(self.select(&e, at));
+                    k += n;
+                }
+                crate::ir::PStep::Field(f, at) => {
+                    let Val::Rec(r, fs) = v else {
+                        return Err(self.unsupported_op(pc, "this field"));
+                    };
+                    let p = self.field_pos(r, f, *at, pc)?;
+                    v = fs[p].clone();
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    /// `base` with the value at a path replaced by `new`.
+    #[allow(clippy::too_many_arguments)]
+    fn path_set(
+        &mut self,
+        st: &St,
+        base: Val,
+        steps: &[crate::ir::PStep],
+        idx: &[N],
+        new: Val,
+        pc: u32,
+        out: &mut SegOut,
+    ) -> Result<Val, Refusal> {
+        let Some((first, rest)) = steps.split_first() else {
+            return Ok(new);
+        };
+        match first {
+            crate::ir::PStep::Field(f, at) => {
+                let Val::Rec(r, fs) = base else {
+                    return Err(self.unsupported_op(pc, "this field"));
+                };
+                let p = self.field_pos(r, f, *at, pc)?;
+                let inner = self.path_set(st, fs[p].clone(), rest, idx, new, pc, out)?;
+                let mut fs = fs.to_vec();
+                fs[p] = inner;
+                Ok(Val::Rec(r, Rc::new(fs)))
+            }
+            crate::ir::PStep::Index(n) => {
+                let (Val::Arr(e, d), true, Val::S(v)) = (base, rest.is_empty(), new) else {
+                    return Err(self.unsupported_op(pc, "storing into part of this array"));
+                };
+                let at = self.position(st, &d, &idx[..*n], pc, out)?;
+                let mut e = e.to_vec();
+                for (k, x) in e.iter_mut().enumerate() {
+                    let kn = self.g.num(k as i128);
+                    let c = self.g.cmp(Cmp::Eq, at, kn);
+                    *x = self.g.mux(c, v, *x);
+                }
+                Ok(Val::Arr(Rc::new(e), d))
+            }
         }
     }
 
@@ -552,6 +727,21 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Val::Arr(Rc::new(acc), dims.clone())
+            }
+            Val::Rec(r, fs) => {
+                let mut merged = Vec::new();
+                for j in 0..fs.len() {
+                    let mut cs = Vec::new();
+                    let mut vs = Vec::new();
+                    for (c, v) in &defined {
+                        if let Val::Rec(_, f) = v {
+                            cs.push(*c);
+                            vs.push(f[j].clone());
+                        }
+                    }
+                    merged.push(self.merge_vals(&cs, &vs));
+                }
+                Val::Rec(*r, Rc::new(merged))
             }
             Val::Undef => Val::Undef,
         }
@@ -642,10 +832,24 @@ impl<'a> Ctx<'a> {
         match v {
             Val::Undef => Shape::None,
             Val::S(n) => Shape::Scalar(self.g.kind(*n) == Kind::Flag),
-            Val::Arr(e, d) => Shape::Arr(
-                d.to_vec(),
-                e.first().is_some_and(|n| self.g.kind(*n) == Kind::Flag),
-            ),
+            Val::Arr(e, d) => {
+                if let Some(&first) = e.first() {
+                    if let graph::Op::InElem(port, 0) = self.g.op(first) {
+                        let loaded = e
+                            .iter()
+                            .enumerate()
+                            .all(|(k, n)| self.g.op(*n) == graph::Op::InElem(port, k as u32));
+                        if loaded {
+                            return Shape::Loaded(port, self.g.kind(first), d.to_vec());
+                        }
+                    }
+                }
+                Shape::Arr(
+                    d.to_vec(),
+                    e.first().is_some_and(|n| self.g.kind(*n) == Kind::Flag),
+                )
+            }
+            Val::Rec(r, fs) => Shape::Rec(*r, fs.iter().map(|f| self.shape(f)).collect()),
         }
     }
 
@@ -704,22 +908,40 @@ impl<'a> Ctx<'a> {
     }
 
     fn read_shape(&mut self, key: &RegKey, s: &Shape) -> Val {
+        let mut next = 0;
+        self.read_leaves(key, s, &mut next)
+    }
+
+    /// A value of this shape read from its registers, the leaves numbered
+    /// from `next` on.
+    fn read_leaves(&mut self, key: &RegKey, s: &Shape, next: &mut u32) -> Val {
         let written = |flag: bool| if flag { Some(Kind::Flag) } else { None };
         match s {
             Shape::None => Val::Undef,
             Shape::Scalar(flag) => {
-                let id = self.reg(key.clone(), written(*flag));
+                let id = self.reg(Self::with_elem(key, *next), written(*flag));
+                *next += 1;
                 Val::S(self.reg_node(id))
             }
             Shape::Arr(dims, flag) => {
                 let n: usize = dims.iter().product();
                 let mut e = Vec::new();
-                for k in 0..n {
-                    let id = self.reg(Self::with_elem(key, k as u32), written(*flag));
+                for _ in 0..n {
+                    let id = self.reg(Self::with_elem(key, *next), written(*flag));
+                    *next += 1;
                     e.push(self.reg_node(id));
                 }
                 Val::Arr(Rc::new(e), Rc::new(dims.clone()))
             }
+            Shape::Rec(r, fs) => {
+                let vals = fs.iter().map(|f| self.read_leaves(key, f, next)).collect();
+                Val::Rec(*r, Rc::new(vals))
+            }
+            Shape::Loaded(port, kind, dims) => self.param_val(&ParamIn::Array {
+                port: *port,
+                kind: *kind,
+                dims: dims.clone(),
+            }),
         }
     }
 
@@ -812,8 +1034,8 @@ impl<'a> Ctx<'a> {
     fn build(&mut self) -> Result<Machine, Refusal> {
         let func = &self.prog.funcs[self.top as usize];
         let mut locals = vec![Val::Undef; func.slots as usize];
-        for (k, kind) in self.inputs.clone().iter().enumerate() {
-            locals[k] = Val::S(self.g.input(k as u32, *kind));
+        for (k, p) in self.params.clone().iter().enumerate() {
+            locals[k] = self.param_val(p);
         }
         let cond = self.g.flag(true);
         let start = St {
@@ -853,7 +1075,27 @@ impl<'a> Ctx<'a> {
             entry,
             states,
             checks: self.checks.clone(),
+            result_shape: self.result_shape.clone(),
         })
+    }
+
+    /// A parameter's value at the entry: input ports, and the elements of
+    /// a loaded array.
+    fn param_val(&mut self, p: &ParamIn) -> Val {
+        match p {
+            ParamIn::Scalar(k, kind) => Val::S(self.g.input(*k, *kind)),
+            ParamIn::Record(r, fields) => {
+                let fs = fields.iter().map(|f| self.param_val(f)).collect();
+                Val::Rec(*r, Rc::new(fs))
+            }
+            ParamIn::Array { port, kind, dims } => {
+                let n: usize = dims.iter().product();
+                let e = (0..n)
+                    .map(|k| self.g.in_elem(*port, k as u32, *kind))
+                    .collect();
+                Val::Arr(Rc::new(e), Rc::new(dims.clone()))
+            }
+        }
     }
 
     fn state_name(&self, key: &[u32]) -> String {
@@ -890,7 +1132,7 @@ impl<'a> Ctx<'a> {
                     name.push_str(&format!("call{c}_"));
                 }
                 name.push_str(&base);
-                if matches!(info.ty, Type::Array(..)) {
+                if matches!(info.ty, Type::Array(..) | Type::Record(_)) {
                     name.push_str(&format!("_e{elem}"));
                 }
                 name
@@ -921,16 +1163,14 @@ impl<'a> Ctx<'a> {
         for (c, _) in &out.rets {
             done = self.g.or(done, *c);
         }
-        let result = if out.rets.is_empty() {
-            self.g.num(0)
-        } else {
+        let mut result = Vec::new();
+        if !out.rets.is_empty() {
             let conds: Vec<N> = out.rets.iter().map(|(c, _)| *c).collect();
             let vals: Vec<Val> = out.rets.iter().map(|(_, v)| v.clone()).collect();
-            match self.merge_vals(&conds, &vals) {
-                Val::S(n) => n,
-                _ => self.g.num(0),
-            }
-        };
+            let merged = self.merge_vals(&conds, &vals);
+            self.result_shape = self.shape(&merged);
+            leaves(&merged, &mut result);
+        }
         // Group the transitions by where they go.
         let mut by_key: BTreeMap<Vec<u32>, Vec<St>> = BTreeMap::new();
         for (_, key, st) in out.trans {
@@ -950,21 +1190,16 @@ impl<'a> Ctx<'a> {
             };
             next.push((st.cond, idx));
             for (rk, v) in self.regs_of(&st) {
-                match v {
-                    Val::Undef => {}
-                    Val::S(n) => {
-                        let id = self.reg(rk.clone(), Some(self.g.kind(n)));
-                        self.note_write(&rk, n);
-                        cands.entry(id).or_default().push((st.cond, n));
-                    }
-                    Val::Arr(e, _) => {
-                        for (k, n) in e.iter().enumerate() {
-                            let ek = Self::with_elem(&rk, k as u32);
-                            let id = self.reg(ek.clone(), Some(self.g.kind(*n)));
-                            self.note_write(&ek, *n);
-                            cands.entry(id).or_default().push((st.cond, *n));
-                        }
-                    }
+                if let Shape::Loaded(..) = self.shape(&v) {
+                    continue;
+                }
+                let mut ls = Vec::new();
+                leaves(&v, &mut ls);
+                for (k, n) in ls.iter().enumerate() {
+                    let ek = Self::with_elem(&rk, k as u32);
+                    let id = self.reg(ek.clone(), Some(self.g.kind(*n)));
+                    self.note_write(&ek, *n);
+                    cands.entry(id).or_default().push((st.cond, *n));
                 }
             }
         }
@@ -1126,22 +1361,29 @@ impl<'a> Ctx<'a> {
     }
 
     fn replace(st: &mut St, from: N, to: N) {
-        let swap = |v: &mut Val| match v {
-            Val::S(n) if *n == from => *n = to,
-            Val::Arr(e, _) if e.contains(&from) => {
-                let mut e2 = e.to_vec();
-                for x in e2.iter_mut() {
-                    if *x == from {
-                        *x = to;
+        fn swap(v: &mut Val, from: N, to: N) {
+            match v {
+                Val::S(n) if *n == from => *n = to,
+                Val::Arr(e, _) if e.contains(&from) => {
+                    let mut e2 = e.to_vec();
+                    for x in e2.iter_mut() {
+                        if *x == from {
+                            *x = to;
+                        }
                     }
+                    *e = Rc::new(e2);
                 }
-                *e = Rc::new(e2);
+                Val::Rec(_, fs) => {
+                    let mut f2 = fs.to_vec();
+                    f2.iter_mut().for_each(|f| swap(f, from, to));
+                    *fs = Rc::new(f2);
+                }
+                _ => {}
             }
-            _ => {}
-        };
+        }
         for f in &mut st.frames {
-            f.locals.iter_mut().for_each(&swap);
-            f.stack.iter_mut().for_each(&swap);
+            f.locals.iter_mut().for_each(|v| swap(v, from, to));
+            f.stack.iter_mut().for_each(|v| swap(v, from, to));
         }
     }
 
@@ -1378,7 +1620,9 @@ impl<'a> Ctx<'a> {
                                 elems.extend(e.iter());
                                 inner = Some(d.to_vec());
                             }
-                            Val::Undef => return Err(self.unsupported_op(pc, "this list")),
+                            Val::Undef | Val::Rec(..) => {
+                                return Err(self.unsupported_op(pc, "an array of records"))
+                            }
                         }
                     }
                     let mut dims = vec![n as usize];
@@ -1412,7 +1656,9 @@ impl<'a> Ctx<'a> {
                             dims.extend(d.iter());
                             (all, dims)
                         }
-                        Val::Undef => return Err(self.unsupported_op(pc, "this fill")),
+                        Val::Undef | Val::Rec(..) => {
+                            return Err(self.unsupported_op(pc, "this fill"))
+                        }
                     };
                     st.push(Val::Arr(Rc::new(elems), Rc::new(dims)));
                 }
@@ -1748,13 +1994,48 @@ impl<'a> Ctx<'a> {
                             .to_string(),
                     ))
                 }
-                Op::MakeRecord(..) | Op::LoadPath(..) | Op::PathTop(_) | Op::StorePath(..) => {
-                    return Err(self.refuse(
-                        pc,
-                        "L1200",
-                        "a record or an outcome is not supported on the FPGA target yet"
-                            .to_string(),
-                    ))
+                Op::MakeRecord(record, layout) => {
+                    let info = &prog.records[record as usize];
+                    let lay = &prog.layouts[layout as usize];
+                    let mut vals = Vec::new();
+                    for _ in 0..lay.len() {
+                        vals.push(st.pop());
+                    }
+                    vals.reverse();
+                    let mut fields = vec![Val::Undef; info.fields.len()];
+                    for (k, v) in lay.iter().zip(vals) {
+                        fields[*k] = v;
+                    }
+                    let r = self.record_type(&info.name, pc)?;
+                    st.push(Val::Rec(r, Rc::new(fields)));
+                }
+                Op::LoadPath(slot, path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let base = self.load(&st, slot, pc)?;
+                    let v = self.path_get(&st, base, steps, &idx, pc, out)?;
+                    st.push(v);
+                }
+                Op::PathTop(path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let base = st.pop();
+                    let v = self.path_get(&st, base, steps, &idx, pc, out)?;
+                    st.push(v);
+                }
+                Op::StorePath(slot, path) => {
+                    let steps = &prog.paths[path as usize];
+                    let n = path_indices(steps);
+                    let idx = self.pop_indices(&mut st, n, pc)?;
+                    let v = st.pop();
+                    let Slot::Local(s) = slot else {
+                        return Err(self.unsupported_op(pc, "a module-level record"));
+                    };
+                    let base = self.load(&st, slot, pc)?;
+                    let nv = self.path_set(&st, base, steps, &idx, v, pc, out)?;
+                    st.top().locals[s as usize] = nv;
                 }
                 Op::ViewAt(..)
                 | Op::ViewTop(_)

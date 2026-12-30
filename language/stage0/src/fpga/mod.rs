@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use crate::diag::{self, Diagnostic, Severity};
 use crate::ir::Program;
 use crate::span::Span;
+use crate::types::Type;
 
 mod exec;
 pub mod graph;
@@ -52,6 +53,7 @@ impl Refusal {
             "L1202" => "name a function with `--top`: `lane fpga file.lane --top area__square_metres_i`",
             "L1203" => "write the recursion as a loop with `-- decreases`, which becomes a state machine",
             "L1204" => "give the values narrower ranges",
+            "L1206" => "give the array parameter a size: `-- requires xs__count_i.capacity() == 8__count_i;`",
             _ => "a proven FPGA build has no run-time check: prove it, or build without `--proven`",
         };
         Diagnostic::error(self.code, self.span, self.message.clone()).with_help(help)
@@ -65,12 +67,49 @@ pub struct Port {
     pub kind: Kind,
 }
 
+/// An array at the top function's ports: a memory inside the module,
+/// with a memory-style port (design notes 13.12). A parameter is loaded
+/// before `start__flag`, an element a clock cycle: `<name>__address`,
+/// `<name>__data` and `<name>__write__flag`. A result is read after
+/// `done__flag`: `<name>__address` in, `<name>__data` out.
+#[derive(Debug, Clone)]
+pub struct ArrayPort {
+    pub name: String,
+    /// Each element's interval.
+    pub kind: Kind,
+    pub dims: Vec<usize>,
+}
+
+impl ArrayPort {
+    pub fn len(&self) -> usize {
+        self.dims.iter().product()
+    }
+
+    /// The width of the address: the fewest bits that hold the last
+    /// element's position.
+    pub fn address_width(&self) -> u32 {
+        graph::unsigned_width((self.len() as i128 - 1).max(1))
+    }
+}
+
+/// What a build asks of the FPGA target beyond the function.
+#[derive(Debug, Clone, Default)]
+pub struct Options {}
+
 /// A synthesized function.
 pub struct Design {
     pub file: String,
     pub top: String,
+    /// Every single-value input port: each parameter, a record's fields
+    /// one by one.
     pub inputs: Vec<Port>,
-    pub output: Port,
+    /// Each array parameter.
+    pub arrays: Vec<ArrayPort>,
+    /// Every single-value output port: the result, or a record result's
+    /// fields one by one. Empty when the result is an array.
+    pub outputs: Vec<Port>,
+    /// The result, when it is an array.
+    pub result_array: Option<ArrayPort>,
     pub machine: exec::Machine,
 }
 
@@ -78,6 +117,12 @@ impl Design {
     /// Whether the design is a state machine (it has a loop).
     pub fn sequential(&self) -> bool {
         !self.machine.states.is_empty()
+    }
+
+    /// Whether the module has a clock: a state machine, or a memory to
+    /// load or read.
+    pub fn clocked(&self) -> bool {
+        self.sequential() || !self.arrays.is_empty()
     }
 
     /// The run-time checks the hardware keeps, in words.
@@ -90,8 +135,205 @@ impl Design {
     }
 }
 
-/// Synthesizes the function `top` of a lowered program.
-pub fn synthesize(prog: &Program, top: &str, file: &str) -> Result<Design, Refusal> {
+/// What the typed tree says about the top function's ports that the IR
+/// doesn't carry yet (LN-2051): each array parameter's size, from its
+/// `-- requires x.capacity() == N;` lines, and each record field's range.
+struct PortInfo<'a> {
+    ast: &'a crate::ast::Program,
+    func: Option<&'a crate::ast::Function>,
+}
+
+impl PortInfo<'_> {
+    fn fold(&self, e: &crate::ast::Expr) -> Option<i128> {
+        let value_of = |n: &crate::ast::Name| self.ast.typed.sym(n).and_then(|s| s.value);
+        crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
+    }
+
+    /// The size of dimension `dim` of parameter `param`, from a
+    /// `-- requires` line `param.capacity() == N` (or `N == ...`).
+    fn size(&self, param: &str, dim: usize) -> Option<usize> {
+        use crate::ast::{BinOp, ExprKind};
+        let f = self.func?;
+        let names = |e: &crate::ast::Expr| -> Option<usize> {
+            match &e.kind {
+                ExprKind::Length { base, used: false } if dim == 0 => match &base.kind {
+                    ExprKind::Name(n) if n.norm == param => Some(0),
+                    _ => None,
+                },
+                ExprKind::DimLength { base, dim: d, .. } if *d == dim + 1 || *d == dim => {
+                    match &base.kind {
+                        ExprKind::Name(n) if n.norm == param => Some(*d),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+        for r in &f.requires {
+            let ExprKind::Binary {
+                op: BinOp::Eq,
+                lhs,
+                rhs,
+            } = &r.kind
+            else {
+                continue;
+            };
+            for (a, b) in [(lhs, rhs), (rhs, lhs)] {
+                if names(a).is_some() {
+                    if let Some(v) = self.fold(b) {
+                        if v > 0 {
+                            return usize::try_from(v).ok();
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Each field of a record type: its name, type and range.
+    fn fields(&self, record: &str) -> Vec<(String, Type, Option<(i128, i128)>)> {
+        for item in &self.ast.items {
+            let crate::ast::Item::Record(r) = item else {
+                continue;
+            };
+            if r.name.norm != record {
+                continue;
+            }
+            return r
+                .fields
+                .iter()
+                .map(|f| {
+                    let ty = self
+                        .ast
+                        .typed
+                        .sym(&f.name)
+                        .map_or(Type::Unknown, |s| s.ty.clone());
+                    let range = match &f.range {
+                        Some(crate::ast::RangeSpec::Bounds { low, high, .. }) => {
+                            self.fold(low).zip(self.fold(high))
+                        }
+                        _ => None,
+                    };
+                    (f.name.text.clone(), ty, range)
+                })
+                .collect();
+        }
+        Vec::new()
+    }
+}
+
+/// The ports of one value of the top function: single values, a
+/// record's fields in order (each `<name>__<field>`), or an array.
+#[allow(clippy::too_many_arguments)]
+fn port_of(
+    prog: &Program,
+    info: &PortInfo,
+    name: &str,
+    ty: &Type,
+    range: Option<(i128, i128)>,
+    span: Span,
+    ports: &mut Vec<Port>,
+    arrays: &mut Vec<ArrayPort>,
+    nested: bool,
+) -> Result<exec::ParamIn, Refusal> {
+    if let Some(what) = exec::unsupported_type(ty) {
+        return Err(Refusal {
+            code: "L1200",
+            span,
+            message: format!("`{name}` is {what}, which is not supported on the FPGA target yet"),
+        });
+    }
+    match ty {
+        Type::Record(r) => {
+            let Some(rt) = prog.record_types.iter().position(|t| t.name.norm == **r) else {
+                return Err(Refusal {
+                    code: "L1200",
+                    span,
+                    message: format!("`{name}` has a record type the FPGA target can't find"),
+                });
+            };
+            let mut fields = Vec::new();
+            for (fname, fty, frange) in info.fields(r) {
+                let full = format!("{name}__{fname}");
+                fields.push(port_of(
+                    prog, info, &full, &fty, frange, span, ports, arrays, true,
+                )?);
+            }
+            Ok(exec::ParamIn::Record(rt as u32, fields))
+        }
+        Type::Array(elem, dims) => {
+            if nested {
+                return Err(Refusal {
+                    code: "L1206",
+                    span,
+                    message: format!(
+                        "`{name}` is an array inside a record: an array at the FPGA target's ports must be a parameter or the result itself"
+                    ),
+                });
+            }
+            let mut sizes = Vec::new();
+            for (k, d) in dims.iter().enumerate() {
+                let size = match d {
+                    crate::types::Dim::Fixed(n) => usize::try_from(*n).ok(),
+                    crate::types::Dim::Dynamic => info.size(&name.to_ascii_lowercase(), k),
+                };
+                let Some(size) = size else {
+                    return Err(Refusal {
+                        code: "L1206",
+                        span,
+                        message: format!(
+                            "the array parameter `{name}` has no size known when compiling: the FPGA target needs one for its port"
+                        ),
+                    });
+                };
+                sizes.push(size);
+            }
+            let Some(kind) = exec::kind_of(prog, elem, range) else {
+                return Err(Refusal {
+                    code: "L1200",
+                    span,
+                    message: format!("`{name}` has a type the FPGA target does not support yet"),
+                });
+            };
+            arrays.push(ArrayPort {
+                name: name.to_string(),
+                kind,
+                dims: sizes.clone(),
+            });
+            Ok(exec::ParamIn::Array {
+                port: arrays.len() as u32 - 1,
+                kind,
+                dims: sizes,
+            })
+        }
+        _ => {
+            let Some(kind) = exec::kind_of(prog, ty, range) else {
+                return Err(Refusal {
+                    code: "L1200",
+                    span,
+                    message: format!("`{name}` has a type the FPGA target does not support yet"),
+                });
+            };
+            ports.push(Port {
+                name: name.to_string(),
+                kind,
+            });
+            Ok(exec::ParamIn::Scalar(ports.len() as u32 - 1, kind))
+        }
+    }
+}
+
+/// Synthesizes the function `top` of a program: `ast` is the checked
+/// program, `prog` its IR.
+pub fn synthesize(
+    ast: &crate::ast::Program,
+    prog: &Program,
+    top: &str,
+    file: &str,
+    options: &Options,
+) -> Result<Design, Refusal> {
+    let _ = options;
     let norm = top.to_ascii_lowercase();
     let Some(&index) = prog.func_index.get(&norm) else {
         return Err(Refusal {
@@ -111,43 +353,29 @@ pub fn synthesize(prog: &Program, top: &str, file: &str) -> Result<Design, Refus
             ),
         });
     }
+    let info = PortInfo {
+        ast,
+        func: ast.items.iter().find_map(|i| match i {
+            crate::ast::Item::Function(f) if f.name.norm == norm => Some(f),
+            _ => None,
+        }),
+    };
     let mut inputs = Vec::new();
+    let mut arrays = Vec::new();
+    let mut params = Vec::new();
     for k in 0..func.params as usize {
-        let info = &func.locals[k];
-        if let Some(what) = exec::unsupported_type(&info.ty) {
-            return Err(Refusal {
-                code: "L1200",
-                span: info.name.span,
-                message: format!(
-                    "`{}` is {what}, which is not supported on the FPGA target yet",
-                    info.name.text
-                ),
-            });
-        }
-        if matches!(info.ty, crate::types::Type::Array(..)) {
-            return Err(Refusal {
-                code: "L1201",
-                span: info.name.span,
-                message: format!(
-                    "`{}` is an array parameter: the top function's parameters are single values on the FPGA target yet",
-                    info.name.text
-                ),
-            });
-        }
-        let Some(kind) = exec::kind_of(prog, &info.ty, info.range) else {
-            return Err(Refusal {
-                code: "L1200",
-                span: info.name.span,
-                message: format!(
-                    "`{}` has a type the FPGA target does not support yet",
-                    info.name.text
-                ),
-            });
-        };
-        inputs.push(Port {
-            name: info.name.text.clone(),
-            kind,
-        });
+        let slot = &func.locals[k];
+        params.push(port_of(
+            prog,
+            &info,
+            &slot.name.text,
+            &slot.ty,
+            slot.range,
+            slot.name.span,
+            &mut inputs,
+            &mut arrays,
+            false,
+        )?);
     }
     if let Some(what) = exec::unsupported_type(&func.ty) {
         return Err(Refusal {
@@ -159,30 +387,10 @@ pub fn synthesize(prog: &Program, top: &str, file: &str) -> Result<Design, Refus
             ),
         });
     }
-    let Some(out_kind) = exec::kind_of(prog, &func.ty, func.result_range) else {
-        return Err(Refusal {
-            code: "L1200",
-            span: func.span,
-            message: format!(
-                "`{}` gives a type the FPGA target does not support yet",
-                func.name
-            ),
-        });
-    };
-    if matches!(func.ty, crate::types::Type::Array(..)) {
-        return Err(Refusal {
-            code: "L1201",
-            span: func.span,
-            message: format!(
-                "`{}` gives an array: the top function's result is a single value on the FPGA target yet",
-                func.name
-            ),
-        });
-    }
     // Every type the reachable code computes with must be one the target
     // holds: a float anywhere is refused where it is.
     check_types(prog, index)?;
-    let mut ctx = exec::Ctx::new(prog, index, inputs.iter().map(|p| p.kind).collect());
+    let mut ctx = exec::Ctx::new(prog, index, params);
     let machine = ctx.machine()?;
     if machine.graph.too_wide {
         return Err(Refusal {
@@ -194,14 +402,58 @@ pub fn synthesize(prog: &Program, top: &str, file: &str) -> Result<Design, Refus
             ),
         });
     }
+    let mut outputs = Vec::new();
+    let mut result_array = None;
+    match &func.ty {
+        Type::Array(elem, _) => {
+            let exec::Shape::Arr(dims, _) = &machine.result_shape else {
+                return Err(Refusal {
+                    code: "L1206",
+                    span: func.span,
+                    message: format!(
+                        "the array `{}` gives has no size known when compiling",
+                        func.name
+                    ),
+                });
+            };
+            let Some(kind) = exec::kind_of(prog, elem, func.result_range) else {
+                return Err(Refusal {
+                    code: "L1200",
+                    span: func.span,
+                    message: format!(
+                        "`{}` gives a type the FPGA target does not support yet",
+                        func.name
+                    ),
+                });
+            };
+            result_array = Some(ArrayPort {
+                name: func.name.clone(),
+                kind,
+                dims: dims.clone(),
+            });
+        }
+        ty => {
+            let mut no_arrays = Vec::new();
+            port_of(
+                prog,
+                &info,
+                &func.name,
+                ty,
+                func.result_range,
+                func.span,
+                &mut outputs,
+                &mut no_arrays,
+                true,
+            )?;
+        }
+    }
     Ok(Design {
         file: file.to_string(),
         top: func.name.clone(),
         inputs,
-        output: Port {
-            name: func.name.clone(),
-            kind: out_kind,
-        },
+        arrays,
+        outputs,
+        result_array,
         machine,
     })
 }
@@ -324,7 +576,7 @@ pub fn command(args: &[String]) -> ExitCode {
         loaded.program.clone()
     };
     let lowered = crate::ir::lower(&program);
-    let design = match synthesize(&lowered, &top, &file) {
+    let design = match synthesize(&program, &lowered, &top, &file, &Options::default()) {
         Ok(d) => d,
         Err(r) => {
             eprint!("{}", loaded.sources.render(&r.diagnostic()));
