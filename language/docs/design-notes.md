@@ -4163,9 +4163,14 @@ listed at the end.
   `clock_time()` give whole numbers in it, counted from start-up. Every
   time in the bakery is a named number, `every: 10__milliseconds_i,`,
   and converts exactly to the clock (LN-1260, L0314).
-- **Priorities** are computed from deadlines, the shorter first, ties in
-  bakery order, every interrupt above every task (LN-506); a deadline is
-  at most its period or separation (L0863).
+- **Priorities** are computed from deadlines, the shorter first, every
+  interrupt above every task (LN-506); a deadline is at most its period
+  or separation (L0863). Two of one class with one deadline are an error
+  (L1270) unless the bakery orders them (LN-1512, LN-2160):
+  `above: throttle_actuator,` in `idle_control`'s block puts
+  `idle_control` first, and three or more of one deadline are a line,
+  each above the next. `above` names a task of the same program, class,
+  and deadline, with no loop (L1271).
 - **The wiring is checked when compiling** (section 6 of the proposal):
   each step's signature against its block (L0859); each shared value
   with exactly one writer and each channel with exactly one receiver,
@@ -4176,6 +4181,35 @@ listed at the end.
   tasks (R53, L0864). A connection the world outside writes (a register,
   or on the VM a test program's scenario) is marked `outside: true`
   (LN-1262).
+- **Links between programs** (LN-1360). A `link` block joins a shared
+  value or channel of one program with tasks to the one of the same
+  name in another, a value one ECU sends another over a bus:
+
+  ```
+  link demand {
+      from: ecus::brake::demand__percent_i_shared,
+      to: ecus::engine::demand__percent_i_shared,
+      latency: 2__milliseconds_i,
+  }
+  ```
+
+  Each end is its program's own `shared` or `channel` block (L1360);
+  the two have one name, so they agree in kind and in what they carry,
+  and the steps of both declare one range, checked by compiling the
+  other program too (L1361, LN-2161). The link is the reading end's one
+  writer and the writing end's reader, so neither end is `outside` and
+  the writer's L0857 is met; nothing else writes the reading end
+  (L1362, L0856). `to: outside,` says the world outside the project
+  reads it, a frame to an ECU not written in Lane (LN-2163). A value
+  arrives `latency` after the writer's publication becomes visible, or
+  after an item is sent; the latency is required, never 0, and converts
+  exactly to the clock (L0863, LN-2170). A test program of one end may
+  run the other beside it, `with: ecus::brake,` (L1363, LN-2164): both
+  then run in one logical time, each on a VM of its own, every value
+  crossing its link after its latency. Without `with`, the scenario
+  plays the other program and writes the reading end. Not built: the
+  frame that carries a link (LN-2162), its losses (LN-2165), and a
+  reader told that a value stopped arriving (LN-2167).
 - **On the VM, driven by a test program** (LN-1265, section 7.2 of the
   proposal). A program with tasks has no main; a test program drives
   it. The bakery declares it with the program it tests and its
@@ -5206,8 +5240,8 @@ for the owner (LN-833).
   The scheduling words (`task`, `interrupt`, `step`, `initial`,
   `every`, `separation`, `deadline`, `budget`, `vector`, `clock`,
   `core`, `health`) are reserved in the bakery and name no block
-  (LN-512); there is no priority to write (LN-506), and `core` waits
-  for multicore.
+  (LN-512); there is no priority to write (LN-506), only `above` for
+  two of one deadline (LN-1512), and `core` waits for multicore.
 
   ```
   program idle_speed {
@@ -5292,10 +5326,10 @@ for the owner (LN-833).
   each block (nesting the blocks was the other option): the bakery keeps
   its one shape, `kind name { key: value, }`, and a block's owner is
   written where the block is, as AUTOSAR's mapping names each
-  component's ECU. A connection one program writes and another reads (a
-  value sent over a bus) is not built: how it is declared is LN-1360.
-  Each program's connections are its own, and one the world outside
-  writes is `outside: true`.
+  component's ECU. Each program's connections are its own; one the world
+  outside writes is `outside: true`, and one another program writes is
+  joined to it by a `link` block (LN-1360), as ARINC 653's connection
+  table joins two partitions' ports.
 - **Timing (LN-510, 12.3).** A `target` block may give the timing model
   `lane timing` uses: `cycles_per__<unit>`, its core's cycles in one unit
   of time the recipes declare (L0876 if it isn't one; a speed, not a

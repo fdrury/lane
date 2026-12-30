@@ -818,7 +818,12 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
 - A connection is not a value: never stored, returned, compared, or given to a function
   (L0854). One writer per shared value, one receiver per channel (L0856); nothing read and
   never written, unless `outside: true` (L0857); ranges agree on every step (L0858).
-- Priorities come from deadlines, the shorter first, interrupts above tasks (LN-506).
+- A `link demand {` block joins two programs' connections of one name (LN-1360): `from:
+  ecus::brake::demand__percent_i_shared,`, `to: ecus::engine::demand__percent_i_shared,`
+  (or `to: outside,`), `latency: 2__milliseconds_i,`. Both ends agree in range (L1361); a
+  test program runs the other end beside the one it tests with `with: ecus::brake,` (L1363).
+- Priorities come from deadlines, the shorter first, interrupts above tasks (LN-506); of
+  two with one deadline, `above: display,` in the first one's block says which (L1270).
   A test program (`tests: sensor,` and `main: fed,`) is compiled with the program it
   tests, and its scenario drives the tasks in logical time (LN-1265): it publishes or
   sends at once to `outside` connections only, `run_until(t)` runs every instant before
