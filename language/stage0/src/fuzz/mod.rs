@@ -25,8 +25,8 @@
 //! so a bug there gives the same wrong answer everywhere (certification
 //! 4).
 
-mod gen;
-mod oracle;
+pub(crate) mod gen;
+pub(crate) mod oracle;
 mod reduce;
 
 use std::collections::BTreeMap;
