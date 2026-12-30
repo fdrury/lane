@@ -3525,7 +3525,7 @@ planned big whole numbers. Proposed: the dark shadow and splinters when
 a program needs them; big numbers if a contract's constants grow.
 
 #### LN-861: Arrays after a store aren't read over the write
-- Status: fixed (ae9472b): an element store `a[i] := v` is a fact (`Bound::Store`) until the array or anything `i` or `v` reads is stored again, and each element of the array a problem names gets McCarthy's rules (notes 5.2a); only the last store is kept (LN-2272)
+- Status: fixed (ae9472b): an element store `a[i] := v` is a fact (`Bound::Store`) until the array or anything `i` or `v` reads is stored again, and each element of the array a problem names gets McCarthy's rules (notes 5.2a); a chain of stores since LN-2272
 - Source: prover phase 3, 2026-11-27; `decide.rs`, `ranges/solve.rs`
 - Rules: related LN-540, LN-551
 
@@ -16208,7 +16208,7 @@ in an imported contract is matched to its function by where it is
 defined, not by name. Test: `a_callees_ensures_reaches_through_an_import`.
 
 #### LN-2272: Read-over-write keeps only the last store into an array
-- Status: open
+- Status: fixed (0907c54): element stores into one array form a chain (up to 8), each read over the one before (notes 5.2a); the element before the first link still has no interval
 - Source: prover phase 3, part 2, 2026-12-30 (LN-861); `ranges.rs` (`store_fact`), `ranges/solve.rs`
 - Rules: R110; related LN-551, LN-861
 
@@ -16219,9 +16219,9 @@ be 3 even where `i != j`. The element before the store is an atom with no
 interval (its declared range would be sound to add). Z3 and CVC5 keep
 every store as a term (`store(store(a, i, 3), j, 5)`) and instantiate the
 read-over-write axioms on demand; Why3 and SPARK's provers do the same.
-Proposed: keep the facts about an array's elements across a store into
-it, renamed to the array before the store, so a chain of stores is read
-back, when a program needs it.
+Fixed by keeping the store before as a link of the new store's fact, in
+the way the SMT solvers nest `store` terms; facts about elements other
+than stores (a condition on `a[i]`) still end at a store.
 
 #### LN-2273: Invariants in a loop of several arms wait on where the line goes
 - Status: open (decision needed: LN-604)

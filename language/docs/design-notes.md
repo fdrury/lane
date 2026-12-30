@@ -1649,8 +1649,11 @@ every check, and one that fails reports its own code (LN-2201).
   element of `a` a problem names gets McCarthy's read-over-write rules:
   where every position equals the store's it is `v`, where one differs
   it is the element before the store, an atom of which nothing else is
-  known (LN-861). Only the last store into an array is kept, so a read
-  across two stores at different positions isn't shown (LN-2272). An
+  known (LN-861). Element stores into one array follow one another as a
+  chain (up to 8, a count), each read over the one before it, so after
+  `a[i] := 3; a[j] := 5;` where `i != j`, `a[i]` is 3; any other store
+  into the array, or into what a link's position or value reads, ends
+  the chain (LN-2272). An
   imported function's contracts carry the functions of its module they
   call, and those their `-- ensures` call (`contract_fns`, folded by
   `fold_signatures`); in the importer each is its own function of the

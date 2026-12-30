@@ -906,8 +906,8 @@ Each obligation names:
     `split minimum` (or `maximum`) at an instruction: its two cases;
   - `equal a b by ...`: congruence-closure steps for pure calls;
   - `read a i j`: an array element after a store, at the same or another
-    position (built as hypotheses, McCarthy's rules for the last store,
-    LN-861);
+    position (built as hypotheses, McCarthy's rules over a chain of
+    element stores, LN-861, LN-2272);
   - `mod x m r`: a congruence fact;
 - **derives**: for each output, the inputs that reach it, each with one
   path (data or control) through the IR, so a reviewer can see why.
@@ -1048,8 +1048,8 @@ appears; choices, characters, and flags as small whole numbers; exact
 division by a constant; branch-and-bound where elimination leaves a
 rational solution but no whole one, so the procedure is exact for whole
 numbers whenever every atom is bounded, within its limits, with numbers
-of any size (LN-860); McCarthy's read-over-write rules for the last
-store into an array (LN-861); and the `-- ensures` of the functions an
+of any size (LN-860); McCarthy's read-over-write rules over a chain of
+element stores into an array (LN-861, LN-2272); and the `-- ensures` of the functions an
 imported contract calls, carried with it, whether the importer imports
 them or not (LN-862). It is called where the fixed rules leave a
 callee's `-- requires` at a call, an `-- ensures` at a `return`, a
@@ -1067,9 +1067,9 @@ calls with a `-- requires` shown (38 of 109 before), so an unshown one
 is now an error in every build (LN-601, LN-803); `lane check --proven`
 reports no L0909 (47 in the Advent of Code and 99 in the coreutils
 before). Left: the checker's hypotheses (LN-863), guards that never fire until
-quantifiers come (LN-864), loops of several blocks (LN-865), reads
-across more than one store (LN-2272), verification conditions over the
-IR, and predicates in records (LN-546).
+quantifiers come (LN-864), loops of several blocks (LN-865, LN-2273),
+verification conditions over the IR, and predicates in records
+(LN-546).
 
 ### Phase 4: later
 
