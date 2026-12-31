@@ -52,7 +52,16 @@ pub fn run(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let tag = format!("{}-{stamp}", std::process::id());
-    let counts = std::env::temp_dir().join(format!("lane-taste-{tag}.counts"));
+    let exe = exe_path(program, &tag, target);
+    // The executable opens the counts file by a path in the system's
+    // code page (`CreateFileA` on Windows): a temporary folder whose
+    // path isn't plain ASCII may not survive that, so the file then goes
+    // beside the executable, if that path is.
+    let mut counts = std::env::temp_dir().join(format!("lane-taste-{tag}.counts"));
+    if !counts.to_string_lossy().is_ascii() && exe.to_string_lossy().is_ascii() {
+        let name = exe.file_name().map_or("".into(), |n| n.to_string_lossy());
+        counts = exe.with_file_name(format!("{name}.counts"));
+    }
     let spec = CoverSpec {
         model,
         counts_path: counts.display().to_string(),
@@ -88,7 +97,6 @@ pub fn run(
         eprint!("{}", loaded.sources.render(&d));
         return Err(ExitCode::from(crate::diag::exit::COMPILE));
     }
-    let exe = exe_path(program, &tag, target);
     if let Err(e) = write_exe(&exe, &built.exe) {
         eprintln!("cannot write `{}`: {e}", exe.display());
         return Err(ExitCode::from(crate::diag::exit::CANT_CREATE));
